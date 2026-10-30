@@ -15,6 +15,7 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 |---|---|
 | [observability.md](observability.md) | Something looks wrong in production, or you want numbers: the ops CLI, the watcher's checks and what each finding means, alert emails and the daily digest, the `/ops` dashboard, the ops MCP connector, the read-only ops token, debugging recipes |
 | [triage-agent.md](triage-agent.md) | Working with camel-triage, the agent that files GitHub issues from the findings: its rules, settings, record, kill switch |
+| [../referrals.md](../referrals.md) | Referral credits: `REFERRALS` off/team/on, `REFERRALS_MONTHLY_USD`, reports, review signals and rollout |
 | [staged-rollouts.md](staged-rollouts.md) | Turning on a risky flag (team first, then everyone), the smoke bot, what catches a broken rollout |
 | [gateway-leases.md](gateway-leases.md) | Running more than one gateway task (`DISCORD_SHARDS=leased`): who holds which Discord connection, what moves on a deploy or crash, turning it on and back off |
 | [deploy-safety.md](deploy-safety.md) | Changing anything about how nodes start, drain or hand bots over; judging whether a deploy can lose or repeat an event |
@@ -128,14 +129,11 @@ Terraform is applied only through `infra/apply.sh`, by an operator with AWS cred
 4. It applies only after you type `apply` (`CONFIRM=apply` when not at a terminal), and only then uploads the changed
    `prod.tfvars`.
 
-**Settings that reach the tasks take two steps.** The services ignore `task_definition` changes
-(`lifecycle.ignore_changes` in ecs.tf). An apply that changes the environment, a secret's wiring or CPU/memory only
-registers a new revision, and the running tasks keep the old one. To ship it:
-
-1. `infra/apply.sh …` with the `ALLOW_DESTROY` above.
-2. Roll the services onto it: `infra/ecs-deploy.sh <running tag>` (the tag is the image in
-   `aws ecs describe-task-definition`, or the sha in `scripts/ops.ts health`). Or wait for the next merge's deploy,
-   which copies the latest revision.
+**Settings that reach the tasks roll out with the apply.** The services ignore `task_definition` changes
+(`lifecycle.ignore_changes` in ecs.tf), so an apply that changes the environment, a secret's wiring or CPU/memory
+replaces the task definitions (`ALLOW_DESTROY` above) and then rolls the services onto them with the image they run:
+`infra/ecs-deploy.sh <running tag>`, with its checks. If that roll fails, the apply has still happened, and the
+script prints the command to roll again. `NO_ROLL=1 infra/apply.sh …` leaves the new revisions for the next deploy.
 
 A change to an IAM policy alone (`aws_iam_role_policy.task`) needs no roll: running tasks get it at once.
 
@@ -158,6 +156,9 @@ infra/secrets.sh set <NAME>        # paste the value (hidden) or pipe it in
 
 Then wire it in and roll it out, as above. The steps for each: manual-secrets.md. Tasks read secrets only when they
 start, so a new value takes a deploy.
+
+Referral settings: `REFERRALS` (`off`, `team`, `on`) and `REFERRALS_MONTHLY_USD` (default $500) use the same
+settings procedure. Team means `OPS_MCP_USERS` and `pw_` accounts. See [referrals](../referrals.md#settings-and-rollout).
 
 ## Model settings
 
@@ -183,7 +184,7 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 2. Open a PR that changes the line in `app_env`'s default, and merge it. The merge deploys code only.
 3. An operator runs `infra/apply.sh` with the `ALLOW_DESTROY` above. The plan shows the two task definitions replaced
    with the new value.
-4. Roll the services (`infra/ecs-deploy.sh <running tag>`), or let the next merge deploy it.
+4. The apply rolls the services out, waiting for the smoke and the deploy check.
 5. Check the logs. Each new node saves camel-builder's definition once, on first use, and camelRun applies a new
    revision to every live builder (`builder_definition_applied`, with `failed: 0`). A bot's agents move to a new
    `BOT_MODEL` at their next send (`agent_model_followed`), and `ctx.ai` uses it from the next call.
@@ -195,9 +196,10 @@ has changed in production, so a mistaken apply is undone by applying the previou
 
 | Limit | Default | Where |
 |---|---|---|
-| A bot's AI a UTC day (`ctx.ai`, agents, transcribe, images) | $1 a bot, `AI_DAILY_USD` | camelRun's end-user credits ("End-user credits" below). Past it camelRun refuses a call or cuts a run, and the bot is told its day's budget is used |
+| A bot's AI a UTC day (`ctx.ai`, agents, transcribe, images) | $1 a bot, `AI_DAILY_USD` (production's `app_env`: $1 since paid credits launched, 2026-10-29; $5 before) | camelRun's end-user credits ("End-user credits" below). Past it the owner's paid credits pay, if they have any; else camelRun refuses a call or cuts a run, and the bot is told its day's budget is used |
 | One person's bots, raised | up to $50 a bot | `scripts/ops.ts budget <user> <usd>`, operators only, when the person asked; `default` takes it back. Recorded as `ai_budget_set` |
-| A person's camel-builder a UTC day | $50, `BUILDER_DAILY_USD`; and at most 120 messages in 10 minutes | Its previews and drawings count too. There is no per-person override. A hit opens the `builder_budget` finding (product signal) |
+| A person's camel-builder a UTC day | $1 in production (`BUILDER_DAILY_USD` in `app_env`, since paid credits launched, 2026-10-29; the code's default is $50); and at most 120 messages in 10 minutes | Its previews and drawings count too. Past it their paid credits pay, if they have any. There is no per-person override. A hit opens the `builder_budget` finding (product signal) |
+| A person's paid credits a UTC day | 500 credits ($5 charged), with `CREDIT_SKUS` | camelRun's `dailyLimit`; only the `builder` and `bot:*` buckets may spend paid credit (`bucketLimits`, each up to the same 500; every other bucket 0). "Paid credits" below |
 | camelRun tenant's month | $10,000 (`CAMELRUN_MONTHLY_CAP_USD`, camelRun's `maxMonthlyCost`) | The watcher warns at 50% and alerts at 80% (`camelrun_spend`). At the cap every model call fails |
 | camelRun tenant's definitions | 5,000 (`CAMELRUN_DEFINITIONS_LIMIT`; camelRun's per-tenant limit, 200 until qaml-ai/run#187) | The watcher warns at 80% and alerts at 95% (`camelrun_definitions`), and on any refusal (`agent_definitions`). At the limit releases with new agents fail; `scripts/ops.ts definitions --apply` frees unused ones |
 | camelRun tenant's busy agents | camelRun's `maxAgents` for the tenant (`AGENT_MAX_AGENTS_PER_TENANT` without one): agents running at once | The watcher warns at 80% and alerts at 95% of the day's peak (`camelrun_busy`), and on its refusals (`camelrun_busy_refused`); turns are refused as busy |
@@ -233,6 +235,51 @@ the older ones, 2026-10-16). Each node sets the allowances as it starts, in the 
 - The dashboard's spend keeps its sources: bots' and previews' costs are still recorded as they end (`bot_ai_spend`,
   `builder_preview_spend`: records only; they refuse nothing), and camel-builder's day is read from camelRun's
   `builder` bucket (less previews' row).
+
+### Paid credits (`CREDIT_SKUS`)
+
+People buy AI credit in Discord (Premium Apps: three packs and the camelBot Plus plan; the design and its numbers are
+[docs/paid-credits.md](../paid-credits.md)). **Off until `CREDIT_SKUS` is set**; unset, nothing offers, grants or
+charges credits, and camelRun's settings are sent as before.
+
+- **The free amounts**: a UTC day's `builder` allowance (`BUILDER_DAILY_USD`) and each bot's (`AI_DAILY_USD`) come
+  first. The launch sets both to $1 in the same apply as `CREDIT_SKUS` (docs/paid-credits.md, "Switching it on").
+- **Credits**: 1 credit is 1 US cent of what we charge, 10,000 of camelRun's balance units (micro-USD). With
+  `CREDIT_SKUS` set, each node also sends camelRun paid credits' settings as it starts (src/app/credits.ts): spend
+  past a free amount is charged at cost +75% (`markupBps` 7500), at most 500 credits a person a UTC day
+  (`dailyLimit`), and only camel-builder and bots may spend it (`bucketLimits`: `*` 0). Unset again, a node leaves
+  those as they are: the rollback of a launch is the free amounts back, and the SKUs unpublished.
+- **`CREDIT_SKUS`**: `pack500:<sku id>,pack1000:<sku id>,pack2500:<sku id>,plan:<sku id>`; production's is
+  `pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534`
+  (the camelBot app 1556800379226951682). A malformed value stops the node. The node holding the purchases lease
+  checks Discord lists each id with its type (3 for a pack, 5 for the plan): a wrong one's purchases wait, and it says
+  so (`credit_skus_wrong` in the logs and ops events, `skus_wrong_at` in the `purchases` tool).
+- **How a purchase becomes credit** (src/app/purchases.ts): Discord sends entitlement and subscription events on
+  shard 0, on a gateway task; it writes each to `credit_events` and goes on. The node holding the `ops:purchases`
+  lease (any node) grants it in seconds: a pack's credits then its consume, a plan month's 1,250 credits after taking
+  away what was left of the last month, what was granted back on a refund. Every 5 minutes it reconciles with
+  Discord's lists, so a missed event is made up. Every camelRun entry has a key (`discord:<entitlement>`,
+  `discord-plan:<subscription>:<period start>`, `discord-plan-expire:…`, `discord-refund:<entitlement>`,
+  `discord-refund-debt:<entitlement>`), so nothing is granted twice. A refund of credits already spent leaves the
+  balance below zero (owed), and the person's next purchase repays it. Application Test Mode purchases are granted,
+  and recorded as tests.
+- **Seeing purchases**: the ops tool `purchases` (the ops MCP connector, or `GET /api/ops/purchases` with the team's
+  session; not with an `OPS_READ_TOKEN`): by UTC day, packs sold by product, plan starts and renewals, credits
+  granted, expired and spent, refunds and what they took back, gross at list price; Test Mode purchases (`tests`)
+  and the team's own (`team`: Discord gives the app's team its products at $0, so theirs are real purchases, never
+  sales) apart; and now, live plans, events waiting or failing, packs not consumed. One person: `scripts/ops.ts budget <user>` shows their
+  balance and ledger (each entry's key names its purchase). The records are `credit_purchases`,
+  `credit_plan_months`, `credit_subscriptions`, `credit_events` and `credit_spends` (migrations/134_paid_credits.sql).
+  The /ops **Money** tab (the ops tool `money`, src/ops/money.ts) has the money side: sales by product and what we
+  keep after Discord's cut, buyers, camelBot Plus, refunds, paid AI against its cost, the AI bill, credits held and
+  bots without the line; balances and paid spend are copied from camelRun by the watcher
+  ([observability.md](observability.md#money-kept-by-day)).
+- **Logs**: `purchase_granted`, `plan_month_granted`, `plan_month_expired`, `plan_ended`, `purchase_refunded` (an
+  error line when the balance had less than was granted: the rest is owed), `purchase_event_failed`,
+  `purchase_event_abandoned` (an event that failed 30 times, given up; an ops event too: the reconciler still grants
+  what Discord lists), `purchase_consume_failed`, `credit_spent`, `credit_skus_wrong`, `buy_buttons_refused` (Discord
+  refused a message's buy buttons: it went again with the store's link), and `purchases_reconciled` (a metric) each
+  round of the reconciler.
 
 ### Voice calls (`VOICE`)
 

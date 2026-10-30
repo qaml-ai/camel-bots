@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import type { AgentInput } from "@camelai/run";
+import { endUserCredit, type AgentInput } from "@camelai/run";
 import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { resumeId } from "../app/builder-dm.ts";
 import { REFUSAL_MESSAGE, providerRefusal } from "../app/refusal.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, led, type Builder } from "./builder.ts";
-import { creditRefused } from "../app/credits.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, capReached, led, type Builder } from "./builder.ts";
+import { creditRefused, creditStopped, refusedAtStart } from "../app/credits.ts";
+import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { ownWords, releaseTeamMessages, type TeamMessage } from "./team-messages.ts";
 import type { Bots } from "./bots.ts";
@@ -61,6 +62,11 @@ export interface McpConfig {
   helloOffer?(owner: string, bot: string, resumed: boolean): Promise<void>;
   /** How long a tool waits for camel-builder's turn before answering that it is still working (40 s). */
   turnWaitMs?: number;
+  /**
+   * Paid credits (docs/paid-credits.md), there only when CREDIT_SKUS is set: a used-up camel-builder day says so in the
+   * free AI's words, with the store's link (credits are bought in Discord). Absent, as before.
+   */
+  paidCredits?: PaidCredits;
 }
 
 /** The tools, in the order tools/list gives them (plugins/chatgpt/build.ts checks the review cases name only these). */
@@ -144,9 +150,17 @@ const botArg = z.string().trim().min(1).max(64).describe("The bot's name (as lis
 const clip = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
 
 export function createMcp(config: McpConfig): (request: Request) => Promise<Response> {
-  const { db, oauth, bots, builder, camelRun, publicUrl } = config;
+  const { db, oauth, bots, builder, camelRun, publicUrl, paidCredits } = config;
   const turnWaitMs = config.turnWaitMs ?? 40_000;
   const origin = new URL(publicUrl).origin;
+
+  /**
+   * camel-builder's day used up, as camelRun said why (`reason`): with paid credits on, and not at the day's cap (when
+   * buying doesn't help until midnight UTC), where credits are bought follows: the store, a link that opens anywhere.
+   */
+  const withStore = (text: string, reason: string | null | undefined) =>
+    paidCredits && !capReached(reason) ? `${text} Credits are bought in Discord, in camelBot's store: ${storeUrl(paidCredits.applicationId)}` : text;
+  const dayUsed = (reason: string | null | undefined) => withStore(builderDayUsed(paidCredits, reason, builder.limits.dailyUsd), reason);
 
   /** The person's bot named `ref` (its id, or its name with or without @). */
   const botOf = async (owner: Owner, ref: string) => {
@@ -377,6 +391,13 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
         if (resumed) { current = resumed.id; continue; }
         return { requestId, status: "done", ...(reply ? { reply } : {}), note: "What camel-builder asked was closed unanswered." };
       }
+      // With paid credits on, a turn camelRun's end-user credit stopped (as it started, or mid-way): what it wrote, then
+      // the free AI's words and where credits are bought, not camelRun's own words. Another spend limit (the tenant's
+      // monthly cap) is not the person's day: it fails as before, with nothing to buy.
+      const result = record.outcome?.result;
+      if (paidCredits && (creditStopped(result) || refusedAtStart(record.outcome?.error) === "budget")) {
+        return { requestId, status: "done", reply: reply ?? "", ...await presentedFiles(agent, result), note: dayUsed(endUserCredit(result)?.reason) };
+      }
       const failed = record.status === "failed" || record.outcome?.error || record.outcome?.result?.error;
       if (failed && providerRefusal(record.outcome?.result?.error)) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: REFUSAL_MESSAGE };
       if (failed) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: String(record.outcome?.result?.error ?? record.outcome?.error ?? record.error ?? "camel-builder's turn failed") };
@@ -395,7 +416,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     let agent = await builder.ensureAgent(owner.id);
     const refused = await builder.admit(owner.id, agent, "mcp");
     // Builder.admit's two refusals: its rate ("That's N messages in M minutes"), else the day's credits.
-    if (refused) throw new ToolError(refused, /^That's \d+ messages/.test(refused) ? "rate" : "credits");
+    if (refused) throw new ToolError(refused.credit ? withStore(refused.text, refused.credit) : refused.text, refused.credit ? "credits" : "rate");
     // Other keys are hidden, and the message goes on without them; the person is told (the conversation still has them).
     const masked = maskSecrets(raw, { discordTokens: false });
     const text = masked.text;
@@ -422,7 +443,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const status = (error as { status?: number }).status;
       console.error(JSON.stringify({ type: "mcp_builder_send_failed", owner: owner.id, status, error: (error as Error).message }));
       // camelRun's end-user credit (src/app/credits.ts): the person's camel-builder day is used.
-      if (creditRefused(error)) throw new ToolError(dailyBuilderLimit(builder.limits.dailyUsd), "credits");
+      if (creditRefused(error)) throw new ToolError(dayUsed(endUserCredit(error)?.reason), "credits");
       throw new ToolError(status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
         : status === 429 ? "camel-builder is busy; try again in a moment." : "camel-builder couldn't be reached. Try again in a minute.", status === 402 ? "service_limit" : status === 429 ? "busy" : "unreachable");
     }

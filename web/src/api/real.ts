@@ -1,3 +1,4 @@
+import { referralsSchema, referralInviteSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
@@ -6,7 +7,7 @@ import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  opsActiveDaySchema, opsBlockerDaysSchema, opsBlockersSchema, opsBotCohortSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema,
+  opsActiveDaySchema, opsBlockerDaysSchema, opsBlockersSchema, opsBotCohortSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsMoneySchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema,
   opsUserSchema,
   emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, botSecretSchema, botSecretsSchema, helloSchema, helloResultSchema,
 } from "./types";
@@ -39,6 +40,8 @@ const rowsOf = <T extends z.ZodType>(row: T) => z.object({ rows: z.array(row) })
 
 export const realApi: Api = {
   mode: "real",
+  referrals: () => json(referralsSchema, "GET", "/api/referrals"),
+  referralInvite: (code) => json(referralInviteSchema, "GET", `/api/referrals/invite/${enc(code)}`),
   async me() {
     try {
       return await json(meSchema, "GET", "/api/me");
@@ -246,6 +249,7 @@ export const realApi: Api = {
   saveServerProfile: (id, patch) =>
     patch === null ? json(serverProfileSchema, "DELETE", `/api/bots/${enc(id)}/profile`) : json(serverProfileSchema, "PUT", `/api/bots/${enc(id)}/profile`, patch),
   setBotApp: (botId, appId) => json(botSchema, "PUT", `/api/bots/${enc(botId)}/app`, { appId }),
+  setMadeWith: (id, shown, expect) => json(botSchema, "PUT", `/api/bots/${enc(id)}/made-with`, { shown, ...(expect === undefined ? {} : { expect }) }),
 
   ops: {
     users: async () => (await json(rowsOf(opsUserSchema), "GET", "/api/ops/users")).rows,
@@ -265,6 +269,7 @@ export const realApi: Api = {
     actives: async (days) => (await json(rowsOf(opsActiveDaySchema), "GET", `/api/ops/actives?days=${days}`)).rows,
     botCohorts: async (weeks) => (await json(rowsOf(opsBotCohortSchema), "GET", `/api/ops/bot_cohorts?weeks=${weeks}`)).rows,
     spend: (days, team) => json(opsSpendSchema, "GET", `/api/ops/spend?days=${days}${team ? "&team=true" : ""}`),
+    money: (days) => json(opsMoneySchema, "GET", `/api/ops/money?days=${days}`),
     reports: async (days) => (await json(rowsOf(opsReportSchema), "GET", `/api/ops/reports?days=${days}`)).rows,
     blockers: (days) => json(opsBlockersSchema, "GET", `/api/ops/blockers?days=${days}`),
     blockerDays: async (days) => (await json(opsBlockerDaysSchema, "GET", `/api/ops/blockers?days=${days}&parts=days`)).days,

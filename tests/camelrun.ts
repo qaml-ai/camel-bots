@@ -29,6 +29,12 @@
 //   "prefix*", else "*", the person's own over the tenant's) first, then their balance. A call is refused (402
 //   END_USER_CREDIT) when nothing is left to hold; a stateless run holds what is left, up to its cost, for `runMs`, and
 //   one that costs more is cut there (code end_user_credit), charged what it held: concurrent runs never both see it.
+//   Paid spend (past the allowance) is charged with the tenant's markupBps. The tenant's own entries
+//   (POST /v1/end-users/:id/entries: grant, refund, adjustment) are idempotent by key (the same entry again is
+//   `replayed`; another with that key a 409 IDEMPOTENCY_CONFLICT); a refund takes at most the balance (409
+//   INSUFFICIENT_BALANCE with `refundable`, taking nothing); an adjustment checks no balance and may take it below 0.
+//   GET /v1/end-users/:id/days answers each UTC day's spend by bucket and what entries moved, newest first; a person's
+//   `today.paidSpent` is what the balance paid today (charged).
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -150,7 +156,10 @@ export function promptRefusal(body: any): { status: number; code: string; error:
 export interface FakeEndUser {
   id: string; balance: number; allowances: Record<string, number>; dailyLimit: number | null;
   spent: Record<string, number>; held: Record<string, number>; ledger: Array<Record<string, any>>;
+  /** By UTC day: what each bucket spent (free, raw; paid, charged) and what the tenant's entries moved. */
+  days: Map<string, FakeEndUserDay>;
 }
+export interface FakeEndUserDay { buckets: Map<string, { freeRaw: number; paidCharged: number; writtenOff: number }>; granted: number; refunded: number; adjusted: number; entries: number }
 
 export type FakeCamelRun = Awaited<ReturnType<typeof fakeCamelRun>>;
 
@@ -203,15 +212,24 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const toolCalls: FakeToolCall[] = [];
   /** End-user credits: the tenant's settings, its end users by id, and how long a metered stateless run holds its credit. */
   const credits = {
-    settings: { enabled: false, allowances: {} as Record<string, number>, dailyLimit: null as number | null, markupBps: 0, lowBalance: null as number | null, updatedAt: null as number | null },
+    settings: { enabled: false, allowances: {} as Record<string, number>, bucketLimits: {} as Record<string, number>, dailyLimit: null as number | null, markupBps: 0, lowBalance: null as number | null, updatedAt: null as number | null },
     users: new Map<string, FakeEndUser>(),
     runMs: 0,
   };
   const endUser = (id: string): FakeEndUser => {
     let user = credits.users.get(id);
-    if (!user) credits.users.set(id, user = { id, balance: 0, allowances: {}, dailyLimit: null, spent: {}, held: {}, ledger: [] });
+    if (!user) credits.users.set(id, user = { id, balance: 0, allowances: {}, dailyLimit: null, spent: {}, held: {}, ledger: [], days: new Map() });
     return user;
   };
+  /** A person's UTC day (today unless `at` says otherwise), made when first touched. */
+  const dayOf = (user: FakeEndUser, at = Date.now()) => {
+    const day = new Date(at).toISOString().slice(0, 10);
+    let found = user.days.get(day);
+    if (!found) user.days.set(day, found = { buckets: new Map(), granted: 0, refunded: 0, adjusted: 0, entries: 0 });
+    return found;
+  };
+  /** The tenant's entries by key (camelRun keys them per tenant): whose, what kind, how much they moved, and the entry. */
+  const entries = new Map<string, { endUser: string; kind: string; moved: number; reference: string | undefined; entry: Record<string, any> }>();
   const allowanceOf = (user: FakeEndUser, bucket: string) => {
     const merged: Record<string, number> = { ...credits.settings.allowances, ...user.allowances };
     if (Object.hasOwn(merged, bucket)) return merged[bucket]!;
@@ -226,7 +244,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const endUserView = (user: FakeEndUser, buckets: string[]) => ({
     id: user.id, enabled: credits.settings.enabled, balance: user.balance, held: 0, available: Math.max(0, user.balance), dailyLimit: user.dailyLimit ?? credits.settings.dailyLimit,
     markupBps: credits.settings.markupBps, overrides: { allowances: user.allowances, dailyLimit: user.dailyLimit },
-    today: { day: new Date().toISOString().slice(0, 10), paidSpent: 0, buckets: buckets.map(bucket => bucketDay(user, bucket)) },
+    today: { day: new Date().toISOString().slice(0, 10), paidSpent: [...(user.days.get(new Date().toISOString().slice(0, 10))?.buckets.values() ?? [])].reduce((sum, spent) => sum + spent.paidCharged, 0), buckets: buckets.map(bucket => bucketDay(user, bucket)) },
   });
   /** What the subject's bucket can still hold now (allowance left, then balance), or null when credits are off or there is no subject. */
   const creditLeft = (subject: unknown, bucket: string): number | null => {
@@ -237,13 +255,18 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const creditRefusal = (subject: string, bucket: string): [number, unknown] =>
     [402, { error: `This end user has used today's allowance for ${bucket}, and their balance is $0.00`, code: "END_USER_CREDIT", endUser: subject, bucket, reason: "balance" }];
   /** Charge `micro` to the subject's bucket, recorded as a usage entry. */
-  const charge = (subject: string, bucket: string, micro: number, kind: string) => {
+  const charge = (subject: string, bucket: string, micro: number, kind: string, at = Date.now()) => {
     const user = endUser(subject);
     const before = bucketDay(user, bucket).allowanceLeft;
     user.spent[bucket] = (user.spent[bucket] ?? 0) + micro;
     const covered = Math.min(before, micro);
-    user.balance -= micro - covered;
-    user.ledger.unshift({ id: user.ledger.length + 1, kind: "usage", amount: -(micro - covered), raw: micro, allowance: covered, bucket, key: `usage_${randomBytes(4).toString("hex")}`, reference: null, metadata: { kind }, balanceAfter: user.balance, createdAt: Date.now() });
+    // Paid spend at the tenant's markup.
+    const paid = Math.round((micro - covered) * (10_000 + credits.settings.markupBps) / 10_000);
+    user.balance -= paid;
+    const day = dayOf(user, at).buckets;
+    const spentDay = day.get(bucket) ?? { freeRaw: 0, paidCharged: 0, writtenOff: 0 };
+    day.set(bucket, { ...spentDay, freeRaw: spentDay.freeRaw + covered, paidCharged: spentDay.paidCharged + paid });
+    user.ledger.unshift({ id: user.ledger.length + 1, kind: "usage", amount: -paid, raw: micro, allowance: covered, bucket, key: `usage_${randomBytes(4).toString("hex")}`, reference: null, metadata: { kind }, balanceAfter: user.balance, createdAt: at });
   };
   /** By key (the upsert's Idempotency-Key). */
   const definitions = new Map<string, FakeDefinition>();
@@ -372,9 +395,51 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     if (path === "/v1/me") return [200, { tenant: TENANT, via: "key", defaultModel: "anthropic/claude-sonnet-5" }];
     if (path === "/v1/end-user-settings" && method === "GET") return [200, credits.settings];
     if (path === "/v1/end-user-settings" && method === "PUT") {
-      for (const key of ["enabled", "allowances", "dailyLimit", "markupBps", "lowBalance"] as const) if (body?.[key] !== undefined) (credits.settings as any)[key] = body[key];
+      for (const key of ["enabled", "allowances", "bucketLimits", "dailyLimit", "markupBps", "lowBalance"] as const) if (body?.[key] !== undefined) (credits.settings as any)[key] = body[key];
       credits.settings.updatedAt = Date.now();
       return [200, credits.settings];
+    }
+    const entryPath = /^\/v1\/end-users\/([^/]+)\/entries$/.exec(path);
+    if (entryPath && method === "POST") {
+      const id = decodeURIComponent(entryPath[1]!);
+      const { kind, amount, key, reference, metadata } = body ?? {};
+      if (!["grant", "refund", "adjustment"].includes(kind)) refuse(400, "invalid_request", "kind must be one of grant, refund, adjustment");
+      if (!Number.isSafeInteger(amount) || amount === 0 || (kind !== "adjustment" && amount < 1)) refuse(400, "invalid_request", "amount must be a whole number of micro-USD (above 0 but for an adjustment), not 0");
+      if (typeof key !== "string" || !key.trim() || key.length > 255) refuse(400, "invalid_request", "key is the entry's idempotency key: a string of 1-255 characters");
+      const moved = kind === "refund" ? -amount : amount;
+      const existing = entries.get(key);
+      if (existing) {
+        if (existing.endUser !== id || existing.kind !== kind || existing.moved !== moved || existing.reference !== reference) refuse(409, "IDEMPOTENCY_CONFLICT", "This key was used for another entry");
+        return [200, { entry: existing.entry, replayed: true }];
+      }
+      const user = endUser(id);
+      // A refund returns credit the user has: at most their balance (the fake holds no paid credit for calls in flight).
+      const refundable = Math.max(0, user.balance);
+      if (kind === "refund" && amount > refundable) return [409, { error: "A refund may return at most the balance not held by calls in flight", code: "INSUFFICIENT_BALANCE", refundable }];
+      user.balance += moved;
+      const entry = { id: user.ledger.length + 1, kind, amount: moved, raw: 0, allowance: 0, writtenOff: 0, bucket: null, key, reference: reference ?? null, metadata: metadata ?? {}, balanceAfter: user.balance, createdAt: Date.now() };
+      user.ledger.unshift(entry);
+      entries.set(key, { endUser: id, kind, moved, reference, entry });
+      const day = dayOf(user);
+      if (kind === "grant") day.granted += amount;
+      else if (kind === "refund") day.refunded += amount;
+      else day.adjusted += amount;
+      day.entries++;
+      return [200, { entry, replayed: false }];
+    }
+    const daysPath = /^\/v1\/end-users\/([^/]+)\/days$/.exec(path);
+    if (daysPath && method === "GET") {
+      const user = endUser(decodeURIComponent(daysPath[1]!));
+      const limit = Math.min(Math.max(Number(query.get("limit") ?? 31) || 31, 1), 100);
+      const to = query.get("to") ?? new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+      const from = query.get("from") ?? "0000-01-01";
+      const found = [...user.days.entries()].filter(([day]) => day >= from && day < to).sort(([a], [b]) => (a < b ? 1 : -1)).map(([day, record]) => {
+        const buckets = [...record.buckets.entries()].filter(([, spent]) => spent.freeRaw || spent.paidCharged || spent.writtenOff).map(([bucket, spent]) => ({ bucket, ...spent }));
+        const total = (field: "freeRaw" | "paidCharged" | "writtenOff") => buckets.reduce((sum, bucket) => sum + bucket[field], 0);
+        return { day, freeRaw: total("freeRaw"), paidCharged: total("paidCharged"), writtenOff: total("writtenOff"), granted: record.granted, refunded: record.refunded, adjusted: record.adjusted, entries: record.entries, buckets };
+      });
+      const page = found.slice(0, limit);
+      return [200, { days: page, ...(found.length > limit ? { next: page.at(-1)!.day } : {}) }];
     }
     const endUserPath = /^\/v1\/end-users\/([^/]+)(\/ledger)?$/.exec(path);
     if (endUserPath && method === "GET" && endUserPath[2]) return [200, { entries: endUser(decodeURIComponent(endUserPath[1]!)).ledger.slice(0, Number(query.get("limit") ?? 50)) }];
@@ -836,6 +901,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
 
   return {
     url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, voiceSessions, images, decisions, settings, model, credits, endUser,
+    /** Charge `micro` (raw cost) to a person's bucket, as a model call would (on the day of `at`, now by default): its allowance first, then their balance at the markup. */
+    charge: (subject: string, bucket: string, micro: number, at?: number) => charge(subject, bucket, micro, "test", at),
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
     fail: (method: string, path: RegExp, status = 500, code?: string) => { faults.push({ method, path, status, ...(code ? { code } : {}) }); },
     /** Refuse every request of `method` to a path matching `path` with `status` until `heal` (camelRun down). */

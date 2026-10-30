@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Runs on camel-devbox, started by scripts/devbox-test: ci-run <run id> [command ...]. See docs/ci.md#devbox-tests.
+# Tests refs/devbox/<run id> of ~/camelbots-ci/repo.git in a fresh checkout with its own Postgres. Output goes to
+# ~/camelbots-ci/runs/<run id>.log and the exit status to <run id>.status. Everything else is removed at the end
+# unless KEEP=1; a later run removes whatever a killed or kept run left once it is 12 hours old.
+set -euo pipefail
+id=${1:?usage: ci-run <run id> [command ...]}; shift
+[[ $id =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]+$ ]] || { echo "bad run id: $id" >&2; exit 2; }
+root=$HOME/camelbots-ci
+repo=$root/repo.git
+runs=$root/runs
+dir=$runs/$id
+log=$runs/$id.log
+pg=camelbots-ci-pg-$id
+ref=refs/devbox/$id
+start=$SECONDS
+mkdir -p "$runs"
+exec >>"$log" 2>&1 </dev/null
+
+remove_run() { # <run id>: its container, checkout and ref
+  docker rm -f "camelbots-ci-pg-$1" >/dev/null 2>&1 || true
+  git -C "$repo" worktree remove --force "$runs/$1" >/dev/null 2>&1 || rm -rf "${runs:?}/$1"
+  git -C "$repo" update-ref -d "refs/devbox/$1" >/dev/null 2>&1 || true
+}
+cleanup() {
+  status=$?
+  trap - EXIT
+  if [[ ${KEEP:-0} == 1 ]]; then
+    echo "== kept checkout $dir, container $pg and $ref (KEEP=1)"
+  else
+    (flock 9; remove_run "$id") 9>"$root/repo.lock"
+  fi
+  echo "== exit $status; wall time $((SECONDS - start))s; log $log"
+  echo "$status" >"$runs/$id.status"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+echo "== camel-bots run $id; log $log"
+
+(
+  flock 9
+  # Remove what killed or kept runs left (run ids start with their UTC start time), then old logs and binaries.
+  stale=$(date -u -d '12 hours ago' +%Y%m%d-%H%M%S)
+  for old in $(git -C "$repo" for-each-ref --format='%(refname:lstrip=2)' refs/devbox/) \
+    $(find "$runs" -mindepth 1 -maxdepth 1 -type d -printf '%f\n') \
+    $(docker ps -a --format '{{.Names}}' --filter name=camelbots-ci-pg- | sed 's/^camelbots-ci-pg-//'); do
+    if [[ $old < $stale ]]; then remove_run "$old"; fi
+  done
+  git -C "$repo" worktree prune
+  find "$runs" -maxdepth 1 -type f -mtime +14 -delete
+  find "$root/v8-exec" -maxdepth 1 -type f -mtime +14 -delete 2>/dev/null || true
+  # Keep main current so that laptops push only their own commits.
+  timeout 60 git -C "$repo" fetch -q origin +refs/heads/main:refs/heads/main || echo '== could not fetch main from GitHub'
+  git -C "$repo" worktree add -q --detach "$dir" "$ref"
+) 9>"$root/repo.lock"
+cd "$dir"
+echo "== checkout $(git log --oneline -1)"
+
+export NVM_DIR=$HOME/.nvm
+set +u # nvm reads unset variables
+# shellcheck source=/dev/null
+. "$NVM_DIR/nvm.sh"
+nvm use --silent 22
+set -u
+export PATH=$HOME/.cargo/bin:$PATH
+export CI=1 TEST_DATABASE_PER_FILE=true TEST_CONCURRENCY=${TEST_CONCURRENCY:-8}
+unset TEST_SHARD
+
+# As .github/actions/test-postgres.
+docker run -d --name "$pg" --tmpfs /var/lib/postgresql/data \
+  -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 postgres:16-alpine \
+  -c max_connections=1000 -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null
+for ((i = 0; ; i++)); do
+  docker exec "$pg" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break
+  ((i < 60)) || { docker logs "$pg"; exit 1; }
+  sleep 1
+done
+address=$(docker port "$pg" 5432/tcp | head -n 1)
+export TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:${address##*:}/postgres
+echo "== Postgres on ${address##*:}; test concurrency $TEST_CONCURRENCY"
+
+npm ci --no-audit --no-fund
+npm run build:native
+# As .github/actions/v8-exec: reuse the binary built from identical sources, else build it in this checkout.
+key=$(git ls-files -s sandbox/v8-exec/Cargo.lock sandbox/v8-exec/Cargo.toml sandbox/v8-exec/rust-toolchain.toml \
+  sandbox/v8-exec/src | sha256sum | cut -c1-16)
+cached=$root/v8-exec/$key
+export AGENT_V8_EXEC=$dir/sandbox/v8-exec/target/release/v8-exec
+if [[ -x $cached ]]; then
+  echo "== v8-exec $key from cache"
+  install -D "$cached" "$AGENT_V8_EXEC"
+  touch "$cached"
+else
+  (cd sandbox/v8-exec && cargo build --release --locked)
+  install -D "$AGENT_V8_EXEC" "$cached.$id" && mv -f "$cached.$id" "$cached"
+fi
+
+if [[ $# -gt 0 ]]; then
+  printf '== command:'; printf ' %q' "$@"; printf '\n'
+  "$@"
+else
+  # .github/actions/ci-test (both shards in one run), then ci-web.
+  node --test scripts/ci-reuse.test.cjs
+  npm run typecheck
+  npm test
+  cd web
+  npm ci --no-audit --no-fund
+  npm run gen:api
+  git diff --exit-code -- src/api/openapi.gen.ts
+  npm test
+  npm run build
+fi

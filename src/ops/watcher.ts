@@ -13,6 +13,8 @@ import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 import type { EndUserCredits } from "../app/credits.ts";
 import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "./spend.ts";
+import { captureCreditDays } from "./money.ts";
+import type { ReferralSettings } from "./referrals-report.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 import { raisedText, safetyLimitsFrom } from "../shared/safety-limits.ts";
 import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } from "./after-signin.ts";
@@ -100,6 +102,7 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   slow_drain: "quiet",
   /** Self-healing attempts failing for our reasons (camelRun, the database, unreadable code), not the fixes' (src/ops/healer.ts). */
   heal_errors: "product_signal",
+  referral_spike: "product_signal",
 });
 
 /**
@@ -113,6 +116,7 @@ export const classOf = (finding: Pick<Finding, "check" | "class">): FindingClass
 
 /** Every threshold, in one place; docs/operations/observability.md explains each. */
 export const THRESHOLDS = Object.freeze({
+  referralSpike: { claims: 10, budgetShare: 0.8 },
   /**
    * Agent turns across all bots and previews failing before they ran (camelRun's record has an error: "The agent could
    * not run this turn"): at least `failures` in `windowMin`, and over `rate` of the turns that ended then.
@@ -349,12 +353,32 @@ export interface Finding {
  * Every check, now. `camelRun` lets the builder check read failed turns from recent builders' histories. `team`: the
  * team's Discord user ids (OPS_MCP_USERS), whose accounts aren't sign-ups.
  */
-export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date; team?: string[] } = {}): Promise<Finding[]> {
+export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date; team?: string[]; referrals?: ReferralSettings } = {}): Promise<Finding[]> {
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now)]);
   return results.flat();
+}
+
+/** A referral burst or a nearly reserved monthly budget. Review only; never changes a grant. */
+export async function referralSpike(db: Db, settings?: ReferralSettings, now = new Date()): Promise<Finding[]> {
+  if (!settings || settings.mode === "off") return [];
+  const month = now.toISOString().slice(0, 7) + "-01";
+  const [claims, reserved] = await Promise.all([
+    db.query(`select referrer, count(*)::int as claims from referrals
+      where claimed_at > $1::timestamptz - interval '24 hours' and claimed_at <= $1
+      group by referrer having count(*) > $2 order by claims desc, referrer`, [now, THRESHOLDS.referralSpike.claims]),
+    db.query(`select (count(*) filter (where friend_month = $1) + count(*) filter (where referrer_month = $1))::int * 500 as credits
+      from referrals`, [month]),
+  ]);
+  const credits = reserved.rows[0].credits;
+  const budget = settings.monthlyUsd * 100;
+  if (!claims.rows.length && credits <= budget * THRESHOLDS.referralSpike.budgetShare) return [];
+  return [{ key: "referral_spike", check: "referral_spike", severity: "warn",
+    summary: `Referrals: ${claims.rows.length} referrers above 10 claims in 24 h; ${credits}/${budget} monthly credits reserved`,
+    detail: { referrers: claims.rows.slice(0, 20), referrer_count: claims.rows.length, month, reserved_credits: credits, budget_credits: budget },
+  }];
 }
 
 /**
@@ -1384,6 +1408,7 @@ export function fixFor(check: string, detail: Record<string, unknown> | null): s
     case "inbox_backlog": case "inbox_retries": case "inbox_dropped": return "scripts/ops.ts inbox";
     case "builder_tool": case "builder_turns": case "builder_mistakes": case "http_5xx": return "scripts/ops.ts errors --since 24h";
     case "ai_calls_failing": case "bots_failing_wide": case "end_user_credits": return "scripts/ops.ts errors --since 1h";
+    case "referral_spike": return "scripts/ops.ts referrals";
     case "heal_errors": return "scripts/ops.ts heal --attempts";
     case "voice_latency": case "voice_errors": return "scripts/ops.ts voice --since 1h";
     case "gateway": case "gateway_missing": case "slow_drain": case "camelrun_spend": case "camelrun_busy": case "guild_count": case "privileged_intents": return "scripts/ops.ts health";
@@ -1539,6 +1564,9 @@ export interface WatcherOptions {
   external?: ExternalReads;
   /** camelRun's end-user credits, which camel-builder's spend is read from (captureBuilderSpend). */
   credits?: EndUserCredits;
+  /** Paid credits are on (CREDIT_SKUS): people's balances and paid spend are read from `credits` too (captureCreditDays). */
+  paid?: boolean;
+  referrals?: ReferralSettings;
   /** The team's Discord user ids (OPS_MCP_USERS): their accounts aren't sign-ups. */
   team?: string[];
   /**
@@ -1645,7 +1673,7 @@ export class OpsWatcher {
     this.startSpendCapture();
     this.startBotRollup();
     this.startHeal();
-    const found = await detect(db, { ...(camelRun ? { camelRun } : {}), ...(team ? { team } : {}) });
+    const found = await detect(db, { referrals: this.options.referrals, ...(camelRun ? { camelRun } : {}), ...(team ? { team } : {}) });
     const { opened, resolved } = await reconcile(db, found);
     let emailed = { opened: 0, resolved: 0 };
     try { emailed = await notify(db, this.options.mail, this.options.publicUrl); }
@@ -1730,7 +1758,8 @@ export class OpsWatcher {
   /**
    * The spend tool's reads, by the lease holder each round, in the background so a slow camelRun never holds up the
    * checks: once, camelRun's meter a year back (backfillUsage); then camel-builder's spend, from camelRun's end-user
-   * credits while the day lasts (captureBuilderSpend), a camelRun read at a time.
+   * credits while the day lasts (captureBuilderSpend), a camelRun read at a time; and while paid credits are on, the
+   * balances and paid spend the money tool shows (captureCreditDays).
    */
   private startSpendCapture() {
     const { credits, db } = this.options;
@@ -1744,6 +1773,11 @@ export class OpsWatcher {
       if (credits && !this.stopping.signal.aborted) {
         await captureBuilderSpend(db, (owner, signal) => creditBuilderSpent(db, credits, owner, signal), { signal: this.stopping.signal })
           .catch(error => console.error(JSON.stringify({ type: "builder_spend_capture_failed", error: clip(error, 200) })));
+      }
+      if (credits && this.options.paid && !this.stopping.signal.aborted) {
+        const reads = { list: credits.endUsers.list.bind(credits.endUsers), days: credits.days.bind(credits) };
+        await captureCreditDays(db, reads, { team: this.options.team, signal: this.stopping.signal })
+          .catch(error => console.error(JSON.stringify({ type: "credit_days_capture_failed", error: clip(error, 200) })));
       }
     })().finally(() => { this.capturing = undefined; });
   }

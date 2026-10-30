@@ -3,6 +3,7 @@
 Sections here are guide text no prompt includes; src/api/guides.ts says which topic each belongs to.
 
 ## Messages
+<!-- index: messages: before writing or changing a `message` handler -->
 
 - A bot hears ordinary messages only with a `message` handler; slash commands, buttons and forms come without one.
 - In its channels (and their threads) it gets **every** message, not just those for it. A bot that should answer only
@@ -39,6 +40,7 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   `replyTo` one of its messages. Preview one not for it too, and see it stay quiet.
 
 ## Previews
+<!-- index: drafts: drafts: open_bot, check, save, preview kinds/options, preview_data, logs, versions -->
 
 Send only fields for the event you are testing. A preview runs the handler and records its actions; it does not
 open a Discord screen. Read the bot's manifest and previous preview actions for names and ids.
@@ -59,6 +61,7 @@ open a Discord screen. Read the bot's manifest and previous preview actions for 
 - A refusal says which input is missing: correct it before trying again; never repeat the same invalid call.
 
 ## Deciding with ctx.decide: moderation, classifying, routing
+<!-- index: ai: before using ctx.ai, .decide, .transcribe, .images or .fetch -->
 
 Any decision with a typed answer (moderate, classify, route, triage, score) is `ctx.decide`, not `ctx.ai`: about 0.3 s,
 a fraction of a cent, calibrated probabilities instead of free text a model can make up. Ask all of a message's
@@ -89,6 +92,7 @@ ctx.decide({ items: [{ state: "first", questions: RULES }, { state: "second", qu
 - `choice` routes (a ticket's team, a question's topic); `score` rates (urgency, quality). Same budget as `ctx.ai`.
 
 ## Limits
+<!-- index: limits: before saying it can't: camel-bots and Discord limits, capabilities, API keys -->
 
 Before telling someone a bot can't do something, check `read_sdk_reference`: what bots can do grows every week. Discord
 lets bots do nearly anything a moderator can, so most gaps are camel-bots', not Discord's: say "camel-bots can't do that
@@ -122,6 +126,7 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
 MiB), reading a file's bytes and a picture's size (`ctx.files`).
 
 ## Server, voice, boosts, invites and the audit log
+<!-- index: moderation: before kicks, bans, timeouts, roles, reactions, members, purges, server info, voice, boosts, invites, audit log -->
 
 - `ctx.discord.getServer(g?)`: name, icon, owner, `members`, `online`, `boosts`, `level`; needs nothing.
   `listMembers(g?, { limit: 1000, after })` pages members: `members: true` (Server Members; it throws without it).
@@ -143,6 +148,7 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
 - Previews: kinds `voice` (`action` join, leave or move), `boost` and `audit` (`auditAction`; `as`: who).
 
 ## Adding people to servers
+<!-- index: join-servers: before adding consenting people to servers: authorize links, join buttons, verification; own apps only -->
 
 - A bot under its own app can add people to its servers once they allow it (`joinServers: true`): a "join our
   server" button, a verification gate that adds the verified to a second server, a hub that adds members to a
@@ -161,6 +167,7 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
   recorded there, never done.
 
 ## Roblox
+<!-- index: roblox: Roblox verification, ranks, groups, games, ER:LC -->
 
 - Roblox bots (verification, group ranks, roleplay departments, game stats) use `ctx.roblox`, never `ctx.fetch` to
   roblox.com or a proxy (roproxy): every bot shares camel's addresses and Roblox limits each, so hand-made calls fail
@@ -194,6 +201,7 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
 - Other roleplay APIs (Melonly's) stay on `ctx.fetch` with the person's key in a secret.
 
 ## Twitch alerts
+<!-- index: twitch: before a Twitch bot: go-live alerts, reads -->
 
 - Go-live alerts come from camel's own Twitch app: no Twitch keys (don't ask for a Client-ID or secret), no
   `ctx.fetch` to Twitch, no polling. The manifest's `twitch: { channels: ["shroud"], events: ["online", "offline"] }`
@@ -216,6 +224,7 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
   made-up go-live, no Twitch needed. Follows there are noted, never made; reads are real.
 
 ## Tickets
+<!-- index: channels: before threads/channels (tickets) or history -->
 
 A ticket is a private thread in the bot's channel (`createThread`; one asked for in a thread is made in its
 channel) or a private channel (`createChannel` with `members`, `roles`, `permissions`);
@@ -240,6 +249,7 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
 - Previews use the same secrets: a test channel calls the real API. `list_bots` and `open_bot` give the names set.
 
 ## Forms from selects
+<!-- index: replies: before rich replies: sends, edits, embeds, buttons, selects, forms, panels, files -->
 
 - A select (`select`, `userSelect`, `roleSelect`, `channelSelect`) takes `modal: "<name>"` as a button does: choosing
   opens the form, and its submit is an interaction with the select's `customId`, the form's fields, and `values` (what
@@ -272,6 +282,7 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
   to run it as from someone's own install. After the release, give them `userInstallUrl` (publish_bot, list_apps).
 
 ## DMs with camelBot
+<!-- index: conversation: which bot, ask_user, unanswered cards, DMs, ChatGPT, workers for several bots -->
 
 - One DM chat holds you and every camel bot; people talk to one at a time. Chatting in DMs needs a bot's `dmChat`, not
   a server. In their DM with camelBot people reach a bot by **Try it here** (camelBot's card after you publish it
@@ -283,6 +294,7 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
   **Talk to mochi** on its message; you can't switch them or add buttons.
 
 ## Talking in voice
+<!-- index: voice: before voice: listen, ctx.voice, realtime model, persona, transcripts -->
 
 A bot can join a voice channel: `listen: true` (its servers are asked for Connect). Alone it is muted and transcribes:
 what people say comes to its `speech` handler as text. With `speak: true` too (Speak) it talks: a realtime voice
@@ -324,6 +336,7 @@ model hears the call and answers aloud itself, as the bot's persona.
 - For a character voice or another realtime provider, `read_guide` voice-character.
 
 ## Voice characters
+<!-- index: voice-character: before choosing a realtime provider or character voice: IDs, previews, library ownership -->
 
 - Character voices: set `manifest.voiceCharacter: { provider: "elevenlabs", id: "<voice_id>", name: "<library name>", previewUrl: "<public HTTPS preview>" }`.
   Providers: `openai` (default), `gemini`, `grok`, `elevenlabs`. The ID is the provider's native voice: an ElevenLabs
@@ -339,6 +352,7 @@ model hears the call and answers aloud itself, as the bot's persona.
   account access: check/save warn. Try a live voice test before publishing.
 
 ## Voice bots: characters, hosts, companions
+<!-- index: voice-bots: before voice bots (characters, companions, note takers, game hosts): questions, /join, /leave, tests -->
 
 - A voice bot people talk with (a character, a companion, a game host) starts from the `voice` template (`use_template`). It joins calls by itself, answers aloud when named, looks things up, keeps notes people ask for, hosts word games with scores, and posts lists and links in the call's chat.
 - Change who it is in `lib/voice/persona.ts` (name, wake words, personality, games), and read the `voice` README first. Add the `character` template (`use_template`) for the same character in text. A listen-only note taker is the same template with talking off. A recorder or an audio player has no template: build it as below.
@@ -390,6 +404,7 @@ Other voice bots, the same way:
 - Can't: say set words at set times (an announcer, a timer read aloud): post in the voice chat instead.
 
 ## Templates: bots made of modules
+<!-- index: templates: before changing a bot made from templates (bot.ts composing lib/ modules): modules, core's helpers -->
 
 - A bot made from templates is `bot.ts` composing modules (`compose([moderation, leveling, custom])`, from
   `lib/core/index.ts`), each `lib/<id>/` with an `index.ts` that default-exports `defineModule({ id, title, manifest,
@@ -418,6 +433,7 @@ Other voice bots, the same way:
 - `lib/core/` is rarely changed: every module relies on it, and its functions keep their shapes.
 
 ## Inbound webhooks
+<!-- index: webhooks: inbound webhooks, signatures -->
 
 Declare `webhooks: [{ name: "github" }]` in the manifest and export a `webhook(event, ctx)` handler. Publishing makes
 a secret URL on bots.camelai.com for each; `open_bot` and `publish_bot` return them, and the owner copies, rotates or
@@ -467,6 +483,7 @@ Parse JSON and act only after it verifies. Test with `preview` `{kind:"webhook",
 headers:{...}}`: the test channel runs it on test data; `ctx.webhooks` there says it is live only.
 
 ## Game servers
+<!-- index: games: Minecraft/Bedrock/Source/FiveM -->
 
 Use `ctx.games.status({ kind, host, port? })` for public game servers. No manifest flag, proxy, API key or
 `ctx.fetch` is needed. `kind` is `minecraft` (Java TCP server-list ping), `bedrock` (UDP RakNet), `source`
@@ -499,6 +516,7 @@ hits; 300 uncached queries/minute and 32 in flight. Limits reset with the node. 
 data is saved by this feature; save only what your bot needs.
 
 ## Feeds
+<!-- index: feeds: RSS/Atom/YouTube -->
 
 Use native feeds for RSS 2.0, Atom, news, patch notes and YouTube uploads. Do not schedule XML fetching or write
 XML parsing and deduplication in the bot. Add `feeds: [{url: "https://example.com/feed.xml", name: "news"}]` to the
@@ -523,6 +541,7 @@ redirects. A site that answers HTML or 403 is a failure (`read` throws): it bloc
 accessible official feed. Fetching has no AI charge; handler AI calls use the bot's usual budget.
 
 ## Module example
+<!-- index: module: before coding: files, manifest, commands, handlers, events, CPU and time -->
 
 ```ts
 import type { Bot, Manifest, Tools } from "camel-bots";
@@ -536,6 +555,7 @@ export default {
 ```
 
 ## Agent example
+<!-- index: agents: before conversations (support, channel helpers) or bot tools: agents -->
 
 ```ts
 export const manifest = {
@@ -553,6 +573,7 @@ export default {
 ```
 
 ## Storage calls
+<!-- index: storage: before ctx.sql/ctx.kv: API, event transactions, SQL rules, limits, errors -->
 
 - `ctx.sql.exec(sql, ...params)` → `{ changes, lastInsertRowid }`.
 - `ctx.sql.query(sql, ...params)` → rows.

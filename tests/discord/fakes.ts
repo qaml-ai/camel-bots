@@ -386,3 +386,99 @@ export class FakeApps {
     return undefined;
   }
 }
+
+/** An entitlement as Discord keeps it (type 1: a purchase; 4: Application Test Mode; 8: a user subscription's). */
+export interface FakeEntitlement {
+  id: string; sku_id: string; application_id: string; user_id: string; type: number; deleted: boolean; consumed: boolean;
+  starts_at: string | null; ends_at: string | null;
+}
+/** A user subscription as Discord keeps it (status ACTIVE 0, INACTIVE 1, ENDING 2). */
+export interface FakeSubscription {
+  id: string; user_id: string; sku_ids: string[]; entitlement_ids: string[]; renewal_sku_ids: string[] | null;
+  current_period_start: string; current_period_end: string; status: number; canceled_at: string | null;
+}
+
+/**
+ * One application's Premium Apps store on a FakeRest (paid credits, src/app/purchases.ts), as Discord answers it: its
+ * SKUs (GET /applications/:app/skus), its entitlements (listed by `sku_ids`, `user_id`, `before`, `after`, `limit`
+ * (100), `exclude_deleted` (true by default) and `exclude_ended`: with `after`, the oldest after it first; without, the
+ * newest first; one by id; POST .../consume answers 204, and 404 for one it doesn't have), and user subscriptions
+ * (GET /skus/:sku/subscriptions?user_id=). `consumeFails` refuses that many consumes with a 500. Other requests return
+ * undefined (the FakeRest's own handling).
+ */
+export class FakeStore {
+  readonly applicationId: string;
+  readonly skus: Array<{ id: string; type: number; name: string; application_id: string; flags: number }> = [];
+  readonly entitlements = new Map<string, FakeEntitlement>();
+  readonly subscriptions = new Map<string, FakeSubscription>();
+  consumeFails = 0;
+  constructor(applicationId: string) { this.applicationId = applicationId; }
+
+  sku(id: string, type: number, name = `SKU ${id}`): void {
+    this.skus.push({ id, type, name, application_id: this.applicationId, flags: type === 5 ? 1 << 8 : 1 << 2 });
+  }
+
+  /** Someone buys a SKU: its entitlement. */
+  buy(sku: string, user: string, fields: Partial<FakeEntitlement> = {}): FakeEntitlement {
+    const entitlement: FakeEntitlement = { id: snowflake(), sku_id: sku, application_id: this.applicationId, user_id: user, type: 1, deleted: false, consumed: false, starts_at: null, ends_at: null, ...fields };
+    this.entitlements.set(entitlement.id, entitlement);
+    return entitlement;
+  }
+
+  /** Someone subscribes to a plan SKU for the period from `start` to `end`: its subscription and entitlement. */
+  subscribe(sku: string, user: string, start: Date, end: Date, fields: Partial<FakeEntitlement> = {}): { subscription: FakeSubscription; entitlement: FakeEntitlement } {
+    const entitlement = this.buy(sku, user, { type: 8, starts_at: start.toISOString(), ...fields });
+    const subscription: FakeSubscription = {
+      id: snowflake(), user_id: user, sku_ids: [sku], entitlement_ids: [entitlement.id], renewal_sku_ids: null,
+      current_period_start: start.toISOString(), current_period_end: end.toISOString(), status: 0, canceled_at: null,
+    };
+    this.subscriptions.set(subscription.id, subscription);
+    return { subscription, entitlement };
+  }
+
+  /** A subscription's next period (Discord sends SUBSCRIPTION_UPDATE, and no entitlement event). */
+  renew(subscription: FakeSubscription, end: Date): FakeSubscription {
+    subscription.current_period_start = subscription.current_period_end;
+    subscription.current_period_end = end.toISOString();
+    return subscription;
+  }
+
+  async handle(req: RecordedRequest): Promise<FakeResponse | undefined> {
+    const [path, search = ""] = req.path.split("?");
+    const query = new URLSearchParams(search);
+    const app = this.applicationId;
+    if (req.method === "GET" && path === `/applications/${app}/skus`) return { body: this.skus };
+    if (req.method === "GET" && path === `/applications/${app}/entitlements`) {
+      const skus = query.get("sku_ids")?.split(",") ?? null;
+      const after = query.get("after"), before = query.get("before"), user = query.get("user_id");
+      const limit = Math.min(100, Number(query.get("limit") ?? 100));
+      const listed = [...this.entitlements.values()]
+        .filter((e) => (!skus || skus.includes(e.sku_id)) && (!user || e.user_id === user) && (!after || BigInt(e.id) > BigInt(after)) && (!before || BigInt(e.id) < BigInt(before)))
+        .filter((e) => (query.get("exclude_deleted") === "false" || !e.deleted) && (query.get("exclude_ended") !== "true" || !e.ends_at || Date.parse(e.ends_at) > Date.now()))
+        // As Discord: ascending from `after`; without it, newest first.
+        .sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1) * (after ? 1 : -1));
+      return { body: listed.slice(0, limit) };
+    }
+    const one = new RegExp(`^/applications/${app}/entitlements/(\\d+)(/consume)?$`).exec(path);
+    if (one) {
+      const entitlement = this.entitlements.get(one[1]!);
+      if (!entitlement || (entitlement.deleted && !one[2])) return { status: 404, body: { message: "Unknown Entitlement", code: 10070 } };
+      if (req.method === "GET" && !one[2]) return { body: entitlement };
+      if (req.method === "POST" && one[2]) {
+        if (this.consumeFails > 0) {
+          this.consumeFails--;
+          return { status: 500, body: { message: "500: Internal Server Error", code: 0 } };
+        }
+        entitlement.consumed = true;
+        return { status: 204 };
+      }
+    }
+    const subscriptions = /^\/skus\/(\d+)\/subscriptions$/.exec(path);
+    if (subscriptions && req.method === "GET") {
+      const user = query.get("user_id");
+      if (!user) return { status: 400, body: { message: "Invalid Form Body", code: 50035 } };
+      return { body: [...this.subscriptions.values()].filter((s) => s.sku_ids.includes(subscriptions[1]!) && s.user_id === user) };
+    }
+    return undefined;
+  }
+}

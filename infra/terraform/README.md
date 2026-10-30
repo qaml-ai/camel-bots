@@ -52,14 +52,22 @@ The script:
    `triage_writes=on` or `triage_alarms=true` without `triage=true`, and `mail_feedback_enabled=true` before
    `mail_feedback_email` has confirmed its SNS subscription;
 5. applies the saved plan only after you type `apply` (`CONFIRM=apply` when not at a terminal), and only then saves
-   the changed `prod.tfvars`.
+   the changed `prod.tfvars`;
+6. when it replaces the task definition of a service with tasks, rolls both services out onto the new definitions
+   with the image they already run: `infra/ecs-deploy.sh <running tag>`, with its health, smoke and drain checks
+   ([Deploying](#deploying)). It reads that tag before asking you to apply, and applies nothing if it can't: the
+   services must run the same image of the ECR repository. If the roll fails, the apply has still happened; the
+   script exits non-zero and prints the command that rolls again. A newer deploy taking over the roll is a success.
+
+`NO_ROLL=1 infra/apply.sh …` applies without rolling: the new definitions wait for the next deploy (a merge to main,
+or `infra/ecs-deploy.sh <running tag>`).
 
 `prod.tfvars` holds the settings changed with `name=value` arguments: `node_count`, `gateway_count`, `image_tag`, the
 optional secrets' `inject_ops_read_token` and `inject_github_app`, triage's `triage`, `triage_writes`,
 `triage_digest` and `triage_alarms`, `mail_feedback_enabled`, and any `*_version` bumped to regenerate a secret.
 `app_env` (the nodes' non-secret settings, such as the models) is a map: set it by changing its default in
-variables.tf by PR, never in prod.tfvars, where it would replace the whole map. A change to the environment only
-registers new task definitions: roll the services afterwards ([Deploying](#deploying)). The Postgres instance, the snapshots bucket and
+variables.tf by PR, never in prod.tfvars, where it would replace the whole map. A change to the environment replaces
+the task definitions, and `apply.sh` rolls them out. The Postgres instance, the snapshots bucket and
 the generated secrets have `prevent_destroy`. The ALB and the instance also have deletion protection in AWS.
 
 ## Architecture
@@ -163,7 +171,7 @@ them before that.
 The optional ones are different: the feature they turn on is off while they are unset, so no task gets one until it
 has a value. Terraform creates the container first, with nothing referencing it; `infra/secrets.sh set` stores the
 value; then a flag wires it into the task definitions (`infra/apply.sh inject_ops_read_token=true`, which refuses
-while the value is missing), and a deploy rolls it out. `infra/secrets.sh status` shows them as `unset (optional)`
+while the value is missing), and the same apply rolls it out. `infra/secrets.sh status` shows them as `unset (optional)`
 without failing. The steps: docs/operations/manual-secrets.md.
 
 ## camelRun tenant
@@ -214,7 +222,7 @@ unset op
   One person's bots can have their own instead: `scripts/ops.ts budget <user> <usd>` (`users.ai_daily_usd`).
 - **The bots' model**: `BOT_MODEL` (set in `var.app_env`'s default: `openrouter/deepseek/deepseek-v4.1-flash`, with `BOT_MODEL_FALLBACK` `azure/gpt-6-luna`), a camelRun model id: what
   every bot's `ctx.ai` and agents run on, live and in previews. Bots can't choose one, and camel-builder isn't told
-  it. Unset, camelRun's default. To change it: a PR to `app_env`'s default, `infra/apply.sh`, then a roll
+  it. Unset, camelRun's default. To change it: a PR to `app_env`'s default, then `infra/apply.sh` (which rolls it out)
   (docs/operations/README.md, "Model settings"); a merge alone ships the old value. Then `ctx.ai` uses it at once, and
   each bot's agents move to it at their next turn (docs/agents.md).
   `BOT_MODEL_FALLBACK` (`var.app_env`, optional), another camelRun model id: when `BOT_MODEL` fails a `ctx.ai` run for
@@ -227,7 +235,7 @@ unset op
   `var.app_env`'s default: `high`): how hard that model thinks, one of `off`, `minimal`, `low`, `medium`, `high`,
   `xhigh`, `max` (anything else stops the node at start; DeepSeek V4.1 Flash's camelRun catalog entry lists `off`, `low`,
   `high` and `max`). Unset, no level is sent and the model's own default
-  applies. Either changes like `BOT_MODEL` (a PR, an apply, a roll): then the first node up makes a new
+  applies. Either changes like `BOT_MODEL` (a PR, then an apply, which rolls it out): the first node up makes a new
   revision of the builder's definition, which camelRun applies to everyone's live builder at once.
 - **Other per-tenant limits** (busy agents, storage, rate limits, run caps, `js_exec` limits) are fields of the
   tenant's entry in camelRun's tenants secret (`camelai/agent-runtime/tenants`). `camel-bots` sets none of them, so
@@ -287,16 +295,16 @@ starve the busy ones, and the total stays under what Discord allows.
 pass two health checks 5 s apart, then the old ones are deregistered (until the requests under way end, at most 45 s: previews', camel-builder's and its MCP's long polls), drain (0.4-12 s measured) and stop
 (~25 s for Fargate to tear the task down). The circuit breaker rolls back a revision whose tasks never become healthy.
 
-**Rolling back the gateway to one task:** `infra/apply.sh gateway_shards=all gateway_count=1`, then redeploy the
-running tag (`infra/ecs-deploy.sh <tag>`), so the revision with `DISCORD_SHARDS=all` rolls out.
+**Rolling back the gateway to one task:** `infra/apply.sh gateway_shards=all gateway_count=1`, which rolls out the
+revision with `DISCORD_SHARDS=all`.
 
 To scale down: `infra/apply.sh node_count=0 gateway_count=0`. Each node drains on SIGTERM: it snapshots and releases
 its bots.
 
 ## Deploying
 
-Terraform registers the **first** task definition revision of each service (`image_tag`). Every later revision comes
-from `infra/ecs-deploy.sh`, and the services ignore `task_definition`. The deploy workflow
+Terraform registers task definition revisions with `image_tag`, and the services ignore `task_definition`.
+`infra/ecs-deploy.sh` registers a revision copying each family's latest with a new image, and rolls the services onto it. The deploy workflow
 (`.github/workflows/deploy.yml`) runs it after CI passes on main: it builds the image (web app, v8-exec,
 SQLite guard, agent-launcher) for linux/arm64, pushes it to ECR as the commit's first 12 characters, and rolls both
 services.
@@ -306,8 +314,10 @@ infra/ecs-deploy.sh          # build + push this checkout, register revisions, r
 infra/ecs-deploy.sh <tag>    # deploy an image already in ECR
 ```
 
-When Terraform changes the environment, secrets, or CPU and memory, it registers a new revision with `image_tag`,
-but the services keep running the old one. To ship the change, deploy the running tag.
+When Terraform changes the environment, secrets, or CPU and memory, it replaces the task definitions, and
+`infra/apply.sh` then deploys the running tag, so the change ships with the image already running, never with
+`image_tag` (which may be old) or this checkout. If a deploy moves a service while applying, it stops instead, since
+rolling the older tag would undo that deploy. `NO_ROLL=1` leaves the change for the next deploy.
 
 Both ECS services, `aws_ecs_service.app["nodes"]` (`camel-bots`) and
 `aws_ecs_service.app["gateway"]` (`camel-bots-gateway`), already set
@@ -340,16 +350,16 @@ only from the repository's `production` environment (variable `AWS_DEPLOY_ROLE_A
 ### Through RDS Proxy, or not
 
 `database_use_proxy` picks where the tasks connect: the proxy (true) or the instance (false, the default). Like any
-environment change it ships with the next deploy. The first time, after the image has the Amazon Trust Services roots
+environment change, the apply rolls it out. The first time, after the image has the Amazon Trust Services roots
 (Dockerfile):
 
 1. `infra/apply.sh`: creates the proxy, changes nothing the tasks use.
 2. Check it: `aws rds describe-db-proxy-targets --region us-west-2 --db-proxy-name camel-bots` says `AVAILABLE`, and
    from a task (ECS Exec), `node -e` a `select 1` through `DATABASE_URL` with the proxy's host (`tofu output database`).
-3. `infra/apply.sh database_use_proxy=true` (written to prod.tfvars), then `infra/ecs-deploy.sh <running tag>`. The nodes log no
+3. `infra/apply.sh database_use_proxy=true` (written to prod.tfvars, and rolled out). The nodes log no
    `postgres:` errors; the proxy's `DatabaseConnectionsCurrentlySessionPinned` metric stays near 0.
 
-To go back: `infra/apply.sh database_use_proxy=false`, then `infra/ecs-deploy.sh <running tag>`.
+To go back: `infra/apply.sh database_use_proxy=false`.
 
 ## Maintenance scripts
 
@@ -461,28 +471,17 @@ apply guidance; the checkout must include current main's infrastructure changes.
    running_tag=${nodes_image##*:}
    ```
 
-5. Turn it on, preserving that live image tag. This replaces both Terraform-managed task definitions: it registers a
-   new revision of each with the existing image and the new environment. The services keep running their own
-   revisions, because they ignore `task_definition`. `apply.sh` refuses first activation while the subscription is
-   unconfirmed:
+5. Turn it on. This replaces both task definitions, keeping `image_tag` at the live image, and `apply.sh` rolls them
+   out with that image. It refuses first activation while the subscription is unconfirmed:
 
    ```sh
    ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' \
      infra/apply.sh mail_feedback_enabled=true image_tag="$running_tag"
    ```
 
-6. Compare each family's latest definition with the recorded running one. The image, secrets and other application
-   settings must be preserved; the intended environment change is `SES_CONFIGURATION_SET=camel-bots-mail`. Confirm
-   no competing deploy has changed either service, then activate the environment with the **explicit existing tag**:
-
-   ```sh
-   infra/ecs-deploy.sh "$running_tag"
-   ```
-
-   Do not omit the argument: that would build and deploy the unmerged feature checkout. The script copies each
-   family's latest definition and sets its image to the supplied tag. Verify both services are healthy on that image
-   and their running definitions contain `SES_CONFIGURATION_SET=camel-bots-mail`. The old image ignores the variable;
-   this prepares the environment without releasing Get help.
+6. Compare each service's running definition with the one recorded in step 4: the same image, secrets and settings,
+   plus `SES_CONFIGURATION_SET=camel-bots-mail`. The old image ignores the variable, so this prepares the environment
+   without releasing Get help.
 7. Now merge the approved Get help PR. Its automatic deploy uses the merged commit's image and preserves the latest
    definitions' environment, so its first emails use the confirmed feedback route. Verify the new image and the
    variable on both services, then check that `help_email_failed`, `email_code_failed`, `issue_report_email_failed`
@@ -501,8 +500,8 @@ address again and the new subscription is confirmed. `apply.sh` warns about this
 
 **Rollback.**
 
-- To stop sending in the set: run `ALLOW_DESTROY='…both task definitions…' infra/apply.sh mail_feedback_enabled=false`,
-  then deploy the running tag. Email goes back to SES's default, with feedback forwarded to the sender.
+- To stop sending in the set: `ALLOW_DESTROY='…both task definitions…' infra/apply.sh mail_feedback_enabled=false`.
+  Once it has rolled out, email goes back to SES's default, with feedback forwarded to the sender.
 - If email is failing and cannot wait, first point both services back at the pre-activation revisions recorded in
   step 4 (`nodes_before` and `gateway_before`, without `SES_CONFIGURATION_SET`). If step 7 has shipped, this also
   rolls back the feature image; leave its additive database migration in place:

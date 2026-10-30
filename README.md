@@ -18,6 +18,8 @@ Production runs on ECS Fargate at https://bots.camelai.com: [infra/terraform/REA
 Coding agents (and people new to the repo): start with [AGENTS.md](AGENTS.md), which covers building, testing, the
 conventions and the alert-triage agent's GitHub issues.
 
+New Postgres migrations come from `npm run migration:new -- name` ([docs/migrations.md](docs/migrations.md)).
+
 ## Discord help
 
 `/camel help` gives a private guide to creating bots, adding them to channels and removing them, with links to the
@@ -54,6 +56,7 @@ npm start
 | `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET`, `TWITCH_EVENTSUB_SECRET` | Turn on Twitch for bots (with `PUBLIC_URL`): `ctx.twitch` and go-live alerts through camel's Twitch app, with EventSub webhooks at `/webhooks/twitch` signed with the third (10-100 characters). All three or Twitch is off ([docs/operations/twitch.md](docs/operations/twitch.md)). |
 | `DISCORD_APP_GATEWAYS` | `on` or `off`: whether this node holds bring-your-own apps' gateway connections (default: the node holding shard 0). One node only. |
 | `CAMELRUN_API_KEY` | For `ctx.ai`, `ctx.transcribe`, `ctx.images` and agents; `CAMELRUN_URL` (default https://run.camelai.com), `AI_DAILY_USD` per bot (default 1). camelRun's end-user credits keep the bots' and camel-builder's daily budgets, configured on the tenant as each node starts ([src/app/credits.ts](src/app/credits.ts)): run dev nodes on a tenant of their own. |
+| `CREDIT_SKUS` | Paid credits sold in Discord ([docs/paid-credits.md](docs/paid-credits.md)): `pack500:<sku id>,pack1000:<sku id>,pack2500:<sku id>,plan:<sku id>` (the plan's subscription SKU, type 5, not its group). Set, camelRun gets paid credits' markup and limits, purchases become credit ([src/app/purchases.ts](src/app/purchases.ts)) and the app offers them. Unset (the default), nothing changes; a malformed value stops the node. |
 | `PORT`, `HOST` | The node's server (default `0.0.0.0:8080`): `POST /interactions`, `/internal/*`, `/healthz`. |
 | `INTERNAL_URL` | How other nodes reach this one (default on ECS the task's private IPv4 from its metadata endpoint, elsewhere `http://<hostname>:<port>`). |
 | `NODE_NAME` | Its name in the cluster (default the hostname). |
@@ -73,6 +76,8 @@ npm start
 | `BIO_TEST` | The About me line test ([src/discord/bio-test.ts](src/discord/bio-test.ts)): 1 in 5 of Camel's app's servers show "Made with camelAI. Try /camel create" at the end of their bots' About me, the rest the usual line. On unless `off` (or `false`, `0`, in any case); another value than those, `on`, `true`, `1` or empty stops the node. `off` sends those servers the usual line back at the next start, for good: testing again takes a new salt. See docs/operations/README.md, "The About me line test". |
 | `MODERATION_BREAKER_MEMBERS`, `_CHANNELS`, `_ROLES`, `_EXPRESSIONS`, `_EVENTS`, `_MESSAGES`, `_JOINS`, `_VOICE`, `_RANKS`, `_ERLC`, `_COOLOFF_MIN` | The moderation breaker's limits: the most members banned or kicked (20), channels deleted (5), roles deleted (5), emojis and stickers deleted (10), scheduled events deleted (5), messages deleted (500), people added to servers (50), members moved or disconnected in voice (60) Roblox group ranks changed (60) and ER:LC bans, kicks and unbans run (20) by one bot in 10 minutes, and how long it is stopped past one (30 minutes). See docs/operations/moderation-breaker.md. |
 | `SHARED_PRESENCE` | `on` asks Discord for the camel app's Presence intent (when its flags say Discord granted it), so shared-app bots with `presence` read members' statuses and hear them change; off by default, and must stay off until Discord grants it (asking without it closes the gateway, 4014). Own apps need no switch. See docs/operations/data-handling.md. |
+| `REFERRALS` | `off` (default), `team` or `on`: referral grants for the referrer's rollout group (docs/referrals.md). Claims are still recorded while off, and paid once on. `team` uses `OPS_MCP_USERS` and operator accounts. |
+| `REFERRALS_MONTHLY_USD` | Positive monthly referral credit budget in USD (default 500), counting both sides at face value. Grants wait for room; reservations count in the UTC month. |
 | `ERLC_API_KEY` | camel's PRC public application key (ER:LC, https://apidocs.erlc.gg): ctx.roblox.erlc sends it as `Authorization`, and the ER:LC log feed (`erlc` events, src/app/erlc-feed.ts) runs only with it, as PRC refuses one address reading many servers without it. Without it a release with an `erlc` handler is refused. See docs/operations/roblox.md. |
 | `ROBLOX_CLIENT_ID`, `ROBLOX_CLIENT_SECRET` | camel's Roblox OAuth app (create.roblox.com; redirect `<PUBLIC_URL>/roblox/link/callback`, scopes `openid profile`): the Roblox link page (`/roblox/link`, src/api/roblox-link.ts) offers Roblox's sign-in with both set, and only a code in the person's Roblox profile without. See docs/operations/roblox.md. |
 | `CAMELRUN_MONTHLY_CAP_USD` | The camelRun tenant's monthly cap (its `maxMonthlyCost`; default 10000), which the watcher compares this month's spend with. |

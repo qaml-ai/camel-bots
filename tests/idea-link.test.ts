@@ -25,6 +25,9 @@ const USERS = {
   cy: { id: "300000000000000003", username: "cy", global_name: null, avatar: null, email: "cy@example.com", verified: true },
   dee: { id: "300000000000000004", username: "dee", global_name: null, avatar: null },
   eve: { id: "300000000000000005", username: "eve", global_name: null, avatar: null },
+  gus: { id: "300000000000000007", username: "gus", global_name: null, avatar: null, email: "gus@example.com", verified: true },
+  ian: { id: "300000000000000009", username: "ian", global_name: null, avatar: null },
+  hal: { id: "300000000000000008", username: "hal", global_name: null, avatar: null, email: "hal@example.com", verified: true },
   fay: { id: "300000000000000006", username: "fay", global_name: null, avatar: null },
 };
 
@@ -92,6 +95,7 @@ test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's 
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+    referrals: { mode: "on", monthlyUsd: 500 },
     apps: { vault: new LocalTokenVault(randomBytes(32)) },
   });
   const base = node.url;
@@ -280,4 +284,42 @@ test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's 
     [USERS.ana.id]: "discord-landing", [USERS.bo.id]: null, [USERS.cy.id]: "sales-hero",
     [USERS.dee.id]: "nav-login", [USERS.eve.id]: "footer-login", [USERS.fay.id]: null,
   });
+
+  // Referral attribution survives both a direct callback and a held sign-in in another browser.
+  await db.query("insert into bot_versions(bot,version,script,manifest) values($1,1,'','{}')", [made.body.bot.id]);
+  const code = await node.referrals.codeFor(USERS.ana.id);
+  assert.ok(code, "Ana's released bot makes her eligible");
+  const invited = await started(`?referral=${code.toLowerCase()}`);
+  const invitedState = new URL(invited.start.headers.get("location")!).searchParams.get("state");
+  assert.deepEqual((await db.query("select referral_code, idea_ref from oauth_states where state=$1", [invitedState])).rows[0],
+    { referral_code: code.toLowerCase(), idea_ref: "referral" });
+  const gus = await back(invited.start, "gus");
+  assert.deepEqual(gus.signin, { isNew: true, ref: "referral" });
+  assert.equal((await db.query("select signup_ref from users where id=$1", [USERS.gus.id])).rows[0].signup_ref, "referral");
+  assert.equal((await db.query("select referrer from referrals where friend=$1", [USERS.gus.id])).rows[0].referrer, USERS.ana.id);
+  assert.equal(camelRun.endUser(USERS.gus.id).balance, 5_000_000);
+
+  const heldStart = await started(`?referral=${code}&ref=custom-source`);
+  const state = new URL(heldStart.start.headers.get("location")!).searchParams.get("state");
+  const held = await open(`/auth/discord/callback?code=hal:${state}&state=${state}`);
+  assert.equal(held.status, 200);
+  const holdCookie = held.headers.getSetCookie().find(value => value.startsWith("__Host-camel_hold="))!.split(";")[0];
+  const hold = holdCookie.split("=")[1];
+  const confirmed = await fetch(`${base}/auth/discord/finish`, { method: "POST", redirect: "manual",
+    headers: { cookie: holdCookie, origin: publicUrl, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ hold, decision: "finish" }) });
+  assert.equal(confirmed.status, 303);
+  assert.equal((await db.query("select signup_ref from users where id=$1", [USERS.hal.id])).rows[0].signup_ref, "custom-source");
+  assert.equal((await db.query("select referrer from referrals where friend=$1", [USERS.hal.id])).rows[0].referrer, USERS.ana.id);
+
+  // The account and session survive a referral service failure; sign-in still redirects successfully.
+  signins++;
+  const claim = node.referrals.claim;
+  node.referrals.claim = async () => { throw new Error("referral unavailable"); };
+  try {
+    const ian = await back((await started(`?referral=${code}`)).start, "ian");
+    assert.equal(ian.location, "/");
+    assert.ok(ian.cookie);
+  } finally { node.referrals.claim = claim; }
+
 });

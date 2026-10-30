@@ -74,11 +74,12 @@ Needs AWS credentials for 904534089871 and `CLOUDFLARE_API_TOKEN` (infra/terrafo
    ```
 
    The task definitions get `OPS_READ_TOKEN` in `secrets` (replacing one only registers a new revision), and the task
-   execution role may read `camel-bots/OPS_READ_TOKEN`. No service changes: the running tasks keep their revision.
-   The next deploy (step 6, or any merge to main) starts tasks with it. Rollback:
-   `ALLOW_DESTROY='…same…' infra/apply.sh inject_ops_read_token=false`, then step 6 if a deploy already ran.
+   execution role may read `camel-bots/OPS_READ_TOKEN`. After applying, it rolls the services out with the image they
+   run, so the new tasks start with it; if that roll fails, it prints the command to run it again. Rollback:
+   `ALLOW_DESTROY='…same…' infra/apply.sh inject_ops_read_token=false`, which rolls out the same way.
 
-6. **Roll.** Production's running tag, then a redeploy of it:
+6. **Roll**, only after rotating the value: step 5's apply already rolled the services out, but a new value changes no
+   definition, and tasks read secrets only when they start. Production's running tag, then a redeploy of it:
 
    ```sh
    tag=$(aws ecs describe-task-definition --region us-west-2 --task-definition "$(aws ecs describe-services --region us-west-2 \
@@ -89,7 +90,7 @@ Needs AWS credentials for 904534089871 and `CLOUDFLARE_API_TOKEN` (infra/terrafo
 
    The tag must include PR #112 (`git merge-base --is-ancestor <#112's merge commit> "$tag"`); an older image ignores
    the variable. If a new task cannot start, the circuit breaker rolls the service back and the script exits non-zero.
-   Rollback: step 5's rollback, then this step again.
+   Rollback: step 5's rollback.
 
 7. **Verify**, without printing the token:
 

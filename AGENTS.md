@@ -10,6 +10,7 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
 
 - [README.md](README.md): running a node locally, every environment variable.
 - [PLAN.md](PLAN.md): the design and milestones.
+- [docs/referrals.md](docs/referrals.md): referral claims, rewards, review signals and rollout.
 - [docs/ci.md](docs/ci.md): CI, deploys, what to do when main is red, the flaky tests fixed so far.
 - [docs/bot-authoring.md](docs/bot-authoring.md): what bots can do (`ctx`), as bot authors see it;
   `src/runtime/bot-sdk.d.ts` is its type surface.
@@ -29,14 +30,27 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
 
 ## Build and test
 
-Node 22 (as CI; under Node 23 node:sqlite breaks a test), a C compiler and Rust.
+**Full suites run on the devbox, not on the laptop** (other agents share it). From a worktree with everything
+committed:
+
+```sh
+scripts/devbox-test                                # CI's test and web checks, about 7 minutes
+scripts/devbox-test --targeted tests/api.test.ts   # chosen files
+```
+
+It tests HEAD, unpushed commits included, in its own checkout and Postgres on `camel-devbox`, streams the output and
+exits with the run's status. Run it in the background: a full run comes close to a 10-minute tool timeout. Options and
+how it works: [docs/ci.md](docs/ci.md#devbox-tests). If Tailscale asks for a browser sign-in, stop and ask Miguel.
+
+Iterating locally, or running everything when the devbox is down, needs Node 22 (as CI; under Node 23 node:sqlite
+breaks a test), a C compiler and Rust.
 
 ```sh
 npm ci
 npm run build:native        # the SQLite guard; `npm test` runs it first anyway
 npm run build:v8-exec       # once (Rust); without it the v8-exec tests skip locally
 npm run typecheck
-npm test                    # every tests/*.test.ts, four files at a time
+npm test                    # every tests/*.test.ts, four files at a time; prefer the devbox
 ```
 
 - **Postgres for tests**: `TEST_DATABASE_URL`, default `postgres://postgres:test@127.0.0.1:55432/postgres`. Start one
@@ -59,8 +73,8 @@ npm test                    # every tests/*.test.ts, four files at a time
 - A flaky test is fixed, not rerun until green: [docs/ci.md](docs/ci.md#when-main-is-red).
 - **CI costs money; spend it once.** Every push runs the whole matrix on paid runners, and at times CI has cost more
   than the AI it tests. So:
-  - Run the files your change touches locally first (above), plus `npm run typecheck`. Run `npm test` before you push
-    a change that reaches widely.
+  - Run the files your change touches locally first (above), plus `npm run typecheck`. Run `scripts/devbox-test`
+    before you push a change that reaches widely.
   - Push when the change is ready: batch fixes into one push, never push to "see what CI says", and rebase once
     rather than on every main commit.
   - Iterate on a draft PR; mark it ready once it passes locally. A red CI run means look at its log and fix locally,
@@ -69,17 +83,20 @@ npm test                    # every tests/*.test.ts, four files at a time
 
 ## Conventions that matter
 
-- **Migrations** (`migrations/NNN_name.sql`, applied in order when a node starts): take the next free number on
-  **origin/main** at the time you merge, and check again after rebasing. Two files with one number have happened
-  (019, 020, 066); don't add another.
+- **Migrations**: make each one with `npm run migration:new -- add_bot_labels`, which creates an empty
+  `migrations/YYYYMMDDHHMM_add_bot_labels.sql` stamped with the current UTC minute, so parallel branches never collide.
+  Don't add numbered (`NNN_`) files, and never rename or edit a merged migration. Each file runs once, even when it
+  merges after a newer one has run, so it must not depend on another branch's unmerged migration.
+  [docs/migrations.md](docs/migrations.md) has the details.
 - **Never print a secret**: no tokens, keys or `.env` values in output, logs, tests, commits, issues or PR text. Don't go
   looking for credentials (Secrets Manager, `~/.config/camel-bots/`, shell history). If a command needs one, stop and
   ask the human to run it or to give you access.
 - **Production changes go through a human**: Terraform only via `infra/apply.sh` (guarded plan, typed confirmation),
   run by the operator. A merge to main deploys by itself once CI passes ([docs/ci.md](docs/ci.md)), so main is
   production: test before merging.
-- **The ops CLI is read-only except two commands**: `scripts/ops.ts reply` (reaches a user) and `budget <user> <usd>`
-  (changes their spend). Run those only with the operator's own words, when they ask.
+- **The ops CLI is read-only except three commands**: `scripts/ops.ts reply` (reaches a user), `budget <user> <usd>`
+  (changes their spend), and `referral void <friend> [reason...]` (removes referral credits). Run those only with the
+  operator's own words, when they ask.
 - Code and docs in this repo are written plainly: short sentences, the facts and the numbers, no marketing. Match the
   file you are in.
 

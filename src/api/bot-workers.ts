@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import type { Agents, DefinitionInput, VolumeHandle } from "@camelai/run";
 import type { Db } from "../db.ts";
 import { BUILDER_BUCKET } from "../app/credits.ts";
 import { mountDraft } from "./drafts.ts";
-import { leanWorkerInstructions, withoutTemplates, type PromptMode } from "./guides.ts";
+import { guideDoc, leanWorkerInstructions, withoutTemplates, type PromptMode } from "./guides.ts";
 import { DATA_POLICY } from "../app/camelrun.ts";
 import { HEAL_BUCKET, HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 
@@ -58,9 +57,9 @@ export function guideSections(markdown: string, names: readonly string[]): strin
 
 /** What a worker is told: docs/bot-worker.md, then camel-builder's sections that are its too, then docs/bot-authoring.md. */
 export const WORKER_INSTRUCTIONS = [
-  readFileSync(new URL("../../docs/bot-worker.md", import.meta.url), "utf8"),
-  guideSections(readFileSync(new URL("../../docs/builder.md", import.meta.url), "utf8"), WORKER_SECTIONS),
-  readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
+  guideDoc("bot-worker.md"),
+  guideSections(guideDoc("builder.md"), WORKER_SECTIONS),
+  guideDoc("bot-authoring.md"),
 ].join("\n");
 /** A worker's prompt in either mode, with or without its lines about templates (BUILDER_TEMPLATES). */
 export const workerInstructions = (prompt: PromptMode | undefined, templates = true) => {

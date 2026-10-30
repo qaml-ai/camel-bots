@@ -282,7 +282,7 @@ test("the readout: per arm and per week of the test, servers and members, /camel
   readout = await read();
   assert.deepEqual({ ...readout.summary, started_at: undefined }, {
     salt: BIO_TEST.salt, one_in: 5, test_line: BIO_TEST_LINE, control_line: CONTROL, state: "on", started_at: undefined, stopped_at: null,
-    servers: { "camel-create": 2, control: 4, outside: 1 }, showing_test_line: 1, web_signups_since: null, dm_runs: 1, user_app_runs: 1,
+    servers: { "camel-create": 2, control: 4, outside: 1, no_line: 0 }, showing_test_line: 1, web_signups_since: null, dm_runs: 1, user_app_runs: 1, no_line_runs: 0,
   });
   const pick = ({ week, complete, comparable, arm, servers, members, create_runs, create_people, create_accounts, web_signups, new_builders, live_7d, waiting_7d, live_per_100_servers }: Record<string, any>) =>
     ({ week, complete, comparable, arm, servers, members, create_runs, create_people, create_accounts, web_signups, new_builders, live_7d, waiting_7d, live_per_100_servers });

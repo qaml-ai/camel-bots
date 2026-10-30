@@ -6,6 +6,72 @@
     "description": "Signed in with a session cookie (GET /auth/discord). Mutations need an X-Requested-With header. Errors are { error: { code, message } }."
   },
   "paths": {
+    "/api/referrals": {
+      "get": {
+        "summary": "The signed-in user's referral link, counts and display names",
+        "operationId": "getApiReferrals",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Referrals"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/referrals/invite/{code}": {
+      "get": {
+        "summary": "Public invite lookup; 404 for an unknown, disabled or inactive link; 429 past 30 requests per client per minute",
+        "operationId": "getApiReferralsInviteBy_code",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferralInvite"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me": {
       "get": {
         "summary": "The signed-in user",
@@ -34,7 +100,7 @@
         }
       },
       "patch": {
-        "summary": "Change the signed-in user's settings: notifyOffline, notifyTips (each only when given)",
+        "summary": "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals (each only when given)",
         "operationId": "patchApiMe",
         "requestBody": {
           "required": true,
@@ -438,7 +504,7 @@
     },
     "/api/ops/{tool}": {
       "get": {
-        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, first_users, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
         "operationId": "getApiOpsBy_tool",
         "parameters": [
           {
@@ -1542,6 +1608,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HelloResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/made-with": {
+      "put": {
+        "summary": "Show its \"Made with camelAI\" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off",
+        "operationId": "putApiBotsBy_idMadewith",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMadeWith"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bot"
                 }
               }
             }
@@ -3785,6 +3899,14 @@
             "type": "boolean",
             "description": "Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only"
           },
+          "notifyReferrals": {
+            "type": "boolean",
+            "description": "Whether they get a DM and an email when a friend they invited earns them credits (\"Referral updates\")"
+          },
+          "referrals": {
+            "description": "Whether referrals are open to them (REFERRALS covers them): the account menu shows Invite friends and asks GET /api/referrals only then",
+            "type": "boolean"
+          },
           "notifyTips": {
             "type": "boolean",
             "description": "Whether they get tips for getting their bots used (\"Tips for getting my bots used\", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off"
@@ -3833,6 +3955,56 @@
               ]
             },
             "description": "The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"
+          },
+          "credits": {
+            "description": "Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset)",
+            "type": "object",
+            "properties": {
+              "balance": {
+                "nullable": true,
+                "description": "Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down)",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "plan": {
+                "nullable": true,
+                "description": "Their monthly plan while it lasts; null: none, or not read just now",
+                "type": "object",
+                "properties": {
+                  "left": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991,
+                    "description": "This month's plan credits left"
+                  },
+                  "renewsAt": {
+                    "nullable": true,
+                    "description": "When the next month's credits come (ISO time); null when the plan ends instead",
+                    "type": "string"
+                  },
+                  "endsAt": {
+                    "nullable": true,
+                    "description": "When the plan ends (ISO time), once cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "left",
+                  "renewsAt",
+                  "endsAt"
+                ]
+              },
+              "store": {
+                "type": "string",
+                "description": "camelBot's store in Discord's App Directory, where credits are bought"
+              }
+            },
+            "required": [
+              "balance",
+              "plan",
+              "store"
+            ]
           }
         },
         "required": [
@@ -3841,6 +4013,7 @@
           "avatarUrl",
           "email",
           "notifyOffline",
+          "notifyReferrals",
           "notifyTips",
           "ops",
           "termsAgreed",
@@ -3926,6 +4099,9 @@
             "type": "boolean"
           },
           "notifyTips": {
+            "type": "boolean"
+          },
+          "notifyReferrals": {
             "type": "boolean"
           }
         }
@@ -4540,6 +4716,112 @@
           "messages"
         ]
       },
+      "MadeWith": {
+        "type": "object",
+        "properties": {
+          "shown": {
+            "type": "boolean",
+            "description": "Its About me ends with \"Made with camelAI · bots.camelai.com\" in Discord"
+          },
+          "why": {
+            "type": "string",
+            "enum": [
+              "plan",
+              "paid",
+              "shown",
+              "short",
+              "paying"
+            ],
+            "description": "plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on"
+          },
+          "until": {
+            "nullable": true,
+            "description": "ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null",
+            "type": "string"
+          },
+          "plan": {
+            "nullable": true,
+            "description": "With camelBot Plus: switching a bot off is free while used is under of, then it costs as without the plan. null: no plan",
+            "type": "object",
+            "properties": {
+              "used": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "How many of the owner's bots their camelBot Plus covers now (this one too, when it's one)"
+              },
+              "of": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "How many it covers at most"
+              }
+            },
+            "required": [
+              "used",
+              "of"
+            ]
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number",
+                "enum": [
+                  0
+                ]
+              },
+              {
+                "type": "number",
+                "enum": [
+                  100
+                ]
+              }
+            ],
+            "description": "What switching the line off costs now, in credits, by the same checks the switch makes: 0 with a free place in the plan (none while a payment for this bot is going through) or paid days left, or when it's off already; else 100. Show it, and send it back as SetMadeWith's `expect`"
+          },
+          "storeUrl": {
+            "type": "string",
+            "description": "Where credits and camelBot Plus are sold (Discord's store page)"
+          }
+        },
+        "required": [
+          "shown",
+          "why",
+          "until",
+          "plan",
+          "price",
+          "storeUrl"
+        ]
+      },
+      "SetMadeWith": {
+        "type": "object",
+        "properties": {
+          "shown": {
+            "type": "boolean",
+            "description": "false takes the line off: free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund)"
+          },
+          "expect": {
+            "description": "With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now",
+            "anyOf": [
+              {
+                "type": "number",
+                "enum": [
+                  0
+                ]
+              },
+              {
+                "type": "number",
+                "enum": [
+                  100
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "shown"
+        ]
+      },
       "SafetyLimitsInput": {
         "type": "object",
         "properties": {
@@ -4950,6 +5232,14 @@
               "id"
             ],
             "additionalProperties": false
+          },
+          "madeWith": {
+            "description": "Its \"Made with camelAI\" line, while paid credits are on: in one bot's answers (GET /api/bots/{id}, and what changes to it answer with), not the list",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MadeWith"
+              }
+            ]
           },
           "safetyLimits": {
             "description": "The safety limits its owner raised for it (Settings → Safety limits); absent: the defaults",
@@ -7843,6 +8133,130 @@
         "required": [
           "app",
           "answered"
+        ]
+      },
+      "ReferralInvite": {
+        "type": "object",
+        "properties": {
+          "referrer": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          "rewards": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "referrer",
+          "rewards"
+        ]
+      },
+      "Referrals": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "eligible": {
+            "type": "boolean"
+          },
+          "link": {
+            "nullable": true,
+            "type": "string"
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "thisMonth": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "cap": {
+            "type": "number",
+            "enum": [
+              10
+            ]
+          },
+          "totalCredits": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "resetsOn": {
+            "type": "string"
+          },
+          "notifyReferrals": {
+            "type": "boolean"
+          },
+          "friends": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "granted",
+                    "waiting_budget",
+                    "capped",
+                    "expired"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "status"
+              ]
+            }
+          },
+          "invitedBy": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "credits": {
+                "type": "string",
+                "enum": [
+                  "granted",
+                  "deferred",
+                  "waiting"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "credits"
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "eligible",
+          "link",
+          "waiting",
+          "thisMonth",
+          "cap",
+          "totalCredits",
+          "resetsOn",
+          "notifyReferrals",
+          "friends",
+          "invitedBy"
         ]
       }
     }

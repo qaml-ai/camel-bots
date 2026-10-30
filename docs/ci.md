@@ -50,6 +50,34 @@ After the smoke and gateway drain checks, it requires ECS to complete the reques
 success. A circuit-breaker rollback at either revision check exits 1 and emits an Actions error annotation; Deploy
 propagates the failure. The script leaves rollback to ECS and never retries the failed revision.
 
+## Devbox tests
+
+`scripts/devbox-test` runs a worktree's HEAD on `camel-devbox`; [AGENTS.md](../AGENTS.md#build-and-test) says when.
+
+```sh
+scripts/devbox-test                                 # CI's test and web checks
+scripts/devbox-test --targeted tests/api.test.ts    # chosen files
+scripts/devbox-test npm run typecheck               # any command, in the checkout
+TEST_CONCURRENCY=4 KEEP=1 scripts/devbox-test       # defaults 8 and 0; DEVBOX_HOST defaults to camel-devbox
+```
+
+- It refuses a worktree with uncommitted or untracked files, then pushes HEAD over SSH to `~/camelbots-ci/repo.git`
+  as `refs/devbox/<run id>`. That repository is a clone of GitHub, so only the commits it lacks travel. Nothing goes
+  to GitHub and no secrets go to the devbox.
+- [scripts/devbox/ci-run](../scripts/devbox/ci-run) runs there, detached from the SSH session, in a fresh checkout
+  under `~/camelbots-ci/runs/<run id>` with its own `npm ci`, native build and v8-exec. Like CI's cache, it reuses a
+  v8-exec built from identical sources (`~/camelbots-ci/v8-exec/`), else builds it in the checkout. Postgres is a
+  `postgres:16-alpine` container on a free loopback port with CI's settings. The environment is CI's, except that the
+  test concurrency defaults to 8 rather than 16 because the box is shared. Any number of runs can overlap.
+- The default command is `.github/actions/ci-test` with both shards in one run, then `ci-web`. The camelRun
+  integration and Playwright jobs run only in CI.
+- Output streams to the terminal and `~/camelbots-ci/runs/<run id>.log`, and the wrapper exits with the run's status.
+  If the connection drops, the run carries on and the wrapper prints how to follow it; Ctrl-C or killing the wrapper
+  stops it.
+- A run removes its checkout, ref and Postgres when it ends; `KEEP=1` keeps them for debugging. Each run also removes
+  anything a killed or kept run left more than 12 hours ago, and logs and cached binaries unused for 14 days.
+- The devbox also hosts camelRun's rig (`~/camelrun-ci`) and its soak loop; leave them alone.
+
 ## Timings
 
 From a push to the deploy finishing, as medians of recent main runs:

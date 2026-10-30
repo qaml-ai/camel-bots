@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning
 // The operator's view of production (docs/operations/observability.md): reads bots.camelai.com's /ops/ API with the
-// operator token and prints compact tables. Read-only, but for `reply` and setting a `budget`. The token is read from
-// ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
+// operator token and prints compact tables. Read-only, but for `reply`, setting a `budget`, and `referral void`.
+// The token is read from ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
 //
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
 //   scripts/ops.ts users                       every user: signup, ref, last seen, builder turns, bots, events, failures, apps
@@ -16,6 +16,8 @@
 //                                              unless we gave them their own) and today's spend; with <usd>, give them
 //                                              their own ($50 at most), from their bots' next AI call; default: everyone's.
 //                                              camelRun's count, their balance and ledger
+//   scripts/ops.ts referrals [--days 30] [--user <id|name>]   referral grants, budget and review flags
+//   scripts/ops.ts referral void <friend> [reason...]   remove referral credits, at most the available balance
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts voice [--since 24h]         bots in voice calls: calls, failures, minutes, answers said aloud, latency p50/p95
@@ -63,6 +65,7 @@ const messages = flag("messages");
 const fromDraft = flag("draft") !== undefined;
 const apply = flag("apply") !== undefined;
 const days = flag("days");
+const user = flag("user");
 const attempts = flag("attempts") !== undefined;
 const show = flag("show");
 const [command, ...rest] = args;
@@ -218,6 +221,33 @@ const commands: Record<string, () => Promise<void> | void> = {
       for (const turn of body.turns) console.log(`\n--- ${turn.at}\n> ${turn.prompt ?? ""}\n${turn.reply ?? ""}`);
     }
   },
+  async referrals() {
+    const query = new URLSearchParams({ days: days ?? "30", ...(user ? { user } : {}) });
+    const body = await get(`referrals?${query}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    kv({ month: body.month.month, mode: body.month.mode, reserved: `${body.month.reserved_credits}/${body.month.budget_credits} credits`, waiting: body.month.waiting_for_budget,
+      referred: body.referred.accounts, never_messaged_builder: `${body.referred.never_messaged} (${body.referred.never_messaged_pct ?? "-"}%)`,
+      never_published: `${body.referred.never_published} (${body.referred.never_published_pct ?? "-"}%)` });
+    const counts = (row: any) => ({ day: row.day, codes: row.codes, claims: row.claims, refused: row.refused,
+      friend: row.friend_grants, referrer: row.referrer_grants, capped: row.capped, void: row.void, granted: row.credits_granted, refunded: row.credits_refunded });
+    table("referrals by UTC day (outside the team)", body.rows.map(counts));
+    table("team by UTC day", body.rows.filter((row: any) => Object.values(row.team).some(value => typeof value === "number" && value > 0)).map((row: any) => counts({ ...row.team, day: row.day })));
+    table("window totals", [counts({ ...body.summary, day: "outside" }), counts({ ...body.summary.team, day: "team" })]);
+    table("refused by reason (kept 14 days)", ["outside", "team"].flatMap(group => Object.entries((group === "team" ? body.summary.team : body.summary).refused_by_reason).map(([reason, n]) => ({ group, reason, n }))));
+    table("top referrers this month", body.top_referrers.map((row: any) => ({ ...row, flags: row.flags.join(", ") || "-" })));
+    if (body.user) for (const role of ["as_referrer", "as_friend"]) table(`${body.user.id} ${role}`, body.user[role].map((row: any) => ({
+      friend: row.friend, name: row.friend_name, referrer: row.referrer, state: row.state, claimed: ago(row.claimed_at),
+      friend_paid: ago(row.friend_granted_at), referrer_paid: ago(row.referrer_granted_at), voided: ago(row.voided_at),
+      friend_refund: row.friend_refund_credits, referrer_refund: row.referrer_refund_credits,
+    })));
+    console.log("Credits granted and refunded, not what was spent. idle_friends: 5+ friends, most never messaged camel-builder.");
+  },
+  async referral() {
+    const [action, friend, ...reason] = rest;
+    if (action !== "void" || !friend) die("usage: scripts/ops.ts referral void <friend> [reason...]");
+    const result = await get("referral/void", { method: "POST", body: { friend, reason: reason.join(" ") || "Voided by operator" } });
+    kv(result);
+  },
   async budget() {
     const [user, amount] = rest;
     if (!user) die("usage: scripts/ops.ts budget <user id|name> [<usd a day for each bot>|default] [--as <name>]");
@@ -300,8 +330,8 @@ const commands: Record<string, () => Promise<void> | void> = {
     })), 90);
   },
   async notices() {
-    const { sending, sendingTips = sending, sendingWinBack = false, notices, permissions = [], hidden = [], placement = [], schedulePauses = [], notAdded = [], tips = [] } = await get("notices");
-    if (asJson) return void console.log(JSON.stringify({ sending, sendingTips, sendingWinBack, notices, permissions, hidden, placement, schedulePauses, notAdded, tips }, null, 2));
+    const { sending, sendingTips = sending, sendingWinBack = false, notices, permissions = [], hidden = [], placement = [], schedulePauses = [], notAdded = [], freeAi, tips = [] } = await get("notices");
+    if (asJson) return void console.log(JSON.stringify({ sending, sendingTips, sendingWinBack, notices, permissions, hidden, placement, schedulePauses, notAdded, ...(freeAi ? { freeAi } : {}), tips }, null, 2));
     console.log(`Owner notices: sending is ${sending ? "ON" : "off (OWNER_NOTICES=off)"}. Nothing is sent by this command.`);
     table(`${notices.length} own apps down now`, notices.map((notice: any) => ({
       user: `${notice.user.name ?? "?"} (${notice.user.id})${notice.user.optedOut ? " opted out" : ""}`, bot: `@${notice.bot.name}`, app: `${notice.app.name} (${notice.app.id})`,
@@ -340,6 +370,13 @@ const commands: Record<string, () => Promise<void> | void> = {
         user: notice.user.id, bot: `@${notice.bot.name}`, since: ago(notice.since), dm: notice.dm.state, email: notice.email.state,
       })), 90);
       if (entries[0]) console.log(`\n${label} — ${entries[0].message.subject}\n${entries[0].message.text}`);
+    }
+    // Paid credits on (docs/paid-credits.md): bots that used their free AI today. Absent while they are off.
+    if (freeAi) {
+      table(`Free AI used today: ${freeAi.length} notices due (once a bot a day; owners holding credits skipped)`, freeAi.map((notice: any) => ({
+        user: notice.user.id, bot: `@${notice.bot.name}`, credits: notice.credits ?? "unread", dm: `${notice.dm.state}${notice.dm.result ? `: ${notice.dm.result}` : ""}`, email: notice.email.state,
+      })), 90);
+      if (freeAi[0]) console.log(`\nFree AI used — ${freeAi[0].message.subject}\n${freeAi[0].message.text}`);
     }
     if (sending && !sendingTips) console.log("\nFirst-real-users tips: off (OWNER_TIPS=off).");
     table(`${tips.length} first-real-users tips due in the next day (the day-3 follow-up at the owner's usual hour; the first user besides the owner, held in their quiet hours; one a day per owner)`, tips.map((tip: any) => ({

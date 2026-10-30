@@ -10,7 +10,11 @@
  * what Discord shows; on an own app, it's the owner's app: it stays as it is, without the line, until they save an
  * About me that fits.
  *
- * It can't be turned off for now. Each function takes `{ line }` (on by default), so that it can be later, per bot.
+ * Paid credits take it off a bot switched off in its Settings (docs/paid-credits.md, decided 2026-10-28): free on up
+ * to 3 of the person's bots with camelBot Plus, else 100 credits every 30 days (src/app/made-with-off.ts keeps who;
+ * src/discord/made-with-off.ts is the rule both apps read). Each function takes `{ line }` (on by default). The
+ * room for the line stays kept while it's off (ABOUT_ME_MAX is the same either way), so the person's text still fits
+ * when it comes back (the plan ended, or the credits ran short) and is never cut then.
  *
  * It names the company, camelAI, since 2026-10-14 (it said camelBots before: LEGACY_MADE_WITH_LINES). Reading an About
  * me back takes off any of the lines, so one sent before the change never shows inside the person's text and never
@@ -55,7 +59,7 @@ export const DISCORD_ABOUT_ME_MAX = Object.freeze({ camelApp: 190, ownApp: 400 }
 
 export type AboutMeApp = keyof typeof DISCORD_ABOUT_ME_MAX;
 
-/** Whether the line is added; on for every bot for now. */
+/** Whether the line is added: on unless the bot goes without it (paid credits). */
 export interface MadeWithOptions {
   line?: boolean;
   /**

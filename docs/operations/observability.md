@@ -270,6 +270,25 @@ a deleted account's spend went with it. To run it again, delete its `ops_state` 
 it is registered, nothing before, and staging's would arrive too unless filtered. Until then camel-builder's split
 rests on camelRun's count of each person's `builder` bucket, read as messages come and while they write.
 
+### Money, kept by day
+
+What do paid credits sell and cost (docs/paid-credits.md)? Sales, refunds, plans and buyers are our purchase records
+(`credit_purchases`, `credit_plan_months`, `credit_subscriptions`, `credit_spends`; migrations/134_paid_credits.sql).
+What people spend from their balances, and what they hold, are camelRun's own, so the watcher copies them while paid
+credits are on (`CREDIT_SKUS` set; src/ops/money.ts `captureCreditDays`, migrations/202610291935_credit_days.sql):
+
+| table | what | from |
+|---|---|---|
+| `credit_holders` (owner) | each balance other than zero, or that was: below zero is owed | every round, camelRun's list of end users read whole (200 a page) |
+| `credit_days` (owner, day) | what a balance paid that UTC day, with the markup (`paid_charged`), and camel-builder's part of it | camelRun's `days` for those whose balance moved since they were last read, from the day of that read (the first time, from their first purchase), at most 100 people a round; a balance that didn't move spent nothing paid |
+| `credit_balance_days` (day) | balances summed, the team's left out: credits held and by how many, credits owed and by how many | every round, today's row rewritten |
+
+A timeout, a network failure, a 429 or a 5xx ends the round's reads (`credit_days_read_failed`), and the next round goes
+on; a person whose read failed is read the next round (their balance still differs from the one their days were read
+at). The `money` tool reads these with the purchase records and `camelrun_usage_daily` (the AI bill). What we keep of
+a sale is an estimate, 79% of the list price (Discord's 6% fee, then its 15% of the rest, about a point of tax):
+Discord's payout reports are the real figure.
+
 ### Sign-ins with Discord
 
 Every return from Discord's sign-in page (`GET /auth/discord/callback`) is logged and recorded, so fewer sign-ups can
@@ -758,13 +777,15 @@ the message.
 ## The team's dashboard page (/ops)
 
 `https://bots.camelai.com/ops` is the team's product dashboard, in the app itself: no claude.ai account or connector
-needed. It has five tabs, each in the address so it can be linked: Growth (bare `/ops`), `/ops?tab=usage`,
-`/ops?tab=support`, `/ops?tab=health` and `/ops?tab=triage`. Outside users only, everywhere: the team's accounts and bots are left out
+needed. It has six tabs, each in the address so it can be linked: Growth (bare `/ops`), `/ops?tab=usage`,
+`/ops?tab=money`, `/ops?tab=support`, `/ops?tab=health` and `/ops?tab=triage`. Outside users only, everywhere: the team's accounts and bots are left out
 (tables show them on a switch).
 
 - **Growth**: six headline figures (sign-ups, built a bot, published a bot, active builders, bots used and people
   reached), each with its last 7 days from `daily` against the 7 before (people and bots a day on average; usage isn't
-  compared while either week holds untracked events). Then by UTC day over 7, 30 or 90 days: sign-ups by source
+  compared while either week holds untracked events). Sales and the AI bill (`money`, the last 30 days): what we kept
+  from sales each UTC day against camelRun's whole bill, small, a glance ("No sales yet" until paid credits launch).
+  Then by UTC day over 7, 30 or 90 days: sign-ups by source
   (`signups_daily`), bots created, bots that went live for the first time, versions published, active builders,
   messages to camel-builder, bots used and people reached (`daily`). "Were they in Discord already?": per source over
   those days, sign-ups, how many are known, and of those how many manage a server and how many were in one with
@@ -789,6 +810,19 @@ needed. It has five tabs, each in the address so it can be linked: Growth (bare 
   per bot, size, personal or community (10 members or fewer, or a small non-Community server, 50 members or fewer,
   whose owner built one of its bots), language (Community servers only: Discord sets every other server's to English), how
   chatty each is (what bots there saw a day, from its own `used_7d` and `heard_7d`) and the largest.
+- **Money**: what paid credits sell and cost (`money`, over 7, 30 or 90 UTC days; test purchases and the team's
+  accounts left out, the team's own purchases too since Discord gives the team its products at $0, both counted under
+  the cards; [Money, kept by day](#money-kept-by-day)). Six figures: sales at list price and what we keep,
+  buyers (first-time, and the share of active builders who bought), camelBot Plus live now (new, renewed, cancelled),
+  the margin on paid AI, credits not spent yet, and refunds. Then by UTC day: sales by product with refunds below
+  zero, buyers (first purchase or bought before), camelBot Plus months (new, renewed, plans ended below zero), paid AI
+  (what its credits brought in after Discord's cut against what it cost us), who pays for the AI bill (credits, and
+  free and everything else in grey), and credits held. Bots without "Made with camelAI" (by camelBot Plus or paid),
+  refunds with the credits taken back and owed, and the last 14 days from running out of free AI (camel-builder's
+  refusals, bots' free-AI notices) to a purchase within 7 days, with what isn't tracked: Discord tells us nothing
+  before a purchase, and camel-builder's refusals don't say whether they carried the buy buttons. Until the first
+  sale, every card says "No sales yet". A line warns of purchase events failing, packs not consumed, or a SKU Discord
+  lists with another type.
 - **Support**: who's stuck, and which bots need a look. Six figures for the last 7 UTC days (`blockers`): people who
   hit their daily camel-builder budget, camel-builder's errors (tools and replies), its refusals, issue reports, own
   apps to fix right now, and bots failing a lot (at least 5 failures, on at least 10% of everything the bot ran on).
@@ -838,7 +872,7 @@ as a failure. Tabs picked with a click are steps Back returns through; the arrow
 - **Endpoints**: `GET /api/ops/:tool`, one per tool above (`users`, `bots`, `signups_daily?days=`,
   `events_hourly?by=hour&hours=` or `?by=day&days=`, `findings?days=`, `health`, `dms?days=`, `front_door_daily?days=`, `daily?days=`, `servers`,
   `bot_insights`, `reports?days=`, `errors?hours=`, `cohorts?weeks=`, `bot_cohorts?weeks=`, `used_by_others?days=`, `actives?days=`,
-  `spend?days=&team=true`, `blockers?days=`, `bio_test`, `triage`,
+  `spend?days=&team=true`, `money?days=`, `blockers?days=`, `bio_test`, `triage`,
   `triage_problem?key=`), with the web session cookie: signed out 401,
   off the list 403 (`not_team`), a bad argument 400. Same-origin only (no CORS headers), read-only (GET),
   `cache-control: no-store`. A tab reads its tools when it opens, each kept a minute; the header's `users`, `bots` and
@@ -949,8 +983,9 @@ in with Discord, so it can't use `/ops/mcp` or the web session, and `OPS_TOKEN` 
 people's messages; `reply` writes to them).
 
 - **What it opens**: `Authorization: Bearer <token>` on `GET /api/ops/:tool` (every tool above but `spend`,
-  `blockers`, `triage` and `triage_problem`, the same rows and limits as the team's session), and nothing else. `spend`
-  (what each named person and bot cost), `blockers` (each named person's budget hits, refusals and reports) and the
+  `purchases`, `money`, `referrals`, `blockers`, `triage` and `triage_problem`, the same rows and limits as the team's session), and
+  nothing else. `spend` (what each named person and bot cost), `purchases` and `money` (what we sold and took in), `referrals` (attribution and credit rewards),
+  `blockers` (each named person's budget hits, refusals and reports) and the
   triage tools (the agent's issue text, and who asked for each theme) are a 403 `not_for_read_token`
   (`READ_TOKEN_EXCLUDED`): the triage agent files issues about production's health and needs none of them (`errors` has
   camel-builder's failures). The route checks it itself (src/api/api.ts, src/ops/read-tokens.ts);
@@ -1093,6 +1128,7 @@ schedules: a repeating one skips its times, an alarm waits (no attempt used) and
 | `raised_safety_limits` (`raised_safety_limits:<bot>`) | A bot's owner raised its safety limits on its Settings page (`bot_safety_limits`; src/shared/safety-limits.ts): its moderation rate (30 a minute by default), "wait instead of failing", or a breaker limit, up to 5 times the default. The summary says which, and when; detail has who (`set_by`). Open while raised; every change is in `bot_safety_limit_changes`. Never emailed; triage keeps it to the digest's safety section, never an issue. | warn | quiet | `bot <bot>`: is it a moderation or anti-raid bot doing big cleanups (fine), or a bot built to wreck servers with the limits out of its way (pause it; the limits can be set back with the SQL in [moderation-breaker.md](moderation-breaker.md#owners-raised-limits)). |
 | `missing_permissions` (`missing_permissions:<bot>`) | 3+ of a bot's sends refused with Discord's 50013 Missing Permissions in 60 min: its app's role lacks Send Messages (or View Channel) in a channel. A channel its role can't view sends it no messages either. An own-app bot's page names the channel and what to allow (`GET /api/bots/:id/reach`). | warn | user_fault | `bot <bot>` and `errors`: the example names the channel. The fix is in Discord's channel settings, the owner's (or the server's admins'). The owner notices tell the owner which channel and permission (owner-notices.md, "Sends refused for Missing Permissions"). |
 | `slow_drain` (`drain:<id>`) | A node took over 90 s to drain (Fargate kills it at 120 s). One-off. | warn | quiet | `health` (drains), and that node's logs around the time (`draining`, `drained`). Usually a long handler or agent turn: deploy-safety.md, findings 12-13. |
+| `referral_spike` (`referral_spike`) | One referrer has more than 10 claims in 24 hours, or reserved referral credits this UTC month exceed 80% of `REFERRALS_MONTHLY_USD`. Counts team and void reservations. Skipped without queries when `REFERRALS=off`. | warn | product_signal | `referrals` or `referrals --user <id>`: review the flags and budget. Included in the daily email digest; never blocks. Resolves when neither holds for 15 minutes. See [referrals](../referrals.md). |
 | `heal_errors` (`heal_errors`) | 3+ self-healing attempts (src/ops/healer.ts) in 24 h ended in `error`, over half of those that ended: ours (camelRun failing the heal worker's run, versions' sources unreadable), not the fixes'. | warn | product_signal | `heal --attempts`: the reasons. With HEAL_MODE off, it never opens. |
 | `privileged_intents` (`reach:shared`) | The shared camel app's servers have 7,500+ members summed (GUILD_CREATE's `member_count`, kept in `discord_guilds`; a user in two servers counts twice, so this is an upper bound). Discord reviews Message Content and Server Members access once an app reaches 10,000 users (changelog 2026-06-10), and every year after. `health` shows it as `reachable_users` against `privileged_review_at`, with `user_installs` (`approximate_user_install_count`) beside it. Discord's API has no count of the users an app reaches in servers. | warn, critical at 9,000 | product_signal, platform_fault at 9,000 | Apply in the developer portal (camel app, the Privileged Intents review, separate from App Verification since 2026-06-10). Discord notifies the app in the portal once it is past the line and gives 90 days to apply; it keeps both intents while the review runs. Unapplied or denied, Discord removes them: the shared gateway reconnects without them on the 4014 (`gateway_intents_dropped` in the logs), so shared bots hear only mentions, DMs, reactions and servers, not ordinary messages' text or member joins. |
 | `hidden_channels` (`hidden_channels:<bot>`) | A bot is added to a channel its app's gateway sent obfuscated (`CHANNEL_OBFUSCATED`, mandatory for every bot from 2026-11-16): the app can't view it, so the bot hears nothing there while its slash commands work (`discord_hidden_channels`; src/discord/visibility.ts). Cleared when Discord sends the channel in full again. | warn | user_fault | `bot <bot>`. The server's admins allow View Channel (and Send Messages) for the app's role in that channel's Permissions. An own-app bot's page says so too (`GET /api/bots/:id/reach`). |
@@ -1161,3 +1197,10 @@ bot and domain rows between flushes; calls to new ones past that are logged as
 30 UTC days; deleting a bot deletes its rows. Monday's triage digest asks for a weekly
 line with popular services, high failure rates (20 calls minimum), and newly seen domains.
 The updated digest schedule needs the operator to run `scripts/triage-agent.ts --apply`.
+
+## Referral report
+
+`scripts/ops.ts referrals [--days 30] [--user <id|name>]` reads codes, claims, refusals, grants, refunds, the
+budget used, how many referred accounts never messaged camel-builder or published a bot, and the top referrers. `/ops/referrals?days=30&user=<id>` uses the operator token; the ops MCP and team dashboard
+have the same `referrals` tool. It is excluded from read tokens like `money`. Team pairs are counted apart.
+See [referrals](../referrals.md#operations) for the fields, retained history and budget semantics.

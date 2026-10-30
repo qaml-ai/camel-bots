@@ -68,7 +68,7 @@ Raw rounds: [1x](ops-rollups-1x.jsonl), [10x](ops-rollups-10x.jsonl).
 
 Migration 129 creates only empty aggregate tables and their indexes. It does not scan, alter, index, or add a
 trigger to `bot_events`. `bot_events_at` already exists from migration 035. No blocking index build on the 1.5M-row
-table is needed. Recheck the next migration number against origin/main before merging.
+table is needed.
 
 The existing lease-holder watcher invokes `rollUpEventDays` after `rollUpBots` in the same background round.
 It processes at most seven days per round, newest first, one transaction per day. Today and yesterday refresh

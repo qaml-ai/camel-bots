@@ -1,6 +1,6 @@
 /**
- * Postgres: a pool and the migrations in `migrations/` (`NNN_name.sql`, applied in order, once each, recorded in
- * `schema_migrations`). Every part of camel-bots adds its tables as a new numbered file.
+ * Postgres: a pool and the migrations in `migrations/`, recorded by full filename in `schema_migrations`.
+ * Legacy NNN_name.sql files run first; new YYYYMMDDHHMM_name.sql files follow in UTC timestamp order.
  */
 
 import { readFileSync, readdirSync } from "node:fs";
@@ -118,11 +118,20 @@ export async function transaction<T>(db: Db, work: (sql: Sql) => Promise<T>, beg
   });
 }
 
-/** Apply the pending migrations, one runner at a time per schema. Returns the files it applied. */
+/** Legacy numbers first, then timestamps; names break ties. Also accepts bare prefixes for test cutoffs. */
+export function compareMigrations(a: string, b: string): number {
+  const legacy = (name: string) => /^\d{3}(?:_|$)/.test(name);
+  return Number(legacy(b)) - Number(legacy(a))
+    || Number(a.split("_", 1)[0]) - Number(b.split("_", 1)[0])
+    || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+/** Apply every missing filename, even older timestamps, one runner at a time per schema. */
 export async function migrate(db: Db, directory = MIGRATIONS): Promise<string[]> {
-  const files = readdirSync(directory)
-    .filter((name) => /^\d{3}_[a-z0-9_]+\.sql$/.test(name))
-    .sort();
+  const files = readdirSync(directory).filter((name) => name.endsWith(".sql")).sort(compareMigrations);
+  // A misnamed file would otherwise be skipped without a word, and its tables never made.
+  const misnamed = files.filter((name) => !/^(?:\d{3}|\d{12})_[a-z0-9_]+\.sql$/.test(name));
+  if (misnamed.length) throw new Error(`Migration file names must be NNN_name.sql or YYYYMMDDHHMM_name.sql: ${misnamed.join(", ")}`);
   return transaction(db, async (sql) => {
     await sql.query("select pg_advisory_xact_lock(hashtext('camel-bots-migrations:' || coalesce(current_schema(), '')))");
     await sql.query("create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())");

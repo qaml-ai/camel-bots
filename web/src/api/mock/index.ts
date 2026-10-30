@@ -1,3 +1,4 @@
+import { mockReferrals, mockReferralInvite, mockReferralsMode } from "./referrals";
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { labelProblem } from "@shared/version-label";
 import { wasIgnored } from "@/lib/activity";
@@ -8,6 +9,7 @@ import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
 import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
+import { mockSetMadeWith } from "./made-with";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting, waitInDm } from "./user-builder";
 import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockHelp, mockMe } from "./help";
@@ -340,14 +342,19 @@ export const mockApi: Api = {
   ...help,
   mode: "mock",
   ops: mockOps(latency),
+  async referrals() { await latency(); return mockReferrals(state, window.location.search); },
+  async referralInvite(code) { await latency(); return mockReferralInvite(code); },
   async me() {
     await latency();
-    return state.signedIn ? mockMe(state, { ops: onTeam }) : null;
+    if (!state.signedIn) return null;
+    const referrals = mockReferralsMode(state, window.location.search);
+    return { ...mockMe(state, { ops: onTeam }), ...(referrals && referrals !== "off" ? { referrals: true } : {}) };
   },
   async updateMe(patch) {
     await latency();
     if (patch.notifyOffline !== undefined) ME.notifyOffline = patch.notifyOffline;
     if (patch.notifyTips !== undefined) ME.notifyTips = patch.notifyTips;
+    if (patch.notifyReferrals !== undefined) ME.notifyReferrals = patch.notifyReferrals;
     return mockMe(state, { ops: onTeam });
   },
   async createFlowStep() {
@@ -383,7 +390,7 @@ export const mockApi: Api = {
     const at = new URL(window.location.href);
     at.searchParams.delete("mock");
     at.searchParams.delete("mockTerms");
-    window.location.assign(signInReturn(at));
+    window.location.assign(options?.referral ? "/?referred=1&mockReferrals=granted" : signInReturn(at));
   },
   frontDoor(event, source) {
     // What the front door counted (`view:direct`, say), across page loads, in sessionStorage.
@@ -458,6 +465,12 @@ export const mockApi: Api = {
   async bot(id) {
     await latency();
     return botView(state, find(id).bot);
+  },
+  async setMadeWith(id, shown, expect) {
+    await latency();
+    const entry = find(id);
+    mockSetMadeWith(id, shown, expect);
+    return botView(state, entry.bot);
   },
   async createBot({ name: picked, description, avatarEmoji, avatarColor, picture, appId }) {
     await latency();

@@ -6,7 +6,7 @@ import type { FrontDoorEvent, FrontDoorSource } from "@shared/front-door";
 import type {
   AppErrorReport,
   HelloAction, HelloDraft,
-  OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
+  OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
   AppCheck, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
@@ -45,10 +45,12 @@ export interface BuilderChat {
 /** Everything the web app asks of the server; `real.ts` calls it, `mock.ts` imitates it. */
 export interface Api {
   mode: "mock" | "real";
+  referrals(): Promise<import("./types").Referrals>;
+  referralInvite(code: string): Promise<import("./types").ReferralInvite>;
   /** null when signed out. Its `email` is /api/me's `email` and `emailSource` read as one (types.ts, meSchema). */
   me(): Promise<Me | null>;
   /** Change the account's settings: whether they're told when a bot has a problem (`notifyOffline`), and get tips for getting their bots used (`notifyTips`). */
-  updateMe(patch: { notifyOffline?: boolean; notifyTips?: boolean }): Promise<Me>;
+  updateMe(patch: { notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean }): Promise<Me>;
   /**
    * Tell the server the create flow's step a user with no bots yet reached (where sign-ups stop), and the start screen
    * it opened on (`/new?for=<slug>`, a known one), for operations.
@@ -72,7 +74,7 @@ export interface Api {
    * Sign in with Discord, and come back to this page (lib/sign-in.ts). `agree`: the Terms' version the person agrees to
    * by signing in (only the sign-in page's button, under its line saying so).
    */
-  signIn(options?: { agree?: string }): void;
+  signIn(options?: { agree?: string; referral?: string }): void;
   /** Count a view of the front door (`/` signed out) or a sign-in from it, and how the visit came (POST /api/front-door): never who. Never fails. */
   frontDoor(event: FrontDoorEvent, source: FrontDoorSource): void;
   /** Agree to the Terms and Privacy Policy as the dialog showed them (`version`): 409 terms_changed when they changed since. */
@@ -154,6 +156,13 @@ export interface Api {
   serverProfile(id: string): Promise<ServerProfile>;
   /** Change its look (fields left out stay), or remove it (null). */
   saveServerProfile(id: string, patch: ProfilePatch | null): Promise<ServerProfile>;
+  /**
+   * Show its "Made with camelAI" line, or take it off (paid credits): off is free on up to 3 bots with camelBot Plus,
+   * else 100 credits every 30 days, the first now (402 credits_short when there aren't enough); 503
+   * credits_unavailable while they're off. `expect`: the price the page showed for off (the bot's `madeWith.price`); another price
+   * now is 409 price_changed, with nothing charged.
+   */
+  setMadeWith(id: string, shown: boolean, expect?: 0 | 100): Promise<Bot>;
   /** Its secrets (ctx.secrets): names only. */
   botSecrets(id: string): Promise<BotSecrets>;
   /** Add a secret, or give it a new value (400 invalid_name or invalid_value; 409 too_many). */
@@ -232,6 +241,8 @@ export interface Api {
     botCohorts(weeks: number): Promise<OpsBotCohort[]>;
     /** What AI cost the last `days` UTC days (1 to 90), by what it went to, who and which bots; `team`: the team's accounts counted in too. */
     spend(days: number, team: boolean): Promise<OpsSpend>;
+    /** What paid credits sold and cost the last `days` UTC days (1 to 90): sales, refunds, plans, buyers, paid AI spend, balances. */
+    money(days: number): Promise<OpsMoney>;
     /** camel-builder's issue reports of the last `days` (1 to 30), newest first: the tool's one-line summary, never more. */
     reports(days: number): Promise<OpsReport[]>;
     /** What blocked outside builders the last `days` UTC days (1 to 14): per person, per day, and the bots that failed. */

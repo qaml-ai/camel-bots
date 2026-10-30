@@ -1,11 +1,14 @@
+import { REFERRAL_COPY as referralCopy } from "@shared/referral-copy";
+import { referralNotice } from "@/lib/referral-notice";
 import { Link } from "@tanstack/react-router";
-import { ChartColumn, LifeBuoy, LogOut, Mail } from "lucide-react";
+import { ChartColumn, Coins, LifeBuoy, LogOut, Mail } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Me } from "@/api";
-import { useUpdateMe } from "@/api/queries";
+import { useReferrals, useUpdateMe } from "@/api/queries";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { UserAvatar, useSignOut } from "@/components/user-menu";
+import { creditsLine, planLine } from "@/lib/credits";
 import { CAMELAI_INVITE } from "@/lib/help";
 import { PRIVACY_URL, TERMS_URL } from "@/lib/legal";
 import { focusSignInNext } from "@/pages/discord/signed-out";
@@ -17,7 +20,8 @@ const EmailDialog = lazy(() => import("./email-dialog").then((module) => ({ defa
 const initial = "text-[0.42em] font-bold text-white";
 
 /**
- * Your avatar at the bottom of the rail, and the only account-level things: who you're signed in as, your email ("Your
+ * Your avatar at the bottom of the rail, and the only account-level things: who you're signed in as, while paid credits
+ * are on your credits ("Credits: 1,240", your monthly plan, and Buy credits: Discord's store in a new tab), your email ("Your
  * email": help replies and bot alerts go there), whether you're told when a bot has a problem: offline, or Discord refusing its sends for Missing Permissions (PATCH /api/me; still `notifyOffline`), whether you get tips for getting your bots used (`notifyTips`: a bot's day-3 follow-up, its first user besides you), the
  * camelAI Discord (a new tab), the team's dashboard for the team, Sign out (POST /auth/logout), and under it the privacy
  * policy and terms (new tabs). It opens beside the rail, from the avatar up.
@@ -27,6 +31,11 @@ export function AccountMenu({ me }: { me: Me }) {
   const update = useUpdateMe();
   const notify = me.notifyOffline ?? true;
   const tips = me.notifyTips ?? true;
+  const referrals = useReferrals(me.referrals === true).data;
+  // Paid credits: what they hold (when it could be read) and their plan, then Buy credits.
+  const credits = me.credits;
+  const held = credits ? creditsLine(credits) : null;
+  const plan = credits ? planLine(credits) : null;
   // null until it first opens.
   const [email, setEmail] = useState<boolean | null>(null);
   const avatar = useRef<HTMLButtonElement>(null);
@@ -49,6 +58,25 @@ export function AccountMenu({ me }: { me: Me }) {
             </span>
           </DropdownMenuLabel>
           <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
+          {credits ? (
+            <>
+              {held || plan ? (
+                <DropdownMenuLabel className="grid px-2 py-1.5 font-normal">
+                  {held ? <span className="text-dc-strong">{held}</span> : null}
+                  {plan ? <span className="text-xs text-muted-foreground">{plan}</span> : null}
+                </DropdownMenuLabel>
+              ) : null}
+              <DropdownMenuItem asChild className="gap-2.5">
+                <a href={credits.store} target="_blank" rel="noreferrer">
+                  <Coins />
+                  Buy credits
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
+            </>
+          ) : null}
+          {referrals?.enabled ? <DropdownMenuItem asChild><Link to="/referrals">{referralCopy.menu}</Link></DropdownMenuItem> : null}
+          {referrals?.invitedBy?.credits === "deferred" ? <DropdownMenuLabel className="whitespace-normal text-xs font-normal">{referralNotice(referrals.invitedBy)}</DropdownMenuLabel> : null}
           <DropdownMenuItem onSelect={() => setEmail(true)} className="gap-2.5">
             <Mail />
             {me.email ? (
@@ -84,6 +112,11 @@ export function AccountMenu({ me }: { me: Me }) {
               <span className="text-xs break-words text-muted-foreground">When a bot gets its first user, or nobody has used it yet</span>
             </span>
           </DropdownMenuCheckboxItem>
+          {referrals?.enabled ? <DropdownMenuCheckboxItem checked={me.notifyReferrals ?? true} disabled={update.isPending}
+            onSelect={event => event.preventDefault()}
+            onCheckedChange={checked => update.mutate({ notifyReferrals: checked }, { onError: () => toast.error("Couldn't change that. Try again.") })}>
+            <span className="grid min-w-0"><span>{referralCopy.updates}</span><span className="text-xs break-words text-muted-foreground">{referralCopy.updatesHelp}</span></span>
+          </DropdownMenuCheckboxItem> : null}
           <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
           <DropdownMenuItem asChild className="gap-2.5">
             <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer">

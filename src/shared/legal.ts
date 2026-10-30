@@ -7,6 +7,7 @@
  *
  * No imports: the web app imports this file too, as `@shared/legal`.
  */
+export const REFERRAL_TERMS_URL = "https://camelai.com/bot/referral-terms";
 export const TERMS_URL = "https://camelai.com/bot/terms";
 export const PRIVACY_URL = "https://camelai.com/bot/privacy";
 export const TERMS_VERSION = "2026-10-21";

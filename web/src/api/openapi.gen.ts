@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/referrals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The signed-in user's referral link, counts and display names */
+        get: operations["getApiReferrals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/referrals/invite/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public invite lookup; 404 for an unknown, disabled or inactive link; 429 past 30 requests per client per minute */
+        get: operations["getApiReferralsInviteBy_code"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me": {
         parameters: {
             query?: never;
@@ -18,7 +52,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change the signed-in user's settings: notifyOffline, notifyTips (each only when given) */
+        /** Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals (each only when given) */
         patch: operations["patchApiMe"];
         trace?: never;
     };
@@ -216,7 +250,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, first_users, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -518,6 +552,23 @@ export interface paths {
         put?: never;
         /** What happened to the bot's hello offer: shown, copied or dismissed are kept the first time; post posts it now as the bot, in its channel, mentioning no one (once: posted already, its link again). 409 cannot_post when it can't post there (nothing sent; the message says why: what its role lacks, or it isn't added there); 409 no_offer when there's no open offer (the control arm, a bot live before the test, or one copied or dismissed); 409 not_in_a_server; 503 hello_unavailable */
         post: operations["postApiBotsBy_idHello"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/made-with": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Show its "Made with camelAI" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off */
+        put: operations["putApiBotsBy_idMadewith"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1278,6 +1329,10 @@ export interface components {
             emailSource?: "discord" | "added" | null;
             /** @description Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only */
             notifyOffline: boolean;
+            /** @description Whether they get a DM and an email when a friend they invited earns them credits ("Referral updates") */
+            notifyReferrals: boolean;
+            /** @description Whether referrals are open to them (REFERRALS covers them): the account menu shows Invite friends and asks GET /api/referrals only then */
+            referrals?: boolean;
             /** @description Whether they get tips for getting their bots used ("Tips for getting my bots used", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off */
             notifyTips: boolean;
             /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */
@@ -1298,6 +1353,22 @@ export interface components {
             } | null;
             /** @description The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
             announcements: "voice-2026-10"[];
+            /** @description Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset) */
+            credits?: {
+                /** @description Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down) */
+                balance: number | null;
+                /** @description Their monthly plan while it lasts; null: none, or not read just now */
+                plan: {
+                    /** @description This month's plan credits left */
+                    left: number;
+                    /** @description When the next month's credits come (ISO time); null when the plan ends instead */
+                    renewsAt: string | null;
+                    /** @description When the plan ends (ISO time), once cancelled */
+                    endsAt: string | null;
+                } | null;
+                /** @description camelBot's store in Discord's App Directory, where credits are bought */
+                store: string;
+            };
         };
         OpsRows: {
             /** @description One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed */
@@ -1338,6 +1409,7 @@ export interface components {
         UpdateMe: {
             notifyOffline?: boolean;
             notifyTips?: boolean;
+            notifyReferrals?: boolean;
         };
         AgreeToTerms: {
             /** @description The Terms' version the dialog showed (their date, 2026-10-21): only the current one is taken */
@@ -1557,6 +1629,34 @@ export interface components {
             /** @description The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none) */
             entryPoint?: string;
         };
+        MadeWith: {
+            /** @description Its About me ends with "Made with camelAI · bots.camelai.com" in Discord */
+            shown: boolean;
+            /**
+             * @description plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on
+             * @enum {string}
+             */
+            why: "plan" | "paid" | "shown" | "short" | "paying";
+            /** @description ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null */
+            until: string | null;
+            /** @description With camelBot Plus: switching a bot off is free while used is under of, then it costs as without the plan. null: no plan */
+            plan: {
+                /** @description How many of the owner's bots their camelBot Plus covers now (this one too, when it's one) */
+                used: number;
+                /** @description How many it covers at most */
+                of: number;
+            } | null;
+            /** @description What switching the line off costs now, in credits, by the same checks the switch makes: 0 with a free place in the plan (none while a payment for this bot is going through) or paid days left, or when it's off already; else 100. Show it, and send it back as SetMadeWith's `expect` */
+            price: 0 | 100;
+            /** @description Where credits and camelBot Plus are sold (Discord's store page) */
+            storeUrl: string;
+        };
+        SetMadeWith: {
+            /** @description false takes the line off: free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund) */
+            shown: boolean;
+            /** @description With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now */
+            expect?: 0 | 100;
+        };
         /** @description Every limit, each from its default up to its ceiling; all at their defaults (queue false) sets the bot back to the defaults */
         SafetyLimitsInput: {
             /** @description moderation and role actions a minute: 30 (the default) to 150 */
@@ -1680,6 +1780,8 @@ export interface components {
                 /** Format: uri */
                 previewUrl?: string;
             };
+            /** @description Its "Made with camelAI" line, while paid credits are on: in one bot's answers (GET /api/bots/{id}, and what changes to it answer with), not the list */
+            madeWith?: components["schemas"]["MadeWith"];
             /** @description The safety limits its owner raised for it (Settings → Safety limits); absent: the defaults */
             safetyLimits?: components["schemas"]["BotSafetyLimits"];
             /** @description ISO 8601 */
@@ -2540,6 +2642,34 @@ export interface components {
             /** @description Whether camel-builder was told; when false, accept its input from the chat */
             answered: boolean;
         };
+        ReferralInvite: {
+            referrer: {
+                name: string;
+            };
+            rewards: boolean;
+        };
+        Referrals: {
+            enabled: boolean;
+            eligible: boolean;
+            link: string | null;
+            waiting: number;
+            thisMonth: number;
+            /** @enum {number} */
+            cap: 10;
+            totalCredits: number;
+            resetsOn: string;
+            notifyReferrals: boolean;
+            friends: {
+                name: string;
+                /** @enum {string} */
+                status: "pending" | "granted" | "waiting_budget" | "capped" | "expired";
+            }[];
+            invitedBy: {
+                name: string;
+                /** @enum {string} */
+                credits: "granted" | "deferred" | "waiting";
+            } | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -2549,6 +2679,66 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getApiReferrals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Referrals"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiReferralsInviteBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferralInvite"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiMe: {
         parameters: {
             query?: never;
@@ -3820,6 +4010,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HelloResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiBotsBy_idMadewith: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetMadeWith"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bot"];
                 };
             };
             /** @description An error */

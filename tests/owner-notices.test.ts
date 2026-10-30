@@ -8,7 +8,9 @@ import assert from "node:assert/strict";
 import { createNode, Schedules, type BotsNode } from "../src/app/index.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
-import { appNews, breakerNotice, hiddenNotice, maskEmail, offlineNotice, OwnerNotices, permissionNotice, placementNotice, placementProblems, recoveredNotice, refusedCall, tokenPageUrl } from "../src/ops/owner-notices.ts";
+import { appNews, breakerNotice, freeAiNotice, hiddenNotice, maskEmail, offlineNotice, OwnerNotices, permissionNotice, placementNotice, placementProblems, recoveredNotice, refusedCall, tokenPageUrl } from "../src/ops/owner-notices.ts";
+import { buyRow, parseCreditSkus, storeUrl, type PaidCredits } from "../src/app/credit-skus.ts";
+import { DiscordRest } from "../src/discord/rest.ts";
 import { ownWords } from "../src/api/team-messages.ts";
 import { bundleBot, V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -32,8 +34,8 @@ type Name = keyof typeof USERS;
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
 const v8 = new V8Exec({ prespawn: 0 });
-/** What a DM to each user gets back from Discord: ok, 50007, or an error. */
-const dmAnswer: Record<string, "ok" | "closed" | "no_mutual" | "error"> = {};
+/** What a DM to each user gets back from Discord: ok, 50007, an error, or (`premium`) 50035 for one with buy buttons (a SKU not published yet). */
+const dmAnswer: Record<string, "ok" | "closed" | "no_mutual" | "error" | "premium"> = {};
 discord.handler = async req => {
   if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: `token-${new URLSearchParams(req.body).get("code")!.split(":")[0]}`, expires_in: 3600 } };
   const signedIn = Object.keys(USERS).find(name => req.headers.authorization === `Bearer token-${name}`) as Name | undefined;
@@ -45,6 +47,7 @@ discord.handler = async req => {
     if (answer === "closed") return { status: 403, body: { code: 50007, message: "Cannot send messages to this user" } };
     if (answer === "no_mutual") return { status: 403, body: { code: 50278, message: "Cannot send messages to this user due to having no mutual guilds" } };
     if (answer === "error") return { status: 400, body: { code: 50035, message: "Invalid Form Body" } };
+    if (answer === "premium" && JSON.stringify(req.body.components ?? []).includes('"style":6')) return { status: 400, body: { code: 50035, message: "Invalid Form Body", errors: { components: { _errors: [{ code: "BUTTON_SKU_INVALID", message: "Invalid SKU" }] } } } };
     return { body: { id: discord.nextId() } };
   }
   const member = new RegExp(`^/guilds/${GUILD}/members/(\\d+)$`).exec(req.path)?.[1];
@@ -111,7 +114,7 @@ test("sign-in keeps the email Discord verified, and /api/me turns the notices of
     { id: USERS.bo.id, email: null, notify_offline: true },
     { id: USERS.cy.id, email: null, notify_offline: true },
   ]);
-  assert.deepEqual(await me(cookies.ana), { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, ops: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
+  assert.deepEqual(await me(cookies.ana), { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, ops: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
   assert.equal((await me(cookies.ana, { notifyOffline: false })).notifyOffline, false);
   assert.equal((await me(cookies.ana)).notifyOffline, false);
   assert.equal((await me(cookies.ana, { notifyOffline: true })).notifyOffline, true);
@@ -650,4 +653,116 @@ test("flood notices are claimed once per bot per cooldown, including by concurre
   await db.query("update bot_overloads set notified_at = now() - interval '31 minutes', last_at = now() - interval '32 minutes' where bot = $1", [bot]);
   assert.equal(await notices.deliverOverloads(), 0, "no new drops since the notice");
   await db.query("delete from bot_overloads");
+});
+
+test("a bot that used its free AI today, paid credits on: its owner hears once that day, with buy buttons; not while holding credits or opted out; never holding up a problem notice", async () => {
+  await reset();
+  await db.query("delete from permission_notices; delete from placement_notices; delete from bot_ai_spend; delete from bot_events");
+  await db.query("update moderation_breakers set notified_at = now() - interval '1 day' where notified_at is not null");
+  const skus = parseCreditSkus("pack500:100000000000000501,pack1000:100000000000000502,pack2500:100000000000000503,plan:100000000000000504")!;
+  const held: Record<string, number> = {};
+  const paidCredits: PaidCredits = { skus, applicationId: APP, wallet: async owner => ({ credits: held[owner] ?? 0, plan: null }), spend: async () => false };
+  const ownership = { holds: () => true, acquire: async () => ({ claim: {} }) } as any;
+  const options = { db, ownership, rest: new DiscordRest({ token: "bot-token", baseUrl: discord.url }), publicUrl, send: true, mail: { mailer, from: "camel-bots@mail.example.com" } };
+  const freeAi = new OwnerNotices({ ...options, paidCredits, botDailyUsd: 1 });
+  /** A bot of `owner`'s that spent `usd` on AI today (bot_ai_spend, as camelRun billed it). */
+  const spent = async (owner: Name, label: string, usd: number) => {
+    const id = `b${label.padStart(16, "c")}`;
+    await db.query("insert into discord_bots (bot, name, manifest) values ($1, $2, '{}') on conflict do nothing", [id, `free${label}`]);
+    await db.query("insert into app_bots (bot, owner) values ($1, $2) on conflict do nothing", [id, USERS[owner].id]);
+    await db.query(`insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
+      on conflict (bot, day) do update set usd = excluded.usd`, [id, usd]);
+    return id;
+  };
+  const anas = await spent("ana", "1", 1);
+  const cys = await spent("cy", "2", 0.5);
+
+  // Paid credits off: no such notice, and the dry run doesn't list them.
+  const off = new OwnerNotices(options);
+  assert.equal(await off.deliverFreeAi(), 0);
+  assert.equal("freeAi" in await off.plan(), false);
+
+  // On: the dry run lists Ana's (Cy's has half its day left), then one DM with Discord's buy buttons and one email.
+  const planned = (await freeAi.plan()).freeAi!;
+  assert.deepEqual(planned.map(entry => [entry.bot.name, entry.credits, entry.dm.state, entry.email.state]), [["free1", 0, "would_send", "would_send"]]);
+  assert.equal(discord.requests.filter(req => req.method === "POST").length + sent.length, 0);
+  assert.equal(await freeAi.deliverFreeAi(), 2);
+  const expected = freeAiNotice({ id: anas, name: "free1" }, storeUrl(APP), publicUrl);
+  const [dm] = dmsTo(USERS.ana.id);
+  assert.equal(dm.body.content, expected.dm);
+  assert.match(dm.body.content, /^\\@free1 used today's free AI\. It comes back at midnight UTC\. Credits keep it going\\: they're used after the free AI, by all your bots and camel-builder\./);
+  assert.deepEqual(dm.body.components, [buyRow(skus)]);
+  assert.deepEqual(sent.map(mail => [mail.to, mail.subject]), [[["ana@example.com"], "@free1 used today's free AI"]]);
+  assert.ok(sent[0].text!.includes(`Buy credits: ${storeUrl(APP)}`));
+  const ledger = async (bot: string) => (await db.query("select via, result, detail, kind, incident from permission_notices where bot = $1 order by id", [bot])).rows;
+  const today = new Date().toISOString().slice(0, 10);
+  assert.deepEqual(await ledger(anas), [
+    { via: "dm", result: "sent", detail: null, kind: "free_ai_used", incident: today },
+    { via: "email", result: "sent", detail: null, kind: "free_ai_used", incident: today },
+  ]);
+
+  // It never holds up a problem notice: Missing Permissions for another of Ana's bots goes at once.
+  const CHANNEL = "200000000000000099";
+  const refused = `b${"9".padStart(16, "c")}`;
+  await db.query("insert into discord_bots (bot, name, manifest) values ($1, 'refused9', '{}') on conflict do nothing", [refused]);
+  await db.query("insert into app_bots (bot, owner) values ($1, $2) on conflict do nothing", [refused, USERS.ana.id]);
+  for (const minutes of [15, 9, 3]) {
+    await db.query(`insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node, channel, at)
+      values ($1, 1, 'message', false, 'code', $2, 5, 'n', $3, now() - make_interval(mins => $4))`,
+      [refused, `Error: Discord POST POST /channels/${CHANNEL}/messages failed: 403 (50013) Missing Permissions`, CHANNEL, minutes]);
+  }
+  assert.equal(await notices.deliverPermissions(), 2);
+  // Once a bot a day: still used up, and past the quiet hours, nothing more today.
+  await db.query("update permission_notices set at = now() - interval '7 hours'");
+  assert.equal(await freeAi.deliverFreeAi(), 0);
+
+  // Cy holds credits (their bots go on with them): recorded as skipped for the day, never sent, the wallet read once.
+  held[USERS.cy.id] = 40;
+  await spent("cy", "2", 1.2);
+  assert.equal(await freeAi.deliverFreeAi(), 0);
+  assert.deepEqual((await ledger(cys)).map(row => [row.via, row.result, row.detail]), [["dm", "skipped", "holds credits"]]);
+  assert.equal(dmsTo(USERS.cy.id).length, 0);
+  // Bo turned the notices off: recorded, not told.
+  await me(cookies.bo, { notifyOffline: false });
+  const bos = await spent("bo", "3", 2);
+  assert.equal(await freeAi.deliverFreeAi(), 0);
+  assert.deepEqual((await ledger(bos)).map(row => [row.via, row.result, row.detail]), [["dm", "skipped", "opted out"]]);
+  assert.equal(dmsTo(USERS.bo.id).length, 0);
+  await me(cookies.bo, { notifyOffline: true });
+
+  // Refused short of the line: camelRun holds a call's input before making it, so a bot can be refused at 95%. Past half
+  // its free amount, a record of it today counts: a voice call ended for the budget, an agent turn ended on the day's
+  // budget (not its own turn's), an event failed with the day's words. Nothing recorded, or under half: not yet.
+  delete held[USERS.cy.id];
+  await db.query("update permission_notices set at = now() - interval '7 hours'");
+  const voiced = await spent("cy", "4", 0.95);
+  await spent("cy", "5", 0.95);
+  const little = await spent("cy", "6", 0.3);
+  const turned = await spent("cy", "7", 0.7);
+  const failed = await spent("cy", "8", 0.7);
+  const ownTurn = await spent("cy", "9", 0.7);
+  await db.query("insert into voice_sessions_ended (session, bot, guild, reason, ended_at) values ('fa4', $1, $3, 'budget', now()), ('fa6', $2, $3, 'budget', now())", [voiced, little, GUILD]);
+  const turn = (id: string, bot: string, outcome: unknown) => db.query(`insert into bot_agent_turns (id, bot, name, key, agent_id, state, budget_usd, outcome, cost_usd, ended_at)
+    values ($1, $2, 'helper', 'k', 'agent', 'ended', 0.3, $3, 0.3, now())`, [id, bot, JSON.stringify(outcome)]);
+  await turn("fa7", turned, { phase: "error", text: "", error: { code: "budget", message: "This bot has used today's AI budget ($1); it resets at midnight UTC" } });
+  await turn("fa9", ownTurn, { phase: "error", text: "", error: { code: "budget", message: "This turn used its own budget ($0.3) before answering" } });
+  await db.query(`insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node, channel, at)
+    values ($1, 1, 'message', false, 'code', 'Error: This bot has used today''s AI budget ($1); it resets at midnight UTC', 5, 'n', $2, now())`, [failed, CHANNEL]);
+  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free4", "free7", "free8"]);
+
+  // Discord refuses the DM's buy buttons (a SKU not published yet): it goes once more without them, with the store's
+  // link in its words (the email's text), never nothing.
+  dmAnswer[USERS.cy.id] = "premium";
+  const errors = console.error;
+  console.error = () => {};
+  try { assert.ok(await freeAi.deliverFreeAi() >= 1); } finally { console.error = errors; }
+  const [refusedDm, plainDm] = dmsTo(USERS.cy.id);
+  assert.deepEqual(refusedDm!.body.components, [buyRow(skus)]);
+  const plain = freeAiNotice({ id: voiced, name: "free4" }, storeUrl(APP), publicUrl);
+  assert.equal(plainDm!.body.content, plain.text);
+  assert.ok(plainDm!.body.content.includes(`Buy credits: ${storeUrl(APP)}`));
+  assert.equal("components" in plainDm!.body, false);
+  assert.deepEqual((await ledger(voiced)).map(row => [row.via, row.result]), [["dm", "sent"]]);
+  delete dmAnswer[USERS.cy.id];
+  await db.query("delete from permission_notices; delete from bot_ai_spend; delete from bot_events; delete from voice_sessions_ended; delete from bot_agent_turns");
 });

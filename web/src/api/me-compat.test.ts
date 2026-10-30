@@ -43,8 +43,8 @@ describe("this node, production's page", () => {
 
 // termsAgreed: a node from before it (2026-10-19) sends none, and this page reads that as agreed. termsChanged: a node
 // from before it (2026-10-21) sends none, and nothing is said of a change. announcements: none sent (a node from before
-// them) is none.
-const agreed = { termsAgreed: true, termsChanged: false, announcements: [] };
+// them) is none. credits: none sent (paid credits off, or a node from before them) is null.
+const agreed = { termsAgreed: true, termsChanged: false, announcements: [], credits: null };
 
 describe("this node, this page", () => {
   it("reads the address and where it came from as one email", () => {
@@ -63,6 +63,14 @@ describe("this node, this page", () => {
     expect(meSchema.parse({ ...THIS_NODE.discord, termsAgreed: false, termsChanged: true })).toMatchObject({ termsAgreed: false, termsChanged: true });
     expect(meSchema.parse({ ...THIS_NODE.discord, termsAgreed: false, termsChanged: false })).toMatchObject({ termsAgreed: false, termsChanged: false });
     expect(meSchema.parse({ ...THIS_NODE.discord, termsAgreed: false })).toMatchObject({ termsAgreed: false, termsChanged: false });
+  });
+
+  it("reads paid credits: the balance, the plan and the store; a balance not read just now is null; a malformed one is none", () => {
+    const store = "https://discord.com/application-directory/1/store";
+    const plan = { left: 300, renewsAt: "2026-11-28T00:00:00.000Z", endsAt: null };
+    expect(meSchema.parse({ ...THIS_NODE.discord, credits: { balance: 1240, plan, store } }).credits).toEqual({ balance: 1240, plan, store });
+    expect(meSchema.parse({ ...THIS_NODE.discord, credits: { balance: null, plan: null, store } }).credits).toEqual({ balance: null, plan: null, store });
+    expect(meSchema.parse({ ...THIS_NODE.discord, credits: { balance: "lots" } }).credits).toBeNull();
   });
 
   it("reads a source it doesn't know (a later node's) without failing, and doesn't call it Discord's", () => {

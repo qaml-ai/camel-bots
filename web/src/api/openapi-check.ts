@@ -64,6 +64,7 @@ export type Contract = [
   Check<Fits<AppPatch, S["UpdateApp"]>>,
   Check<Fits<{ token: string }, S["AppToken"]>>,
   Check<Fits<{ appId: string | null }, S["SetBotApp"]>>,
+  Check<Fits<{ shown: boolean }, S["SetMadeWith"]>>,
   Check<Fits<PreviewRequest, S["PreviewRequest"]>>,
   Check<Fits<VoiceTestOptions, S["VoiceTestRequest"]>>,
   Check<Fits<NewBot, S["CreateBot"]>>,

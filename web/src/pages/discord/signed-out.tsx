@@ -1,5 +1,5 @@
 import { TriangleAlert } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type Ref } from "react";
 import { api } from "@/api";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
@@ -71,32 +71,13 @@ export function SignedOut({ notice, front = false }: { notice?: string; front?: 
           {notice}
         </p>
       ) : null}
-      <Button
-        ref={signIn}
-        variant="blurple"
-        size="sm"
-        className="px-3.5"
-        onClick={() => {
-          if (front && visit && !signInCounted) {
-            signInCounted = true;
-            api.frontDoor("sign_in", visit);
-          }
-          api.signIn({ agree: TERMS_VERSION });
-        }}
-      >
-        Sign in with Discord
-      </Button>
-      <p className="max-w-sm text-[13px] text-foreground">
-        By signing in, you agree to our{" "}
-        <a href={TERMS_URL} target="_blank" rel="noreferrer" className={legal}>
-          Terms
-        </a>{" "}
-        and{" "}
-        <a href={PRIVACY_URL} target="_blank" rel="noreferrer" className={legal}>
-          Privacy Policy
-        </a>
-        .
-      </p>
+      <DiscordSignIn buttonRef={signIn} onClick={() => {
+        if (front && visit && !signInCounted) {
+          signInCounted = true;
+          api.frontDoor("sign_in", visit);
+        }
+        api.signIn({ agree: TERMS_VERSION });
+      }} />
       <p className="mt-2 text-[13px] text-muted-foreground">
         Questions? Join our{" "}
         <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer" className="text-dc-link hover:underline focus-visible:underline focus-visible:outline-none">
@@ -106,4 +87,16 @@ export function SignedOut({ notice, front = false }: { notice?: string; front?: 
       </p>
     </main>
   );
+}
+
+/** The same sign-in button and Terms agreement on the front door and invite landing. */
+export function DiscordSignIn({ buttonRef, onClick }: { buttonRef?: Ref<HTMLButtonElement>; onClick: () => void }) {
+  return <>
+    <Button ref={buttonRef} variant="blurple" size="sm" className="px-3.5" onClick={onClick}>Sign in with Discord</Button>
+    <p className="max-w-sm text-[13px] text-foreground">
+      By signing in, you agree to our{" "}
+      <a href={TERMS_URL} target="_blank" rel="noreferrer" className={legal}>Terms</a>{" "}
+      and{" "}<a href={PRIVACY_URL} target="_blank" rel="noreferrer" className={legal}>Privacy Policy</a>.
+    </p>
+  </>;
 }

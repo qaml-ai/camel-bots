@@ -113,7 +113,7 @@ export { errorText };
 export function useUpdateMe() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (patch: { notifyOffline?: boolean; notifyTips?: boolean }) => api.updateMe(patch),
+    mutationFn: (patch: { notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean }) => api.updateMe(patch),
     onSuccess: (me) => client.setQueryData(keys.me, me),
   });
 }
@@ -191,3 +191,10 @@ export function storeApp(client: QueryClient, app: DiscordApp) {
   }
 }
 
+
+/** The private referral view, shared by the page, menu and welcome notice. */
+/** GET /api/referrals, asked only when `wanted` (the account menu: when /api/me says referrals are open to them). */
+export function useReferrals(wanted = true) {
+  const me = useMe();
+  return useQuery({ queryKey: ["referrals", me.data?.id], queryFn: () => api.referrals(), enabled: !!me.data && wanted, staleTime: 30_000 });
+}

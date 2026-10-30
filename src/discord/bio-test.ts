@@ -9,7 +9,9 @@
  *   anything else about the server. The rest are `control`. A new salt is a new split, so a new test.
  * - What changes: with the test on, every camel bot's look in a test server ends with BIO_TEST_LINE instead of
  *   MADE_WITH_LINE (ServerProfiles.desired). A server where no bot has a look shows camelBot's own About me, one for
- *   every server, so it can't be split: it's outside the test. Own apps keep one About me each, never changed.
+ *   every server, so it can't be split: it's outside the test. Own apps keep one About me each, never changed. A server
+ *   whose look is a bot that goes without any line (paid credits: src/discord/made-with-off.ts) is out of it too: its
+ *   runs are `none`, and the readout leaves it out of both arms.
  * - On unless BIO_TEST=off (bioTestFromEnv, src/app/main.ts). Each node's start queues the servers whose About me ends
  *   with another line than their own (ServerProfiles.backfill), so turning it on sends the test servers the test's
  *   line, and off sends them the usual line back, once, at the backfill's pace.
@@ -24,7 +26,7 @@
 import { createHash } from "node:crypto";
 import type { Db, Sql } from "../db.ts";
 import type { Snowflake } from "../types.ts";
-import { BIO_TEST_LINE, MADE_WITH_LINE } from "../shared/made-with.ts";
+import { BIO_TEST_LINE, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE } from "../shared/made-with.ts";
 
 export const BIO_TEST = Object.freeze({
   /** Names this split: a new one is a new test (bio_tests has a row per salt). */
@@ -75,20 +77,25 @@ export async function recordBioTest(db: Db | Sql, on: boolean): Promise<boolean>
   return !row?.stopped_at;
 }
 
+/** The lines a control server's About me ends with: the usual one, or one from before it (LEGACY_MADE_WITH_LINES). */
+export const CONTROL_LINES: readonly string[] = Object.freeze([MADE_WITH_LINE, ...LEGACY_MADE_WITH_LINES]);
+
 /**
  * One /camel create, by `user` in `guild` (null outside a server): kept with whether Camel's app was in that server
  * (discord_guilds.installed; not when it ran from the person's own apps, a user install), what the server's About me
- * ended with as Discord last took it (guild_bot_profiles.applied: camel-create, control, or null without a bot's look
- * there), and whether it made their account.
+ * ended with as Discord last took it (guild_bot_profiles.applied: camel-create, the test's line; control, the usual
+ * one; none, no line, its look's bot going without one; or null without a bot's look there), and whether it made their
+ * account.
  */
 export async function recordCreateRun(db: Db | Sql, run: { user: Snowflake; guild: Snowflake | null; newAccount: boolean }): Promise<void> {
   await db.query(`
     insert into camel_create_runs (user_id, guild, new_account, app_installed, shown)
     values ($1, $2::text, $3,
       case when $2::text is null then null else coalesce((select g.installed from discord_guilds g where g.guild = $2::text), false) end, (
-      select case when p.applied->>'bio' is null then null when right(p.applied->>'bio', char_length($4::text)) = $4::text then 'camel-create' else 'control' end
+      select case when p.applied->>'bio' is null then null when right(p.applied->>'bio', char_length($4::text)) = $4::text then 'camel-create'
+        when exists (select 1 from unnest($5::text[]) as l (line) where right(p.applied->>'bio', char_length(l.line)) = l.line) then 'control' else 'none' end
       from guild_bot_profiles p where p.guild = $2::text))`,
-    [run.user, run.guild, run.newAccount, BIO_TEST_LINE]);
+    [run.user, run.guild, run.newAccount, BIO_TEST_LINE, CONTROL_LINES]);
 }
 
 /** How long a /camel create run keeps its server (a server id, no member's data). */

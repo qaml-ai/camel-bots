@@ -1,5 +1,6 @@
 import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type NextSteps, type HelloAction, type HelloDraft, type TeamMessage, type TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
+import { mockMadeWith } from "./made-with";
 import { usesInLastDay } from "@/lib/activity";
 import { DEFAULT_VOICE } from "@shared/voices";
 import { MAX_APPS } from "@/lib/app-setup";
@@ -62,6 +63,7 @@ export interface MockTurn {
 }
 export interface MockState {
   signedIn: boolean;
+  referralsMode?: string;
   bots: MockBot[];
   installed: string[];
   seq: number;
@@ -130,7 +132,7 @@ export function kindOf(description: string): Kind {
 }
 
 /** The signed-in person, as /api/me answers (mock/help.ts puts their email in). */
-export const ME: MeResponse = { id: "200000000000000001", name: "Rowan", avatarUrl: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true };
+export const ME: MeResponse = { id: "200000000000000001", name: "Rowan", avatarUrl: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true };
 /** A made-up server's picture, in the page itself (mock mode and its tests call nothing outside). */
 const serverPicture = (fill: string, art: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${art}</svg>`)}`;
@@ -179,6 +181,8 @@ export function botView(state: MockState, bot: StoredBot): Bot {
     ...shown, avatarColor: bot.avatarColor ?? null, voice: bot.voice ?? DEFAULT_VOICE, picture: bot.app ? null : (bot.picture ?? null), usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [], pausedSchedules: bot.pausedSchedules ?? [],
     chatsInDms: !!dmChat && !bot.app && bot.releasedVersion !== null && bot.status !== "paused",
     bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })),
+    // Its "Made with camelAI" line with ?mockCredits (./made-with); the server sends it in one bot's answers only.
+    ...(mockMadeWith(bot.id) ? { madeWith: mockMadeWith(bot.id) } : {}),
   });
 }
 export const CHANNELS: Record<string, Channel[]> = {

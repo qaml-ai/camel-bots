@@ -312,3 +312,24 @@ test("the shared app's endpoint answers /camel after verifying the signature, an
   assert.equal((await bot.json()).type, ResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE);
   await until(() => dispatched.length === 1);
 });
+
+test("/camel invite: private link and counts, no live bot, and a cached command outside coverage", async () => {
+  const { inviteCommand } = await import("../src/discord/camel/invite.ts");
+  let covered = true, eligible = true, made = 0;
+  const sub = inviteCommand({ covered: () => covered, summary: async () => ({
+    enabled: covered, eligible, link: eligible ? "https://bots.example/r/ABCD2345" : null,
+    waiting: 2, thisMonth: 3, cap: 10, totalCredits: 1500, resetsOn: "2026-11-01", friends: [], invitedBy: null, notifyReferrals: true,
+  }) }, { discordUser: async user => { assert.equal(user.id, ANA.id); made++; return { created: true }; } }, "https://bots.example");
+  assert.ok(sub.def.description.length <= 100);
+  const handle = createCamelHandler({ subcommands: [sub], rest });
+  const invoke = () => answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "invite", []));
+  const reply = await invoke();
+  assert.equal(reply.data.flags, MessageFlags.EPHEMERAL);
+  assert.match(reply.data.content!, /https:\/\/bots.example\/r\/ABCD2345/);
+  assert.match(reply.data.content!, /and so do you\. Up to 10 friends a month\.\nEarned this month: 3 of 10$/);
+  eligible = false;
+  assert.equal((await invoke()).data.content, "Publish a bot first, then `/camel invite` gives you a link to invite friends.");
+  covered = false;
+  assert.equal((await invoke()).data.content, "Invites aren't open yet.");
+  assert.equal(made, 2);
+});

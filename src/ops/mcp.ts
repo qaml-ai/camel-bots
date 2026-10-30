@@ -12,6 +12,9 @@ import { journeyHealth, journeyFunnel, journeyAccounts, journeyAccount } from ".
 import { dashboardServers } from "./servers.ts";
 import { CATEGORIES, botInsights, profilerSpend } from "./profiler.ts";
 import { RATE_DAYS, spendReport } from "./spend.ts";
+import { LIST_PRICE_USD, purchasesReport } from "../app/purchases.ts";
+import { referralsReport, type ReferralSettings } from "./referrals-report.ts";
+import { KEEP_SHARE, MONEY_LIMITS, moneyReport } from "./money.ts";
 import { bioTestReadout } from "./bio-test.ts";
 import { BIO_TEST } from "../discord/bio-test.ts";
 import { BIO_TEST_LINE, MADE_WITH_LINE } from "../shared/made-with.ts";
@@ -40,12 +43,13 @@ export interface OpsMcpConfig {
   /** The alert-triage agent's tools on this node, for the triage tools (OpsToolsOptions). */
   triage?: OpsToolsOptions["triage"];
   journey?: OpsToolsOptions["journey"];
+  referrals?: ReferralSettings;
 }
 
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "blockers", "bio_test", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "purchases", "money", "referrals", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -121,6 +125,7 @@ const TRIAGE_OFF = "The alert-triage agent is off on this node (it needs TRIAGE=
 const ISSUE_BODY_CHARS = 12_000;
 
 export interface OpsToolsOptions {
+  referrals?: ReferralSettings;
   /** This node's configuration, without secret values. Absent means unknown, not disabled. */
   journey?: { enabled: boolean; exportConfigured: boolean };
   /** The alert-triage agent's tools on this node, for `triage` and `triage_problem` (none: they say it is off). */
@@ -384,6 +389,58 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
   });
 
   define({
+    name: "purchases", title: "Paid credits",
+    description: "Paid credits sold in Discord (docs/paid-credits.md; src/app/purchases.ts), from our records of what was granted, taken away and spent: counts, credits (1 credit = 1 US cent of what we charge) and USD at Discord's list prices; no names. Empty until CREDIT_SKUS is set. " +
+      "Application Test Mode purchases (the team's, entitlement type 4) are in tests alone, and the team's accounts' own purchases (real ones at $0: Discord gives the app's team its products free) in team alone, in no other count. " +
+      "rows, one per UTC day, oldest first, today's so far the last: day (YYYY-MM-DD), pack500, pack1000 and pack2500 (packs granted that day), plan_starts (camelBot Plus subscriptions' first months granted) and plan_renewals (later months granted), " +
+      "credits_granted (the packs' and plan months' credits), credits_expired and months_expired (what was left of plan months taken away when the next month came or the plan ended, and how many months), " +
+      "refunds (entitlements Discord deleted that day: refunds), credits_clawed_back (what those refunds took back) and credits_unrecovered (what they couldn't: spent already), spends and credits_spent (credits spent on other things: a bot's month without the \"Made with camelAI\" line), " +
+      `gross_usd (what the packs and plan months granted that day sell for at list price: ${Object.entries(LIST_PRICE_USD).map(([product, usd]) => `${product} $${usd}`).join(", ")}; before Discord's cut and taxes), tests (test purchases and test plan months granted) and team (the team's accounts' packs and plan months granted, not tests). ` +
+      "summary: the window's totals of those (packs is the three together), and now: live_plans (camelBot Plus plans live, tests and the team's left out), events_waiting (purchase events from Discord not handled yet), events_failing (of those, ones that failed and wait to be tried again) and event_error (the latest one's error), unconsumed (packs granted but not consumed in Discord yet: nobody can buy that pack again until it is) and skus_wrong_at (the last time in a day a node found CREDIT_SKUS naming an id Discord lists with another type: that product's purchases wait; null: none).",
+    input: z.object({
+      days: z.number().int().min(1).max(90).default(30).describe("How many UTC days, today's included (1 to 90; 30 by default)"),
+    }),
+    async run(args) {
+      const report = await purchasesReport(db, args.days, team);
+      return { ...report, summary: { ...report.summary, event_error: report.summary.event_error === null ? null : scrub(report.summary.event_error, 300) } };
+    },
+  });
+
+  define({
+    name: "money", title: "Money",
+    description: "What paid credits sell and cost (docs/paid-credits.md; src/ops/money.ts), the last UTC days, today's so far the last: money in USD, credits (1 credit = 1 US cent of what we charge) and counts; no names. Empty until CREDIT_SKUS is set. " +
+      "Application Test Mode purchases (the team's, entitlement type 4) are in tests alone, and the team's accounts' own purchases (real ones at $0: Discord gives the app's team its products free) in team alone: in no sale, buyer, plan, refund, paid spend, balance, the line's bots or the funnel. " +
+      `rows, one per day: day (YYYY-MM-DD), pack500, pack1000, pack2500 (packs granted), plan_new and plan_renewed (camelBot Plus months granted: a subscription's first, and later ones), gross_usd (those at Discord's list prices: ${Object.entries(LIST_PRICE_USD).map(([product, usd]) => `${product} $${usd}`).join(", ")}), ` +
+      `refunds (entitlements Discord deleted), refunds_usd (the list price of those that had been granted), kept_usd ((gross_usd - refunds_usd) x ${KEEP_SHARE}: an estimate of what we keep after Discord's 6% fee, its 15% of the rest and about a point of tax), ` +
+      "buyers (people who bought a pack or started a plan; renewals aren't buying) and first_buyers (of them, their first purchase ever), plans_ended (plans whose last month ended, refunds not counted), " +
+      "credits_clawed_back and credits_unrecovered (what refunds took back, and what they couldn't: spent already, owed), credits_expired (plan credits left unused when their month ended), made_with_credits (credits spent on bots without the \"Made with camelAI\" line), " +
+      "paid_credits (credits spent on AI from balances, camel-builder's and bots', as camelRun counted them), builder_paid_credits (camel-builder's part), paid_cost_usd (what that AI cost us: paid_credits at cost +75%), ai_bill_usd (camelRun's meter that day, as the spend tool's camelrun_usd), " +
+      "held_credits and owed_credits (balances summed at the day's last read: not spent yet, and owed), tests (test packs bought and test plan months granted) and team (the team's own, not tests). A day before a figure was first read is null. " +
+      "summary: the window's totals (gross_usd, kept_usd, sales by product, refunds, refunds_usd, credits_clawed_back, credits_unrecovered); first_sale_at (null: nothing sold yet); buyers, first_buyers, active_builders (people who messaged camel-builder in the window), active_buyers (buyers among them) and buyer_share; " +
+      "plans: active (live now), cancelling (cancelled, paid to their month's end), new, renewed, ended; paid: read_from (the first day paid spend was read), credits, builder_credits, cost_usd, kept_per_credit_usd (every sale not refunded, after Discord's cut, per credit it gave), kept_usd (credits x that) and margin_usd (kept_usd - cost_usd), credits_expired, made_with_credits; " +
+      "ai_bill: known_from, days, usd and unpaid_usd (the bill less what paid credits paid for: free AI and everything nobody pays for); held: now (credits, people, cost_usd: what that AI would cost us, owed_credits, owing_people, read_at; null: never read); " +
+      `made_with: plan_people, plan_bots and paid_bots (published bots without the line now, by the plan or paid for); funnel (the last ${MONEY_LIMITS.funnelDays} days): ran_out (people camel-builder turned away at their day's AI, or whose bot used its free AI: builder and bots), buttons (of the bots', owners sent a DM with the buy buttons), bought (bought within ${MONEY_LIMITS.boughtWithinDays} days of first running out); tests and team; processing (events_waiting, events_failing, unconsumed, skus_wrong_at, as purchases says them).`,
+    input: z.object({
+      days: z.number().int().min(1).max(90).default(30).describe("How many UTC days, today's included (1 to 90; 30 by default)"),
+    }),
+    async run(args) { return await moneyReport(db, team, args.days); },
+  });
+
+  define({
+    name: "referrals", title: "Referrals",
+    description: "Referral codes, claims, refusals by reason, grants and refunds per UTC day; team pairs counted apart. " +
+      "This month's reserved credits and budget, waiting referrals, how many referred accounts never messaged camel-builder or published a bot, " +
+      "and at most 20 top referrers with those counts and review flags (idle_friends: 5+ friends, most never messaged). " +
+      "Optional user id returns their referrals in both roles across all time. Credits are whole charged cents; " +
+      "refunds count when finished. Refusals are kept for 14 days. Flags are review signals, never automatic blocks. No emails.",
+    input: z.object({
+      days: z.number().int().min(1).max(90).default(30),
+      user: z.string().min(1).optional().describe("camelBots user id"),
+    }),
+    async run(args) { return await referralsReport(db, team, args.days, options.referrals, args.user); },
+  });
+
+  define({
     name: "blockers", title: "What blocks builders",
     description: "What stopped outside people building, the last UTC days (today's so far the last), the team's accounts left out: counts, names and times; never what anyone wrote, and no error text but a failing bot's latest error line (cut short, tokens, emails and keys removed, anything in quotes emptied to \"…\", long numbers folded). " +
       "rows, one per person with any, latest first: id, name, budget (times camel-builder turned them away at their daily budget) and budget_days (days it did), tool_errors (camel-builder's tool calls that failed for them, its own retried mistakes included), turn_errors (its replies that failed, refusals not counted), refusals (replies the AI provider's safety filter refused), reports (issue reports camel-builder sent for them, and help requests they sent from Get help), apps_need_token and apps_turned_off (their own Discord apps that need a fix now, whenever that began), last_at (the latest of those events in the window; null: only an app) and app_refused_at (when Discord last refused one of those apps' tokens; null: not known). " +
@@ -407,7 +464,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       "web_signups (web sign-ups that week who share a server in that arm, from signup_servers), new_builders (create_accounts and web_signups, each person once), " +
       "live_7d (of new_builders, those who had a bot of theirs published and in a server within 7 days of signing up: a week's is final only 14 days after the week starts, once its last sign-ups have had their 7 days), waiting_7d (of new_builders, those with no bot live yet whose 7 days aren't over: live_7d can still grow), " +
       "live_per_100_servers (live_7d per 100 of the arm's servers: the test's figure; null in a week that isn't comparable, since /camel create's accounts alone favour the test). " +
-      "summary: salt, one_in, test_line, control_line, state (on, off, or not started), started_at, stopped_at, servers (each arm's servers now), showing_test_line (servers whose About me ends with the test's line now: camel-create's servers once its one-time re-send is done; 0 once the test is off and re-sent), web_signups_since (signup_servers' first row: weeks starting from then on are comparable), dm_runs (/camel create runs in DMs) and user_app_runs (in servers Camel's app isn't in, from someone's own apps), both in no arm. " +
+      "summary: salt, one_in, test_line, control_line, state (on, off, or not started), started_at, stopped_at, servers (each arm's servers now), showing_test_line (servers whose About me ends with the test's line now: camel-create's servers once its one-time re-send is done; 0 once the test is off and re-sent), web_signups_since (signup_servers' first row: weeks starting from then on are comparable), dm_runs (/camel create runs in DMs) and user_app_runs (in servers Camel's app isn't in, from someone's own apps), both in no arm; servers.no_line and no_line_runs: servers whose look shows no line at all (its bot's owner paid to take it off: docs/paid-credits.md) and runs there, in no arm either. " +
       "The founder's stop rule: after 7 days, if camel-create's live_per_100_servers is behind control's, switch the test off (BIO_TEST=off, docs/operations/README.md). It applies only to weeks where comparable is true. A week's figure is final 14 days after it starts (waiting_7d is 0 in both arms by then); before that, live_7d can still grow. The counts are small, so look at them too, not the rate alone. A stopped test stays stopped: testing again takes a new salt, a new test. The team's accounts are left out.",
     input: z.object({}),
     async run() { return await bioTestReadout(db, team); },
@@ -526,7 +583,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
 export function createOpsMcp(config: OpsMcpConfig): (request: Request) => Promise<Response> {
   const { db, oauth, team } = config;
-  const tools = opsTools(db, team, { triage: config.triage, journey: config.journey });
+  const tools = opsTools(db, team, { triage: config.triage, journey: config.journey, referrals: config.referrals });
   const toolList = tools.map(tool => ({
     name: tool.name, title: tool.title, description: tool.description,
     inputSchema: (({ $schema: _, ...schema }) => schema)(z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>),

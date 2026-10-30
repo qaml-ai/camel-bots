@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { BOT_SDK } from "../runtime/typecheck.ts";
+import { guideDoc } from "./guides.ts";
 
 /**
  * The bot SDK's version for camel-builder: a stamp of what read_sdk_reference and read_guide answer (the .d.ts and
@@ -13,9 +13,9 @@ import { BOT_SDK } from "../runtime/typecheck.ts";
  * to use it, and it trusted the types it remembered over that.
  */
 
-/** The stamp: the .d.ts's text and docs/guides.md's, hashed. Changes with either. */
+/** The stamp: the .d.ts's text and docs/guides.md's guide text, excluding index metadata, hashed. */
 export const SDK_STAMP = createHash("sha256")
-  .update(BOT_SDK).update("\0").update(readFileSync(new URL("../../docs/guides.md", import.meta.url), "utf8"))
+  .update(BOT_SDK).update("\0").update(guideDoc("guides.md"))
   .digest("hex").slice(0, 10);
 
 export interface SdkChange {

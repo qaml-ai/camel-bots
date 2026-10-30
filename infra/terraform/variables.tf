@@ -177,14 +177,17 @@ variable "app_env" {
   type        = map(string)
   default = {
     CAMELRUN_URL       = "https://run.camelai.com"
-    AI_DAILY_USD       = "5"
+    AI_DAILY_USD       = "1"
+    BUILDER_DAILY_USD  = "1"
     BOT_MODEL          = "openrouter/deepseek/deepseek-v4.1-flash-1017"
     BOT_MODEL_FALLBACK = "azure/gpt-6-luna"
     BUILDER_MODEL      = "openrouter/deepseek/deepseek-v4.1-flash-1017:nitro"
     BUILDER_THINKING   = "high"
     VOICE              = "on"
     HEAL_MODE          = "on"
+    REFERRALS          = "off"
     SMOKE_BOT          = "b38b998981b759286"
+    CREDIT_SKUS        = "pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534"
   }
 }
 

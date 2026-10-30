@@ -32,6 +32,9 @@ nobody or everyone. End-user credits were rolled out this way (`END_USER_CREDITS
 17:44 UTC, everyone at 18:30); the helper they used, `OwnerAllowlist` (src/app/staged.ts), was removed with them
 once they were on for everyone, and can be brought back from git history (589d680f) for the next staged flag.
 
+`REFERRALS` uses `off` → `team` → `on`, with `OPS_MCP_USERS` as its team list; see the
+[referral rollout](../referrals.md#settings-and-rollout).
+
 ### Changing a setting
 
 Settings are `app_env`'s default in infra/terraform/variables.tf, never `app_env` in prod.tfvars (a map there replaces
@@ -39,20 +42,20 @@ the whole default; [README.md](README.md), "Changing production settings"). Each
 
 1. A PR changing the line in `app_env`'s default, merged (the merge deploys code only).
 2. `CONFIRM=apply ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' infra/apply.sh`
-   (an operator).
-3. `infra/ecs-deploy.sh <current image tag>`: the roll, which waits for the smoke and fails when it fails.
+   (an operator). It rolls the services out with their current image (`infra/ecs-deploy.sh <current image tag>`),
+   which waits for the smoke and fails when it fails.
 
 ### The rollout runbook
 
 1. **Merge** the code with the flag off. CI's camelRun job runs it against camelRun's real server.
-2. **Team first**: change `app_env` to the flag on and `<FLAG>_OWNERS = "team"` (as above: PR, apply, roll). Its smoke
+2. **Team first**: change `app_env` to the flag on and `<FLAG>_OWNERS = "team"` (as above: PR, then apply). Its smoke
    must pass. The smoke bot is the team's, so it runs covered.
 3. **Use it** for real on team accounts: a bot's agent turn in a server, `ctx.ai`, camel-builder (a message, a
    preview, a drawing).
 4. **Watch 30 minutes**: `scripts/ops.ts findings` (no `agent_turns`, `ai_calls_failing`, `bots_failing_wide`,
    `smoke`), `scripts/ops.ts errors --since 1h`, and the logs' `agent_turn_ended` with `phase: "error"`.
-5. **Everyone**: remove `<FLAG>_OWNERS` from `app_env` (PR, apply, roll). Its smoke must pass. Watch another 30 minutes.
-6. **Roll back** at any step: the flag's rollback value, by the same PR, apply and roll. For a staged flag, setting
+5. **Everyone**: remove `<FLAG>_OWNERS` from `app_env` (PR, then apply). Its smoke must pass. Watch another 30 minutes.
+6. **Roll back** at any step: the flag's rollback value, by the same PR and apply. For a staged flag, setting
    `<FLAG>_OWNERS` back to `team` also takes it off everyone else at the next roll.
 
 ## Rolling back credits

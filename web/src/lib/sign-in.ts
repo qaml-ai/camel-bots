@@ -31,9 +31,10 @@ export function signInReturn(at: { pathname: string; search: string }): string {
  * account's `signup_ref` when this sign-in makes it. `agree`: the Terms' version the person agrees to by signing in
  * (the sign-in page's button, under its line saying so), which the server records once the sign-in finishes.
  */
-export function signInUrl(at: { pathname: string; search: string }, { agree }: { agree?: string } = {}): string {
-  const next = signInReturn(at), ref = signInRef(at.search);
+export function signInUrl(at: { pathname: string; search: string }, { agree, referral }: { agree?: string; referral?: string } = {}): string {
+  const next = referral ? "/?referred=1" : signInReturn(at), ref = signInRef(at.search);
   const query = [
+    ...(referral ? [`referral=${encodeURIComponent(referral)}`] : []),
     ...(next === "/" ? [] : [`next=${encodeURIComponent(next)}`]),
     ...(ref ? [`ref=${encodeURIComponent(ref)}`] : []),
     ...(agree ? [`agree=${encodeURIComponent(agree)}`] : []),

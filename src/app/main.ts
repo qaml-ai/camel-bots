@@ -15,6 +15,7 @@ import { healMode } from "../ops/heal-verdict.ts";
 import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
 import { createNode } from "./node.ts";
+import { parseCreditSkus } from "./credit-skus.ts";
 import { twitchFromEnv } from "./twitch.ts";
 import { releaseSha } from "./release.ts";
 
@@ -117,6 +118,11 @@ const voice = env.VOICE === "on" ? { webhookSecret: required("CAMELRUN_WEBHOOK_S
 // shared-app bots with `presence` read and hear members' presences. Off unless `on`: asking for an intent Discord
 // hasn't granted closes the gateway (4014), so it stays off until then.
 if (env.SHARED_PRESENCE && env.SHARED_PRESENCE !== "on" && env.SHARED_PRESENCE !== "off") throw new Error(`SHARED_PRESENCE is "on", "off" or unset, not ${JSON.stringify(env.SHARED_PRESENCE)}`);
+// Referrals stay attributed while off; grants are covered by the referrer's rollout group.
+const referralsMode = env.REFERRALS ?? "off";
+if (referralsMode !== "off" && referralsMode !== "team" && referralsMode !== "on") throw new Error('REFERRALS must be "off", "team" or "on"');
+const referralsMonthlyUsd = Number(env.REFERRALS_MONTHLY_USD ?? 500);
+if (!Number.isFinite(referralsMonthlyUsd) || referralsMonthlyUsd <= 0) throw new Error("REFERRALS_MONTHLY_USD must be positive");
 // Twitch for bots (src/app/twitch.ts): on with TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET and TWITCH_EVENTSUB_SECRET (and
 // PUBLIC_URL, where Twitch posts); off, and said why, while any is missing.
 const twitch = twitchFromEnv(env);
@@ -131,6 +137,10 @@ const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 // never releasing one. `on` prompts the owner's normal builder in their chat, on their builder budget.
 // Anything else stops the node. The bots' heal workers use camel-builder's model (BUILDER_MODEL).
 const heal = { mode: healMode(env.HEAL_MODE) };
+// CREDIT_SKUS: paid credits (docs/paid-credits.md), `pack500:<sku id>,pack1000:<sku id>,pack2500:<sku id>,plan:<sku id>`.
+// Unset or empty, they are off and nothing changes; a malformed value stops the node.
+const creditSkus = parseCreditSkus(env.CREDIT_SKUS);
+if (creditSkus) console.log(JSON.stringify({ type: "paid_credits_on", skus: creditSkus.sku }));
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
   database: databaseUrl(required("DATABASE_URL"), env.DATABASE_HOST),
@@ -197,9 +207,11 @@ const node = await createNode({
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   ...(voice ? { voice } : {}),
+  referrals: { mode: referralsMode, monthlyUsd: referralsMonthlyUsd },
   ...(env.SHARED_PRESENCE === "on" ? { sharedPresence: true } : {}),
   ...("off" in twitch ? {} : { twitch }),
   heal,
+  ...(creditSkus ? { paid: { skus: creditSkus } } : {}),
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url, uptimeMs: Math.round(process.uptime() * 1000) }));
 

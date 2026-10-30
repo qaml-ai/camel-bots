@@ -548,17 +548,19 @@ export interface Line {
  * from 0. With `bars`, one series drawn as DailyChart's columns under the lines (its widths, today's column as any
  * other), the ticks from the largest value of all, and each line on a 1px ring of the card so it reads where it crosses
  * a column. Hovering anywhere over the plot snaps a hairline to the nearest day and marks each line's point there, and a
- * tooltip lists every series' value that day. A legend names them (a square for the columns, a stroke for a line); the
- * table view has every figure.
+ * tooltip lists every series' value that day. A legend names them when there are two or more (a square for the columns,
+ * a stroke for a line); the table view has every figure. With `dollars`, values and ticks in dollars; `height`, a
+ * shorter plot than the others (a glance).
  */
-export function LinesChart({ days, lines, bars, label }: { days: string[]; lines: Line[]; bars?: Line; label: string }) {
+export function LinesChart({ days, lines, bars, label, dollars = false, height = HEIGHT }: { days: string[]; lines: Line[]; bars?: Line; label: string; dollars?: boolean; height?: number }) {
   const [ref, width] = useWidth();
   const [hover, setHover] = useState<{ index: number; x: number; y: number } | null>(null);
-  const plot = { left: MARGIN.left, right: Math.max(MARGIN.left + 1, width - MARGIN.right), top: MARGIN.top, bottom: HEIGHT - MARGIN.bottom };
+  const plot = { left: MARGIN.left, right: Math.max(MARGIN.left + 1, width - MARGIN.right), top: MARGIN.top, bottom: height - MARGIN.bottom };
   // Every series, the columns first: the legend, the tooltip and the table list them in this order.
   const series = [...(bars ? [{ ...bars, line: false }] : []), ...lines.map((line) => ({ ...line, line: true }))];
   const max = Math.max(0, ...series.flatMap((entry) => entry.values));
-  const yTicks = ticks(max, 4, 1);
+  const yTicks = ticks(max, dollars ? 3 : 4, dollars ? 0.01 : 1);
+  const value = dollars ? money : count;
   const top = yTicks.at(-1)!;
   const y = (value: number) => plot.bottom - (value / top) * (plot.bottom - plot.top);
   // Each day at the middle of its band, as the column charts beside it place theirs.
@@ -571,19 +573,19 @@ export function LinesChart({ days, lines, bars, label }: { days: string[]; lines
   const at = hover?.index ?? null;
   return (
     <>
-      <Legend items={series} />
+      {series.length > 1 ? <Legend items={series} /> : null}
       <div ref={ref} className="relative" onMouseLeave={() => setHover(null)}>
         {width ? (
-          <svg role="img" aria-label={label} width={width} height={HEIGHT} className="block overflow-visible">
+          <svg role="img" aria-label={label} width={width} height={height} className="block overflow-visible">
             {yTicks.map((tick) => (
               <g key={tick}>
                 <line x1={plot.left} x2={plot.right} y1={y(tick)} y2={y(tick)} stroke={tick ? "var(--chart-grid)" : "var(--chart-axis)"} strokeWidth={1} shapeRendering="crispEdges" />
-                <text x={plot.left - 6} y={y(tick)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">{compact(tick)}</text>
+                <text x={plot.left - 6} y={y(tick)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">{dollars ? dollarTick(tick) : compact(tick)}</text>
               </g>
             ))}
             {days.map((day, index) =>
               (last - index) % every === 0 ? (
-                <text key={day} x={x(index)} y={HEIGHT - 6} textAnchor="middle" className="fill-muted-foreground text-[11px]">{dayLabel(day)}</text>
+                <text key={day} x={x(index)} y={height - 6} textAnchor="middle" className="fill-muted-foreground text-[11px]">{dayLabel(day)}</text>
               ) : null,
             )}
             {bars?.values.map((value, index) => {
@@ -622,18 +624,60 @@ export function LinesChart({ days, lines, bars, label }: { days: string[]; lines
             />
           </svg>
         ) : (
-          <div style={{ height: HEIGHT }} />
+          <div style={{ height: height }} />
         )}
         <Tooltip
-          tip={at !== null && hover ? { x: hover.x, y: hover.y, title: dayTitle(days[at], at === last), lines: series.map((entry) => ({ label: entry.label, value: count(entry.values[at]), color: entry.color, line: entry.line })) } : null}
+          tip={at !== null && hover ? { x: hover.x, y: hover.y, title: dayTitle(days[at], at === last), lines: series.map((entry) => ({ label: entry.label, value: value(entry.values[at]), color: entry.color, line: entry.line })) } : null}
           width={width}
         />
       </div>
       <TableView
         head={["Day", ...series.map((entry) => entry.label)]}
         rows={days
-          .map((day, index) => ({ key: day, cells: [dayLabel(day), ...series.map((entry) => entry.values[index])] }))
-          .filter((row) => row.cells.slice(1).some((value) => value !== 0))
+          .filter((_, index) => series.some((entry) => entry.values[index] !== 0))
+          .map((day) => {
+            const index = days.indexOf(day);
+            return { key: day, cells: [dayLabel(day), ...series.map((entry) => (dollars ? money(entry.values[index]) : entry.values[index]))] };
+          })
+          .reverse()}
+      />
+    </>
+  );
+}
+
+/** A series of one figure per UTC day, for DayColumns. */
+export interface DaySeries {
+  label: string;
+  color: string;
+  values: number[];
+}
+
+/**
+ * Stacked columns by UTC day (today, so far, the last), `series` up from zero and `below` down from it (given as
+ * positive values), on one axis; a legend for two or more series, a tooltip per day (the parts above 0, then `more`'s
+ * lines) and a table view. Counts, or with `dollars`, money.
+ */
+export function DayColumns({ days, series, below = [], label, dollars = false, more }: {
+  days: string[]; series: DaySeries[]; below?: DaySeries[]; label: string; dollars?: boolean; more?: (index: number) => Array<{ label: string; value: string }>;
+}) {
+  const every = Math.max(1, Math.ceil(days.length / 5));
+  const format = dollars ? money : count;
+  const columns: Column[] = days.map((day, index) => ({
+    key: day, title: dayTitle(day, index === days.length - 1),
+    tick: (days.length - 1 - index) % every === 0 ? dayLabel(day) : undefined,
+    parts: series.map((entry) => ({ label: entry.label, value: entry.values[index], color: entry.color })),
+    below: below.map((entry) => ({ label: entry.label, value: entry.values[index], color: entry.color })),
+    more: more?.(index),
+  }));
+  const all = [...series, ...below];
+  return (
+    <>
+      {all.length > 1 ? <Legend items={all.map((entry) => ({ label: entry.label, color: entry.color }))} /> : null}
+      <Columns columns={columns} label={label} maxWidth={dayColumn(days.length)} zeros={false} {...(dollars ? { format: money, axis: dollarTick, least: 0.01 } : {})} />
+      <TableView
+        head={["Day (UTC)", ...all.map((entry) => entry.label)]}
+        rows={days
+          .flatMap((day, index) => (all.some((entry) => entry.values[index] !== 0) ? [{ key: day, cells: [dayLabel(day), ...all.map((entry) => (dollars ? format(entry.values[index]) : entry.values[index]))] }] : []))
           .reverse()}
       />
     </>

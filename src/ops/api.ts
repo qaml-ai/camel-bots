@@ -8,6 +8,7 @@ import { clip, opsEvent } from "./events.ts";
 import { fetchHosts } from "./fetch-hosts.ts";
 import { healAttempt, healAttempts, healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
+import { referralsReport, type ReferralSettings } from "./referrals-report.ts";
 import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
 import type { Triage } from "./triage.ts";
@@ -40,6 +41,8 @@ export interface OpsApiConfig {
    * camelRun, which keeps them, and setting a person's own budget sets their allowance there too.
    */
   credits?: EndUserCredits;
+  referralSettings?: ReferralSettings;
+  referrals?: import("../app/referrals.ts").Referrals;
   /** For `definitions`: the camelRun definitions sweep (src/app/agents.ts sweepDefinitions). */
   definitions?: (apply: boolean) => Promise<DefinitionsSweep>;
 }
@@ -66,13 +69,28 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
     const [, , command, ...rest] = url.pathname.split("/");
     if (command === "reply") return request.method === "POST" ? await reply(request) : json({ error: "POST /ops/reply" }, 405);
+    if (command === "referral" && rest[0] === "void" && request.method === "POST") {
+      if (!config.referrals) return json({ error: "referrals unavailable" }, 503);
+      const body = await request.json().catch(() => null) as { friend?: unknown; reason?: unknown } | null;
+      if (!body || typeof body.friend !== "string" || !body.friend || typeof body.reason !== "string") return json({ error: "friend and reason required" }, 400);
+      try { await config.referrals.void(body.friend, body.reason.slice(0, 1000)); return json({ friend: body.friend, state: "void" }); }
+      catch { return json({ error: "referral void failed; retry to finish any pending refunds" }, 500); }
+    }
     if (command === "budget" && request.method === "POST") return await setBudget(request);
     if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget and /ops/definitions" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void and /ops/definitions" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
       switch (command) {
+        case "referrals": {
+          const days = Number(query.get("days") ?? 30);
+          if (!Number.isInteger(days) || days < 1 || days > 90) return json({ error: "days must be an integer from 1 to 90" }, 400);
+          const user = query.get("user");
+          const person = user ? await onePerson(user) : undefined;
+          if (person instanceof Response) return person;
+          return json(await referralsReport(db, config.team ?? [], days, config.referralSettings, person?.id));
+        }
         case "users": return json({ users: await Q.users(db, Math.min(Number(query.get("limit")) || 100, 500)) });
         case "bots": {
           if (!arg) return json({ error: "which bot: /ops/bots/<id or name>" }, 400);
@@ -111,7 +129,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           return json(await healCandidates(db, Q.sinceSeconds(query.get("since"), "3d"), config.team ?? []));
         }
         case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
-        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "voice", "dms", "findings", "notices", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "voice", "dms", "findings", "notices", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);

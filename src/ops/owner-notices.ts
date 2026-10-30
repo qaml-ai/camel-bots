@@ -14,6 +14,7 @@ import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "./events.ts";
 import type { FirstUserNotices, PlannedTip } from "./first-user-notices.ts";
+import { buyRow, premiumRefused, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 
 /**
  * Telling owners their own app's bot went offline (docs/operations/owner-notices.md). Every few minutes, on whichever
@@ -247,6 +248,29 @@ export const PERMISSION_LIMITS = Object.freeze({
   channels: 3,
 });
 
+/**
+ * When a bot used its free AI today (deliverFreeAi): its spend reached `usedShare` of the free amount (camelRun cuts a
+ * run at the line, billing what it held, so the record reaches the amount give or take rounding); or, past
+ * `refusedShare` of it, camelRun refused or stopped its AI for the day (REFUSED_TODAY_SQL). camelRun holds a call's
+ * input and some of its answer before making it, so a bot can be refused well short of the line (a long prompt, a
+ * voice call); below `refusedShare` the records aren't looked at, to keep the round cheap.
+ */
+export const FREE_AI_LIMITS = Object.freeze({ usedShare: 0.99, refusedShare: 0.5 });
+
+/** Today since midnight UTC, as a timestamptz. */
+const TODAY_UTC = "((now() at time zone 'utc')::date at time zone 'utc')";
+/**
+ * SQL for whether bot `s.bot` was refused AI for its day today, as our records say: a voice call camelRun ended for
+ * the budget (voice_sessions_ended), an agent turn that ended on the day's budget (its own turn budget aside; a
+ * preview's spends camel-builder's), or an event that failed with the day's words (src/app/ai.ts, src/app/agents.ts
+ * `dailyLimit`).
+ */
+const REFUSED_TODAY_SQL = `(
+  exists (select 1 from voice_sessions_ended v where v.bot = s.bot and v.reason = 'budget' and v.ended_at >= ${TODAY_UTC})
+  or exists (select 1 from bot_agent_turns t where t.bot = s.bot and t.state <> 'running' and t.preview is null and t.ended_at >= ${TODAY_UTC}
+    and (t.outcome->'error'->>'message' like 'This bot has used today''s AI budget%' or (t.outcome->>'stopped' = 'budget' and t.cost_usd < t.budget_usd * 0.99)))
+  or exists (select 1 from bot_events e where e.bot = s.bot and not e.ok and e.at >= ${TODAY_UTC} and e.error like '%used today''s AI budget%'))`;
+
 /** One channel a bot's sends were refused in: its name and server's when known, and what it lacks there when known. */
 export interface RefusedChannel {
   id: string;
@@ -349,6 +373,25 @@ export function schedulePauseNotice(problem: { bot: string; botName: string; nam
   const words = `Your bot @${problem.botName}'s schedule “${problem.name}” failed ${problem.failures} times in a day with “${failureSignature(problem.signature)}” and had no successful runs, so we paused that schedule. Your bot's other features keep working. Resume it on its page, or ask camel-builder to fix it. A new release resumes it too.`;
   const url = new URL(`/bots/${problem.bot}?fix=schedules`, publicUrl).toString();
   return problemNotice(subject, words, problem.botName, url, "Resume", publicUrl);
+}
+
+/** permission_notices' kind for a bot that used its free AI today (deliverFreeAi): one a bot a UTC day, its incident. */
+export const FREE_AI_USED = "free_ai_used";
+
+/** What a bot's free AI used today means, in the owner's words (freeAiNotice; docs/paid-credits.md). */
+export const freeAiWords = (botName: string) =>
+  `@${botName} used today's free AI. It comes back at midnight UTC. Credits keep it going: they're used after the free AI, by all your bots and camel-builder.`;
+
+/**
+ * What the owner of a bot that used its free AI today is told while paid credits are on: the email links to the store
+ * (Buy credits); the DM says the same without the link, under Discord's buy buttons (`dm`, with buyRow).
+ */
+export function freeAiNotice(bot: { id: string; name: string }, store: string, publicUrl: string): Notice & { dm: string } {
+  const words = freeAiWords(bot.name);
+  return {
+    ...problemNotice(`@${bot.name} used today's free AI`, words, bot.name, store, "Buy credits", publicUrl),
+    dm: `${escapeMarkdown(words)}\n\nTo stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`,
+  };
 }
 
 /** Names and error text are plain words, not Discord links or HTML. */
@@ -749,6 +792,13 @@ export interface OwnerNoticesOptions {
   tips?: FirstUserNotices;
   /** Whether to send the tips (true unless OWNER_TIPS=off): off, they aren't sent, and the problem notices go on. */
   sendTips?: boolean;
+  /**
+   * Paid credits (docs/paid-credits.md), there only when CREDIT_SKUS is set: the owner of a bot that used its free AI
+   * today, holding no credits, is told so with Discord's buy buttons (deliverFreeAi). Absent, no such notice.
+   */
+  paidCredits?: PaidCredits;
+  /** Each bot's free AI a UTC day in USD (AI_DAILY_USD), but for owners the team gave their own (users.ai_daily_usd). $1 unless given. */
+  botDailyUsd?: number;
 }
 
 /** Whether camel can likely DM a person, and why: it can't know for sure before trying. */
@@ -805,7 +855,17 @@ interface BotNoticeDue {
   notice: Notice;
   incident?: string;
   schedule?: string;
+  /** Not to be told, and why (recorded `skipped`, as an opt-out is): a free-AI notice to someone who holds credits. */
+  skip?: string;
+  /**
+   * The DM, when it isn't the notice's text: its own words, and components under them (Discord's buy buttons); `plain`,
+   * what goes instead when Discord refuses the buttons (premiumRefused): words with the store's link.
+   */
+  dm?: { text: string; components?: unknown[]; plain?: string };
 }
+
+/** A notice of a bot that used its free AI today, as `plan` says it would go now (only those due; nothing is sent or written). */
+export type PlannedFreeAiNotice = Omit<PlannedHiddenNotice, "channels"> & { credits: number | null };
 
 /** A notice of channels a bot can't view, as `plan` says it would go now (only those due; nothing is sent or written). */
 export type PlannedHiddenNotice = Omit<PlannedPermissionNotice, "refused" | "permission">;
@@ -862,7 +922,7 @@ export class OwnerNotices {
     const { down, opened, resolved } = await this.track();
     await pauseFailingSchedules(this.options.db);
     let sent = 0;
-    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverTips();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverFreeAi() + await this.deliverTips();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -1095,6 +1155,59 @@ export class OwnerNotices {
     return sent;
   }
 
+  /**
+   * While paid credits are on: tell the owner of each bot that used its free AI today (dueFreeAi), at most once a bot a
+   * UTC day (permission_notices, kind free_ai_used, the day its incident), as the problem notices go: claimed first, a DM
+   * with Discord's buy buttons and an email with the store's link, one try each. An owner who holds credits isn't told
+   * (their bots go on with them): a `skipped` row records it for the day. One whose credits can't be read waits for a
+   * later round. How many went.
+   */
+  async deliverFreeAi(): Promise<number> {
+    let sent = 0;
+    for (const due of await this.dueFreeAi()) if (due.credits !== null) sent += await this.tellAboutBot(due, FREE_AI_USED);
+    return sent;
+  }
+
+  /**
+   * The free-AI notices due now, while paid credits are on: bots whose AI spend today (bot_ai_spend: ctx.ai, agents and
+   * voice, what camelRun billed from the bot's bucket) reached the day's free amount (users.ai_daily_usd, else
+   * botDailyUsd), or that camelRun refused AI for the day short of it (FREE_AI_LIMITS), not told of today. camelRun
+   * refuses or cuts the bot's AI there unless its owner holds credits, so it's the day used, wherever it showed (a
+   * ctx.ai error, an agent's turn, a voice call ending). An owner told anything in the quiet hours, or just told of an
+   * app or placement, waits. Each owner's wallet is read once (`credits`; null: it couldn't be read), and holding
+   * credits marks the notice `skip`.
+   */
+  private async dueFreeAi(): Promise<Array<BotNoticeDue & { credits: number | null }>> {
+    const { db, publicUrl, paidCredits } = this.options;
+    if (!paidCredits) return [];
+    const { rows } = await db.query(`
+      select s.bot, b.owner, d.name as bot_name, to_char(s.day, 'YYYY-MM-DD') as day
+      from bot_ai_spend s join app_bots b using (bot) join discord_bots d using (bot) join users u on u.id = b.owner
+      where s.day = (now() at time zone 'utc')::date and coalesce(u.ai_daily_usd, $1) > 0
+        and (s.usd >= coalesce(u.ai_daily_usd, $1) * $2 or (s.usd >= coalesce(u.ai_daily_usd, $1) * $4 and ${REFUSED_TODAY_SQL}))
+        and not exists (select 1 from permission_notices n where n.bot = s.bot and n.kind = $3 and n.incident = to_char(s.day, 'YYYY-MM-DD'))
+      order by s.bot`, [this.options.botDailyUsd ?? 1, FREE_AI_LIMITS.usedShare, FREE_AI_USED, FREE_AI_LIMITS.refusedShare]);
+    const wallets = new Map<string, Promise<number | null>>();
+    const due = [];
+    for (const row of rows) {
+      if ((await db.query(RECENT_OTHER_NOTICE, [row.owner, PERMISSION_LIMITS.quietHours])).rowCount || (await this.toldOf(row.bot, FREE_AI_USED, true)).lately) continue;
+      if (!wallets.has(row.owner)) {
+        wallets.set(row.owner, paidCredits.wallet(row.owner).then(wallet => wallet.credits, error => {
+          console.error(JSON.stringify({ type: "owner_notice_wallet_failed", user: row.owner, error: clip(error, 200) }));
+          return null;
+        }));
+      }
+      const credits = await wallets.get(row.owner)!;
+      const notice = freeAiNotice({ id: row.bot, name: row.bot_name }, storeUrl(paidCredits.applicationId), publicUrl);
+      due.push({
+        bot: row.bot as string, botName: row.bot_name as string, owner: row.owner as string, ...(await this.ownerOf(row.owner)),
+        firstAt: new Date(`${row.day}T00:00:00Z`), channels: [], permission: null, incident: row.day as string, credits,
+        notice, dm: { text: notice.dm, components: [buyRow(paidCredits.skus)], plain: notice.text }, ...(credits ? { skip: "holds credits" } : {}),
+      });
+    }
+    return due;
+  }
+
   /** First real users' tips due now (FirstUserNotices.deliver). How many went; a failure doesn't stop the round. */
   private async deliverTips(): Promise<number> {
     if (!this.options.tips || this.options.sendTips === false) return 0;
@@ -1123,32 +1236,37 @@ export class OwnerNotices {
   private async tellAboutBot(due: BotNoticeDue, kind: string): Promise<number> {
     const { db, mail } = this.options;
     const { owner, notice, email, channels, permission, bot } = due;
+    /** Why neither channel is sent (recorded `skipped`): opted out, or the notice's own `skip`. */
+    let skipped: string | null = null;
     // Claim both delivery channels under the owner's lock. Candidates are rechecked here because another bot
     // in this round (or another node) may already have claimed the owner's six-hour slot.
     const claims = await transaction(db, async sql => {
       const { rows: [user] } = await sql.query("select id, notify_offline from users where id = $1 for update", [owner]);
       if (!user) return [];
       due.optedOut = user.notify_offline === false;
-      if ((kind === "schedule_paused" || kind === "not_added") && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
+      if ((kind === "schedule_paused" || kind === "not_added" || kind === FREE_AI_USED) && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
       if (kind === "schedule_paused" && !(await sql.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and date_trunc('milliseconds', paused_at) = $3 and resumed_at is null", [bot, due.schedule, due.firstAt])).rowCount) return [];
-      const recent = await sql.query("select 1 from permission_notices where user_id = $1 and at > now() - make_interval(hours => $2) limit 1", [owner, PERMISSION_LIMITS.quietHours]);
+      // A free-AI notice waits on any notice in the quiet hours; it never holds up a problem notice.
+      const recent = await sql.query("select 1 from permission_notices where user_id = $1 and at > now() - make_interval(hours => $2) and ($3 or kind <> $4) limit 1",
+        [owner, PERMISSION_LIMITS.quietHours, kind === FREE_AI_USED, FREE_AI_USED]);
       if (recent.rowCount) return [];
       const claims: Array<{ id: number; via: Channel }> = [];
+      skipped = due.optedOut ? "opted out" : due.skip ?? null;
       for (const via of ["dm", "email"] as const) {
         if (via === "email" && (!email || !mail)) continue;
         const { rows } = await sql.query(`insert into permission_notices (bot, user_id, channels, permission, via, result, detail, kind, incident)
           values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict do nothing returning id`,
-          [bot, owner, channels, permission, via, due.optedOut ? "skipped" : "pending", due.optedOut ? "opted out" : null, kind, due.incident ?? null]);
+          [bot, owner, channels, permission, via, skipped ? "skipped" : "pending", skipped, kind, due.incident ?? null]);
         if (rows.length) claims.push({ id: rows[0].id, via });
       }
       return claims;
     });
     let sent = 0;
     for (const { id, via } of claims) {
-      if (due.optedOut) continue;
+      if (skipped) continue;
       let result = "sent", detail: string | null = null;
       try {
-        if (via === "dm") await this.dm(owner, notice.text);
+        if (via === "dm") await this.dm(owner, due.dm?.text ?? notice.text, due.dm?.components, due.dm?.plain);
         else await mail!.mailer.send({ to: [email!], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
         sent++;
         console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, bot, kind, channel: via }));
@@ -1163,16 +1281,17 @@ export class OwnerNotices {
   }
 
   /**
-   * What permission_notices says of a bot: whether its owner heard about any bot in `quietHours` (`lately`), and the
-   * channels named for this notice kind in `channelDays`.
+   * What permission_notices says of a bot: whether its owner heard about any bot in `quietHours` (`lately`; a free-AI
+   * notice counts only with `freeAi`: it never holds up a problem notice), and the channels named for this notice kind
+   * in `channelDays`.
    */
-  private async toldOf(bot: string, kind = "missing_permissions"): Promise<{ lately: boolean; named: string[] }> {
+  private async toldOf(bot: string, kind = "missing_permissions", freeAi = false): Promise<{ lately: boolean; named: string[] }> {
     const { rows: [told] } = await this.options.db.query(`
       select exists (select 1 from permission_notices n join app_bots b on b.owner = n.user_id
-        where b.bot = $1 and n.at > now() - make_interval(hours => $2)) as lately,
+        where b.bot = $1 and n.at > now() - make_interval(hours => $2) and ($5 or n.kind <> $6)) as lately,
         coalesce(array_agg(distinct c) filter (where c is not null and kind = $4), '{}') as named
       from permission_notices left join lateral unnest(channels) as c on true
-      where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays, kind]);
+      where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays, kind, freeAi, FREE_AI_USED]);
     return { lately: !!told?.lately, named: told?.named ?? [] };
   }
 
@@ -1261,11 +1380,13 @@ export class OwnerNotices {
     }
   }
 
-  /** A DM from the shared camel app: plain text, no link previews, no mentions. */
-  private async dm(user: string, text: string) {
-    const { rest } = this.options;
-    const channel = (await rest.post<{ id: string }>("/users/@me/channels", { body: { recipient_id: user } })).id;
-    await rest.post(`/channels/${channel}/messages`, { body: { content: text, flags: SUPPRESS_EMBEDS, allowed_mentions: { parse: [] } } });
+  /** A DM from the shared camel app: plain text, no link previews, no mentions; `components` under it (Discord's buy buttons). */
+  /**
+   * A DM to `user`: `text`, with `components` under it. Discord refusing the message with them (premiumRefused: buy
+   * buttons whose SKU it won't show yet) sends `plain` instead, once, without them, so the notice still goes.
+   */
+  private async dm(user: string, text: string, components?: unknown[], plain?: string) {
+    await ownerNoticeDm(this.options.rest, user, text, components, plain);
   }
 
   /**
@@ -1294,7 +1415,7 @@ export class OwnerNotices {
    * Who would be told now, by which channel, with the message, from the apps down now: nothing is sent or written.
    * `due`: down for `downMin` already (until then, it waits).
    */
-  async plan(): Promise<{ sending: boolean; sendingTips: boolean; sendingWinBack: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[]; hidden: PlannedHiddenNotice[]; placement: PlannedPlacementNotice[]; schedulePauses: PlannedHiddenNotice[]; notAdded: PlannedHiddenNotice[]; tips: PlannedTip[] }> {
+  async plan(): Promise<{ sending: boolean; sendingTips: boolean; sendingWinBack: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[]; hidden: PlannedHiddenNotice[]; placement: PlannedPlacementNotice[]; schedulePauses: PlannedHiddenNotice[]; notAdded: PlannedHiddenNotice[]; freeAi?: PlannedFreeAiNotice[]; tips: PlannedTip[] }> {
     const { db, publicUrl } = this.options;
     const down = await downApps(db);
     const notices: PlannedNotice[] = [];
@@ -1361,8 +1482,20 @@ export class OwnerNotices {
     });
     const schedulePauses = await Promise.all((await this.dueSchedulePauses()).map(planned));
     const notAdded = await Promise.all((await this.dueNotAdded()).map(planned));
+    // Paid credits on: bots that used their free AI today (an owner holding credits is skipped; one whose credits
+    // couldn't be read waits).
+    const freeAi = await Promise.all((await this.dueFreeAi()).map(async (due): Promise<PlannedFreeAiNotice> => {
+      const skip = due.optedOut ? "opted out" : due.skip ?? (due.credits === null ? "couldn't read their credits: tried next round" : null);
+      return {
+        user: { id: due.owner, name: due.ownerName, optedOut: due.optedOut }, bot: { id: due.bot, name: due.botName }, since: due.firstAt.toISOString(), credits: due.credits,
+        dm: skip ? { state: "skipped", result: skip } : { state: "would_send", reach: await this.dmReach(due.owner) },
+        email: !due.email ? { state: "no_email" } : skip ? { state: "skipped", result: skip, address: maskEmail(due.email) } : { state: "would_send", address: maskEmail(due.email) },
+        message: textOf(due.notice),
+      };
+    }));
     return { sending: this.options.send, sendingTips: this.options.send && this.options.sendTips !== false,
-      sendingWinBack: this.options.send && this.options.sendTips !== false && this.options.tips?.options?.winBack === true, notices, permissions, hidden, placement, schedulePauses, notAdded, tips: await this.options.tips?.plan() ?? [] };
+      sendingWinBack: this.options.send && this.options.sendTips !== false && this.options.tips?.options?.winBack === true, notices, permissions, hidden, placement, schedulePauses, notAdded,
+      ...(this.options.paidCredits ? { freeAi } : {}), tips: await this.options.tips?.plan() ?? [] };
   }
 }
 
@@ -1375,3 +1508,17 @@ export const dmUnreachable = (error: unknown) => error instanceof DiscordApiErro
 
 /** Discord's SUPPRESS_EMBEDS message flag: the links stay links, without previews. */
 const SUPPRESS_EMBEDS = 1 << 2;
+
+/** The shared camel app sends a private owner notice. */
+export async function ownerNoticeDm(rest: DiscordRest, user: string, text: string, components?: unknown[], plain?: string): Promise<void> {
+  const channel = (await rest.post<{ id: string }>("/users/@me/channels", { body: { recipient_id: user } })).id;
+  const send = (content: string, rows?: unknown[]) =>
+    rest.post(`/channels/${channel}/messages`, { body: { content, flags: SUPPRESS_EMBEDS, allowed_mentions: { parse: [] }, ...(rows?.length ? { components: rows } : {}) } });
+  try {
+    await send(text, components);
+  } catch (error) {
+    if (!components?.length || plain === undefined || !premiumRefused(error)) throw error;
+    console.error(JSON.stringify({ type: "buy_buttons_refused", user, error: clip(error, 200) }));
+    await send(plain);
+  }
+}
