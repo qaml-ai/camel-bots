@@ -659,7 +659,7 @@ declare module "camel-bots" {
   export type OutgoingMessage = ContentMessage | LayoutMessage;
 
   /**
-   * Content (2000 characters), embeds and up to 5 rows. In a DM with the camel app, each of the bot's messages starts
+   * Content (2000 characters; plain content up to about 9,500 goes as several messages, the id returned being the first's), embeds and up to 5 rows. In a DM with the camel app, each of the bot's messages starts
    * with a small grey line with its name (`-# mochi`; without `dmChat`, `-# mochi · can't read replies`), so people can
    * tell it from camel-builder and other bots there. Content that fits 2000 characters but not with the line and a line
    * break is shortened to fit, ending with "…" (a warning in the bot's logs says so); a layout there has one component
@@ -932,7 +932,7 @@ declare module "camel-bots" {
     games: Games;
     /**
      * A language model's answer, billed to the bot's owner within a daily budget. It throws when the model hasn't
-     * answered 5 s before the event's time limit (30 s), leaving time to catch it and reply.
+     * answered 5 s before the event's longest time (120 s; a backlogged bot's background event, 30 s), leaving time to catch it and reply.
      * `error.limit` is "day" when today's AI budget is used up (a preview's builder budget too).
      */
     ai(request: string | AiRequest): Promise<{ text: string; json?: unknown }>;
@@ -1029,7 +1029,7 @@ declare module "camel-bots" {
     /** Delete up to 100 messages at once (a purge), each under 14 days old (Discord's rule; delete older ones one by one). */
     deleteMessages(messageIds: Snowflake[], channel?: Snowflake, options?: ModerationOptions): Promise<void>;
     /**
-     * DM a member of one of the bot's servers (10 a minute per bot). Discord refuses when they turned off DMs from
+     * DM a member of one of the bot's servers (10 a minute per bot: past that it waits for room while the event has time, then throws). Discord refuses when they turned off DMs from
      * server members or blocked the app: that throws, with why (DM before a kick or ban, in a try). A reply to it
      * reaches the bot's message handler on its own app, and on the camel app with the manifest's `dmChat` (without
      * it, the reply isn't sent and the person is told the bot can't read replies). Needs `messages: true`, except to

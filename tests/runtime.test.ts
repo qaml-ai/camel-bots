@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { BundleError, bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
+import { BundleError, EventClock, bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
 import { PRELUDE, fetchedName } from "../src/runtime/run.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
@@ -1312,7 +1312,7 @@ test("wall: a handler waiting past its time ends, naming the call it waited on",
     };
   `);
   const { host } = fakeHost({ ai: () => new Promise(() => {}) });
-  const outcome = await run(bot, events.message, host, { wallMs: 400 });
+  const outcome = await run(bot, events.message, host, { wallMs: 400, waitingWallMs: 400 });
   assert.equal(outcome.reason, "wall");
   assert.match(outcome.error!, /over 400 ms while ai was still running/);
   // Node's timers keep whole milliseconds on a cached clock, so one may fire a fraction of one early: 399 ms has been seen.
@@ -1338,10 +1338,58 @@ test("ctx.ai's deadline: 5 s before the event's wall time ends, so a handler tha
     throw new Error("The AI didn't answer in time");
   } });
   const started = Date.now();
-  const outcome = await run(bot, events.message, host, { wallMs: 6_500 });
+  const outcome = await run(bot, events.message, host, { wallMs: 6_500, waitingWallMs: 6_500 });
   assert.equal(outcome.ok, true, outcome.error);
   assert.ok(deadline! >= started + 1_300 && deadline! <= started + 1_700, `deadline ${deadline! - started} ms after the start`);
   assert.deepEqual(calls, [["reply", "message", "Sorry, try again: The AI didn't answer in time"]]);
+});
+
+test("wall: time waiting on ctx.ai isn't the event's, up to its longest; the bot's own waits are", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = {};
+    export default {
+      async message(event, ctx) { await ctx.ai("slow"); await ctx.reply("done"); },
+      async command(event, ctx) { await ctx.ai("slow"); await new Promise(() => {}); },
+    };
+  `);
+  // Twice its wall time on the AI, and still it answers.
+  const answers = fakeHost({ ai: async () => { await new Promise(resolve => setTimeout(resolve, 800)); return { text: "done" }; } });
+  const answered = await run(bot, events.message, answers.host, { wallMs: 400 });
+  assert.equal(answered.ok, true, answered.error);
+  assert.deepEqual(answers.calls.filter(call => call[0] === "reply").length, 1);
+  // An AI that never answers: stopped at the longest, as the event that waited on it.
+  const hung = await run(bot, events.message, fakeHost({ ai: () => new Promise(() => {}) }).host, { wallMs: 300, waitingWallMs: 900 });
+  assert.equal(hung.reason, "wall");
+  assert.match(hung.error!, /over 900 ms while ai was still running/);
+  assert.ok(hung.wallMs >= 899 && hung.wallMs < 2_000, `${hung.wallMs} ms`);
+  // After the AI answers, the wall time is what it was: the wait for nothing ends at about 400 ms of its own.
+  const after = await run(bot, events.command, fakeHost({ ai: async () => { await new Promise(resolve => setTimeout(resolve, 500)); return { text: "done" }; } }).host, { wallMs: 400, waitingWallMs: 10_000 });
+  assert.equal(after.reason, "wall");
+  assert.ok(after.wallMs >= 850 && after.wallMs < 2_500, `${after.wallMs} ms`);
+});
+
+test("wall: a background event of a backlogged bot doesn't wait on the AI past its time, and ctx.ai is told so", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) { await ctx.ai("slow"); } };`);
+  let deadline: number | undefined;
+  const { host } = fakeHost({ ai: (_request, options) => { deadline = options?.deadline; return new Promise(() => {}); } });
+  const started = Date.now();
+  const outcome = await runEvent({ version: bot, event: events.message, host, pool, limits: { wallMs: 400 }, clock: new EventClock({ wallMs: 400, maxMs: 10_000, mayWait: () => false }) });
+  assert.equal(outcome.reason, "wall");
+  assert.ok(outcome.wallMs < 2_000, `${outcome.wallMs} ms`);
+  assert.ok(deadline! <= started + 400, "it gives up before the event's own end");
+});
+
+test("wall: time in a slow Discord call isn't the event's", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = {};
+    export default { async message(event, ctx) { await ctx.discord.deleteChannel("c9"); await ctx.reply("gone"); } };
+  `);
+  const { host, calls } = fakeHost();
+  const { deleteChannel } = host.discord;
+  host.discord.deleteChannel = async (...args) => { await new Promise(resolve => setTimeout(resolve, 700)); return deleteChannel.apply(host.discord, args); };
+  const outcome = await run(bot, events.message, host, { wallMs: 300 });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls.at(-1), ["reply", "message", "gone"]);
 });
 
 test("memory: a handler past the heap limit ends with reason memory", { skip, timeout: 60_000 }, async () => {

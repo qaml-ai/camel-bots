@@ -34,7 +34,7 @@ import { AUTHORIZE_DATA_MAX, AuthorizationError, type BotAuthorizations } from "
 import type { DmCounter, DmKind } from "./dm-counts.ts";
 import { CANT_READ, withNameLine, withNameLineEdit } from "./dm-line.ts";
 import type { DmChat, DmSender } from "./dm-chat.ts";
-import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parseEmoji, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
+import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parseEmoji, splitContent, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
 
 export { HostError };
 
@@ -63,7 +63,7 @@ export class SendLimiter {
     for (;;) {
       const now = Date.now();
       const recent = (this.#recent.get(bot) ?? []).filter((t) => t > now - this.#windowMs);
-      if (recent.length < limit) return this.take(bot, limit);
+      if (recent.length < limit || limit < 1) return this.take(bot, limit);
       const ready = recent[recent.length - limit]! + this.#windowMs + 1;
       if (ready - now > maxWaitMs) return this.take(bot, limit);
       maxWaitMs -= ready - now;
@@ -120,9 +120,9 @@ export interface DiscordHostOptions {
   createLimiter?: SendLimiter;
   /**
    * When the event's handler is stopped (epoch ms): a create waits for room, and a Discord call on its rate limits,
-   * until a few seconds before it.
+   * until a few seconds before it. A function is asked again as they wait: an event's time can grow (EventClock).
    */
-  deadline?: number;
+  deadline?: number | (() => number);
   /**
    * How long a Discord call may wait now, on Discord's rate limits or the bot's create rate (ms; Infinity: as long as
    * it otherwise would), asked again as it waits: a background event's is short while its bot is backlogged
@@ -191,7 +191,7 @@ export const moderationLimiter = () => new SendLimiter({
 });
 /** New SendLimiters for deletes of anyone's messages and for DMs, at MANAGE_LIMITS' rates. */
 export const deleteLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.deletesPerMinute, windowMs: 60_000, what: "message deletes" });
-export const dmLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.dmsPerMinute, windowMs: 60_000, what: "DMs" });
+export const dmLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.dmsPerMinute, windowMs: 60_000, what: "DMs", more: ", since Discord flags apps that DM fast. Send the rest from a later event, with ctx.schedule.at." });
 export const joinLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.joinsPerMinute, windowMs: 60_000, what: "people added to servers" });
 /** A new SendLimiter for @everyone and @here pings, keyed by bot and channel. */
 export const pingLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.everyonePingsPerHour, windowMs: 3_600_000, what: "@everyone pings" });
@@ -237,6 +237,8 @@ type DiscordHost = BotHost["discord"];
 
 /** What a Discord call's waits on rate limits leave of the event's time, for its handler to answer (as ctx.ai's). */
 const WAIT_ROOM_MS = 5_000;
+/** How long before its event ends a call to Discord gives up, so the handler sees the error rather than being stopped. */
+const SEND_ROOM_MS = 1_000;
 
 /** A request's files, when its message has any. */
 const uploading = (files: DiscordMessagePayload["files"]) => (files?.length ? { files } : {});
@@ -281,7 +283,8 @@ export class DiscordBotHost implements DiscordHost {
   readonly #capabilities: Partial<Record<Capability, boolean>>;
   readonly #modals: ReadonlySet<string> | undefined;
   readonly #createLimiter: SendLimiter;
-  readonly #deadline: number | null;
+  #saidSplit = false;
+  readonly #deadline: (() => number) | null;
   readonly #rateWaitMs: () => number;
   readonly #moderationLimiter: SendLimiter;
   readonly #deleteLimiter: SendLimiter;
@@ -333,8 +336,10 @@ export class DiscordBotHost implements DiscordHost {
 
   constructor(options: DiscordHostOptions) {
     // A wait on Discord's rate limits ends in time for the handler to answer: past that, the call fails, not the event.
-    const waitBy = options.deadline === undefined ? undefined : options.deadline - WAIT_ROOM_MS;
-    this.#rest = options.rest.within({ ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy !== undefined ? { waitBy } : {}), observe: this.#observe });
+    const deadline = options.deadline;
+    const eventEnd = deadline === undefined ? null : typeof deadline === "function" ? deadline : () => deadline;
+    const waitBy = eventEnd && (() => eventEnd() - WAIT_ROOM_MS);
+    this.#rest = options.rest.within({ ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy && eventEnd ? { waitBy, sendBy: () => eventEnd() - SEND_ROOM_MS } : {}), observe: this.#observe });
     this.#app = options.applicationId;
     this.#ownApp = options.ownApp === true;
     this.#directory = options.directory;
@@ -346,7 +351,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#capabilities = options.capabilities ?? {};
     this.#modals = options.modals && new Set(options.modals);
     this.#createLimiter = options.createLimiter ?? createLimiter();
-    this.#deadline = options.deadline ?? null;
+    this.#deadline = eventEnd;
     this.#rateWaitMs = options.rateWaitMs ?? (() => Infinity);
     this.#moderationLimiter = options.moderationLimiter ?? moderationLimiter();
     this.#deleteLimiter = options.deleteLimiter ?? deleteLimiter();
@@ -443,7 +448,7 @@ export class DiscordBotHost implements DiscordHost {
    * for the rest), and as long as `rateWaitMs` lets it wait.
    */
   async #roomToCreate(): Promise<void> {
-    const left = this.#deadline === null ? 0 : this.#deadline - Date.now() - 5_000;
+    const left = this.#deadline === null ? 0 : this.#deadline() - Date.now() - 5_000;
     const started = performance.now();
     try { await this.#createLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs()))); }
     finally { this.#spent.limiterMs += performance.now() - started; }
@@ -675,8 +680,24 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /** Answer the event being handled. The `event` argument comes from the sandbox, so only the host's own is used. */
+  /** In the bot's logs, once an event, that a message went as several. */
+  #saySplit(message: OutgoingMessage | string, parts: unknown[]) {
+    if (this.#saidSplit) return;
+    this.#saidSplit = true;
+    const content = typeof message === "string" ? message : (message as { content: string }).content;
+    this.#log(`the message was ${content.length} characters: it went as ${parts.length} messages`);
+  }
+
   async reply(event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake | null }> {
     if (event?.bot !== this.#bot || event?.kind !== this.#event.kind) throw new HostError("reply answers the event being handled");
+    const parts = splitContent(message);
+    if (parts) {
+      this.#saySplit(message, parts);
+      // The first part's id is the message's.
+      const first = await this.reply(event, parts[0]!);
+      for (const part of parts.slice(1)) await this.reply(event, part);
+      return first;
+    }
     const e = this.#event;
     if (e.kind === "feed") throw new HostError("a feed event has nothing to reply to; use ctx.discord.send(channel, message)");
     if (e.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
@@ -747,6 +768,14 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   async send(channel: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
+    const parts = splitContent(message);
+    if (parts) {
+      this.#saySplit(message, parts);
+      // The first part's id is the message's.
+      const first = await this.send(channel, parts[0]!);
+      for (const part of parts.slice(1)) await this.send(channel, part);
+      return first;
+    }
     const target = await this.#checkChannel(channel);
     const asked = ephemeralOf(message);
     if (asked.ephemeral) {
@@ -1525,10 +1554,21 @@ export class DiscordBotHost implements DiscordHost {
    * owner's "queue" on, once the minute lets it while the handler has time (5 s kept for the rest) and `rateWaitMs`
    * lets it wait. Past that, the limiter's refusal.
    */
+  /**
+   * A DM takes its place in the bot's DM rate, once the minute lets it while the handler has time (5 s kept for the rest)
+   * and `rateWaitMs` lets it wait, as a create does: the rate holds, and a batch goes on at its pace rather than failing.
+   */
+  async #dmRoom(): Promise<void> {
+    const left = this.#deadline === null ? 0 : this.#deadline() - Date.now() - 5_000;
+    const started = performance.now();
+    try { await this.#dmLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs()))); }
+    finally { this.#spent.limiterMs += performance.now() - started; }
+  }
+
   async #moderationRoom(): Promise<void> {
     const own = await this.#ownLimits();
     if (!own?.queue) return this.#moderationLimiter.take(this.#bot, own?.moderationPerMinute);
-    const left = this.#deadline === null ? 0 : this.#deadline - Date.now() - 5_000;
+    const left = this.#deadline === null ? 0 : this.#deadline() - Date.now() - 5_000;
     const started = performance.now();
     try { await this.#moderationLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs())), own.moderationPerMinute); }
     finally { this.#spent.limiterMs += performance.now() - started; }
@@ -1545,7 +1585,8 @@ export class DiscordBotHost implements DiscordHost {
     this.#take();
     // Its key from its place among the handler's calls, before any wait for room can reorder them.
     const key = this.#actionKey();
-    if (options.limiter) options.limiter.take(this.#bot);
+    if (options.limiter === this.#dmLimiter) await this.#dmRoom();
+    else if (options.limiter) options.limiter.take(this.#bot);
     else await this.#moderationRoom();
     const prior = await this.#directory.startAction(this.#bot, key, entry);
     if (prior?.done && !options.again) {

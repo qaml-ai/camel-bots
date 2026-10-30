@@ -6,7 +6,7 @@ import type {
 } from "../types.ts";
 import {
   ButtonStyle, CHANNEL_KINDS, USER_CONTEXT_ONLY, answeringOnly, avatarUrl, ComponentType, HostError, inUserContext, MessageFlags, PICKER_SELECTS, ValidationError, addresses, addressesOwnBot, ephemeralOf, isLayout, isSnowflake, parseCustomId,
-  parseDmButtonCustomId, parseEmoji, parseFormCustomId, toDiscordMessage,
+  parseDmButtonCustomId, parseEmoji, parseFormCustomId, splitContent, toDiscordMessage,
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
 import {
@@ -179,6 +179,8 @@ export class RecordingDiscordHost implements DiscordHost {
     return { token: "preview", applicationId: "preview", ephemeral: !!this.event.interaction.ephemeral };
   }
 
+  private saidSplit = false;
+
   /** `line`: a DM's name line, as live: content past what it leaves is shortened (with a warning), a layout refused. */
   private message(message: OutgoingMessage | string, ephemeral: boolean, line: string | null = null, edit = false): PreviewMessage {
     let payload;
@@ -214,7 +216,23 @@ export class RecordingDiscordHost implements DiscordHost {
     return { warning: `the live bot isn't added to channel ${channel} (nor is it the test channel's): if that is a real channel, this fails live until the bot is added there` };
   }
 
-  async reply(_event: BotEvent, message: OutgoingMessage | string) {
+  /** Said once an event, as live. */
+  private saySplit(message: OutgoingMessage | string, parts: unknown[]) {
+    if (this.saidSplit) return;
+    this.saidSplit = true;
+    const content = typeof message === "string" ? message : (message as { content: string }).content;
+    this.warn(`the message was ${content.length} characters: it went as ${parts.length} messages`);
+  }
+
+  async reply(_event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
+    // As live: plain content past Discord's limit goes as several messages.
+    const parts = splitContent(message);
+    if (parts) {
+      this.saySplit(message, parts);
+      const first = await this.reply(_event, parts[0]!);
+      for (const part of parts.slice(1)) await this.reply(_event, part);
+      return first;
+    }
     if (this.event.kind === "feed") throw new HostError("a feed event has nothing to reply to; use ctx.discord.send(channel, message)");
     if (this.event.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
     if (this.event.kind === "webhook") throw new HostError("a webhook has nothing to reply to; use ctx.discord.send(channel, message)");
@@ -240,7 +258,14 @@ export class RecordingDiscordHost implements DiscordHost {
     return { id };
   }
 
-  async send(channel: Snowflake, message: OutgoingMessage | string) {
+  async send(channel: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
+    const parts = splitContent(message);
+    if (parts) {
+      this.saySplit(message, parts);
+      const first = await this.send(channel, parts[0]!);
+      for (const part of parts.slice(1)) await this.send(channel, part);
+      return first;
+    }
     const target = this.channel(channel);
     // As live: ephemeral in the event's own channel is the command's private reply, or the author's DM.
     const asked = ephemeralOf(message);

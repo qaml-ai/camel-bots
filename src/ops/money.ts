@@ -170,7 +170,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
       select owner, granted_at from (select *, row_number() over (partition by subscription order by period_start) = 1 as first from credit_plan_months) m
       where first and ${sale()} and granted_at is not null
     ), firsts as (select owner, min(at) as first_at from buys group by owner)`;
-  const [packs, months, refunds, ended, buyers, totals, expired, spends, paid, bill, held, plans, sold, line, funnel, tests, state] = await Promise.all([
+  const [packs, months, refunds, ended, buyers, totals, expired, spends, paid, bill, held, plans, sold, line, funnel, paywall, triggers, tests, state] = await Promise.all([
     db.query(`select ${day("granted_at")} as day, product, count(*)::int as n from credit_purchases
       where product <> 'plan' and ${sale()} and granted_at is not null and ${window("granted_at", "$2")} group by 1, 2`, teamParams),
     db.query(`select ${day("granted_at")} as day, count(*) filter (where first)::int as new, count(*) filter (where not first)::int as renewed
@@ -232,6 +232,25 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
         (select count(*)::int from ran where exists (select 1 from credit_purchases p
           where p.owner = ran.owner and not p.test and p.received_at >= ran.at and p.received_at < ran.at + make_interval(days => $4))) as bought`,
     [team, MONEY_LIMITS.funnelDays, FREE_AI_USED, MONEY_LIMITS.boughtWithinDays]),
+    db.query(`with events as (
+        select kind, subject as owner, at from ops_events
+        where kind in ('paywall_shown', 'paywall_buy', 'paywall_invite') and subject is not null
+          and at > now() - make_interval(days => $2) and ${outside("subject")}
+      ), shown as (select owner, min(at) as at from events where kind = 'paywall_shown' group by 1)
+      select (select count(*)::int from shown) as shown,
+        (select count(distinct owner)::int from events where kind = 'paywall_buy') as clicked,
+        (select count(distinct owner)::int from events where kind = 'paywall_invite') as invited,
+        (select count(*)::int from shown where exists (select 1 from credit_purchases p
+          where p.owner = shown.owner and not p.test and p.received_at >= shown.at
+            and p.received_at < shown.at + make_interval(days => $3))) as bought`,
+    [team, MONEY_LIMITS.funnelDays, MONEY_LIMITS.boughtWithinDays]),
+    db.query(`select detail->>'trigger' as trigger,
+        count(*) filter (where kind = 'paywall_shown')::int as shown,
+        count(*) filter (where kind = 'paywall_buy')::int as buy,
+        count(*) filter (where kind = 'paywall_invite')::int as invite
+      from ops_events where kind in ('paywall_shown', 'paywall_buy', 'paywall_invite') and subject is not null
+        and at > now() - make_interval(days => $2) and ${outside("subject")}
+      group by 1 order by 1`, [team, MONEY_LIMITS.funnelDays]),
     // What isn't a sale, as purchases counts it: packs bought and plan months granted, Test Mode's or else the team's.
     db.query(`select ${day("at")} as day, count(*) filter (where test)::int as tests, count(*) filter (where not test)::int as team from (
         select received_at as at, test from credit_purchases where product <> 'plan' and not (${sale()}) and ${window("received_at", "$2")}
@@ -346,7 +365,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
         owed_credits: creditsOf(latest.owed), owing_people: latest.owing, read_at: new Date(latest.read_at).toISOString(),
       } : null,
       made_with: { plan_people: made.plan_people, plan_bots: made.plan_bots, paid_bots: made.paid_bots },
-      funnel: { days: MONEY_LIMITS.funnelDays, within_days: MONEY_LIMITS.boughtWithinDays, ran_out: ran.ran_out, builder: ran.builder, bots: ran.bots, buttons: ran.buttons, bought: ran.bought },
+      funnel: { days: MONEY_LIMITS.funnelDays, within_days: MONEY_LIMITS.boughtWithinDays, ran_out: ran.ran_out, builder: ran.builder, bots: ran.bots, buttons: ran.buttons, bought: ran.bought, paywall: { ...paywall.rows[0], by_trigger: triggers.rows } },
       tests: sum(row => row.tests), team: sum(row => row.team),
       processing: { events_waiting: open.events_waiting, events_failing: open.events_failing, unconsumed: open.unconsumed, skus_wrong_at: open.skus_wrong_at ? new Date(open.skus_wrong_at).toISOString() : null },
     },

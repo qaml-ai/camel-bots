@@ -25,6 +25,7 @@
  * at the wrong amount.
  */
 import { createHash } from "node:crypto";
+import { CREDIT_OFFERS } from "../shared/paywall.ts";
 import type { Db } from "../db.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/ownership.ts";
@@ -59,7 +60,7 @@ const ENDING = 2;
 /** The SKU type each product must have in Discord: consumable for packs, subscription for the plan. */
 export const SKU_TYPE: Readonly<Record<CreditProduct, number>> = Object.freeze({ pack500: 3, pack1000: 3, pack2500: 3, plan: 5 });
 /** What each sells at in Discord, in USD (docs/paid-credits.md): the ops tool's gross. */
-export const LIST_PRICE_USD: Readonly<Record<CreditProduct, number>> = Object.freeze({ pack500: 4.99, pack1000: 9.99, pack2500: 24.99, plan: 9.99 });
+export const LIST_PRICE_USD: Readonly<Record<CreditProduct, number>> = Object.freeze(Object.fromEntries(CREDIT_PRODUCTS.map(product => [product, CREDIT_OFFERS[product].priceUsd])) as Record<CreditProduct, number>);
 export const PURCHASES_ACTOR = "ops:purchases";
 /** How often a node that doesn't hold the lease tries for it. */
 const LEASE_TRY_MS = 30_000;

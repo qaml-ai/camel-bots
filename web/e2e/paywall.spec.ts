@@ -1,0 +1,111 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const box = (page: Page) => page.getByRole("combobox", { name: "Message camel-builder" });
+const dialog = (page: Page) => page.getByRole("dialog");
+const open = async (page: Page, query: string) => {
+  await page.goto(`/?mock=seeded&fast&mockCredits=0${query}`);
+  await expect(box(page)).toBeVisible();
+};
+const mochi = async (page: Page) => {
+  await page.getByRole("button", { name: /Pick a bot to test/ }).click();
+  await page.getByRole("menuitem", { name: /mochi/ }).click();
+};
+
+test("Buy credits opens two cards with a link for each product", async ({ page }) => {
+  await open(page, "");
+  await page.getByRole("button", { name: "Rowan: your account" }).click();
+  await page.getByRole("menuitem", { name: "Buy credits", exact: true }).click();
+  await expect(dialog(page).getByRole("heading", { name: "Get more AI" })).toBeVisible();
+  await expect(dialog(page).getByRole("article")).toHaveCount(2);
+  const store = "https://discord.com/application-directory/1000000000000000001/store";
+  for (const [name, sku] of [["Buy 500 credits", "501"], ["Get Plus", "504"], ["1,000 credits for $9.99", "502"], ["2,500 credits for $24.99", "503"]]) {
+    await expect(dialog(page).getByRole("link", { name, exact: true })).toHaveAttribute("href", `${store}/1000000000000000${sku}`);
+  }
+});
+
+test("a refused send opens it once; after that the failed message offers it", async ({ page }) => {
+  await open(page, "&mockOutOfAi");
+  await box(page).fill("@mochi add a command");
+  await box(page).press("Enter");
+  await expect(dialog(page).getByRole("heading", { name: "You're out of free AI for today" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(box(page)).toBeFocused();
+  await expect(page.getByText("Didn't send.").first()).toBeVisible();
+  await box(page).fill("@mochi add another command");
+  await box(page).press("Enter");
+  await expect(page.getByText("Didn't send.")).toHaveCount(2);
+  await expect(dialog(page)).toHaveCount(0);
+  await page.locator("p").filter({ hasText: "Didn't send." }).first().getByRole("button", { name: "Get more AI" }).click();
+  await expect(dialog(page).getByRole("heading", { name: "You're out of free AI for today" })).toBeVisible();
+});
+
+test("the low bar at 85% dismisses for the day; the out bar at 100% stays", async ({ page }) => {
+  await open(page, "&mockBudget=0.85");
+  await mochi(page);
+  const low = page.getByRole("status").filter({ hasText: "About 3 messages of today's free AI left." });
+  await expect(low).toBeVisible();
+  await expect(dialog(page)).toHaveCount(0);
+  await low.getByRole("button", { name: "Dismiss" }).click();
+  await expect(low).toHaveCount(0);
+  await page.reload();
+  await mochi(page);
+  await expect(low).toHaveCount(0);
+  await open(page, "&mockBudget=1");
+  await mochi(page);
+  const out = page.getByRole("status").filter({ hasText: "You're out of free AI for today." });
+  await expect(out).toBeVisible();
+  await expect(out.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+  await out.getByRole("button", { name: "Get more AI" }).click();
+  await expect(dialog(page).getByRole("heading", { name: "You're out of free AI for today" })).toBeVisible();
+});
+
+test("the rail gift puts the invite first and copying it says Copied", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { (window as unknown as { copiedInvite: string }).copiedInvite = text; } } });
+  });
+  await open(page, "&mockReferrals=on");
+  await page.getByRole("button", { name: "Get 500 free credits", exact: true }).click();
+  const invite = dialog(page).getByRole("region", { name: "Get 500 free credits", exact: true });
+  const buying = dialog(page).getByRole("region", { name: "Buy credits", exact: true });
+  await expect(invite).toBeVisible();
+  await expect(buying).toBeVisible();
+  expect((await invite.boundingBox())!.y).toBeLessThan((await buying.boundingBox())!.y);
+  await invite.getByRole("button", { name: "Copy invite" }).click();
+  await expect(invite.getByRole("button", { name: "Copied" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { copiedInvite?: string }).copiedInvite)).toContain("https://bots.camelai.com/r/MOCK2345");
+});
+
+test("a person with credits sees no usage bar", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast&mockCredits=500&mockBudget=1");
+  await mochi(page);
+  await expect(page.getByRole("status").filter({ hasText: /free AI for today|today's free AI/ })).toHaveCount(0);
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+test("the invite announcement opens the invite and stays closed", async ({ page }) => {
+  await open(page, "&mockReferrals=on&mockAnnouncement=invite");
+  await mochi(page);
+  await page.getByRole("button", { name: "Get my link" }).click();
+  await expect(dialog(page).getByRole("region", { name: "Get 500 free credits", exact: true }).getByRole("button", { name: "Copy invite" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Get my link" })).toHaveCount(0);
+});
+
+test("a purchase landing says so in the dialog and sends the refused message; Enter while it opens does nothing", async ({ page, context }) => {
+  await context.route("https://discord.com/**", (route) => route.abort());
+  await open(page, "&mockOutOfAi&mockBuyArrives&mockReferrals=on");
+  await box(page).fill("@mochi add a command");
+  await box(page).press("Enter");
+  await expect(dialog(page).getByRole("heading", { name: "You're out of free AI for today" })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(dialog(page).getByRole("button", { name: "Copied" })).toHaveCount(0);
+  const tab = context.waitForEvent("page");
+  await dialog(page).getByRole("link", { name: "Buy 500 credits", exact: true }).click();
+  await (await tab).close();
+  await expect(dialog(page).getByRole("status")).toContainText("Finish in Discord's tab.");
+  await expect(dialog(page).getByRole("heading", { name: "Your credits are here" })).toBeVisible({ timeout: 8_000 });
+  await expect(dialog(page)).toContainText("You have 500 credits now.");
+  await dialog(page).getByRole("button", { name: "Send my message" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByText("Didn't send.")).toHaveCount(0);
+});

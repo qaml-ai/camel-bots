@@ -95,7 +95,7 @@ test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refu
   assert.deepEqual(both.map(result => result.status).sort(), ["fulfilled", "rejected"]);
   const refused = both.find(result => result.status === "rejected") as PromiseRejectedResult;
   assert.equal(refused.reason.limit, "day");
-  assert.match(refused.reason.message, /^This bot has used today's AI budget \(\$1\); it resets at midnight UTC$/);
+  assert.match(refused.reason.message, /^This bot has used today's AI budget ; it resets at midnight UTC$/);
   const day = () => camelRun.endUser("ana").spent["bot:on-bot"];
   assert.equal(day(), 1_000_000, "charged to the line, never past it");
   // Recorded for the dashboard all the same.
@@ -104,7 +104,7 @@ test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refu
   // Used up: the next is refused before it runs (402 END_USER_CREDIT), with the same words, and not tried on another model.
   const fallback = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, fallbackModel: "other/model" });
   const asked = camelRun.runs.length;
-  await assert.rejects(quiet(() => fallback.run("on-bot", { prompt: "more" })), /This bot has used today's AI budget \(\$1\)/);
+  await assert.rejects(quiet(() => fallback.run("on-bot", { prompt: "more" })), /This bot has used today's AI budget/);
   assert.equal(camelRun.runs.length, asked + 1);
   // Another bot of the same owner has its own day.
   camelRun.credits.runMs = 0;
@@ -128,7 +128,7 @@ test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refu
   assert.deepEqual([camelRun.runs.at(-1).subject, camelRun.runs.at(-1).bucket, camelRun.runs.at(-1).spendLimit], ["ana", "builder", undefined]);
   assert.deepEqual(heard, [0.6]);
   camelRun.endUser("ana").spent.builder = 10_000_000;
-  await assert.rejects(quiet(() => ai.run(preview, { prompt: "more" })), /camel-builder's own daily limit \(\$10, separate from your bots' AI budget\), which pays for AI in previews, is used up/);
+  await assert.rejects(quiet(() => ai.run(preview, { prompt: "more" })), /camel-builder's own daily limit \(separate from your bots' AI budget\), which pays for AI in previews, is used up/);
   await assert.rejects(ai.run({ bot: "on-bot", preview: { owner: "" } }, { prompt: "x" }), /AI is not available in previews here/);
 });
 
@@ -172,7 +172,7 @@ test("ctx.decide: camelRun's decisions on its own allowance, then the bot's wall
   // The day used ($1): refused before anything is asked, in ctx.ai's words.
   await ai.decide("mod-bot", { state: "x", questions });
   await ai.decide("mod-bot", { state: "x", questions });
-  await assert.rejects(quiet(() => ai.decide("mod-bot", { state: "x", questions })), /This bot has used today's AI budget \(\$1\); it resets at midnight UTC$/);
+  await assert.rejects(quiet(() => ai.decide("mod-bot", { state: "x", questions })), /This bot has used today's AI budget ; it resets at midnight UTC$/);
   assert.equal(camelRun.endUser("dee").spent["bot:mod-bot"], 1_000_000);
 
   // A preview's: its owner's camel-builder bucket, its own row, never the bot's day.
@@ -184,7 +184,7 @@ test("ctx.decide: camelRun's decisions on its own allowance, then the bot's wall
   assert.equal(Number((await db.query("select usd from builder_preview_spend where owner = 'dee'")).rows[0]?.usd), 0.25);
   assert.equal(await spent("mod-bot"), 1.25);
   camelRun.endUser("dee").spent.builder = 10_000_000;
-  await assert.rejects(quiet(() => ai.decide(preview, { state: "more", questions })), /camel-builder's own daily limit \(\$10, separate from your bots' AI budget\), which pays for AI in previews, is used up/);
+  await assert.rejects(quiet(() => ai.decide(preview, { state: "more", questions })), /camel-builder's own daily limit \(separate from your bots' AI budget\), which pays for AI in previews, is used up/);
 
   // A heal replay's: no end user, at most what the attempt has left.
   await assert.rejects(quiet(() => ai.decide({ bot: "mod-bot", heal: { left: () => 0.1 } }, { state: "x", questions })), new RegExp(HEAL_BUDGET_USED));
@@ -367,13 +367,13 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   const prompts = agent.prompts.length;
   const blocked = await send("why did it stop?");
   assert.deepEqual([blocked.status, blocked.body.error.code], [429, "builder_limit"]);
-  assert.match(blocked.body.error.message, /^camel-builder's own daily limit \(\$10, separate from your bots' AI budget\) is used up\. It resets in /);
+  assert.match(blocked.body.error.message, /^camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\. It resets in /);
   assert.equal(agent.prompts.length, prompts);
   // And so is a drawing (camelRun refuses it: 402 END_USER_CREDIT), in the same words, its slot given back.
   const mcp = (request: Request) => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
   const drawn = await quiet(() => fake.runtime.callTool(mcp, `${publicUrl}/builder/mcp`, "draw_picture", { prompt: "a camel", kind: "picture" }, { subject: user.id, context: { builder: "user" }, agent: agent.id }));
   assert.equal(drawn.isError, true);
-  assert.match((drawn.content[0] as { text: string }).text, /camel-builder's own daily limit \(\$10, separate from your bots' AI budget\) is used up\. It resets in .* No more pictures until then\./);
+  assert.match((drawn.content[0] as { text: string }).text, /camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\. It resets in .* No more pictures until then\./);
   assert.deepEqual([fake.images.at(-1).subject, fake.images.at(-1).bucket], [user.id, "builder"]);
 
   // The operator's budget view: camelRun's count of each bot's day, the person's balance and ledger; setting their own

@@ -108,7 +108,7 @@ export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: numb
     // Structured fields distinguish the run's maxUsd from the tenant's cap even when their amounts coincide.
     // Older deployments omit limit: keep the cost comparison for those records.
     const own = result?.limit === "run" || result?.limit === "agent" || (!result?.limit && costUsd >= budgetUsd * 0.99);
-    if (own) return text ? { phase: "done", text, stopped: "budget", stoppedBy: "turn", costUsd } : failed("budget", `This turn used its own budget ($${budgetUsd}) before answering`, "turn");
+    if (own) return text ? { phase: "done", text, stopped: "budget", stoppedBy: "turn", costUsd } : failed("budget", "This turn used its own budget before answering", "turn");
     return failed("service", SERVICE_LIMIT);
   }
   if (refused === "service") return failed("service", SERVICE_LIMIT);

@@ -7,9 +7,9 @@ import { resumeSchedules } from "../ops/schedule-pauses.ts";
 import { nextCron, parseCron } from "./cron.ts";
 
 export const SCHEDULE_LIMITS = Object.freeze({
-  dynamicPerBot: 25, minIntervalMs: 60_000, maxIntervalMs: 31 * 24 * 3600_000, nameLength: 64,
+  dynamicPerBot: 100, minIntervalMs: 60_000, maxIntervalMs: 31 * 24 * 3600_000, nameLength: 64,
   /** One-time alarms (`at`): pending ones per bot, apart from the repeating ones; how near and how far ahead. */
-  alarmsPerBot: 200, minDelayMs: 1_000, maxDelayMs: 365 * 24 * 3600_000,
+  alarmsPerBot: 2_000, minDelayMs: 1_000, maxDelayMs: 365 * 24 * 3600_000,
   /** `data`'s JSON, in bytes. */
   dataBytes: 4_096,
   /** A claimed alarm the owner has not taken yet is claimable again after this, up to `alarmAttempts` claims in all. */
@@ -122,7 +122,7 @@ export class Schedules {
     checkName(name);
     const schedule = spec(every), json = scheduleData(data), at = next(schedule);
     await this.set(bot, name, "dynamic", [schedule.cron, schedule.intervalMs, at, json, null], SCHEDULE_LIMITS.dynamicPerBot,
-      `A bot can set at most ${SCHEDULE_LIMITS.dynamicPerBot} schedules of its own`);
+      `A bot can set at most ${SCHEDULE_LIMITS.dynamicPerBot} schedules of its own: cancel one it doesn't need (ctx.schedule.cancel)`);
     this.onSet?.(at);
   }
 
@@ -131,7 +131,7 @@ export class Schedules {
     checkName(name);
     const at = alarmTime(when), json = scheduleData(data);
     await this.set(bot, name, "alarm", [null, null, at, json, at], SCHEDULE_LIMITS.alarmsPerBot,
-      `A bot can have at most ${SCHEDULE_LIMITS.alarmsPerBot} alarms pending`);
+      `A bot can have at most ${SCHEDULE_LIMITS.alarmsPerBot} alarms pending: cancel one it doesn't need (ctx.schedule.cancel)`);
     this.onSet?.(at);
   }
 
@@ -178,8 +178,8 @@ export class Schedules {
     const { events, waiting } = await transaction(this.db, async client => {
       // With the status of the bot's own app, if it has one.
       const { rows } = await client.query(`
-        select s.bot, s.name, s.source, s.cron, s.interval_ms, s.next_at, s.data, s.fire_at, s.attempts, s.taken_at, a.status as app_status
-        from bot_schedules s left join discord_bots d on d.bot = s.bot left join discord_apps a on a.application_id = d.app
+        select s.bot, s.name, s.source, s.cron, s.interval_ms, s.next_at, s.data, s.fire_at, s.attempts, s.taken_at, a.status as app_status, b.paused
+        from bot_schedules s left join discord_bots d on d.bot = s.bot left join discord_apps a on a.application_id = d.app left join app_bots b on b.bot = s.bot
         where s.next_at <= now() and not exists (select 1 from bot_schedule_pauses p where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.resumed_at is null) order by s.next_at limit $1 for update of s skip locked`, [limit]);
       const now = new Date();
       const events: ScheduleEvent[] = [];
@@ -190,7 +190,11 @@ export class Schedules {
         // dispatched. A repeating schedule skips this time; an alarm waits, unclaimed and without using an attempt, and
         // fires (late) once the app is ready again. Looked at again each APP_WAIT_MS.
         const appDown = row.app_status !== null && row.app_status !== "ready";
-        if (appDown && !(row.source === "alarm" && (row.taken_at || row.attempts >= SCHEDULE_LIMITS.alarmAttempts))) {
+        // A paused bot's alarm waits the same way, unclaimed, for it to be resumed: dispatched, it is turned away unrun,
+        // and its 10 attempts were gone 5 minutes after it came due (14 dropped so, on 4 bots, Oct 24-28).
+        if (row.source === "alarm" && row.paused === true && !row.taken_at) {
+          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2", [row.bot, row.name, new Date(now.getTime() + APP_WAIT_MS)]);
+        } else if (appDown && !(row.source === "alarm" && (row.taken_at || row.attempts >= SCHEDULE_LIMITS.alarmAttempts))) {
           const later = row.source === "alarm" ? new Date(now.getTime() + APP_WAIT_MS) : next(row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) }, now);
           await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2", [row.bot, row.name, later]);
           waiting.push({ bot: row.bot, name: row.name, status: row.app_status });
@@ -201,9 +205,11 @@ export class Schedules {
         } else if (row.taken_at) {
           // Taken an hour ago and never done: its retries were given up on.
           await client.query("delete from bot_schedules where bot = $1 and name = $2", [row.bot, row.name]);
+          await client.query("insert into ops_events (kind, subject, detail) values ('alarm_dropped', $1, $2)", [row.bot, { name: row.name, taken: true, scheduledAt: row.fire_at }]);
           console.error(JSON.stringify({ type: "alarm_dropped", bot: row.bot, name: row.name, taken: true, scheduledAt: (row.fire_at as Date).toISOString() }));
         } else if (row.attempts >= SCHEDULE_LIMITS.alarmAttempts) {
           await client.query("delete from bot_schedules where bot = $1 and name = $2", [row.bot, row.name]);
+          await client.query("insert into ops_events (kind, subject, detail) values ('alarm_dropped', $1, $2)", [row.bot, { name: row.name, attempts: row.attempts, scheduledAt: row.fire_at }]);
           console.error(JSON.stringify({ type: "alarm_dropped", bot: row.bot, name: row.name, attempts: row.attempts, scheduledAt: (row.fire_at as Date).toISOString() }));
         } else {
           const claim = randomUUID();

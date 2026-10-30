@@ -30,6 +30,7 @@
  *
  * Only turns started here (and their workers') stream here: the web chat shows them all.
  */
+import { REFERRAL_COPY } from "../shared/referral-copy.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import { endUserCredit, type AgentInput } from "@camelai/run";
@@ -485,6 +486,7 @@ export interface BuilderDmOptions {
    * the free AI's words, with Discord's buy buttons (buyRow). Absent, as before.
    */
   paidCredits?: PaidCredits;
+  referrals?: boolean;
 }
 
 const NONE = { parse: [] as string[] };
@@ -511,11 +513,11 @@ export class BuilderDm {
 
   constructor(options: BuilderDmOptions) { this.options = options; }
 
-  /** camel-builder's day used up: its words, and with paid credits on Discord's buy buttons. */
-  private dayUsed(): { text: string; components?: Component[] } {
-    const { paidCredits, builder } = this.options;
-    const text = builderDayUsed(paidCredits, builder.limits.dailyUsd);
-    return paidCredits ? { text, components: [buyRow(paidCredits.skus)] } : { text };
+  /** camel-builder's day used up: its words (`words`, or the free AI's), and with paid credits on Discord's buy buttons and the invite. */
+  private dayUsed(words?: string): { text: string; components?: Component[] } {
+    const { paidCredits, builder, referrals } = this.options;
+    const text = words ?? builderDayUsed(paidCredits, builder.limits.dailyUsd);
+    return paidCredits ? { text: referrals ? `${text}\n\n${REFERRAL_COPY.dayUsed}` : text, components: [buyRow(paidCredits.skus)] } : { text };
   }
 
   /**
@@ -749,7 +751,7 @@ export class BuilderDm {
     let agent = await builder.ensureAgent(author.id);
     const refused = await builder.admit(author.id, agent, "dm");
     // The day used up: with paid credits on, the buy buttons go with it.
-    if (refused) return void await this.sayUsed(channel, refused.credit ? { ...this.dayUsed(), text: refused.text } : { text: refused.text });
+    if (refused) return void await this.sayUsed(channel, refused.credit ? this.dayUsed(refused.text) : { text: refused.text });
     if (masked.hidden.length) {
       console.error(JSON.stringify({ type: "builder_secret_hidden", owner: author.id, via: "discord", kinds: masked.hidden }));
       await this.say(channel, `-# ${secretsHiddenNotice(masked.hidden, "your Discord message")}`);

@@ -168,12 +168,12 @@ test("how a turn reads: its end from the request's record, its text and status f
   assert.deepEqual(turnEnd(record({ reply: "so far", stopped: "turn_limit", code: "turn_limit" }), 0.25, 1), { phase: "done", text: "so far", stopped: "time", costUsd: 0 });
   // A spend stop at the turn's own budget is the turn's; short of it, the service's monthly cap.
   assert.equal(turnEnd(record({ reply: "x", code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).stopped, "budget");
-  assert.deepEqual(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).error, { code: "budget", message: "This turn used its own budget ($0.25) before answering", limit: "turn" });
+  assert.deepEqual(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).error, { code: "budget", message: "This turn used its own budget before answering", limit: "turn" });
   assert.equal(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.01 } }), 0.25, 1).error!.code, "service");
   // camelRun's end-user credit stopped it at the end of the day's budget, whatever it cost.
   const credit = { stopped: "spend_limit", code: "end_user_credit", limit: "end_user", reason: "balance", usage: { costUsd: 0.01 } };
   assert.deepEqual(turnEnd(record({ ...credit, reply: "so far" }), 0.25, 1), { phase: "done", text: "so far", stopped: "budget", stoppedBy: "day", costUsd: 0.01 });
-  assert.deepEqual(turnEnd(record(credit), 0.25, 1).error, { code: "budget", message: "This bot has used today's AI budget ($1); it resets at midnight UTC", limit: "day" });
+  assert.deepEqual(turnEnd(record(credit), 0.25, 1).error, { code: "budget", message: "This bot has used today's AI budget ; it resets at midnight UTC", limit: "day" });
   assert.equal(turnEnd(record({ code: "aborted" }), 0.25, 1).error!.code, "stopped");
   assert.equal(turnEnd(record({ error: "overloaded" }), 0.25, 1).error!.code, "failed");
   assert.equal(turnEnd({ id: "t", state: "completed", outcome: { error: "lost", uncertain: true } }, 0.25, 1).error!.code, "failed");
@@ -262,7 +262,7 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
   assert.equal(definition.body.codeMode, false);
   assert.deepEqual(definition.body.mcpServers, [{
     name: "bot", url: `${PUBLIC_URL}/agents/mcp/support`, auth: { type: "runtime" }, audience: toolsAudience("test", "support", PUBLIC_URL),
-    allowTools: ["lookup_order"], exposure: "direct", timeoutMs: 20_000,
+    allowTools: ["lookup_order"], exposure: "direct", timeoutMs: 130_000,
   }]);
 
   // The turn: some text, a web search, the bot's lookup tool, then the answer. The search starts once the reply is
@@ -664,14 +664,14 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
     return dispatched.outcome.ok ? null : dispatched.outcome.error;
   };
 
-  // Four turns at once; the fifth send is refused.
+  // TURN_LIMITS.perBot turns at once; the next send is refused.
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   camelRun.state.script = async turn => { await gate; await turn.say("done"); return { reply: "done", costUsd: 0.001 }; };
-  for (let i = 0; i < 4; i++) assert.equal(await failure(`q${i}`), null);
-  assert.match((await failure("one too many"))!, /This bot has 4 agent turns running; try again when one ends/);
+  for (let i = 0; i < 16; i++) assert.equal(await failure(`q${i}`), null);
+  assert.match((await failure("one too many"))!, /This bot has 16 agent turns running; try again when one ends/);
   release();
-  await env.delivered(4);
+  await env.delivered(16);
 
   // How turns end: a time stop, a budget stop, a failure; each delivered as such.
   const ends = [
@@ -683,7 +683,7 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
     camelRun.state.script = async () => end;
     assert.equal(await failure("go"), null);
   }
-  const rows = (await env.delivered(7)).slice(4);
+  const rows = (await env.delivered(19)).slice(16);
   assert.deepEqual(rows.map(row => [row.outcome.phase, row.outcome.stopped ?? null, row.outcome.error?.code ?? null]), [
     ["done", "time", null], ["done", "budget", null], ["error", null, "failed"],
   ]);
@@ -699,7 +699,7 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
   assert.deepEqual((await a.db.query("select subject, detail from ops_events where kind = 'busy_agent_limit'")).rows.map(row => [row.subject, row.detail.where]), [[BOT, "bot"]]);
   camelRun.state.refuseCode = "";
   camelRun.state.refusePrompt = 0;
-  assert.equal((await env.turnRows()).length, 7);
+  assert.equal((await env.turnRows()).length, 19);
 
   // The day's budget is camelRun's (src/app/credits.ts): bot_ai_spend, only the dashboard's record, refuses nothing, and
   // a turn's own limit is a quarter of the day by default.
@@ -743,7 +743,7 @@ test("end-user credits: a turn spends from its owner's bot bucket, camelRun refu
   camelRun.state.refusePrompt = 402;
   camelRun.state.refuseCode = "END_USER_CREDIT";
   camelRun.state.refuseError = "This end user has used today's allowance";
-  await assert.rejects(agents.send({ bot: BOT, event: env.message("more"), name: null, key: CHANNEL, text: "more", options: {} }), /This bot has used today's AI budget \(\$1\); it resets at midnight UTC/);
+  await assert.rejects(agents.send({ bot: BOT, event: env.message("more"), name: null, key: CHANNEL, text: "more", options: {} }), /This bot has used today's AI budget; it resets at midnight UTC/);
   assert.equal((await env.turnRows()).length, turns);
   // The tenant's cap (402 without that code) is still the service's.
   camelRun.state.refuseCode = "";

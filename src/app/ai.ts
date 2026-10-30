@@ -51,8 +51,8 @@ export function resetsIn(now = Date.now()): string {
 }
 
 /** camel-builder's own daily limit, used up by AI in previews: what it is, apart from the bots' AI budget, and when it starts again. */
-export const previewBudgetUsed = (usd: number, now = Date.now()) =>
-  `camel-builder's own daily limit ($${usd}, separate from your bots' AI budget), which pays for AI in previews, is used up. It resets ${resetsIn(now)}.`;
+export const previewBudgetUsed = (_usd: number, now = Date.now()) =>
+  `camel-builder's own daily limit (separate from your bots' AI budget), which pays for AI in previews, is used up. It resets ${resetsIn(now)}.`;
 
 /** What a heal replay's ctx.ai says once the attempt's own cap is spent (src/ops/healer.ts). */
 export const HEAL_BUDGET_USED = "The self-healing attempt's AI budget is used";
@@ -322,7 +322,7 @@ export class CamelRunAi implements Ai {
           on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd,
             decide_usd = bot_ai_spend.decide_usd + excluded.decide_usd`, [bot, usd, decide ? usd : 0]);
       },
-      used: `This bot has used today's AI budget ($${daily}); it resets at midnight UTC`,
+      used: "This bot has used today's AI budget; it resets at midnight UTC",
     };
   }
 

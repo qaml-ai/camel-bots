@@ -3,8 +3,10 @@ import { Check, ChevronRight, FlaskConical, LoaderCircle, Megaphone, Paperclip, 
 import { watchAgent, type Watcher } from "@camelai/run/watch";
 import { Fragment, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { api, type Bot, type BuilderChat, type Me } from "@/api";
+import { openPaywall } from "@/lib/paywall";
 import { errorText } from "@/api/queries";
 import { CamelAvatar } from "@/components/discord/camel-mark";
+import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/markdown";
 import { UserAvatar } from "@/components/user-menu";
 import { type Block, chatRows, type Row } from "@/lib/chat-rows";
@@ -330,6 +332,11 @@ function UserText({ message, mentions, onRetry }: { message: UserChatMessage; me
       {message.status === "failed" ? (
         <p className="flex flex-wrap items-center gap-x-2 text-sm text-dc-red-text">
           Didn't send.{message.error?.message ? ` ${message.error.message}` : ""}
+          {message.error?.code === "free_ai_used" ? (
+            <button type="button" onClick={() => openPaywall("out")} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+              Get more AI
+            </button>
+          ) : null}
           <button type="button" onClick={onRetry} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
             Try again
           </button>
@@ -382,6 +389,7 @@ function BuilderBlock({ block, chat, bots, mentions, onMention }: { block: Block
     return (
       <div className={prose}>
         <Markdown blocks text={block.streaming ? settle(block.text) : block.text} plain={mentions} />
+        {block.paywall ? <Button variant="blurple" size="sm" className="mt-1.5 h-7 px-3" onClick={() => openPaywall("out")}>Get more AI</Button> : null}
       </div>
     );
   if (block.kind === "image") return <PresentedImage part={block.part} chat={chat} />;

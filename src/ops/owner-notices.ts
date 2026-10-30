@@ -1,3 +1,4 @@
+import { REFERRAL_COPY } from "../shared/referral-copy.ts";
 import { notAddedChannel } from "../discord/manage.ts";
 import { escapeMarkdown } from "../discord/index.ts";
 import { pauseFailingSchedules } from "./schedule-pauses.ts";
@@ -246,6 +247,11 @@ export const PERMISSION_LIMITS = Object.freeze({
   channelDays: 7,
   /** Channels named in one notice. */
   channels: 3,
+  /**
+   * A bot trying a channel it isn't added to: told from the first try in the last day. It won't pass by itself, as a
+   * permission can, and a schedule that runs hourly or daily never had 3 in an hour.
+   */
+  notAddedWindowMin: 24 * 60,
 });
 
 /**
@@ -315,7 +321,7 @@ export function refusedCall(error: string): { channel: string | null; permission
 
 /** Bots whose sends were refused for Missing Permissions in the last `windowMin` (unpaused bots that have an owner), most refused first. */
 export async function permissionProblems(db: Db, kind: "missing_permissions" | "not_added" = "missing_permissions"): Promise<PermissionProblem[]> {
-  const { windowMin } = PERMISSION_LIMITS;
+  const windowMin = kind === "not_added" ? PERMISSION_LIMITS.notAddedWindowMin : PERMISSION_LIMITS.windowMin;
   const { rows } = await db.query(`
     select e.bot, d.name as bot_name, b.owner, a.name as app_name, e.channel, e.error, e.at, r.released_at
     from bot_events e join discord_bots d using (bot) join app_bots b using (bot) left join discord_apps a on a.application_id = d.app left join bot_releases r on r.bot = e.bot
@@ -363,7 +369,7 @@ export const notAddedProblems = (db: Db) => permissionProblems(db, "not_added");
 export function notAddedNotice(problem: Pick<PermissionProblem, "bot" | "botName" | "channels">, publicUrl: string): Notice {
   const where = problem.channels.slice(0, PERMISSION_LIMITS.channels).map(channel => channel.name ? `#${channel.name}` : `channel ${channel.id}`).join(", ");
   const subject = `Add @${problem.botName} to ${where}`;
-  const words = `Your bot @${problem.botName} keeps trying to post in ${where}, but it isn't added there. Add it to that channel, or ask camel-builder to post in one of its own channels.`;
+  const words = `Your bot @${problem.botName} tried to post in ${where}, but it isn't added there. Add it to that channel, or ask camel-builder to post in one of its own channels.`;
   const url = new URL(`/bots/${problem.bot}/add`, publicUrl).toString();
   return problemNotice(subject, words, problem.botName, url, "Add to channel", publicUrl);
 }
@@ -373,6 +379,17 @@ export function schedulePauseNotice(problem: { bot: string; botName: string; nam
   const words = `Your bot @${problem.botName}'s schedule “${problem.name}” failed ${problem.failures} times in a day with “${failureSignature(problem.signature)}” and had no successful runs, so we paused that schedule. Your bot's other features keep working. Resume it on its page, or ask camel-builder to fix it. A new release resumes it too.`;
   const url = new URL(`/bots/${problem.bot}?fix=schedules`, publicUrl).toString();
   return problemNotice(subject, words, problem.botName, url, "Resume", publicUrl);
+}
+
+/** A bot's one-time alarms that never ran (Schedules.claimDue): how many, and up to 3 by name. */
+export function droppedAlarmsNotice(problem: { bot: string; botName: string; names: string[] }, publicUrl: string): Notice {
+  const count = problem.names.length;
+  const alarms = count === 1 ? "1 alarm" : `${count} alarms`;
+  const shown = problem.names.slice(0, 3).map(name => name.slice(0, 40)).join(", ");
+  const subject = `@${problem.botName}: ${alarms} didn't run`;
+  const words = `Your bot @${problem.botName} had ${count === 1 ? "1 one-time alarm" : `${count} one-time alarms`} that never ran (${shown}${count > 3 ? ", and more" : ""}), so ${count === 1 ? "it's" : "they're"} gone. ` +
+    `This can happen when the bot is too busy to reach them, with its events queued for over an hour. Set ${count === 1 ? "it" : "them"} again, or ask camel-builder to make the bot do less in each event.`;
+  return problemNotice(subject, words, problem.botName, new URL(`/bots/${problem.bot}`, publicUrl).toString(), "Open bot", publicUrl);
 }
 
 /** permission_notices' kind for a bot that used its free AI today (deliverFreeAi): one a bot a UTC day, its incident. */
@@ -386,11 +403,15 @@ export const freeAiWords = (botName: string) =>
  * What the owner of a bot that used its free AI today is told while paid credits are on: the email links to the store
  * (Buy credits); the DM says the same without the link, under Discord's buy buttons (`dm`, with buyRow).
  */
-export function freeAiNotice(bot: { id: string; name: string }, store: string, publicUrl: string): Notice & { dm: string } {
+export function freeAiNotice(bot: { id: string; name: string }, store: string, publicUrl: string, referrals = false): Notice & { dm: string; plainDm: string } {
   const words = freeAiWords(bot.name);
+  // In a DM only: /camel invite is Discord's. It goes before the line about stopping these messages.
+  const invite = referrals ? `\n\n${REFERRAL_COPY.dayUsed}` : "";
+  const stop = `To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
   return {
     ...problemNotice(`@${bot.name} used today's free AI`, words, bot.name, store, "Buy credits", publicUrl),
-    dm: `${escapeMarkdown(words)}\n\nTo stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`,
+    dm: `${escapeMarkdown(words)}${invite}\n\n${stop}`,
+    plainDm: `${escapeMarkdown(words)}${invite}\n\nBuy credits: ${store}\n\n${stop}`,
   };
 }
 
@@ -748,9 +769,9 @@ export async function appNews(db: Db, owner: string, publicUrl: string): Promise
     join app_bots b using (bot) join discord_bots d using (bot) where b.owner = $1 and p.resumed_at is null`, [owner]);
   for (const pause of pauses) items.push({ key: `schedule_paused:${pause.bot}:${pause.name}:${pause.paused_at.toISOString()}`,
     line: `@${name(pause.bot_name)}: schedule ${name(pause.name)} was paused after ${pause.failures} identical failures in 24 hours with no success: ${name(failureSignature(pause.signature))}. Other features still run. Fix its code and release it to resume, or use update_bot with resumeSchedule=${JSON.stringify(name(pause.name))}. The owner can Resume on ${new URL(`/bots/${pause.bot}?fix=schedules`, publicUrl)}.` });
-  for (const problem of (await notAddedProblems(db)).filter(problem => problem.owner === owner && permissionDue(problem))) {
+  for (const problem of (await notAddedProblems(db)).filter(problem => problem.owner === owner)) {
     for (const channel of problem.channels) items.push({ key: `not_added:${problem.bot}:${channel.id}:${problem.releasedAt!.toISOString()}`,
-      line: `@${name(problem.botName)}: it keeps posting in ${channel.name ? `#${name(channel.name)}` : channel.id}, where it isn't added. Add it there with request_install, or change its code to use its own channels. ${new URL(`/bots/${problem.bot}/add`, publicUrl)}` });
+      line: `@${name(problem.botName)}: it tried to post in ${channel.name ? `#${name(channel.name)}` : channel.id}, where it isn't added. Add it there with request_install, or change its code to use its own channels. ${new URL(`/bots/${problem.bot}/add`, publicUrl)}` });
   }
   // Each bot once: told it's live with nowhere to answer, the person adds it or decides not to.
   for (const problem of await placementProblems(db, { owner })) items.push({ key: `unplaced:${problem.bot}`, line: placementNews(problem, name, publicUrl) });
@@ -797,6 +818,7 @@ export interface OwnerNoticesOptions {
    * today, holding no credits, is told so with Discord's buy buttons (deliverFreeAi). Absent, no such notice.
    */
   paidCredits?: PaidCredits;
+  referrals?: boolean;
   /** Each bot's free AI a UTC day in USD (AI_DAILY_USD), but for owners the team gave their own (users.ai_daily_usd). $1 unless given. */
   botDailyUsd?: number;
 }
@@ -922,7 +944,7 @@ export class OwnerNotices {
     const { down, opened, resolved } = await this.track();
     await pauseFailingSchedules(this.options.db);
     let sent = 0;
-    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverFreeAi() + await this.deliverTips();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverFreeAi() + await this.deliverTips();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -1084,6 +1106,30 @@ export class OwnerNotices {
     return sent;
   }
 
+  /** Tell the owner of each bot with alarms dropped since they last heard of it: one notice covers all of them so far. */
+  async deliverDroppedAlarms(): Promise<number> {
+    let sent = 0;
+    for (const due of await this.dueDroppedAlarms()) sent += await this.tellAboutBot(due, "alarm_dropped");
+    return sent;
+  }
+
+  private async dueDroppedAlarms(): Promise<BotNoticeDue[]> {
+    const { db, publicUrl } = this.options;
+    const { rows } = await db.query(`
+      select e.subject as bot, b.owner, d.name as bot_name, array_agg(e.detail->>'name' order by e.at desc) as names, min(e.at) as first_at, max(e.id) as last_id
+      from ops_events e join app_bots b on b.bot = e.subject join discord_bots d on d.bot = e.subject
+      where e.kind = 'alarm_dropped' and e.at > now() - interval '24 hours'
+        and e.id > coalesce((select max(n.incident::bigint) from permission_notices n where n.bot = e.subject and n.kind = 'alarm_dropped'), 0)
+      group by e.subject, b.owner, d.name order by min(e.at)`);
+    const due: BotNoticeDue[] = [];
+    for (const row of rows) {
+      if ((await this.toldOf(row.bot)).lately || (await db.query(RECENT_OTHER_NOTICE, [row.owner, PERMISSION_LIMITS.quietHours])).rowCount) continue;
+      due.push({ bot: row.bot, botName: row.bot_name, owner: row.owner, ...(await this.ownerOf(row.owner)), firstAt: row.first_at, channels: [], permission: null,
+        incident: String(row.last_id), notice: droppedAlarmsNotice({ bot: row.bot, botName: row.bot_name, names: row.names }, publicUrl) });
+    }
+    return due;
+  }
+
   async deliverNotAdded(): Promise<number> {
     let sent = 0;
     for (const due of await this.dueNotAdded()) sent += await this.tellAboutBot(due, "not_added");
@@ -1109,7 +1155,7 @@ export class OwnerNotices {
   private async dueNotAdded(): Promise<BotNoticeDue[]> {
     const due: BotNoticeDue[] = [];
     for (const problem of await notAddedProblems(this.options.db)) {
-      if (!permissionDue(problem) || (await this.options.db.query(RECENT_OTHER_NOTICE, [problem.owner, PERMISSION_LIMITS.quietHours])).rowCount) continue;
+      if ((await this.options.db.query(RECENT_OTHER_NOTICE, [problem.owner, PERMISSION_LIMITS.quietHours])).rowCount) continue;
       const told = await this.toldOf(problem.bot, "not_added");
       if (told.lately) continue;
       const channels = problem.channels.filter(channel => !told.named.includes(channel.id)).slice(0, PERMISSION_LIMITS.channels);
@@ -1198,11 +1244,11 @@ export class OwnerNotices {
         }));
       }
       const credits = await wallets.get(row.owner)!;
-      const notice = freeAiNotice({ id: row.bot, name: row.bot_name }, storeUrl(paidCredits.applicationId), publicUrl);
+      const notice = freeAiNotice({ id: row.bot, name: row.bot_name }, storeUrl(paidCredits.applicationId), publicUrl, this.options.referrals);
       due.push({
         bot: row.bot as string, botName: row.bot_name as string, owner: row.owner as string, ...(await this.ownerOf(row.owner)),
         firstAt: new Date(`${row.day}T00:00:00Z`), channels: [], permission: null, incident: row.day as string, credits,
-        notice, dm: { text: notice.dm, components: [buyRow(paidCredits.skus)], plain: notice.text }, ...(credits ? { skip: "holds credits" } : {}),
+        notice, dm: { text: notice.dm, components: [buyRow(paidCredits.skus)], plain: notice.plainDm }, ...(credits ? { skip: "holds credits" } : {}),
       });
     }
     return due;
@@ -1244,7 +1290,7 @@ export class OwnerNotices {
       const { rows: [user] } = await sql.query("select id, notify_offline from users where id = $1 for update", [owner]);
       if (!user) return [];
       due.optedOut = user.notify_offline === false;
-      if ((kind === "schedule_paused" || kind === "not_added" || kind === FREE_AI_USED) && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
+      if ((kind === "schedule_paused" || kind === "not_added" || kind === "alarm_dropped" || kind === FREE_AI_USED) && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
       if (kind === "schedule_paused" && !(await sql.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and date_trunc('milliseconds', paused_at) = $3 and resumed_at is null", [bot, due.schedule, due.firstAt])).rowCount) return [];
       // A free-AI notice waits on any notice in the quiet hours; it never holds up a problem notice.
       const recent = await sql.query("select 1 from permission_notices where user_id = $1 and at > now() - make_interval(hours => $2) and ($3 or kind <> $4) limit 1",

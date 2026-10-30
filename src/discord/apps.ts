@@ -46,7 +46,7 @@ export const AppFlags = {
   GATEWAY_MESSAGE_CONTENT_LIMITED: 1 << 19,
 } as const;
 
-export const MAX_APPS_PER_OWNER = 10;
+export const MAX_APPS_PER_OWNER = 25;
 /** Discord's limit for avatars and banners is larger; ours keeps a request under the server's 1 MB body limit. */
 export const MAX_IMAGE_BYTES = 700 * 1024;
 /** Discord's custom status text limit, kept for every activity's text. */

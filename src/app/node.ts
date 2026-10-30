@@ -770,7 +770,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const builderCamelRun = new CamelRun(camelRunConfig);
     stopTips = user => tipsStopUrl(publicUrl, user, value => auth.seal(value));
     builderDm = new BuilderDm({
-      db, node: config.node, builder, bots, camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat, firstUsers: hellos,
+      db, node: config.node, builder, bots, referrals: config.referrals?.mode === "on", camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat, firstUsers: hellos,
       ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
       ...(config.builderDmGather ? { gatherMs: config.builderDmGather.ms, ...(config.builderDmGather.maxMs ? { gatherMaxMs: config.builderDmGather.maxMs } : {}) } : {}),
       ...(paidCredits ? { paidCredits } : {}),
@@ -867,7 +867,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     winBack: config.ownerNotices?.winBack === true,
   }) : undefined;
   const ownerNotices = apps && config.web ? new OwnerNotices({
-    db, ownership, rest, publicUrl: config.web.publicUrl, send: config.ownerNotices?.send ?? false,
+    db, ownership, rest, referrals: config.referrals?.mode === "on", publicUrl: config.web.publicUrl, send: config.ownerNotices?.send ?? false,
     ...(mailer && from ? { mail: { mailer, from } } : {}),
     ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
     ...(tips ? { tips, sendTips: config.ownerNotices?.tips !== false } : {}),

@@ -8,14 +8,15 @@ import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withT
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
 import { BUILDER_BUCKET, botBucket, botSubject, creditRefused } from "./credits.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
+import { EVENT_LIMITS } from "../runtime/index.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
 import { DATA_POLICY } from "./camelrun.ts";
 
 /** Limits on a bot's agents and their turns (docs/agents.md, "Limits and billing"). */
 export const TURN_LIMITS = Object.freeze({
-  /** Turns running or queued at once, across a bot's agents. */
-  perBot: 4,
+  /** Turns running or queued at once, across a bot's agents: spend is what its credit holds; this stops a loop. */
+  perBot: 16,
   /** And across its previews' agents (their own, apart from the live bot's). */
   previewPerBot: 2,
   textCharacters: 16_000,
@@ -41,7 +42,7 @@ const FOLLOW_RETRY_MS = 60_000;
 
 /** What a bot is told when camelRun's own spending limit (the tenant's monthly cap), not its daily budget, stops a turn. */
 export const SERVICE_LIMIT = "AI is unavailable right now: the AI service's spending limit has been reached";
-export const dailyLimit = (usd: number) => `This bot has used today's AI budget ($${usd}); it resets at midnight UTC`;
+export const dailyLimit = (_usd?: number) => `This bot has used today's AI budget; it resets at midnight UTC`;
 
 /** The post-deploy smoke's agent key (BotAgents.smoke): its own agent, apart from every key the bot uses. */
 export const SMOKE_KEY = "camel-smoke";
@@ -250,7 +251,6 @@ export class BotAgents {
   private definitionInput(bot: string, botName: string, name: string, config: BotAgentConfig, manifest: BotManifest, tenant: string): DefinitionInput {
     const builtins = new Set(config.builtins ?? []);
     const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
-    const longest = Math.max(0, ...tools.map(tool => tool.timeoutMs ?? 30_000));
     if (config.model) modelIgnored(bot, `agent:${name}`);
     return {
       name: `${botName}: ${name}`.slice(0, 100),
@@ -271,7 +271,8 @@ export class BotAgents {
         name: "bot", url: new URL(toolsPath(bot), this.options.publicUrl).toString(), auth: { type: "runtime" as const },
         audience: toolsAudience(tenant, bot, this.options.publicUrl),
         allowTools: tools.map(tool => tool.name), exposure: builtins.has("code") ? "both" as const : "direct" as const,
-        timeoutMs: longest + 10_000,
+        // A tool's event can run past its timeoutMs while it waits on the AI (EventClock), up to this and the time to answer.
+        timeoutMs: EVENT_LIMITS.defaults.waitingWallMs + 10_000,
       }] : [],
     };
   }

@@ -255,7 +255,8 @@ test("react: unicode and custom emoji are encoded into the path", async () => {
 
 test("invalid messages are refused before any request", async () => {
   const h = host(messageEvent());
-  await assert.rejects(h.send(BOUND, "x".repeat(2001)), refused(/invalid message: content is 2001/));
+  await assert.rejects(h.send(BOUND, "x".repeat(10_001)), refused(/invalid message: content is 10001/));
+  await assert.rejects(h.send(BOUND, { content: "x".repeat(2001), embeds: [{ title: "t" }] }), refused(/invalid message: content is 2001/));
   await assert.rejects(h.send(BOUND, { components: [{ type: "row", components: [{ type: "button", label: "x", url: "http://x.test" }] }] }), refused(/https/));
   assert.equal(fake.requests.length, 0);
 });

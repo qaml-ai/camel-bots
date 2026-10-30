@@ -61,6 +61,7 @@ export type Contract = [
   Check<Fits<S["EmailCodeSent"], z.input<typeof emailCodeSentSchema>>>,
   Check<Fits<S["HelpSent"], z.input<typeof helpSentSchema>>>,
   // Requests.
+  Check<Fits<Parameters<import("./contract").Api["paywallEvent"]>[0], S["PaywallEvent"]>>,
   Check<Fits<AppPatch, S["UpdateApp"]>>,
   Check<Fits<{ token: string }, S["AppToken"]>>,
   Check<Fits<{ appId: string | null }, S["SetBotApp"]>>,

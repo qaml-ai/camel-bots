@@ -640,6 +640,9 @@ export function toDiscordMessage(input: OutgoingMessage | string, ctx: Context):
     }
   }
   if (message.content !== undefined) {
+    if (!ctx.edit && typeof message.content === "string" && message.content.length > Limits.content) {
+      throw new ValidationError(`content is ${message.content.length} characters; the limit is ${Limits.content}: a plain message up to about 9,500 characters is split for you; one with embeds, components or files isn't, so shorten it or send the text separately`);
+    }
     out.content = str(message.content, "content", Limits.content, { min: 0 });
     // In a DM, the name line and its line break come first: content that fits Discord's 2000 but not with the line is
     // cut to fit, ending with "…", rather than refused (a bot clipping at 2000 would fail in DMs only), and it is said.
@@ -675,6 +678,46 @@ export function toDiscordMessage(input: OutgoingMessage | string, ctx: Context):
   }
   if (!out.content && !out.embeds?.length && !out.components?.length && !out.files?.length) throw new ValidationError("a message needs content, embeds, components or files (or a layout)");
   return out;
+}
+
+/** A long message's parts: how long each may be (room for a DM's name line, and a code block's closing), and how long all of it. */
+const PART_CHARACTERS = 1_900;
+export const SPLIT_CHARACTERS = 9_500;
+const FENCE = /^```(\S*)/gm;
+
+/** Where a part of `text` ends, at most `room` characters in: a blank line, a line, a sentence, a space, else there, not in the middle of an emoji. */
+function partEnd(text: string, room: number): number {
+  const window = text.slice(0, room);
+  for (const [mark, least] of [["\n\n", 0.3], ["\n", 0.3], [". ", 0.5], [" ", 0.5]] as const) {
+    const at = window.lastIndexOf(mark);
+    if (at >= room * least) return at + mark.length;
+  }
+  const code = text.charCodeAt(room - 1);
+  return code >= 0xd800 && code <= 0xdbff ? room - 1 : room;
+}
+
+/**
+ * Plain content past Discord's limit, as the messages that carry it: broken at a sensible place, and a code block left
+ * open closed there and opened again in the next. Null for anything else (it goes on to be refused as ever): a message
+ * with embeds, components, files or a layout, which belong to one message, or one past SPLIT_CHARACTERS, which is a
+ * bot's bug and would flood the channel.
+ */
+export function splitContent(message: OutgoingMessage | string): Array<OutgoingMessage | string> | null {
+  const { content, ...rest } = typeof message === "string" ? { content: message } : message as { content?: unknown };
+  if (typeof content !== "string" || content.length <= Limits.content || content.length > SPLIT_CHARACTERS) return null;
+  if (Object.keys(rest).some(key => key !== "ephemeral")) return null;
+  const parts: string[] = [];
+  let left = content, opened: string | null = null;
+  while (left.length) {
+    const head: string = opened === null ? "" : `\`\`\`${opened}\n`;
+    const room = PART_CHARACTERS - head.length;
+    const end = left.length <= room ? left.length : partEnd(left, room);
+    const body = left.slice(0, end);
+    for (const fence of body.matchAll(FENCE)) opened = opened === null ? fence[1]! : null;
+    parts.push(head + (opened === null ? body : `${body.replace(/\n$/, "")}\n\`\`\``));
+    left = left.slice(end);
+  }
+  return typeof message === "string" ? parts : parts.map(part => ({ ...message, content: part }) as OutgoingMessage);
 }
 
 /** Whether a payload is a layout message's (IS_COMPONENTS_V2). */

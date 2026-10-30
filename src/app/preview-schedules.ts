@@ -56,12 +56,12 @@ export class PreviewSchedules {
         checkName(name);
         const schedule = spec(every), json = scheduleData(data);
         await this.set(owner, name, "dynamic", schedule.cron, schedule.intervalMs, next(schedule), json, SCHEDULE_LIMITS.dynamicPerBot,
-          `A bot can set at most ${SCHEDULE_LIMITS.dynamicPerBot} schedules of its own`);
+          `A bot can set at most ${SCHEDULE_LIMITS.dynamicPerBot} schedules of its own: cancel one it doesn't need (ctx.schedule.cancel)`);
       },
       at: async (name: unknown, when: unknown, data?: unknown) => {
         checkName(name);
         await this.set(owner, name, "alarm", null, null, alarmTime(when), scheduleData(data), SCHEDULE_LIMITS.alarmsPerBot,
-          `A bot can have at most ${SCHEDULE_LIMITS.alarmsPerBot} alarms pending`);
+          `A bot can have at most ${SCHEDULE_LIMITS.alarmsPerBot} alarms pending: cancel one it doesn't need (ctx.schedule.cancel)`);
       },
       cancel: async (name: unknown) => {
         checkName(name);
