@@ -94,6 +94,8 @@ async function keepFiles(ctx: Ctx, core: TicketsCore, files: readonly Attachment
   const kept: BotFile[] = [], tooBig: string[] = [];
   let room = FILES_MAX;
   for (const file of files.slice(0, 10)) {
+    // An empty file has nothing to keep, and nothing the member needs to post themselves.
+    if (file.size === 0) continue;
     const fits = FILE_TYPES.test(file.name) && file.size <= Math.min(FILE_MAX, room) && core.timeLeft() > FETCH_ROOM_MS;
     const res = fits ? await ctx.fetch(file.url).catch(() => null) : null;
     // A picture, PDF or sound comes as `file`; a text file (.txt, .log, .json…) as `body`, with no `file`.

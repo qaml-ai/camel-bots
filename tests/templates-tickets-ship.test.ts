@@ -315,6 +315,37 @@ test("CLAIM_LOCKS on: a claim whose announcement is busy is undone whole (no loc
   } finally { rig.close(); }
 });
 
+// ---- An empty file from the form is nothing to keep, so it isn't listed as one that couldn't be kept --------------
+
+/** `ctx.fetch` answered by `fakeFetch`: an empty text file for empty.log, a short one for any other. */
+const FAKE_FETCH = `async function fakeFetch(url: string): Promise<any> {
+  const answer = { status: 200, ok: true, headers: { "content-type": "text/plain" }, body: "", text: async () => "", json: async () => ({}) };
+  return url.endsWith("/empty.log") ? answer : { ...answer, body: "line one" };
+}`;
+const attachment = (name: string, size: number) => ({ id: name, name, url: `https://cdn.example/${name}`, contentType: null, size });
+
+test("an empty text file in the form is left out quietly: the others are kept, and nothing is listed as 'couldn't keep'", { skip, timeout: 60_000 }, async () => {
+  const files = await bot({
+    "config.ts": ['formTitle: "Report a member",\n    questions: [', 'formTitle: "Report a member",\n    questions: [\n      { id: "shots", type: "file", label: "Screenshots", required: false, max: 10 },'],
+    "open.ts": ["ctx.fetch(file.url)", "fakeFetch(file.url)"],
+  });
+  files["lib/tickets/open.ts"] += `\n${FAKE_FETCH}\n`;
+  const rig = await TemplateRig.start(files, pool);
+  try {
+    const { panelId } = await panel(rig);
+    // The rig's click has no files option, so the event is run as the runtime would get it.
+    const opened = await (rig as unknown as { run(event: unknown): Promise<Run> }).run({
+      kind: "interaction", bot: "btemplatetest0001", guild: IDS.guildA, channel: IDS.general, user: bo, at: Date.now(), customId: "tickets:open:report", interaction: { id: "9", token: "rig" },
+      message: { id: panelId }, modal: "tickets-report", fields: { who: "Mallory", what: "He sent me a scam link in DMs." }, files: { shots: [attachment("empty.log", 0), attachment("app.log", 2000)] },
+    });
+    ok(opened);
+    const welcome = sends(opened, madeIn(opened))[0] as { files?: Array<{ name: string }> };
+    assert.deepEqual((welcome.files ?? []).map(file => file.name), ["app.log"]);
+    assert.doesNotMatch(words(welcome), /Couldn't keep/);
+    assert.equal(JSON.parse(String(ticket(rig).extra)).tooBig, undefined);
+  } finally { rig.close(); }
+});
+
 // ---- SF3: a rename Discord won't do doesn't stop a Move ----------------------------------------------------------
 
 test("SF3. Move when Discord rate-limits the rename: the old name stays, the ticket is moved and told so, and the next Move may rename", { skip, timeout: 60_000 }, async () => {
