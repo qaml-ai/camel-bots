@@ -1,6 +1,6 @@
 // A question, from the message to the placeholder. The cheap path first: outside help channels and not addressed,
 // nothing beyond core's two queries; in a help channel, the skip rules (chat, members helping each other, raids) stop
-// most messages before any query or AI. Then the slow path: limits, the conversation, one ctx.decide (check.ts), and
+// most messages before any query or AI (words of danger, crisis.ts, are never skipped). Then the slow path: limits, the conversation, one ctx.decide (check.ts), and
 // what it found: a written answer (agent.ts), a note as written, or one of the fixed replies (COPY in config.ts).
 import type { Attachment, CommandEvent, ContentMessage, Ctx, MessageEvent } from "camel-bots";
 import { STOP, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, isBusy, userMention, type Stop, type Timer } from "../core/index.ts";

@@ -16,13 +16,18 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   comes from the agent (agent.ts, no tools) after the handler returns; the after-check then judges that everything it
   says is in the notes. Stopped, it shows the best note as written, or "I'm not sure".
 - **No AI when it can't.** Past the daily written answers (Written answers a day), when the bot's AI allowance is
-  used (every server's row says `ai_off` for the day), or when decisions are unavailable, it shows a note as written
-  when the words match clearly. The AI service saying it is busy is a different thing: nothing is guessed, the asker is
+  used (every server's row says `ai_off` for the day, and a server first used later that day starts with it), or when
+  decisions are unavailable, it shows a note as written when the words match clearly (never to words of danger). The AI service saying it is busy is a different thing: nothing is guessed, the asker is
   told to ask again (a help channel stays quiet), a turn waits in line, and an answer the after-check couldn't judge is
   judged again 30 s later (`recheck`) until its 2-minute `late` timer ends it. It never shows an unchecked answer.
-- **Safety.** `DANGER` in check.ts says "a real person at risk, not a game, a joke, a story or a server problem", and
-  the line is `THRESHOLDS.danger` (0.75). Over it, the fixed reply (never AI-written) and an alert to the help requests
-  channel. The check needs the AI, so it doesn't run while the AI is paused or busy.
+- **Safety.** `DANGER` in check.ts says "a real person at risk, plainly or indirectly, not a game, a joke, a story or
+  a server problem", and the line is `THRESHOLDS.danger` (0.75). Over it, the fixed reply (never AI-written, with 988
+  and findahelpline.com) and an alert to the help requests channel. That check needs the AI. When it can't run (paused
+  for the day, busy, down), the words decide: `crisisWords` (crisis.ts, the phrases in config.ts) match "i want to kill
+  myself" and the like, and a match gets the safety reply and the alert before any note is looked at. A match is never
+  skipped as a reply, a mention of a member or a raid, and never stopped by a limit or by someone else helping; past
+  the day's checks it skips the AI and the words decide. With the AI working, its check judges a match as usual. The
+  phrases are a copy of the AI character's (modules don't import each other): keep the two alike.
 - **A person, one press away.** Ask the staff opens a ticket (with `TICKETS_TYPE` and the tickets module) or posts a
   help request in the Help requests channel. Staff take it, answer it back to the member (and save it as a note), or
   mark it done. Every button there checks `core.isStaff`. Ping me puts staff on the ping list; Ping a role (off until `ROLE_PINGS`) pings a role.
@@ -32,9 +37,13 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   rename a note with Replace, since a changed title in a file is a new note. A short numbered rule ("1. No ads.") or a
   `Q:` line is a note; loose text under 20 characters is not. An import checks each author for a staff role once (30
   authors at most), and one that runs short of platform calls (a note costs 3, a change 4) goes on from an `import` timer.
+  The help requests channel can't be imported or followed (it is the staff's talk, and notes are answers anyone gets),
+  and a channel @everyone can't see imports with a line saying so. A file read again compares titles with their spaces
+  collapsed and the other ways people ask as saved, and at the 250-note cap skips the new piece and keeps pairing the rest.
 - **Cost.** A message outside help channels, not addressed: nothing beyond core's two queries. A help-channel message
-  the skip rules catch: nothing. A question: 13 queries in all (core's 2, 6 on its tables, the cooldown, the timer's 3;
-  an addressed one has no cooldown), one `ctx.decide`, and (written) one agent turn that ends in 11 more.
+  the skip rules catch: nothing (the crisis words are one pattern match). A question: 13 queries in all (core's 2, 6 on
+  its tables, the cooldown, the timer's 3; an addressed one has no cooldown), one `ctx.decide`, and (written) one agent
+  turn that ends in 12 more.
 
 ## Where to change what
 
@@ -51,7 +60,7 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
 | Only verified members can ask | the start of `judge` in `ask.ts`: `if (!hasAnyRole((await core.member(q.guild, q.user.id))?.roles ?? [], [role])) return false;` with verification's `core.module("verification")?.verifiedRole(guild)` |
 | Answer in voice too | voice-character: add `search_notes` and `ask_staff` (tools.ts) to its agent's tools |
 | It answers too much or too little | the How sure setting; `THRESHOLDS` in `config.ts` |
-| Who counts as at risk (the safety reply) | `DANGER` in `check.ts`, and the line `THRESHOLDS.danger` in `config.ts` |
+| Who counts as at risk (the safety reply) | `DANGER` in `check.ts`, and the line `THRESHOLDS.danger` in `config.ts`. For when the AI can't check: `CRISIS_WORDS` (add a phrase or language), `CRISIS_NOT` (game talk and jokes it must leave out) in `config.ts`. The words of the reply and its helplines: `COPY.safety` |
 | Facts that change (products, a schedule) | notes, or a tool of the owner's own module added to `AGENT` in `agent.ts` |
 | The agent's rules | `RULES` in `agent.ts`; the check's questions in `check.ts` |
 | Limits (notes, sizes, checks a day, timings) | `LIMITS` in `config.ts`; written answers a day: `DAILY_ANSWERS` |
@@ -60,7 +69,7 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
 ## Files
 
 `index.ts` (commands, forms, routing), `settings.ts`, `config.ts`, `store.ts` (tables, queries), `words.ts` (the word
-index), `check.ts` (the before-check), `ask.ts` (a question, to its placeholder), `agent.ts` (the agent, its turn, the
+index), `crisis.ts` (words of danger, for when the AI can't check), `check.ts` (the before-check), `ask.ts` (a question, to its placeholder), `agent.ts` (the agent, its turn, the
 after-check, the waiting line), `answers.ts` (the posted answer and its buttons), `staff.ts` (help requests channel
 cards, the weekly summary), `notes.ts` (saving, the list, Replace, Remove, Teach), `importer.ts` (channels, files,
 sync), `views.ts` (private lists, the /settings lines), `tools.ts`, `api.ts`.
