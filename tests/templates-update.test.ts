@@ -105,7 +105,7 @@ for (const recorded of [true, false]) test(`automatic safety update uses ${recor
   assert.equal(await w.drafts.unsaved(BOT), false);
   const panel = (await readCopies(w.db, BOT)).find(file => file.path === PANEL)!;
   assert.equal(panel.hash, fileHash(after[PANEL]));
-  assert.equal(panel.version, 4);
+  assert.equal(panel.version, 5);
   assert.equal((await w.rows())[0].notified_at, null);
   await w.service.sweep();
   assert.equal(await w.live(), 2);
@@ -319,7 +319,7 @@ test("a mixed bot moves its old core and newer module together", options, async 
   const files = await v1(["character"]);
   Object.assign(files, templateFiles("character"));
   const w = await rig(t, { files });
-  assert.deepEqual((await w.service.plan(BOT)).pending.map(fix => fix.version), [4]);
+  assert.deepEqual((await w.service.plan(BOT)).pending.map(fix => fix.version), [4, 5]);
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
   assert.deepEqual(await w.liveFiles(), (await assembleTemplate(["character"])).files);
 });
