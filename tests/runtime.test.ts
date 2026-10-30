@@ -204,7 +204,7 @@ test("ctx.commandPrefix is a frozen string and follows a shared-app bot's curren
 });
 
 test("ctx.commandPrefix is empty on an own app, including through a user's install", { skip, timeout: 30_000 }, async () => {
-  const bot = await version(`export default { async command(event, ctx) { await ctx.reply(JSON.stringify([typeof ctx.commandPrefix, ctx.commandPrefix])); } };`);
+  const bot = await version(`export const manifest = { commands: [{ name: "ping", description: "Pong" }] }; export default { async command(event, ctx) { await ctx.reply(JSON.stringify([typeof ctx.commandPrefix, ctx.commandPrefix])); } };`);
   const directory = new MemoryBotDirectory();
   await directory.createBot({ id: "b1", name: "mochi", app: "500000000000000002" });
   for (const context of [undefined, "user"] as const) {
