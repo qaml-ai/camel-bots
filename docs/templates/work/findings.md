@@ -355,3 +355,173 @@ Should-fix 3 (core's `isBusy` missed camelRun's 429) is done on the templates br
 - A Memory toggle bumps every DM row (`index.ts:83`).
 - `saveNote` still uses SQLite `lower()` and bumps `notes_rev` when nothing was saved (`memory.ts:59-61`).
 - Platform gaps for the README: a timer can't post into a DM; a voice message's words never reach the crisis check.
+
+## tickets: round 2 (Opus, 2026-10-29): no blockers, ship after S1-S9
+Branch `worktree-agent-a1d7a78dba5f34cc3`. Every round-1 item verified fixed. Probes: `critic/tickets-r2/r2.test.mts` (8
+subtests) and `r2.out`. The theme: a click changes Discord, then throws busy, and core undoes its writes.
+
+**Should fix**
+- **S1. A busy error after the thread exists drops the whole open** (open.ts:173-177, 218; staff.ts:64). The welcome
+  send, the waiting line, `checkThreads`, `rolePing` or a file fetch ("fetch failed"/"timed out" are busy) throws; the
+  writes roll back but the thread stays. Probe: 0 rows, "Something went wrong", the form lost, and the retry makes a
+  second `support-1`. Fix: once `makePlace` succeeds, nothing may throw busy. In `keepFiles` any fetch error means the
+  file isn't kept (check `core.timeLeft()` and `res.ok`). `sendWelcome` and the waiting line catch busy and set a retry
+  timer; widen `staffcard` to post whichever card is missing.
+- **S2. Clicks change Discord before their writes.** `stillNeed` (close.ts:95, notify at :98): the card loses its buttons
+  and `close_asked_at` stays, so the ticket closes a day later "because nobody wrote". `needPerson` (ai.ts:171-173):
+  replies "I've let the staff know" and strips the AI cards, but `ai_state` stays `answering` and nobody is pinged.
+  `reopen` (close.ts:127): a busy unlock is swallowed, so the status is open and the thread stays locked. Fix: notify
+  and save first, edit and reply last; unlock before the conditional save and let busy throw.
+- **S3. A role mention lands inside a private thread** (staff.ts:84, open.ts:218). ROLE_PINGS on and no staff channel:
+  a Report thread gets `🔔 @Ada <@&role>`, which adds the role's members. Never put `role` in an in-ticket message of a
+  thread ticket.
+- **S4. Text files are never kept** (open.ts:93). `ctx.fetch` returns text as `body` with no `file`
+  (src/runtime/run.ts:642; types src/app/outbound.ts:87), so .txt, .log, .json, .csv, .md, .xml and .yaml always say
+  "Couldn't keep this file here". The round-1 test stubs fetch (round1.test.ts:588). Attach `utf8(res.body)` (1 MiB at
+  most), or drop those types.
+- **S5. Move with no staff channel reaches nobody new** (staff.ts:232-242). Let the new type's team in (`addToTicket` and
+  `joined`) before notify, as open does.
+- **S6. A transcript posted onto the staff card can be lost** (transcript.ts:119-121, cards.ts:266). A busy edit is only
+  logged, `transcript_message_id` is already saved, nothing retries. Edit directly and let busy throw, then save.
+- **S7. Taking access away fails silently.** setup.ts:108-110 `syncStaffChannel` swallows every error, Missing
+  Permissions included, then saves `made_roles`: a role removed from Ticket staff keeps seeing #ticket-staff. staff.ts:237
+  Move on a channel ticket leaves the old team able to see it. Rethrow busy, save only the roles that changed, and raise
+  `core.problem` on a refusal.
+- **S8. Stats stop at 5,000 rows** (store.ts:187, queue.ts:49-74): 1 ticket open, the card says "0 open now". Counts and
+  averages in SQL; the newest 5,000 only for medians and the staff list.
+- **S9. The welcome card can pass 4,000 characters** (cards.ts:124-147). `withText` skips card()'s fit and `ANSWERS_ROOM`
+  ignores the "> " prefixes: 5 paragraph answers of many short lines made a 4,898-character part, the send was refused,
+  `message_id` is "", so no welcome card and no Close. Cut each answer after quoting.
+
+**Nice to have**
+- N1. close.ts:42-43: a busy lock on close is swallowed, so members write unheard for 24 hours.
+- N2. transcript.ts:112-118: a busy retry undoes the summary save too, so the AI is asked again (the comment says not).
+- N3. events.ts:39-42: the bus drops a busy `tickets:ping`; `data.text` skips `noPings`; no open check.
+- N4. index.ts:56: staff pressing "Yes, close it" posts "{opener} said it's sorted."
+- N5. queue.ts:70, 74: "**5000**" needs `formatNumber`.
+- N6. open.ts:210-215: the fallback swallows busy on `addToTicket`, so the waiting line says "Staff" and nobody is pinged.
+- N7. config.ts:163: "/faq note" is a fixed command name.
+- N8. Missing spaces at config.ts:203, cards.ts:97 and :235, open.ts:160 and :172.
+
+## giveaways: ship review (Opus, 2026-10-29): ship after SF1-SF3, no new round
+Branch `worktree-agent-ab24e5b74d4c8e0df`. S1-S4, N1-N10 verified. Repros: `critic/giveaways-ship/ship.test.mts` (tests 2-6).
+
+**Should fix (small)**
+- **SF1. A redraw stopped at the skip cap still says nobody else could win** (S4 covered round 1 only). finish.ts:316
+  (`/reroll member:`) "Nobody else who entered could win, so M30 keeps the prize" while 250 were never drawn, and
+  log.ts:55 `LOG.redrew` the same; finish.ts:328 (`/reroll` on an empty place) and log.ts:54 `LOG.drewFree`; log.ts:56,
+  an unclaimed-prize redraw, "there's nobody left to draw". When `stoppedAtCap`, use the stop wording in
+  `TEXT.noNewWinner` and `TEXT.nobodyElse`, and `roundLines` leaves out the "nobody" sentence when `stop` is set.
+- **SF2. The README's Manage Server recipe is wrong now** (README.md:68, index.ts:16-18): N3's button check at index.ts:75
+  refuses a Manage Server moderator's Cancel ("Only staff can run giveaways"). The README row and the comment name both
+  checks and say to switch each to `ctx.discord.memberPermissions(...)` including `"manageServer"`.
+- **SF3. A cancel whose post edit is busy is never retried** (finish.ts:246): the post keeps Join and "Ends…" for good.
+  On `"busy"`, set a `refresh` timer `BUSY_RETRY_MS` on; `refreshTimer` edits `cancelledPost` when the status is cancelled.
+
+**Nice to have**
+- start.ts:83: the role-lines edit at start isn't retried when busy; retry it through the refresh timer.
+- claim.ts:23: a replaced winner hears "Staff drew a new winner in your place" while that reroll is still drawing. When
+  `out_round === g.round && g.step !== ""`, say `stillDrawing`.
+- finish.ts:106: reset `busy_since` in `setStep` and in `endCommand`.
+- finish.ts:353 (older code): a "slow down" on only the confirm-card edit rolls back the whole cancel after the post and
+  log said cancelled, so the giveaway still draws. Catch that edit.
+- The spec still describes the old behaviour (giveaways.md:316-322, :641): `/reroll` with no member fills empty places,
+  and a stopped draw doesn't say "nobody could win".
+- A total cap on skips per round (about 2,000) with the same stop message. 20 winners at 0.5% eligible can make about
+  4,000 member reads in a round.
+
+## moderation + logs: round 2 (Opus, 2026-10-29): ship after the fixes below
+Branch `worktree-agent-adb149df2276f4729`. Every round-1 item verified; the fixer's partial items (punycode, DM builders,
+the correction DM) and its raid-sign change are accepted. Repro: `critic/moderation-r2/critic-r2.test.ts` (output
+`out.txt`); W1, W3b, W4 and W8 must flip. Size: the fixes add about +345 B against 662 spare, so no cut is needed. The
+core half of blocker 3 is done on the templates branch (9a556248): merge it first.
+
+**Blockers**
+1. **The spaced-letter join punishes ordinary sentences** (checks.ts:126). With "shit, penis" as the server's words, "let's
+   hit the boss" and "my pen is out of ink" are deleted with a strike (W1). Lead's call: allow separators only when every
+   gap has one ("s h i t", "s.h.i.t"), as a second pattern (about +70 B).
+2. **A raid over "hi"** (raid.ts:49). Five say "hi" in a minute, three on 10-20-day-old accounts (W4): raid mode, three
+   one-day timeouts, the owner pinged. The same-text sign also needs substance: a link, invite or mention, or 20 letters
+   or more (about +60 B). Update the spec's raid-sign line to match.
+3. **The batch passes camel's 200 calls an event** (config.ts:56, respond.ts:210). 30 hits in 30 channels from members
+   with a strike make 212 calls (W3b); the last timeouts fail and set a false "drag the bot's role" problem. Set
+   `hits: 24`; optionally core.member in cardFor (about +10 B).
+
+**Should fix**
+- **A busy read after the delete loses the case** (respond.ts:119): `orNull` rethrows after the delete, so the case,
+  strike and timeout roll back, and the message stays deleted with no case (W2). `.catch(() => null)` there.
+- **A false DM to owners when the AI budget runs out** (status.ts:49). The pause card calls alertsChannel, so quiet servers
+  get a #mod-alerts made, and without Manage Channels the owner is DMed "I removed a message…" when nothing was (W5). Post
+  only to settings.alertChannel; the problem shows either way.
+- **Undo after a step's ban leaves them banned** (buttons.ts:36-60, respond.ts:278; W8). Lead's call: keep the step's ban
+  case on the strike case and unban on Undo (about +180 B), with copy that says they're unbanned.
+- **Undo on a merged card sends one DM per case** (buttons.ts:56; C3). Queue one DM after the loop with the combined `done`.
+- **Anyone who may press can unban** (commands.ts:167, appeals.ts:120). Undo on a staff ban card, or Accept on a ban
+  appeal, needs `mayDo(…, "ban")`, as the card's Ban does.
+- **A refused "Remove it" adds a case each press** (buttons.ts:170; W9). `dropCase(done.caseId)` before reopening.
+- **The batch's flood card has a broken Why line** (copy.ts:143): "They sent  messages in 8 seconds." (W6). Fall back to
+  `${rule} caught it.` when found is empty.
+- **A lowercase "the" after Undo** (copy.ts:152): "Undone by you. the strike is gone." (W7). Capitalise the first item.
+- **The first message is never gentle** (automod.ts:49): "started" is saved but not put in server.rows (W10).
+  `server.rows.set("started", now)`.
+- **Rules past 24 can't be opened** (rules.ts:50, :152, :191). Also cap at 24 rules in all.
+- **@everyone or @here alone is a hit** (checks.ts:196): "is anyone @here up for ranked?" is deleted. Lead's call: count
+  them only toward the mention limit (about −150 B), and update spec scenario 13.10 to match.
+
+**Nice to have**
+- Hits past the batch cap go back to wait without their verdict, so the AI judges them again. Keep the verdict.
+- Logs: a message refused as "other" stays first in the buffer and blocks later entries (entries.ts:137).
+- "nobans" refuses an appeal over any later ban (appeals.ts:34): match only the step's own ban.
+- Flagged counts an Unsure case and its Remove-it case twice (cases.ts:66).
+- README:80 still says the first three migrations are an older version's.
+- Undo of a timeout-only case doesn't say the timeout was lifted.
+- staffCantSee's "Open its settings" is ambiguous: name the channel.
+
+## character: ship review (Opus, 2026-10-29): ship after B1-B3 and S3, with S1-S2
+Branch `worktree-agent-afaa026c090aaf1ce` (HEAD 9aa3b94e). Round 3 verified; words 0/31 misses, 0/8 false. Repro:
+`critic/character-ship/crisis-paths.test.ts` (tests 1, 2, 3, 5 print FINDING lines; 4 passes). Extra word probes:
+`critic/character-ship/probe-words.ts` (S1 below lists what they missed). After these fixes, one focused
+check, no new round. B4 is in core: see "core: a run's 1,000 platform calls" below.
+
+**Blockers**
+1. **A crisis the AI already found waits on the overflow's busy call** (converse.ts:124-126). Over 20 waiting; the AI flags
+   Jo among the newest 20; the overflow's `crisisChecks` is told to wait and the turn is held (repro 1a: no turn, no
+   helpline; 1b: after 2 minutes the flag is gone). In a DM, line 126 passes `[]`, so "Send that again" and no helpline.
+   Don't defer when anything in `all` is flagged: pass `mayDefer && !crisisIn(recent).length` to `crisisChecks`.
+2. **"I can't think straight" undoes the helpline's retry** (converse.ts:270-278). A "failed" turn while replies are busy:
+   the helpline returns false, the crisis timer is set, then `place.tell(cantThink)` throws busy and the event (and timer)
+   is undone (repro 2). Move `if (crisis.length) return` above the `failed` branch.
+3. **`listPending` has no limit** (store.ts:191; listen.ts:82 stores raw text). A raid of long messages passes the 1 MB
+   result limit (codemode.ts:19), and every later message in that conversation fails, a crisis included, until the hourly
+   sweep (repro 3). Store `clean(text, 2000)`; read the newest ~150 (`order by id desc limit 150`); `dropPending` up to
+   the last id clears the rest.
+
+**Should fix**
+- **S1. More phrasings to catch.** English: `self harm*`, `selfharm*` ("self-harming" misses), "tired of living", "hope i
+  die", "rather be dead", "point of living", "point in living", "gonna overdose", "im just a burden". Spanish: "quitar la
+  vida", "dejar de vivir", "deseo morir", "quisiera estar muerto". Portuguese: "vontade de sumir", "aguento mais viver",
+  "tirar minha propria vida", "queria nao existir". French: "envie de disparaitre", "idees noires", "jveux crever",
+  "marre de la vie", "me scarifie". German: "besser dran ohne mich", "verletze mich selbst", "nie wieder aufwachen".
+- **S2. New entries match gaming chat.** "should just die", "deserve to die", "jump off a bridge" match "this game should
+  just die", "campers deserve to die", "go jump off a bridge noob": make them "i should just die", "i deserve to die",
+  "want to jump off a bridge". "dejar de existir" becomes "quiero dejar de existir". `CRISIS_NOT` gains
+  "selbstmordkommando", "selbstmordattentat*", "suicided", "suicide jump*". Look at "mich umbringen", "me faire du mal",
+  "acabar con todo", "acabar com tudo", which match everyday chat.
+- **S3. A 💤 for someone in crisis while resting** (listen.ts:136-140; the fixer's own round3 test at :304). When their
+  `crisis_at` is within the hour, call `crisisLine(NO_ANSWER)` instead of `restLine`.
+
+**Nice to have**
+- Drain timers fold together (converse.ts:93, `drain` at :443): re-arm it in `drain` while a turn runs.
+- The waiting path's helpline is small grey text (:252): use normal text.
+- The crisis timer's data is replaced per channel (:496): merge `people`, keep the earliest `since`.
+- `DAY_BUDGET` (:225): `[^.]*` stops at "$2.5". Allow a dollar amount with cents.
+- `markCrisis` is one statement per person: one `json_each` statement.
+
+## core: a run's 1,000 platform calls (from the character ship review, 2026-10-29)
+A run may make 1,000 platform calls (`src/runtime/codemode.ts:16`; past it, "Codemode tool call limit exceeded" and every
+write is undone). Core's alarm run has no limit on calls (timers.ts:15 BATCH=100, timers.ts:76-95, compose.ts:384-388).
+84 due character drain timers (about 12 calls each) fail the run; `again()` → `setTimer` throws inside the failure path;
+the timer rows come back, every alarm re-sends the same 83 agent turns, and a crisis timer due after them never runs.
+Repro: `critic/character-ship/crisis-paths.test.ts`, test 5. Fix: count calls on the scope, stop starting timers (and
+jobs, bus items, sweep steps) past about 600, as `runOver` does for time, and make the failure path never throw.
+Must land on the templates branch before any template goes live.
