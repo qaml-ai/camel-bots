@@ -79,7 +79,8 @@ function heardOf(event: MessageEvent, now: number): Heard {
   const files = event.message.attachments ?? [];
   const images = files.filter(file => IMAGE.test(file.contentType ?? "")).slice(0, 4);
   const audio = files.filter((file: Attachment) => file.voice || /^audio\//.test(file.contentType ?? "")).slice(0, 5);
-  return { id: event.message.id, user: { id: event.user.id, name: event.user.name }, text: event.message.content, images, audio, flags: null, at: now };
+  // The text as the AI reads it (turn.ts and the checks cut it to 2,000 characters): what waits for a turn is kept that short.
+  return { id: event.message.id, user: { id: event.user.id, name: event.user.name }, text: clean(event.message.content, 2000), images, audio, flags: null, at: now };
 }
 
 /**

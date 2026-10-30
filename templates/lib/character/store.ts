@@ -188,8 +188,19 @@ export async function addPending(ctx: Ctx, guild: string, key: string, heard: { 
   );
 }
 
+/**
+ * The most waiting messages a turn reads: the newest. A call's result may not pass 1 MB, so a raid of long messages read
+ * whole would fail every later turn here, a crisis one too. A turn that sends them also drops the older rows
+ * (`dropPending` up to the newest read), and `heardOf` keeps each message to 2,000 characters.
+ */
+const PENDING_READ = 150;
+
+/** A conversation's waiting messages, oldest first: the newest PENDING_READ. */
 export async function listPending(ctx: Ctx, guild: string, key: string): Promise<Pending[]> {
-  return ctx.sql.query<Pending>("select id, heard, at from character_pending where guild_id = ? and key = ? order by id", guild, key);
+  return ctx.sql.query<Pending>(
+    "select id, heard, at from (select id, heard, at from character_pending where guild_id = ? and key = ? order by id desc limit ?) order by id",
+    guild, key, PENDING_READ,
+  );
 }
 
 /** Delete a conversation's waiting messages, up to `upTo` (those just sent), or all. */

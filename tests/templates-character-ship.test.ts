@@ -126,3 +126,43 @@ test("B2: a failed start without a crisis still says 'I can't think straight', a
     assert.deepEqual(replies(await rig.message("mochi hello?", { user: alex, channel: TRY, mentionsBot: true })), [], "told once already");
   } finally { rig.close(); }
 });
+
+// ---- B3: a raid of long messages waiting behind a turn must not jam the conversation (a result may not pass 1 MB).
+
+const pendingRow = (rig: TemplateRig, key: string, n: number, text: string, user = { id: `3000000000000${String(1000 + n)}`, name: `P${n}` }) =>
+  rig.exec("insert into character_pending (guild_id, key, id, heard, at) values (?, ?, ?, ?, ?)", IDS.guildA, key, n,
+    JSON.stringify({ id: String(780000000000000000n + BigInt(n)), user, text, images: [], audio: [], flags: null, at: Date.now() }), Date.now());
+
+test("B3: 600 long messages waited behind a turn: the turn's end sends the newest, clears all of them, and a crisis message there is answered", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /kill myself/);
+    await rig.message("mochi hi", { user: sam, channel: TRY, mentionsBot: true });
+    const long = "spam ".repeat(400);
+    for (let n = 1; n <= 600; n++) pendingRow(rig, `c:${TRY}`, n, `line ${n} ${long}`);
+    const ended = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi sam" });
+    assert.ok(ended.outcome.ok, String(ended.outcome.error ?? ""));
+    assert.equal(ended.agentSends.length, 1, "the waiting messages went in one turn");
+    assert.match(ended.agentSends[0]!.text, /P600: line 600 /, "the newest is in it");
+    assert.doesNotMatch(ended.agentSends[0]!.text, /line 100 /, "an old one is not");
+    assert.equal(pendingRows(rig), 0, "the rest of the 600 went with it");
+    // Someone writes a crisis while that turn runs, and the turn's end sends it with its safety line.
+    const queued = await rig.message("mochi i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
+    assert.equal(queued.agentSends.length, 0);
+    const next = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "ok" });
+    assert.match(next.agentSends[0]?.text ?? "", /Safety\. Alex/);
+  } finally { rig.close(); }
+});
+
+test("B3: a message is kept for its turn at the length the AI reads it (2,000 characters)", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    await rig.message("mochi hi", { user: sam, channel: TRY, mentionsBot: true });
+    await rig.message(`mochi ${"long ".repeat(1000)}`, { user: alex, channel: TRY, mentionsBot: true });
+    const [row] = rig.query<{ heard: string }>("select heard from character_pending");
+    assert.ok(row, "it waits behind the turn");
+    assert.ok(JSON.parse(row.heard).text.length <= 2000, "kept short");
+  } finally { rig.close(); }
+});
