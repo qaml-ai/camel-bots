@@ -73,7 +73,8 @@ export interface Reach { people: string; claimer: boolean; inTicket: boolean }
  * - staff for the ticket's type right now (the claimer first with `claimer`, else its pinged; the owner when none is
  *   left), and the staff who are left stay in `t.pinged`;
  * - and, in the ticket itself, only those already in it.
- * `role`: also the Ping a role mention (only the ping for a new ticket asks for it).
+ * `role`: also the Ping a role mention (only the ping for a new ticket asks for it), but never inside a thread: it would
+ * add everyone in the role to it.
  */
 async function reach(ctx: Ctx, core: TicketsCore, t: Ticket, inTicket: boolean, claimer: boolean, role: string): Promise<Reach> {
   const pinged = await stillStaff(ctx, core, t.guild_id, t.pinged, t.type, PING_MAX);
@@ -81,7 +82,7 @@ async function reach(ctx: Ctx, core: TicketsCore, t: Ticket, inTicket: boolean, 
   const holder = claimer && t.claimed_by && (await isTicketStaff(ctx, core, t.guild_id, t.claimed_by, t.type)) ? t.claimed_by : "";
   const owner = pinged.length ? [] : [(await ctx.discord.getServer(t.guild_id)).owner];
   const who = holder ? [holder] : [...pinged, ...owner];
-  return { people: mentions(inTicket ? who.filter(id => isIn(t, id)) : who, role) || TEXT.staffWord, claimer: !!holder, inTicket };
+  return { people: mentions(inTicket ? who.filter(id => isIn(t, id)) : who, inTicket && t.kind === "thread" ? "" : role) || TEXT.staffWord, claimer: !!holder, inTicket };
 }
 
 /**

@@ -136,3 +136,27 @@ test("S9. a welcome card with five long paragraph answers is cut to fit: it is s
     assert.doesNotMatch(opened.logs.join("\n"), /not sent/);
   } finally { rig.close(); }
 });
+
+const openReport = (rig: TemplateRig, panelId: string, user = bo) =>
+  rig.click("tickets:open:report", { messageId: panelId, modal: "tickets-report", fields: { who: "Mallory", what: "He sent me a scam link in DMs." }, user, channel: IDS.general });
+
+test("S3. Ping a role never mentions the role inside a private thread: it would add everyone in the role to it", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await bot({ "config.ts": ["export const ROLE_PINGS = false;", "export const ROLE_PINGS = true;"] }), pool);
+  try {
+    const { panelId } = await panel(rig);
+    set(rig, { pingRole: IDS.roleB });
+    // No staff channel: the ping goes in the ticket, naming only people who are in it.
+    const opened = await openReport(rig, panelId);
+    ok(opened);
+    const thread = madeIn(opened);
+    assert.match(sendText(opened, thread), /🔔 <@300000000000000001>, a new ticket is waiting\./);
+    assert.doesNotMatch(sendText(opened, thread), /<@&/);
+    // With a staff channel, the role is still pinged there (the staff card is no private thread).
+    set(rig, { pingRole: IDS.roleB, logChannel: STAFF, staffRoles: [IDS.roleA] });
+    rig.exec("delete from core_cooldowns");
+    const staffed = await openReport(rig, panelId, cy);
+    ok(staffed);
+    assert.match(sendText(staffed, STAFF), new RegExp(`<@&${IDS.roleB}>`));
+    assert.doesNotMatch(sendText(staffed, madeIn(staffed)), /<@&/);
+  } finally { rig.close(); }
+});

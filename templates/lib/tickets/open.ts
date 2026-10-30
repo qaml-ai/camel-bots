@@ -214,8 +214,8 @@ async function tellStaff(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettin
     }
     await save(ctx, t, { joined: [...t.joined, ...added] });
   }
-  // Inside the ticket, only people who are in it are named: a mention adds someone to a private thread.
-  if (!held) await sendIn(ctx, core, t, fill(TEXT.waiting, { people: mentions(pinged.ids.filter(id => isIn(t, id)), role) || TEXT.staffWord }));
+  // Inside the ticket, only people who are in it are named (a mention adds someone to a private thread), and no role in a thread.
+  if (!held) await sendIn(ctx, core, t, fill(TEXT.waiting, { people: mentions(pinged.ids.filter(id => isIn(t, id)), t.kind === "thread" ? "" : role) || TEXT.staffWord }));
 }
 
 /** The staff card of a ticket whose staff channel was busy when it opened: posted now, as it would have been then. */

@@ -70,7 +70,8 @@ FAQ channel, Remind staff after, Close quiet tickets after, Delete closed channe
 - **Any words, or another language**: `TEXT`, `PANELS`, `FORMS` and a type's `welcome` in `config.ts`. The AI already
   answers in the member's language (`AI_INSTRUCTIONS`).
 - **"Ping @Support when a ticket opens"**: set `ROLE_PINGS = true` in `config.ts`, then the server picks the role in
-  /settings, **Ping a role**. It must allow anyone to mention it. Staff can also press **Ping me for new tickets**,
+  /settings, **Ping a role**. It must allow anyone to mention it, and it pings in the staff channel only (a role
+  mentioned inside a private thread would add all its members to it). Staff can also press **Ping me for new tickets**,
   which needs no setup; for a one-server bot, `PING_USERS` in `config.ts` pre-fills the list with user ids (they are
   pinged only while they are ticket staff).
 - **Channels in a Tickets category instead of threads**: /settings (Tickets are, Category). The default is `where` in
