@@ -2,13 +2,13 @@ import type { Referrals } from "../app/referrals.ts";
 import type { z } from "zod";
 import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
-import { installPage } from "./install-page.ts";
+import { addLinkPreview, installPage, isDiscordPreview } from "./install-page.ts";
 import type { RobloxLinkClaim, RobloxLinkPages } from "./roblox-link.ts";
 import { AuthorizationError, type AuthorizeClaim, type BotAuthorizations } from "../discord/authorizations.ts";
 import { avatarUrl } from "../discord/api.ts";
 import type { AuthorizedEvent } from "../types.ts";
 import { voiceChecklist } from "../shared/next-steps.ts";
-import { SigninError, type Auth, type Session, type SignedIn, type SigninStart } from "./auth.ts";
+import { SigninError, type Auth, type Session, type SignedIn, type SigninStart, type SigninTo } from "./auth.ts";
 import { FINISH_SIGNIN_PATH, finishSigninPage } from "./finish-signin.ts";
 import { browserOf } from "../ops/browser.ts";
 import type { Bots } from "./bots.ts";
@@ -259,8 +259,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return withCookies(new Response(null, { status, headers: { location, "set-cookie": signed.cookie } }), set);
   };
   /** A sign-in that failed: home, saying why (`/?signinError=<code>`). What fails after saving (the idea's bot) is save's. */
-  const signinFailedTo = (error: unknown, ref: string | null, status: 302 | 303, set: Array<string | null>) => {
-    const failure = SigninError.of(error, "save", ref);
+  const signinFailedTo = (error: unknown, ref: string | null, to: SigninTo | null, status: 302 | 303, set: Array<string | null>) => {
+    const failure = SigninError.of(error, "save", ref, to);
     auth.signinFailed(failure);
     return withCookies(new Response(null, { status, headers: { location: `/?signinError=${encodeURIComponent(failure.code)}` } }), set);
   };
@@ -268,7 +268,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // another browser; or signin_failed, with the step it failed at), so a drop in sign-ups can be told from sign-ins
   // failing.
   route("GET", "/auth/discord/callback", async request => {
-    let ref: string | null = null;
+    let ref: string | null = null, to: SigninTo | null = null;
     const url = new URL(request.url), cleared = auth.startCookieCleared(url, request);
     try {
       const finished = await auth.finish(url, request);
@@ -278,16 +278,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         return withCookies(finishSigninPage(finished), [cleared]);
       }
       ref = finished.ref;
+      to = finished.path.to;
       return await signedInto(finished, 302, [cleared]);
     } catch (error) {
-      return signinFailedTo(error, ref, 302, [cleared]);
+      return signinFailedTo(error, ref, to, 302, [cleared]);
     }
   });
   // The held sign-in's page's form (src/api/finish-signin.ts). A page's own form can't send X-Requested-With, so this
   // checks it came from this site itself: its Origin, or without one Sec-Fetch-Site same-origin. Its hold must be this
   // browser's (Auth.confirm). Finish signs in, Cancel goes home signed out as before.
   route("POST", FINISH_SIGNIN_PATH, async request => {
-    let ref: string | null = null;
+    let ref: string | null = null, to: SigninTo | null = null;
     const cleared = auth.holdCookieCleared(request), from = request.headers.get("origin");
     try {
       if (from === null ? request.headers.get("sec-fetch-site") !== "same-origin" : from !== origin) {
@@ -296,9 +297,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const signed = await auth.confirm(request, new URLSearchParams(await request.text()));
       if (!signed) return withCookies(new Response(null, { status: 303, headers: { location: "/" } }), [cleared]);
       ref = signed.ref;
+      to = signed.path.to;
       return await signedInto(signed, 303, [cleared]);
     } catch (error) {
-      return signinFailedTo(error, ref, 303, [cleared]);
+      return signinFailedTo(error, ref, to, 303, [cleared]);
     }
   });
   route("POST", "/auth/logout", async request => new Response(null, { status: 204, headers: { "set-cookie": await auth.logout(request) } }));
@@ -581,12 +583,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
 
   // One click to Discord's one screen for a bot (from a DM, or a card in the chat): signed out, sign in and come back;
-  // a bot under its own app without a client secret goes to its page, which picks the channel.
+  // a bot under its own app without a client secret goes to its page, which picks the channel. Discord fetching the
+  // link for a preview gets the preview, with no sign-in begun: it fetches every link in a DM, even one that shows none.
   route("GET", "/bots/:id/add", async (request, params, context) => {
     const url = new URL(request.url);
     const go = (location: string) => new Response(null, { status: 302, headers: { location } });
     const step = (stage: string, fields: Record<string, unknown> = {}) => console.log(JSON.stringify({ type: "install_link", stage, bot: params.id, ...fields }));
     if (!context.session) {
+      if (isDiscordPreview(request.headers.get("user-agent"))) return addLinkPreview(config.discord.clientId);
       step("signin");
       return go(`/auth/discord?next=${encodeURIComponent(url.pathname + url.search)}`);
     }

@@ -101,6 +101,40 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   const screen = new URL(await go(`/bots/${bot}/add`, again.cookie));
   assert.equal(screen.origin + screen.pathname, "https://discord.com/oauth2/authorize");
   assert.equal(screen.searchParams.get("scope"), "bot applications.commands identify");
+  // A sign-in from an add link that fails says so, cancelled on Discord's screen too, whose state stays usable.
+  const addSignin = await startSignIn(base, signInFirst);
+  const cancelled = await fetch(`${base}/auth/discord/callback?error=access_denied&state=${addSignin.state}`, { redirect: "manual", headers: { cookie: addSignin.cookies } });
+  assert.equal(cancelled.headers.get("location"), "/?signinError=signin_cancelled");
+  const failedToInstall = () => db.query("select 1 from ops_events where kind = 'signin_failed' and detail->>'to' = 'install' and detail->>'stage' = 'callback'");
+  for (let tries = 0; tries < 100 && !(await failedToInstall()).rowCount; tries++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal((await failedToInstall()).rowCount, 1);
+  assert.equal((await callback(base, addSignin, `ana:${addSignin.state}`)).headers.get("location"), `/bots/${bot}/add`);
+  // Discord fetching a signed-out add link for its preview: the preview, with no sign-in begun or logged.
+  const startsOf = async () => (await db.query("select count(*)::int as n from oauth_states")).rows[0].n as number;
+  const fetchAs = (userAgent: string) => fetch(`${base}/bots/${bot}/add`, { redirect: "manual", headers: { "user-agent": userAgent } });
+  const starts = await startsOf(), logged: string[] = [], log = console.log;
+  console.log = (...args: unknown[]) => void logged.push(args.join(" "));
+  let preview: Response;
+  try { preview = await fetchAs("Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)"); }
+  finally { console.log = log; }
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get("location"), null);
+  assert.equal(preview.headers.get("set-cookie"), null);
+  const tags = await preview.text();
+  assert.match(tags, /<meta property="og:title" content="camelBot • Discord App">/);
+  assert.match(tags, /<meta property="og:image" content="https:\/\/discord\.com\/api\/v9\/applications\/[^/"]+\/og\.png">/);
+  assert.equal(await startsOf(), starts);
+  assert.ok(!logged.some(line => line.includes('"install_link"')), logged.join("\n"));
+  // People go to sign in: browsers, Discord's in-app browser and its desktop app (`discord/<version>`) included.
+  for (const userAgent of [
+    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 discord/255.0",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9163 Chrome/124.0.6367.243 Electron/30.2.0 Safari/537.36",
+  ]) {
+    assert.equal((await fetchAs(userAgent)).headers.get("location"), signInFirst, userAgent);
+  }
+  // Signed in, the fetcher's name changes nothing.
+  assert.equal((await fetch(`${base}/bots/${bot}/add`, { redirect: "manual", headers: { cookie: again.cookie, "user-agent": "Discordbot/2.0" } })).status, 302);
   // Only a path of this app comes back after a sign-in.
   assert.equal((await signIn("ana", `/auth/discord?next=${encodeURIComponent("//evil.example/x")}`)).next, "/");
   for (const away of ["/\\evil.example", "https://evil.example/", "javascript:alert(1)"]) {

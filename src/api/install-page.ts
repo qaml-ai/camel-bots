@@ -81,3 +81,30 @@ ${PAGE_STYLE}</style></head>
 <body><main><h1>${page.ok ? "✅ " : ""}${escape(page.title)}</h1>${guild}<p>${escape(page.detail)}</p>${page.notice ? `<div class="notice" role="alert">${escape(page.notice)}</div>` : ""}${steps}${form}${links}</main></body></html>`;
   return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
+
+/**
+ * Whether a request is Discord's link-preview fetcher, which names itself `Discordbot/<version>`. Discord's own apps and
+ * their built-in browsers say `discord/<version>` (src/ops/browser.ts), and a browser never says this.
+ */
+export const isDiscordPreview = (userAgent: string | null) => /\bDiscordbot\/\d/.test(userAgent ?? "");
+
+/**
+ * What Discord's fetcher gets for a signed-out add link (/bots/:id/add): the preview it found at the end of the sign-in
+ * redirect, Discord's own page for the shared app `clientId`, which tells it from these tags.
+ */
+export function addLinkPreview(clientId: string): Response {
+  const image = `https://discord.com/api/v9/applications/${encodeURIComponent(clientId)}/og.png`;
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>camelBot • Discord App</title>
+<meta name="description" content="Build your own Discord bot by describing it. camel writes, tests and hosts it for you: moderation, welcomes, tickets, games, economy, AI chat and more...">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:title" content="camelBot • Discord App">
+<meta property="og:site_name" content="Discord">
+<meta property="og:image" content="${escape(image)}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+</head><body></body></html>`;
+  return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+}

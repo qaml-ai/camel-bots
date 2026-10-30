@@ -141,7 +141,7 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 | `builder_spend_backfill` | the spend backfill ([below](#spend-kept-by-day)), once, when it is done | users, days, messages (priced responses), usd, pages, truncated, gaveUp |
 | `bot_insight` | the bot profiler, once per bot_insights row it writes | version, status, costUsd |
 | `signin_completed` | each sign-in with Discord ([below](#sign-ins-with-discord)) | (the user) isNew, ref, to, started, sameBrowser, device, inApp, startDevice, startInApp |
-| `signin_failed` | each sign-in with Discord that failed | (the code) stage, status, discordError, ref, error |
+| `signin_failed` | each sign-in with Discord that failed | (the code) stage, status, discordError, ref, to, error |
 | `create_flow_step` | the create flow's step reached by someone with no bots yet (`POST /api/me/create-flow`), once a step a visit | (the user) step |
 | `app_booted` | the web app started for someone signed in (`POST /api/me/booted`), the first time only ([below](#after-a-sign-up)) | (the user) page, device, inApp |
 | `app_error` | the web app couldn't start, or a page showed its error (`POST /api/app-error`), signed in or not ([below](#after-a-sign-up)) | (the user, or none) stage, reason, page, device, inApp, error |
@@ -342,9 +342,10 @@ that same person already isn't asked.
   Log line (stdout): `{"type":"signin_held","user":…,…}`.
 - **`signin_failed`**: the subject is the code the person was sent back with. The detail has `stage`, and only what
   is known: `status` (Discord's HTTP status, when Discord answered), `discordError` (Discord's OAuth `error`, cut to
-  40 characters), `ref` (once the sign-in's state was found) and `error` (an unexpected error's text, clipped; its
-  code is `signin_failed`). Log line (stderr), every field, null when unknown:
-  `{"type":"signin_failed","code":…,"stage":…,"status":…,"discordError":…,"ref":…}`, plus `error` when there is one.
+  40 characters), `ref` (once the sign-in's state was found), `to` (where it was going, as `signin_completed`'s: `install`
+  is a bot's add link; none for a state that's used, expired or not ours) and `error` (an unexpected error's text,
+  clipped; its code is `signin_failed`). Log line (stderr), every field, null when unknown:
+  `{"type":"signin_failed","code":…,"stage":…,"status":…,"discordError":…,"ref":…,"to":…}`, plus `error` when there is one.
 
 | stage | what failed | codes |
 |---|---|---|
