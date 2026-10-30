@@ -4,7 +4,7 @@
 // after one query of its own: the conversation's row, which notes the line (`noteMessage`). No AI, no Discord call.
 // ctx.decide shares the bot's AI budget with the agent, so wherever it can't answer the crisis check is CRISIS_WORDS.
 import type { Attachment, Ctx, MessageEvent } from "camel-bots";
-import { escapeMarkdown, fillTemplate, isBusy, timestamp } from "../core/index.ts";
+import { errorText, escapeMarkdown, fillTemplate, isBusy, timestamp } from "../core/index.ts";
 import { DECIDE, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, ONLY_CHAT_CHANNELS, PER_PERSON, STARTER } from "./config.ts";
 import { SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
@@ -48,8 +48,10 @@ export async function listen(event: MessageEvent, ctx: Ctx, core: CharacterCore)
 }
 
 /**
- * Says a line as a reply. A reply Discord or camel says to wait on throws, so the event is undone (as for any limit's
- * line); with `waitable`, the line is false instead: the helpline can't be undone with the event, a timer sends it.
+ * Says a line as a reply. A reply that fails throws, so the event is undone (as for any limit's line); with `waitable`, the
+ * line is false instead, whatever the reason (Discord or camel said wait, the message is gone, a permission is missing): the
+ * helpline can't be undone with the event, which would lose the message waiting for a turn. A channel's timer posts it
+ * instead, and a DM's person is owed it.
  */
 function replyTo(ctx: Ctx, waitable = false): Teller {
   return async text => {
@@ -57,8 +59,9 @@ function replyTo(ctx: Ctx, waitable = false): Teller {
       await ctx.reply(text);
       return true;
     } catch (error) {
-      if (waitable && isBusy(error)) return false;
-      throw error;
+      if (!waitable) throw error;
+      if (!isBusy(error)) console.warn(`[character] the helpline reply failed, so it is sent another way: ${errorText(error)}`);
+      return false;
     }
   };
 }

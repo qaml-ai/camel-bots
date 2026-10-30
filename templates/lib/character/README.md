@@ -54,8 +54,9 @@ rests. "mochi, stop butting in" (or "mochi talks too much" said to others) hushe
 a day: no join-ins or starters there. A chat channel still answers everyone.
 
 **The helpline is counted only when it was sent.** The person's hour starts (`character_people.crisis_at`) and
-"crisis line sent" is logged after the line went out, never before. When Discord or camel says wait (`isBusy`), a
-reply that fails gives false instead of an error, and a channel's line is sent again by a `crisis` timer in the channel
+"crisis line sent" is logged after the line went out, never before. When the helpline reply fails, for any reason (Discord
+or camel says wait, the message was deleted, a permission is missing), it gives false instead of an error: an error would
+undo the event and lose the message waiting for a turn. A channel's line is then sent again by a `crisis` timer in the channel
 (for about 10 minutes: first at the next alarm, ahead of every older due timer, so a backlog never holds it back, then
 every 30 seconds while it is told to wait; one timer a channel, holding everyone it still owes the line to); the person
 writing again gets it at once. In a DM nothing can be timed, so the line is owed to the person (`character_people.crisis_owed`,

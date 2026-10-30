@@ -397,6 +397,76 @@ test("B2: an owed person's next message goes through the DMs' daily cap and thei
   } finally { rig.close(); }
 });
 
+// ---- S2: a helpline reply that fails for any reason is not sent: the event goes on, and the channel's timer posts it.
+
+const GONE = "Unknown Message: the message you are replying to was deleted";
+const NO_PERMISSION = "Missing Permissions";
+
+for (const failure of [GONE, NO_PERMISSION]) {
+  test(`S2: the helpline reply to a message that waits fails with "${failure.slice(0, 20)}": the row is kept, the event is not undone, the timer posts the line`, { skip, timeout: 60_000 }, async () => {
+    const rig = await TemplateRig.start(["character"], pool);
+    try {
+      await runningTurn(rig);
+      decideBy(rig, /kill myself/);
+      rig.refusals.set("reply", failure);
+      const queued = await rig.message("mochi i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
+      assert.deepEqual(queued.logs.filter(line => /message failed/.test(line)), [], "the module's writes are not undone");
+      assert.equal(pendingRows(rig), 1, "the waiting row is kept");
+      assert.equal(crisisAt(rig, alex.id), null, "not counted as sent");
+      assert.deepEqual(crisisTimers(rig).map(timer => timer.key), [TRY]);
+      rig.refusals.delete("reply");
+      const sent = await rig.alarm();
+      assert.equal(posts(sent!, TRY).filter(text => HELP.test(text)).length, 1, "the timer posts it in the channel");
+      assert.ok(crisisAt(rig, alex.id));
+    } finally { rig.close(); }
+  });
+}
+
+test("S2: a resting bot's helpline reply fails (the message is gone): the event goes on, the timer posts the line", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    rig.refusals.set("agent.send", BUDGET);
+    await rig.message("mochi, hi", { user: sam, channel: TRY, mentionsBot: true });
+    rig.refusals.delete("agent.send");
+    resting(rig);
+    rig.decide = async () => { throw new Error(BUDGET); };
+    rig.refusals.set("reply", GONE);
+    const run = await rig.message("mochi i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(run.logs.filter(line => /message failed/.test(line)), [], "the module's writes are not undone");
+    assert.deepEqual(crisisTimers(rig).map(timer => timer.key), [TRY]);
+    rig.refusals.delete("reply");
+    assert.equal(posts((await rig.alarm())!, TRY).filter(text => HELP.test(text)).length, 1);
+  } finally { rig.close(); }
+});
+
+test("S2: in a DM, a helpline reply that fails for any reason is owed, not an error", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    rig.refusals.set("agent.send", BUDGET);
+    await rig.message("mochi, hi", { user: sam, channel: MEMES, mentionsBot: true });
+    rig.refusals.delete("agent.send");
+    resting(rig);
+    rig.decide = async () => { throw new Error(BUDGET); };
+    rig.refusals.set("reply", NO_PERMISSION);
+    const first = await dm(rig, "i want to kill myself", jo);
+    assert.deepEqual(first.logs.filter(line => /message failed/.test(line)), [], "the module's writes are not undone");
+    assert.equal(owedRow(rig, jo.id).crisis_owed, 1);
+    rig.refusals.delete("reply");
+    assert.equal(helplines(await dm(rig, "hello?", jo)), 1);
+  } finally { rig.close(); }
+});
+
+test("S2: a limit's own line that fails is still an error (only the helpline reply is let go)", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    rig.exec("insert into character_servers (guild_id, day, replies) values (?, ?, 100000)", IDS.guildA, new Date().toISOString().slice(0, 10));
+    rig.refusals.set("reply", GONE);
+    const run = await rig.message("mochi hello", { user: alex, channel: TRY, mentionsBot: true });
+    assert.equal(run.logs.filter(line => /message failed/.test(line)).length, 1, "core logs it and undoes the module's writes");
+  } finally { rig.close(); }
+});
+
 // ---- Small: a failed send keeps the crisis timer's due time (core's 30-second retry is not pulled back to now).
 
 test("small: another helpline told to wait joins the crisis timer without pulling it back to now", { skip, timeout: 120_000 }, async () => {
