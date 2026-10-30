@@ -1010,7 +1010,7 @@ declare module "camel-bots" {
     /** Delete up to 100 messages at once (a purge), each under 14 days old (Discord's rule; delete older ones one by one). */
     deleteMessages(messageIds: Snowflake[], channel?: Snowflake, options?: ModerationOptions): Promise<void>;
     /**
-     * DM a member of one of the bot's servers (10 a minute per bot). Discord refuses when they turned off DMs from
+     * DM a member of one of the bot's servers (10 a minute per bot: past that it waits for room while the event has time, then throws). Discord refuses when they turned off DMs from
      * server members or blocked the app: that throws, with why (DM before a kick or ban, in a try). A reply to it
      * reaches the bot's message handler on its own app, and on the camel app with the manifest's `dmChat` (without
      * it, the reply isn't sent and the person is told the bot can't read replies). Needs `messages: true`, except to

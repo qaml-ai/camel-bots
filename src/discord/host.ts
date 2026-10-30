@@ -63,7 +63,7 @@ export class SendLimiter {
     for (;;) {
       const now = Date.now();
       const recent = (this.#recent.get(bot) ?? []).filter((t) => t > now - this.#windowMs);
-      if (recent.length < limit) return this.take(bot, limit);
+      if (recent.length < limit || limit < 1) return this.take(bot, limit);
       const ready = recent[recent.length - limit]! + this.#windowMs + 1;
       if (ready - now > maxWaitMs) return this.take(bot, limit);
       maxWaitMs -= ready - now;
@@ -191,7 +191,7 @@ export const moderationLimiter = () => new SendLimiter({
 });
 /** New SendLimiters for deletes of anyone's messages and for DMs, at MANAGE_LIMITS' rates. */
 export const deleteLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.deletesPerMinute, windowMs: 60_000, what: "message deletes" });
-export const dmLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.dmsPerMinute, windowMs: 60_000, what: "DMs" });
+export const dmLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.dmsPerMinute, windowMs: 60_000, what: "DMs", more: ", since Discord flags apps that DM fast. Send the rest from a later event, with ctx.schedule.at." });
 export const joinLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.joinsPerMinute, windowMs: 60_000, what: "people added to servers" });
 /** A new SendLimiter for @everyone and @here pings, keyed by bot and channel. */
 export const pingLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.everyonePingsPerHour, windowMs: 3_600_000, what: "@everyone pings" });
@@ -1486,6 +1486,17 @@ export class DiscordBotHost implements DiscordHost {
    * owner's "queue" on, once the minute lets it while the handler has time (5 s kept for the rest) and `rateWaitMs`
    * lets it wait. Past that, the limiter's refusal.
    */
+  /**
+   * A DM takes its place in the bot's DM rate, once the minute lets it while the handler has time (5 s kept for the rest)
+   * and `rateWaitMs` lets it wait, as a create does: the rate holds, and a batch goes on at its pace rather than failing.
+   */
+  async #dmRoom(): Promise<void> {
+    const left = this.#deadline === null ? 0 : this.#deadline() - Date.now() - 5_000;
+    const started = performance.now();
+    try { await this.#dmLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs()))); }
+    finally { this.#spent.limiterMs += performance.now() - started; }
+  }
+
   async #moderationRoom(): Promise<void> {
     const own = await this.#ownLimits();
     if (!own?.queue) return this.#moderationLimiter.take(this.#bot, own?.moderationPerMinute);
@@ -1506,7 +1517,8 @@ export class DiscordBotHost implements DiscordHost {
     this.#take();
     // Its key from its place among the handler's calls, before any wait for room can reorder them.
     const key = this.#actionKey();
-    if (options.limiter) options.limiter.take(this.#bot);
+    if (options.limiter === this.#dmLimiter) await this.#dmRoom();
+    else if (options.limiter) options.limiter.take(this.#bot);
     else await this.#moderationRoom();
     const prior = await this.#directory.startAction(this.#bot, key, entry);
     if (prior?.done && !options.again) {
