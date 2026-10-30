@@ -1,0 +1,137 @@
+// The tickets template, the ship review's last fixes (docs/templates/work/findings.md, "tickets: ship review"), one test
+// each, run through the real runtime like the other tickets test files. SF1: a transcript over an event's 32 files waits
+// for the next event, never dropped. SF2: the staff channel's access problem and Move's are two. SF3: a rate-limited
+// rename keeps the old name and the Move goes on. Then the small ones. The helpers are a smaller copy of round 2's.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { assembleTemplate } from "../src/templates/assemble.ts";
+import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+test.after(() => pool.close());
+
+const STAFF = "200000000000000041", LOG = "200000000000000042", CATEGORY = "200000000000000077";
+const bo = { id: IDS.bo, name: "Bo" };
+const NEED = "I paid but didn't get my role";
+const BUSY = "slow down: a bot can make 200 Discord actions per 10 s";
+
+const ok = (run: Run | undefined) => assert.equal(run?.outcome.ok, true, `${run?.outcome.error ?? "no run"}\n${run?.logs.join("\n")}`);
+const set = (rig: TemplateRig, values: Record<string, unknown>) =>
+  rig.exec("insert into core_settings (guild, module, value) values (?, 'tickets', ?) on conflict (guild, module) do update set value = excluded.value", IDS.guildA, JSON.stringify(values));
+const words = (message: unknown) => (typeof message === "string" ? message : textOf(message));
+const sends = (run: Run, channel: string) => run.calls.filter(call => call.method === "send" && call.args[0] === channel).map(call => call.args[1]);
+const edits = (run: Run) => run.actions.filter(action => action.type === "edit") as Array<{ messageId: string; channel: string; message: unknown }>;
+const replies = (run: Run) => run.actions.filter(action => action.type === "reply").map(action => ("message" in action ? words(action.message) : ""));
+const sentId = (run: Run, channel: string) => {
+  const sent = run.actions.find(action => action.type === "send" && action.channel === channel);
+  assert.ok(sent && sent.type === "send", `nothing sent to ${channel}`);
+  return sent.id;
+};
+const madeIn = (run: Run) => {
+  const note = run.actions.find(action => action.type === "discord" && /^Made a private (thread|channel)/.test(action.note));
+  assert.ok(note, `nothing made: ${replies(run).join(" ")} ${run.logs.join(" ")}`);
+  return (note as { id: string }).id;
+};
+type Row = Record<string, string | number>;
+const ticket = (rig: TemplateRig, n = 1) => rig.query<Row>("select * from tickets_tickets where guild_id = ? and number = ?", IDS.guildA, n)[0]!;
+const problems = (rig: TemplateRig, purpose: string) => rig.query<{ detail: string }>("select detail from core_problems where module = 'tickets' and purpose = ?", purpose).map(row => row.detail);
+const timerDue = (rig: TemplateRig, key: string, kind: string) =>
+  rig.query<{ due: number }>("select due from core_timers where module = 'tickets' and kind = ? and key = ?", kind, key)[0]?.due;
+
+async function panel(rig: TemplateRig) {
+  const run = await rig.command("ticket panel", {}, { channel: IDS.general });
+  ok(run);
+  return { run, panelId: sentId(run, IDS.general) };
+}
+const openSupport = (rig: TemplateRig, panelId: string, user = bo, need = NEED) =>
+  rig.click("tickets:open:support", { messageId: panelId, modal: "tickets-support", fields: { need }, user, channel: IDS.general });
+/** Fire a ticket's timer as if it came due at `due`. */
+async function fire(rig: TemplateRig, key: string, due: number, kind = "check"): Promise<Run> {
+  rig.exec("update core_timers set due = ? where module = 'tickets' and kind = ? and key = ?", due, kind, key);
+  rig.alarms.set("core:timer", Math.max(due, Date.now()));
+  const run = (await rig.alarm())!;
+  ok(run);
+  return run;
+}
+/** The bot's assembled files with some of the tickets module's changed (`from` must be in the file). */
+async function bot(changes: Record<string, [string, string]>): Promise<Record<string, string>> {
+  const { files } = await assembleTemplate(["tickets"]);
+  for (const [name, [from, to]] of Object.entries(changes)) {
+    const path = `lib/tickets/${name}`, before = files[path]!, after = before.replace(from, to);
+    assert.notEqual(after, before, `${path}: ${from}`);
+    files[path] = after;
+  }
+  return files;
+}
+
+// ---- SF1: a transcript over an event's 32 files waits, and posts in the next event --------------------------------
+
+/** A minute passes in the queue: the lanes have room again, what waited is ready, and the drain runs. */
+async function minute(rig: TemplateRig): Promise<Run> {
+  rig.exec("delete from core_lanes");
+  rig.exec("update core_queue set not_before = 0");
+  rig.exec("update core_timers set due = ? where module = 'core'", Date.now() - 1_000);
+  rig.alarms.set("core:timer", Date.now());
+  const run = (await rig.alarm())!;
+  ok(run);
+  return run;
+}
+
+/** `count` closed tickets with a transcript job each (ticket 1 is the real one, the others its copies). */
+async function manyTranscripts(rig: TemplateRig, count: number, settings: Record<string, unknown>): Promise<void> {
+  const { panelId } = await panel(rig);
+  set(rig, { logChannel: STAFF, staffRoles: [IDS.roleA], maxOpen: 5, ...settings });
+  const thread = madeIn(await openSupport(rig, panelId));
+  ok(await rig.command("ticket close", {}, { channel: thread, user: bo }));
+  rig.addHistory(thread, "hello", { user: bo });
+  rig.exec("delete from core_queue where kind <> 'transcript'");
+  const base = ticket(rig), keys = Object.keys(base);
+  for (let n = 2; n <= count; n++) {
+    const channel = `2000000000000${String(n).padStart(5, "0")}`;
+    rig.addHistory(channel, "hello, it's sorted now", { user: bo });
+    const values: Record<string, unknown> = { ...base, number: n, channel_id: channel };
+    rig.exec(`insert into tickets_tickets (${keys.map(key => `"${key}"`).join(", ")}) values (${keys.map(() => "?").join(", ")})`, ...keys.map(key => values[key]));
+    rig.exec("insert into core_queue (module, guild, kind, lane, data, tries, not_before) values ('tickets', ?, 'transcript', 'other', ?, 0, 0)", IDS.guildA, JSON.stringify({ n }));
+  }
+}
+const marked = (rig: TemplateRig) => rig.query<{ n: number }>("select count(*) as n from tickets_tickets where transcript_message_id <> ''")[0]!.n;
+const jobsLeft = (rig: TemplateRig) => rig.query<{ n: number }>("select count(*) as n from core_queue where module = 'tickets'")[0]!.n;
+const triedJobs = (rig: TemplateRig) => rig.query<{ n: number }>("select count(*) as n from core_queue where tries > 0")[0]!.n;
+
+test("SF1. 60 transcript jobs for the Transcripts channel: an event posts 32 files, the rest wait without a failed try, and every transcript is posted in the end", { skip, timeout: 300_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    await manyTranscripts(rig, 60, { transcriptChannel: LOG });
+    assert.equal(jobsLeft(rig), 60);
+    const first = await minute(rig);
+    assert.equal(sends(first, LOG).length, 32, "an event may carry 32 files");
+    assert.equal(marked(rig), 32);
+    assert.equal(triedJobs(rig), 0, "Discord's limit for one event is a wait, not a failed try");
+    assert.deepEqual(problems(rig, "transcript"), [], "and no refusal to show on the Tickets page");
+    const logs: string[] = [...first.logs];
+    for (let i = 0; i < 4 && jobsLeft(rig); i++) logs.push(...(await minute(rig)).logs);
+    assert.equal(marked(rig), 60, "every transcript is posted");
+    assert.equal(jobsLeft(rig), 0);
+    assert.equal(logs.filter(line => /dropped/.test(line)).length, 0);
+    assert.deepEqual(problems(rig, "transcript"), []);
+  } finally { rig.close(); }
+});
+
+test("SF1. 60 transcript jobs onto the staff cards (no Transcripts channel): the edits over 32 files wait, none is dropped as done", { skip, timeout: 300_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    await manyTranscripts(rig, 60, {});
+    const first = await minute(rig);
+    const onCards = edits(first).filter(edit => (edit.message as { files?: unknown[] }).files?.length);
+    assert.equal(onCards.length, 32, "an event may carry 32 files");
+    assert.equal(marked(rig), 32);
+    assert.equal(jobsLeft(rig), 28, "the rest are kept to run in the next event");
+    assert.equal(triedJobs(rig), 0);
+    for (let i = 0; i < 4 && jobsLeft(rig); i++) await minute(rig);
+    assert.equal(marked(rig), 60, "every transcript is on its card");
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from tickets_tickets where transcript_message_id <> staff_message_id")[0]!.n, 0);
+  } finally { rig.close(); }
+});

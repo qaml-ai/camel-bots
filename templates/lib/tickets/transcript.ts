@@ -14,6 +14,13 @@ const PAGE = 100;
 /** Time kept back from reading, to write the file and post it. */
 const ROOM_MS = 8_000;
 
+/** The runtime's cap on one event's files (32, 48 MiB in all): a job over it has room in the next event. */
+const FILES_FULL = /an event has \d+ files at most|an event's files are [\d.]+ MiB at most/;
+/** An error the queue waits on instead of counting a failed try: Discord busy or the event's files used up. */
+const waits = (error: unknown) => isBusy(error) || FILES_FULL.test(errorText(error));
+/** `error` as the queue reads it: core's isBusy doesn't know the files cap, "try it again later" is the wait for a backlog. */
+const later = (error: unknown) => new Error(isBusy(error) ? errorText(error) : `Try it again later. ${errorText(error)}`);
+
 /** Up to TRANSCRIPT_MAX of a channel's newest messages, oldest first; `complete` false when older ones were left. */
 export async function readMessages(ctx: Ctx, core: TicketsCore, channel: string): Promise<{ messages: FetchedMessage[]; complete: boolean }> {
   const pages: FetchedMessage[][] = [];
@@ -115,14 +122,14 @@ export async function transcriptJob(job: Job, ctx: Ctx, core: TicketsCore): Prom
   if (channel) {
     const posted = await core.post({ guild: t.guild_id, channel, purpose: "transcript" }, { ...logCard(t), files: [made.file(true)] });
     if (posted.ok) await save(ctx, t, { transcript_message_id: posted.id });
-    else if (posted.problem === "busy") throw new Error(posted.text);
+    else if (posted.problem === "busy") throw later(posted.text);
   } else if (t.staff_message_id) {
-    // The file goes onto the staff card as that card is edited: a busy Discord throws (the job runs again), and the card is
-    // marked as holding it only once Discord took the edit.
+    // The file goes onto the staff card as that card is edited: a busy Discord, or this event's files used up, throws (the job
+    // runs again in the next event), and the card is marked as holding it only once Discord took the edit.
     const onCard = { ...t, transcript_message_id: t.staff_message_id };
     await ctx.discord.edit(t.staff_message_id, { ...staffCard(onCard, s), files: [made.file(true)] }, t.staff_channel_id).then(
       () => save(ctx, t, { transcript_message_id: t.staff_message_id }),
-      error => { if (isBusy(error)) throw error; core.log(`ticket #${t.number}: the transcript wasn't put on its card: ${errorText(error)}`); });
+      error => { if (waits(error)) throw later(error); core.log(`ticket #${t.number}: the transcript wasn't put on its card: ${errorText(error)}`); });
   }
   // The member's copy comes from the same read and never has the staff notes.
   if (TRANSCRIPT_DM) await ctx.discord.dm(t.opener_id, { content: TEXT.copyHere, files: [made.file(false)] }).catch(() => undefined);
