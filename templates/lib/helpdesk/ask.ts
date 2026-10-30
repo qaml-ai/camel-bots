@@ -275,9 +275,10 @@ async function safety(ctx: Ctx, core: HelpdeskCore, q: Asking, settings: Helpdes
   const lately = await safetyLately(ctx, q.guild, q.user.id);
   const held = lately.reply_at > since && !q.private;
   let told = lately.alert_at > since;
-  // Told lately: this is a follow-up (at most one a minute). Else an alert. A card Discord is busy for goes in 30 s
-  // (nobody is told until it posts); one it refuses for good is a problem in /settings and the owner is told (staff.ts).
-  if (settings.staffChannel && (!told || (await core.cooldown(q.guild, q.user.id, "again", CRISIS_AGAIN_MS)) === 0)) {
+  // Told lately: this is a follow-up (at most one a minute, none in a raid). Else an alert. A card Discord is busy for
+  // goes in 30 s (nobody is told until it posts); one it refuses for good is a problem in /settings and the owner is
+  // told (staff.ts).
+  if (settings.staffChannel && (!told || (!(await core.raid.get(q.guild)) && (await core.cooldown(q.guild, q.user.id, "again", CRISIS_AGAIN_MS)) === 0))) {
     const kind = told ? "again" : "safety";
     const { id } = await record(ctx, core, q, { tickets: false, channel: null }, { status: kind, mode: q.private ? "private" : "" });
     const posted = await postCard(ctx, core, q.guild, id, kind, settings);

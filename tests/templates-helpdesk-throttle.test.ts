@@ -154,6 +154,40 @@ test("follow-up. after the staff press Done, a new danger message is a new alert
   } finally { rig.close(); }
 });
 
+// ---- A "wrote again" card pings no one, and none is made in a raid (the troll and the raid flood).
+
+test("flood. a \"wrote again\" card pings no one (not the Ping me list, not the role); the first alert does", { skip, timeout: 120_000 }, async () => {
+  const ROLE = IDS.roleB;
+  const rig = await start({ config: [["export const ROLE_PINGS: boolean = false;", "export const ROLE_PINGS: boolean = true;"]] });
+  try {
+    await pause(rig);
+    settings(rig, { helpChannels: [HELP], staffChannel: STAFF, pingRole: ROLE });
+    rig.exec("insert into helpdesk_pings (guild_id, user_id) values (?, ?)", IDS.guildA, IDS.cy);
+    const first = await rig.message(CRISIS, { user: bo });
+    assert.match(text(alerts(first)[0]), new RegExp(`<@${IDS.cy}> <@&${ROLE}>`), "the alert pings");
+    const again = await rig.message(CRISIS, { user: bo });
+    assert.equal(agains(again).length, 1);
+    assert.doesNotMatch(text(agains(again)[0]), /<@/, "a follow-up pings no one");
+  } finally { rig.close(); }
+});
+
+test("flood. while a raid is on, no \"wrote again\" card is made (the alert still goes)", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    await pause(rig);
+    rig.exec("insert into core_settings (guild, module, value) values (?, 'core.raid', ?)", IDS.guildA, JSON.stringify({ on: { since: Date.now(), until: Date.now() + 600_000, by: "moderation", reason: "a wave" } }));
+    const first = await rig.message(CRISIS, { user: bo });
+    assert.equal(alerts(first).length, 1, "a first alert goes in a raid too");
+    const again = await rig.message(CRISIS, { user: bo });
+    ok(again);
+    assert.deepEqual(again.actions, []);
+    assert.equal(questions(rig).filter(row => row.status === "again").length, 0);
+    // The raid ends: follow-ups are told again.
+    rig.exec("delete from core_settings where module = 'core.raid'");
+    assert.equal(agains(await rig.message(CRISIS, { user: bo })).length, 1);
+  } finally { rig.close(); }
+});
+
 // ---- Only what went is noted.
 
 const REFUSED = "the bot's Discord app lacks the Send Messages permission here";

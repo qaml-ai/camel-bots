@@ -66,9 +66,10 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
   const channel = settings.staffChannel;
   const row = await getQuestion(ctx, guild, id);
   if (!channel || !row) return "refused";
-  const people = kind === "unanswered" ? [] : await ctx.sql.query<{ user_id: string }>("select user_id from helpdesk_pings where guild_id = ? order by rowid limit ?", guild, LIMITS.pings);
+  // A "wrote again" card pings no one: the first alert did, and a troll or a raid could ping all day.
+  const people = kind === "unanswered" || kind === "again" ? [] : await ctx.sql.query<{ user_id: string }>("select user_id from helpdesk_pings where guild_id = ? order by rowid limit ?", guild, LIMITS.pings);
   // The one place a role is mentioned, where the ping is meant (mentionRoles makes role mentions ping bot-wide).
-  const role = ROLE_PINGS && settings.pingRole ? [roleMention(settings.pingRole)] : [];
+  const role = ROLE_PINGS && settings.pingRole && kind !== "again" ? [roleMention(settings.pingRole)] : [];
   const mentions = [...people.map(person => userMention(person.user_id)), ...role].join(" ");
   // A new card starts clean: the done state and lines on the row are the question's newest card's, not an older one's.
   const posted = await core.post({ guild, channel, purpose: kind }, cardMessage(core, guild, { ...row, ...CLEAN }, kind, mentions));
