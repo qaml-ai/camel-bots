@@ -97,7 +97,7 @@ export const RAID = {
   windowMs: 60_000,
   /** Raid mode lasts this long after the last sign, and this long at most. */
   quietMs: 15 * 60_000, maxMs: 3 * 3_600_000,
-  /** The same text from this many members is a raid when `sameFresh` of them are new accounts or on their first messages here (established members alone never are, whatever they say), and the text has a link, invite or mention or `sameLetters` letters ("hi" never is). */
+  /** The same text from this many members is a raid when `sameFresh` of them are new accounts (the "New account" setting; others alone never are, whatever they say), and the text has a link, invite or mention or `sameLetters` letters ("hi" never is). */
   same: 5, sameFresh: 3, sameLetters: 20,
   /** First messages here from this many new accounts at once. */
   newPosters: 8,

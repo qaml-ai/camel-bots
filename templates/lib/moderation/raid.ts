@@ -32,19 +32,19 @@ async function raidRow(ctx: Ctx, guild: string, id: number): Promise<RaidRow | n
 
 /**
  * For a message that could be part of a raid: one query over the last minute, and raid mode started (or kept on) on a
- * sign. True when the raid's cleanup deleted this very message. The same text counts only when new accounts (or
- * accounts on their first messages here) are among its senders: a crowd of established members wishing someone a
- * happy birthday is no raid, nor are five "hi"s: it needs a link, invite or mention, or 20 letters.
+ * sign. True when the raid's cleanup deleted this very message. The same text counts only when new accounts (younger
+ * than the "New account" setting) are among its senders: a crowd of members wishing someone a happy birthday is no
+ * raid, nor are five "hi"s: it needs a link, invite or mention, or 20 letters.
  */
 export async function raidSigns(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, message: Caught, now: { key: string; hit: string; raid: unknown }): Promise<boolean> {
   const guild = server.guild, user = message.user.id;
   const [row] = await ctx.sql.query<{ same: number; fresh: number; posters: number; mentioners: number }>(
-    `select count(distinct case when text_key = ? then user_id end) as same, count(distinct case when text_key = ? and (young = 1 or first = 1) then user_id end) as fresh,
+    `select count(distinct case when text_key = ? then user_id end) as same, count(distinct case when text_key = ? and young = 1 then user_id end) as fresh,
        count(distinct case when young = 1 and first = 1 then user_id end) as posters, count(distinct case when hit = 'mentions' then user_id end) as mentioners
      from moderation_messages where guild_id = ? and at > ? and user_id != ?`,
     now.key, now.key, guild, Date.now() - RAID.windowMs, user);
   if (!row) return false;
-  const same = row.same + 1, fresh = row.fresh + (message.young || message.first ? 1 : 0);
+  const same = row.same + 1, fresh = row.fresh + (message.young ? 1 : 0);
   const signs: Array<{ text: string; times: number }> = [];
   const sameText = same >= RAID.same && fresh >= RAID.sameFresh && (letterCount(message.text) >= RAID.sameLetters || hasLinkOrMention(message.text));
   if (sameText) signs.push({ text: RAID_TEXT.signs.same(same), times: same / RAID.same });

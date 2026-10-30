@@ -322,3 +322,40 @@ test("N: Undo of a staff strike whose step banned them says 'They're unbanned to
     assert.equal(calls(run, "unban").length, 1);
   } finally { rig.close(); }
 });
+
+// ── S4: ordinary chants don't start a raid ──
+
+test("S4 (P5): welcome and birthday chants, and a giveaway line, from established members and accounts 10-25 days old: no raid, nothing removed", { skip, timeout: 120_000 }, async () => {
+  const sam = newAccount(400, "Sam");
+  for (const text of [`welcome <@${sam.id}>`, `happy birthday <@${sam.id}>`, "I want the camel plushie please pick me", "gg", "LETS GOOOOO"]) {
+    const rig = await rigWith();
+    try {
+      decideWith(rig, {});
+      const people = [newAccount(400, "Old1"), newAccount(900, "Old2"), newAccount(10, "Kid1"), newAccount(18, "Kid2"), newAccount(25, "Kid3")];
+      for (const person of people) {
+        const run = await message(rig, text, { user: person, channel: A });
+        assert.deepEqual([deletedIds(run), cards(run)], [[], []], `'${text}' from ${person.name}`);
+      }
+      assert.deepEqual(rig.query("select signs, state from moderation_raids"), [], `'${text}'`);
+      assert.deepEqual(jobs(rig, "timeout"), []);
+    } finally { rig.close(); }
+  }
+});
+
+test("S4: a real raid of brand-new accounts sending the same text with a link is still caught, with established members among the senders or not", { skip, timeout: 120_000 }, async () => {
+  for (const [label, ages] of [["five new accounts", [1, 2, 2, 3, 3]], ["three new accounts and two old", [1, 2, 3, 400, 900]]] as const) {
+    const rig = await rigWith();
+    try {
+      decideWith(rig, {});
+      const text = "everyone check this out https://free-stuff.example/claim";
+      let last: Run | undefined;
+      for (const [i, days] of ages.entries()) last = await message(rig, text, { user: newAccount(days, `R${i}`), channel: A });
+      const [raid] = rig.query<{ signs: string; raiders: string }>("select signs, raiders from moderation_raids");
+      assert.match(raid?.signs ?? "", /5 accounts sent the same message\./, label);
+      const young = ages.filter(days => days < 7).length;
+      assert.equal(JSON.parse(raid!.raiders).length, young, `${label}: the new accounts are the raiders`);
+      assert.equal(cards(last!)[0]?.embeds?.[0]?.title, "Possible raid", label);
+      assert.equal(jobs(rig, "timeout").flatMap(job => JSON.parse(job.data)).length, young, label);
+    } finally { rig.close(); }
+  }
+});

@@ -45,7 +45,7 @@ test("B2 (W4): five people saying 'hi' in a minute, three of them on young accou
     const rig = await rigWith();
     try {
       decideWith(rig, {});
-      const people = [newAccount(400, "Old1"), newAccount(500, "Old2"), newAccount(10, "New1"), newAccount(12, "New2"), newAccount(20, "New3")];
+      const people = [newAccount(400, "Old1"), newAccount(500, "Old2"), newAccount(2, "New1"), newAccount(3, "New2"), newAccount(5, "New3")];
       let deleted = 0, last: Run | undefined;
       for (const person of people) { last = await message(rig, text, { user: person }); deleted += deletedIds(last).length; }
       assert.deepEqual([text, raidRows(rig).map(row => row.state), jobs(rig, "timeout").length, deleted > 0, cards(last!).length > 0], [text, raid ? ["on"] : [], raid ? 3 : 0, raid, raid]);
