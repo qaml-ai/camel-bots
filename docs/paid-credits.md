@@ -151,7 +151,7 @@ camelRun holds a call's input before making it (docs/operations/owner-notices.md
 If Discord refuses a message's buy buttons (a 4xx, as while a SKU is unpublished), it goes once more without them,
 with the store's link in its words: camelBot's DMs and the owner notice's DM are never left unsent.
 
-Discord does not sell Premium Apps on mobile yet: a person on a phone sees the buttons but may need a desktop to buy.
+People can buy on a phone. The web app's store links open in the phone's browser, though: Discord's iOS app doesn't claim `/application-directory/*` links (its apple-app-site-association, read 2026-10-30).
 
 ## No "Made with camelAI" line: how it runs
 
