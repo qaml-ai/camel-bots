@@ -73,6 +73,7 @@ export async function drainQueue(scope: Scope, run: (module: AnyModule, job: Job
     if (room <= 0) continue;
     const jobs = await sql.query<JobRow>("select id, module, guild, kind, lane, data, tries from core_queue where lane = ? and not_before <= ? order by id limit ?", lane, now, room);
     for (const row of jobs) {
+      // Out of time or platform calls (scope.ts): the jobs left stay, and the next drain is a second later.
       if (runOver(scope, ROOM_MS)) { outOfTime = true; break; }
       const module = moduleById(scope, row.module);
       if (!module?.job || scope.broken.has(row.module)) {

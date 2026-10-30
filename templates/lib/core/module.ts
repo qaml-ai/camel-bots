@@ -133,6 +133,13 @@ export interface Core<S extends Settings = Settings> {
   /** Milliseconds left of this event before it must stop (room to answer is kept): stop a long loop below 3,000. */
   timeLeft(): number;
   /**
+   * Platform calls (ctx.sql, ctx.discord, ctx.ai, ctx.agent…) this event may still make before it must stop: it is
+   * allowed 1,000, core keeps 100, and a transaction counts 2. A loop over many rows or members checks it and stops
+   * early, below what one more turn of the loop costs, to go on from a timer: past 1,000 the event fails and every
+   * write is undone.
+   */
+  callsLeft(): number;
+  /**
    * Whether someone has one of the server's staff roles (General page) or owns the server. Pass their `roles` when you
    * have them (a fetchMember of your own): then it costs no Discord call unless they have none of them.
    */
