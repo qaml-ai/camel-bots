@@ -981,6 +981,38 @@ test("the watcher records a refused turn from the builder's history as the provi
   }
 });
 
+test("a turn camelRun's end-user credit stopped is the person's day used up, not a failed turn: builder_budget, no builder_turns finding", async () => {
+  await db.query("delete from ops_events where kind in ('builder_turn_error', 'builder_budget')");
+  await db.query("insert into ops_events (kind, subject) values ('builder_send', $1)", [ANA.id]);
+  const agent = camelRun.agent(session.agentId)!;
+  const history = agent.history;
+  const stopped = (timestamp: number, errorMessage: string) => ({ role: "assistant", content: [], stopReason: "error", errorMessage, timestamp });
+  agent.history = [
+    stopped(Date.now() - 6_000, 'This end user is out of credit: the free $1.00 for "builder" today is used up, and their balance is $0.00'),
+    stopped(Date.now() - 5_000, 'This end user has too little credit left for this call: $0.00 is left of the free $1.00 for "builder" today, and their balance is $0.00'),
+    stopped(Date.now() - 4_000, 'This end user reached the daily limit of $5.00 of paid credit for "builder", and the free $1.00 for "builder" today is used up'),
+  ];
+  const operator = new CamelRun({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch });
+  try {
+    const found = await detect(db, { camelRun: operator });
+    assert.equal(found.filter(finding => finding.check === "builder_turns").length, 0);
+    assert.equal(found.filter(finding => finding.key.startsWith(`budget:${ANA.id}:`)).length, 1, "the day's budget finding says it");
+    // Once each, however often the watcher reads the history.
+    await detect(db, { camelRun: operator });
+    const count = async (kind: string) => (await db.query("select count(*)::int as n from ops_events where kind = $1 and subject = $2", [kind, ANA.id])).rows[0].n;
+    assert.equal(await count("builder_turn_error"), 0);
+    assert.equal(await count("builder_budget"), 3);
+    // A failure of the provider's stays a failed turn.
+    agent.history = [stopped(Date.now() - 3_000, "429 Provider returned error: rate-limited upstream"), stopped(Date.now() - 2_000, "529 overloaded")];
+    const turns = (await detect(db, { camelRun: operator })).find(finding => finding.key === "builder_turns");
+    assert.equal(turns?.summary, "camel-builder: 2 turns failed for 1 people in 30 min");
+    assert.equal(await count("builder_budget"), 3);
+  } finally {
+    agent.history = history;
+    await db.query("delete from ops_events where kind in ('builder_turn_error', 'builder_budget')");
+  }
+});
+
 // The backfill (src/ops/activity.ts) over Ana's history, and Bea's and Cid's camel-builders, both after hers.
 const PRIVATE = "BACKFILL-PRIVATE-TEXT";
 const BEA = "300000000000000012", CID = "300000000000000013";

@@ -28,7 +28,7 @@ import type { Db, Sql } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { MessageFlags, isSnowflake } from "./api.ts";
 import { grantUrl } from "./install.ts";
-import { DiscordApiError, type DiscordRest } from "./rest.ts";
+import { DiscordApiError, type DiscordRest, type RequestOptions } from "./rest.ts";
 import { pictureUrl, sharedAppPermissions } from "./server-profiles.ts";
 import type { ThreadMap } from "./threads.ts";
 import type { DiscordMessagePayload } from "./validate.ts";
@@ -109,7 +109,7 @@ export class Personas {
    * the event's): not for a bot in no server with another camel bot. `warn` is told once when Discord refuses the
    * channel a webhook.
    */
-  async persona(bot: string, guild: Snowflake | null | (() => Promise<Snowflake | null>), channel: Snowflake, warn?: (message: string) => void): Promise<Persona | null> {
+  async persona(bot: string, guild: Snowflake | null | (() => Promise<Snowflake | null>), channel: Snowflake, warn?: (message: string) => void, observe?: RequestOptions["observe"]): Promise<Persona | null> {
     if (guild === null) return null;
     // The servers where it has company: two or more camel bots on the shared app.
     const { rows: [look] } = await this.#o.db.query(`
@@ -120,10 +120,10 @@ export class Personas {
     if (!look || look.app || !look.crowded.length) return null;
     const where = typeof guild === "function" ? await guild() : guild;
     if (!where || !look.crowded.includes(where)) return null;
-    const parent = (await this.#o.threads?.parentOf(channel, this.#o.rest)) ?? null;
+    const parent = (await this.#o.threads?.parentOf(channel, observe ? this.#o.rest.within({ observe }) : this.#o.rest)) ?? null;
     const home = parent ?? channel;
     const name = look.display_name && !FORBIDDEN_NAME.test(look.display_name) ? look.display_name : look.name;
-    const hook = await this.#hook(home, where, name, warn);
+    const hook = await this.#hook(home, where, name, warn, observe);
     if (!hook) return null;
     const picture = pictureUrl(bot, look.avatar_hash ?? look.picture_hash ?? null);
     return {
@@ -133,25 +133,25 @@ export class Personas {
   }
 
   /** The channel's webhook: its row's, else one made (or one of the app's found there), else null when refused. */
-  async #hook(channel: Snowflake, guild: Snowflake, name: string, warn?: (message: string) => void): Promise<{ webhook: Snowflake; token: string } | null> {
+  async #hook(channel: Snowflake, guild: Snowflake, name: string, warn?: (message: string) => void, observe?: RequestOptions["observe"]): Promise<{ webhook: Snowflake; token: string } | null> {
     const { rows: [row] } = await this.#o.db.query("select webhook, token, refused_at from discord_webhooks where channel = $1", [channel]);
     if (row?.webhook) return { webhook: row.webhook, token: await this.#o.vault.open(sealKey(row.webhook), row.token) };
     if (row?.refused_at && this.#now() - row.refused_at.getTime() < PERSONA_LIMITS.retryRefusedMs) return null;
     let making = this.#making.get(channel);
     if (!making) {
-      making = this.#make(channel, guild, name, warn).finally(() => this.#making.delete(channel));
+      making = this.#make(channel, guild, name, warn, observe).finally(() => this.#making.delete(channel));
       this.#making.set(channel, making);
     }
     return making;
   }
 
-  async #make(channel: Snowflake, guild: Snowflake, name: string, warn?: (message: string) => void): Promise<{ webhook: Snowflake; token: string } | null> {
+  async #make(channel: Snowflake, guild: Snowflake, name: string, warn?: (message: string) => void, observe?: RequestOptions["observe"]): Promise<{ webhook: Snowflake; token: string } | null> {
     const { rest, applicationId, db, vault } = this.#o;
     let made: { id: Snowflake; token: string };
     try {
-      const listed = await rest.get<Array<{ id: Snowflake; token?: string; application_id?: Snowflake | null }>>(`/channels/${channel}/webhooks`);
+      const listed = await rest.get<Array<{ id: Snowflake; token?: string; application_id?: Snowflake | null }>>(`/channels/${channel}/webhooks`, { observe });
       const ours = listed.find(hook => hook.application_id === applicationId && isSnowflake(hook.id) && typeof hook.token === "string");
-      made = ours ? { id: ours.id, token: ours.token! } : await rest.post<{ id: Snowflake; token: string }>(`/channels/${channel}/webhooks`, { body: { name: WEBHOOK_NAME }, reason: "camel bots post here under their own names" });
+      made = ours ? { id: ours.id, token: ours.token! } : await rest.post<{ id: Snowflake; token: string }>(`/channels/${channel}/webhooks`, { body: { name: WEBHOOK_NAME }, reason: "camel bots post here under their own names", observe });
     } catch (error) {
       const refused = refusalOf(error);
       if (!refused) throw error;
@@ -174,7 +174,7 @@ export class Personas {
     if (kept) return { webhook: made.id, token: made.token };
     // Another node made one first: use its, and take ours away.
     const { rows: [theirs] } = await db.query("select webhook, token from discord_webhooks where channel = $1", [channel]);
-    await rest.delete(`/webhooks/${made.id}`).catch(() => {});
+    await rest.delete(`/webhooks/${made.id}`, { observe }).catch(() => {});
     return theirs?.webhook ? { webhook: theirs.webhook, token: await vault.open(sealKey(theirs.webhook), theirs.token) } : null;
   }
 
@@ -189,7 +189,7 @@ export class Personas {
    * the persona (Discord refused the webhook message): post it as the app instead. A 5xx or a timeout throws, as the
    * message may have been posted. `depth`: its chain depth (hear-bots.ts).
    */
-  async send(persona: Persona, body: Body, files?: Files, nonce?: string, depth = 1): Promise<Snowflake | null> {
+  async send(persona: Persona, body: Body, files?: Files, nonce?: string, depth = 1, observe?: RequestOptions["observe"]): Promise<Snowflake | null> {
     const { db } = this.#o;
     if (nonce) {
       const { rows: [earlier] } = await db.query("select message from discord_sent where nonce = $1", [nonce]);
@@ -199,7 +199,7 @@ export class Personas {
     let current = persona;
     for (let attempt = 0; ; attempt++) {
       try {
-        const sent = await this.#execute(current, body, files);
+        const sent = await this.#execute(current, body, files, observe);
         await db.query(
           "insert into discord_sent (channel, message, bot, webhook, nonce, depth) values ($1, $2, $3, $4, $5, $6) on conflict do nothing",
           [target, sent.id, persona.bot, current.webhook, nonce ?? null, depth === 1 ? null : depth],
@@ -208,7 +208,7 @@ export class Personas {
       } catch (error) {
         if (gone(error) && attempt === 0) {
           await this.#forget(current.webhook);
-          const again = await this.#hook(current.channel, current.guild, current.username);
+          const again = await this.#hook(current.channel, current.guild, current.username, undefined, observe);
           if (!again) return null;
           current = { ...current, ...again };
           continue;
@@ -222,12 +222,12 @@ export class Personas {
     }
   }
 
-  async #execute(persona: Persona, body: Body, files: Files): Promise<{ id: Snowflake }> {
+  async #execute(persona: Persona, body: Body, files: Files, observe?: RequestOptions["observe"]): Promise<{ id: Snowflake }> {
     // The message builder supplies users and an optional explicit pingRoles list. The host's manifest-wide role
     // and everyone parsing never reaches persona sends; keep the builder's allowed_mentions on the webhook body.
     const { message_reference: _, ...rest } = body;
     return this.#o.rest.post<{ id: Snowflake }>(`/webhooks/${persona.webhook}/${persona.token}`, {
-      auth: false, ownWebhook: true,
+      auth: false, ownWebhook: true, observe,
       query: { wait: true, with_components: true, ...(persona.thread ? { thread_id: persona.thread } : {}) },
       body: { ...rest, username: persona.username, avatar_url: persona.avatarUrl },
       ...(files?.length ? { files } : {}),
@@ -249,10 +249,10 @@ export class Personas {
   }
 
   /** Edit a message a bot posted through `webhook`. Throws PersonaGone when the webhook is. */
-  async edit(webhook: Snowflake, channel: Snowflake, message: Snowflake, body: Body, files?: Files): Promise<void> {
+  async edit(webhook: Snowflake, channel: Snowflake, message: Snowflake, body: Body, files?: Files, observe?: RequestOptions["observe"]): Promise<void> {
     const { path, query } = await this.#message(webhook, channel, message);
     try {
-      await this.#o.rest.patch(path, { auth: false, ownWebhook: true, query: { ...query, with_components: "true" }, body, ...(files?.length ? { files } : {}) });
+      await this.#o.rest.patch(path, { auth: false, ownWebhook: true, query: { ...query, with_components: "true" }, body, ...(files?.length ? { files } : {}), observe });
     } catch (error) {
       if (gone(error)) { await this.#forget(webhook); throw new PersonaGone(); }
       throw error;
@@ -260,10 +260,10 @@ export class Personas {
   }
 
   /** Delete a message a bot posted through `webhook` (already gone is as good). Throws PersonaGone when the webhook is. */
-  async delete(webhook: Snowflake, channel: Snowflake, message: Snowflake): Promise<void> {
+  async delete(webhook: Snowflake, channel: Snowflake, message: Snowflake, observe?: RequestOptions["observe"]): Promise<void> {
     const { path, query } = await this.#message(webhook, channel, message);
     try {
-      await this.#o.rest.delete(path, { auth: false, ownWebhook: true, query });
+      await this.#o.rest.delete(path, { auth: false, ownWebhook: true, query, observe });
     } catch (error) {
       if (gone(error)) { await this.#forget(webhook); throw new PersonaGone(); }
       if (!(error instanceof DiscordApiError && error.code === 10008)) throw error;

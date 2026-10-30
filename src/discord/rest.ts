@@ -62,12 +62,14 @@ export interface RequestOptions {
    * slow bucket fails the call while its handler can still answer, rather than the whole event.
    */
   waitBy?: number;
+  /** Told when the request ends, however it ends: its route, how long it took in all (waits, retries), and how much of that was Discord answering. */
+  observe?: (call: { route: string; ms: number; sentMs: number }) => void;
 }
 
 /** An upload's attempt gets this many times the client's per-attempt time (still within the request's deadline). */
 const UPLOAD_TIME = 3;
-/** What bounds a request's waits (RequestOptions). */
-type Patience = Pick<RequestOptions, "maxWaitMs" | "waitBy">;
+/** The wait bounds and observer a view supplies for each request (RequestOptions). */
+type Patience = Pick<RequestOptions, "maxWaitMs" | "waitBy" | "observe">;
 /** How often a wait with `maxWaitMs` asks it again. */
 const PATIENCE_TICK_MS = 250;
 /** Tries again of an interaction webhook Discord doesn't know yet (250, 500 and 1000 ms apart). */
@@ -243,7 +245,7 @@ export class DiscordRest {
     return this.within({ maxWaitMs });
   }
 
-  /** This client, each request of it waiting as `patience` allows (RequestOptions' `maxWaitMs`, `waitBy`), unless it says otherwise. */
+  /** This client, each request with these wait bounds and observer (RequestOptions), unless it says otherwise. */
   within(patience: Patience): DiscordRest {
     const request = (method: string, path: string, options: RequestOptions = {}) => this.request(method, path, { ...patience, ...options });
     const verbs: Record<string, string> = { get: "GET", post: "POST", patch: "PATCH", put: "PUT", delete: "DELETE" };
@@ -259,6 +261,8 @@ export class DiscordRest {
 
   async request<T = unknown>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
     if (this.#pending >= this.#maxQueue) throw new QueueFullError(this.#maxQueue);
+    const started = performance.now();
+    const spent = { sentMs: 0 };
     this.#pending++;
     const { route, major, interaction } = routeOf(method, path);
     const lockKey = `${route}|${major}`;
@@ -267,7 +271,7 @@ export class DiscordRest {
     const previous = this.#locks.get(lockKey);
     const turn = previous ? previous.then(() => {}, () => {}) : Promise.resolve();
     const run = (previous && (options.maxWaitMs || options.waitBy !== undefined) ? this.#waitTurn(turn, options, route) : turn)
-      .then(() => this.#send<T>(method, path, options, route, major, interaction, deadline));
+      .then(() => this.#send<T>(method, path, options, route, major, interaction, deadline, spent));
     // One that gave up before its turn leaves the next waiting for the requests before it.
     const tail = run.then(() => {}, () => turn);
     this.#locks.set(lockKey, tail);
@@ -276,6 +280,7 @@ export class DiscordRest {
     } finally {
       this.#pending--;
       if (this.#locks.get(lockKey) === tail) this.#locks.delete(lockKey);
+      try { options.observe?.({ route, ms: performance.now() - started, sentMs: spent.sentMs }); } catch {}
     }
   }
 
@@ -327,7 +332,7 @@ export class DiscordRest {
     }
   }
 
-  async #send<T>(method: string, path: string, options: RequestOptions, route: string, major: string, interaction: boolean, deadline: number): Promise<T> {
+  async #send<T>(method: string, path: string, options: RequestOptions, route: string, major: string, interaction: boolean, deadline: number, spent: { sentMs: number }): Promise<T> {
     const url = new URL(this.baseUrl + path);
     for (const [k, v] of Object.entries(options.query ?? {})) if (v !== undefined) url.searchParams.set(k, String(v));
     const headers: Record<string, string> = { "user-agent": this.#userAgent };
@@ -350,23 +355,29 @@ export class DiscordRest {
       const timeout = Math.min(this.#timeoutMs * (upload ? UPLOAD_TIME : 1), deadline - Date.now());
       if (timeout <= 0) throw new RateLimitedError(route, 0);
       let response: Response;
+      let text: string;
+      const sent = performance.now();
       try {
-        response = await fetch(url, {
-          method,
-          headers,
-          body: options.form ? form(options.form) : options.files?.length ? multipart(options.body, options.files) : options.body === undefined ? undefined : JSON.stringify(options.body),
-          signal: AbortSignal.timeout(timeout),
-        });
-      } catch (error) {
-        if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-          throw new DiscordTimeoutError(route, timeout);
+        try {
+          response = await fetch(url, {
+            method,
+            headers,
+            body: options.form ? form(options.form) : options.files?.length ? multipart(options.body, options.files) : options.body === undefined ? undefined : JSON.stringify(options.body),
+            signal: AbortSignal.timeout(timeout),
+          });
+        } catch (error) {
+          if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+            throw new DiscordTimeoutError(route, timeout);
+          }
+          throw error;
         }
-        throw error;
+        this.#learn(route, major, response.headers);
+        answered.push(Date.now() - started);
+        text = await response.text();
+      } finally {
+        spent.sentMs += performance.now() - sent;
       }
-      this.#learn(route, major, response.headers);
-      answered.push(Date.now() - started);
 
-      const text = await response.text();
       let body: unknown = null;
       if (text) {
         try {

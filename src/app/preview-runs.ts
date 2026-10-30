@@ -21,12 +21,13 @@ const STALE_MS = 5 * 60_000;
 const AGENT_STALE_MS = 40 * 60_000;
 
 /**
- * JSON for a jsonb column. Postgres refuses a NUL in jsonb ("unsupported Unicode escape sequence"), and a bot's logs,
- * replies or results can hold one: each is written as U+FFFD. A NUL is `\u0000` after an even run of backslashes (an
- * odd run is an escaped backslash followed by the text "u0000").
+ * JSON for a jsonb column. Postgres refuses a NUL in jsonb ("unsupported Unicode escape sequence") and half of a
+ * surrogate pair ("invalid input syntax for type json"), and a bot's logs, replies or results can hold either (a string
+ * cut with slice, through an emoji): each is written as U+FFFD. Either is an escape after an even run of backslashes (an
+ * odd run is an escaped backslash followed by the text "u0000"); JSON.stringify escapes a surrogate only when it is alone.
  */
 export function jsonb(value: unknown): string {
-  return JSON.stringify(value).replace(/(?<!\\)((?:\\\\)*)\\u0000/g, "$1\\ufffd");
+  return JSON.stringify(value).replace(/(?<!\\)((?:\\\\)*)\\u(?:0000|d[89a-f][0-9a-f]{2})/g, "$1\\ufffd");
 }
 
 export type PreviewActor = "person" | "builder";
