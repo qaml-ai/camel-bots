@@ -292,9 +292,9 @@ test("blocker 2: a crisis among the oldest of a big batch is checked on its own,
     await waiting(rig, ["lol first", "mochi i want to end my life", ...Array.from({ length: 28 }, (_, n) => `lol message ${n + 1}`)]);
     asked.length = 0;
     const ended = await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "hi sam" });
-    // The 10 oldest (the crisis among them) get the crisis question alone, the newest 20 all three.
+    // The newest 20 get all three questions, then the 10 oldest (the crisis among them) the crisis question alone.
     const calls = asked.map(request => itemsOf(request).map(item => Object.keys(item.questions).sort().join("+")));
-    assert.deepEqual(calls.map(call => [call.length, [...new Set(call)].join()]), [[10, "crisis"], [20, "crisis+hush+picture"]]);
+    assert.deepEqual(calls.map(call => [call.length, [...new Set(call)].join()]), [[20, "crisis+hush+picture"], [10, "crisis"]]);
     const text = ended.agentSends[0]!.text;
     assert.match(text, /Jo: mochi i want to end my life/);
     assert.match(text, /⟦bot⟧ Safety\. Jo may be going through something serious/);
@@ -322,7 +322,7 @@ test("blocker 2: with decide throwing the budget, words find the crisis among th
     await waiting(rig, ["i keep hurting myself", ...Array.from({ length: 129 }, (_, n) => `lol message ${n + 1}`)], channel, 0);
     asked.length = 0;
     const big = await rig.agent({ key: `c:${channel}`, channel, text: "hi" });
-    assert.deepEqual(asked.map(request => itemsOf(request).length), [100, 20]);
+    assert.deepEqual(asked.map(request => itemsOf(request).length), [20, 100]);
     const text = big.agentSends[0]!.text;
     assert.match(text, /Jo: i keep hurting myself/);
     // One safety line for Jo, not one for each of Jo's messages.

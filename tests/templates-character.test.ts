@@ -930,11 +930,11 @@ test("critic 9-14: its rules, a failing ctx.decide, an hour's rest, a big batch,
     assert.equal((await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true })).agentSends.length, 1);
     assert.deepEqual(rig.query("select * from kv where key = 'character:rest'"), []);
 
-    // 12. A big batch: the newest 20, checked in one call, the newest last.
+    // 12. A big batch: the newest 20, checked in one call (the newest last), then the 5 older ones for a crisis alone.
     const asked = decisions(rig);
     for (let n = 1; n <= 25; n++) await rig.message(`mochi, message ${n}`, { user: n % 2 ? sam : jo, channel: TRY, mentionsBot: true });
     const ended = await rig.agent({ text: "so many of you" });
-    assert.equal((asked.asked[asked.asked.length - 1] as { items: DecisionItem[] }).items.length, 20);
+    assert.deepEqual(asked.asked.slice(-2).map(request => (request as { items: DecisionItem[] }).items.length), [20, 5]);
     const batch = ended.agentSends[0]!.text;
     assert.match(batch, /message 25$/);
     assert.doesNotMatch(batch, /message 5\b/);

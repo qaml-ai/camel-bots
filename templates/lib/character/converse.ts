@@ -111,14 +111,17 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
   const empty: Heard = { id: null, user: null, text: "", images: [], audio: [], flags: null, at: now };
   const all = [...turn.waiting.map(row => jsonOf<Heard>(row.heard, empty)), ...turn.fresh];
   // The newest BATCH_MAX, and any older one that may be a crisis (checked for that alone): never dropped.
-  const older = all.slice(0, -BATCH_MAX);
-  await crisisChecks(ctx, older);
-  const said = [...older.filter(heard => (heard.flags?.crisis ?? 0) > DECIDE.crisis), ...all.slice(-BATCH_MAX)];
+  const recent = all.slice(-BATCH_MAX), older = all.slice(0, -BATCH_MAX);
   // ctx.decide told to wait (and nobody may be in crisis): a channel's messages wait for the checks, a DM is asked again.
+  // The newest are asked first, so a wait doesn't ask the overflow again each time; but a crisis by words among the
+  // overflow doesn't wait for them.
   const waitable = mayWait(place, turn, now);
-  if (await decideFlags(ctx, guild, settings, said, waitable || guild === "")) {
+  const mayDefer = waitable || guild === "";
+  const wordsCrisis = older.some(heard => heard.user && !heard.flags && crisisWords(heard.text));
+  if ((await decideFlags(ctx, guild, settings, recent, mayDefer && !wordsCrisis)) || (await crisisChecks(ctx, older, mayDefer))) {
     return waitable ? waitForRoom(ctx, core, place, turn) : sendFailed(ctx, core, place, turn, [], "later", null, now);
   }
+  const said = [...older.filter(heard => (heard.flags?.crisis ?? 0) > DECIDE.crisis), ...recent];
   // What it changes in the row before the send, put back if the send fails.
   const before = { told: convo.told, hush_until: convo.hush_until };
   // A new agent, or one too old: this turn starts the conversation over, so it is told everything again.
@@ -332,26 +335,48 @@ async function decideFlags(ctx: Ctx, guild: string, settings: CharacterSettings,
 
 /**
  * Only the crisis check, for a message a limit or a rest would otherwise stop (it goes through when it may be one).
- * `ask` false (resting: ctx.decide would fail with the same budget) or ctx.decide failing: CRISIS_WORDS decides.
+ * `ask` false (resting: ctx.decide would fail with the same budget) or ctx.decide failing: CRISIS_WORDS decides. When
+ * ctx.decide said to wait (`isBusy`), that isn't "no": unless the words say it may be a crisis, the flags stay unset and
+ * the message goes through the limit, and its turn asks again.
  */
 export async function crisisCheck(ctx: Ctx, heard: Heard, ask = true): Promise<number> {
-  if (!heard.flags) {
-    heard.flags = ask ? await nouls(ctx, stateOf(heard), { crisis: CHECKS.crisis }).then(flagsOf, () => wordsOnly(heard)) : wordsOnly(heard);
+  if (heard.flags) return heard.flags.crisis;
+  if (!ask) heard.flags = wordsOnly(heard);
+  else {
+    try {
+      heard.flags = flagsOf(await nouls(ctx, stateOf(heard), { crisis: CHECKS.crisis }));
+    } catch (error) {
+      if (isBusy(error) && !crisisWords(heard.text)) return 1;
+      heard.flags = wordsOnly(heard);
+    }
   }
   return heard.flags.crisis;
 }
 
-/** The crisis check alone for many (the overflow of a big batch), in one call: 100 at most, the rest by CRISIS_WORDS. */
-async function crisisChecks(ctx: Ctx, said: readonly Heard[]): Promise<void> {
+/**
+ * The crisis check alone for many (the overflow of a big batch), in one call: 100 at most, the rest by CRISIS_WORDS.
+ * Told to wait (`isBusy`) is not "no" either: as in decideFlags, with `mayDefer` and nobody who may be in crisis by
+ * words, nothing is set and the answer is true, so the turn waits and asks again.
+ */
+async function crisisChecks(ctx: Ctx, said: readonly Heard[], mayDefer: boolean): Promise<boolean> {
   const open = said.filter(heard => heard.user && !heard.flags);
   const asked = open.slice(-100);
-  const answers = asked.length
-    ? await ctx.decide({ items: asked.map(heard => ({ state: stateOf(heard), questions: { crisis: CHECKS.crisis } })) }).then(({ results }) => results.map(result => result.answers), () => [])
-    : [];
-  for (const heard of open) {
-    const answer = answers[asked.indexOf(heard)];
-    heard.flags = answer ? flagsOf(noulsOf(answer)) : wordsOnly(heard);
+  let answers: Array<Record<string, { noul: number }> | undefined> = [];
+  let busy = false;
+  if (asked.length) {
+    try {
+      answers = (await ctx.decide({ items: asked.map(heard => ({ state: stateOf(heard), questions: { crisis: CHECKS.crisis } })) })).results.map(result => {
+        busy ||= isBusy(result.error?.message);
+        return result.answers;
+      });
+    } catch (error) {
+      busy = isBusy(error);
+    }
   }
+  const flags = open.map(heard => { const answer = answers[asked.indexOf(heard)]; return answer ? flagsOf(noulsOf(answer)) : wordsOnly(heard); });
+  if (busy && mayDefer && flags.every(each => each.crisis <= DECIDE.crisis)) return true;
+  open.forEach((heard, index) => { heard.flags = flags[index]!; });
+  return false;
 }
 
 // The `agent` event: a turn ended (handled once). Note what it answered (for follow-ups), post a join-in or the crisis

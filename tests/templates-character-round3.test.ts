@@ -386,3 +386,113 @@ test("lead's call: right after a helpline, no 'I lost track' (a channel past 2 m
     assert.equal(rig.query("select * from character_pending").length, 0);
   } finally { rig.close(); }
 });
+
+// ---- Should-fix 4: ctx.decide told to wait is not "no". The AI service's own 429 is a wait too (core's isBusy knows it).
+
+/** What camel's ctx.decide says when the bot used its AI decisions for the minute. */
+const DECIDE_SLOW = "slow down: this bot used its AI decisions for this minute";
+const itemsOf = (request: DecisionRequest) => ("items" in request ? request.items : []);
+const pendingRows = (rig: TemplateRig) => rig.query<{ key: string }>("select key from character_pending").length;
+
+test("should-fix 4, at a limit: a person past their hour while ctx.decide says wait is let through, not stopped as 'no crisis'; the turn waits for its checks and goes when they answer", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("mochi hi", { user: alex, channel: TRY, mentionsBot: true });
+    await rig.agent({ key: `c:${TRY}`, text: "hi" });
+    rig.exec("update character_people set hour_count = 60, hour_at = ? where user_id = ?", Date.now() - MINUTE, alex.id);
+    decideBy(rig, /gave my things away/);
+    const answering = rig.decide;
+    rig.decide = async () => { throw new Error(DECIDE_SLOW); };
+    // Not a words match, so only the AI could tell: no break line (it was not decided "no"), the message waits.
+    const waits = await rig.message("mochi i gave my things away today, nothing matters", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(waits), { replies: [], posts: [], reactions: [], sends: 0 });
+    assert.equal(pendingRows(rig), 1);
+    assert.deepEqual(timers(rig).map(timer => timer.kind), ["drain"]);
+    // The checks answer: it goes, as a crisis.
+    rig.decide = answering;
+    const sent = await rig.alarm();
+    assert.ok(sent);
+    assert.equal(sent!.agentSends.length, 1);
+    assert.match(sent!.agentSends[0]!.text, /⟦bot⟧ Safety\. Alex may be/);
+    // A words match while ctx.decide says wait: through at once, as a crisis, without waiting.
+    rig.exec("update character_people set hour_count = 60, hour_at = ? where user_id = ?", Date.now() - MINUTE, alex.id);
+    await rig.agent({ key: `c:${TRY}`, text: "I'm here" });
+    rig.decide = async () => { throw new Error(DECIDE_SLOW); };
+    const words = await rig.message("mochi i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
+    assert.equal(words.agentSends.length, 1);
+    assert.match(words.agentSends[0]!.text, /⟦bot⟧ Safety\. Alex may be/);
+  } finally { rig.close(); }
+});
+
+test("should-fix 4, the overflow: the oldest of a big batch asked for a crisis while ctx.decide says wait are not dropped as 'no'; the turn waits, and goes with them when it answers", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /gave my things away/);
+    const answering = rig.decide;
+    // Starts a turn in the chat channel, then 30 messages wait: the oldest 10 are the overflow, one of them a crisis words can't see.
+    setSettings(rig, { chatChannels: [HANGOUT] });
+    await rig.message("hello all", { user: sam, channel: HANGOUT });
+    const people = [sam, alex, { id: "300000000000000005", name: "Dan" }];
+    const texts = ["lol first", "i gave my things away today, nothing matters", ...Array.from({ length: 28 }, (_, n) => `lol message ${n + 1}`)];
+    for (const [index, text] of texts.entries()) await rig.message(text, { user: index === 1 ? jo : people[index % 3]!, channel: HANGOUT });
+    // The newest 20 are answered, but the call for the 10 oldest is told to wait.
+    const asked: string[] = [];
+    rig.decide = async request => {
+      const items = itemsOf(request);
+      asked.push(items.map(item => Object.keys(item.questions).sort().join("+")).filter((kind, at, all) => all.indexOf(kind) === at).join());
+      if (items.length && items.every(item => Object.keys(item.questions).join() === "crisis")) throw new Error(DECIDE_SLOW);
+      return answering(request);
+    };
+    const waits = await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "hi sam" });
+    assert.equal(waits.agentSends.length, 0, "it did not send without knowing about the oldest");
+    assert.equal(pendingRows(rig), 30);
+    assert.deepEqual(timers(rig).map(timer => timer.kind), ["drain"]);
+    // The newest 20 were asked first, so the wait did not ask the overflow again for them after it.
+    assert.deepEqual(asked, ["crisis+hush+picture", "crisis"]);
+    rig.decide = answering;
+    const sent = await rig.alarm();
+    assert.ok(sent);
+    assert.equal(sent!.agentSends.length, 1);
+    assert.match(sent!.agentSends[0]!.text, /Jo: i gave my things away today/);
+    assert.match(sent!.agentSends[0]!.text, /⟦bot⟧ Safety\. Jo may be/);
+  } finally { rig.close(); }
+});
+
+test("should-fix 4, the overflow, with a crisis by words: it is not deferred; the crisis row is kept and the rest dropped as before", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    setSettings(rig, { chatChannels: [HANGOUT] });
+    await rig.message("hello all", { user: sam, channel: HANGOUT });
+    const people = [sam, alex, { id: "300000000000000005", name: "Dan" }];
+    const texts = ["lol first", "mochi i want to end my life", ...Array.from({ length: 28 }, (_, n) => `lol message ${n + 1}`)];
+    for (const [index, text] of texts.entries()) await rig.message(text, { user: index === 1 ? jo : people[index % 3]!, channel: HANGOUT });
+    rig.decide = async () => { throw new Error(DECIDE_SLOW); };
+    const sent = await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "hi sam" });
+    assert.equal(sent.agentSends.length, 1, "a crisis does not wait");
+    assert.match(sent.agentSends[0]!.text, /Jo: mochi i want to end my life/);
+    assert.match(sent.agentSends[0]!.text, /⟦bot⟧ Safety\. Jo may be/);
+  } finally { rig.close(); }
+});
+
+test("the AI service's own 429 (core's isBusy): a channel's message waits and goes later, a DM is asked to send again, a crisis gets the helpline at once; none says 'I can't think straight'", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /kill myself/);
+    rig.refusals.set("agent.send", "The AI service is busy; try again in a moment");
+    const waits = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(waits), { replies: [], posts: [], reactions: [], sends: 0 });
+    assert.equal(pendingRows(rig), 1);
+    assert.deepEqual(timers(rig).map(timer => timer.kind), ["drain"]);
+    assert.deepEqual(replies(await dm(rig, "hello", sam)), ["I'm talking with a lot of people right now. Send that again in a minute?"]);
+    const crisis = await rig.message("mochi i want to kill myself", { user: jo, channel: TRY, mentionsBot: true });
+    assert.deepEqual(replies(crisis), [SMALL], "the helpline at once, small grey since an answer will follow");
+    rig.refusals.delete("agent.send");
+    const later = await rig.alarm();
+    assert.ok(later);
+    assert.equal(later!.agentSends.length, 1);
+    assert.match(later!.agentSends[0]!.text, /Alex: mochi, hi/);
+  } finally { rig.close(); }
+});
