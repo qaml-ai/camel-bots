@@ -3,7 +3,7 @@
 // once and redraws the panel in place (a posted menu's message is edited to match). These are private replies to a
 // command with `requires`, so only that staff member can press them; what they pick is checked (roles.ts).
 import type { Ctx, InteractionEvent, LayoutMessage, Row } from "camel-bots";
-import { channelMention, escapeMarkdown, fitText, formatNumber, joinList, plural, roleMention } from "../core/index.ts";
+import { channelMention, escapeMarkdown, fitText, formatNumber, isBusy, joinList, plural, roleMention } from "../core/index.ts";
 import { MAX_MENUS, MAX_MENU_ROLES, PRESETS, type MenuMode } from "./config.ts";
 import type { WelcomeCore } from "./settings.ts";
 import { getMenu, getState, listMenus, saveMenu, setState, type Menu, type MenuRole } from "./store.ts";
@@ -95,6 +95,8 @@ export async function newMenu(event: InteractionEvent, ctx: Ctx, core: WelcomeCo
         id = (await ctx.discord.createRole({ guild, name: want.name, mentionable: preset.mentionable === true, ...(want.color !== undefined ? { color: want.color } : {}) })).id;
         made.push(id);
       } catch (error) {
+        // Discord saying wait is no "can't": no half menu is saved, and the roles made so far are found by name next time.
+        if (isBusy(error)) return menuList(ctx, guild, "Discord asked me to wait, so I stopped before making the menu. Try again in a minute. The roles I made are kept.");
         console.warn(`[welcome] couldn't make the role ${want.name}: ${String(error)}`);
         failed.push(`@${want.name}`);
         continue;

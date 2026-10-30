@@ -947,3 +947,48 @@ test("N6: a posted menu too long for Discord is cut to fit when it is edited, no
     assert.equal(row().stale, false);
   } finally { rig.close(); }
 });
+
+// ---- Probe 12: queries ----
+
+test("queries: a quiet-spell join, a join while a batch waits, a leave, a menu press (the numbers the README states)", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    setWelcome(rig, { logChannel: LOG });
+    const first = await rig.member("join", { user: cy });
+    busyBatch(rig);
+    const second = await rig.member("join", { user: who(12, "Dee") });
+    const third = await rig.member("join", { user: who(13, "Eve") });
+    const leave = await rig.member("leave", { user: who(13, "Eve") });
+    const message = await rig.message("hello there");
+    const menu = await newMenu(rig, "colors");
+    const posted = await post(rig, menu);
+    const red = components(sent(posted.run)[0]).find(found => String(found.customId).startsWith("welcome:r:"))!;
+    const press = await rig.click(String(red.customId), { messageId: posted.id, user: bo });
+    console.log(JSON.stringify({ queries: { quietSpellJoin: first.sql.length, joinWhileBatchWaits: [second.sql.length, third.sql.length], leave: leave.sql.length, messageEvent: message.sql.length, menuPress: press.sql.length } }));
+    console.log(`quiet join SQL: ${first.sql.map(statement => String(statement).replace(/\s+/g, " ").slice(0, 70)).join(" | ")}`);
+    assert.ok(first.sql.length <= 21, `a quiet-spell join with a join log: ${first.sql.length}`);
+    assert.ok(second.sql.length <= 12 && third.sql.length <= 9, `a join while a batch waits: ${second.sql.length}, ${third.sql.length}`);
+    assert.equal(message.sql.length, 0, "no message handler: nothing per message");
+    assert.ok(press.sql.length <= 12, `a menu press: ${press.sql.length}`);
+  } finally { rig.close(); }
+});
+
+// ---- A preset's roles made while Discord says wait ----
+
+test("a preset whose role can't be made because Discord says wait saves no half menu, and works when asked again", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    const list = await rig.command("welcome menu");
+    const panel = lastReplyId(list)!.id;
+    rig.refusals.set("createRole", SLOW);
+    const waited = await rig.click("welcome:mn:new", { messageId: panel, values: ["colors"] });
+    ok(waited);
+    assert.match(textOf(lastMessage(waited)), /Discord asked me to wait, so I stopped before making the menu\. Try again in a minute\./);
+    assert.doesNotMatch(textOf(lastMessage(waited)), /I couldn't make/);
+    assert.equal(rig.query("select * from welcome_menus").length, 0);
+    rig.refusals.delete("createRole");
+    const made = await rig.click("welcome:mn:new", { messageId: panel, values: ["colors"] });
+    assert.match(textOf(lastMessage(made)), /Role menu/);
+    assert.equal(rig.query("select * from welcome_menus").length, 1);
+  } finally { rig.close(); }
+});

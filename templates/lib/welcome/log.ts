@@ -7,7 +7,7 @@ import type { Ctx, InteractionEvent } from "camel-bots";
 import { formatNumber, plural, privately } from "../core/index.ts";
 import { COPY } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings } from "./settings.ts";
-import { LOG_READ, addLogLine, dropLogLines, getJoin, getState, setState, waitingLogLines, type LogLine } from "./store.ts";
+import { LOG_READ, addLogLine, dropLogLines, getJoin, getState, setState, waitingLogLines, writeState, type LogLine } from "./store.ts";
 import { box, button, text, type Part } from "./cards.ts";
 import { welcome } from "./batch.ts";
 
@@ -42,7 +42,7 @@ export async function logLine(ctx: Ctx, core: WelcomeCore, guild: string, settin
   const state = await getState(ctx, guild);
   if (state.logDue !== null) return;
   const due = Math.max(now + 1_000, state.lastLog + MINUTE);
-  await setState(ctx, guild, { logDue: due });
+  await writeState(ctx, guild, state, { logDue: due });
   await core.timers.set({ guild, kind: "log", key: guild, when: new Date(due) });
 }
 
