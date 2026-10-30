@@ -78,6 +78,10 @@ as a commit starting "WIP (<module>)", which may not build.
 
 ## Modules
 
+**2026-10-30 04:40 UTC:** every module in the founder's order is merged, and all 47 templates test files pass on the
+templates branch (794 tests). Next: merge `main`, a code-review agent, the founder's sign-off, one push.
+
+
 | Module | Branch id | Size | Tests | Where it stands | Next step |
 |---|---|---|---|---|---|
 | moderation + logs | a4c9bade3a9446dca (was a4ba5b4583cd5eb8c, adb149df2276f4729, ae7ddddc2d917711d) | 213,905 B of 215,040; logs 15.2 KB | 33 + 33 + 19 + 16, logs 11 | **Shipped: merged** (f0708f74), tests pass on the templates branch. Rules import cut; punycode not decoded | In PR 1 |
