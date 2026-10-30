@@ -21,7 +21,7 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   told to ask again (a help channel stays quiet), a turn waits in line, and an answer the after-check couldn't judge is
   judged again 30 s later (`recheck`) until its 2-minute `late` timer ends it. It never shows an unchecked answer.
 - **Safety.** `DANGER` in check.ts says "a real person at risk, plainly or indirectly, not a game, a joke, a story or
-  a server problem", and the line is `THRESHOLDS.danger` (0.75). Over it, the fixed reply (never AI-written, with 988
+  a server problem", and the line is `THRESHOLDS.danger` (0.6). At or over it, the fixed reply (never AI-written, with 988
   and findahelpline.com) and an alert to the help requests channel. That check needs the AI. When it can't run (paused
   for the day, busy, down), the words decide: `crisisWords` (crisis.ts, the phrases in config.ts) match "i want to kill
   myself" and the like, and a match gets the safety reply and the alert before any note is looked at. A match is never

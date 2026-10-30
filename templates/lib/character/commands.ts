@@ -1,8 +1,9 @@
-// Commands: `memories` for everyone (no group, so an own app shows it in DMs too), and staff's `chat` group, which
+// Commands: `memories` for everyone (no group, so an own app can show it in DMs when enabled), and staff's `chat` group, which
 // Discord shows only to those with Manage Messages (`requires`).
 import type { Command, CommandEvent, Ctx } from "camel-bots";
 import { fillTemplate, privately, timestamp } from "../core/index.ts";
 import { BOT, SAY } from "./copy.ts";
+import { MEMORIES_IN_DMS } from "./config.ts";
 import type { CharacterCore } from "./settings.ts";
 import { loadConvo, saveConvo } from "./store.ts";
 import { clean } from "./turn.ts";
@@ -12,7 +13,7 @@ import { QUIET_FOR, introCard, memoriesCard, startOver } from "./cards.ts";
 const staff: Pick<Command, "group" | "requires" | "ephemeral"> = { group: "chat", requires: ["manageMessages"], ephemeral: true };
 
 export const COMMANDS: Command[] = [
-  { name: "memories", description: "See and clear what I remember about you", ephemeral: true, dms: true },
+  { name: "memories", description: "See and clear what I remember about you", ephemeral: true, ...(MEMORIES_IN_DMS ? { dms: true } : {}) },
   { name: "restart", description: "Start this channel's conversation over", ...staff },
   {
     name: "quiet", description: "Keep me out of this channel's conversations for a while", ...staff,

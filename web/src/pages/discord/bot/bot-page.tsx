@@ -86,6 +86,8 @@ function Page({ bot }: { bot: Bot }) {
     : search.installError ? { error: search.installError }
     : null;
   const [adding, setAdding] = useState(!!returned || !!search.pick);
+  // Add to Discord opened by following the invite link (Settings): it watches for the app to join a server.
+  const [invited, setInvited] = useState(false);
   // From a link that asks camel-builder about it (a hello's DM card): the chat, with the words in its box.
   useEffect(() => {
     if (search.ask === undefined) return;
@@ -186,16 +188,26 @@ function Page({ bot }: { bot: Bot }) {
             <ChannelsPanel bot={bot} onAdd={() => setAdding(true)} />
           </TabsContent>
           <TabsContent value="settings">
-            <SettingsPanel bot={bot} onSwitchApp={() => setSwitching(true)} secret={search.secret} />
+            <SettingsPanel
+              bot={bot}
+              onSwitchApp={() => setSwitching(true)}
+              onInvite={() => {
+                setInvited(true);
+                setAdding(true);
+              }}
+              secret={search.secret}
+            />
           </TabsContent>
         </Tabs>
       </main>
       <AddToDiscord
         bot={bot}
         open={adding}
+        invited={invited}
         returned={returned}
         onOpenChange={(open) => {
           setAdding(open);
+          if (!open) setInvited(false);
           if (!open && (search.installed || search.added || search.installError || search.pick)) {
             void navigate({ search: (prev) => ({ ...prev, installed: undefined, suggest: undefined, added: undefined, guildId: undefined, channelId: undefined, allChannels: undefined, installError: undefined, pick: undefined }), replace: true });
           }

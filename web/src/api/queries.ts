@@ -173,9 +173,17 @@ export const useApps = (enabled = true) => useQuery({ queryKey: keys.apps, query
 /** This server doesn't offer bring-your-own Discord apps (GET /api/apps says so), as opposed to failing to list them. */
 export const appsUnavailable = (error: unknown) => error instanceof ApiError && error.code === "apps_unavailable";
 export const useApp = (id: string | null) => useQuery({ queryKey: keys.app(id ?? ""), queryFn: () => api.app(id!), enabled: !!id });
-/** The servers an app's bot is in; `poll` re-asks every few seconds (while waiting for it to be added somewhere). */
-export const useAppGuilds = (id: string | null, poll = false) =>
-  useQuery({ queryKey: keys.appGuilds(id ?? ""), queryFn: () => api.appGuilds(id!), enabled: !!id, refetchInterval: poll ? 3000 : false });
+/**
+ * The servers an app's bot is in; `poll` re-asks every few seconds (while waiting for it to be added somewhere), and
+ * can go by the servers known so far.
+ */
+export const useAppGuilds = (id: string | null, poll: boolean | ((servers: string[] | undefined) => boolean) = false) =>
+  useQuery({
+    queryKey: keys.appGuilds(id ?? ""),
+    queryFn: () => api.appGuilds(id!),
+    enabled: !!id,
+    refetchInterval: (query) => ((typeof poll === "function" ? poll(query.state.data?.map((guild) => guild.id)) : poll) ? 3000 : false),
+  });
 
 /** Put an app the server returned everywhere it shows, and the summary its bot carries. */
 export function storeApp(client: QueryClient, app: DiscordApp) {

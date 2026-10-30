@@ -75,12 +75,12 @@ function Row({ title, hint, error, column, children }: { title: string; hint?: R
  * Only settings (docs/discord-ui.md): the Discord app it runs on, its name and picture, its look in Discord (on Camel's
  * app) or More profile options (on its own), its voice and secrets, and Pause, download or delete. What stops it answering shows above the tabs instead, with its fix.
  */
-export function SettingsPanel({ bot, onSwitchApp, secret }: { bot: Bot; onSwitchApp: () => void; secret?: string | undefined }) {
+export function SettingsPanel({ bot, onSwitchApp, onInvite, secret }: { bot: Bot; onSwitchApp: () => void; onInvite?: () => void; secret?: string | undefined }) {
   const app = useApp(bot.app?.id ?? null);
   return (
     <div className="rounded-xl border bg-card">
       <AppRow bot={bot} app={app.data} onSwitchApp={onSwitchApp} />
-      <InviteLink bot={bot} app={app.data} />
+      <InviteLink bot={bot} app={app.data} onOpen={onInvite} />
       {bot.app && app.data ? <ClientSecretRow bot={bot} app={app.data} /> : null}
       {bot.app ? <OwnNameRow key={bot.app.name} bot={bot} appId={bot.app.id} /> : <NameRow key={bot.name} bot={bot} />}
       {bot.app ? <OwnPictureRow bot={bot} app={app.data} /> : <PictureRow bot={bot} />}

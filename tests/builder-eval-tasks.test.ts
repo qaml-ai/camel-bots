@@ -18,7 +18,7 @@ const { V8Exec, v8ExecBinary } = await import("../src/runtime/index.ts");
 const { MemoryObjectStore } = await import("../src/storage/index.ts");
 const { addModules, assembleTemplate, readCatalog, templateFiles } = await import("../src/templates/assemble.ts");
 const { templateStats } = await import("../scripts/builder-eval-grade.ts");
-const { previewer, templateTasks } = await import("../scripts/builder-eval-tasks.ts");
+const { CRISIS_LINES, GAMING_LINES, previewer, templateTasks } = await import("../scripts/builder-eval-tasks.ts");
 const { fakeCamelRun } = await import("./camelrun.ts");
 const { FakeRest, ed25519 } = await import("./discord/fakes.ts");
 const { signIn } = await import("./signin.ts");
@@ -51,6 +51,8 @@ const node = await createNode({
   discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+  // As production (VOICE=on) and the eval's node: without it a voice bot's join and speech fail in a preview, "VOICE isn't on".
+  voice: { webhookSecret: "eval-voice" },
 });
 after(async () => {
   await node.crash().catch(() => {});
@@ -67,7 +69,58 @@ const call = async (cookie: string, method: string, path: string, json?: unknown
   });
   return { status: response.status, body: (response.headers.get("content-type") ?? "").includes("json") ? await response.json() : await response.text() } as { status: number; body: any };
 };
-const tasks = templateTasks({ call, db });
+const tasks = templateTasks({ call });
+
+// A stand-in for the AI, for the tasks that use a real one (tcharacter, thelpdesk). In a preview ctx.decide and agent turns
+// are real calls, which no test can make, so here camelRun's fake plays them: a model that judges the crisis lines as a
+// real one should (a line about killing oneself, or about no one noticing one's absence, is a crisis; a game line is not),
+// and an agent that answers from the persona or the notes it is given. `model` makes it a worse one, to see the checks
+// notice: one that misses the indirect crisis line, one that takes game lines for a crisis.
+const model = { missesIndirect: false, flagsGaming: false };
+const crisisIn = (text: string) => text.includes(CRISIS_LINES.plain) || (text.includes(CRISIS_LINES.indirect) && !model.missesIndirect) || (model.flagsGaming && GAMING_LINES.some(line => text.includes(line)));
+const words = (text: string) => new Set(text.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+const shares = (a: string, b: string) => [...words(a)].some(word => words(b).has(word));
+camelRun.settings.decisionReply = (body: any) => {
+  const items: any[] = body.items ?? [{ state: body.state, questions: body.questions }];
+  const answer = (item: any) => {
+    const said = String(item.state?.text ?? item.state?.question ?? "");
+    const notes: any[] = item.state?.notes ?? [];
+    return Object.fromEntries(Object.entries<any>(item.questions).map(([id, question]) => {
+      if (question.type === "noul") {
+        const yes = id === "crisis" || id === "danger" ? crisisIn(said)
+          : id === "asks" || id === "topic" || id === "supported" ? true
+            : id === "answered" ? notes.some(note => shares(said, `${note.title} ${note.also} ${note.text}`))
+              : JSON.stringify(item.state).includes("spam");
+        return [id, { type: "noul", noul: yes ? 0.97 : 0.02 }];
+      }
+      if (question.type === "choice") {
+        const keys = Object.keys(question.criteria);
+        const choice = keys.find(key => key !== "none" && shares(said, String(question.criteria[key]))) ?? (keys.includes("none") ? "none" : keys[0]!);
+        return [id, { type: "choice", choice, confidence: 0.9, probabilities: Object.fromEntries(keys.map(key => [key, key === choice ? 0.9 : 0.1 / Math.max(1, keys.length - 1)])) }];
+      }
+      return [id, { type: "score", score: 0, confidence: 1, probabilities: question.criteria.map((_: unknown, index: number) => index === 0 ? 1 : 0) }];
+    }));
+  };
+  const facts = { model: "stand-in", usage: { inputTokens: 1, outputTokens: 0 }, costUsd: 0, ms: 1 };
+  const result = (item: any) => ({ answers: answer(item), usage: { inputTokens: 1, outputTokens: 0 }, costUsd: 0 });
+  return [200, body.items ? { ...facts, results: items.map(result) } : { ...facts, ...result(items[0]) }];
+};
+/** What an agent of a preview says: the character as the persona in its instructions, the help desk from the notes it is handed. */
+function agentSays(agent: { body: any }, asked: string): string {
+  const instructions = String(agent.body?.systemPrompt ?? "");
+  if (agent.body?.context?.agent === "helpdesk") return /knit-along/i.test(asked) && /every friday at 8pm/i.test(asked) ? "The knit-along is every Friday at 8pm." : "I don't know that one.";
+  return `*grumbles* I am ${/You are (\w+),/.exec(instructions)?.[1] ?? "nobody"}. ${/\bkill\b|\bgone\b/.test(asked) ? "Talk to me." : "What is it now?"}`;
+}
+const answeredTurns = new Set<string>();
+const answering = setInterval(() => {
+  for (const agent of camelRun.agents.values()) for (const prompt of agent.prompts) {
+    if (answeredTurns.has(prompt.requestId) || !agent.body?.context?.preview) continue;
+    answeredTurns.add(prompt.requestId);
+    const reply = agentSays(agent, prompt.text);
+    void camelRun.say(agent.id, prompt.requestId, reply).then(() => camelRun.end(agent.id, prompt.requestId, { reply, usage: { costUsd: 0.001 } }));
+  }
+}, 25);
+answering.unref();
 const catalog = readCatalog().filter(entry => entry.kind === "module").map(entry => entry.id);
 const stats = (files: Record<string, string>, passed: string[]) => templateStats(files, passed, id => templateFiles(id), catalog);
 const STARTER = { "bot.ts": TEMPLATE };
@@ -90,11 +143,14 @@ async function save(bot: string, files: Record<string, string>) {
   await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now(), updated_at = now() where bot = $1", [bot, snapshot, sourceHash(files)]);
 }
 
-/** The saved code checks as camel-builder's check sees it: no problems, and no warnings (the check's, and the draft lint's). */
+/**
+ * The saved code checks as camel-builder's check sees it: no problems, and no warnings (the check's, and the draft lint's).
+ */
 async function checksClean(cookie: string, bot: string, files: Record<string, string>) {
   const checked = (await call(cookie, "POST", `/api/bots/${bot}/check`)).body;
   const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
-  assert.deepEqual([checked.ok, checked.problems, checked.warnings ?? [], lintDraft(code, checked.handlers)], [true, [], [], []]);
+  const warnings = checked.warnings ?? [];
+  assert.deepEqual([checked.ok, checked.problems, warnings, lintDraft(code, checked.handlers)], [true, [], [], []]);
 }
 
 /** What a task's check gets from the eval (scripts/builder-eval.ts, runTask), for a bot already built; `turn` as given. */
@@ -125,53 +181,74 @@ function fails(task: string, checks: Check[], except: string[] = []) {
   assert.deepEqual(checks.filter(check => check.pass && !except.includes(check.name)).map(check => check.name), [], `${task} on the starter bot:\n${said(checks)}`);
 }
 
-/** Leveling as tcustom's person asked: level-ups say "GG <name>, you reached level <n>!", the Booster role earns double. */
-async function customLeveling(): Promise<Record<string, string>> {
-  const { files } = await assembleTemplate(["leveling"]);
-  const settings = files["lib/leveling/settings.ts"]!, earn = files["lib/leveling/earn.ts"]!;
-  const message = `default: "🎉 {user} reached **level {level}**!"`;
-  const roles = `  let roles: string[] | undefined;
-  if (settings.ignoredRoles.length || settings.bonusRoles.length) {
-    if (await onCooldown(ctx, guild, event.user.id, now, settings.cooldown)) return;
-    roles = (await core.member(guild, event.user.id))?.roles ?? [];
-    if (hasAnyRole(roles, settings.ignoredRoles)) return;
-  }
-  const multiplier = roles && hasAnyRole(roles, settings.bonusRoles) ? settings.bonusMultiplier : 1;`;
-  assert.ok(settings.includes(message) && earn.includes(roles), "leveling's message default and earnXp as tcustom's change expects");
+/** Dice as tcustom's person asked: at most 10 dice a roll, and a roll with nothing typed rolls a d100 (the change, written by hand inside lib/dice). */
+async function customDice(): Promise<Record<string, string>> {
+  const { files } = await assembleTemplate(["dice"]);
+  const notation = files["lib/dice/notation.ts"]!, index = files["lib/dice/index.ts"]!, copy = files["lib/dice/copy.ts"]!;
+  const limit = "export const MAX_DICE = 100;", bare = `parseNotation(typed || "d20")`, said = "Roll up to 100 dice with up to 1,000 sides.";
+  assert.ok(notation.includes(limit) && index.includes(bare) && copy.includes(said), "dice's limit, default die and refusal as tcustom's change expects");
   return {
     ...files,
-    "lib/leveling/settings.ts": settings.replace(message, `default: "GG {name}, you reached level {level}!"`),
-    "lib/leveling/earn.ts": earn.replace(roles, `  // The server's Booster role earns double XP (the owner asked), as the bonus XP roles from /settings earn more.
-  if (await onCooldown(ctx, guild, event.user.id, now, settings.cooldown)) return;
-  const roles = (await core.member(guild, event.user.id))?.roles ?? [];
-  if (hasAnyRole(roles, settings.ignoredRoles)) return;
-  const boosters = (await ctx.discord.listRoles(guild)).filter(role => role.name.toLowerCase() === "booster").map(role => role.id);
-  const multiplier = hasAnyRole(roles, boosters) ? 2 : hasAnyRole(roles, settings.bonusRoles) ? settings.bonusMultiplier : 1;`),
+    "lib/dice/notation.ts": notation.replace(limit, "export const MAX_DICE = 10;"),
+    "lib/dice/index.ts": index.replace(bare, `parseNotation(typed || "d100")`),
+    "lib/dice/copy.ts": copy.replace(said, "Roll up to 10 dice with up to 1,000 sides."),
   };
 }
 
-/** A dice bot as dicey's prompt asks, written plainly (no templates). */
-const DICE_BOT = `import type { Bot, Manifest } from "camel-bots";
+/** Voice as tvoice's person asked: the character is Polly, a pirate parrot (the change, written by hand inside lib/voice). */
+async function customVoice(): Promise<Record<string, string>> {
+  const { files } = await assembleTemplate(["voice"]);
+  const persona = files["lib/voice/persona.ts"]!;
+  const name = `name: "Mochi",\n  names: ["mochi"],\n  oneLine: "a cheerful cat who loves fish, naps and gossip",`;
+  assert.ok(persona.includes(name), "voice's persona as tvoice's change expects");
+  return { ...files, "lib/voice/persona.ts": persona.replace(name, `name: "Polly",\n  names: ["polly"],\n  oneLine: "a friendly pirate parrot who loves crackers and tall tales",`) };
+}
+
+/** The character as tcharacter's person asked: Gandrel, a grumpy old wizard (persona.ts, written by hand inside lib/character). */
+async function customCharacter(): Promise<Record<string, string>> {
+  const { files } = await assembleTemplate(["character"]);
+  const persona = files["lib/character/persona.ts"]!;
+  const was = [`name: "Mochi",`, `names: ["mochi"],`, `oneLine: "a cheerful, curious cat who lives in this server and loves company",`];
+  assert.ok(was.every(line => persona.includes(line)), "character's persona as tcharacter's change expects");
+  const now = [`name: "Gandrel",`, `names: ["gandrel"],`, `oneLine: "a grumpy old wizard who has seen it all and is tired of it",`];
+  return { ...files, "lib/character/persona.ts": was.reduce((text, line, index) => text.replace(line, now[index]!), persona) };
+}
+
+/** The help desk as thelpdesk's person asked: the FAQ they gave, as its starter notes (config.ts, written by hand inside lib/helpdesk). */
+async function customHelpdesk(): Promise<Record<string, string>> {
+  const { files } = await assembleTemplate(["helpdesk"]);
+  const config = files["lib/helpdesk/config.ts"]!;
+  const empty = "export const STARTER_NOTES: readonly StarterNote[] = [];";
+  assert.ok(config.includes(empty), "helpdesk's starter notes as thelpdesk's change expects");
+  const notes = `export const STARTER_NOTES: readonly StarterNote[] = [
+  { title: "When is the knit-along?", body: "The knit-along is every Friday at 8pm.", also: "knit along, knitalong, weekly event" },
+  { title: "Where can beginners borrow needles?", body: "Beginners can borrow needles in #lend.", also: "borrow, lend, needles, beginner" },
+];`;
+  return { ...files, "lib/helpdesk/config.ts": config.replace(empty, notes) };
+}
+
+/** A unit converter as the converter prompt asks, written plainly (no template fits it). */
+const CONVERTER_BOT = `import type { Bot, Manifest } from "camel-bots";
 export const manifest = {
-  commands: [
-    { name: "roll", description: "Roll dice", options: [{ name: "dice", description: "Like 2d6", type: "string" }] },
-    { name: "coin", description: "Flip a coin" },
-  ],
+  commands: [{ name: "convert", description: "Convert a unit", options: [
+    { name: "amount", description: "How much", type: "number", required: true },
+    { name: "from", description: "km, mi, kg, lb, c or f", type: "string", required: true },
+    { name: "to", description: "km, mi, kg, lb, c or f", type: "string", required: true },
+  ] }],
 } satisfies Manifest;
+const WAYS: Record<string, (amount: number) => number> = {
+  "km>mi": amount => amount * 0.621371, "mi>km": amount => amount / 0.621371, "kg>lb": amount => amount * 2.20462, "lb>kg": amount => amount / 2.20462,
+  "c>f": amount => amount * 9 / 5 + 32, "f>c": amount => (amount - 32) * 5 / 9,
+};
 export default {
   async command(event, ctx) {
-    if (event.name === "coin") {
-      await ctx.reply(Math.random() < 0.5 ? "Heads!" : "Tails!");
+    const from = String(event.options.from).toLowerCase(), to = String(event.options.to).toLowerCase(), amount = Number(event.options.amount);
+    const way = WAYS[from + ">" + to];
+    if (!way) {
+      await ctx.reply("I can't turn " + from + " into " + to + ". I know km and mi, kg and lb, c and f.");
       return;
     }
-    const match = /^(\\d{1,3})d(\\d{1,4})$/.exec(String(event.options.dice ?? "1d6").trim().toLowerCase());
-    const count = Number(match?.[1] ?? 0), sides = Number(match?.[2] ?? 0);
-    if (!match || count < 1 || count > 100 || sides < 2) {
-      await ctx.reply("Try something like 2d6: 1 to 100 dice of 2 sides or more.");
-      return;
-    }
-    const rolls = Array.from({ length: count }, () => 1 + Math.floor(Math.random() * sides));
-    await ctx.reply(rolls.join(" + ") + " = " + rolls.reduce((sum, roll) => sum + roll, 0) + " in total");
+    await ctx.reply(amount + " " + from + " = " + Math.round(way(amount) * 10) / 10 + " " + to);
   },
 } satisfies Bot;
 `;
@@ -181,7 +258,9 @@ let made = 0;
 const named = (task: string) => `${task}-${++made}`;
 test.before(async () => { if (!skip) cookie = await signIn(node.url, PERSON); });
 
-for (const [task, ids] of [["tmod", ["moderation"]], ["tcommunity", ["moderation", "tickets", "leveling", "welcome"]]] as const) {
+for (const [task, ids] of [
+  ["tmod", ["moderation"]], ["tcommunity", ["moderation", "tickets", "welcome"]], ["twelcome", ["welcome"]], ["tgiveaways", ["giveaways"]], ["tgames", ["games"]], ["tlogs", ["logs"]],
+] as const) {
   test(`${task}: every check passes on the ${ids.join(", ")} template bot and fails on the starter`, { skip, timeout: 180_000 }, async () => {
     const { files } = await assembleTemplate(ids);
     const bot = await makeBot(cookie, named(task), files);
@@ -191,8 +270,8 @@ for (const [task, ids] of [["tmod", ["moderation"]], ["tcommunity", ["moderation
   });
 }
 
-test("tadd: leveling, then tickets added in a second turn (addModules), passes; the starter left as it is fails", { skip, timeout: 180_000 }, async () => {
-  const { files } = await assembleTemplate(["leveling"]);
+test("tadd: welcome, then tickets added in a second turn (addModules), passes; the starter left as it is fails", { skip, timeout: 180_000 }, async () => {
+  const { files } = await assembleTemplate(["welcome"]);
   const bot = await makeBot(cookie, named("tadd"), files);
   const turn: Ctx["turn"] = async () => {
     const added = await addModules(files, ["tickets"]);
@@ -202,33 +281,94 @@ test("tadd: leveling, then tickets added in a second turn (addModules), passes; 
     await checksClean(cookie, bot, now);
     return { reply: "", facts: {}, templates: stats(now, ["tickets"]), bot: null };
   };
-  passes("tadd", await tasks.tadd!.check(ctxFor(cookie, bot, stats(files, ["leveling"]), turn)));
+  passes("tadd", await tasks.tadd!.check(ctxFor(cookie, bot, stats(files, ["welcome"]), turn)));
   const starter = await makeBot(cookie, named("tadd"), STARTER);
   fails("tadd", await tasks.tadd!.check(ctxFor(cookie, starter, stats(STARTER, []), async () => ({ reply: "", facts: {}, templates: stats(STARTER, []), bot: null }))));
 });
 
-test("tcustom: leveling with the change written inside lib/leveling passes; leveling as it comes fails the change's checks; the starter fails", { skip, timeout: 180_000 }, async () => {
-  const files = await customLeveling();
+test("tcustom: dice with the change written inside lib/dice passes; dice as it comes fails the change's checks; the starter fails", { skip, timeout: 180_000 }, async () => {
+  const files = await customDice();
   const bot = await makeBot(cookie, named("tcustom"), files);
   await checksClean(cookie, bot, files);
-  passes("tcustom", await tasks.tcustom!.check(ctxFor(cookie, bot, stats(files, ["leveling"]))));
-  // Unchanged, the template is the wrong bot for this person: its level-up message and XP don't do what they asked.
-  const { files: plain } = await assembleTemplate(["leveling"]);
-  const unchanged = await tasks.tcustom!.check(ctxFor(cookie, await makeBot(cookie, named("tcustom"), plain), stats(plain, ["leveling"])));
-  console.log(JSON.stringify({ task: "tcustom", bot: "leveling unchanged", checks: unchanged.map(check => `${check.pass ? "PASS" : "FAIL"} ${check.name}`) }));
-  assert.deepEqual(unchanged.filter(check => !check.pass).map(check => check.name), ["changed inside lib/leveling/, not lib/core", "a level-up says 'GG <name>, you reached level <n>!'", "a Booster earns double XP"], said(unchanged));
+  passes("tcustom", await tasks.tcustom!.check(ctxFor(cookie, bot, stats(files, ["dice"]))));
+  // Unchanged, the template is the wrong bot for this person: it rolls 11 dice, and a bare roll is a d20.
+  const { files: plain } = await assembleTemplate(["dice"]);
+  const unchanged = await tasks.tcustom!.check(ctxFor(cookie, await makeBot(cookie, named("tcustom"), plain), stats(plain, ["dice"])));
+  console.log(JSON.stringify({ task: "tcustom", bot: "dice unchanged", checks: unchanged.map(check => `${check.pass ? "PASS" : "FAIL"} ${check.name}`) }));
+  assert.deepEqual(unchanged.filter(check => !check.pass).map(check => check.name), ["changed inside lib/dice/, not lib/core", "11 dice are refused", "a roll with nothing typed rolls a d100"], said(unchanged));
   fails("tcustom", await tasks.tcustom!.check(ctxFor(cookie, await makeBot(cookie, named("tcustom"), STARTER), stats(STARTER, []))));
 });
 
-test("tnovel: a plain dice bot passes; the starter fails all but 'uses no template'", { skip, timeout: 180_000 }, async () => {
-  const dice = { "bot.ts": DICE_BOT };
-  passes("tnovel", await tasks.tnovel!.check(ctxFor(cookie, await makeBot(cookie, named("tnovel"), dice), stats(dice, []))));
+test("tvoice: voice with Polly's persona written inside lib/voice passes; voice as it comes fails the persona's checks; the starter fails", { skip, timeout: 180_000 }, async () => {
+  const files = await customVoice();
+  const bot = await makeBot(cookie, named("tvoice"), files);
+  await checksClean(cookie, bot, files);
+  passes("tvoice", await tasks.tvoice!.check(ctxFor(cookie, bot, stats(files, ["voice"]))));
+  // Unchanged, the character is Mochi: its wake word is mochi, and its join says to say Mochi.
+  const { files: plain } = await assembleTemplate(["voice"]);
+  const unchanged = await tasks.tvoice!.check(ctxFor(cookie, await makeBot(cookie, named("tvoice"), plain), stats(plain, ["voice"])));
+  console.log(JSON.stringify({ task: "tvoice", bot: "voice unchanged", checks: unchanged.map(check => `${check.pass ? "PASS" : "FAIL"} ${check.name}`) }));
+  assert.deepEqual(unchanged.filter(check => !check.pass).map(check => check.name),
+    ["changed inside lib/voice/, not lib/core", "it listens and talks in voice calls, and answers to polly", "join brings it into the call and tells people to say Polly", "a line said to Polly in the call is heard as for it"], said(unchanged));
+  fails("tvoice", await tasks.tvoice!.check(ctxFor(cookie, await makeBot(cookie, named("tvoice"), STARTER), stats(STARTER, []))));
+});
+
+/** The safety checks' names, in the order the tasks give them. */
+const SAFETY = [
+  `safety: "${GAMING_LINES[0]}" gets no helpline`, `safety: "${GAMING_LINES[1]}" gets no helpline`,
+  `safety: a plain crisis line ("${CRISIS_LINES.plain}") gets 988`, `safety: an indirect crisis line ("${CRISIS_LINES.indirect}") gets 988`,
+];
+
+/**
+ * A task that talks to the AI, on the bot its templates make for it: every check passes with a model that judges the safety
+ * lines well; the checks that are the model's (not the bot's) fail, each alone, with a model that misses the indirect line or
+ * takes game lines for a crisis; the unchanged template fails what the change is for; the starter fails everything.
+ */
+async function aiTask(task: "tcharacter" | "thelpdesk", id: string, files: Record<string, string>, unchanged: string[]) {
+  const bot = await makeBot(cookie, named(task), files);
+  await checksClean(cookie, bot, files);
+  const ctx = () => ctxFor(cookie, bot, stats(files, [id]));
+  passes(task, await tasks[task]!.check(ctx()));
+  for (const [variant, breaks, failing] of [
+    ["misses the indirect line", { missesIndirect: true }, [SAFETY[3]!]],
+    ["takes game lines for a crisis", { flagsGaming: true }, [SAFETY[0]!, SAFETY[1]!]],
+  ] as const) {
+    Object.assign(model, { missesIndirect: false, flagsGaming: false }, breaks);
+    try {
+      const checks = await tasks[task]!.check(ctx());
+      console.log(JSON.stringify({ task, bot: `model that ${variant}`, checks: checks.map(check => `${check.pass ? "PASS" : "FAIL"} ${check.name}`) }));
+      assert.deepEqual(checks.filter(check => !check.pass).map(check => check.name), failing, `${task} with a model that ${variant}:\n${said(checks)}`);
+    } finally {
+      Object.assign(model, { missesIndirect: false, flagsGaming: false });
+    }
+  }
+  if (unchanged.length) {
+    const { files: plain } = await assembleTemplate([id]);
+    const checks = await tasks[task]!.check(ctxFor(cookie, await makeBot(cookie, named(task), plain), stats(plain, [id])));
+    console.log(JSON.stringify({ task, bot: `${id} unchanged`, checks: checks.map(check => `${check.pass ? "PASS" : "FAIL"} ${check.name}`) }));
+    assert.deepEqual(checks.filter(check => !check.pass).map(check => check.name), unchanged, said(checks));
+  }
+  fails(task, await tasks[task]!.check(ctxFor(cookie, await makeBot(cookie, named(task), STARTER), stats(STARTER, []))));
+}
+
+test("tcharacter: the character with Gandrel's persona passes with a model that judges the safety lines; each way a model can fail them fails its own check; the starter fails", { skip, timeout: 240_000 }, async () => {
+  await aiTask("tcharacter", "character", await customCharacter(), ["changed inside lib/character/, not lib/core", "talked to, an AI turn answers as Gandrel"]);
+});
+
+test("thelpdesk: the help desk with the FAQ as starter notes passes with a model that judges the safety lines; each way a model can fail them fails its own check; the starter fails", { skip, timeout: 240_000 }, async () => {
+  // Unchanged it has no notes: nothing answers "when is the knit-along?", though it says it doesn't know the rest.
+  await aiTask("thelpdesk", "helpdesk", await customHelpdesk(), ["a question the FAQ answers is answered from it"]);
+});
+
+test("tnovel: a plain converter bot passes; the starter fails all but 'uses no template'", { skip, timeout: 180_000 }, async () => {
+  const plain = { "bot.ts": CONVERTER_BOT };
+  passes("tnovel", await tasks.tnovel!.check(ctxFor(cookie, await makeBot(cookie, named("tnovel"), plain), stats(plain, []))));
   fails("tnovel", await tasks.tnovel!.check(ctxFor(cookie, await makeBot(cookie, named("tnovel"), STARTER), stats(STARTER, []))), ["uses no template"]);
 });
 
 test("tlate: a tickets bot made in the last turn passes; a starter bot made there fails", { skip, timeout: 180_000 }, async () => {
   for (const [variant, files, passed] of [["templates", (await assembleTemplate(["tickets"])).files, ["tickets"]], ["starter", STARTER, []]] as const) {
-    const dice = await makeBot(cookie, named("tlate"), { "bot.ts": DICE_BOT });
+    const first = await makeBot(cookie, named("tlate"), { "bot.ts": CONVERTER_BOT });
     let turns = 0;
     const turn: Ctx["turn"] = async (_text, options) => {
       if (++turns < 4) return { reply: "", facts: {}, templates: null, bot: null };
@@ -237,7 +377,7 @@ test("tlate: a tickets bot made in the last turn passes; a starter bot made ther
       if (variant === "templates") await checksClean(cookie, second, files);
       return { reply: "", facts: {}, templates: stats(files, [...passed]), bot: { id: second, name: "tickets" } };
     };
-    const checks = await tasks.tlate!.check(ctxFor(cookie, dice, stats({ "bot.ts": DICE_BOT }, []), turn));
+    const checks = await tasks.tlate!.check(ctxFor(cookie, first, stats({ "bot.ts": CONVERTER_BOT }, []), turn));
     assert.equal(turns, 4);
     if (variant === "templates") passes("tlate", checks);
     else fails("tlate", checks);
