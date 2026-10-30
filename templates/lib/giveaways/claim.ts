@@ -20,6 +20,7 @@ export async function claimClick(event: InteractionEvent, ctx: Ctx, core: Giveaw
   const committed = w && g && !(w.round === g.round && ["draw", "post", "commit"].includes(g.step));
   if (!g || !w || w.status === "skipped" || !committed) return say(TEXT.notWinner);
   if (w.status === "claimed") return say(TEXT.claimedAlready);
+  if (w.status === "replaced") return say(TEXT.claimReplaced);
   const now = Date.now();
   if (!(await markClaimed(ctx, g, w.user_id, now))) return say(TEXT.claimOver);
 

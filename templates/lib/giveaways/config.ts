@@ -167,6 +167,7 @@ export const TEXT = {
   notWinner: "Only this giveaway's winners can claim it.",
   claimedAlready: "You've claimed it already.",
   claimOver: "The time to claim this ran out.",
+  claimReplaced: "Staff drew a new winner in your place, so this prize isn't yours to claim.",
   claimed: (prize: string, host: string) => `You claimed **${prize}**. ${host} will be in touch.`,
   claimedTicket: (prize: string, thread: string) => `You claimed **${prize}**. Your prize ticket is ${thread}. The staff will help you there.`,
   claimedRefused: (prize: string, refusal: string, host: string) => `You claimed **${prize}**. ${refusal} ${host} will be in touch.`,

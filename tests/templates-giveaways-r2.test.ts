@@ -198,6 +198,22 @@ test("N5 a blank prize is refused, with nothing posted", { skip, timeout: 120_00
   } finally { rig.close(); }
 });
 
+test("N6 a winner staff replaced who presses Claim is told so, not that the time ran out", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { claimTime: 3_600_000 });
+    const { post } = await start(rig, { duration: "1d" });
+    for (const user of [bo, cy]) ok(await rig.click("giveaways:join:1", { messageId: post, user }));
+    await rig.command("giveaway end");
+    const first = winners(rig)[0]!.user_id;
+    await rig.command("giveaway reroll", { member: first });
+    assert.equal(winners(rig).find(w => w.user_id === first)!.status, "replaced");
+    const pressed = await rig.click("giveaways:claim:1", { user: first === bo.id ? bo : cy });
+    assert.equal(said(pressed), "Staff drew a new winner in your place, so this prize isn't yours to claim.");
+    assert.equal(winners(rig).find(w => w.user_id === first)!.status, "replaced", "nothing changed");
+  } finally { rig.close(); }
+});
+
 // The draw order of S4's entrants: one entry each, so the draw picks the person at index floor(random() × people left)
 // of those left (user id order), and a resumed or fresh run with the same key picks the same.
 const SEED = "89abcdef0123456789abcdef01234567";
