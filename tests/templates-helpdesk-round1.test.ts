@@ -88,7 +88,7 @@ async function note(rig: TemplateRig, title: string, body: string, also = "") {
 const notes = (rig: TemplateRig) => rig.query<{ id: number; title: string; body: string; also: string; uses: number; helpful: number; unhelpful: number; source: string; source_file: string }>(
   "select id, title, body, also, uses, helpful, unhelpful, source, source_file from helpdesk_notes where guild_id = ? order by id", IDS.guildA);
 type QuestionRow = { id: number; user_id: string; text: string; status: string; mode: string; message_id: string; answer_id: string; card_id: string; people_at: number; rating: number; handed_at: number; quiet: number };
-const questions = (rig: TemplateRig) => rig.query<QuestionRow>("select * from helpdesk_questions where guild_id = ? order by id", IDS.guildA);
+const questions = (rig: TemplateRig) => rig.query<QuestionRow>("select *, json_extract(cards, '$[#-1][0]') as card_id from helpdesk_questions where guild_id = ? order by id", IDS.guildA);
 const lastQuestion = (rig: TemplateRig) => questions(rig).at(-1)!;
 const unansweredText = async (rig: TemplateRig) => textOf(lastMessage(await rig.command("faq unanswered")));
 
@@ -933,6 +933,58 @@ test("N5. at the notes cap an import says so in one sentence, and does not say i
     const said = text(replies(run)[0]);
     assert.doesNotMatch(said, /Made \*\*0\*\*/);
     assert.match(said, /^This server has 250 notes, the most I keep\. Remove some with `\/notes` first\./);
+  } finally { rig.close(); }
+});
+
+const cardsOfRow = (rig: TemplateRig) => JSON.parse(rig.query<{ cards: string }>("select cards from helpdesk_questions order by id desc limit 1")[0]!.cards) as Array<[string, string]>;
+
+test("C1. Tell staff 'each one' and then Ask the staff: the first card is greyed out, both cards belong to the question", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP], staffChannel: STAFF, unknownToStaff: "each", whenUnknown: "say" });
+    staffCy(rig);
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC.");
+    decide(rig, { asks: 0.95, answered: 0.1, best: ["none", 0.9], topic: 0.9 });
+    const run = await rig.message("can I bring my dog to the meetup?", { user: bo });
+    const unansweredCard = (sends(run, STAFF)[0] as { id: string }).id;
+    const question = lastQuestion(rig);
+    assert.deepEqual(cardsOfRow(rig), [[unansweredCard, "unanswered"]]);
+    const pressed = await rig.click(`helpdesk:staff:${question.id}`, { user: bo, messageId: question.answer_id });
+    const requestCard = (sends(pressed, STAFF)[0] as { id: string }).id;
+    assert.deepEqual(cardsOfRow(rig), [[unansweredCard, "unanswered"], [requestCard, "request"]]);
+    // The first card loses its buttons and says why.
+    const greyed = edits(pressed).find(edit => (edit as { messageId: string }).messageId === unansweredCard);
+    assert.ok(greyed, "the first card was edited");
+    assert.deepEqual(components(greyed.message), []);
+    assert.match(text(greyed), /They asked for a person too, so look for their help request\./);
+    // Each card works as the kind it is: Take on the request, Done on it; the request card's Answer saves a note.
+    const take = await rig.click(`helpdesk:card:take:${question.id}`, { user: cy, channel: STAFF, messageId: requestCard });
+    assert.match(text(edits(take)[0]), /^## 🙋 Bo needs help/m);
+    assert.match(text(edits(take)[0]), /Cy is on it\./);
+    // An old click on the first card still acts as an "I couldn't answer" card, not as a request.
+    const dismissed = await rig.click(`helpdesk:card:dismiss:${question.id}`, { user: cy, channel: STAFF, messageId: unansweredCard });
+    assert.match(text(edits(dismissed)[0]), /^## ❓ I couldn't answer Bo/m);
+    assert.equal(lastQuestion(rig).status, "dismissed");
+  } finally { rig.close(); }
+});
+
+test("C1. a help request Discord was too busy for is posted later, even when the question already has another card", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP], staffChannel: STAFF, unknownToStaff: "each", whenUnknown: "say" });
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC.");
+    decide(rig, { asks: 0.95, answered: 0.1, best: ["none", 0.9], topic: 0.9 });
+    rig.refuse.set(STAFF, "slow down: Discord is rate limiting this bot");
+    ok(await rig.message("can I bring my dog to the meetup?", { user: bo }));
+    const question = lastQuestion(rig);
+    assert.deepEqual(cardsOfRow(rig), [], "busy: no card yet");
+    const pressed = await rig.click(`helpdesk:staff:${question.id}`, { user: bo, messageId: question.answer_id });
+    ok(pressed);
+    assert.equal(rig.query<{ key: string }>("select key from core_timers where module = 'helpdesk' and kind = 'card' order by key").length, 2, "one timer for each card");
+    rig.refuse.delete(STAFF);
+    const first = await nextTimer(rig, "card");
+    assert.equal(sends(first, STAFF).length, 2);
+    assert.deepEqual(cardsOfRow(rig).map(([, kind]) => kind).sort(), ["request", "unanswered"]);
   } finally { rig.close(); }
 });
 

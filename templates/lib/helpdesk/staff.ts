@@ -14,6 +14,8 @@ import { saveNote, teach } from "./notes.ts";
 import { named, unansweredCard } from "./views.ts";
 
 export type CardKind = "request" | "unanswered" | "safety";
+/** A question's cards in the help requests channel, oldest first: each message's id and kind. */
+export const cardsOf = (row: Pick<Question, "cards">) => JSON.parse(row.cards || "[]") as Array<[string, CardKind]>;
 /** Refusals that mean the channel won't work until staff fix it: answers stop offering it until then. */
 const DOWN: readonly string[] = ["stopped", "not_added", "no_permission", "no_access", "gone"];
 
@@ -65,21 +67,31 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
   const mentions = [...people.map(person => userMention(person.user_id)), ...role].join(" ");
   const posted = await core.post({ guild, channel, purpose: kind }, cardMessage(core, guild, row, kind, mentions));
   if (posted.ok) {
-    await updateQuestion(ctx, guild, id, { card_id: posted.id, card_kind: kind });
+    const cards = cardsOf(row);
+    await updateQuestion(ctx, guild, id, { cards: JSON.stringify([...cards, [posted.id, kind]]) });
+    // A person asked for help: the "I couldn't answer" card for the same question has done its job, so its buttons go.
+    if (kind !== "unanswered") for (const [message, before] of cards) if (before === "unanswered") await closeCard(ctx, core, guild, channel, message, row);
     return "posted";
   }
   if (posted.problem === "busy") {
-    await core.timers.set({ guild, kind: "card", key: String(id), when: 30_000, data: kind });
+    await core.timers.set({ guild, kind: "card", key: `${id}-${kind}`, when: 30_000 });
     return "busy";
   }
   if (DOWN.includes(posted.problem)) await setStaffDown(ctx, guild, channel);
   return "refused";
 }
 
-/** A card Discord was too busy for: posted now (or, busy again, in another 30 s). */
+/** An "I couldn't answer" card made moot by a help request: greyed, no buttons. Best effort, since it is only tidying. */
+async function closeCard(ctx: Ctx, core: HelpdeskCore, guild: string, channel: string, message: string, row: Question): Promise<void> {
+  const next = { ...row, card_done: 1, card_lines: JSON.stringify([...(JSON.parse(row.card_lines || "[]") as string[]), COPY.cardSuperseded]) };
+  await ctx.discord.edit(message, cardMessage(core, guild, next, "unanswered"), channel).catch(() => undefined);
+}
+
+/** A card Discord was too busy for (`<question>-<kind>`): posted now, unless it was posted since (or, busy again, in another 30 s). */
 export async function cardTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
-  const row = await getQuestion(ctx, timer.guild, Number(timer.key));
-  if (row && !row.card_id) await postCard(ctx, core, timer.guild, row.id, timer.data as CardKind, await core.settings(timer.guild));
+  const [id, kind] = timer.key.split("-") as [string, CardKind];
+  const row = await getQuestion(ctx, timer.guild, Number(id));
+  if (row && !cardsOf(row).some(([, posted]) => posted === kind)) await postCard(ctx, core, timer.guild, row.id, kind, await core.settings(timer.guild));
 }
 
 /** A button on a card in the help requests channel (`helpdesk:card:<action>[:<question>]`): staff only. */
@@ -95,15 +107,16 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
   }
   if (action === "list") return void (await ctx.reply({ ...(await unansweredCard(ctx, guild, 0)), ephemeral: true }));
   const row = await getQuestion(ctx, guild, Number(id));
-  // The card must be this question's own (an old card never acts on another question).
-  if (!row || row.card_id !== event.message?.id) return void (await say(COPY.gone));
+  // The card must be one of this question's own (an old card never acts on another question).
+  const kind = row ? cardsOf(row).find(([message]) => message === event.message?.id)?.[1] : undefined;
+  if (!row || !kind) return void (await say(COPY.gone));
   const staff = escapeMarkdown(event.user.name);
   const lines = JSON.parse(row.card_lines || "[]") as string[];
   /** The card with more lines (and changes), saved, then shown. */
   const update = async (added: string[], change: { card_done?: number; claimed_by?: string; status?: string }) => {
     const next = { ...row, ...change, card_lines: JSON.stringify([...lines, ...added]) };
     await updateQuestion(ctx, guild, row.id, { card_lines: next.card_lines, ...change });
-    if (event.message) await ctx.discord.edit(event.message.id, cardMessage(core, guild, next, (row.card_kind || "request") as CardKind));
+    if (event.message) await ctx.discord.edit(event.message.id, cardMessage(core, guild, next, kind));
   };
   if (action === "take") return update(row.claimed_by ? [] : [fillTemplate(COPY.onIt, { staff })], row.claimed_by ? {} : { claimed_by: event.user.name });
   if (action === "done") return update([fillTemplate(COPY.doneBy, { staff })], { card_done: 1 });

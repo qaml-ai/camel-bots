@@ -163,6 +163,7 @@ export const COPY = {
   answeredBy: "-# Answered by {staff}.",
   savedAsNote: "-# Saved as a note.",
   doneBy: "-# Done by {staff}.",
+  cardSuperseded: "-# They asked for a person too, so look for their help request.",
   dismissedBy: "-# Dismissed by {staff}.",
   take: "I'll take it",
   answer: "Answer",

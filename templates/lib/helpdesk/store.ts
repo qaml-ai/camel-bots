@@ -22,8 +22,8 @@ export const MIGRATIONS = [
     norm text not null, status text not null, mode text not null default '', quiet integer not null default 0,
     notes text not null default '[]', best integer not null default 0, best_conf real not null default 0,
     answer_id text not null default '', answer text not null default '',
-    prompt text not null default '', rating integer not null default 0, card_id text not null default '',
-    card_kind text not null default '', card_lines text not null default '[]', card_done integer not null default 0,
+    prompt text not null default '', rating integer not null default 0, cards text not null default '[]',
+    card_lines text not null default '[]', card_done integer not null default 0,
     claimed_by text not null default '', staff_answer text not null default '', people_at integer not null default 0,
     handed_at integer not null default 0, handoff_at integer not null default 0, asked_at integer not null, answered_at integer not null default 0,
     primary key (guild_id, id))`,
@@ -51,12 +51,13 @@ export interface Note {
  * A question someone asked, from the check to its end. `status`: waiting, answering, answered, quoted, unsure, unknown
  * (those two are the unanswered list), handed (passed to the staff), staff (only they can do it), safety, limited,
  * dismissed, removed. `mode`: what it posted: notes, general, quote, reply (a fixed one), private, agent ("" nothing).
- * `quiet`: asked in a help channel without addressing the bot. `card_*`: its card in the help requests channel.
+ * `quiet`: asked in a help channel without addressing the bot. `cards`: its cards in the help requests channel, as JSON
+ * [message id, kind] pairs (staff.ts); `card_lines` and `card_done`: what staff did, shown on each.
  */
 export interface Question {
   id: number; user_id: string; user_name: string; channel_id: string; message_id: string; text: string; norm: string;
   status: string; mode: string; quiet: number; notes: string; best: number; best_conf: number; answer_id: string;
-  answer: string; prompt: string; rating: number; card_id: string; card_kind: string; card_lines: string; card_done: number;
+  answer: string; prompt: string; rating: number; cards: string; card_lines: string; card_done: number;
   claimed_by: string; staff_answer: string; people_at: number; handed_at: number; handoff_at: number; asked_at: number;
 }
 

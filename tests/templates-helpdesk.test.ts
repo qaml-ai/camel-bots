@@ -96,7 +96,7 @@ async function note(rig: TemplateRig, title: string, body: string, also = "") {
 const notes = (rig: TemplateRig) => rig.query<{ id: number; title: string; body: string; uses: number; helpful: number; unhelpful: number; source_message: string; source: string }>(
   "select id, title, body, uses, helpful, unhelpful, source_message, source from helpdesk_notes where guild_id = ? order by id", IDS.guildA);
 const questions = (rig: TemplateRig) => rig.query<{ id: number; user_id: string; status: string; mode: string; message_id: string; answer_id: string; people_at: number; rating: number; handed_at: number; card_id: string }>(
-  "select id, user_id, status, mode, message_id, answer_id, people_at, rating, handed_at, card_id from helpdesk_questions where guild_id = ? order by id", IDS.guildA);
+  "select id, user_id, status, mode, message_id, answer_id, people_at, rating, handed_at, json_extract(cards, '$[#-1][0]') as card_id from helpdesk_questions where guild_id = ? order by id", IDS.guildA);
 const lastQuestion = (rig: TemplateRig) => questions(rig).at(-1)!;
 const unansweredText = async (rig: TemplateRig) => textOf(lastMessage(await rig.command("faq unanswered")));
 
