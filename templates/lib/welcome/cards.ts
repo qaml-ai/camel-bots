@@ -2,7 +2,7 @@
 // raid), and the Start here card staff post; and the small layout helpers every panel here uses. The words are
 // config.ts's COPY.
 import type { Button, CommandEvent, Ctx, InteractionEvent, LayoutComponent, LayoutContainer, LayoutMessage, Row, ServerInfo } from "camel-bots";
-import { channelMention, escapeMarkdown, fillTemplate, formatNumber, joinList, roleMention, userMention } from "../core/index.ts";
+import { channelMention, errorText, escapeMarkdown, fillTemplate, formatNumber, isBusy, joinList, roleMention, userMention } from "../core/index.ts";
 import { ACCENT, COPY, EXTRA_BUTTONS, GALLERY_MAX, MILESTONES, ROLE_PINGS, WELCOME_LINES, WELCOME_TEXT } from "./config.ts";
 import type { WelcomeSettings } from "./settings.ts";
 import { getState, listMenus, type State } from "./store.ts";
@@ -25,14 +25,23 @@ export function box(parts: ReadonlyArray<Part | null | false>, ephemeral = false
 /** A short private answer, as a card. */
 export const say = (words: string, ...rows: Row[]) => box([text(words), ...rows], true);
 
+/**
+ * A last reply or edit. Discord or camel saying wait (isBusy) doesn't fail it: a press that gave a role or posted a card
+ * has done it, and failing the event would undo what it wrote (and a second press would post a second card).
+ */
+export async function kept(act: () => Promise<unknown>): Promise<void> {
+  try {
+    await act();
+  } catch (error) {
+    if (!isBusy(error)) throw error;
+    console.warn(`[welcome] an answer waited for Discord or camel and was not sent: ${errorText(error)}`);
+  }
+}
+
 /** Answer a press: the private message it is on edited in place (a panel, a picker), else a new private reply. */
 export async function answer(event: InteractionEvent | CommandEvent, ctx: Ctx, message: LayoutMessage, inPlace = true): Promise<void> {
   const on = "message" in event ? event.message : undefined;
-  if (!inPlace || !on) {
-    await ctx.reply({ ...message, ephemeral: true });
-    return;
-  }
-  await ctx.discord.edit(on.id, message);
+  await kept(() => (!inPlace || !on ? ctx.reply({ ...message, ephemeral: true }) : ctx.discord.edit(on.id, message)));
 }
 
 /** A picker's starting picks: none at all when there are none (Discord refuses an empty list). */

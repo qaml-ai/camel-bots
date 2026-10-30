@@ -8,7 +8,7 @@ import { formatNumber, plural, privately } from "../core/index.ts";
 import { COPY } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings } from "./settings.ts";
 import { LOG_READ, addLogLine, dropLogLines, getJoin, getState, setState, waitingLogLines, writeState, type LogLine } from "./store.ts";
-import { box, button, text, type Part } from "./cards.ts";
+import { box, button, kept, text, type Part } from "./cards.ts";
 import { welcome } from "./batch.ts";
 
 const MINUTE = 60_000;
@@ -102,5 +102,5 @@ export async function welcomeByName(event: InteractionEvent, ctx: Ctx, core: Wel
     : join.left_at !== null ? "They left, so there's nobody to welcome now."
     : join.state !== "hidden" ? "They've been welcomed by name already." : "";
   if (!refused && join) await welcome(ctx, core, guild, { id: user, name: join.name, avatar: join.avatar }, join.joined_at, { named: true });
-  await ctx.reply(privately(refused || "Done. I welcomed them by name."));
+  await kept(() => ctx.reply(privately(refused || "Done. I welcomed them by name.")));
 }

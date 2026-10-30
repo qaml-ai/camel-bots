@@ -66,7 +66,10 @@ async function joinRoleRefused(ctx: Ctx, core: WelcomeCore, guild: string, setti
   await setState(ctx, guild, { roleProblem: role });
   if (!settings.logChannel || (await core.cooldown(guild, role, "log-role", HOUR)) > 0) return;
   // A post's role mention could ping it: the log names the role instead.
-  const name = (await ctx.discord.listRoles(guild)).find(found => found.id === role)?.name ?? "a role";
+  const name = await ctx.discord.listRoles(guild).then(found => found.find(one => one.id === role)?.name ?? "a role", error => {
+    if (isBusy(error)) return "a role";
+    throw error;
+  });
   await logLine(ctx, core, guild, settings, "role", user, `⚠️ I couldn't give @${escapeMarkdown(name)} to ${userMention(user)}. Move my role above it in Server Settings > Roles.`);
 }
 

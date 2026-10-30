@@ -992,3 +992,70 @@ test("a preset whose role can't be made because Discord says wait saves no half 
     assert.equal(rig.query("select * from welcome_menus").length, 1);
   } finally { rig.close(); }
 });
+
+// ---- Nothing after a change that can't be undone throws a wait ----
+
+test("B3: a join whose refused role is named for the join log while Discord says wait still welcomes the person", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    setWelcome(rig, { autoRoles: [IDS.roleA], logChannel: LOG });
+    rig.refuseRoles.set(IDS.roleA, "Missing Permissions (50013)");
+    rig.refusals.set("listRoles", BACKLOG);
+    const run = await rig.member("join", { user: cy });
+    ok(run);
+    assert.equal(joinRow(rig, cy.id)!.state, "welcomed");
+    assert.equal(cards(rig).length, 1);
+    assert.equal(stateOf(rig).roleProblem, IDS.roleA);
+    rig.refusals.delete("listRoles");
+    const log = sent(await fire(rig, "log"), LOG).map(textOf).join("\n");
+    assert.match(log, new RegExp(`⚠️ I couldn't give @a role to <@${cy.id}>`));
+  } finally { rig.close(); }
+});
+
+test("B3: an answer that waits for Discord (I agree, Say hi, Welcome them by name) doesn't undo the card or the role it follows", { skip, timeout: 60_000 }, async () => {
+  // I agree: the edit that answers the press waits, after the role and the card.
+  const rig = await open();
+  try {
+    setWelcome(rig, { when: "rules", agreeRole: IDS.roleA });
+    patchState(rig, { rules: ["Be kind."] });
+    await rig.member("join", { user: cy });
+    world.joinedAt.set(cy.id, Date.now());
+    const shown = await rig.click("welcome:rules", { user: cy });
+    const rulesId = lastReplyId(shown)!.id;
+    rig.refusals.set(`edit:${rulesId}`, SLOW);
+    const agreed = await rig.click("welcome:agree", { messageId: rulesId, user: cy });
+    ok(agreed);
+    assert.equal(cards(rig).length, 1);
+    assert.equal(roleHeld(rig, cy.id, IDS.roleA), true);
+    assert.equal(joinRow(rig, cy.id)!.state, "welcomed");
+    rig.refusals.delete(`edit:${rulesId}`);
+    await settle(rig);
+    assert.equal(cards(rig).length, 1, "still one card");
+    const again = await rig.click("welcome:agree", { messageId: rulesId, user: cy });
+    assert.match(textOf(lastMessage(again)), /You've already agreed\. Thanks!/);
+
+    // Say hi: the private thank-you waits; the name is on the card and in the database.
+    const card = cards(rig)[0]!;
+    rig.refusals.set("reply", SLOW);
+    const hi = await rig.click("welcome:hi", { messageId: card, channel: WELCOME, user: bo });
+    ok(hi);
+    assert.deepEqual(JSON.parse(rig.query<{ data: string }>("select data from welcome_cards where message_id = ?", card)[0]!.data).hi.map(([user]: [string]) => user), [bo.id]);
+    rig.refusals.delete("reply");
+
+    // Welcome them by name: the reply waits, and the card they were left off is posted once.
+    setWelcome(rig, { logChannel: LOG, when: "auto" });
+    names(rig, { is: 0.99 });
+    quiet(rig);
+    const rude = who(81, "Rude Name");
+    await rig.member("join", { user: rude });
+    const log = await fire(rig, "log");
+    const button = String(components(sent(log, LOG)[0]).find(found => String(found.customId).startsWith("welcome:log:name:"))!.customId);
+    const before = cards(rig).length;
+    quiet(rig);
+    rig.refusals.set("reply", SLOW);
+    const named = await rig.click(button, { messageId: sentIds(log, LOG)[0]!, channel: LOG });
+    ok(named);
+    assert.equal(cards(rig).length, before + 1);
+    assert.match(cardTexts(rig).at(-1)!, /## Welcome, Rude Name!/);
+  } finally { rig.close(); }
+});

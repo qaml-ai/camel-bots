@@ -8,7 +8,7 @@ import { fillTemplate, fitMessage, privately } from "../core/index.ts";
 import { COPY, HI_EDIT_GAP_MS } from "./config.ts";
 import type { WelcomeCore } from "./settings.ts";
 import { getCard, getJoin, saveCard, type Card } from "./store.ts";
-import { footText, withFoot } from "./cards.ts";
+import { footText, kept, withFoot } from "./cards.ts";
 import { looksLikeAd, shownName } from "./names.ts";
 import { orLater, unlessBusy } from "./later.ts";
 
@@ -40,7 +40,7 @@ export async function sayHi(event: InteractionEvent, ctx: Ctx, core: WelcomeCore
     }
     await saveCard(ctx, guild, id, card);
   }
-  await ctx.reply(privately(group ? COPY.hiDoneGroup : fillTemplate(COPY.hiDone, { name })));
+  await kept(() => ctx.reply(privately(group ? COPY.hiDoneGroup : fillTemplate(COPY.hiDone, { name }))));
 }
 
 /** The card's foot with everyone who said hi so far. Throws when Discord says wait. */
