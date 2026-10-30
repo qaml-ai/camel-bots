@@ -2,8 +2,8 @@
 // time zone): each run sets its next one first, then checks it is the chosen local hour (a time zone may have changed
 // under it), then posts. Answers are private, one try each, with a streak counted by day number.
 import type { Ctx, LayoutMessage, Row } from "camel-bots";
-import { COLORS, card, channelMention, errorText, escapeMarkdown, localDate, nextRepeat, timestamp, userMention, zonedParts, type Timer } from "../core/index.ts";
-import { AI_CHECKS_A_DAY, AI_NEEDS_MS, DAILY_POINTS, NOTIFY_MAX, POST_AGAIN_MS, POST_TRIES, TRIVIA_CHAMPION } from "./config.ts";
+import { COLORS, card, channelMention, errorText, escapeMarkdown, isBusy, localDate, nextRepeat, timestamp, userMention, zonedParts, type Timer } from "../core/index.ts";
+import { AI_BUSY_TRIES, AI_BUSY_WAIT_MS, AI_CHECKS_A_DAY, AI_NEEDS_MS, DAILY_POINTS, NOTIFY_MAX, POST_AGAIN_MS, POST_TRIES, TRIVIA_CHAMPION } from "./config.ts";
 import { COPY, DIFFICULTY_NAMES } from "./copy.ts";
 import { aiTrouble, judgeGuesses, writeQuestions } from "./ai.ts";
 import { codeMatches, normalize } from "./judge.ts";
@@ -228,7 +228,7 @@ async function moveChampionRole(ctx: Ctx, core: TriviaCore, guild: string, role:
 }
 
 /** The `gen` timer for the daily question: a batch on the daily topic, a day ahead. */
-export async function writeDaily(ctx: Ctx, core: TriviaCore, guild: string): Promise<void> {
+export async function writeDaily(ctx: Ctx, core: TriviaCore, guild: string, tried = 0): Promise<void> {
   const settings = await core.settings(guild);
   if (settings.dailySource !== "topic" || !settings.dailyTopic) return;
   if (core.timeLeft() < AI_NEEDS_MS) return void (await core.timers.set({ guild, kind: "gen", key: "daily", when: 1_000 }));
@@ -239,5 +239,7 @@ export async function writeDaily(ctx: Ctx, core: TriviaCore, guild: string): Pro
     await addQuestions(ctx, "", written.map(item => ({ ...item, source: "ai" as const, topic, language: settings.language, by: "ai" })), Date.now());
   } catch (error) {
     core.log(`couldn't write daily questions about "${settings.dailyTopic}": ${errorText(error)}`);
+    // Busy: the same batch again in a few seconds, twice at most. A day's question isn't needed until tomorrow.
+    if (isBusy(error) && tried < AI_BUSY_TRIES) await core.timers.set({ guild, kind: "gen", key: "daily", when: AI_BUSY_WAIT_MS, data: { round: "", again: tried + 1 } });
   }
 }

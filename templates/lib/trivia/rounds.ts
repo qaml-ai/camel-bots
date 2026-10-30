@@ -5,7 +5,7 @@
 import type { Ctx, LayoutMessage } from "camel-bots";
 import { card, channelMention, errorText, escapeMarkdown, isBusy, joinList, localDate, privately, STOP, type Stop, type Timer } from "../core/index.ts";
 import {
-  AI_BATCH, AI_BATCHES, AI_CHECKS_A_DAY, AI_CHECKS_A_PERSON, AI_CHECKS_A_QUESTION, AI_MIN, AI_NEEDS_MS, BUSY_AGAIN_MS, CLOSE_EARLY, CLOSE_EARLY_MS, GAP_MS,
+  AI_BATCH, AI_BATCHES, AI_CHECKS_A_DAY, AI_CHECKS_A_PERSON, AI_CHECKS_A_QUESTION, AI_MIN, AI_BUSY_TRIES, AI_BUSY_WAIT_MS, AI_NEEDS_MS, BUSY_AGAIN_MS, CLOSE_EARLY, CLOSE_EARLY_MS, GAP_MS,
   GRACE_MS, LOBBY_MS, MAX_ROUNDS, POINTS, POST_AGAIN_MS, POST_TRIES, QUIET_STOP, SETTLE_MS, SPEED_SHARE, STREAK_BONUS, STREAK_FROM, STUCK_MS, TYPED_EXTRA_MS,
 } from "./config.ts";
 import { COPY } from "./copy.ts";
@@ -122,7 +122,13 @@ export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, optio
     if (settings.aiRounds === 0) return void (await say(COPY.aiOff));
     if ((await usageToday(ctx, guild, localDate(now, zone))).ai_rounds >= settings.aiRounds) return void (await say(COPY.aiUsedUp(settings.aiRounds)));
     const [cached] = await ctx.sql.query<{ count: number }>("select count(*) as count from trivia_questions where guild_id = '' and topic = ? and language = ?", topicKey(choice.topic), settings.language);
-    if (!cached?.count && (await topicIsFine(ctx, choice.topic)) === false) return void (await say(COPY.topicRefused));
+    if (!cached?.count) {
+      // A topic nobody could check is never played: busy asks to try again, the budget turns AI rounds off for the day.
+      const fine = await topicIsFine(ctx, choice.topic);
+      if (fine === false) return void (await say(COPY.topicRefused));
+      if (fine === "busy") return void (await say(COPY.topicBusy));
+      if (fine === "budget") return void (await say(COPY.aiOffToday));
+    }
   }
   const blankMessages = (await ctx.kv.get<boolean>(`trivia:blank:${guild}`)) === true;
   const mode = blankMessages ? "buttons" : options.mode === "typed" || options.mode === "buttons" ? options.mode : settings.answerMode;
@@ -203,6 +209,12 @@ export async function writeForRound(ctx: Ctx, core: TriviaCore, guild: string, c
       await addToRound(ctx, round, fresh.slice(0, round.want - have - cached.length), now);
     } catch (error) {
       core.log(`couldn't write questions about "${round.topic}": ${errorText(error)}`);
+      // Busy (slow down, briefly out): the same batch again in a few seconds, twice at most, before the bank.
+      const again = (step.again ?? 0) + 1;
+      if (isBusy(error) && again <= AI_BUSY_TRIES) {
+        if (round.state === "writing") await setRound(ctx, round, { due_at: now + AI_BUSY_WAIT_MS + STUCK_MS / 2 });
+        return void (await core.timers.set({ guild, kind: "gen", key: channel, when: AI_BUSY_WAIT_MS, data: { ...step, again } }));
+      }
       failed = true;
     }
     await setRound(ctx, round, { batches: round.batches + 1 });
@@ -231,7 +243,7 @@ async function fallBack(ctx: Ctx, core: TriviaCore, round: Round, now: number): 
   await clearChannel(ctx, round.guild_id, round.channel_id);
   const { questions } = await pickQuestions(ctx, round.guild_id, { from: "bank", category: "mixed" }, round.want, round.difficulty, round.mode === "typed");
   await addToRound(ctx, round, questions, now);
-  await setRound(ctx, round, { source: "bank", total: questions.length, state: "lobby", due_at: now + 1_000, note: COPY.aiFailed(round.topic) });
+  await setRound(ctx, round, { source: "bank", total: questions.length, state: "lobby", due_at: now + 1_000, note: COPY.aiFailed(escapeMarkdown(round.topic)) });
   await core.timers.set({ guild: round.guild_id, kind: "ask", key: round.channel_id, when: 1_000, data: { round: round.round_id } });
   await editLobby(ctx, core, round);
 }

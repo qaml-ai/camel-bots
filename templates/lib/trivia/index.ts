@@ -130,7 +130,7 @@ export default defineModule({
     if (timer.kind === "show") return showAgain(ctx, core, timer);
     if (timer.kind === "end") return endAgain(ctx, core, timer);
     if (timer.kind === "pay") return payAgain(ctx, core, timer);
-    if (timer.kind === "gen") return timer.key === "daily" ? writeDaily(ctx, core, timer.guild) : writeForRound(ctx, core, timer.guild, timer.key, step);
+    if (timer.kind === "gen") return timer.key === "daily" ? writeDaily(ctx, core, timer.guild, step.again ?? 0) : writeForRound(ctx, core, timer.guild, timer.key, step);
     if (timer.kind === "ask") return askNext(ctx, core, timer.guild, timer.key, step);
     if (timer.kind === "hint") return hint(ctx, core, timer.guild, timer.key, step);
     if (timer.kind === "settle") return settle(ctx, core, timer.guild, timer.key, step);

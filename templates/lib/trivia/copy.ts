@@ -22,6 +22,8 @@ export const COPY = {
   aiOff: "AI rounds are off in this server. Pick a category instead.",
   aiUsedUp: (rounds: number) => `This server has used its ${n(rounds)} AI rounds for today. Pick a category instead, or try again tomorrow.`,
   topicRefused: "I can't make questions about that topic. Try another one.",
+  topicBusy: "I couldn't check that topic just now. Try again in a minute.",
+  aiOffToday: "AI rounds are off for today. Pick a category instead, or try again tomorrow.",
   noOwn: (questions: string) => `This server has no questions of its own yet. Staff add them with ${cmd(questions)}.`,
 
   // The lobby

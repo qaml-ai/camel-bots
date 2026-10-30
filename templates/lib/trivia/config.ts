@@ -42,6 +42,9 @@ export const POST_TRIES = 12;
 export const AI_BATCH = 7;
 export const AI_BATCHES = 4;
 export const AI_MIN = 3;
+/** A busy AI writer (slow down, briefly out) is asked again after this long, this many times at most, before the bank is played. */
+export const AI_BUSY_WAIT_MS = 5_000;
+export const AI_BUSY_TRIES = 2;
 /** Writing needs this much of the event left (ctx.ai holds the bot while it writes); else it waits a second. */
 export const AI_NEEDS_MS = 15_000;
 /** AI checks of typed answers: a server a day, a question, a person a question. Flood guards: one costs ~$0.00001. */
