@@ -5,11 +5,13 @@ the commit out to ECS. Nothing else gates a deploy: no PRs, no branch protection
 
 ## The pipeline
 
-The five CI checks start together in one matrix. Test, camelrun, web and e2e use `blacksmith-16vcpu-ubuntu-2404`
-for ready PRs from this repository and for main. Draft and fork PRs use `ubuntu-latest`, with four
+The five CI checks start together in one matrix. Test and camelrun use `blacksmith-16vcpu-ubuntu-2404`;
+web and e2e use `blacksmith-8vcpu-ubuntu-2404` for ready PRs from this repository and for main.
+Branch dispatches use the same Blacksmith sizes. Draft and fork PRs use `ubuntu-latest`, with four
 concurrent test files per shard. Marking a PR ready runs CI again on Blacksmith. Required job names stay the same.
 New pushes cancel older runs on the same ref, including main. A failure cancels the other checks on PRs and
-branch dispatches; main keeps all checks running to collect failures. Runner sizes and test parallelism are unchanged.
+branch dispatches; main keeps all checks running to collect failures. Test parallelism stays at sixteen files per shard
+on Blacksmith; browser checks still use two workers.
 
 On main, a short GitHub-hosted lookup checks for `ci-tested-tree-<tree SHA>` artifacts from this repository's
 successful PR or branch CI runs. Test shard 1 records the tree actually checked out (the merge tree on PRs),
@@ -94,6 +96,40 @@ The 2026-10-19 branch trial ran the final two-shard Blacksmith setup in 75 s and
 branch dispatches skipped the main-only image job and Deploy; they do not measure production deployment time.
 [Blacksmith run](https://github.com/qaml-ai/camel-bots/actions/runs/39358025819),
 [GitHub comparison](https://github.com/qaml-ai/camel-bots/actions/runs/39358030766).
+
+### Smaller web and browser runners (2026-10-30)
+
+Four successful main runs used 16 vCPUs for every check. Times below include job setup and cleanup;
+slack is the time from that job finishing until the last CI job finished, including the image job.
+
+| CI run | web | web slack | e2e | e2e slack | longest job |
+|---|---|---|---|---|---|
+| [41055147978](https://github.com/qaml-ai/camel-bots/actions/runs/41055147978) | 20 s | 116 s | 40 s | 96 s | test (1), 135 s |
+| [40993978111](https://github.com/qaml-ai/camel-bots/actions/runs/40993978111) | 21 s | 78 s | 36 s | 65 s | test (1), 99 s |
+| [40993118552](https://github.com/qaml-ai/camel-bots/actions/runs/40993118552) | 20 s | 59 s | 41 s | 38 s | test (1), 81 s |
+| [40992309960](https://github.com/qaml-ai/camel-bots/actions/runs/40992309960) | 20 s | 68 s | 35 s | 54 s | image, 97 s |
+
+These web/e2e jobs queued for 6-8 s and set up in 0-2 s. The latest logs show warm npm and Chromium caches:
+about 56 MB and 280 MB, with restores under 2 s. Web's 68 unit-test files took 1.24 s; its remaining work is
+sequential API generation, dependency installation, typecheck and build. E2e ran 17 smoke and 19 production-build
+checks with two workers. This supports trying 8 vCPUs (32 GB RAM), while retaining 16 for both test shards and
+camelrun's possible cold Rust build. CPU and peak-memory profiles were not available. Cache misses and future
+suite growth can use the measured slack; these warm runs do not establish a worst-case bound.
+
+[Supported labels](https://docs.blacksmith.sh/blacksmith-runners/overview) and
+[pricing](https://www.blacksmith.sh/pricing) were checked on 2026-10-30. The published base x64 price is $0.004
+per 2-vCPU minute; the docs describe proportional vCPU usage. Assuming proportional prices, 16 and 8 vCPUs
+cost $0.032 and $0.016 per minute. With each job rounded up to a whole minute, and web/e2e each remaining under
+60 s, the model saves $0.032 per full Blacksmith matrix: about 14-17% of these runs' Blacksmith compute cost.
+If e2e crosses 60 s but web stays below it, savings fall to $0.016. Exact invoice rounding, organization discounts,
+free credits and actual smaller-runner durations have not been verified; this is a conditional estimate, not a
+measured bill reduction. Draft/fork runs and main runs reusing an earlier pass do not have these savings.
+
+Before merging a sizing change, dispatch CI on its branch and compare web/e2e completion with the unchanged
+test gate, checking cache status and queue time as well as job time. A draft PR's CI uses GitHub-hosted runners
+and cannot validate Blacksmith sizing. Branch dispatches skip image and Deploy, so they establish check timing
+only. Confirm push-to-deployed latency on subsequent main runs; if either smaller job sets the gate, restore
+that matrix row to 16 vCPUs. Keep required checks and browser workers intact.
 
 ## When main is red
 
