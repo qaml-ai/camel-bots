@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import type { DecisionItem } from "../src/types.ts";
 import { IDS, type Run, type TemplateRig } from "./template-harness.ts";
 import {
-  A, ADA, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, fireTimers, jobs, message, newAccount, pastStrike, replyText, rigWith, setRow,
-  setStaff, skip,
+  A, ADA, all, BO, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, fireTimers, jobs, message, newAccount, pastStrike, replyText, rigWith, setStaff, skip,
+  TIMED_OUT,
 } from "./templates-moderation-rig.ts";
 
 /** A run's platform calls, as camel-bots counts them toward its 1,000 (every ctx.sql, ctx.discord and ctx.decide call). */
@@ -110,5 +110,215 @@ test("B1: when the run's platform calls run low, the batch starts no more hits a
     assert.equal(asked.length, askedBefore, "the AI isn't asked about them again");
     assert.equal(userIds(rig, 1099).length, 100);
     assert.equal(new Set(userIds(rig, 1099)).size, 100);
+  } finally { rig.close(); }
+});
+
+// ── S1, S2: unbanning takes Ban Members, and a refused unban isn't recorded as done ──
+
+/** A member of the staff role with no Discord permissions of their own: Manage Messages in spirit, never Ban Members. */
+const helperIn = (rig: TemplateRig) => {
+  setStaff(rig, [IDS.roleA]);
+  const helper = newAccount(400, "Helper");
+  rig.roles.set(helper.id, new Set([IDS.roleA]));
+  return helper;
+};
+const dmTexts = (run: Run) => calls(run, "dm").map(call => JSON.stringify(call.args[1]));
+const jobTexts = (rig: TemplateRig, kind: string) => jobs(rig, kind).map(job => JSON.stringify(JSON.parse(job.data).message));
+/** Cy's strike for a rude word (a ban at 2 strikes), the ban made, and the queue emptied: the strike's case and the ban's. */
+async function bannedByStep(rig: TemplateRig) {
+  decideWith(rig, {});
+  pastStrike(rig, IDS.cy, 2, 500);
+  await message(rig, "you absolute retard", { user: CY, channel: A });
+  const strike = cases(rig, IDS.cy).find(c => c.case_id !== 500)!;
+  assert.deepEqual(calls(all(await fireTimers(rig, "queue")), "ban").map(call => call.args[1]), [IDS.cy]);
+  rig.exec("delete from core_queue");
+  return { strike, ban: cases(rig, IDS.cy).find(c => c.kind === "ban")! };
+}
+const status = (rig: TemplateRig, id: number) => cases(rig, IDS.cy).find(c => c.case_id === id)!.status;
+
+test("S1 (P1): Undo on a strike card whose step banned them, by a helper without Ban Members: the strike goes, the ban stays, and they're told so", { skip, timeout: 60_000 }, async () => {
+  for (const [who, mayUnban] of [["helper", false], ["owner", true]] as const) {
+    const rig = await rigWith(["moderation"], { steps: "2 = ban" });
+    try {
+      const helper = helperIn(rig);
+      const { strike, ban } = await bannedByStep(rig);
+      const run = await rig.click(`moderation:undo:${strike.case_id}`, { messageId: strike.card_id, user: who === "helper" ? helper : ADA });
+      assert.equal(calls(run, "unban").length, mayUnban ? 1 : 0, who);
+      assert.equal(status(rig, strike.case_id), "undone", `${who}: the strike goes either way`);
+      assert.equal(status(rig, ban.case_id), mayUnban ? "undone" : "right", `${who}: the ban's case`);
+      if (mayUnban) assert.match(replyText(run), /they're unbanned/i);
+      else {
+        assert.match(replyText(run), /They're still banned\. Unbanning needs Ban Members\./);
+        assert.doesNotMatch(replyText(run), /they're unbanned/i);
+        assert.doesNotMatch(jobTexts(rig, "dm").join("\n"), /unbanned/i, "they aren't told they're unbanned");
+      }
+    } finally { rig.close(); }
+  }
+});
+
+test("S1 (P1): Accept on that strike's appeal, by a helper without Ban Members: the ban stays, and the member's answer doesn't say unbanned", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { steps: "2 = ban", appeals: "on" });
+  try {
+    const helper = helperIn(rig);
+    const { strike, ban } = await bannedByStep(rig);
+    assert.match(replyText(await rig.click(`moderation:appeal:${IDS.guildA}:${strike.case_id}`, { user: CY, modal: "moderation-appeal", fields: { what: "it was a joke", why: "sorry" } })), /Your appeal is with the staff/);
+    const run = await rig.click(`moderation:acc:${strike.case_id}`, { user: helper, modal: "moderation-answer", fields: { note: "" } });
+    assert.equal(calls(run, "unban").length, 0);
+    assert.match(replyText(run), /They're still banned\. Unbanning needs Ban Members\./);
+    assert.equal(status(rig, ban.case_id), "right");
+    assert.equal(status(rig, strike.case_id), "accepted", "the strike goes");
+    assert.doesNotMatch(dmTexts(run).join("\n"), /unbanned/i);
+  } finally { rig.close(); }
+});
+
+test("S2 (P3): a busy unban on Undo of a step's ban: staff are told it didn't happen and what to do, the ban's case stands, and /unban works after", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { steps: "2 = ban" });
+  try {
+    const { strike, ban } = await bannedByStep(rig);
+    rig.refusals.set("unban", "Discord rate limited this request (try it again later)");
+    const run = await rig.click(`moderation:undo:${strike.case_id}`, { messageId: strike.card_id, user: ADA });
+    const said = replyText(run);
+    assert.match(said, /They're still banned\./);
+    assert.doesNotMatch(said, /try again in a moment|they're unbanned/i, "nothing promises a retry that never comes");
+    assert.match(said, /Discord asked the bot to wait\. Use \/(mod )?unban in a minute\./);
+    assert.equal(status(rig, ban.case_id), "right", "History still shows the ban");
+    assert.doesNotMatch(jobTexts(rig, "dm").join("\n"), /unbanned/i);
+    rig.refusals.delete("unban");
+    const unban = await rig.command("mod unban", { member: IDS.cy });
+    assert.equal(calls(unban, "unban").length, 1);
+    assert.match(replyText(unban), /Unbanned/);
+  } finally { rig.close(); }
+});
+
+test("S2: Undo on a staff ban whose unban Discord refused: the case is back, and the same button works once Discord will", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"]);
+  try {
+    decideWith(rig, {});
+    assert.match(replyText(await rig.command("mod ban", { member: IDS.cy, reason: "spam" })), /Banned/);
+    const ban = cases(rig, IDS.cy).find(c => c.kind === "ban")!;
+    rig.refusals.set("unban", "Discord rate limited this request (try it again later)");
+    const refused = await rig.click(`moderation:sundo:${ban.case_id}`, { messageId: ban.card_id, user: ADA });
+    assert.equal(replyText(refused), "Discord asked the bot to wait. Press Undo again in a minute.");
+    assert.equal(status(rig, ban.case_id), "right");
+    rig.refusals.delete("unban");
+    const again = await rig.click(`moderation:sundo:${ban.case_id}`, { messageId: ban.card_id, user: ADA });
+    assert.equal(replyText(again), "Undone. They're unbanned.");
+    assert.equal(status(rig, ban.case_id), "undone");
+  } finally { rig.close(); }
+});
+
+test("S2: Accept on a ban's appeal whose unban Discord refused: nothing is answered and the member isn't told, and Accept works once Discord will", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { steps: "2 = ban", appeals: "on" });
+  try {
+    const { ban } = await bannedByStep(rig);
+    assert.match(replyText(await rig.click(`moderation:appeal:${IDS.guildA}:${ban.case_id}`, { user: CY, modal: "moderation-appeal", fields: { what: "it was a joke", why: "sorry" } })), /Your appeal is with the staff/);
+    rig.refusals.set("unban", "Discord rate limited this request (try it again later)");
+    const refused = await rig.click(`moderation:acc:${ban.case_id}`, { user: ADA, modal: "moderation-answer", fields: { note: "" } });
+    assert.equal(replyText(refused), "Discord asked the bot to wait. Press Accept again in a minute.");
+    assert.equal(status(rig, ban.case_id), "right");
+    // A banned member sees the answer with Check my appeal: it is still waiting.
+    const check = () => rig.click(`moderation:check:${IDS.guildA}:${ban.case_id}`, { user: CY }).then(replyText);
+    assert.equal(await check(), "Staff haven't answered yet. Check again later.");
+    rig.refusals.delete("unban");
+    const accepted = await rig.click(`moderation:acc:${ban.case_id}`, { user: ADA, modal: "moderation-answer", fields: { note: "" } });
+    assert.match(replyText(accepted), /^Accepted by /);
+    assert.equal(calls(accepted, "unban").length, 1);
+    assert.match(await check(), /accepted your appeal.*You're unbanned/s);
+    assert.equal(status(rig, ban.case_id), "accepted");
+  } finally { rig.close(); }
+});
+
+// ── S3: Undo of a staff warn lifts the timeout its step set ──
+
+test("S3 (P2): a staff /mod warn that reached a timeout step, then Undo on its card: the timeout is lifted, unless staff changed it since", { skip, timeout: 60_000 }, async () => {
+  for (const changed of [false, true]) {
+    const rig = await rigWith(["moderation"], { steps: "1 = 1d" });
+    try {
+      decideWith(rig, {});
+      const warned = await rig.command("mod warn", { member: IDS.cy, reason: "spam" });
+      assert.deepEqual(calls(warned, "timeout").map(call => call.args.slice(1, 3)), [[IDS.cy, 86_400]]);
+      const warn = cases(rig, IDS.cy).find(c => c.kind === "warn")!;
+      if (changed) TIMED_OUT.set(IDS.cy, Date.now() + 5 * DAY);
+      const run = await rig.click(`moderation:sundo:${warn.case_id}`, { messageId: warn.card_id, user: ADA });
+      assert.deepEqual(calls(run, "timeout").map(call => call.args.slice(1, 3)), changed ? [] : [[IDS.cy, null]]);
+      assert.equal(replyText(run), changed ? "Undone. The strike is gone." : "Undone. The strike is gone. Their timeout is lifted too.");
+    } finally { rig.close(); }
+  }
+});
+
+// ── The nice-to-haves ──
+
+test("N: 'That's 1 strike' and 'At 1 strike', not '1 strikes'", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = 1h" });
+  try {
+    decideWith(rig, {});
+    assert.match(replyText(await rig.command("mod warn", { member: IDS.cy, reason: "spam" })), /That's 1 strike, so they're timed out for 1 hour\./);
+    const run = await message(rig, "you absolute retard", { user: BO, channel: A });
+    assert.match(field(cards(run)[0], "Done"), /At 1 strike, timed out for 1 hour\./);
+  } finally { rig.close(); }
+});
+
+test("N: Accept on a strike's appeal sends the member one DM, and it says they're unbanned when the ban its step made was lifted", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { steps: "2 = ban", appeals: "on" });
+  try {
+    const { strike, ban } = await bannedByStep(rig);
+    await rig.click(`moderation:appeal:${IDS.guildA}:${strike.case_id}`, { user: CY, modal: "moderation-appeal", fields: { what: "it was a joke", why: "sorry" } });
+    const run = await rig.click(`moderation:acc:${strike.case_id}`, { user: ADA, modal: "moderation-answer", fields: { note: "" } });
+    assert.equal(calls(run, "unban").length, 1);
+    assert.equal(status(rig, ban.case_id), "accepted");
+    assert.equal(dmTexts(run).length, 1, "one DM");
+    assert.match(dmTexts(run)[0]!, /accepted your appeal\. The strike is gone\. You're unbanned\. You can join again with an invite\./);
+    assert.deepEqual(jobs(rig, "dm"), [], "no apology on top of it");
+  } finally { rig.close(); }
+});
+
+test("N: the apology DM after an Undo has its case, so the card says when it couldn't go", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    await message(rig, "you absolute retard", { user: CY, channel: A });
+    const c = cases(rig, IDS.cy)[0]!;
+    all(await fireTimers(rig, "queue"));
+    await rig.click(`moderation:undo:${c.case_id}`, { messageId: c.card_id, user: ADA });
+    assert.equal(JSON.parse(jobs(rig, "dm")[0]!.data).case, c.case_id);
+    rig.refusals.set("dm", "Cannot send messages to this user (50007)");
+    const drained = all(await fireTimers(rig, "queue"));
+    const shown = edits(drained).map(edit => field(edit, "Done")).filter(Boolean);
+    assert.ok(shown.some(done => done.includes("Their DMs are closed, so they weren't told by DM.")), JSON.stringify(shown));
+  } finally { rig.close(); }
+});
+
+test("N: Undo while a step's ban waits for camel's rate: the member isn't banned yet, so there is nothing to lift, and staff aren't told they aren't banned", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { steps: "2 = ban" });
+  try {
+    decideWith(rig, {});
+    pastStrike(rig, IDS.cy, 2, 500);
+    await message(rig, "you absolute retard", { user: CY, channel: A });
+    const strike = cases(rig, IDS.cy).find(c => c.case_id !== 500)!;
+    rig.refusals.set("ban", "slow down: camel's rate");
+    all(await fireTimers(rig, "queue"));
+    rig.refusals.delete("ban");
+    rig.exec("delete from core_queue");
+    const ban = cases(rig, IDS.cy).find(c => c.kind === "ban")!;
+    assert.equal(ban.status, "right", "the ban waits on a timer");
+    rig.refusals.set("unban", "Unknown Ban (10026)");
+    const run = await rig.click(`moderation:undo:${strike.case_id}`, { messageId: strike.card_id, user: ADA });
+    assert.doesNotMatch(replyText(run), /isn't banned|still banned/);
+    assert.match(replyText(run), /the strike is gone/i);
+    assert.equal(status(rig, ban.case_id), "undone");
+  } finally { rig.close(); }
+});
+
+test("N: Undo of a staff strike whose step banned them says 'They're unbanned too.'", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = ban" });
+  try {
+    decideWith(rig, {});
+    const warned = await rig.command("mod warn", { member: IDS.cy, reason: "spam" });
+    assert.match(replyText(warned), /Gave/);
+    assert.deepEqual(calls(all(await fireTimers(rig, "queue")), "ban").map(call => call.args[1]), [IDS.cy]);
+    const warn = cases(rig, IDS.cy).find(c => c.kind === "warn")!;
+    const run = await rig.click(`moderation:sundo:${warn.case_id}`, { messageId: warn.card_id, user: ADA });
+    assert.equal(replyText(run), "Undone. The strike is gone. They're unbanned too.");
+    assert.equal(calls(run, "unban").length, 1);
   } finally { rig.close(); }
 });

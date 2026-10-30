@@ -215,7 +215,7 @@ test("S3: Undo on a staff strike whose step banned them lifts the ban too; a ref
     assert.deepEqual(calls(all(await fireTimers(rig, "queue")), "ban").map(call => call.args[1]), [IDS.cy]);
     rig.refusals.set("unban", "Discord is not letting the bot unban that member");
     const refused = await rig.click(`moderation:sundo:${strike.case_id}`, { messageId: strike.card_id, user: ADA });
-    assert.match(replyText(refused), /^Undone\. The strike is gone\. Discord refused to unban Cy\. Discord is not letting the bot unban that member/);
+    assert.match(replyText(refused), /^Undone\. The strike is gone\. They're still banned\. Discord refused to unban Cy\. Discord is not letting the bot unban that member/);
     rig.refusals.delete("unban");
 
     const second = await rigWith(["moderation"], { steps: "1 = ban" });
@@ -226,7 +226,7 @@ test("S3: Undo on a staff strike whose step banned them lifts the ban too; a ref
       all(await fireTimers(second, "queue"));
       const undone = await second.click(`moderation:sundo:${warn.case_id}`, { messageId: warn.card_id, user: ADA });
       assert.deepEqual(calls(undone, "unban").map(call => call.args[1]), [IDS.cy]);
-      assert.match(replyText(undone), /^Undone\. The strike is gone\. The ban its step made is lifted too\.$/);
+      assert.match(replyText(undone), /^Undone\. The strike is gone\. They're unbanned too\.$/);
       assert.deepEqual(cases(second, IDS.cy).map(c => [c.kind, c.status]), [["warn", "undone"], ["ban", "undone"]]);
     } finally { second.close(); }
   } finally { rig.close(); }

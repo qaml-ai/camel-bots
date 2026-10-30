@@ -8,8 +8,8 @@ import { COLORS, channelMention, escapeMarkdown, fitText, privately, userMention
 import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
-import { auditReason, deleteMessages, orNull, timeoutMember } from "./act.ts";
-import { cardCases, dropCase, getCase, handle, liftStepBan, markCard, noteOnCard, serverFacts, slash, type Case, type CardNotes } from "./cases.ts";
+import { auditReason, deleteMessages } from "./act.ts";
+import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, serverFacts, slash, type Case, type CardNotes } from "./cases.ts";
 import { cachedMessages } from "./store.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
 import { mayDo, mayPress } from "./exempt.ts";
@@ -41,14 +41,8 @@ export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: Mo
   for (const one of cases) {
     // Only what was true is said: a strike given, a timeout the bot set, a message put back, a ban its step made.
     done.struck ||= one.strikes > 0 && !one.cleared;
-    if (one.timed_out_until > Date.now()) {
-      // Only the bot's own timeout: one staff changed since is theirs to keep.
-      const now = (await orNull(core.member(server.guild, one.user_id)))?.timedOutUntil;
-      if (now === undefined || Math.abs(now - one.timed_out_until) < 60_000) {
-        if (!(await timeoutMember(ctx, server.guild, { id: one.user_id, name: one.user_name }, 0, auditReason("Undone", by.name, one.case_id)))) done.lifted = true;
-      }
-    }
-    const lifted = await liftStepBan(ctx, server, one, by, options.to ?? "undone");
+    if (await liftOwnTimeout(ctx, core, server, one, by)) done.lifted = true;
+    const lifted = await liftStepBan(ctx, core, server, one, by, options.to ?? "undone");
     if (typeof lifted === "string") done.lost.push(lifted); else done.unbanned ||= lifted;
     const back = await putBack(ctx, one);
     done.back ||= back === true;
@@ -57,8 +51,8 @@ export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: Mo
     if (options.learns && !one.by_id) done.learned = (await learn(ctx, server, server.rules.find(rule => rule.id === one.rule_id), LEARN.undo, { text: one.text, by: by.id, byName: by.name })) || done.learned;
   }
   // One apology for the card, with all it did (a card of several removals is one member).
-  if (settings.dm && cases.some(one => one.kind === "remove" || one.kind === "urgent")) {
-    await core.queue.add(server.guild, "dm", [{ user: c.user_id, message: DM.undone(name, done), at: Date.now() }], "dm");
+  if (settings.dm && options.to !== "accepted" && cases.some(one => one.kind === "remove" || one.kind === "urgent")) {
+    await core.queue.add(server.guild, "dm", [{ user: c.user_id, message: DM.undone(name, done), at: Date.now(), case: c.case_id }], "dm");
   }
   return done;
 }

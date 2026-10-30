@@ -9,13 +9,13 @@ import { COLORS, fitText, privately, userMention } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
 import { APPEAL, CARD, DM, REPLY, quoted } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
-import { alertsChannel, getCase, handle, ruleNameOf, serverFacts, setCaseNotes, type Case, type CardNotes } from "./cases.ts";
+import { alertsChannel, getCase, handle, refusedWords, ruleNameOf, serverFacts, setCaseNotes, type Case, type CardNotes } from "./cases.ts";
 import { auditReason, removeMember, tell, timeoutMember } from "./act.ts";
 import { undo } from "./buttons.ts";
 import { mayDo } from "./exempt.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
-interface Appeal { what: string; why: string; at: number; dm: string; gone: boolean; ticket?: number; answer?: "accepted" | "kept"; note?: string }
+interface Appeal { what: string; why: string; at: number; dm: string; gone: boolean; ticket?: number; answer?: "accepted" | "kept"; note?: string; unbanned?: boolean }
 
 const appealOf = (c: Case): Appeal | null => (c.appeal ? (JSON.parse(c.appeal) as Appeal) : null);
 const goneKinds = ["kick", "ban"];
@@ -120,18 +120,22 @@ export async function answerAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
   const note = (event.fields?.note ?? "").trim();
   // Unbanning takes the answerer's own Ban Members, as the card's Ban does.
   if (accept && c.kind === "ban" && !(await mayDo(ctx, server, by.id, "ban"))) return void (await ctx.reply(privately(REPLY.noPermission("Ban Members", "unban"))));
+  let done: Awaited<ReturnType<typeof undo>> = null;
   if (accept) {
-    if (c.kind === "ban") await removeMember(ctx, server, "unban", { id: c.user_id, name: c.user_name }, auditReason("Appeal accepted", by.name, c.case_id));
-    else if (c.kind === "timeout") await timeoutMember(ctx, guild, { id: c.user_id, name: c.user_name }, 0, auditReason("Appeal accepted", by.name, c.case_id));
-    if (c.kind !== "ban" && c.kind !== "kick") await undo(ctx, core, server, settings, c, by, { learns: !c.by_id, merged: false, to: "accepted" });
+    const who = { id: c.user_id, name: c.user_name }, reason = auditReason("Appeal accepted", by.name, c.case_id);
+    const refused = c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : c.kind === "timeout" ? await timeoutMember(ctx, guild, who, 0, reason) : null;
+    // Discord wouldn't (a member already out is as good): nothing is answered yet, and Accept works again.
+    if (refused && refused.why !== "gone") return void (await ctx.reply(privately(refusedWords(refused, "Press Accept again in a minute."))));
+    if (c.kind !== "ban" && c.kind !== "kick") done = await undo(ctx, core, server, settings, c, by, { learns: !c.by_id, merged: false, to: "accepted" });
     else await handle(ctx, guild, [c.case_id], ["open", "right"], "accepted", by.id);
   } else await handle(ctx, guild, [c.case_id], ["open", "right"], "kept", by.id);
-  await saveAppeal(ctx, c, { ...appeal, answer: accept ? "accepted" : "kept", note });
+  const answered: Appeal = { ...appeal, answer: accept ? "accepted" : "kept", note, ...(done?.unbanned ? { unbanned: true } : {}) };
+  await saveAppeal(ctx, c, answered);
   const { name } = await serverFacts(ctx, server);
   let told = APPEAL.toldCheck;
-  if (!appeal.gone) told = (await tell(ctx, c.user_id, answerText(c, accept, note, name))) ? APPEAL.toldDm : APPEAL.toldNot;
+  if (!appeal.gone) told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned))) ? APPEAL.toldDm : APPEAL.toldNot;
   if (appeal.ticket) await core.emit("tickets:close", { guild, number: appeal.ticket, by: by.id, reason: note || (accept ? "Appeal accepted" : "Appeal kept"), outcome: accept ? "Accepted" : "Kept" });
-  const line = `${accept ? "Accepted" : "Kept"} by ${userMention(by.id)}. ${told}`;
+  const line = fitText([`${accept ? "Accepted" : "Kept"} by ${userMention(by.id)}. ${told}`, ...(done?.lost ?? [])].join("\n"), 1900);
   // Only its own appeal card is edited (Accept on a ticket's row is on tickets' card).
   if (event.message && (JSON.parse(c.notes || "{}") as CardNotes).appealCard === event.message.id) {
     await ctx.discord.edit(event.message.id, { embeds: [{ title: `${accept ? CARD.handled.accepted : CARD.handled.kept} Appeal · case ${c.case_id} · ${c.user_name}`, color: COLORS.muted, description: line }], components: [] }).catch(() => undefined);
@@ -140,9 +144,9 @@ export async function answerAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
 }
 
 /** What the member is told of the answer (moderators unnamed). */
-function answerText(c: Case, accept: boolean, note: string, server: string): string {
+function answerText(c: Case, accept: boolean, note: string, server: string, unbanned = false): string {
   const what = c.kind === "ban" ? APPEAL.acceptedWhat.ban : c.kind === "kick" ? APPEAL.acceptedWhat.kick : c.timed_out_until > Date.now() || c.kind === "timeout" ? APPEAL.acceptedWhat.timeout : APPEAL.acceptedWhat.strike;
-  const head = accept ? `${APPEAL.accepted(server)} ${what}` : APPEAL.kept(server);
+  const head = accept ? `${APPEAL.accepted(server)} ${what}${unbanned ? ` ${APPEAL.acceptedWhat.ban}` : ""}` : APPEAL.kept(server);
   return note ? `${head}\n${DM.theySaid}\n${quoted(note)}` : head;
 }
 
@@ -152,7 +156,7 @@ export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCo
   const appeal = c && c.user_id === event.user.id ? appealOf(c) : null;
   if (!c || !appeal) return void (await ctx.reply(privately("That appeal is gone.")));
   const { name } = await serverFacts(ctx, await readServer(ctx, guild));
-  const text = appeal.answer ? answerText(c, appeal.answer === "accepted", appeal.note ?? "", name) : APPEAL.waiting;
+  const text = appeal.answer ? answerText(c, appeal.answer === "accepted", appeal.note ?? "", name, appeal.unbanned) : APPEAL.waiting;
   if (appeal.answer && event.message) await ctx.discord.edit(event.message.id, { content: fitText(text, 2000), components: [] }).catch(() => undefined);
   await ctx.reply(privately(text));
 }

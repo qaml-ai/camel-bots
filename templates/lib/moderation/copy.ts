@@ -191,7 +191,7 @@ export const DONE = {
   deleted: "Deleted.", strike: (n: number) => `Gave strike ${n}.`, strikes: (from: number, to: number) => `Gave strikes ${from} and ${to}.`,
   warned: "Only a warning this time, so no strike.", timedOut: (length: string) => `Timed them out for ${length}.`,
   told: (channel: boolean, dm: boolean) => (channel && dm ? "Told them in the channel and by DM." : channel ? "Told them in the channel." : dm ? "Told them by DM." : ""),
-  step: (n: number, what: string) => `At ${n} strikes, ${what}.`,
+  step: (n: number, what: string) => `At ${plural(n, "strike")}, ${what}.`,
   alsoDeleted: (n: number) => `Also deleted ${plural(n, "other message")} of theirs from the last 10 minutes.`,
   theyDeleted: "They deleted it first.",
   noDelete: (channel: string) => `Couldn't delete it. The bot needs Manage Messages in ${channel}.`,
@@ -211,7 +211,9 @@ export const LIMITS_TEXT = {
 
 export const REPLY = {
   warned: (mention: string, n: number) => `Gave ${mention} a strike. They have ${n} now.`,
-  stepRan: (n: number, length: string) => `That's ${n} strikes, so they're timed out for ${length}.`,
+  stepRan: (n: number, length: string) => `That's ${plural(n, "strike")}, so they're timed out for ${length}.`,
+  stillBanned: (why: string) => `They're still banned. ${why}`,
+  wait: "Discord asked the bot to wait.",
   timedOut: (mention: string, length: string) => `Timed out ${mention} for ${length}.`,
   lifted: (mention: string) => `Lifted ${mention}'s timeout.`,
   kicked: (mention: string) => `Kicked ${mention}.`,

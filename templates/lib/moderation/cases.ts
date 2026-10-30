@@ -6,9 +6,10 @@
 import type { Button, Ctx, Embed, Row } from "camel-bots";
 import { COLORS, channelMention, escapeMarkdown, fitText, isBusy, joinList, plural, userMention, zonedParts } from "../core/index.ts";
 import { CARDS_PER_HOUR, MERGE_MS, PINGS_MAX, SPOILERED, UNSURE_PER_HOUR } from "./config.ts";
-import { CARD, INTRO, PINGS, RESPONSES, quoted } from "./copy.ts";
+import { CARD, INTRO, PINGS, REPLY, RESPONSES, quoted } from "./copy.ts";
 import { countHour, hourCount, pingList, rowOf, saveRow, type Server } from "./server.ts";
-import { auditReason, removeMember, tell } from "./act.ts";
+import { auditReason, orNull, removeMember, tell, timeoutMember, type Refusal } from "./act.ts";
+import { mayDo } from "./exempt.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
 export interface Case {
@@ -50,15 +51,29 @@ export async function handle(ctx: Ctx, guild: string, ids: readonly number[], fr
   return changes;
 }
 
+/** A refusal in words for whoever pressed: a wait is theirs to try again (nothing else will), the rest says why. */
+export const refusedWords = (refused: Refusal, retry: string) => (refused.why === "busy" || refused.why === "rate" ? `${REPLY.wait} ${retry}` : refused.text);
+
 /**
  * Lift the ban a strike's step made, when the strike is undone (the ban's case is kept in the strike's notes). True when
- * it was lifted; Discord's refusal in words when it wouldn't be; false when there was none, or someone handled it first.
+ * it was lifted (or wasn't there); false when there was none, or someone handled it first; else why the ban stays, with
+ * its case as it was (unbanning takes the presser's own Ban Members, as the card's Ban does).
  */
-export async function liftStepBan(ctx: Ctx, server: Server, strike: Case, by: { id: string; name: string }, to: string): Promise<boolean | string> {
+export async function liftStepBan(ctx: Ctx, core: ModCore, server: Server, strike: Case, by: { id: string; name: string }, to: string): Promise<boolean | string> {
   const ban = (JSON.parse(strike.notes || "{}") as CardNotes).ban;
   if (!ban || !(await handle(ctx, server.guild, [ban], ["right"], to, by.id))) return false;
-  const refused = await removeMember(ctx, server, "unban", { id: strike.user_id, name: strike.user_name }, auditReason("Undone", by.name, ban));
-  return refused ? refused.text : true;
+  const may = await mayDo(ctx, server, by.id, "ban");
+  const refused = may ? await removeMember(ctx, server, "unban", { id: strike.user_id, name: strike.user_name }, auditReason("Undone", by.name, ban)) : null;
+  if (may && (!refused || refused.why === "gone")) return true;
+  await handle(ctx, server.guild, [ban], [to], "right", "");
+  return REPLY.stillBanned(refused ? refusedWords(refused, `Use ${slash(core, "unban")} in a minute.`) : "Unbanning needs Ban Members.");
+}
+
+/** Lift a timeout the bot set for a case, unless staff changed it since (then it's theirs to keep). True when lifted. */
+export async function liftOwnTimeout(ctx: Ctx, core: ModCore, server: Server, c: Case, by: { id: string; name: string }): Promise<boolean> {
+  if (c.timed_out_until <= Date.now()) return false;
+  const now = (await orNull(core.member(server.guild, c.user_id)))?.timedOutUntil;
+  return (now === undefined || Math.abs(now - c.timed_out_until) < 60_000) && !(await timeoutMember(ctx, server.guild, { id: c.user_id, name: c.user_name }, 0, auditReason("Undone", by.name, c.case_id)));
 }
 
 /** A case for something Discord then refused to do: gone, so History never lists what didn't happen. */
