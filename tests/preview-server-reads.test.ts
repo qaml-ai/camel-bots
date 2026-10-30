@@ -50,6 +50,19 @@ test("a preview's roles say their permissions; memberPermissions: all for the pe
   await assert.rejects(new RecordingDiscordHost(event, { labels }).memberPermissions(GUILD, ALEX, null), refused(/memberPermissions needs `roles: true` or `moderation: true`/));
 });
 
+test("memberPermissions in Alex's and Sam's events: the person still owns the server, Alex and Sam are ordinary members", async () => {
+  // As the dispatcher builds a preview host for a request `as: "alex"` (request.owner: the person; people: Alex and Sam), the
+  // event's user is Alex, so the people's first is Alex: a bot that skips staff (moderation's scam check) must not find him an admin.
+  const SAM = "200000000000000102";
+  const everyone = [{ id: ALEX, name: "Alex" }, { id: SAM, name: "Sam" }];
+  for (const as of [{ id: ALEX, name: "Alex" }, { id: SAM, name: "Sam" }]) {
+    const host = new RecordingDiscordHost({ ...event, user: as }, { manifest: { moderation: true }, labels, people: everyone, owner: ANA });
+    assert.deepEqual(await host.memberPermissions(GUILD, ANA, null), [...COMMAND_PERMISSIONS], `the person owns the server in ${as.name}'s event`);
+    for (const user of [ALEX, SAM]) assert.deepEqual(await host.memberPermissions(GUILD, user, GENERAL), [...PREVIEW_EVERYONE], `${user} has @everyone's permissions in ${as.name}'s event`);
+    assert.equal((await host.getServer(GUILD)).owner, ANA);
+  }
+});
+
 test("a preview's leaveServer is described, never done: the bot's app leaves live, or on the camel app the bot alone goes", async () => {
   const shared = new RecordingDiscordHost(event, { labels });
   assert.deepEqual(await shared.leaveServer(GUILD), { left: true });

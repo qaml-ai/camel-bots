@@ -733,7 +733,8 @@ export class RecordingDiscordHost implements DiscordHost {
     if (channel !== null && channel !== undefined && !this.channelType(snowflake(channel, "channel"))) {
       throw new HostError(`that channel doesn't exist: ${channel} isn't a channel of the test server (#try, #general, voice channels Lounge and Games, or one the bot made)`);
     }
-    const owner = this.people[0]?.id;
+    // The person owns the test server in Alex's and Sam's events too (`this.owner`): their event's user comes first among the people.
+    const owner = this.owner;
     const roles = [...PREVIEW_ROLES, ...this.roles].filter(role => this.rolesOf(id).includes(role.id));
     const has = new Set<CommandPermission>([...PREVIEW_EVERYONE, ...roles.flatMap(role => role.permissions)]);
     if (id === owner || has.has("administrator")) return [...COMMAND_PERMISSIONS];
