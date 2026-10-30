@@ -1,7 +1,7 @@
 import type { AssistantChatMessage, ChatInput, FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { describe, expect, it } from "vitest";
-import { CUT_SHORT, DAILY_LIMIT_MESSAGE, botSecretRequest, cardKind, chatRows, freeAiUsedMessage, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
-import { NO_ANSWER_MESSAGE } from "./refusal";
+import { CUT_SHORT, DAILY_LIMIT_MESSAGE, FAILED_MESSAGE, botSecretRequest, cardKind, chatRows, freeAiUsedMessage, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
+import { NO_ANSWER_MESSAGE, REFUSAL_MESSAGE } from "./refusal";
 
 const bots = [
   { id: "b1", name: "mochi" },
@@ -205,8 +205,22 @@ describe("a turn the model provider refused", () => {
     expect(blocks(chatRows([message], bots)).map((block) => block.kind === "text" && block.text)).toEqual(["Let me look.", "camel-builder can't help with that request: the AI's safety filter blocked it. If that's a mistake, describe what the bot should do in other words."]);
   });
 
+  it("says any other failure couldn't finish, not the provider's words, after what it wrote", () => {
+    expect(blocks(chatRows([refused("529 overloaded_error")], bots))).toEqual([{ kind: "text", key: "a1-failed", text: FAILED_MESSAGE, streaming: false }]);
+    const message = { ...refused("429 Provider returned error: rate-limited upstream"), parts: [text("t1", "Let me look.")] };
+    expect(blocks(chatRows([message], bots)).map((block) => block.kind === "text" && block.text)).toEqual(["Let me look.", FAILED_MESSAGE]);
+  });
+
   it("leaves other failures alone", () => {
-    expect(blocks(chatRows([refused("529 overloaded_error")], bots))).toEqual([]);
+    // Stopped by the person, or still going (camelRun retrying, no stopReason yet): nothing to say.
+    expect(blocks(chatRows([{ ...refused("529 overloaded_error"), stopReason: "aborted" }], bots))).toEqual([]);
+    expect(blocks(chatRows([{ ...builder("a1", [], at + min), streaming: true, error: "529 overloaded_error" }], bots))).toEqual([]);
+  });
+
+  it("gives the safety filter and the person's credit their own words alone", () => {
+    const said = (error: string) => blocks(chatRows([refused(error)], bots, { store: "https://discord.com/application-directory/1/store" })).map((block) => block.kind === "text" && block.text);
+    expect(said("The model refused to complete the request")).toEqual([REFUSAL_MESSAGE]);
+    expect(said('This end user is out of credit: the free $1.00 for "builder" today is used up, and their balance is $0.00')).toEqual([freeAiUsedMessage({ store: "https://discord.com/application-directory/1/store" })]);
   });
 
   it("says a turn camelRun's end-user credit stopped is the daily limit, not camelRun's words", () => {
