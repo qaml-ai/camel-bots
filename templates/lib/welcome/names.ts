@@ -1,11 +1,12 @@
 // The name check, before a name is broadcast on a card: a pattern first (links, invites, @everyone, "nitro"), free;
 // then one ctx.decide for all the names of a card (a group is one call; a wave names nobody, so it needs none). When
-// the AI budget is used up, ctx.decide throws and the pattern alone decides. When camel says wait (its 429, an item
-// that failed), the answer is "busy": the card waits and asks again, and only after NAMES_BUSY_MS does the pattern
-// decide alone. Avatars aren't checked (ctx.decide reads text): that is why group cards show at most GALLERY_MAX of
-// them and wave cards none.
+// the AI budget is used up (or camel refuses the request), ctx.decide throws and the pattern alone decides. Any other
+// failure is camel not answering now (its 429, an outage, a timeout, decisions being down, an item that failed): the
+// answer is "busy", the card waits and asks again, and only after NAMES_BUSY_MS does the pattern decide alone.
+// Avatars aren't checked (ctx.decide reads text): that is why group cards show at most GALLERY_MAX of them and wave
+// cards none.
 import type { Ctx, Questions } from "camel-bots";
-import { escapeMarkdown, fitText, isBusy } from "../core/index.ts";
+import { errorText, escapeMarkdown, fitText, isBusy } from "../core/index.ts";
 import { NAME_LINE } from "./config.ts";
 
 const NAME_CHECK = {
@@ -14,6 +15,8 @@ const NAME_CHECK = {
 
 /** Hidden without asking: a link, an invite, a mass mention, free Nitro. */
 const AD = /(https?:|www\.|discord\.gg|discord(app)?\.com\/invite|\.gg\/|\b[a-z0-9-]+\.(com|net|org|gg|io|xyz|ru|shop|store|link)\b|@everyone|@here|\bn[i1]tro\b)/i;
+/** The only camel errors that leave the pattern to decide alone: the AI budget or camel's spending limit used up, or a request it refused. */
+const BUDGET_OR_REFUSED = /AI budget|spending limit|request was refused/i;
 /** Nothing to read: spaces and invisible characters. */
 const BLANK = /^[\s\u200b-\u200f\u2028-\u202f\u205f-\u206f\u3164\uffa0\u115f\u1160\u2800\ufeff]*$/;
 
@@ -45,9 +48,9 @@ export async function hiddenNames(ctx: Ctx, people: ReadonlyArray<{ name: string
     });
     return waiting ? "busy" : hidden;
   } catch (error) {
-    if (isBusy(error)) return "busy";
-    // The AI budget used up, or a request it refused: the pattern alone decides.
-    console.warn(`[welcome] the name check had no answer, so names were checked by the pattern only: ${error instanceof Error ? error.message : String(error)}`);
+    // Anything but the budget (a 429, an outage, a timeout, decisions down) is camel not answering now: wait, don't guess.
+    if (isBusy(error) || !BUDGET_OR_REFUSED.test(errorText(error))) return "busy";
+    console.warn(`[welcome] the name check had no answer, so names were checked by the pattern only: ${errorText(error)}`);
     return hidden;
   }
 }
