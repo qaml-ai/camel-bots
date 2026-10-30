@@ -25,8 +25,11 @@ welcome bot "does nothing".
   (`max(members, count + new)`), so it never repeats and is right when Discord's count already has the joiners in it.
 - **Names** (`names.ts`) are checked before a card names them: a pattern (links, invites, @everyone, Nitro), then one
   `ctx.decide` for the whole card. A hidden name gets "Welcome!" with no mention, and a join log line with Welcome
-  them by name (staff, or anyone with Manage Server). No AI budget: the pattern alone. When camel says wait, the card
-  waits and asks again every 30 s, and after 10 minutes of waiting the pattern alone decides (`NAMES_BUSY_MS`).
+  them by name (staff, or anyone with Manage Server). With the AI budget used up (or a request camel refuses) the pattern
+  alone decides. Any other failure is camel not answering now (a 429, an outage, a timeout, decisions down), so the card
+  waits and asks again every 30 s, and after 10 minutes of waiting the pattern alone decides (`NAMES_BUSY_MS`). If camel
+  answers for some names and not others, the card goes at once: those answers stand, and only the names it couldn't read
+  are left out (the join log says "I couldn't check it").
 - **Quick leavers** (under 10 minutes) come off the card posted in that stay: a single card is deleted, a group card
   drawn again (an old card of a rejoiner stays). Someone back within a week gets their roles but no second card.
   Goodbyes (off by default) skip both, and say only a name a welcome card showed (checked), or an old member's that is
@@ -147,9 +150,9 @@ The bot needs Manage Roles, and its role above every role it gives. Refusals sho
 
 ## Size and speed
 
-About 110 KB of its own code bundled (110,104 bytes: `ownBytes` in the first test of `tests/templates-welcome.test.ts`),
+About 109 KB of its own code bundled (111,863 bytes: `ownBytes` in the first test of `tests/templates-welcome.test.ts`),
 under the 135 KB ceiling and over the 90 KB tier: everything in the spec's v1 is built, and the first review's fixes
-(waiting, the sweep, raids, role checks) added about 8 KB to the 102 KB it had. Command text: 306 characters of the bot's
+(waiting, the sweep, raids, role checks) added about 8 KB to the 102 KB it had, and the second review's about 2 KB. Command text: 306 characters of the bot's
 8,000. Queries: a join in a quiet spell is 15 (core's own are 3 of them), or 21 with a Join log channel (6); a join while a
 batch waits 9 (12 for the first of a batch); a leave 7; a role menu press 5; a message 0 (there is no message handler).
 `tests/templates-welcome-round1.test.ts` holds these numbers.
@@ -158,7 +161,8 @@ batch waits 9 (12 for the first of a batch); a leave 7; a role menu press 5; a m
 
 The tests are `tests/templates-welcome.test.ts` (the spec's scenarios, numbered like docs/templates/welcome.md section
 13) and `tests/templates-welcome-round1.test.ts` (one test for each fix after the first review, named B1-B3, S1-S10 and
-N1-N6). Run both after a change, one file at a time: `node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/<file>`.
+N1-N6) and `tests/templates-welcome-round2.test.ts` (the second review: B1, S1, S2 and N1-N6).
+Run all three after a change, one file at a time: `node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/<file>`.
 Tests quote the default copy, so a change to it is a change to the tests that name it:
 
 | You change | Update |

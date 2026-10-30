@@ -1,6 +1,7 @@
 // Welcome, round 2 of the critic's review (docs/templates/work/findings.md, "welcome: round 2"): the blocker's probe
 // (critic/welcome-r2/decide-failures.test.ts, here as assertions), then a test for each fix. B1 is the blocker, S1 and S2
-// the should-fixes, N1-N8 the nice-to-haves in the order the findings list them. The test server is "Server A".
+// the should-fixes, N1-N6 the nice-to-haves in the order the findings list them (the spec lines are docs only). The
+// test server is "Server A".
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -360,12 +361,12 @@ test("N3: a regular whose only row is the quiet one from agreeing in a raid gets
   } finally { rig.close(); }
 });
 
-// ---- N4, N8: a menu role that has gained staff powers is not given, and staff are told plainly ----
+// ---- N4, N6: a menu role that has gained staff powers is not given, and staff are told plainly ----
 
 const bo: Who = { id: IDS.bo, name: "Bo" };
 const roleHeld = (rig: TemplateRig, user: string, role: string) => rig.roles.get(user)?.has(role) === true;
 
-test("N4, N8: a role that gained Kick, Ban or Admin since it went into a menu is taken out at the next press, not given (taking one off still works); staff read what was done first", { skip, timeout: 60_000 }, async () => {
+test("N4, N6: a role that gained Kick, Ban or Admin since it went into a menu is taken out at the next press, not given (taking one off still works); staff read what was done first", { skip, timeout: 60_000 }, async () => {
   const rig = await open();
   try {
     const menu = await newMenu(rig, "empty");
