@@ -4,7 +4,7 @@
 // from camel's request ("asked by Ana") and match it (people.ts).
 import type { Ctx, ToolCall } from "camel-bots";
 import { fitText, type ModuleTool } from "../core/index.ts";
-import { callIn, leaveCall, postInCall } from "./calls.ts";
+import { callIn, leaveCall, postInCall, whyNotInCall } from "./calls.ts";
 import { IN_CALL_MS, POST_CHARS, POST_COOLDOWN_MS } from "./config.ts";
 import { TOOL } from "./copy.ts";
 import { forgetNotes, memoryOn, notesAbout, saveNote } from "./memory.ts";
@@ -76,8 +76,12 @@ export const TOOLS = {
   keep_score: tool("Keep score in a voice game: start it with its players, give or take points, read the scores, or end it and post the final scores.",
     KEEP_SCORE_INPUT, (args, guild, ctx, call) => keepScore(args, guild, ctx, call)),
 
+  // From a text chat only someone in the call can send it away (as `voice leave` asks).
   leave_call: tool("Leave the voice call when people there ask you to go.",
-    { type: "object", properties: {} }, async (_args, guild, ctx) => ({ left: await leaveCall(ctx, guild) })),
+    { type: "object", properties: {} }, async (_args, guild, ctx, call) => {
+      const why = await whyNotInCall(ctx, guild, call);
+      return why ? { left: false, why } : { left: await leaveCall(ctx, guild) };
+    }),
 };
 
 /** The voice agent's tools (the manifest's): only these, so other modules' agents don't get them. */

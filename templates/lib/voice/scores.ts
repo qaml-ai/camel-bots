@@ -3,7 +3,7 @@
 // the final scores as a card where the game was started (the call's chat, or the text chat).
 import type { Ctx, LayoutMessage, ToolCall } from "camel-bots";
 import { card, COLORS, escapeMarkdown, fitText } from "../core/index.ts";
-import { callIn, postInCall } from "./calls.ts";
+import { callIn, postInCall, whyNotInCall } from "./calls.ts";
 import { SCORES, TOOL } from "./copy.ts";
 import { fromCall, nameKey } from "./people.ts";
 
@@ -29,6 +29,11 @@ export const KEEP_SCORE_INPUT = {
 
 export async function keepScore(args: Record<string, unknown>, guild: string, ctx: Ctx, call: ToolCall): Promise<unknown> {
   const now = Date.now();
+  // The call's game is the call's: from a text chat, only someone in the call changes it (anyone may read the scores).
+  if (args.action !== "scores") {
+    const why = await whyNotInCall(ctx, guild, call);
+    if (why) return { error: why };
+  }
   if (args.action === "start") {
     const channel = fromCall(call) || !call.channel ? (await callIn(ctx, guild))?.channel : call.channel;
     if (!channel) return { error: TOOL.noCall };

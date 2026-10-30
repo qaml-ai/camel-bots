@@ -1,11 +1,12 @@
 // Being in a call: `voice join` and `voice leave`, the quiet-call timer, and the helpers the rest share (its call in a
 // server, tuning people out of it, posting in its chat). camel does the call itself: joining, its notice, leaving by
 // itself and saying why.
-import type { CommandEvent, Ctx, Message, VoiceCall } from "camel-bots";
+import type { CommandEvent, Ctx, Message, ToolCall, VoiceCall } from "camel-bots";
 import { errorText, privately, type Timer } from "../core/index.ts";
 import { commandWords } from "./commands.ts";
 import { BUSY_CALL_MS, GREET_ON_JOIN, TALKS } from "./config.ts";
-import { CALL, JOIN, resting } from "./copy.ts";
+import { CALL, JOIN, resting, TOOL } from "./copy.ts";
+import { fromCall } from "./people.ts";
 import type { VoiceCore } from "./settings.ts";
 import { endCall, getCall, ignoreList, joinedCall, queuePost } from "./store.ts";
 
@@ -17,6 +18,17 @@ export const isBudget = (error: unknown) => /budget/i.test(errorText(error));
 /** The bot's call in this server, as camel says (one per server), or null. */
 export async function callIn(ctx: Ctx, guild: string): Promise<VoiceCall | null> {
   return (await ctx.voice.list()).find(call => call.guild === guild) ?? null;
+}
+
+/**
+ * Why a tool call may not act on the server's call (send it away, change its game), or null when it may: it comes from the
+ * call, or from a text chat by someone who is in the call's channel now. Anyone else can only ask the people in it.
+ */
+export async function whyNotInCall(ctx: Ctx, guild: string, call: ToolCall): Promise<string | null> {
+  if (fromCall(call)) return null;
+  const here = await callIn(ctx, guild);
+  if (!here) return TOOL.noCall;
+  return call.user && (await ctx.voice.channelOf(call.user.id, guild)) === here.channel ? null : TOOL.onlyInCall;
 }
 
 /**

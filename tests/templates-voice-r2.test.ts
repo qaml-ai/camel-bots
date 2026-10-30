@@ -227,5 +227,66 @@ test("S1, typed to it: with the day's budget used, or all its turns busy, a cris
   } finally { rig.close(); }
 });
 
+// ---- S3. No rule about identifying details in notes.
+
+test("S3, its spoken rules: never save anything that could identify or find a person, and still under the 2,500 characters", () => {
+  assert.match(INSTRUCTIONS, /Never save anything that could identify or find them \(age, school, address, phone number, full name\)/);
+  assert.ok(INSTRUCTIONS.length <= 2_500, `${INSTRUCTIONS.length} characters`);
+});
+
+// ---- S2. Nobody outside the call controls it from a text chat.
+
+test("S2, leave_call from a text chat: someone not in the call can't send it away, someone in the call can; from the call itself it goes", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    inCall(rig);
+    rig.inVoice.set(IDS.ada, IDS.lounge);
+    ok(await rig.speech("mochi hi", { user: ada }));
+    // Cy is in #general only (in no voice channel), and in another voice channel.
+    const outside = await textTool(rig, "leave_call", {}, cy);
+    assert.deepEqual(result(outside), { left: false, why: "Only people in the voice call can do that." });
+    assert.deepEqual(voiceCalls(outside, "leave"), []);
+    assert.equal(rig.calls.has(IDS.guildA), true, "still in the call");
+    rig.inVoice.set(IDS.cy, GAMING);
+    assert.equal(result(await textTool(rig, "leave_call", {}, cy)).left, false);
+    assert.equal(rig.calls.has(IDS.guildA), true);
+    // Ada is in the call, and writes it in #general.
+    const inside = await textTool(rig, "leave_call", {}, ada);
+    assert.deepEqual(result(inside), { left: true });
+    assert.deepEqual(voiceCalls(inside, "leave").map(call => call.args[0]), [IDS.guildA]);
+    // Not in a call at all.
+    assert.deepEqual(result(await textTool(rig, "leave_call", {}, ada)), { left: false, why: "You're not in a voice call in this server." });
+    // From a call, as before.
+    inCall(rig);
+    assert.deepEqual(result(await callTool(rig, "leave_call")), { left: true });
+  } finally { rig.close(); }
+});
+
+test("S2, keep_score from a text chat: an outsider can't start, score or end the call's game, can read it; someone in the call can start one there", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    inCall(rig);
+    rig.inVoice.set(IDS.ada, IDS.lounge);
+    ok(await rig.speech("mochi hi", { user: ada }));
+    assert.deepEqual(result(await callTool(rig, "keep_score", { action: "start", game: "trivia", players: ["Ada", "Bo"] })), { started: "trivia", scores: "Ada 0, Bo 0" });
+    const blocked = { error: "Only people in the voice call can do that." };
+    assert.deepEqual(result(await textTool(rig, "keep_score", { action: "start", game: "wipe", players: ["Cy"] }, cy)), blocked);
+    assert.deepEqual(result(await textTool(rig, "keep_score", { action: "point", player: "Cy" }, cy)), blocked);
+    assert.deepEqual(result(await textTool(rig, "keep_score", { action: "end" }, cy)), blocked);
+    assert.deepEqual(rig.query("select name, scores from voice_game").map(row => row.name), ["trivia"], "the call's game stands");
+    assert.deepEqual(result(await textTool(rig, "keep_score", { action: "scores" }, cy)), { game: "trivia", scores: "Ada 0, Bo 0" });
+    // Ada, in the call, starts one from the chat: its board goes to that chat when it ends.
+    const started = await textTool(rig, "keep_score", { action: "start", game: "riddles", players: ["Ada"] }, ada);
+    assert.deepEqual(result(started), { started: "riddles", scores: "Ada 0" });
+    ok(await textTool(rig, "keep_score", { action: "point", player: "Ada" }, ada));
+    const ended = await textTool(rig, "keep_score", { action: "end" }, ada);
+    assert.equal(result(ended).posted, true);
+    assert.equal(sends(ended, IDS.general).length, 1);
+    // No call: nothing to keep a game for.
+    rig.calls.delete(IDS.guildA);
+    assert.deepEqual(result(await textTool(rig, "keep_score", { action: "start", game: "x", players: [] }, ada)), { error: "You're not in a voice call in this server." });
+  } finally { rig.close(); }
+});
+
 // Used by later sections.
-void [GAMING, INSTRUCTIONS, voiceCalls, sends, setVoice, result, callTool, textTool];
+void [setVoice, bo];

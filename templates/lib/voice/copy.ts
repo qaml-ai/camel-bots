@@ -95,6 +95,7 @@ export const TOOL = {
   textChat: "You're in a text chat. Write it in your answer.",
   wait: "Wait a moment before posting again.",
   noCall: "You're not in a voice call in this server.",
+  onlyInCall: "Only people in the voice call can do that.",
   noGame: "No game is running. Start one first.",
   needPlayer: "Say which player.",
 };
