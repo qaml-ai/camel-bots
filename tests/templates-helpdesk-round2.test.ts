@@ -627,3 +627,29 @@ test("nice. the AI's pause for the day covers a server whose state is made later
     assert.deepEqual(rows.map(row => [row.guild_id, row.ai_off]), [[IDS.guildA, today()], [IDS.guildB, today()]]);
   } finally { rig.close(); }
 });
+
+test("nice. a staff answer Discord is too busy to post leaves the card as it was, and posted later the card says who answered", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP], staffChannel: STAFF, unknownToStaff: "each", whenUnknown: "say" });
+    staffCy(rig);
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC.");
+    decide(rig, { asks: 0.95, answered: 0.1, best: ["none", 0.9], topic: 0.9 });
+    ok(await rig.message("can I bring my dog to the meetup?", { user: bo }));
+    const q = questions(rig).at(-1)!;
+    const answerId = rig.query<{ answer_id: string }>("select answer_id from helpdesk_questions where id = ?", q.id)[0]!.answer_id;
+    const pressed = await rig.click(`helpdesk:staff:${q.id}`, { user: bo, messageId: answerId });
+    const requestId = (sends(pressed, STAFF)[0] as { id: string }).id;
+    const answer = () => rig.click(`helpdesk:card:answer:${q.id}`, { user: cy, channel: STAFF, messageId: requestId, modal: "helpdesk-reply", fields: { answer: "Dogs on leads are fine." } });
+    rig.refuse.set(HELP, "slow down: Discord is rate limiting this bot");
+    const busy = await answer();
+    assert.equal(busy.actions.filter(action => action.type === "edit").length, 0, "the card does not say answered");
+    assert.notEqual(questions(rig).at(-1)?.status, "answered");
+    rig.refuse.delete(HELP);
+    const done = await answer();
+    ok(done);
+    assert.match(text(done.actions.find(action => action.type === "edit")), /Answered by Cy\./);
+    assert.equal(sends(done, HELP).length, 1, "the answer is posted in the question's channel");
+    assert.equal(questions(rig).at(-1)?.status, "answered");
+  } finally { rig.close(); }
+});

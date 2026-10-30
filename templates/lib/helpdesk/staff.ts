@@ -139,12 +139,13 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
   const saved = event.checked?.save === true
     && (await saveNote(ctx, guild, { title: row.text, body: answer, also: row.text, source: "staff", author: event.user })) !== null;
   if (saved) await closeSameWording(ctx, guild, row.norm, "answered");
-  await update([fillTemplate(COPY.answeredBy, { staff }), ...(saved ? [COPY.savedAsNote] : [])], { status: "answered" });
   const text = `${fillTemplate(COPY.staffAnswered, { member: userMention(row.user_id), staff })}\n${quoted(fitText(row.text, 500))}\n${answer}`;
+  // Posted before the card says "Answered by": Discord too busy for the post stops the event with the card as it was.
   const posted = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
     unlessBusy("staff answer not posted")(error);
     return false;
   });
+  await update([fillTemplate(COPY.answeredBy, { staff }), ...(saved ? [COPY.savedAsNote] : [])], { status: "answered" });
   if (posted) return;
   const where = channelMention(row.channel_id);
   if (!row.answer_id) return void (await say(fillTemplate(COPY.couldntReach, { channel: where })));
