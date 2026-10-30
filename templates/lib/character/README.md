@@ -100,7 +100,7 @@ and its last starter got an answer and none went out today: it says something th
 
 ## Commands
 
-- `memories` (anyone, also in an own app's DMs): their memories card. Forget one, Forget everything (asks first), Stop
+- `memories` (anyone; in an own app's DMs with `MEMORIES_IN_DMS` on): their memories card. Forget one, Forget everything (asks first), Stop
   remembering me / Remember me again, and in DMs Start our chat over. Every button acts on the clicker's own notes.
 - `chat restart`, `chat quiet for:`, `chat say what:`, `chat intro` (Manage Messages): start the channel's conversation
   over (notes stay), keep it out of the channel's conversations for a while, have it say something, post its intro card
@@ -123,6 +123,7 @@ notes about. Turning Memory off stops saving and using notes at once; the notes 
 | "Longer (or shorter) replies" | `persona.ts`: `length` ("A full paragraph, like an old storyteller."). |
 | "Answer every message in #chat" | Nothing in code: they pick it under /settings → Chat channels. |
 | "Only talk in its own channel" | `config.ts`: `ONLY_CHAT_CHANNELS = true`. Once a server picks chat channels, it hears nothing elsewhere there (DMs still work). |
+| "Use /memories in DMs" | On the bot's own app, set `MEMORIES_IN_DMS = true` in `config.ts`. Off by default; commands in DMs need the bot's own app. |
 | "Talk in voice too" | Add the voice-character template (it re-exports `CHARACTER` and includes `SHARED_RULES`). |
 | "Only answer when @mentioned" | `config.ts`: `NAME_ANYWHERE = false`, `FOLLOW_UPS = false`, `JOIN_IN_DEFAULT = "off"`. A name that is a common word ("Sam") should have `NAME_ANYWHERE` off. |
 | "More (or less) chatty" | `config.ts`: `JOIN_IN_DEFAULT`, `JOIN_IN` (gaps, a day's cap, thresholds), `STARTER`; `settings.ts` for the starter's default. |

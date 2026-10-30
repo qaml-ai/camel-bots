@@ -7,6 +7,8 @@ export const NAME_ANYWHERE: boolean = true;
 export const FOLLOW_UPS: boolean = true;
 /** People can chat with it in DMs: the Chat in DMs button on its cards, and every DM to its own app. */
 export const DM_CHAT: boolean = true;
+/** On the bot's own app, allow /memories in DMs. */
+export const MEMORIES_IN_DMS: boolean = false;
 /** It makes pictures when asked (the `images` built-in). Staff can also turn them off per server. */
 export const PICTURES: boolean = true;
 /** It searches the web for current things it doesn't know (the `web` built-in). */

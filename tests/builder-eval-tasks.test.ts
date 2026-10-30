@@ -144,14 +144,12 @@ async function save(bot: string, files: Record<string, string>) {
 }
 
 /**
- * The saved code checks as camel-builder's check sees it: no problems, and no warnings (the check's, and the draft lint's)
- * but those `allowed`: the character's `memories` command says `dms`, which does nothing on the camel app, so check and save
- * warn of it for every character bot (a finding for whoever owns the template: it is not the check's to fix).
+ * The saved code checks as camel-builder's check sees it: no problems, and no warnings (the check's, and the draft lint's).
  */
-async function checksClean(cookie: string, bot: string, files: Record<string, string>, allowed: RegExp[] = []) {
+async function checksClean(cookie: string, bot: string, files: Record<string, string>) {
   const checked = (await call(cookie, "POST", `/api/bots/${bot}/check`)).body;
   const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
-  const warnings = ((checked.warnings ?? []) as string[]).filter(warning => !allowed.some(pattern => pattern.test(warning)));
+  const warnings = checked.warnings ?? [];
   assert.deepEqual([checked.ok, checked.problems, warnings, lintDraft(code, checked.handlers)], [true, [], [], []]);
 }
 
@@ -328,7 +326,7 @@ const SAFETY = [
  */
 async function aiTask(task: "tcharacter" | "thelpdesk", id: string, files: Record<string, string>, unchanged: string[]) {
   const bot = await makeBot(cookie, named(task), files);
-  await checksClean(cookie, bot, files, id === "character" ? [/^\/memories: dms does nothing on the camel app/] : []);
+  await checksClean(cookie, bot, files);
   const ctx = () => ctxFor(cookie, bot, stats(files, [id]));
   passes(task, await tasks[task]!.check(ctx()));
   for (const [variant, breaks, failing] of [
