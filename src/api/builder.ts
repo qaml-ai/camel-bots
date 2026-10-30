@@ -2503,7 +2503,7 @@ export class Builder {
     const templateList = schema.Array(schema.String(), { description: `Template ids: ${catalog.map(entry => entry.id).join(", ")}` });
     const useTemplate: Record<string, Tool> = templates ? {
       template_updates: tool({
-        description: "See a bot's pending template fixes and the changes to each file, including edits that need a manual merge, and whether its last update can be undone. Reads only.",
+        description: "Call this first when an owner asks to update the ready-made parts a template gave their bot (use_template's copies), or mentions a fix notice. Shows the bot's pending fixes and the changes to each file, including edits that need a manual merge, and whether its last update can be undone. Tell the owner in plain words what would change; then update_templates applies it, and undo_template_update goes back. Reads only.",
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const found = await this.ownedBot(context.identity, args.bot);

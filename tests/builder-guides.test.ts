@@ -450,9 +450,7 @@ test("voice prompts require discovered IDs and preserved library metadata", () =
 });
 
 
-test("template update guidance stays with the builder and leaves with BUILDER_TEMPLATES=off", () => {
-  const releases = readGuide("releases");
-  assert.match(releases, /`template_updates` first.*`use_template`.*`update_templates`.*`undo_template_update`/);
+test("the template update tools stay with the builder, not its workers or the prompt without templates", () => {
   for (const name of ["template_updates", "update_templates", "undo_template_update"]) {
     assert.ok(!(WORKER_TOOLS as readonly string[]).includes(name), name);
     assert.ok(!WORKER_INSTRUCTIONS.includes(name), name);
