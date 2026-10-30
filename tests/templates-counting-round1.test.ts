@@ -16,8 +16,8 @@ test.after(() => pool.close());
 
 const reactions = (run: Run) => run.calls.filter(call => call.method === "react").map(call => call.args[2]);
 const replyTexts = (run: Run) => run.actions.filter(action => action.type === "reply").map(action => textOf(action.type === "reply" ? action.message : ""));
-const row = (rig: TemplateRig) => rig.query<{ current: number; last_user_id: string; last_message_id: string; saves: number; best: number; best_at: number; blanks: number; looked_at: number }>(
-  "select current, last_user_id, last_message_id, saves, best, best_at, blanks, looked_at from counting_channels where guild_id = ? and channel_id = ?", IDS.guildA, IDS.general)[0]!;
+const row = (rig: TemplateRig) => rig.query<{ current: number; last_user_id: string; last_message_id: string; guard_id: string; saves: number; best: number; best_at: number; blanks: number; looked_at: number }>(
+  "select current, last_user_id, last_message_id, guard_id, saves, best, best_at, blanks, looked_at from counting_channels where guild_id = ? and channel_id = ?", IDS.guildA, IDS.general)[0]!;
 const setRow = (rig: TemplateRig, values: string, ...params: Array<string | number>) => rig.exec(`update counting_channels set ${values} where guild_id = ? and channel_id = ?`, ...params, IDS.guildA, IDS.general);
 const problems = (rig: TemplateRig) => rig.query<{ purpose: string }>("select purpose from core_problems where module = 'counting'").map(found => found.purpose);
 
@@ -142,6 +142,10 @@ test("S3: an edited last count forgives one number that follows it, then forgets
     assert.deepEqual(reactions(follows), []);
     assert.equal(row(rig).current, 10);
     assert.equal(row(rig).last_message_id, "", "the edited message is forgotten");
+    // But what was seen is still seen: a number older than the one forgiven is not judged now (it was delivered late).
+    const older = String(BigInt(row(rig).guard_id) - 1n);
+    ok(await messageWith(rig, "11", { id: older }, cy));
+    assert.equal(row(rig).current, 10, "the late 11 is ignored, not counted");
     // Ten seconds on, a wrong number is a wrong number, not forgiven by the same edit.
     setRow(rig, "looked_at = 0");
     const wrong = await rig.message("30", { user: cy });

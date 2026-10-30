@@ -75,7 +75,7 @@ export default defineModule({
       const row = await getChannel(ctx, guild, channel);
       // Anyone may count next: nobody is "the last counter" after a fix.
       await saveChannel(ctx, guild, channel, {
-        ...row, current: number, last_user_id: "", last_name: "", last_message_id: "", last_at: event.at,
+        ...row, current: number, last_user_id: "", last_name: "", last_message_id: "", guard_id: "", last_at: event.at,
         best: Math.max(row.best, number), best_at: number > row.best ? event.at : row.best_at, beaten: number >= row.best ? 1 : 0,
       });
       return ctx.reply(privately(COPY.restored(channelMention(channel), number, nextNumber(number))));
