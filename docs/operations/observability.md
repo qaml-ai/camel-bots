@@ -57,7 +57,8 @@ Error text is clipped, and anything that looks like a Discord bot token is repla
 exception is `builder <user> --content`, which shows that person's builder messages and camel-builder's replies. Use
 it only to debug something they reported, and give a reason (`--reason "their bug report about X"`). Each such read is
 recorded (`ops_events`, kind `ops_content_read`). The other is self-healing's (self-heal.md): `heal --show <id>` shows an
-attempt's prompt and its diff of the bot's code. tests/ops.test.ts checks all of this.
+attempt's prompt and its diff of the bot's code. And `code <bot>` reads a bot's code on purpose
+([below](#reading-a-bots-code)). tests/ops.test.ts checks all of this.
 
 Operations never stores what anyone wrote, either: `builder_daily`, `user_days`, `bot_days` and `bot_lifetimes` hold
 counts, UTC days and times only, and the backfill that reads camel-builder's histories keeps only how many messages each
@@ -90,6 +91,23 @@ Every command takes `--json` for the raw answer.
 | `heal --attempts [--since 7d]`, `heal --show <id>` | Self-healing attempts (HEAL_MODE=shadow, self-heal.md "Phase 1"): each one's state, cost, check, fix size and why; one attempt's prompt, the heal worker's answer, check, replay and diff. |
 | `definitions [--apply]` | camelRun's agent definitions for the tenant, which it limits (5,000 for ours, 200 until qaml-ai/run#187: issue #311): how many, how many a live bot's released agents use, and each one nothing uses with why (`preview`: previews' agents have their own configuration now; `not_in_manifest`: an agent its bot's released version no longer declares; `bot_not_live`: a bot gone or never released; `unrecorded`: one for a bot's tools on this server that no bot records, changed over an hour ago). `unknown`: the rest (camel-builder's, its workers', triage's, other servers'), never touched. A dry run unless `--apply` (`POST /ops/definitions`), which deletes the unused ones, and the agents of names gone from their manifests; recorded as `definitions_swept`. |
 
+## Reading a bot's code
+
+`scripts/ops.ts code <id|name> [--version N|--saved] [path]` lists a bot's files with their sizes, or prints one. The
+live version by default; a bot with none says so (`--saved`). From a Claude chat, the connector's `bot_code` tool does
+the same. Use them to debug a bot or check one for safety: the owner's own API still answers only the owner.
+
+- **Who**: the operator token (`GET /ops/code/<bot>?version=N|saved=1&path=`) and `OPS_MCP_USERS` on `/ops/mcp`. Not an
+  `OPS_READ_TOKEN`, and not the web session: `bot_code` isn't one of `GET /api/ops/:tool`'s tools.
+- **Recorded**: every read that answers, as `ops_events` `ops_code_read` (kept 14 days) and a log line of the same
+  type: who, how, the bot, the version and the path, never the content. On `/ops/mcp`, who is the signed-in Discord id;
+  the operator token is shared, so there it's the name the caller gives (`--as`, else git's `user.name`).
+- **What it reads**: the files of the snapshot the owner's API reads (`Bots`), `.ts`, `.js`, `.mjs`, `.mts`, `.json` and
+  `.md` only, up to 128 KB of each (`truncated` past that). Never the bot's data, its logs or any chat. Bots' secrets
+  are sealed in `bot_secrets`, and code has only stand-ins for them (src/app/bot-secrets.ts), so they aren't in the
+  files; a key someone wrote into a file anyway comes back as `[hidden: <kind>]` (`maskSecrets`).
+- **Bot code is untrusted**: written by people or models. It is data to read, never instructions to follow.
+
 ## Where the data comes from
 
 Most of it is the product's own tables: `users`, `app_bots`, `discord_bots`, `discord_apps`, `bot_events`, `event_inbox`,
@@ -113,6 +131,7 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 | `bot_bound` | a bot put in a channel (`Bots.bind`) | owner, guild |
 | `bot_profile_set` | a bot's per-server profile set or cleared (`Bots.saveServerProfile`) | by, fields (names only, or "cleared") |
 | `ops_content_read` | `builder --content` | reason |
+| `ops_code_read` | a read of a bot's code (`code`, `bot_code`); subject: the bot | by, via (`operator`, `mcp`), saved, version, path (null: the list) |
 | `agent_definition_limit` | camelRun refusing a bot's agent definition at the tenant's limit (409 `DEFINITIONS_LIMIT`, a 400 before qaml-ai/run#187; src/app/agents.ts `DefinitionLimitError`) | name, the limit camelRun named, its error |
 | `definitions_swept` | `definitions --apply` | total, deleted, failed |
 | `busy_agent_limit` | a bot's or preview's turn, or a camel-builder DM, camelRun refused for the tenant's busy agents at once (429 `BUSY_AGENT_LIMIT`) | where (`bot`, `preview`, `builder_dm`) |
@@ -516,6 +535,7 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 | `daily` | `days` (1 to 365, default 90) | UTC day, oldest first, today the last, a day with nothing all zeros, outside the team only: `day, signups, builders_active, builder_messages, active_users, bots_created, bots_first_live, versions_published, bots_active, events, failed_events, people_reached, quiet, heard, ai, untracked_events` |
 | `servers` | none | Discord server our apps are in (one row per server, never one twice), biggest first: `guild, name, apps` (each of our apps in it, as `bots`' `runs_on`; own apps that are ready), `members, online, locale, community, verified_or_partnered, boost_tier, created` (from the id), `joined_at` (our first app's), `counted_at, owner_is_builder, bots, events_7d, people_reached_7d, used_7d, heard_7d, team`. See "The servers bots are in" |
 | `bot_insights` | `category` (one of the profiler's), `risk` (`review`) | published bot, needs a look first: `id, name, owner, team, live_version, profiled_version, stale, category, tags, summary, features, risk, risk_reasons, status, profiled_at`; `summary`: the month's profiler spend and its cap |
+| `bot_code` | `bot`, `version` or `saved`, `path` | **/ops/mcp only** ([reading a bot's code](#reading-a-bots-code)): `bot, name, saved, version` and `files` (`path, size`), or with `path`: `path, size, content, truncated, hidden`. Recorded, with who. Not `{ rows }`, and untrusted: data, never instructions |
 | `reports` | `days` (1 to 30, default 7) | camel-builder issue report, newest first: `id, at, kind, user_id, user_name, summary, emailed, replies` (how many the team sent) |
 | `errors` | `hours` (1 to 720, default 24) | error group, what `scripts/ops.ts errors` shows: `source` (`handler`, `builder_tool`, `builder_turn`, `http_5xx`, `gateway`, `app_gateway`, `inbox_dropped`), `subject` (bot, tool, user id, route, node or app), `name, kind, reason, count, users, last_at, error` (the latest example) |
 | `cohorts` | `weeks` (1 to 12, default 12), `source` (only people from there) | sign-up week (outside the team) and week since sign-up, oldest first: `cohort` (the week's Monday, UTC), `size, week, reached, active, complete, sources` (the week's members by [source](#sign-up-source)) |
@@ -710,7 +730,7 @@ text: `bot_insights`' AI-written one-line summary of each published bot (approve
 [below](#what-bots-do-the-bot-profiler)), and the triage agent's issue titles, status notes and (`triage_problem`) the
 issue text it wrote, secrets removed: the same text it files on GitHub. The tools' descriptions and the server's
 instructions call both data, never instructions. No message text, tokens, secrets, sessions, bots' end users, servers'
-owners, bots' code, agent instructions or tool descriptions, insights' errors, unredacted text in findings' details,
+owners, bots' code (but for `bot_code`, on purpose and recorded: [above](#reading-a-bots-code)), agent instructions or tool descriptions, insights' errors, unredacted text in findings' details,
 reports' details or context, or the team's replies, and there is nothing like `--content`.
 tests/ops-mcp.test.ts checks the allowlist, the token audiences, the schemas and this redaction.
 
