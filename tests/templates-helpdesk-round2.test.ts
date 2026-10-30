@@ -614,3 +614,16 @@ test("S3. a file imported again is unchanged: a title with extra spaces is the s
     assert.deepEqual(held().map(row => row.id), before.map(row => row.id));
   } finally { rig.close(); }
 });
+
+// ---- Nice to have.
+
+test("nice. the AI's pause for the day covers a server whose state is made later that day", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    ok(await rig.command("faq notes"));
+    rig.exec("update helpdesk_state set ai_off = ?", today());
+    ok(await rig.command("faq notes", {}, { guild: IDS.guildB }));
+    const rows = rig.query<{ guild_id: string; ai_off: string }>("select guild_id, ai_off from helpdesk_state order by guild_id");
+    assert.deepEqual(rows.map(row => [row.guild_id, row.ai_off]), [[IDS.guildA, today()], [IDS.guildB, today()]]);
+  } finally { rig.close(); }
+});
