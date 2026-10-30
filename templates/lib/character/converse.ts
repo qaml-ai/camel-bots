@@ -484,8 +484,12 @@ async function postJoinIn(core: CharacterCore, convo: Convo, event: AgentEvent, 
   if (!posted.ok && posted.problem !== "busy") convo.chime_gap = JOIN_IN.maxGapMinutes;
 }
 
-/** A helpline line that Discord or camel said to wait on: the `crisis` timer tries again this often, for this long. */
-const CRISIS_RETRY_MS = 30_000;
+/**
+ * A helpline line that Discord or camel said to wait on: the `crisis` timer tries again for this long (every 30 seconds,
+ * once the first try is told to wait too: core's own retry). Its first try is due long ago, so it comes at the next alarm
+ * and before every older due timer (core runs them oldest first, about 50 an alarm): a backlog never holds the line back.
+ */
+const CRISIS_FIRST = new Date(0);
 const CRISIS_GIVE_UP_MS = 10 * MINUTE;
 
 /** The helpline line's words, and how soon the same person gets it again. */
@@ -539,7 +543,7 @@ export async function crisisLine(ctx: Ctx, core: CharacterCore, to: Pick<Convo, 
     "select data from core_timers where module = ? and guild = ? and kind = 'crisis' and key = ?", core.id, to.guild_id, to.channel_id);
   const earlier = jsonOf<{ people?: string[]; since?: number } | null>(row?.data ?? null, null);
   const data = { people: [...new Set([...(earlier?.people ?? []), ...due])], since: Math.min(earlier?.since ?? Infinity, Date.now()) };
-  await core.timers.set({ guild: to.guild_id, kind: "crisis", key: to.channel_id, when: CRISIS_RETRY_MS, sooner: true, data });
+  await core.timers.set({ guild: to.guild_id, kind: "crisis", key: to.channel_id, when: CRISIS_FIRST, sooner: true, data });
 }
 
 /** The `crisis` timer: a line that was told to wait is posted in the channel, until it goes, or CRISIS_GIVE_UP_MS. */

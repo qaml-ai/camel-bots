@@ -357,6 +357,39 @@ test("B3, worst case: rows with nine long attachments each are cut by their size
   } finally { rig.close(); }
 });
 
+// ---- Nice to have: in a backlog of due timers, the crisis timer does not wait behind the older ones (core runs due timers
+// oldest first, and a run is cut at 600 platform calls, so each alarm gets through about 50 of them).
+
+test("repro 5 (the checker's): 120 drain timers are due before the crisis timer: the first alarm sends the helpline", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    // Resting, and the helpline reply told to wait: a crisis timer is set (and the alarm with it).
+    rig.refusals.set("agent.send", BUDGET);
+    await rig.message("mochi, hi", { user: jo, channel: MEMES, mentionsBot: true });
+    rig.refusals.delete("agent.send");
+    rig.exec("insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(Date.now() + HOUR));
+    rig.decide = async () => { throw new Error(BUDGET); };
+    rig.refusals.set("reply", LATER);
+    await rig.message("mochi i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
+    rig.refusals.delete("reply");
+    assert.deepEqual(timers(rig).map(timer => timer.kind), ["crisis"]);
+    // The day turns. 120 conversations in other channels have a message waiting, each with a drain timer due a minute ago.
+    rig.exec("delete from kv where key = 'character:rest'");
+    decideBy(rig, /nothing/);
+    for (let n = 1; n <= 120; n++) {
+      const channel = String(790000000000000000n + BigInt(n)), key = `c:${channel}`;
+      rig.exec("insert into character_convos (guild_id, key, channel_id, started_at, used_at, has_agent) values (?, ?, ?, ?, ?, 1)", IDS.guildA, key, channel, Date.now(), Date.now());
+      waitingRow(rig, key, 1, "hello mochi");
+      rig.exec("insert into core_timers (module, guild, kind, key, due, data, tries) values ('character', ?, 'drain', ?, ?, null, 0)", IDS.guildA, key, Date.now() - 60_000);
+    }
+    const first = await rig.alarm();
+    assert.ok(first);
+    assert.equal(posts(first!, TRY).filter(text => HELP.test(text)).length, 1, "the helpline went in the first alarm");
+    assert.ok(first!.outcome.ok, String(first!.outcome.error ?? ""));
+  } finally { rig.close(); }
+});
+
 // ---- The words that stand in for the AI (the checker's zz-words2): first-person forms with a word or two in them, and
 // the lines everyday chat says. The round-2, round-3 and ship lists stay in their own files and run with these.
 

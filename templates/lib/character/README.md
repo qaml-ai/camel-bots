@@ -51,9 +51,9 @@ a day: no join-ins or starters there. A chat channel still answers everyone.
 **The helpline is counted only when it was sent.** The person's hour starts (`character_people.crisis_at`) and
 "crisis line sent" is logged after the line went out, never before. When Discord or camel says wait (`isBusy`), a
 reply that fails gives false instead of an error, and a channel's line is sent again by a `crisis` timer in the channel
-(every 30 seconds, for about 10 minutes; one timer a channel, holding everyone it still owes the line to); the person
-writing again gets it at once. In a DM nothing can be timed: their
-next message gets it.
+(for about 10 minutes: first at the next alarm, ahead of every older due timer, so a backlog never holds it back, then
+every 30 seconds while it is told to wait; one timer a channel, holding everyone it still owes the line to); the person
+writing again gets it at once. In a DM nothing can be timed: their next message gets it.
 
 **The AI budget.** The agent and `ctx.decide` are billed to the same daily budget of the bot's owner, and `ctx.decide`
 has no allowance of its own yet. So on the day the budget runs out, the crisis check can't ask the model either, and it
