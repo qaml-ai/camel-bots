@@ -56,7 +56,10 @@ a day: no join-ins or starters there. A chat channel still answers everyone.
 reply that fails gives false instead of an error, and a channel's line is sent again by a `crisis` timer in the channel
 (for about 10 minutes: first at the next alarm, ahead of every older due timer, so a backlog never holds it back, then
 every 30 seconds while it is told to wait; one timer a channel, holding everyone it still owes the line to); the person
-writing again gets it at once. In a DM nothing can be timed: their next message gets it.
+writing again gets it at once. In a DM nothing can be timed, so the line is owed to the person (`character_people.crisis_owed`,
+cleared when it goes out): their next message gets it, whatever it says. While resting that is the helpline itself, and
+otherwise their turn is a crisis one (the safety line, and the helpline after its answer), past the daily cap and their
+own hourly limit.
 
 **The AI budget.** The agent and `ctx.decide` are billed to the same daily budget of the bot's owner, and `ctx.decide`
 has no allowance of its own yet. So on the day the budget runs out, the crisis check can't ask the model either, and it
@@ -145,7 +148,8 @@ switch those off in code; the memories and intro cards, `cards.ts`; the decision
 
 `character_convos` (a conversation: `c:<channel>` or `d:<user>`, its agent's state, last lines, follow-ups, join-ins,
 quiet and hush), `character_pending` (what waits for a turn), `character_people` (a person per place: days talked,
-memory off, today's counts, `crisis_at`: when the helpline line last went to them), `character_notes`,
+memory off, today's counts, `crisis_at`: when the helpline line last went to them, `crisis_owed`: a DM's line that was told to
+wait), `character_notes`,
 `character_servers` (a server's day: replies, pictures, join-ins; the starter; Memory turned off), `character_turns`
 (who spoke in a turn, for the tools). Add a column with a new migration at the end of `MIGRATIONS`.
 
@@ -187,7 +191,8 @@ It reads every message (`messageEvents` stays "all"): chat channels, its name an
 - **Pictures can't be counted or limited per person**: the day's caps count *asks* (the `picture` check above 0.7).
 - **A DM isn't a stream target from another event**, so DMs never wait for room; they're asked to send again.
 - **A timer can't post into a DM.** A helpline line that Discord or camel told to wait on is sent again by a timer in a
-  channel, but in a DM there is nothing to post with, so the person's next message gets it. Ask: a timer (or
+  channel, but in a DM there is nothing to post with, so the line is owed to the person (`crisis_owed`) and their next
+  message gets it. Ask: a timer (or
   `ctx.discord.dm`) that can post into a DM channel from a timer's event.
 - **A voice message's words never reach the crisis check.** The agent hears the audio (the turn's `audio`), but the
   checks (`ctx.decide`, `CRISIS_WORDS`) read only the message's text, so a crisis said in a voice message gets no

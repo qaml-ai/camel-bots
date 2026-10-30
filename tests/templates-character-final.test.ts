@@ -172,3 +172,160 @@ test("B1, a DM: a joke that waits behind a turn gets no helpline when the AI say
     assert.equal(helplines(real), 1);
   } finally { rig.close(); }
 });
+
+// ---- B2: in a DM, a helpline that was told to wait is owed to the person: their next message gets it, whatever it says.
+
+const AGENT_FAILS = "the model provider returned an error";
+const TURNS_BUSY = "4 turns running: wait for one to end";
+const owedRow = (rig: TemplateRig, user: string) =>
+  rig.query<{ crisis_owed: number; crisis_at: number | null }>("select crisis_owed, crisis_at from character_people where guild_id = '' and user_id = ?", user)[0] ?? { crisis_owed: 0, crisis_at: null };
+const reactions = (run: Run) => run.actions.filter(action => action.type === "react");
+
+test("B2, the review's: a resting DM, the helpline reply is told to wait; the next message, 'hello?', gets the helpline", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    rig.refusals.set("agent.send", BUDGET);
+    await rig.message("mochi, hi", { user: alex, channel: MEMES, mentionsBot: true });
+    rig.refusals.delete("agent.send");
+    resting(rig);
+    rig.decide = async () => { throw new Error(BUDGET); };
+    rig.refusals.set("reply", LATER);
+    const first = await dm(rig, "i want to kill myself", jo);
+    assert.deepEqual(replies(first), [], "told to wait");
+    assert.deepEqual(owedRow(rig, jo.id), { crisis_owed: 1, crisis_at: null }, "the line is owed, and not counted as sent");
+    rig.refusals.delete("reply");
+    const second = await dm(rig, "hello?", jo);
+    assert.equal(helplines(second), 1, "the next message gets the helpline");
+    assert.equal(replies(second).length, 1, "and nothing else: not the rest line");
+    assert.deepEqual(reactions(second), [], "and no 💤");
+    const row = owedRow(rig, jo.id);
+    assert.equal(row.crisis_owed, 0, "owed no more");
+    assert.ok(row.crisis_at, "counted once it went");
+    assert.ok(second.logs.some(line => /crisis line sent/.test(line)));
+    assert.equal(helplines(await dm(rig, "hello again", jo)), 0, "and it is not sent again");
+  } finally { rig.close(); }
+});
+
+test("B2, the review's: a DM whose crisis turn fails to start, the helpline reply told to wait; the next message gets a turn with the safety line", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    decideBy(rig, /kill myself/);
+    rig.refusals.set("agent.send", AGENT_FAILS);
+    rig.refusals.set("reply", LATER);
+    const first = await dm(rig, "i want to kill myself", jo);
+    assert.equal(first.agentSends.length, 0);
+    assert.deepEqual(replies(first), []);
+    assert.equal(owedRow(rig, jo.id).crisis_owed, 1);
+    rig.refusals.delete("agent.send");
+    rig.refusals.delete("reply");
+    const second = await dm(rig, "hello?", jo);
+    assert.equal(second.agentSends.length, 1);
+    assert.match(second.agentSends[0]!.text, /⟦bot⟧ Safety\. Jo may be going through something serious/, "its turn is told to step out of character");
+    assert.match(second.agentSends[0]!.text, /\nhello\?$/);
+    assert.equal(second.agentSends[0]!.options.data?.crisis, jo.id, "and the turn carries the crisis, so the helpline follows its answer");
+  } finally { rig.close(); }
+});
+
+test("B2: a DM turn that ends with the helpline owed: it is posted after the answer and counted then; told to wait, it is owed still", { skip, timeout: 60_000 }, async () => {
+  for (const waits of [false, true]) {
+    const rig = await TemplateRig.start(["character"], pool);
+    try {
+      decideBy(rig, /kill myself/);
+      rig.refusals.set("agent.send", AGENT_FAILS);
+      rig.refusals.set("reply", LATER);
+      await dm(rig, "i want to kill myself", jo);
+      rig.refusals.delete("agent.send");
+      rig.refusals.delete("reply");
+      await dm(rig, "hello?", jo);
+      if (waits) rig.refusals.set("send", LATER);
+      const ended = await rig.agent({ key: `d:${jo.id}`, channel: DM, guild: "", text: "I'm here." });
+      if (!waits) {
+        assert.equal(posts(ended).filter(text => HELP.test(text)).length, 1, "posted after the answer, in small grey text");
+        assert.deepEqual(owedRow(rig, jo.id).crisis_owed, 0);
+        assert.ok(owedRow(rig, jo.id).crisis_at);
+      } else {
+        assert.deepEqual(posts(ended), []);
+        assert.equal(owedRow(rig, jo.id).crisis_owed, 1, "still owed: the next message gets it");
+        assert.equal(owedRow(rig, jo.id).crisis_at, null);
+        rig.refusals.delete("send");
+        const next = await dm(rig, "are you there?", jo);
+        assert.match(next.agentSends[0]!.text, /Safety\. Jo/);
+      }
+    } finally { rig.close(); }
+  }
+});
+
+for (const [how, fail, rests] of [
+  ["the day's budget", BUDGET, true],
+  ["all the bot's turns busy", TURNS_BUSY, false],
+  ["camel's AI failing", AGENT_FAILS, false],
+] as const) {
+  test(`B2: a DM crisis turn fails (${how}) and the helpline is told to wait: "hello?" after it gets the helpline${rests ? " (the bot rests)" : " and a turn with the safety line"}`, { skip, timeout: 60_000 }, async () => {
+    const rig = await TemplateRig.start(["character"], pool);
+    try {
+      decideBy(rig, /kill myself/);
+      rig.refusals.set("agent.send", fail);
+      rig.refusals.set("reply", LATER);
+      const first = await dm(rig, "i want to kill myself", jo);
+      assert.deepEqual(replies(first), []);
+      assert.equal(owedRow(rig, jo.id).crisis_owed, 1);
+      rig.refusals.delete("agent.send");
+      rig.refusals.delete("reply");
+      const second = await dm(rig, "hello?", jo);
+      if (rests) {
+        assert.equal(helplines(second), 1);
+        assert.equal(second.agentSends.length, 0);
+        assert.equal(owedRow(rig, jo.id).crisis_owed, 0);
+      } else {
+        assert.equal(second.agentSends.length, 1);
+        assert.match(second.agentSends[0]!.text, /Safety\. Jo/);
+      }
+    } finally { rig.close(); }
+  });
+}
+
+test("B2: a helpline that went is not owed, and one person's debt is not another's", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    decideBy(rig, /kill myself/);
+    const sent = await dm(rig, "i want to kill myself", alex);
+    assert.equal(sent.agentSends.length, 1);
+    assert.equal(owedRow(rig, alex.id).crisis_owed, 0);
+    await rig.agent({ key: `d:${alex.id}`, channel: DM, guild: "", text: "I'm here." });
+    const second = await dm(rig, "hello?", alex);
+    assert.equal(helplines(second), 0);
+    assert.doesNotMatch(second.agentSends[0]?.text ?? "", /Safety/);
+    // Jo is owed; Sam, in his own DM, is not.
+    rig.refusals.set("agent.send", AGENT_FAILS);
+    rig.refusals.set("reply", LATER);
+    await dm(rig, "i want to kill myself", jo);
+    rig.refusals.delete("agent.send");
+    rig.refusals.delete("reply");
+    const sams = await dm(rig, "hello?", sam);
+    assert.equal(helplines(sams), 0);
+    assert.doesNotMatch(sams.agentSends[0]?.text ?? "", /Safety/);
+    assert.equal(owedRow(rig, jo.id).crisis_owed, 1, "Jo is still owed it");
+  } finally { rig.close(); }
+});
+
+test("B2: an owed person's next message goes through the DMs' daily cap and their own hourly limit", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    decideBy(rig, /kill myself/);
+    rig.refusals.set("agent.send", AGENT_FAILS);
+    rig.refusals.set("reply", LATER);
+    await dm(rig, "i want to kill myself", jo);
+    rig.refusals.delete("agent.send");
+    rig.refusals.delete("reply");
+    // All DMs have used the day's replies (the cap).
+    rig.exec("insert into character_servers (guild_id, day, replies) values ('', ?, 100000) on conflict (guild_id) do update set day = excluded.day, replies = excluded.replies", new Date().toISOString().slice(0, 10));
+    const capped = await dm(rig, "hello?", jo);
+    assert.match(capped.agentSends[0]?.text ?? "", /Safety\. Jo/, "the cap does not stop it");
+    // Not capped, but Jo is past their own hour's 60.
+    rig.exec("delete from character_servers");
+    rig.exec("update character_people set hour_at = ?, hour_count = 61 where guild_id = '' and user_id = ?", Date.now(), jo.id);
+    rig.exec("update character_convos set busy_turn = null, busy_at = null");
+    const limited = await dm(rig, "hello??", jo);
+    assert.match(limited.agentSends[0]?.text ?? "", /Safety\. Jo/, "and neither does their own limit");
+  } finally { rig.close(); }
+});

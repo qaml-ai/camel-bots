@@ -31,6 +31,8 @@ crisis_at integer, primary key (guild_id, user_id))`,
 pictures integer not null default 0, chimes integer not null default 0, starter_next integer, memory_off_at integer)`,
   // Who spoke in a turn: the tools keep notes only about them.
   "create table if not exists character_turns (guild_id text not null, turn text not null, key text not null, speakers text not null, at integer not null, primary key (guild_id, turn))",
+  // crisis_owed: the helpline line was told to wait in a DM, where no timer can post it: their next message gets it.
+  "alter table character_people add column crisis_owed integer not null default 0",
 ];
 
 export const MINUTE = 60_000;
@@ -109,6 +111,8 @@ export interface Person {
   memory_off: number; notes_rev: number; hour_at: number; hour_count: number; day_count: number; pictures: number;
   /** When the helpline line last went to them (null: never). */
   crisis_at: number | null;
+  /** 1: the line was told to wait in their DM, and they get it with their next message. */
+  crisis_owed: number;
 }
 
 /** One more message for it from a person: their hour's and day's counts (and days talked), returned. */
@@ -124,13 +128,21 @@ last_day = excluded.last_day, last_at = excluded.last_at returning *`,
   return row!;
 }
 
-/** The helpline line went to these people at `now`. */
+/** The helpline line went to these people at `now` (and is owed to them no more). */
 export async function markCrisis(ctx: Ctx, guild: string, users: readonly string[], now: number): Promise<void> {
   if (!users.length) return;
   // One statement for everyone (`where true`: SQLite reads "select … on conflict" without a where as part of the select).
   await ctx.sql.exec(
-    "insert into character_people (guild_id, user_id, first_at, last_at, last_day, crisis_at) select ?, value, ?, ?, ?, ? from json_each(?) where true on conflict (guild_id, user_id) do update set crisis_at = excluded.crisis_at",
+    "insert into character_people (guild_id, user_id, first_at, last_at, last_day, crisis_at) select ?, value, ?, ?, ?, ? from json_each(?) where true on conflict (guild_id, user_id) do update set crisis_at = excluded.crisis_at, crisis_owed = 0",
     guild, now, now, utcDay(now), now, JSON.stringify(users),
+  );
+}
+
+/** The helpline line was told to wait in these people's DMs: they are owed it (their next message gets it). */
+export async function oweCrisis(ctx: Ctx, users: readonly string[], now: number): Promise<void> {
+  await ctx.sql.exec(
+    "insert into character_people (guild_id, user_id, first_at, last_at, last_day, crisis_owed) select '', value, ?, ?, ?, 1 from json_each(?) where true on conflict (guild_id, user_id) do update set crisis_owed = 1",
+    now, now, utcDay(now), JSON.stringify(users),
   );
 }
 

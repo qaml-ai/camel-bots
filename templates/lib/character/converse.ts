@@ -16,7 +16,7 @@ import { crisisWords } from "./crisis.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
 import {
-  DAY, HOUR, MINUTE, addPending, claimTurn, dropPending, findConvo, givePicture, hasPending, jsonOf, linesOf, listPending, markCrisis, nextMidnight, oldestWaiting,
+  DAY, HOUR, MINUTE, addPending, claimTurn, dropPending, findConvo, givePicture, hasPending, jsonOf, linesOf, listPending, markCrisis, nextMidnight, oldestWaiting, oweCrisis,
   peopleRows, recordTurn, saveConvo, takePicture, utcDay, type Convo, type Pending, type Person,
 } from "./store.ts";
 import { clean, contentLine, contextLines, hash, linesBefore, saidText, type ContextLine, type Flags, type Heard } from "./turn.ts";
@@ -507,15 +507,15 @@ const BEFORE_ANSWER: Helpline = { text: SAY.crisis, again: HOUR };
  */
 export const NO_ANSWER: Helpline = { text: SAY.crisis, again: 10 * MINUTE };
 
-/** Whether the helpline line went to this person in the last hour (their `crisis_at`). */
+/** Whether the helpline line went to this person in the last hour (their `crisis_at`), or is owed them (a DM's told to wait). */
 export async function helpedLately(ctx: Ctx, guild: string, user: string, now: number): Promise<boolean> {
   return (await helpedAmong(ctx, guild, [user], now)).length > 0;
 }
 
-/** Who of `people` the helpline line went to in the last hour. */
+/** Who of `people` the helpline line went to in the last hour, or is owed (`crisis_owed`): they get it again when due. */
 async function helpedAmong(ctx: Ctx, guild: string, people: readonly string[], now: number): Promise<string[]> {
   const rows = await peopleRows(ctx, guild, people);
-  return people.filter(user => (rows.find(row => row.user_id === user)?.crisis_at ?? 0) > now - HOUR);
+  return people.filter(user => { const row = rows.find(each => each.user_id === user); return (row?.crisis_at ?? 0) > now - HOUR || row?.crisis_owed === 1; });
 }
 
 /** Who of `people` the helpline line is due to: nobody told them since `cutoff`. */
@@ -535,12 +535,12 @@ async function sendLine(ctx: Ctx, core: CharacterCore, guild: string, due: reado
 /**
  * The helpline line, once per person an hour, where they wrote (their DM in a DM; never a DM for a channel). When it
  * can't go because Discord or camel said wait, nothing is marked or logged, and a channel's line is sent again by a
- * timer (a timer can't post into a DM: there, the person's next message gets it).
+ * timer. A timer can't post into a DM: there, the line is owed to the person (`crisis_owed`), and their next message gets it.
  */
 export async function crisisLine(ctx: Ctx, core: CharacterCore, to: Pick<Convo, "guild_id" | "channel_id">, people: readonly string[], tell: Teller, how: Helpline): Promise<void> {
   const due = await owed(ctx, to.guild_id, people, Date.now() - how.again);
   if (!due.length || (await sendLine(ctx, core, to.guild_id, due, tell, how.text))) return;
-  if (!to.guild_id) return;
+  if (!to.guild_id) return oweCrisis(ctx, due, Date.now());
   // The channel has one timer: whoever it already waits to send the line to stays, and it keeps its earliest start.
   const [row] = await ctx.sql.query<{ data: string | null }>(
     "select data from core_timers where module = ? and guild = ? and kind = 'crisis' and key = ?", core.id, to.guild_id, to.channel_id);

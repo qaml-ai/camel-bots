@@ -9,7 +9,7 @@ import { DECIDE, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, ONLY_CHAT_CHANNELS, PER_P
 import { SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
-import { DAY, HOUR, MINUTE, convoKey, countPerson, countServer, giveReply, jsonOf, nextMidnight, noteMessage, saveConvo, setStarterNext, type Convo, type Server } from "./store.ts";
+import { DAY, HOUR, MINUTE, convoKey, countPerson, countServer, giveReply, jsonOf, nextMidnight, noteMessage, peopleRows, saveConvo, setStarterNext, type Convo, type Server } from "./store.ts";
 import { NO_ANSWER, answer, checksFor, crisisCheck, crisisLine, flagsOf, helpedLately, limitLine, nouls, restLine, restingUntil, type Place, type Teller } from "./converse.ts";
 import { clean, type Heard } from "./turn.ts";
 import { joinIn } from "./chime.ts";
@@ -146,7 +146,11 @@ async function reply(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
   const capped = server.replies > settings.dailyReplies;
   // A server at its cap counts nobody more (one query fewer for each message past it).
   const person = capped ? null : await countPerson(ctx, guild, event.user.id, now);
-  const stop = !person ? "server" : person.hour_count > PER_PERSON.hour ? "hour" : person.day_count > PER_PERSON.day ? "day" : null;
+  // A DM's helpline that was told to wait is owed to the person (a timer can't post into a DM): whatever they write now, their
+  // turn is a crisis one, past every limit. (A capped server reads no row, so only a DM's cap looks.)
+  const owes = person ? person.crisis_owed === 1 : capped && guild === "" && (await peopleRows(ctx, guild, [event.user.id]))[0]?.crisis_owed === 1;
+  if (owes) heard.flags = { picture: 0, hush: 0, ...heard.flags, crisis: 1 };
+  const stop =!person ? "server" : person.hour_count > PER_PERSON.hour ? "hour" : person.day_count > PER_PERSON.day ? "day" : null;
   if (stop && (await crisisCheck(ctx, heard)) <= DECIDE.crisis) {
     // A person's own limit doesn't use up the server's Replies a day: their count goes back.
     if (person) await giveReply(ctx, guild, now);
