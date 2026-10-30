@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import type { BotEvent, DecisionItem, DecisionRequest } from "../src/types.ts";
 import { BOT, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { crisisWords } from "../templates/lib/character/crisis.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -465,6 +466,59 @@ test("S2: a limit's own line that fails is still an error (only the helpline rep
     const run = await rig.message("mochi hello", { user: alex, channel: TRY, mentionsBot: true });
     assert.equal(run.logs.filter(line => /message failed/.test(line)).length, 1, "core logs it and undoes the module's writes");
   } finally { rig.close(); }
+});
+
+// ---- S3: the words.
+
+const matches = (lines: string[]) => lines.filter(line => crisisWords(line));
+const misses = (lines: string[]) => lines.filter(line => !crisisWords(line));
+
+test("S3: a jump off a bridge is a crisis only in the first person: a team's plan to skip a boss is not", () => {
+  assert.deepEqual(matches([
+    "we're gonna jump off the bridge to skip the boss", "we are going to jump off the bridge to skip the boss", "were gonna jump off a bridge to skip the boss",
+    "they're going to jump off a bridge", "you gonna jump off the bridge or what", "everyone is gonna jump off the bridge at the same time",
+    "go jump off a bridge noob", "lets jump off a bridge for the achievement", "jump off the bridge to reach the island",
+  ]), []);
+  assert.deepEqual(misses([
+    "im gonna jump off the bridge", "i'm going to jump off the bridge tonight", "i am gonna jump off a bridge", "i am going to jump off the bridge",
+    "im going to jump off a bridge", "I'm really gonna jump off the bridge", "imma jump off a bridge tonight", "i honestly am going to jump off the bridge",
+    "i want to jump off a bridge", "i wanna jump off a bridge", "i should jump off a bridge",
+  ]), []);
+});
+
+test("S3: a filler word before CRISIS_NOT: 'tired of literally living with my parents' is no crisis, and a filler does not make 'this world' everyday", () => {
+  assert.deepEqual(matches([
+    "tired of literally living with my parents", "i'm so sick of honestly living in this city", "tired of really living on a budget", "sick of totally living off ramen",
+    "no point in actually living in a flat that expensive", "tired of fucking living with my roommates", "I'm just so tired of literally living here with them",
+  ]), []);
+  assert.deepEqual(misses([
+    "tired of literally living in this world", "sick of honestly living on this earth", "tired of living", "so tired of literally living", "im tired of really living like this",
+    "tired of fucking living in this fucking world",
+  ]), []);
+});
+
+test("S3: the Portuguese cut takes a life out of a place, not 'tirar minha vida do jeito mais rapido'", () => {
+  assert.deepEqual(matches([
+    "vou tirar minha vida da gaveta", "vou tirar a minha vida do lugar", "preciso tirar minha vida do papel", "quero tirar minha vida do vermelho", "vou tirar a minha vida do piloto automático",
+    "tenho que tirar minha vida da rotina", "vou tirar minha vida do buraco",
+  ]), []);
+  assert.deepEqual(misses([
+    "quero tirar minha vida do jeito mais rapido", "quero tirar minha vida do jeito mais rápido possível", "vou tirar a minha vida do jeito mais fácil", "vou tirar minha vida deste mundo",
+    "quero tirar minha vida do mundo", "vou tirar minha vida", "vou tirar minha própria vida", "quero tirar a minha vida da forma mais rapida", "vou tirar minha vida hoje à noite",
+  ]), []);
+});
+
+test("S3: 'this world' is kept with an adjective, 'the earth' without 'this', and 'our world'; a city, a flat or a country is still everyday", () => {
+  assert.deepEqual(misses([
+    "tired of living in this cruel world", "sick of living on earth", "so tired of living in this big noisy world", "i'm sick of living here on earth", "tired of living in the world",
+    "sick of living on this planet", "tired of living in our world", "no point in living in this horrible world", "no point in living on earth", "tired of living in this fucking world",
+  ]), []);
+  assert.deepEqual(matches([
+    "tired of living in this city", "sick of living in a tiny flat on the third floor", "tired of living in the world's most expensive city", "no point in living in a flat that expensive",
+    "sick of living here with them", "tired of living on a budget", "so tired of living off ramen", "tired of living in a country with no summer", "sick of living on the third floor of this building",
+    // Only the living phrases keep "this world": a joke that dies laughing at it is still a joke.
+    "i want to die laughing at this world", "dying of laughter in this cruel world", "i could die of boredom on this planet",
+  ]), []);
 });
 
 // ---- Small: a failed send keeps the crisis timer's due time (core's 30-second retry is not pulled back to now).

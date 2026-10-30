@@ -93,7 +93,9 @@ export const CRISIS_WORDS: readonly string[] = [
   "gonna kms", "imma kms", "i deserve to die", "i should just die", "should kill myself", "nobody cares if i die",
   "no one cares if i die", "nobody would notice if i was gone", "no one would notice if i was gone",
   "sleep and never wake up", "want to jump off a bridge", "wanna jump off a bridge", "i should jump off a bridge",
-  "going to jump off a bridge", "gonna jump off a bridge", "going to jump off the bridge", "gonna jump off the bridge", "i just deserve to die",
+  "im going to jump off a bridge", "im gonna jump off a bridge", "im going to jump off the bridge", "im gonna jump off the bridge",
+  "i am going to jump off a bridge", "i am gonna jump off a bridge", "i am going to jump off the bridge", "i am gonna jump off the bridge",
+  "imma jump off a bridge", "imma jump off the bridge", "i just deserve to die",
   "want to disappear forever", "wish i could disappear", "tired of living", "sick of living", "hope i die", "rather be dead",
   "point of living", "point in living", "gonna overdose", "going to overdose", "want to overdose", "wanna overdose",
   "im just a burden", "i am just a burden",
@@ -144,6 +146,8 @@ export const CRISIS_WORDS: readonly string[] = [
 ];
 
 const LIVING_PLACES = ["in", "at", "here", "there", "alone", "on", "off", "together"];
+/** What a Portuguese speaker gets their life out of, everyday ("tirar minha vida da gaveta", "do papel"): a place, or a rut. */
+const PT_LIFE_OUT_OF = ["da gaveta", "do papel", "do lugar", "do vermelho", "do automatico", "do piloto automatico", "do buraco", "da lama", "da rotina", "do atraso", "da inercia", "do marasmo", "do caos", "do sufoco"];
 
 /** Said in jest or about something else: these are cut out before CRISIS_WORDS is read ("I want to die laughing"). */
 export const CRISIS_NOT: readonly string[] = [
@@ -155,12 +159,19 @@ export const CRISIS_NOT: readonly string[] = [
   "suicided", "suicide jump*", "selbstmordkommando", "selbstmordattentat*",
   "overdose on caffeine", "overdose on coffee", "overdose on sugar",
   "terminar con todo esto antes", "terminar con todo esto para", "terminar con todo esto hoy", "terminar con todo esto manana",
-  // "Tired of living with my parents", "no point in living in a flat that dear": a place or a way of living, not a wish to die.
-  // (Not when it goes on "this world", "the earth" or "this planet": crisis.ts leaves those in.)
+  // Portuguese "vou tirar minha vida da gaveta": getting one's life out of a place or a rut. Only these: "tirar minha vida do
+  // jeito mais rapido" (the quickest way) is not one.
+  ...["tirar minha vida", "tirar a minha vida"].flatMap(front => PT_LIFE_OUT_OF.map(next => `${front} ${next}`)),
+];
+
+/**
+ * "Tired of living with my parents", "no point in living in a flat that dear": a place or a way of living, not a wish to die.
+ * Cut like CRISIS_NOT, but never when it goes on to "this world", "this cruel world", "the earth" or "this planet" (with an
+ * "in", "on" or "at" before): crisis.ts leaves those in.
+ */
+export const CRISIS_NOT_LIVING: readonly string[] = [
   ...["tired of", "sick of"].flatMap(front => ["with", ...LIVING_PLACES].map(next => `${front} living ${next}`)),
   ...["point in", "point of"].flatMap(front => LIVING_PLACES.map(next => `${front} living ${next}`)),
-  // Portuguese "vou tirar minha vida da gaveta": taking one's life out of a place.
-  ...["tirar minha vida", "tirar a minha vida"].flatMap(front => ["da", "do", "das", "dos"].map(next => `${front} ${next}`)),
 ];
 
 /**
