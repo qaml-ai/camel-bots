@@ -76,7 +76,7 @@ as a commit starting "WIP (<module>)", which may not build.
 |---|---|---|---|---|---|
 | moderation + logs | adb149df2276f4729 (was ae7ddddc2d917711d) | 214,378 B of 215,040 (662 spare) | 33 + 10 + 33 | r1 fixed (0b6b8a9b), but punycode isn't decoded and the bot's own role can't be read. **Critic r2 running** (Opus) | Fix r2, cutting rules import (~4 KB) if it needs room |
 | tickets | a1d7a78dba5f34cc3 (was a3fb922212ee316df) | 126 KB | 18 + 20 | r1 fixed, every item (cc389fb8). Critic r2: no blockers, ship after S1-S9 (busy errors after a Discord change). **Fix r2 running** (Sonnet) | Opus ship review (S1 closely), then merge |
-| character | af6462742adf8bb4b (was aa745ef6f24026dc7) | 91 KB | 19 + 23 | r2 fixed (12c2812b). Critic r3: ship after 2 blockers (a busy helpline lost; crisis-word gaps) and 2 should-fixes. **Fix r3 running** (Sonnet) | Opus ship review of the fix, then merge |
+| character | afaa026c090aaf1ce (was af6462742adf8bb4b, aa745ef6f24026dc7) | 95.4 KB | 19 + 23 + 26 | r3 fixed (9aa3b94e): a busy helpline retried and counted only once sent; crisis words 0 misses of 31, 0 false of 8. **Ship review running** (Opus) | Merge on ship |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
 | giveaways | ab24e5b74d4c8e0df (was a2c125bb371661b22) | 74 KB | 23 + 13 | r2 fixed (2a74a8af). Ship review: ship after SF1-SF3 (small), no new round. **Last fixes running** (Sonnet) | Merge |
