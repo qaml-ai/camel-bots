@@ -30,6 +30,31 @@ With a partial answer, `stopped === "budget"` has the same distinction in `stopp
 - **Discord actions are not transactional**: `ctx.reply`, `ctx.discord.*` and the like stay done if the handler then
   throws. Write first, then reply when the reply announces a write. A failed event isn't run again.
 
+## Messages and mentions
+
+`ctx.reply`, `ctx.discord.send` and `ctx.discord.edit` take the same message: a string, content with embeds and
+components, or a layout. To ping selected roles on one message, add `pingRoles: [roleId]` and write `<@&roleId>` in
+its content (or layout text). For example:
+
+```ts
+await ctx.discord.send(channel, { content: `<@&${roleId}> An alert needs your attention.`, pingRoles: [roleId] });
+```
+
+`pingRoles` needs no manifest capability. It takes at most 10 Discord role ids; duplicates are dropped and invalid
+values fail validation. Only those roles may ping; other role mentions still show. Users ping as before. Discord
+checks the role's `mentionable` setting and the app's permissions. Persona messages also support this list, but
+their roles must be mentionable. Without the list, persona messages still ping users only. DMs never ping roles.
+Command and component replies support it too; edits accept it but Discord does not ping again.
+
+The existing manifest flag `mentionRoles: true` keeps its bot-wide behavior for app messages: every role mentioned
+may ping, even on a message with `pingRoles`. Use the per-message field without that flag for selected pings.
+`@everyone` and `@here` still need `mentionEveryone: true` and stay limited to 3 messages per channel per hour;
+persona messages never ping them.
+
+`ctx.discord.getRole(guild, role)` returns `{ id, name, mentionable }`, or `null` when the role is not in that server.
+It needs no `roles` or `moderation` capability. Pass `undefined` for `guild` to use the event's server, or the bot's
+only server if the event has none. `listRoles(guild)` still needs `roles` or `moderation`.
+
 ## Schedules and alarms
 <!-- index: schedules: later, repeating: schedules, alarms -->
 
@@ -82,7 +107,8 @@ The cooldown throws a clear error. DMs still use the usual DM limit and must rea
 
 - 30 actions a minute, each in the audit log with its reason. Discord's refusals throw: catch them, tell the user.
   Only the owner raises limits: `bots.camelai.com/bots/<id>?tab=settings`.
-- Pings users; roles with `mentionRoles: true`, @everyone/@here with `mentionEveryone: true` (3/channel/hour).
+- Pings users; selected roles with `pingRoles` on a message (no capability), all mentioned roles with
+  `mentionRoles: true`, @everyone/@here with `mentionEveryone: true` (3/channel/hour).
 - `reactions: true` with a `reaction` handler (both or neither); never bots' reactions. Reaction roles: keep message
   and emoji → role in `ctx.kv`.
 - `members: true`: `member` handler; own apps: `enable_server_members`. `presence: true`

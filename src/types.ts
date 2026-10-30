@@ -532,6 +532,8 @@ export type OutgoingMessage = ContentMessage | LayoutMessage;
 
 export interface ContentMessage {
   content?: string;
+  /** Roles this message may ping (up to 10 ids, duplicates dropped), without a capability. Still mention them as <@&id>. */
+  pingRoles?: Snowflake[];
   embeds?: Array<{ title?: string; description?: string; url?: string; color?: number; fields?: Array<{ name: string; value: string; inline?: boolean }>; footer?: { text: string }; image?: { url: string }; thumbnail?: { url: string } }>;
   components?: MessageRow[];
   layout?: never;
@@ -544,6 +546,8 @@ export interface ContentMessage {
 /** A message of layout components (Discord's IS_COMPONENTS_V2): no content or embeds, and a layout for good once sent. */
 export interface LayoutMessage {
   layout: LayoutComponent[];
+  /** As on ContentMessage: roles this message may ping, without a capability. */
+  pingRoles?: Snowflake[];
   content?: never;
   embeds?: never;
   components?: never;
@@ -706,6 +710,8 @@ export interface BotHost {
     /** With `moderation` or `roles`. */
     listRoles(guild: Snowflake): Promise<GuildRole[]>;
     botRole(guild?: Snowflake): Promise<{ id: Snowflake; name: string; position: number } | null>;
+    /** No capability needed. Undefined guild uses the event's server (or the bot's only one); null if the role is absent. */
+    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null>;
     /** With no capability: Discord needs no permission or intent to read one member. */
     fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
     /**
@@ -1305,7 +1311,11 @@ export interface BotManifest {
    * when publishing and adding it.
    */
   mentionEveryone?: boolean;
-  /** Its messages ping the roles they mention: those anyone may mention, or any with Mention Everyone. */
+  /**
+   * Its app messages ping all roles they mention: those anyone may mention, or any with Mention Everyone.
+   * Message.pingRoles is the per-message way and needs no capability; this flag keeps all-role parsing instead.
+   * Persona messages use pingRoles only.
+   */
   mentionRoles?: boolean;
   /**
    * It moves members between its servers' voice channels and disconnects them (ctx.discord.moveMember): its servers are

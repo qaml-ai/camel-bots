@@ -667,6 +667,13 @@ declare module "camel-bots" {
    */
   export interface ContentMessage {
     content?: string;
+    /**
+     * Roles this message may ping: at most 10 Discord role ids, duplicates dropped. Write <@&id> in the content too.
+     * Needs no capability. Discord checks mentionable and the app's permissions; personas need mentionable roles.
+     * DMs ignore it. With mentionRoles in the manifest, app messages keep pinging all roles they mention instead.
+     * Edits accept it too, but Discord does not ping again.
+     */
+    pingRoles?: Snowflake[];
     embeds?: Embed[];
     components?: Row[];
     layout?: never;
@@ -702,6 +709,8 @@ declare module "camel-bots" {
    */
   export interface LayoutMessage {
     layout: LayoutComponent[];
+    /** As on ContentMessage: roles this message may ping. Write <@&id> in the layout's text too. */
+    pingRoles?: Snowflake[];
     content?: never;
     embeds?: never;
     components?: never;
@@ -1117,7 +1126,7 @@ declare module "camel-bots" {
 
   /** ctx.discord's moderation (kick, ban, timeout, nicknames), roles and a member's permissions. */
   export interface DiscordMembers {
-    // Moderation needs `moderation: true`, roles `roles: true` (listRoles either; fetchMember nothing). Only in the bot's
+    // Moderation needs `moderation: true`, roles `roles: true` (listRoles either; getRole and fetchMember nothing). Only in the bot's
     // servers (`event.guild`), and as Discord's role hierarchy allows: its app's highest role must be above the
     // member's (and above any role it gives, takes or edits), and nobody can act on the server's owner. 30 a minute
     // per bot; each is in the server's audit log as "camel bot <name> (<id>): <reason>" and in the bot's logs, and a
@@ -1155,6 +1164,11 @@ declare module "camel-bots" {
     listRoles(guild: Snowflake): Promise<GuildRole[]>;
     /** The app's highest role in this server, or null for only @everyone. Needs `roles` or `moderation`. */
     botRole(guild?: Snowflake): Promise<{ id: Snowflake; name: string; position: number } | null>;
+    /**
+     * A role's name and whether anyone may mention it; null when it isn't in the server. Needs no capability.
+     * Pass undefined for the event's server (or the bot's only server when the event has none).
+     */
+    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null>;
     /**
      * A member's roles and when they joined; null when they aren't in the server. Needs nothing in the manifest (no
      * permission, no Server Members intent): a staff check by role (`roles.some(…)`) asks servers for nothing.
@@ -1841,12 +1855,13 @@ declare module "camel-bots" {
     /**
      * Its messages ping @everyone and @here (without it they show as text): 3 such messages per channel an hour, the
      * rest sent without the ping. Its servers are asked for Mention Everyone, and its owner sees that when publishing it.
-     * Messages it posts under a persona (a server with other camel bots) ping users only.
+     * Messages it posts under a persona (a server with other camel bots) never ping @everyone or @here.
      */
     mentionEveryone?: boolean;
     /**
-     * Its messages ping the roles they mention (`<@&id>`): those the server lets anyone mention, or any with
-     * `mentionEveryone` too. Without it they show as text.
+     * Its app messages ping all roles they mention (`<@&id>`): those the server lets anyone mention, or any with
+     * Mention Everyone permission. Message.pingRoles is the per-message way and needs no capability; this flag
+     * keeps all-role parsing instead. Persona messages use pingRoles only. Without either, roles show without a ping.
      */
     mentionRoles?: boolean;
     /**

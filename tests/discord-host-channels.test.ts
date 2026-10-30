@@ -147,12 +147,15 @@ test("in a forum or media channel a thread is a post: started by its first messa
     // Without one, its name is its text; a media channel's the same.
     await h.createThread(MEDIA, { name: "Sunset" });
     assert.deepEqual(fake.find("POST", `/channels/${MEDIA}/threads`)[0]!.body.message.content, "Sunset");
+    await h.createThread(FORUM, { name: "Alert", post: { content: `<@&${STAFF}>`, pingRoles: [STAFF] } });
+    assert.deepEqual(fake.find("POST", `/channels/${FORUM}/threads`).at(-1)!.body.message.allowed_mentions,
+      { parse: ["users"], replied_user: true, roles: [STAFF] });
     // What a post can't be, and a post outside a forum.
     await assert.rejects(h.createThread(FORUM, { name: "x", private: true }), refused(/a forum post is public/));
     await assert.rejects(h.createThread(FORUM, { name: "x", private: false, message: "900000000000000010" }), refused(/not from a message/));
     await assert.rejects(h.createThread(FORUM, { name: "x", post: { content: "" } }), refused(/^invalid message/));
     await assert.rejects(h.createThread(BOUND, { name: "x", post: "hi" }), refused(/`post` is for a forum or media channel's post/));
-    assert.equal(fake.find("POST", /\/threads$/).length, 2);
+    assert.equal(fake.find("POST", /\/threads$/).length, 3);
   } finally {
     await directory.bind("ticket1", GUILD, [BOUND]);
   }

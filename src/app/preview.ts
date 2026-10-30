@@ -722,6 +722,15 @@ export class RecordingDiscordHost implements DiscordHost {
     return { id: "100000000000000010", name: "camel", position: 10 };
   }
 
+  async getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null> {
+    const where = guild === undefined ? this.event.guild : snowflake(guild, "guild");
+    if (!where) throw new HostError("ctx.discord.getRole: pass the server (this event has none)");
+    const id = snowflake(role, "role");
+    if (id === where) return { id, name: "@everyone", mentionable: false };
+    const found = [...this.roles, ...PREVIEW_ROLES].find(item => item.id === id);
+    return found ? { id: found.id, name: found.name, mentionable: found.mentionable } : null;
+  }
+
   /** A test person (or anyone): in the server a month, with the roles the bot gave them. */
   async fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember> {
     snowflake(guild, "guild");

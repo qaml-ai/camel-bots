@@ -69,6 +69,13 @@ beforeEach(() => {
     if (path === `/guilds/${GUILD}`) return { body: { id: GUILD, name: "Cafe", owner_id: BO } };
     if (path === `/guilds/${GUILD}/channels`) return { body: CHANNELS };
     if (path === `/guilds/${GUILD}/roles`) return rolesFail ? { status: 500, body: {} } : { body: ROLES };
+    const role = path.match(new RegExp(`^/guilds/${GUILD}/roles/(\\d+)$`));
+    if (role) {
+      const found = ROLES.find(r => r.id === role[1]);
+      return rolesFail ? { status: 500, body: {} } : found
+        ? { body: { ...found, mentionable: found.id === MODS } }
+        : { status: 404, body: { code: 10011, message: "Unknown Role" } };
+    }
     const member = path.match(/^\/guilds\/\d+\/members\/(\d+)$/);
     if (member) {
       const roles = MEMBERS[member[1]!];
@@ -116,6 +123,32 @@ test("botRole is null when the app has only everyone, and uses the app user's me
   } finally { MEMBERS[APP_USER] = previous; }
 });
 const refused = (pattern: RegExp) => (e: unknown) => e instanceof HostError && pattern.test(e.message);
+
+test("getRole reads public details with no capability, defaults the guild and returns null only for an absent role", async () => {
+  const h = host({});
+  assert.deepEqual(await h.getRole(GUILD, MODS), { id: MODS, name: "Mods", mentionable: true });
+  assert.deepEqual(await h.getRole(undefined, ADMINS), { id: ADMINS, name: "Admins", mentionable: false });
+  assert.equal(await h.getRole(GUILD, "400000000000000099"), null);
+  assert.deepEqual(fake.find("GET", /\/roles\//).map(r => r.path), [
+    `/guilds/${GUILD}/roles/${MODS}`, `/guilds/${GUILD}/roles/${ADMINS}`, `/guilds/${GUILD}/roles/400000000000000099`,
+  ]);
+  assert.equal(fake.find("GET", `/guilds/${GUILD}/roles`).length, 0, "one single-role request per lookup");
+  assert.deepEqual(await host({}, { ...messageEvent(), guild: null }).getRole(undefined, MODS), { id: MODS, name: "Mods", mentionable: true });
+  rolesFail = true;
+  await assert.rejects(h.getRole(GUILD, MODS), /500/);
+});
+
+test("getRole validates ids, stays in the bot's servers and counts against the event's action budget", async () => {
+  const h = host({});
+  await assert.rejects(h.getRole("bad", MODS), refused(/guild must be a Discord id/));
+  await assert.rejects(h.getRole(GUILD, "bad"), refused(/role must be a Discord id/));
+  await assert.rejects(h.getRole(OTHER_GUILD, MODS), refused(/getRole reads only servers the bot is added to/));
+  assert.equal(fake.requests.length, 0);
+  const limited = host({}, messageEvent(), { maxActionsPerEvent: 1 });
+  await limited.getRole(GUILD, MODS);
+  await assert.rejects(limited.getRole(GUILD, MODS), /limit|actions/i);
+  assert.equal(fake.find("GET", /\/roles\//).length, 1);
+});
 
 test("listChannels: the server's channels and categories its app can view, in Discord's order, with their overwrites; needs nothing", async () => {
   const listed = await host({}).listChannels(null);

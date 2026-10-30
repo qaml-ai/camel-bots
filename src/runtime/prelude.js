@@ -258,6 +258,7 @@
       deleteRole: role => call("discord_delete_role", { role }),
       listRoles: guild => call("discord_list_roles", { guild }),
       botRole: guild => call("discord_bot_role", { guild }),
+      getRole: (guild, role) => call("discord_get_role", { guild, role }),
       fetchMember: (guild, user) => call("discord_fetch_member", { guild, user }),
       memberPermissions: (guild, user, channel) => call("discord_member_permissions", { guild, user, channel }),
       listChannels: guild => call("discord_list_channels", { guild }),

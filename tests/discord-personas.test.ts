@@ -7,7 +7,7 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import type { MessageEvent } from "../src/types.ts";
-import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
+import { DiscordBotHost, SendLimiter, pingLimiter } from "../src/discord/host.ts";
 import { routeMessage } from "../src/discord/messages.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { Personas, PERSONA_LIMITS } from "../src/discord/personas.ts";
@@ -31,6 +31,7 @@ const LOUNGE = "200000000000000002";
 const THREAD = "200000000000000003";
 const SOLO = "200000000000000004";
 const LOCKED = "200000000000000005";
+const PING_LOCKED = "200000000000000006";
 const ANA = "300000000000000001";
 
 const fake = await new FakeRest().start();
@@ -74,7 +75,7 @@ const personas = pg ? new Personas({ db: pg.db, rest, applicationId: APP, vault,
 
 if (pg) {
   for (const [id, name] of [["b000000000000a001", "pippy"], ["b000000000000a002", "grumble"], ["b000000000000a003", "solo"]] as const) await directory.upsertBot({ id, name });
-  await directory.bind("b000000000000a001", CROWDED, [GENERAL, LOUNGE, LOCKED]);
+  await directory.bind("b000000000000a001", CROWDED, [GENERAL, LOUNGE, LOCKED, PING_LOCKED]);
   await directory.bind("b000000000000a002", CROWDED, [GENERAL]);
   await directory.bind("b000000000000a003", ALONE, [SOLO]);
   await pg.db.query("insert into users (id, name) values ('u1', 'Ana')");
@@ -120,6 +121,44 @@ test("two camel bots: a send goes through the channel's webhook under the bot's 
   // The token is sealed at rest.
   const { rows: [row] } = await pg!.db.query("select webhook, token from discord_webhooks where channel = $1", [GENERAL]);
   assert.ok(row.token.startsWith("aes:") && !row.token.includes("tok-"));
+});
+
+test("persona sends, replies and edits keep only explicit pingRoles, regardless of manifest pings", { skip }, async () => {
+  const role = "400000000000000001", other = "400000000000000002";
+  const event = messageEvent(PIPPY, CROWDED, GENERAL);
+  const content = `<@&${role}> <@&${other}> @everyone @here`;
+  for (const capabilities of [{}, { mentionRoles: true, mentionEveryone: true }]) {
+    fake.requests.length = 0;
+    const h = new DiscordBotHost({ rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }),
+      event, personas, capabilities, pingLimiter: pingLimiter() });
+    await h.send(GENERAL, content);
+    const { id } = await h.send(GENERAL, { content, pingRoles: [role, role] });
+    await h.reply(event, { content, pingRoles: [role] });
+    await h.edit(GENERAL, id, { content, pingRoles: [other] });
+    await h.edit(GENERAL, id, content);
+    assert.deepEqual(executes().map(r => r.body.allowed_mentions), [
+      { parse: ["users"], replied_user: true },
+      { parse: ["users"], replied_user: true, roles: [role] },
+      { parse: ["users"], replied_user: true, roles: [role] },
+    ]);
+    assert.deepEqual(fake.find("PATCH", /^\/webhooks\//).map(r => r.body.allowed_mentions), [
+      { parse: ["users"], replied_user: true, roles: [other] },
+      { parse: ["users"], replied_user: true },
+    ]);
+  }
+});
+
+test("a refused persona send falls back to the app's mention policy", { skip }, async () => {
+  const role = "400000000000000001";
+  locked.add(PING_LOCKED);
+  for (const capabilities of [{}, { mentionRoles: true }]) {
+    const event = messageEvent(PIPPY, CROWDED, PING_LOCKED);
+    const h = new DiscordBotHost({ rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, personas, capabilities });
+    await h.send(PING_LOCKED, { content: `<@&${role}>`, pingRoles: [role] });
+    assert.deepEqual(fake.find("POST", `/channels/${PING_LOCKED}/messages`).at(-1)!.body.allowed_mentions, capabilities.mentionRoles
+      ? { parse: ["users", "roles"], replied_user: true }
+      : { parse: ["users"], replied_user: true, roles: [role] });
+  }
 });
 
 test("a reply to a persona's message routes to that bot; its reply is a linked line, not a Discord reply", { skip }, async () => {

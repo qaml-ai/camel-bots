@@ -110,6 +110,7 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       deleteRole: async role => record("deleteRole", role),
       listRoles: async guild => (record("listRoles", guild), [{ id: "r9", name: "Verified", color: 0, position: 1, hoist: false, mentionable: false, managed: false, permissions: [] }]),
       botRole: async guild => (record("botRole", guild), null),
+      getRole: async (guild, role) => (record("getRole", guild, role), role === "r404" ? null : { id: role, name: "Alerts", mentionable: true }),
       fetchMember: async (guild, user) => (record("fetchMember", guild, user), user === "u404" ? null : { id: user, name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: ["r9"], joinedAt: 5 }),
       memberPermissions: async (guild, user, channel) => (record("memberPermissions", guild, user, channel), user === "u404" ? null : ["view", "kick"]),
       listChannels: async guild => (record("listChannels", guild), [{ id: "c1", guild: guild ?? "g1", name: "general", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] }]),
@@ -518,6 +519,35 @@ test("a delete of someone else's message fails the same in a preview as live: th
   }
   assert.deepEqual(seen.preview, seen.live);
   assert.deepEqual((seen.live as { logs: string[] }).logs, ["info: caught Error a bot can only delete its own messages"]);
+});
+
+test("getRole and pingRoles cross the prelude and bridge without a manifest capability", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const role = await ctx.discord.getRole(event.guild, "400000000000000001");
+        const same = await ctx.discord.getRole(undefined, role.id);
+        const gone = await ctx.discord.getRole(event.guild, "r404");
+        ctx.log(role.name, same.mentionable, gone);
+        const message = { content: "<@&" + role.id + "> Alert", pingRoles: [role.id] };
+        await ctx.reply(message);
+        const sent = await ctx.discord.send(event.channel, message);
+        await ctx.discord.edit(sent.id, message, event.channel);
+      },
+    };
+  `);
+  const { host, calls, logs } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.equal(bot.manifest.mentionRoles, undefined);
+  assert.equal(bot.manifest.roles, undefined);
+  const role = "400000000000000001";
+  const message = { content: `<@&${role}> Alert`, pingRoles: [role] };
+  assert.deepEqual(calls, [
+    ["getRole", "g1", role], ["getRole", undefined, role], ["getRole", "g1", "r404"],
+    ["reply", "message", message], ["send", "c1", message], ["edit", "c1", "s1", message],
+  ]);
+  assert.deepEqual(logs, ["info: Alerts true null"]);
 });
 
 test("moderation and roles cross the bridge to the host (a Date timeout as an ISO time); its refusals are the bot's to catch", { skip, timeout: 30_000 }, async () => {

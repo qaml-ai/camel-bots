@@ -5,7 +5,7 @@
  */
 
 import type { OutgoingFile, OutgoingMessage } from "../types.ts";
-import { ButtonStyle, CHANNEL_KINDS, ComponentType, Limits, MessageFlags } from "./api.ts";
+import { ButtonStyle, CHANNEL_KINDS, ComponentType, Limits, MessageFlags, isSnowflake } from "./api.ts";
 import { checkFiles } from "./files.ts";
 
 export class ValidationError extends Error {
@@ -127,7 +127,7 @@ export interface DiscordMessagePayload {
   embeds?: unknown[];
   components?: unknown[];
   flags?: number;
-  allowed_mentions: { parse: string[]; replied_user?: boolean };
+  allowed_mentions: { parse: string[]; replied_user?: boolean; roles?: string[] };
   message_reference?: { message_id: string; fail_if_not_exists: false };
   /** The files' metadata, `id` their index in `files` (an edit's replace the message's attachments). */
   attachments?: Array<{ id: number; filename: string }>;
@@ -135,7 +135,7 @@ export interface DiscordMessagePayload {
   files?: Array<Required<OutgoingFile>>;
 }
 
-/** Bot output may ping users it names, never roles, @everyone or @here. */
+/** By default bot output may ping users it names, never roles, @everyone or @here. */
 export const ALLOWED_MENTIONS = { parse: ["users"], replied_user: true };
 
 /**
@@ -627,6 +627,13 @@ export function ephemeralOf(message: OutgoingMessage | string): { ephemeral: boo
 export function toDiscordMessage(input: OutgoingMessage | string, ctx: Context): DiscordMessagePayload {
   const message: Record<string, unknown> = typeof input === "string" ? { content: input } : object(input, "message");
   const out: DiscordMessagePayload = { allowed_mentions: ALLOWED_MENTIONS };
+  if (message.pingRoles !== undefined) {
+    const roles = Array.from(array(message.pingRoles, "pingRoles", 10), (role) => {
+      if (!isSnowflake(role)) throw new ValidationError("pingRoles must contain Discord role ids");
+      return role;
+    });
+    out.allowed_mentions = { ...ALLOWED_MENTIONS, roles: [...new Set(roles)] };
+  }
   if (message.layout !== undefined) {
     for (const field of ["content", "embeds", "components"]) {
       if (message[field] !== undefined) throw new ValidationError(`a layout message has no ${field}: it is its layout only (text goes in { type: "text", content }, rows of buttons and selects in the layout)`);

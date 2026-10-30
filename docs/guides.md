@@ -219,7 +219,9 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
   (1280x720), `startedAt`, `type` ("live"; else a rerun or premiere). `title` and `game` are absent when Twitch was
   slow: then `ctx.twitch.stream(login)`.
 - The post: a layout (or embed) with the title, game, `stream.thumbnail` as its picture and a link button to
-  `streamer.url`. Pinging a role needs `mentionRoles: true`, @everyone `mentionEveryone: true`. Offline: edit the live
+  `streamer.url`. Ping a selected role with the message's `pingRoles: [roleId]` and `<@&roleId>` in its text (no
+  capability needed; personas support mentionable roles too). `mentionRoles: true` keeps bot-wide role pings;
+  @everyone still needs `mentionEveryone: true`. Offline: edit the live
   post (keep its id) or say nothing. Twitch can repeat a go-live after a short drop: skip one within 10 minutes.
 - Reads (cached; 60 calls to Twitch a minute a bot): `ctx.twitch.channel(login)` (who, title, game, live or not),
   `stream(login)` (null when offline; viewers), `clips(login, { days, limit })` (most viewed), `videos(login,

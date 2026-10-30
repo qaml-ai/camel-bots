@@ -515,24 +515,34 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /**
-   * Who a message the app posts in `channel` may ping: users (validate.ts ALLOWED_MENTIONS), roles too with the
+   * Who a message the app posts in `channel` may ping: users and explicit pingRoles (validate.ts), all roles with the
    * manifest's `mentionRoles`, and @everyone and @here with `mentionEveryone`, in at most
    * MANAGE_LIMITS.everyonePingsPerHour messages per channel; past that it goes without that ping, said in the bot's
    * logs. Discord still decides by the app's Mention Everyone permission and each role's mentionable. A persona's
-   * message (a webhook, which pings whatever it is allowed to, whatever the app's permissions) and a DM ping users only.
+   * message keeps the builder's explicit pingRoles list only; a DM pings users only. Edits with pingRoles follow the
+   * role rule, but never spend an everyone ping (or change the mention policy of edits without the new field).
    */
-  #pings<T extends Omit<DiscordMessagePayload, "files">>(payload: T, channel: Snowflake): T {
+  #pings<T extends Omit<DiscordMessagePayload, "files">>(payload: T, channel: Snowflake, edit = false): T {
     const { mentionEveryone, mentionRoles } = this.#capabilities;
-    if ((!mentionEveryone && !mentionRoles) || this.#inDm(channel)) return payload;
+    if (this.#inDm(channel)) return this.#withoutRolePings(payload);
+    if ((!mentionEveryone && !mentionRoles) || (edit && payload.allowed_mentions.roles === undefined)) return payload;
     const parse = [...payload.allowed_mentions.parse, ...(mentionRoles ? ["roles"] : [])];
-    if (mentionEveryone && EVERYONE.test(JSON.stringify([payload.content ?? "", payload.components ?? []]))) {
+    if (!edit && mentionEveryone && EVERYONE.test(JSON.stringify([payload.content ?? "", payload.components ?? []]))) {
       if (this.#pingLimiter.tryTake(`${this.#bot}:${channel}`)) parse.push("everyone");
       else {
         console.log(JSON.stringify({ type: "metric", name: "everyone_ping_held", bot: this.#bot, channel }));
         this.#log(`a message in channel ${channel} went without its @everyone/@here ping: a bot pings everyone in ${MANAGE_LIMITS.everyonePingsPerHour} messages per channel an hour`, "warn");
       }
     }
-    return { ...payload, allowed_mentions: { ...payload.allowed_mentions, parse } };
+    // Discord rejects parse: ["roles"] together with a roles list. The manifest keeps its existing wider policy.
+    const allowed = mentionRoles ? this.#withoutRolePings(payload).allowed_mentions : payload.allowed_mentions;
+    return { ...payload, allowed_mentions: { ...allowed, parse } };
+  }
+
+  #withoutRolePings<T extends Omit<DiscordMessagePayload, "files">>(payload: T): T {
+    if (payload.allowed_mentions.roles === undefined) return payload;
+    const { roles: _, ...allowed_mentions } = payload.allowed_mentions;
+    return { ...payload, allowed_mentions };
   }
 
   /**
@@ -736,9 +746,9 @@ export class DiscordBotHost implements DiscordHost {
     const from = this.#inDm(target) ? await this.#dmSender(this.#dmUser(), target) : null;
     const patch = async (body: Omit<DiscordMessagePayload, "files">) => {
       // After a deferred update, @original is the message the component is on (this also works for ephemeral ones).
-      if (componentMessage) await this.#viaHook("edit", () => this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body, ...uploading(files) }));
+      if (componentMessage) await this.#viaHook("edit", () => this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body: this.#pings(body, target, true), ...uploading(files) }));
       else if (webhook) await this.#personas!.edit(webhook, target, messageId, body, files);
-      else await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { body, ...uploading(files) });
+      else await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { body: this.#pings(body, target, true), ...uploading(files) });
     };
     try {
       if (from) await this.#dmChat!.chat.edit(from, messageId, body, patch);
@@ -871,7 +881,7 @@ export class DiscordBotHost implements DiscordHost {
    * (`line`: `built` was checked with its room) and with its button (dm-chat.ts); counted as `kind`.
    */
   async #sendDm(guild: Snowflake, member: Snowflake, built: Omit<DiscordMessagePayload, "files">, files: DiscordMessagePayload["files"], kind: DmKind, line: string | null): Promise<Snowflake> {
-    const payload = line ? withNameLine(built, line) : built;
+    const payload = this.#withoutRolePings(line ? withNameLine(built, line) : built);
     let id: Snowflake | null = null;
     // A retried event's DM is asked again: its nonce gets the first one back rather than a second DM.
     await this.#act({ guild, action: "dm", target: member, reason: null }, `sent a DM to user ${member}`, async () => {
@@ -1725,6 +1735,20 @@ export class DiscordBotHost implements DiscordHost {
     const roles = await this.#call("View Channel", where, () => this.#rest.get<RawRole[]>(`/guilds/${where}/roles`));
     const highest = roles.filter(role => role.id !== where && member.roles?.includes(role.id)).sort((a, b) => (b.position ?? 0) - (a.position ?? 0))[0];
     return highest ? { id: highest.id, name: highest.name, position: highest.position ?? 0 } : null;
+  }
+
+  /** A role's public details, without the roles or moderation capability. */
+  async getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null> {
+    const where = await this.#readable(guild, "getRole");
+    const id = snowflake(role, "role");
+    this.#take();
+    try {
+      const found = await this.#call("View Channel", where, () => this.#rest.get<RawRole>(`/guilds/${where}/roles/${id}`));
+      return { id: found.id, name: found.name, mentionable: found.mentionable === true };
+    } catch (error) {
+      if (error instanceof HostError && /role isn't in this server/.test(error.message)) return null;
+      throw error;
+    }
   }
 
   /**
