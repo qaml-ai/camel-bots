@@ -128,6 +128,7 @@ export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, optio
       const fine = await topicIsFine(ctx, choice.topic);
       if (fine === false) return void (await say(COPY.topicRefused));
       if (fine === "busy") return void (await say(COPY.topicBusy));
+      if (fine === "down") return void (await say(COPY.topicDown));
       if (fine === "budget") return void (await say(COPY.aiOffToday));
     }
   }
@@ -433,15 +434,15 @@ export async function settle(ctx: Ctx, core: TriviaCore, guild: string, channel:
   const checked = asked.typed ? await judgePending(ctx, core, round, asked) : "done";
   let winner = asked.typed ? await firstRight(ctx, round) : null;
   let unchecked = false;
-  if (checked === "busy") {
-    // The AI was busy: its guesses wait, never read as wrong. A winner stands when no waiting guess came before it.
+  if (checked !== "done") {
+    // The AI was busy or down: its guesses wait, never read as wrong. A winner stands when no waiting guess came before it.
     const [waiting] = await ctx.sql.query<{ count: number }>(
       "select count(*) as count from trivia_guesses where guild_id = ? and channel_id = ? and n = ? and state = 'pending' and at < ?", guild, channel, round.n, winner?.at ?? Number.MAX_SAFE_INTEGER);
     if (waiting?.count) {
       const data = { round: round.round_id, n: round.n };
-      if (!closing) return void (await core.timers.set({ guild, kind: "settle", key: channel, when: BUSY_AGAIN_MS, data }));
-      // The question is over: ask once more, then judge by code alone and say so.
-      if (!step.again) {
+      if (!closing) return checked === "busy" ? void (await core.timers.set({ guild, kind: "settle", key: channel, when: BUSY_AGAIN_MS, data })) : undefined;
+      // The question is over: ask once more (not when decisions are down), then judge by code alone and say so.
+      if (!step.again && checked === "busy") {
         await setRound(ctx, round, { due_at: Date.now() + BUSY_AGAIN_MS + GRACE_MS });
         return void (await core.timers.set({ guild, kind: "close", key: channel, when: BUSY_AGAIN_MS, data: { ...data, again: 1 } }));
       }
@@ -466,9 +467,10 @@ async function firstRight(ctx: Ctx, round: Round): Promise<Winner | null> {
 
 /**
  * Judge a question's pending guesses in one ctx.decide call. "busy": the AI could not be asked just now (slow down,
- * briefly out), so they stay pending. Out of budget, or over the day's checks: code alone for the rest of the round.
+ * briefly out), so they stay pending; "down": it won't come back soon, so they wait for the close, which asks once and then
+ * judges by code. Out of budget, or over the day's checks: code alone for the rest of the round.
  */
-async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Asked): Promise<"done" | "busy"> {
+async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Asked): Promise<"done" | "busy" | "down"> {
   // One check for each different text, whoever said it.
   const pending = await ctx.sql.query<{ norm: string; text: string }>(
     "select norm, min(text) as text from trivia_guesses where guild_id = ? and channel_id = ? and n = ? and state = 'pending' group by norm order by min(at)", round.guild_id, round.channel_id, round.n);
@@ -481,8 +483,9 @@ async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Ask
       verdicts = await judgeGuesses(ctx, pending.map(guess => ({ question: asked.q, answer: asked.a, also: asked.also, guess: guess.text })), settings.language);
       await addUsage(ctx, round.guild_id, today, 0, pending.length);
     } catch (error) {
-      core.log(`typed answers ${aiTrouble(error) === "busy" ? "wait for the AI" : "judged by code only"}: ${errorText(error)}`);
-      if (aiTrouble(error) === "busy") return "busy";
+      const trouble = aiTrouble(error);
+      core.log(`typed answers ${trouble === "budget" ? "judged by code only" : "wait for the AI"}: ${errorText(error)}`);
+      if (trouble !== "budget") return trouble;
     }
   }
   // AI checks off (the budget, or the day's cap): code only for the rest of the round, and the reveal says so once.

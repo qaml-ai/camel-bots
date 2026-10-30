@@ -118,6 +118,52 @@ test("round 2: the same text as a pending guess gets its verdict, so the earlier
   } finally { rig.close(); }
 });
 
+const DOWN = "ctx.decide is not available right now: try again later, or fall back to ctx.ai";
+const REFUSED = "ctx.decide's request was refused: state too large";
+
+test("round 2: decisions that are down, or a request camel refused, aren't the budget and aren't retried: the close judges by code and says so", { skip, timeout: 120_000 }, async () => {
+  for (const trouble of [DOWN, REFUSED]) {
+    const rig = await TemplateRig.start(["trivia"], pool);
+    try {
+      await rig.command("help");
+      const ai = decideFailing(trouble);
+      rig.decide = ai.decide;
+      await typedRound(rig, BIG_APPLE, "New York City");
+      await rig.message("the big apple", { user: cy });
+      ok(await rig.alarm());
+      assert.equal(ai.calls(), 1);
+      assert.deepEqual(timers(rig, "settle"), [], `${trouble}: no retry for what will not come back`);
+      assert.equal(roundRow(rig)!.ai_note, 0, "not the budget");
+      dueNow(rig, "close");
+      const revealed = revealText(await fireUntil(rig, reveals));
+      assert.match(revealed, /Nobody got this one\./);
+      assert.match(revealed, /I couldn't check looser answers on this question just now, so only close matches counted\./);
+      assert.doesNotMatch(revealed, /until tomorrow/);
+      assert.equal(ai.calls(), 2, "asked once more at the close, not four times");
+    } finally { rig.close(); }
+  }
+});
+
+test("round 2: decisions down: a topic can't be checked, and a daily typed answer says so without using the try", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["trivia"], pool);
+  try {
+    rig.decide = decideFailing(DOWN).decide;
+    assert.equal(replies(await rig.command("trivia play", { topic: "volcanoes" }, { user: bo }))[0], "I can't check topics right now. Pick a category instead, or try again later.");
+    const snap = { key: "q:1", q: BIG_APPLE, a: "New York City", also: [], wrong: [], kind: "typed", cat: "Our questions", d: "m", why: "", options: [], right: -1, typed: true };
+    rig.exec("insert into trivia_daily (guild_id, day, date, qkey, snap, channel_id, message_id, posted_at, closes_at) values (?, 5, '2026-10-29', 'q:1', ?, ?, '900000000000000555', 0, ?)",
+      IDS.guildA, JSON.stringify(snap), IDS.general, Date.now() + 86_400_000);
+    for (const trouble of [DOWN, REFUSED]) {
+      rig.decide = decideFailing(trouble).decide;
+      const answered = await rig.click("trivia:dt:5", { modal: "trivia-daily", fields: { answer: "the big apple" }, user: cy });
+      assert.deepEqual(replies(answered), ["I can't check answers like that right now, so only close matches count. Try again later."], trouble);
+    }
+    assert.equal(rig.query("select 1 from trivia_daily_answers").length, 0);
+    // An answer code can match still counts without the AI.
+    const close = await rig.click("trivia:dt:5", { modal: "trivia-daily", fields: { answer: "NEW YORK CITY" }, user: cy });
+    assert.match(replies(close)[0]!, /^Right!/);
+  } finally { rig.close(); }
+});
+
 test("B2: only the budget turns AI judging off for the round, and says so", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["trivia"], pool);
   try {

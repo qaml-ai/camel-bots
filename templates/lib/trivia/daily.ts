@@ -146,6 +146,7 @@ export async function answerDaily(ctx: Ctx, core: TriviaCore, guild: string, use
   const right = pick.option !== undefined ? pick.option === asked.right : await typedRight(ctx, core, guild, asked, pick.typed ?? "");
   // The AI was busy: nothing is recorded, so the one try (and the streak) is still theirs.
   if (right === "busy") return COPY.dailyBusy;
+  if (right === "down") return COPY.dailyDown;
   await ctx.sql.exec("insert into trivia_daily_answers (guild_id, day, user_id, correct, at) values (?, ?, ?, ?, ?)", guild, day, user.id, right ? 1 : 0, at);
   const [me] = await ctx.sql.query<{ daily_streak: number; daily_last: number }>("select daily_streak, daily_last from trivia_scores where guild_id = ? and user_id = ?", guild, user.id);
   const before = me && me.daily_last === day - 1 ? me.daily_streak : 0;
@@ -161,8 +162,8 @@ export async function answerDaily(ctx: Ctx, core: TriviaCore, guild: string, use
   return COPY.dailyRight(answer, streak, points, tally?.correct ?? 1, tally?.total ?? 1);
 }
 
-/** A typed daily answer: code first, then one ctx.decide call (unless AI checks are off for the day); "busy" when the AI could not be asked. */
-async function typedRight(ctx: Ctx, core: TriviaCore, guild: string, asked: Asked, text: string): Promise<boolean | "busy"> {
+/** A typed daily answer: code first, then one ctx.decide call (unless AI checks are off for the day); "busy" or "down" when the AI could not be asked. */
+async function typedRight(ctx: Ctx, core: TriviaCore, guild: string, asked: Asked, text: string): Promise<boolean | "busy" | "down"> {
   if (codeMatches(text, [asked.a, ...asked.also], asked.wrong)) return true;
   if (!normalize(text)) return false;
   const today = localDate(Date.now(), await core.timezone(guild));
@@ -172,7 +173,8 @@ async function typedRight(ctx: Ctx, core: TriviaCore, guild: string, asked: Aske
     await addUsage(ctx, guild, today, 0, 1);
     return right === true;
   } catch (error) {
-    return aiTrouble(error) === "busy" ? "busy" : false;
+    const trouble = aiTrouble(error);
+    return trouble === "budget" ? false : trouble;
   }
 }
 

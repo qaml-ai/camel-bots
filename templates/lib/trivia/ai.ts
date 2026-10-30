@@ -8,18 +8,21 @@ import { normalize } from "./judge.ts";
 import type { Difficulty, NewQuestion } from "./questions.ts";
 
 /** The AI's budget for the day, used up, in camel's words (a live bot's, a preview's, and the service's own cap). */
-const BUDGET = /AI budget|daily limit|spending limit|request was refused/i;
+const BUDGET = /AI budget|daily limit|spending limit/i;
+/** Decisions that won't come back soon (not set up, or a request camel refused as wrong): no point asking again and again. */
+const DOWN = /is not available|request was refused/i;
 
 /**
- * Why an AI call failed: "budget" (used up until tomorrow, so don't ask again today) or "busy" (slow down, briefly
- * out, a hiccup: ask again soon, and never read it as an answer).
+ * Why an AI call failed: "budget" (used up until tomorrow, so don't ask again today), "down" (won't come back soon) or
+ * "busy" (slow down, briefly out, a hiccup: ask again soon, and never read it as an answer).
  */
-export function aiTrouble(error: unknown): "budget" | "busy" {
-  return BUDGET.test(errorText(error)) ? "budget" : "busy";
+export function aiTrouble(error: unknown): "budget" | "busy" | "down" {
+  const said = errorText(error);
+  return BUDGET.test(said) ? "budget" : DOWN.test(said) ? "down" : "busy";
 }
 
 /** Whether a topic is fine to write about; "busy" or "budget" when the check couldn't run (never read as fine). */
-export async function topicIsFine(ctx: Ctx, topic: string): Promise<boolean | "busy" | "budget"> {
+export async function topicIsFine(ctx: Ctx, topic: string): Promise<boolean | "busy" | "budget" | "down"> {
   try {
     const { answers } = await ctx.decide({ state: { topic }, questions: TOPIC_CHECK });
     return answers.fine.noul >= TOPIC_OK;
