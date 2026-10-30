@@ -39,6 +39,8 @@ export const POST_COOLDOWN_MS = 10_000;
 export const POST_CHARS = 1_500;
 export const OUTBOX_MS = 10 * MINUTE;
 export const OUTBOX_MAX = 5;
+/** A waiting crisis line (the call chat was busy when it went) is kept this long for the next speech, and dropped last. */
+export const OUTBOX_KEEP_MS = HOUR;
 /** The how-to line once this often per server; the crisis line once this often per person. */
 export const HINT_EVERY_MS = 6 * HOUR;
 export const CRISIS_EVERY_MS = HOUR;

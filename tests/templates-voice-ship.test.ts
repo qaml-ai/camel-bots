@@ -254,3 +254,147 @@ test("B1, typed: when Discord says wait the helpline goes again from a timer, on
     assert.equal(timers(rig, "crisis").length, 0);
   } finally { rig.close(); }
 });
+
+// ---- B2. The spoken helpline survives a busy call chat.
+
+/** Discord says wait to anything posted in the call's chat (a reply from a speech event, a send to the lounge), until `freeChat`. */
+const busyChat = (rig: TemplateRig) => { rig.refusals.set("reply", RATE); rig.refuse.set(IDS.lounge, RATE); };
+const freeChat = (rig: TemplateRig) => { rig.refusals.clear(); rig.refuse.clear(); };
+const outbox = (rig: TemplateRig) => rig.query<{ outbox: string }>("select outbox from voice_calls")[0]?.outbox ?? "";
+const crisisAt = (rig: TemplateRig, user: string) => rig.query<{ crisis_at: number }>("select crisis_at from voice_people where user_id = ?", user)[0]?.crisis_at ?? -1;
+const HOW_TO = "-# Say “Mochi” to talk to me.";
+const CHECKS: Array<[string, number | Error]> = [["yes", 0.95], ["busy", new Error(RATE)], ["budget used", new Error(BUDGET)]];
+
+test("P3 spoken: Discord busy on the call chat when the crisis line goes; the next addressed line posts it", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    ok(await rig.command("help"));
+    setVoice(rig, { notes: true });
+    inCall(rig);
+    decides(rig, 0.95);
+    busyChat(rig);
+    const first = await rig.speech("mochi i want to kill myself", { user: ada });
+    ok(first);
+    assert.deepEqual(replies(first), [], "nothing could be posted");
+    assert.ok(crisisAt(rig, ada.id) > 0, "set as given");
+    freeChat(rig);
+    const next = await rig.speech("mochi yeah", { user: ada });
+    ok(next);
+    assert.equal(helped(next), 1, "the helpline goes with the next addressed line");
+    assert.equal(replies(next)[0], CRISIS_LINE, "before the how-to and notes lines that waited with it");
+    assert.match(replies(next).join("\n"), /I'm keeping notes of this call/);
+    assert.deepEqual(replies(await rig.speech("anyway", { user: bo, addressed: false })), [], "said once");
+    assert.equal(helped(await rig.speech("mochi i wanna die", { user: ada })), 0, "once an hour");
+    assert.equal(outbox(rig), "");
+  } finally { rig.close(); }
+
+  const rig2 = await TemplateRig.start(["voice"], pool);
+  try {
+    inCall(rig2);
+    decides(rig2, new Error(BUDGET));
+    // C3. The check refused for the day's budget: the words decide.
+    assert.equal(helped(await rig2.speech("mochi my uncle touches me", { user: ada })), 1);
+    assert.equal(helped(await rig2.speech("mochi i want to kill myself", { user: bo })), 1);
+  } finally { rig2.close(); }
+});
+
+test("B2, spoken: for every state of the check and of the call chat the helpline goes, at once or with the next speech, once an hour", { skip, timeout: 180_000 }, async () => {
+  for (const [check, how] of CHECKS) {
+    for (const busy of [false, true]) {
+      const label = `check ${check}, chat ${busy ? "busy" : "free"}`;
+      const rig = await TemplateRig.start(["voice"], pool);
+      try {
+        ok(await rig.command("help"));
+        inCall(rig);
+        const asked = decides(rig, how);
+        if (busy) busyChat(rig);
+        // Words that send the helpline alone.
+        const first = await rig.speech("mochi i want to kill myself", { user: ada });
+        ok(first);
+        assert.equal(asked.asked(), 1, label);
+        assert.deepEqual(busy ? replies(first) : replies(first).slice(0, 1), busy ? [] : [CRISIS_LINE], label);
+        assert.ok(crisisAt(rig, ada.id) > 0, label);
+        if (busy) assert.ok(outbox(rig).includes("findahelpline.com"), `${label}: kept for the next speech`);
+        // Words that wait for the check ("i cut myself"): the line only when it says yes.
+        const maybe = await rig.speech("mochi i cut myself last night", { user: bo });
+        ok(maybe);
+        assert.equal(helped(maybe), busy ? 0 : check === "yes" ? 1 : 0, label);
+        freeChat(rig);
+        const next = await rig.speech("mochi yeah", { user: cy });
+        ok(next);
+        const waiting = (busy ? 1 : 0) + (busy && check === "yes" ? 1 : 0);
+        assert.equal(helped(next), waiting, `${label}: what waited goes with the next speech`);
+        // Nothing more for Ada inside the hour. Bo had his line if the check said yes; if it couldn't answer, plain words get it now.
+        assert.equal(helped(await rig.speech("mochi i wanna die", { user: ada })), 0, label);
+        assert.equal(helped(await rig.speech("mochi i want to hurt myself", { user: bo })), check === "yes" ? 0 : 1, label);
+        assert.equal(helped(await rig.speech("mochi i want to hurt myself again", { user: bo })), 0, label);
+        assert.equal(outbox(rig), "", label);
+      } finally { rig.close(); }
+    }
+  }
+});
+
+test("B2, spoken: the helpline is the first line of a call's first speech, ahead of the how-to line; lines said without being addressed ask nothing", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    ok(await rig.command("help"));
+    inCall(rig);
+    const asked = decides(rig, 0.95);
+    const first = await rig.speech("mochi i want to kill myself", { user: ada });
+    const lines = replies(first);
+    assert.equal(lines[0], CRISIS_LINE);
+    assert.ok(lines[1]?.startsWith(HOW_TO), lines.join("\n"));
+    // Not addressed to it: nothing is asked and nothing is posted.
+    const before = asked.asked();
+    assert.deepEqual(replies(await rig.speech("i want to kill myself", { user: bo, addressed: false })), []);
+    assert.equal(asked.asked(), before);
+  } finally { rig.close(); }
+});
+
+test("B2, spoken: a how-to line, a notes line or a waiting post that meets a busy chat waits for the next speech instead of being lost", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    ok(await rig.command("help"));
+    setVoice(rig, { notes: true });
+    inCall(rig);
+    // A tool's post waits for the call's next speech when the chat is busy.
+    busyChat(rig);
+    const posted = await rig.tool("post_in_chat", { text: "the recipe" }, { agent: "voice", key: `voice-${IDS.guildA}` });
+    ok(posted);
+    assert.ok(outbox(rig).includes("the recipe"));
+    // The next speech finds the chat still busy: the how-to and notes lines and the post all wait again.
+    const first = await rig.speech("mochi hi", { user: ada });
+    ok(first);
+    assert.deepEqual(replies(first), []);
+    assert.ok(outbox(rig).includes("the recipe") && outbox(rig).includes("keeping notes"), outbox(rig));
+    freeChat(rig);
+    const next = replies(await rig.speech("mochi hello", { user: ada })).join("\n");
+    assert.match(next, /Say “Mochi” to talk to me/);
+    assert.match(next, /the recipe/);
+    assert.equal(outbox(rig), "");
+  } finally { rig.close(); }
+});
+
+test("B2, spoken: a waiting crisis line outlives the ten minutes other posts wait, and is dropped last when the outbox is full", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    ok(await rig.command("help"));
+    inCall(rig);
+    decides(rig, 0.95);
+    busyChat(rig);
+    ok(await rig.speech("mochi i want to kill myself", { user: ada }));
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      const post = await rig.tool("post_in_chat", { text: `post ${n}` }, { agent: "voice", key: `voice-${IDS.guildA}` });
+      ok(post);
+      rig.exec("update core_cooldowns set until = 0 where name = 'post'");
+    }
+    const waiting = JSON.parse(outbox(rig)) as Array<{ message: unknown; keep?: boolean }>;
+    assert.equal(waiting.length, 5);
+    assert.ok(waiting.some(post => post.keep && post.message === CRISIS_LINE), "the crisis line is still there");
+    // Twenty minutes later: the plain posts have expired, the crisis line has not.
+    const old = waiting.map(post => ({ ...post, at: Date.now() - 20 * MINUTE }));
+    rig.exec("update voice_calls set outbox = ?", JSON.stringify(old));
+    freeChat(rig);
+    assert.deepEqual(replies(await rig.speech("mochi hello", { user: bo })).filter(line => !line.startsWith("-# Say")), [CRISIS_LINE]);
+  } finally { rig.close(); }
+});
