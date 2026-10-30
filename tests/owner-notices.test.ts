@@ -20,6 +20,7 @@ import { Agents } from "@camelai/run";
 import { Drafts } from "../src/api/drafts.ts";
 import { draftKey } from "../src/api/builder.ts";
 import { sourceHash } from "../src/api/bots.ts";
+import { templatesVersion } from "../src/templates/changelog.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -307,7 +308,7 @@ test("/ops/template-updates requires the token and shows turning on updates with
     assert.equal(response.status, 200);
     const body = await response.json() as any;
     assert.equal(body.enabled, false);
-    assert.equal(body.templatesVersion, 4);
+    assert.equal(body.templatesVersion, templatesVersion());
     assert.equal(body.bots.length, 1);
     assert.equal(body.bots[0].bot, bot);
     assert.equal(body.bots[0].wouldDo, "apply");
