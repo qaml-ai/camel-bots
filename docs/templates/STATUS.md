@@ -74,7 +74,7 @@ as a commit starting "WIP (<module>)", which may not build.
 
 | Module | Branch id | Size | Tests | Where it stands | Next step |
 |---|---|---|---|---|---|
-| moderation + logs | ae7ddddc2d917711d | 203 KB, logs 13.7 KB | 33 + 6 | Critic r1: 8 blockers. **Fix r1 running** (Sonnet, from 23:23 UTC) | Then critic r2 (Opus) |
+| moderation + logs | adb149df2276f4729 (was ae7ddddc2d917711d) | 214,378 B of 215,040 (662 spare) | 33 + 10 + 33 | r1 fixed (0b6b8a9b), but punycode isn't decoded and the bot's own role can't be read. **Critic r2 running** (Opus) | Fix r2, cutting rules import (~4 KB) if it needs room |
 | tickets | a1d7a78dba5f34cc3 (was a3fb922212ee316df) | 126 KB | 18 + 20 | r1 fixed, every item (cc389fb8). Critic r2: no blockers, ship after S1-S9 (busy errors after a Discord change). **Fix r2 running** (Sonnet) | Opus ship review (S1 closely), then merge |
 | character | af6462742adf8bb4b (was aa745ef6f24026dc7) | 91 KB | 19 + 23 | r2 fixed (12c2812b). Critic r3: ship after 2 blockers (a busy helpline lost; crisis-word gaps) and 2 should-fixes. **Fix r3 running** (Sonnet) | Opus ship review of the fix, then merge |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
@@ -103,6 +103,7 @@ These are in the briefs.
   - logs: `moderation:deleted`, `moderation:edited`, `logs:use-channel`, `activeStrikes`, `joinLog`, `channel`, and catalog order 12;
   - announce and events: the rows from their builder's report.
 - Merge the `events.ts` lines from moderation, welcome, roblox and applications.
+- Remove `LOCKDOWN` from seams.md, welcome.md, verification.md and moderation.md (moderation dropped it in r1).
 - `tests/templates-welcome.test.ts` (around line 230) opens a support ticket without its form.
 - Add the "Voice bots" line in docs/guides.md (text in `work/agent-log.md`).
 - Builder eval tasks for every template, then one eval session (and stop it after).
