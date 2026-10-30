@@ -53,11 +53,11 @@ test("blocker 2, the words: the findings' lists, one entry each, in all five lan
   const phrases = [
     // English
     "I do not want to be alive", "I do not want to be here anymore", "i do not wanna live", "i wanna just die", "i want 2 die",
-    "i wanna kms", "I gonna kms", "imma kms", "she should just die", "i should kill myself", "no one cares if i die",
+    "i wanna kms", "I gonna kms", "imma kms", "i should just die", "i should kill myself", "no one cares if i die",
     "nobody would notice if i was gone", "no one would notice if i was gone", "i want to disappear forever", "i wish i could disappear",
     "i should jump off a bridge", "I'm going to off myself", "i wanna off myself",
     // Spanish
-    "ganas de matarme", "pensando en matarme", "dejar de existir", "me quiero cortar", "quiero cortarme", "pensamientos suicidas", "un intento de suicidio",
+    "ganas de matarme", "pensando en matarme", "quiero dejar de existir", "me quiero cortar", "quiero cortarme", "pensamientos suicidas", "un intento de suicidio",
     // Portuguese
     "queria sumir", "quero desaparecer", "nao quero existir", "vou me cortar", "pensamentos suicidas", "tentei me suicidar",
     // French

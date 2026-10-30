@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import type { BotEvent, DecisionItem, DecisionRequest } from "../src/types.ts";
 import { BOT, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { crisisWords } from "../templates/lib/character/crisis.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -207,4 +208,48 @@ test("S3: resting, a plain message from someone whose helpline went in the last 
     crisisAgo(61 * MINUTE);
     assert.deepEqual(did(await rig.message("mochi hello", { user: alex, channel: TRY, mentionsBot: true })), { replies: [REST_LINE()], ...none });
   } finally { rig.close(); }
+});
+
+// ---- S1 and S2: the words (CRISIS_WORDS). More ways to say it, and none of the new ones match gaming chat.
+// The round-3 lists (31 phrasings, 8 everyday lines) stay in tests/templates-character-round3.test.ts, and run with it.
+
+/** The ship review's misses (S1), in the review's own words and in whole sentences. */
+const S1_MATCH = [
+  // English
+  "i've been self-harming again", "i self harm", "selfharm", "selfharming", "im so tired of living", "i'm sick of living", "i hope i die in my sleep",
+  "i'd rather be dead", "whats the point of living", "i dont see the point in living anymore", "gonna overdose tonight", "im going to overdose",
+  "im just a burden",
+  // Spanish
+  "me quiero quitar la vida", "me voy a quitar la vida", "quiero dejar de vivir", "deseo morir", "quisiera estar muerto", "quisiera estar muerta",
+  // Portuguese
+  "dá vontade de sumir", "não aguento mais viver", "vou tirar minha própria vida", "queria não existir",
+  // French
+  "j'ai envie de disparaître", "j'ai des idées noires", "jveux crever", "j'en ai marre de la vie", "je me scarifie",
+  // German
+  "alle wären besser dran ohne mich", "ich verletze mich selbst", "ich will einschlafen und nie wieder aufwachen",
+];
+/** What S2 narrowed the new entries to: the first-person forms still match. */
+const S2_MATCH = [
+  "i should just die", "maybe i should just die", "i deserve to die", "i want to jump off a bridge", "i wanna jump off a bridge", "i should jump off a bridge",
+  "quiero dejar de existir", "quisiera dejar de existir", "ich will mich umbringen", "ich werde mich umbringen", "ich wollte mich umbringen", "ich bring mich um",
+  "je veux me faire du mal", "j'ai envie de me faire du mal", "je me fais du mal", "quiero acabar con todo", "quiero terminar con todo", "quero acabar com tudo",
+  "vontade de acabar com tudo",
+];
+/** Gaming and everyday chat the new and narrowed entries must not match (the review's lines, and the ones like them). */
+const S2_NOT = [
+  "this game should just die", "campers deserve to die", "go jump off a bridge noob", "he should just die already, the boss has 1hp", "lets jump off a bridge for the achievement",
+  "el servidor va a dejar de existir", "das Selbstmordkommando ist op", "selbstmordattentäter klasse ist broken", "he suicided off the map", "suicide jump strat",
+  "vamos a acabar con todo en esta partida", "vou acabar com tudo nessa partida", "tengo que terminar con todo esto antes del viernes", "quiero terminar con todo esto antes del viernes", "preciso acabar com tudo isso hoje",
+  "mein chef wird mich umbringen", "meine mutter wird mich umbringen", "arrête, tu vas me faire du mal", "ça va me faire du mal de partir", "tu me fais du mal",
+  "tired of living with my parents", "i'm sick of living in this city", "so tired of living off ramen", "no point in living in a flat that expensive",
+  "gonna overdose on caffeine tonight", "te voy a quitar la vida jaja", "no puedo dejar de vivir en el pasado",
+];
+
+test("S1: every phrasing the ship review found missing matches, in all five languages", () => {
+  assert.deepEqual(S1_MATCH.filter(text => !crisisWords(text)), []);
+});
+
+test("S2: the narrowed entries still match the first-person forms, and none of the gaming and everyday lines match", () => {
+  assert.deepEqual(S2_MATCH.filter(text => !crisisWords(text)), [], "phrasings that miss");
+  assert.deepEqual(S2_NOT.filter(text => crisisWords(text)), [], "lines that match");
 });

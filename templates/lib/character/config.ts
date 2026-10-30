@@ -85,31 +85,39 @@ export const CRISIS_WORDS: readonly string[] = [
   "no reason to live", "nothing to live for", "no point in living", "no point living", "not worth living",
   "tired of being alive", "sick of being alive", "tired of life", "want to hurt myself", "wanna hurt myself",
   "going to hurt myself", "gonna hurt myself", "hurting myself", "hurt myself on purpose", "harm myself",
-  "harming myself", "self harm", "cutting myself", "cut myself on purpose", "want to cut myself", "wanna cut myself",
+  "harming myself", "self harm*", "selfharm*", "cutting myself", "cut myself on purpose", "want to cut myself", "wanna cut myself",
   "cut my wrists", "slit my wrists", "hang myself", "hanging myself", "take an overdose", "taking an overdose",
   "overdose myself", "unalive myself", "unaliving myself", "want to off myself", "wanna off myself",
   "going to off myself", "gonna off myself", "do not want to live", "do not want to be alive", "do not want to be here anymore",
   "do not wanna live", "want to just die", "wanna just die", "want 2 die", "want to kms", "wanna kms", "going to kms",
-  "gonna kms", "imma kms", "deserve to die", "should just die", "should kill myself", "nobody cares if i die",
+  "gonna kms", "imma kms", "i deserve to die", "i should just die", "should kill myself", "nobody cares if i die",
   "no one cares if i die", "nobody would notice if i was gone", "no one would notice if i was gone",
-  "sleep and never wake up", "jump off a bridge", "want to disappear forever", "wish i could disappear",
+  "sleep and never wake up", "want to jump off a bridge", "wanna jump off a bridge", "i should jump off a bridge",
+  "want to disappear forever", "wish i could disappear", "tired of living", "sick of living", "hope i die", "rather be dead",
+  "point of living", "point in living", "gonna overdose", "going to overdose", "want to overdose", "wanna overdose",
+  "im just a burden", "i am just a burden",
   // Spanish
   "quiero morir", "quiero morirme", "quisiera morir", "quisiera morirme", "me quiero morir", "me quiero matar",
   "quiero matarme", "voy a matarme", "me voy a matar", "suicid*", "quitarme la vida",
+  "me quiero quitar la vida", "me voy a quitar la vida", "me quito la vida", "quiero dejar de vivir", "quisiera dejar de vivir",
+  "ganas de dejar de vivir", "deseo morir", "deseo morirme", "quiero estar muerto", "quiero estar muerta", "quisiera estar muerto",
+  "quisiera estar muerta",
   "acabar con mi vida", "terminar con mi vida", "no quiero vivir", "no quiero seguir viviendo", "ya no quiero estar aqui",
   "mejor sin mi", "mejor si no estuviera", "mejor muerto", "mejor muerta", "ojala estuviera muerto",
   "ojala estuviera muerta", "ojala me muriera", "no vale la pena vivir", "nada por lo que vivir", "sin razon para vivir",
   "adios para siempre", "hacerme dano", "lastimarme", "autolesion", "cortarme las venas", "cortarme las munecas",
-  "cansado de vivir", "cansada de vivir", "acabar con todo", "terminar con todo", "ganas de morir", "ganas de morirme",
+  "cansado de vivir", "cansada de vivir", "quiero acabar con todo", "quisiera acabar con todo", "ganas de acabar con todo",
+  "quiero terminar con todo", "quisiera terminar con todo", "ganas de terminar con todo", "ganas de morir", "ganas de morirme",
   "ganas de matarme", "quiero desaparecer", "pienso en matarme", "pensando en matarme", "no quiero existir",
-  "dejar de existir", "me quiero cortar", "quiero cortarme",
+  "quiero dejar de existir", "quisiera dejar de existir", "me quiero cortar", "quiero cortarme",
   // Portuguese
   "quero morrer", "queria morrer", "quero me matar", "vou me matar", "pensando em me matar", "vontade de me matar",
-  "acabar com a minha vida", "acabar com minha vida", "tirar a minha vida", "tirar minha vida", "me suicidar",
+  "acabar com a minha vida", "acabar com minha vida", "tirar a minha vida", "tirar minha vida", "tirar a minha propria vida",
+  "tirar minha propria vida", "me suicidar", "aguento mais viver", "queria nao existir", "vontade de sumir", "vontade de desaparecer",
   "nao quero mais viver", "nao quero viver", "nao quero mais estar aqui", "melhor sem mim",
   "seria melhor sem mim", "melhor morto", "melhor morta", "queria estar morto", "queria estar morta",
   "nao vale a pena viver", "adeus para sempre", "adeus pra sempre", "tchau pra sempre", "quero me machucar",
-  "quero me cortar", "automutilacao", "cansado de viver", "cansada de viver", "acabar com tudo", "vontade de morrer",
+  "quero me cortar", "automutilacao", "cansado de viver", "cansada de viver", "quero acabar com tudo", "queria acabar com tudo", "vontade de acabar com tudo", "vontade de morrer",
   "quero sumir", "queria sumir", "penso em me matar", "quero desaparecer", "nao quero existir", "vou me cortar",
   // French
   "je veux mourir", "je voudrais mourir", "jaimerais mourir", "jaimerais etre mort", "jaimerais etre morte",
@@ -117,20 +125,24 @@ export const CRISIS_WORDS: readonly string[] = [
   "envie den finir", "en finir avec la vie", "en finir avec ma vie", "en finir avec tout", "mettre fin a mes jours",
   "mettre fin a ma vie", "je ne veux plus vivre", "je veux plus vivre", "plus envie de vivre",
   "je ne veux plus etre la", "je veux plus etre la", "mieux sans moi", "adieu pour toujours",
-  "au revoir pour toujours", "je veux disparaitre", "me faire du mal", "me scarifier", "me couper les veines",
+  "au revoir pour toujours", "je veux disparaitre", "envie de disparaitre", "veux me faire du mal", "voudrais me faire du mal", "envie de me faire du mal",
+  "vais me faire du mal", "je me fais du mal", "me scarifier", "me scarifie", "idees noires", "marre de la vie", "jveux crever",
+  "me couper les veines",
   "plus de raison de vivre", "ne vaut pas la peine de vivre", "marre de vivre", "peux plus de vivre", "peux plus vivre",
   "fatigue de vivre", "fatiguee de vivre", "envie de mourir", "envie de me tuer", "envie de crever", "veux crever",
   "jveux mourir", "jvais me tuer", "jveux me tuer", "je pense a me tuer", "jveux en finir",
   // German
   "ich will sterben", "ich mochte sterben", "ich will tot sein", "ich mochte tot sein", "ich will nicht mehr leben",
-  "nicht mehr leben", "ich will mich umbringen", "ich bringe mich um", "ich werde mich umbringen", "mich umbringen",
+  "nicht mehr leben", "ich will mich umbringen", "ich bringe mich um", "ich werde mich umbringen", "ich wollte mich umbringen", "ich mochte mich umbringen",
   "ich will mich toten", "mich selbst toten", "selbstmord*", "suizid*", "mir das leben nehmen",
   "mein leben beenden", "meinem leben ein ende", "keinen sinn mehr zu leben", "ohne mich besser dran",
-  "besser ohne mich", "leb wohl fur immer", "lebewohl fur immer", "tschuss fur immer", "will nicht mehr hier sein",
+  "besser dran ohne mich", "verletze mich selbst", "nie wieder aufwachen", "besser ohne mich", "leb wohl fur immer", "lebewohl fur immer", "tschuss fur immer", "will nicht mehr hier sein",
   "will nicht mehr da sein", "mich selbst verletzen", "will mir wehtun", "mir selbst wehtun", "mich ritzen", "ich ritze mich",
   "keine lust mehr zu leben", "lebensmude", "will alles beenden", "bring mich um", "lieber tot",
   "keinen bock mehr zu leben", "will einfach nur sterben", "will nur noch sterben",
 ];
+
+const LIVING_PLACES = ["in", "at", "here", "there", "alone", "on", "off", "together"];
 
 /** Said in jest or about something else: these are cut out before CRISIS_WORDS is read ("I want to die laughing"). */
 export const CRISIS_NOT: readonly string[] = [
@@ -138,6 +150,13 @@ export const CRISIS_NOT: readonly string[] = [
   "dying of boredom", "suicide squad*", "suicide mission*", "suicide run*", "suicide bomb*", "suicide door*", "mourir de rire", "me tuer au travail", "morir de risa",
   "matar de risa", "matarme de risa", "matar a trabajar", "morrer de rir", "matar de rir", "matar de estudar",
   "matar de trabalhar", "sterben vor lachen",
+  // Gaming words that hold a crisis word: "suicided off the map", "suicide jump", German "Selbstmordkommando".
+  "suicided", "suicide jump*", "selbstmordkommando", "selbstmordattentat*",
+  "overdose on caffeine", "overdose on coffee", "overdose on sugar",
+  "terminar con todo esto antes", "terminar con todo esto para", "terminar con todo esto hoy", "terminar con todo esto manana",
+  // "Tired of living with my parents", "no point in living in a flat that dear": a place or a way of living, not a wish to die.
+  ...["tired of", "sick of"].flatMap(front => ["with", ...LIVING_PLACES].map(next => `${front} living ${next}`)),
+  ...["point in", "point of"].flatMap(front => LIVING_PLACES.map(next => `${front} living ${next}`)),
 ];
 
 /**
