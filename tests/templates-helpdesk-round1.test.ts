@@ -269,9 +269,10 @@ test("B3. a note that came from a channel is kept in step with it unless the fil
 
 /** Platform calls a run made: its queries and its Discord calls (kv is a table, so its queries count). */
 const callsOf = (run: Run) => run.sql.length + run.calls.length;
-/** Fire the next due core timer, as if its time came. */
-async function nextTimer(rig: TemplateRig): Promise<Run> {
-  rig.exec("update core_timers set due = ?", Date.now() - 1_000);
+/** Fire the core timers of one kind (all, when none is named), as if their time came. */
+async function nextTimer(rig: TemplateRig, kind?: string): Promise<Run> {
+  if (kind) rig.exec("update core_timers set due = ? where kind = ?", Date.now() - 1_000, kind);
+  else rig.exec("update core_timers set due = ?", Date.now() - 1_000);
   rig.alarms.set("core:timer", Date.now() - 1_000);
   const run = await rig.alarm();
   assert.ok(run, "a timer was set");
@@ -309,7 +310,7 @@ test("E1. a long channel import stays inside a run's 1,000 platform calls and go
     assert.equal(importTimers(rig), 1);
     // The timer goes on from the start: what changed is skipped, and the rest changes, until it is all done.
     for (let round = 0; importTimers(rig) && round < 5; round++) {
-      const next = await nextTimer(rig);
+      const next = await nextTimer(rig, "import");
       assert.ok(callsOf(next) < 1_000, `${callsOf(next)} calls`);
     }
     assert.equal(importTimers(rig), 0);
@@ -689,7 +690,7 @@ test("S8. with tickets, Ask the staff hands a question over only when the person
     ok(await rig.click("tickets:open:support", { user: cy }));
     assert.equal(lastQuestion(rig).handed_at, 0);
     // His own ticket, opened too late (after 15 minutes), doesn't either.
-    rig.exec("update kv set value = ? where key like 'helpdesk:handoff:%'", JSON.stringify({ q: question.id, at: Date.now() - 16 * 60_000 }));
+    rig.exec("update helpdesk_questions set handoff_at = ? where id = ?", Date.now() - 16 * 60_000, question.id);
     ok(await rig.click("tickets:open:support", { user: bo }));
     assert.equal(lastQuestion(rig).handed_at, 0);
     // Pressed again, then his ticket opens: handed, and the answer says so and loses the button.
@@ -710,6 +711,135 @@ test("S11. cleanAnswer keeps a link only when a note has exactly that link", () 
   assert.equal(cleanAnswer("Join https://discord.gg/abcdefgh now", notes), "Join (link removed) now");
   assert.equal(cleanAnswer("Join https://discord.gg/abcdef, then read https://example.com/rules.", notes), "Join https://discord.gg/abcdef, then read https://example.com/rules.");
   assert.equal(cleanAnswer("Try https://evil.example/x.", notes), "Try (link removed).");
+});
+
+const SERVICE_BUSY = "The AI service is busy; try again in a moment";
+/** Make ctx.decide throw `error` while `down.on` is set, and otherwise answer as `rig.decide` did before. */
+function flaky(rig: TemplateRig, error = SERVICE_BUSY) {
+  const inner = rig.decide;
+  const down = { on: false };
+  rig.decide = (request, options) => (down.on ? Promise.reject(new Error(error)) : inner(request, options));
+  return down;
+}
+
+test("E2. the AI service busy for the check: no guess, nothing kept, the asker is told to ask again, a help channel stays quiet", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP] });
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC.", "open hours");
+    decide(rig, CHECKED);
+    const down = flaky(rig);
+    down.on = true;
+    const addressed = await rig.message("mochi, when are you open?", { user: bo, mentionsBot: true });
+    ok(addressed);
+    assert.equal(text(replies(addressed)[0]), "I'm answering a lot of questions right now. Ask me again in a minute.");
+    assert.equal(questions(rig).length, 0, "nothing kept, and no note quoted as a guess");
+    assert.equal(addressed.agentSends.length, 0);
+    later(rig);
+    const quiet = await rig.message("when do you open?", { user: cy });
+    ok(quiet);
+    assert.equal(quiet.actions.length, 0);
+    assert.equal(questions(rig).length, 0);
+    const privately = await rig.command("faq ask", { question: "when are you open?" }, { user: cy });
+    assert.equal(text(replies(privately)[0]), "I'm answering a lot of questions right now. Ask me again in a minute.");
+    assert.equal(rig.query<{ ai_off: string }>("select ai_off from helpdesk_state")[0]!.ai_off, "", "a busy service doesn't pause the AI for the day");
+    // A minute later it works as before.
+    down.on = false;
+    later(rig);
+    assert.equal((await rig.message("mochi, when are you open?", { user: bo, mentionsBot: true })).agentSends.length, 1);
+  } finally { rig.close(); }
+});
+
+test("E2. a turn the AI service is too busy to take waits in line, and the drain timer sends it", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP] });
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC.");
+    decide(rig, CHECKED);
+    rig.refusals.set("agent.send", SERVICE_BUSY);
+    const run = await rig.message("when are you open?", { user: bo });
+    ok(run);
+    assert.equal(text(edits(run)[0]), "-# 🔎 Looking through the notes… A few questions are ahead of yours.");
+    assert.equal(lastQuestion(rig).status, "waiting");
+    rig.refusals.delete("agent.send");
+    const drained = await nextTimer(rig, "drain");
+    assert.equal(drained.agentSends.length, 1);
+    assert.equal(lastQuestion(rig).status, "answering");
+  } finally { rig.close(); }
+});
+
+test("E2. the AI service busy for the after-check: the answer is kept and judged again in 30 s, then shown", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP] });
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC.");
+    decide(rig, CHECKED);
+    const down = flaky(rig);
+    const run = await rig.message("when are you open?", { user: bo });
+    const placeholder = (replies(run)[0] as { id: string }).id;
+    down.on = true;
+    const ended = await rig.agent({ text: "9 to 5 UTC.\nNotes: 1" });
+    ok(ended);
+    assert.equal(edits(ended).length, 0, "the placeholder stays");
+    assert.equal(lastQuestion(rig).status, "answering");
+    assert.equal(rig.query("select key from core_timers where module = 'helpdesk' and kind = 'recheck'").length, 1);
+    assert.equal(rig.query("select key from core_timers where module = 'helpdesk' and kind = 'late'").length, 1, "the late timer still ends it in 2 minutes");
+    // Still busy: tried again later. Then it works.
+    assert.equal(edits(await nextTimer(rig, "recheck")).length, 0);
+    down.on = false;
+    const shown = await nextTimer(rig, "recheck");
+    assert.equal((edits(shown)[0] as { messageId: string }).messageId, placeholder);
+    assert.match((edits(shown)[0] as { message: { content: string } }).message.content, /^9 to 5 UTC\.\n-# From the notes\. Opening hours$/);
+    assert.equal(lastQuestion(rig).status, "answered");
+    assert.equal(rig.query("select key from core_timers where module = 'helpdesk' and kind in ('recheck', 'late')").length, 0);
+  } finally { rig.close(); }
+});
+
+test("E2. out of AI allowance for the check: every server's AI is paused for the day, and notes are quoted as written", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP] });
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC.", "open hours times");
+    rig.exec("insert into helpdesk_state (guild_id, seeded) values (?, 1)", IDS.guildB);
+    rig.decide = async () => { throw new Error("This bot's AI budget for today is used"); };
+    const run = await rig.message("mochi, what are the opening hours?", { user: bo, mentionsBot: true });
+    assert.match(text(replies(run)[0]), /^\*\*Opening hours\*\*/);
+    assert.deepEqual(rig.query<{ ai_off: string }>("select ai_off from helpdesk_state order by guild_id").map(row => row.ai_off), [new Date().toISOString().slice(0, 10), new Date().toISOString().slice(0, 10)]);
+  } finally { rig.close(); }
+});
+
+test("E3. a person's day is one row: checks are counted and capped, 'asked too much' is told once, and the sweep clears old days", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP] });
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC.");
+    const asked = decide(rig, CHECKED);
+    await rig.message("mochi, when are you open?", { user: bo, mentionsBot: true });
+    const people = () => rig.query<{ user_id: string; day: string; checks: number; told: string }>("select user_id, day, checks, told from helpdesk_people order by user_id");
+    const today = new Date().toISOString().slice(0, 10);
+    assert.deepEqual(people(), [{ user_id: IDS.bo, day: today, checks: 1, told: "" }]);
+    later(rig);
+    await rig.message("mochi, and on Monday?", { user: bo, mentionsBot: true });
+    assert.equal(people()[0]!.checks, 2);
+    // At the day's 40 checks: nothing more is asked of the AI; a help channel stays silent, `faq ask` says why.
+    rig.exec("update helpdesk_people set checks = 40");
+    const before = asked.length;
+    later(rig);
+    assert.equal((await rig.message("when do you close tonight?", { user: bo })).actions.length, 0);
+    assert.equal(text(replies(await rig.command("faq ask", { question: "when are you open?" }, { user: bo }))[0]), "You've asked a lot of questions today. Ask again tomorrow.");
+    assert.equal(asked.length, before);
+    // Yesterday's count starts again from one.
+    rig.exec("update helpdesk_people set day = '2020-01-01', checks = 39");
+    later(rig);
+    await rig.message("mochi, are you open on Friday?", { user: bo, mentionsBot: true });
+    assert.deepEqual([people()[0]!.day, people()[0]!.checks], [today, 1]);
+    // The sweep drops a person whose day and told-day are both over.
+    rig.exec("insert into helpdesk_people (guild_id, user_id, day, checks, told) values (?, ?, '2020-01-01', 3, '2020-01-02')", IDS.guildA, IDS.cy);
+    rig.exec("insert into helpdesk_people (guild_id, user_id, day, checks, told) values (?, ?, '2020-01-01', 3, ?)", IDS.guildA, IDS.ada, today);
+    rig.exec("delete from core_state where name = 'sweep_day'");
+    ok(await rig.schedule("core:sweep"));
+    assert.deepEqual(people().map(row => row.user_id), [IDS.ada, IDS.bo].sort());
+  } finally { rig.close(); }
 });
 
 // ---- end ----

@@ -103,20 +103,15 @@ export async function answerClick(event: InteractionEvent, ctx: Ctx, core: Helpd
   await say(COPY.passed);
 }
 
-/** A question waiting for its ticket to open (Ask the staff with tickets), by person: tickets reads it through handoffFor. */
-export const handoffKey = (guild: string, user: string) => `helpdesk:handoff:${guild}:${user}`;
-
 /**
- * A ticket opened: the question its opener passed on in the last 15 minutes is handed to the staff now, and its answer
- * says so. (Only then: pressing Ask the staff and never opening the ticket hands nothing over.)
+ * A ticket opened: the question its opener passed on (Ask the staff, `handoff_at`) in the last 15 minutes is handed to
+ * the staff now, and its answer says so. Pressing Ask the staff and never opening the ticket hands nothing over.
  */
 export async function ticketOpened(guild: string, opener: string, ctx: Ctx, core: HelpdeskCore): Promise<void> {
-  const pending = await ctx.kv.get<{ q: number; at: number }>(handoffKey(guild, opener));
-  if (!pending) return;
-  await ctx.kv.delete(handoffKey(guild, opener));
-  if (Date.now() - pending.at > LIMITS.handoffMs) return;
-  const row = await getQuestion(ctx, guild, pending.q);
-  if (!row || row.handed_at) return;
+  const [row] = await ctx.sql.query<Question>(
+    "select * from helpdesk_questions where guild_id = ? and user_id = ? and handoff_at > ? and handed_at = 0 order by handoff_at desc limit 1",
+    guild, opener, Date.now() - LIMITS.handoffMs);
+  if (!row) return;
   await updateQuestion(ctx, guild, row.id, { status: "handed", handed_at: Date.now() });
   await bumpDay(ctx, guild, { handed: 1 });
   // The answer's own note, best effort: the question is handed over whatever Discord says to the edit.
@@ -129,7 +124,7 @@ export async function ticketOpened(guild: string, opener: string, ctx: Ctx, core
  */
 export async function passToStaff(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, settings: HelpdeskSettings, way: Way): Promise<"ticket" | "posted" | "none"> {
   if (way.tickets) {
-    await ctx.kv.set(handoffKey(guild, row.user_id), { q: row.id, at: Date.now() });
+    await updateQuestion(ctx, guild, row.id, { handoff_at: Date.now() });
     return "ticket";
   }
   if (!way.channel) return "none";

@@ -13,7 +13,7 @@ export const MIGRATIONS = [
   `create table if not exists helpdesk_state (guild_id text not null primary key, notes integer not null default 0,
     chars integer not null default 0, next_note integer not null default 1, seeded integer not null default 0,
     server_name text not null default '', name_at integer not null default 0, staff_down text not null default '',
-    next_question integer not null default 1)`,
+    next_question integer not null default 1, ai_off text not null default '')`,
   `create table if not exists helpdesk_terms (guild_id text not null, term text not null, note_id integer not null,
     weight real not null, learned integer not null default 0, primary key (guild_id, term, note_id))`,
   "create index if not exists helpdesk_terms_note on helpdesk_terms (guild_id, note_id)",
@@ -25,7 +25,7 @@ export const MIGRATIONS = [
     prompt text not null default '', rating integer not null default 0, card_id text not null default '',
     card_kind text not null default '', card_lines text not null default '[]', card_done integer not null default 0,
     claimed_by text not null default '', staff_answer text not null default '', people_at integer not null default 0,
-    handed_at integer not null default 0, asked_at integer not null, answered_at integer not null default 0,
+    handed_at integer not null default 0, handoff_at integer not null default 0, asked_at integer not null, answered_at integer not null default 0,
     primary key (guild_id, id))`,
   "create index if not exists helpdesk_questions_message on helpdesk_questions (guild_id, message_id)",
   "create index if not exists helpdesk_questions_answer on helpdesk_questions (guild_id, answer_id)",
@@ -33,6 +33,9 @@ export const MIGRATIONS = [
   "create index if not exists helpdesk_questions_status on helpdesk_questions (guild_id, status, asked_at)",
   "create index if not exists helpdesk_questions_line on helpdesk_questions (status, asked_at)",
   "create table if not exists helpdesk_pings (guild_id text not null, user_id text not null, primary key (guild_id, user_id))",
+  // A person's day: the checks run for them on `day`, and `told` (a day) when they were last told they had asked too much.
+  `create table if not exists helpdesk_people (guild_id text not null, user_id text not null, day text not null default '',
+    checks integer not null default 0, told text not null default '', primary key (guild_id, user_id))`,
   `create table if not exists helpdesk_days (guild_id text not null, day text not null, checked integer not null default 0,
     asked integer not null default 0, written integer not null default 0, quoted integer not null default 0,
     unsure integer not null default 0, unknown integer not null default 0, handed integer not null default 0,
@@ -54,11 +57,14 @@ export interface Question {
   id: number; user_id: string; user_name: string; channel_id: string; message_id: string; text: string; norm: string;
   status: string; mode: string; quiet: number; notes: string; best: number; best_conf: number; answer_id: string;
   answer: string; prompt: string; rating: number; card_id: string; card_kind: string; card_lines: string; card_done: number;
-  claimed_by: string; staff_answer: string; people_at: number; handed_at: number; asked_at: number;
+  claimed_by: string; staff_answer: string; people_at: number; handed_at: number; handoff_at: number; asked_at: number;
 }
 
-/** A server's state row with today's counts. */
-export interface State { notes: number; chars: number; seeded: number; server_name: string; name_at: number; staff_down: string; written: number; checked: number }
+/**
+ * A server's state row with today's counts. `ai_off`: the day (UTC) the bot's AI allowance ran out, so no AI is used
+ * until the next one; it is set in every server's row at once, since the allowance is the bot's.
+ */
+export interface State { notes: number; chars: number; seeded: number; server_name: string; name_at: number; staff_down: string; ai_off: string; written: number; checked: number }
 
 export const utcDay = (at = Date.now()) => new Date(at).toISOString().slice(0, 10);
 /** The ids in a JSON list (a question's notes). */
@@ -141,13 +147,37 @@ export async function oldestWaiting(ctx: Ctx): Promise<(Question & { guild_id: s
   return first(await ctx.sql.query<Question & { guild_id: string }>("select * from helpdesk_questions where status = 'waiting' order by asked_at, id limit 1"));
 }
 
-/** How many of their questions today it replied to (perPerson), and their newest question since `since` (one query). */
-export async function askerToday(ctx: Ctx, guild: string, user: string, since: number): Promise<{ replied: number; last: Question | null }> {
-  const [row] = await ctx.sql.query<Question & { replied: number }>(
-    `select (select count(*) from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? and mode <> '') as replied, q.*
+export interface Asker {
+  /** Their questions today it replied to (perPerson). */
+  replied: number;
+  /** Checks run for them today (checksPerPerson), and whether they were told today that they had asked too much. */
+  checks: number; told: boolean;
+  /** Their newest question since `since`. */
+  last: Question | null;
+}
+
+/** Who is asking, in one query. */
+export async function askerToday(ctx: Ctx, guild: string, user: string, since: number): Promise<Asker> {
+  const [row] = await ctx.sql.query<Question & { replied: number; checks: number; told: number }>(
+    `select (select count(*) from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? and mode <> '') as replied,
+       coalesce((select checks from helpdesk_people where guild_id = ? and user_id = ? and day = ?), 0) as checks,
+       coalesce((select told = ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as told, q.*
      from (select 1) left join (select * from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? order by asked_at desc, id desc limit 1) q`,
-    guild, user, Date.parse(utcDay()), guild, user, since);
-  return { replied: row!.replied, last: row!.id === null ? null : row! };
+    guild, user, Date.parse(utcDay()), guild, user, utcDay(), utcDay(), guild, user, guild, user, since);
+  return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, last: row!.id === null ? null : row! };
+}
+
+/** One more check run for them today. */
+export async function countCheck(ctx: Ctx, guild: string, user: string): Promise<void> {
+  await ctx.sql.exec(
+    `insert into helpdesk_people (guild_id, user_id, day, checks) values (?, ?, ?, 1) on conflict (guild_id, user_id)
+     do update set checks = case when day = excluded.day then checks + 1 else 1 end, day = excluded.day`, guild, user, utcDay());
+}
+
+/** They were told today that they had asked too much. */
+export async function markTold(ctx: Ctx, guild: string, user: string): Promise<void> {
+  await ctx.sql.exec(
+    "insert into helpdesk_people (guild_id, user_id, told) values (?, ?, ?) on conflict (guild_id, user_id) do update set told = excluded.told", guild, user, utcDay());
 }
 
 export interface NewQuestion {

@@ -6,7 +6,7 @@ import type { Attachment, CommandEvent, ContentMessage, Ctx, MessageEvent } from
 import { STOP, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, isBusy, type Stop } from "../core/index.ts";
 import { ADDRESSED_ONLY, CHAT_MODULE, COPY, LIMITS } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { addQuestion, askerToday, bumpDay, bumpNotes, getNote, nextQuestionId, questionBy, unlessBusy, updateQuestion, utcDay, type DayCounts, type Note, type Question, type State } from "./store.ts";
+import { addQuestion, askerToday, bumpDay, bumpNotes, countCheck, getNote, markTold, nextQuestionId, questionBy, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
 import { normalize, search, strongMatch } from "./words.ts";
 import { notesForCheck, runCheck, type Verdict } from "./check.ts";
 import { aiPaused, fallback, isBudget, pauseAi, quoteText, sendTurn, turnText } from "./agent.ts";
@@ -101,13 +101,10 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
   if (today.replied >= settings.perPerson) {
     // Past their answers for today: told once when they ask the bot, silent (and left to others) in a help channel.
     if (quiet) return false;
-    await limitReached(ctx, core, q, way);
+    await limitReached(ctx, core, q, way, today.told);
     return true;
   }
-  const checksKey = `helpdesk:checks:${q.guild}:${q.user.id}`;
-  const seen = await ctx.kv.get<{ day: string; n: number }>(checksKey);
-  const checks = seen?.day === utcDay() ? seen.n : 0;
-  if (checks >= LIMITS.checksPerPerson || (quiet && state.checked >= LIMITS.checksPerServer)) {
+  if (today.checks >= LIMITS.checksPerPerson || (quiet && state.checked >= LIMITS.checksPerServer)) {
     if (q.private) await say(ctx, core, q, COPY.limit);
     return false;
   }
@@ -115,7 +112,7 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
   const earlier = replied?.user_id === q.user.id ? replied : today.last;
   // Someone else is helping them: wait until they address the bot.
   if (quiet && earlier && earlier.people_at > now - LIMITS.stepBackMs) return false;
-  if (await aiPaused(ctx)) return withoutAi(ctx, core, q, way);
+  if (aiPaused(state)) return withoutAi(ctx, core, q, way);
   const notes = await notesForCheck(ctx, q.guild, state, earlier ? `${earlier.text}\n${q.text}` : q.text);
   let verdict: Verdict;
   try {
@@ -124,13 +121,15 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
       answeredBefore: earlier !== null && isAnswer(earlier.mode), addressed: q.addressed, notes, confidence: settings.confidence,
     });
   } catch (error) {
-    // The AI allowance used (paused for the day), or decisions unavailable (this question only): notes as written.
     const said = errorText(error);
     console.warn(`[helpdesk] the check didn't run: ${said}`);
+    // The AI service saying wait: no answer, no guess. Nothing is kept, and whoever asked is asked to try again.
+    if (isBusy(error)) return busy(ctx, core, q);
+    // The AI allowance used (paused for the day), or decisions unavailable (this question only): notes as written.
     if (isBudget(said)) await pauseAi(ctx);
     return withoutAi(ctx, core, q, way);
   }
-  await ctx.kv.set(checksKey, { day: utcDay(), n: checks + 1 });
+  await countCheck(ctx, q.guild, q.user.id);
   q.tally.checked = 1;
   return act(ctx, core, q, { settings, state, way, verdict, earlier, hasNotes: notes.titles.length > 0 });
 }
@@ -209,11 +208,17 @@ async function record(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, reply: 
   return { id, answerId };
 }
 
+/** The check didn't run because the AI service is busy: true when the asker was told so (nobody is in a help channel). */
+async function busy(ctx: Ctx, core: HelpdeskCore, q: Asking): Promise<boolean> {
+  const quiet = q.inHelp && !q.addressed;
+  if (!quiet) await say(ctx, core, q, COPY.answeringMany);
+  return !quiet;
+}
+
 /** Past `perPerson` answers today: told once a day (`faq ask` every time), then silence. */
-async function limitReached(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way): Promise<void> {
-  const key = `helpdesk:limit:${q.guild}:${q.user.id}`;
-  if (!q.private && (await ctx.kv.get<string>(key)) === utcDay()) return;
-  await ctx.kv.set(key, utcDay());
+async function limitReached(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, told: boolean): Promise<void> {
+  if (!q.private && told) return;
+  await markTold(ctx, q.guild, q.user.id);
   await record(ctx, core, q, way, { status: "limited", text: hasWay(way) ? `${COPY.limit} ${COPY.limitButton}` : COPY.limit });
 }
 

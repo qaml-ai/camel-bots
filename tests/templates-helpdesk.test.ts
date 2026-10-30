@@ -493,7 +493,7 @@ test("21, 22. the daily cap and the AI allowance: notes as written, at no cost",
     let decided = 0;
     rig.decide = async () => { decided++; throw new Error("This bot's AI budget for today is used"); };
     const strong = await rig.message("mochi, what are the opening hours?", { user: cy, mentionsBot: true });
-    assert.equal(rig.query<{ value: string }>("select value from kv where key = 'helpdesk:ai-off'")[0]?.value, JSON.stringify(day()));
+    assert.equal(rig.query<{ ai_off: string }>("select ai_off from helpdesk_state")[0]?.ai_off, day());
     assert.match(text(replies(strong)[0]), /^\*\*Opening hours\*\*\nWe're open 9 to 5 UTC\.\n-# This is the note as the staff wrote it\./);
     const weak = await rig.message("how do I join the guild war?", { user: { id: IDS.ada, name: "Ada" } });
     assert.equal(weak.actions.length, 0);

@@ -3,10 +3,10 @@
 // turn ends, the after-check (one ctx.decide) judges that everything it says is in those notes, then code cleans it and
 // edits the placeholder into the answer. Past 4 turns at once, questions wait in line. Change the instructions here.
 import type { AgentConfig, AgentEvent, Attachment, Ctx } from "camel-bots";
-import { errorText, escapeMarkdown, fitText, type Timer } from "../core/index.ts";
+import { errorText, escapeMarkdown, fitText, isBusy, type Timer } from "../core/index.ts";
 import { COPY, LIMITS, PERSONA, ROLE_PINGS, THRESHOLDS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { bumpDay, bumpNotes, getNote, getQuestion, idList, notesById, oldestWaiting, readState, unlessBusy, updateQuestion, utcDay, type Note, type Question } from "./store.ts";
+import { bumpDay, bumpNotes, getNote, getQuestion, idList, notesById, oldestWaiting, readState, unlessBusy, updateQuestion, utcDay, type Note, type Question, type State } from "./store.ts";
 import { answerMessage, staffEnding, staffWay, withoutRoleMentions } from "./answers.ts";
 import { postCard } from "./staff.ts";
 
@@ -61,12 +61,12 @@ export function turnText(input: TurnInput): { text: string; ids: number[] } {
 /** What a waiting question keeps, to send later. */
 export interface Prompt { text: string; images: Attachment[] }
 
-const AI_OFF = "helpdesk:ai-off";
 /** An error about the bot's AI allowance for the day (thrown errors have no code, so their words). */
 export const isBudget = (text: string) => /budget|allowance/i.test(text) && /today|daily|used|spent|run out|midnight/i.test(text);
-/** Whether AI is paused today: the bot's allowance ran out (until midnight UTC). */
-export const aiPaused = async (ctx: Ctx) => (await ctx.kv.get<string>(AI_OFF)) === utcDay();
-export const pauseAi = (ctx: Ctx) => ctx.kv.set(AI_OFF, utcDay());
+/** Whether AI is paused today in this server's state row: the bot's allowance ran out (until midnight UTC). */
+export const aiPaused = (state: Pick<State, "ai_off"> | null) => state?.ai_off === utcDay();
+/** The allowance is the bot's, so every server's row says so at once. */
+export const pauseAi = (ctx: Ctx) => ctx.sql.exec("update helpdesk_state set ai_off = ?", utcDay());
 
 /**
  * Send a question's turn: "sent"; "waiting" (4 turns running, so it waits in line for `drain`); "full" (the line has
@@ -91,7 +91,8 @@ export async function sendTurn(ctx: Ctx, core: HelpdeskCore, guild: string, row:
       await pauseAi(ctx);
       return "budget";
     }
-    if (stream || !/agent turns running/i.test(said)) {
+    // 4 turns running, or the AI service saying wait: the turn waits in line, and the drain timer sends it again.
+    if (stream || !(/agent turns running/i.test(said) || isBusy(error))) {
       console.warn(`[helpdesk] question ${row.id}: the turn wasn't sent: ${said}`);
       return "failed";
     }
@@ -198,25 +199,43 @@ export async function onAgentEnd(event: AgentEvent, ctx: Ctx, core: HelpdeskCore
 async function finishTurn(event: AgentEvent, ctx: Ctx, core: HelpdeskCore, guild: string, id: number): Promise<void> {
   const row = await getQuestion(ctx, guild, id);
   if (!row || row.status !== "answering") return;
-  await core.timers.cancel({ guild, kind: "late", key: String(id) });
   // The conversation has history now: forgotten 30 minutes after their last question.
   await core.timers.set({ guild, kind: "forget", key: row.user_id, when: LIMITS.followUpMs });
   if (event.error?.code === "budget" || event.stopped === "budget") await pauseAi(ctx);
-  if (event.phase === "error" || event.stopped || !event.text.trim()) return endWithout(ctx, core, guild, row, "failed");
-  const { answer, used } = parseUsed(event.text, idList(row.notes));
-  // A private answer streamed already: its notes are those whose titles it named.
-  const notes = (await notesById(ctx, guild, used)).filter(note => row.mode !== "private" || event.text.includes(note.title));
-  if (row.mode === "notes") {
-    const judged = await afterCheck(ctx, row.text, notes, answer).catch(async error => {
-      if (isBudget(errorText(error))) await pauseAi(ctx);
-      return null;
-    });
-    if (!judged) return endWithout(ctx, core, guild, row, "failed");
-    if (judged.refuses >= THRESHOLDS.refuses) return endWithout(ctx, core, guild, row, "refused");
-    // "Notes: none" from the notes alone: what it says came from nowhere, unless it only says it doesn't know.
-    if (!notes.length || judged.supported < THRESHOLDS.supported) return endWithout(ctx, core, guild, row, "stopped");
+  if (event.phase === "error" || event.stopped || !event.text.trim()) {
+    await core.timers.cancel({ guild, kind: "late", key: String(id) });
+    return endWithout(ctx, core, guild, row, "failed");
   }
-  const shown = { ...row, status: "answered", answer: cleanAnswer(answer, notes), notes: JSON.stringify(notes.map(note => note.id)) };
+  await showAnswer(ctx, core, guild, row, event.text);
+}
+
+/**
+ * The turn's text, judged by the after-check and shown (or stopped). The AI service too busy to judge it: the text is
+ * kept and judged again in 30 s, until the `late` timer (2 minutes after the turn was sent) ends the question.
+ */
+async function showAnswer(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, text: string): Promise<void> {
+  const { answer, used } = parseUsed(text, idList(row.notes));
+  // A private answer streamed already: its notes are those whose titles it named.
+  const notes = (await notesById(ctx, guild, used)).filter(note => row.mode !== "private" || text.includes(note.title));
+  let ended: "failed" | "refused" | "stopped" | null = null;
+  if (row.mode === "notes") {
+    try {
+      const judged = await afterCheck(ctx, row.text, notes, answer);
+      // "Notes: none" from the notes alone: what it says came from nowhere, unless it only says it doesn't know.
+      ended = judged.refuses >= THRESHOLDS.refuses ? "refused" : !notes.length || judged.supported < THRESHOLDS.supported ? "stopped" : null;
+    } catch (error) {
+      if (isBusy(error)) {
+        await updateQuestion(ctx, guild, row.id, { answer: text });
+        await core.timers.set({ guild, kind: "recheck", key: String(row.id), when: 30_000 });
+        return;
+      }
+      if (isBudget(errorText(error))) await pauseAi(ctx);
+      ended = "failed";
+    }
+  }
+  await core.timers.cancel({ guild, kind: "late", key: String(row.id) });
+  if (ended) return endWithout(ctx, core, guild, row, ended);
+  const shown ={ ...row, status: "answered", answer: cleanAnswer(answer, notes), notes: JSON.stringify(notes.map(note => note.id)) };
   await updateQuestion(ctx, guild, row.id, { status: shown.status, answer: shown.answer, notes: shown.notes, answered_at: Date.now() });
   await bumpNotes(ctx, guild, notes.map(note => note.id), "uses");
   await bumpDay(ctx, guild, { written: 1 });
@@ -235,9 +254,14 @@ export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
   return sent;
 }
 
-/** The agent's timers: `late` (a turn that never ended), `forget` (a conversation idle 30 minutes), `drain` (the line). */
+/** The agent's timers: `late` (a turn that never ended), `recheck` (an answer waiting to be judged), `forget` (a conversation idle 30 minutes), `drain` (the line). */
 export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   if (timer.kind === "forget") return agentOf(ctx, timer.guild, timer.key).reset();
+  if (timer.kind === "recheck") {
+    const waiting = await getQuestion(ctx, timer.guild, Number(timer.key));
+    if (waiting?.status === "answering") await showAnswer(ctx, core, timer.guild, waiting, waiting.answer);
+    return;
+  }
   if (timer.kind === "drain") {
     for (let sent = 0; sent < 4 && (await drain(ctx, core)) === "sent"; sent++);
     if (await oldestWaiting(ctx)) await core.timers.set({ guild: "", kind: "drain", key: "line", when: LIMITS.drainMs, sooner: true });

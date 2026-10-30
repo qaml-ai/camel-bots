@@ -4,7 +4,7 @@ import type { Command, Modal } from "camel-bots";
 import { defineModule, idParts, pageOf, privately } from "../core/index.ts";
 import { ADDRESSED_ONLY, COPY, LIMITS, ROLE_PINGS } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
-import { MIGRATIONS, closeSameWording, getQuestion, setStaffDown, utcDay } from "./store.ts";
+import { MIGRATIONS, closeSameWording, getQuestion, readState, setStaffDown, utcDay } from "./store.ts";
 import { askCommand, onMessage } from "./ask.ts";
 import { AGENT, AGENT_NAME, agentTimer, aiPaused, onAgentEnd } from "./agent.ts";
 import { answerClick, questionsDeleted, ticketOpened } from "./answers.ts";
@@ -128,17 +128,13 @@ export default defineModule({
 
   async sweep(sweep, ctx) {
     if (!sweep.daily) return;
-    // Questions hold members' messages: 30 days, answered or not. Daily counts: 180 days.
+    // Questions hold members' messages: 30 days, answered or not. Daily counts: 180 days. A person's day: until it is over.
     await ctx.sql.exec("delete from helpdesk_questions where asked_at < ?", Date.now() - LIMITS.keepMs);
     await ctx.sql.exec("delete from helpdesk_days where day < ?", utcDay(Date.now() - LIMITS.daysKept * 86_400_000));
-    for (const prefix of ["helpdesk:checks:", "helpdesk:limit:"]) {
-      for (const { key, value } of await ctx.kv.list<{ day?: string } | string>(prefix)) {
-        if ((typeof value === "string" ? value : value?.day) !== utcDay()) await ctx.kv.delete(key);
-      }
-    }
+    await ctx.sql.exec("delete from helpdesk_people where day < ? and told < ?", utcDay(), utcDay());
   },
 
-  panelText: async (guild, ctx, core) => panelLines(ctx, core, guild, await aiPaused(ctx)),
+  panelText: async (guild, ctx, core) => panelLines(ctx, core, guild, aiPaused(await readState(ctx, guild))),
 
   api: (ctx, core) => helpdeskApi(ctx, core),
 
