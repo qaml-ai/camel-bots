@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning
 // The operator's view of production (docs/operations/observability.md): reads bots.camelai.com's /ops/ API with the
-// operator token and prints compact tables. Read-only, but for `reply` and setting a `budget`. The token is read from
-// ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
+// operator token and prints compact tables. Read-only, but for `reply`, setting a `budget`, and `referral void`.
+// The token is read from ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
 //
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
 //   scripts/ops.ts users                       every user: signup, ref, last seen, builder turns, bots, events, failures, apps
@@ -16,6 +16,7 @@
 //                                              unless we gave them their own) and today's spend; with <usd>, give them
 //                                              their own ($50 at most), from their bots' next AI call; default: everyone's.
 //                                              camelRun's count, their balance and ledger
+//   scripts/ops.ts referral void <friend> [reason...]   remove referral credits, at most the available balance
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts voice [--since 24h]         bots in voice calls: calls, failures, minutes, answers said aloud, latency p50/p95
@@ -217,6 +218,12 @@ const commands: Record<string, () => Promise<void> | void> = {
     if (content) {
       for (const turn of body.turns) console.log(`\n--- ${turn.at}\n> ${turn.prompt ?? ""}\n${turn.reply ?? ""}`);
     }
+  },
+  async referral() {
+    const [action, friend, ...reason] = rest;
+    if (action !== "void" || !friend) die("usage: scripts/ops.ts referral void <friend> [reason...]");
+    const result = await get("referral/void", { method: "POST", body: { friend, reason: reason.join(" ") || "Voided by operator" } });
+    kv(result);
   },
   async budget() {
     const [user, amount] = rest;

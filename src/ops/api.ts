@@ -40,6 +40,7 @@ export interface OpsApiConfig {
    * camelRun, which keeps them, and setting a person's own budget sets their allowance there too.
    */
   credits?: EndUserCredits;
+  referrals?: import("../app/referrals.ts").Referrals;
   /** For `definitions`: the camelRun definitions sweep (src/app/agents.ts sweepDefinitions). */
   definitions?: (apply: boolean) => Promise<DefinitionsSweep>;
 }
@@ -66,9 +67,16 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
     const [, , command, ...rest] = url.pathname.split("/");
     if (command === "reply") return request.method === "POST" ? await reply(request) : json({ error: "POST /ops/reply" }, 405);
+    if (command === "referral" && rest[0] === "void" && request.method === "POST") {
+      if (!config.referrals) return json({ error: "referrals unavailable" }, 503);
+      const body = await request.json().catch(() => null) as { friend?: unknown; reason?: unknown } | null;
+      if (!body || typeof body.friend !== "string" || !body.friend || typeof body.reason !== "string") return json({ error: "friend and reason required" }, 400);
+      try { await config.referrals.void(body.friend, body.reason.slice(0, 1000)); return json({ friend: body.friend, state: "void" }); }
+      catch { return json({ error: "referral void failed; retry to finish any pending refunds" }, 500); }
+    }
     if (command === "budget" && request.method === "POST") return await setBudget(request);
     if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget and /ops/definitions" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void and /ops/definitions" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {

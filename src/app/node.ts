@@ -28,6 +28,7 @@ import { BuilderDm } from "./builder-dm.ts";
 import { CamelRun, retryHandoffs } from "./camelrun.ts";
 import { EndUserCredits } from "./credits.ts";
 import type { CreditSkus, PaidCredits } from "./credit-skus.ts";
+import { Referrals, type ReferralMode } from "./referrals.ts";
 import { Purchases } from "./purchases.ts";
 import { runSmoke, smokeState } from "../ops/smoke.ts";
 import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
@@ -262,6 +263,8 @@ export interface NodeConfig {
   twitch?: { clientId: string; clientSecret: string; eventsubSecret: string; apiBase?: string; authBase?: string; fetch?: typeof globalThis.fetch; intervalMs?: number };
   /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
   moderationBreaker?: BreakerLimits;
+  /** Referral rollout and the program-wide UTC monthly budget. */
+  referrals?: { mode: ReferralMode; monthlyUsd: number };
   /**
    * Paid credits (docs/paid-credits.md), when CREDIT_SKUS names the SKUs: camelRun gets their markup and limits
    * (src/app/credits.ts), the gateway's purchase events are written down, every node runs the purchases round on its
@@ -332,6 +335,7 @@ export interface BotsNode {
   readonly paidCredits?: PaidCredits;
   /** The same, as the purchases round that grants them (tests run it by hand). */
   readonly purchases?: Purchases;
+  readonly referrals: Referrals;
   /** Release a stored version (or roll back to one): point the bot at it, sync its schedules, then its manifest and commands. */
   release(bot: string, version: number): Promise<void>;
   /** Stop taking work, finish what runs, snapshot and release every bot, and leave the cluster. */
@@ -452,6 +456,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
   // camelRun's end-user credits keep every daily budget (src/app/credits.ts), configured in the background (startCredits).
   const credits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD, paid: config.paid !== undefined });
+  const referrals = new Referrals({ db, credits, ownership, mode: config.referrals?.mode ?? "off",
+    monthlyUsd: config.referrals?.monthlyUsd ?? 500, team: config.ops?.mcpUsers ?? OPS_MCP_USERS });
   const creditsSetup = config.camelRun.configureCredits !== false ? startCredits(credits, config.web?.publicUrl, db, config.node) : undefined;
   // Paid credits (CREDIT_SKUS): purchases into credit, on whichever node holds their lease (src/app/purchases.ts).
   // `paidCredits` is what other parts are given: absent, nothing offers, grants or charges credits.
@@ -689,7 +695,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       .catch(error => console.error(JSON.stringify({ type: "web_assets_publish_failed", error: (error as Error).message })));
     if (!(directory instanceof PgBotDirectory)) throw new Error("The web API needs the Postgres directory");
     journey = config.web.journey ? new BotJourney({ db, publicUrl: config.web.publicUrl, ...config.web.journey, internalUsers: [...new Set([...(config.ops?.mcpUsers ?? OPS_MCP_USERS), ...config.web.journey.internalUsers])] }) : undefined;
-    const auth: Auth = new Auth({ db, journey, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
+    const auth: Auth = new Auth({ db, journey, referrals, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
     let builder: Builder | undefined;
     reports = new IssueReports({ db, node: config.node, ...config.issueReports });
     // Bots' source, in camelRun (src/api/drafts.ts): the web API's and the builder's.
@@ -866,7 +872,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
     }
   }
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, referrals, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}), credits,
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
@@ -1210,6 +1216,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     : undefined;
   profiler?.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
+  referrals.start();
   if (config.paid?.watch !== false) purchases?.start();
   madeWithOff?.start();
   // Help requests' emails a node stored but didn't send (it stopped, or the send failed): every node looks, now and on
@@ -1267,6 +1274,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     watcher.stop();
     profiler?.stop();
     ownerNotices?.stop();
+    referrals.stop();
     purchases?.stop();
     madeWithOff?.stop();
     triage?.stop();
@@ -1288,7 +1296,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     asks?.stop();
   };
   return {
-    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(paidCredits ? { paidCredits } : {}), ...(purchases ? { purchases } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
+    node: config.node, url, db, referrals, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(paidCredits ? { paidCredits } : {}), ...(purchases ? { purchases } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
     async drain() {
       clearTimeout(smokeTimer);
       const started = Date.now();
@@ -1332,6 +1340,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       await Promise.allSettled([...inbox.running, ...dispatcher.running]);
       // Paid credits' rounds under way (none starts after stopTaking, a purchase event included), and the wallets a plan's
       // start or end sent to be read again, while this node still holds their leases.
+      await referrals.settled();
       await purchases?.settled();
       await madeWithOff?.settled();
       await fetchHosts.flush(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_flush_failed", error: (error as Error).message })));

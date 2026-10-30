@@ -93,8 +93,9 @@ npm test                    # every tests/*.test.ts, four files at a time; prefe
 - **Production changes go through a human**: Terraform only via `infra/apply.sh` (guarded plan, typed confirmation),
   run by the operator. A merge to main deploys by itself once CI passes ([docs/ci.md](docs/ci.md)), so main is
   production: test before merging.
-- **The ops CLI is read-only except two commands**: `scripts/ops.ts reply` (reaches a user) and `budget <user> <usd>`
-  (changes their spend). Run those only with the operator's own words, when they ask.
+- **The ops CLI is read-only except three commands**: `scripts/ops.ts reply` (reaches a user), `budget <user> <usd>`
+  (changes their spend), and `referral void <friend> [reason...]` (removes referral credits). Run those only with the
+  operator's own words, when they ask.
 - Code and docs in this repo are written plainly: short sentences, the facts and the numbers, no marketing. Match the
   file you are in.
 

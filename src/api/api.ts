@@ -215,7 +215,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
    * in (Auth.startCookie). Where it started from is read from this request as the browser sent it: a page of this site
    * (Sec-Fetch-Site same-origin, or, from a browser that doesn't send that, a Referer of this site) or a link.
    */
-  const signin = async (request: Request, next?: string, from?: { prompt: string | null; ref: string | null }, agreed = false) => {
+  const signin = async (request: Request, next?: string, from?: { prompt: string | null; ref: string | null; referral?: string | null }, agreed = false) => {
     const site = request.headers.get("sec-fetch-site"), referer = request.headers.get("referer");
     const fromPage = site !== null ? site === "same-origin" : !!referer && URL.canParse(referer) && new URL(referer).origin === origin;
     const begun: SigninStart = { started: fromPage ? "page" : "link", ...browserOf(request.headers.get("user-agent")) };
@@ -238,7 +238,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/auth/discord", async request => {
     const url = new URL(request.url), ref = cleanRef(url.searchParams.get("ref"));
     const agreed = url.searchParams.get("agree") === TERMS_VERSION && request.headers.get("sec-fetch-site") === "same-origin";
-    return signin(request, url.searchParams.get("next") ?? undefined, ref ? { prompt: null, ref } : undefined, agreed);
+    const referral = url.searchParams.get("referral")?.trim().slice(0, 64) || null;
+    return signin(request, url.searchParams.get("next") ?? undefined, ref || referral ? { prompt: null, ref, referral } : undefined, agreed);
   });
   const withCookies = (response: Response, set: Array<string | null>) => {
     for (const cookie of set) if (cookie) response.headers.append("set-cookie", cookie);

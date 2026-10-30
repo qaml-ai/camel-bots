@@ -62,7 +62,8 @@ export type OpsEventKind =
   | "win_back_sent" | "schedule_paused" | "schedule_resumed"
   // Paid credits (src/app/purchases.ts): CREDIT_SKUS names an id Discord doesn't list with its product's type, so that
   // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
-  | "credit_skus_wrong" | "purchase_event_abandoned";
+  | "credit_skus_wrong" | "purchase_event_abandoned"
+  | "referral_refused";
 
 /**
  * Every kind's events a minute on a node. Twice what the kinds with a limit of their own (KIND_PER_MINUTE) can take
