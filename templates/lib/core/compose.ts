@@ -423,7 +423,7 @@ async function firstSweepToday(scope: Scope): Promise<boolean> {
   return true;
 }
 
-/** Each module's sweep in turn while the run has time; the rest go on from a core timer a second later. */
+/** Each module's sweep in turn while the run has time and calls (scope.ts); the rest go on from a core timer a second later. */
 async function runSweep(scope: Scope, ids: readonly string[], daily: boolean): Promise<void> {
   const sweep: Sweep = { at: Date.now(), daily };
   for (const [index, id] of ids.entries()) {

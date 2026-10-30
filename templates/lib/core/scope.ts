@@ -91,9 +91,9 @@ export function callsLeft(scope: Scope): number {
   return Math.max(0, CALL_LIMIT - KEEP_CALLS - scope.calls);
 }
 
-/** Whether an alarm run should start no more work: past RUN_MS, or `room` short of the event's end. */
+/** Whether an alarm run should start no more work: past RUN_MS, `room` short of the event's end, or STOP_CALLS made. */
 export function runOver(scope: Scope, room: number): boolean {
-  return Date.now() - scope.started > RUN_MS || timeLeft(scope) < room;
+  return Date.now() - scope.started > RUN_MS || timeLeft(scope) < room || scope.calls > STOP_CALLS;
 }
 
 /** After a module's part of the event rolled back: what this event cached of the database may be gone with it. */
