@@ -57,16 +57,15 @@ ping users only. DMs never ping roles. Commands and components support it; edits
 `mentionRoles: true` keeps bot-wide role pings for app messages, even with `pingRoles`; leave it off for selected
 pings. @everyone/@here need `mentionEveryone: true` (3 messages/channel/hour); personas never ping them.
 
-`ctx.discord.getRole(guild, role)` returns `{ id, name, mentionable }`, or null if absent. No `roles` or
-`moderation` capability needed. `undefined` guild uses the event's server, or the bot's only server without one.
-`listRoles(guild)` still needs `roles` or `moderation`.
+`ctx.discord.getRole(guild, role)` returns `{ id, name, mentionable }`, or null if absent, with no capability.
+`undefined` guild means the event's server, or the bot's only one. `listRoles(guild)` needs `roles` or `moderation`.
 
 ## Owner DMs
 
 `ctx.discord.dm(user, message, options?)` needs `messages`, except a Chat in DMs click or a server owner.
 Pass `{ guild }` from a timer; otherwise it uses the event's server. The bot must be in that server.
-Without `messages`, owner DM attempts are limited to one per bot and owner every 10 minutes, across restarts;
-the cooldown throws a clear error. DMs still use the ordinary DM limit and must reach a member of the bot's servers.
+Without `messages`, owner DMs are limited to one per bot and owner every 10 minutes, across restarts; the cooldown
+throws a clear error. DMs still use the ordinary DM limit and must reach a member of the bot's servers.
 
 ## Previews
 <!-- index: drafts: drafts: open_bot, check, save, preview kinds/options, preview_data, logs, versions -->

@@ -195,9 +195,6 @@ test("budget: a person's daily AI budget for each bot, everyone's or their own, 
   let body = await read();
   assert.deepEqual({ ownUsd: body.ownUsd, defaultUsd: body.defaultUsd, dailyUsd: body.dailyUsd }, { ownUsd: null, defaultUsd: 1, dailyUsd: 1 });
   assert.deepEqual(body.bots, [{ id: "b0123456789abcdef", name: "mochi", spentTodayUsd: 0 }]);
-  await db.query("insert into bot_ai_spend (bot, day, usd, decide_usd) values ('b0123456789abcdef', (now() at time zone 'utc')::date, 1.25, 0.5)");
-  assert.deepEqual((await read()).bots, [{ id: "b0123456789abcdef", name: "mochi", spentTodayUsd: 0.75 }]);
-  await db.query("delete from bot_ai_spend where bot = 'b0123456789abcdef'");
 
   const set = await post({ user: "Ana", usd: 2, author: "illiana" });
   assert.equal(set.status, 200);

@@ -80,7 +80,7 @@ test("paid on, camelRun gets the markup, no daily limit and bucket limits; with 
   assert.deepEqual(Object.keys(put.body).sort(), ["allowances", "enabled"]);
   assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [0, 5_000_000, {}]);
   await credits.configure();
-  assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, null, { "*": 0, builder: 1_000_000_000_000, "bot:*": 1_000_000_000_000 }]);
+  assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, null, { "*": 0, builder: 1_000_000_000_000, "bot:*": 1_000_000_000_000, "decide:*": 0 }]);
 
   // The gateway: purchase events go to `purchases` when there is one, else nowhere.
   const seen: string[] = [];
