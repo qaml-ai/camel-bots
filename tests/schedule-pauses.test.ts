@@ -188,6 +188,23 @@ test("cancelling a paused repeat clears its pause; a later alarm fires even with
   assert.equal((await db.query("select 1 from bot_schedules where bot = $1 and name = 'later'", [id])).rowCount, 0);
 });
 
+test("a paused bot's alarm waits for it, using no attempt; resumed, it fires; one dropped is on record", async () => {
+  const id = await bot();
+  await schedules.at(id, "later", 1_000);
+  await db.query("update bot_schedules set next_at = now() - interval '1 second', fire_at = now() - interval '1 second' where bot = $1 and name = 'later'", [id]);
+  await db.query("update app_bots set paused = true where bot = $1", [id]);
+  assert.deepEqual((await schedules.claimDue()).filter(event => event.name === "later"), []);
+  const { rows: [row] } = await db.query("select attempts, next_at > now() as later from bot_schedules where bot = $1 and name = 'later'", [id]);
+  assert.deepEqual([row.attempts, row.later], [0, true]);
+  await db.query("update app_bots set paused = false where bot = $1", [id]);
+  await db.query("update bot_schedules set next_at = now() - interval '1 second' where bot = $1 and name = 'later'", [id]);
+  const due = (await schedules.claimDue()).filter(event => event.name === "later");
+  assert.equal(due.length, 1);
+  await db.query("update bot_schedules set attempts = $2, next_at = now() - interval '1 second' where bot = $1 and name = 'later'", [id, 10]);
+  assert.deepEqual((await schedules.claimDue()).filter(event => event.name === "later"), []);
+  assert.equal((await db.query("select 1 from ops_events where kind = 'alarm_dropped' and subject = $1", [id])).rowCount, 1);
+});
+
 test("replacing a paused dynamic schedule with an alarm clears the pause", async () => {
   const id = await bot();
   await schedules.every(id, "later", 60_000);
