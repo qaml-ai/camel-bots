@@ -141,6 +141,11 @@ export async function keepChat(ctx: Ctx, guild: string, channel: string, now: nu
   await ctx.sql.exec("delete from voice_chats where guild_id = ? and at < ?", guild, now - CHATS_MS);
 }
 
+/** Chats taken out and not reset after all (the run ran short of time): on the list again, for the next run. */
+export async function putBackChats(ctx: Ctx, guild: string, channels: readonly string[]): Promise<void> {
+  if (channels.length) await ctx.sql.exec("insert into voice_chats (guild_id, channel_id, at) select ?, value, ? from json_each(?) where true on conflict do nothing", guild, Date.now(), JSON.stringify(channels));
+}
+
 /** Up to `limit` text chats' channels, the longest unused first, taken out; how many chats are left after them. */
 export async function takeChats(ctx: Ctx, guild: string, limit: number): Promise<{ channels: string[]; left: number }> {
   await ctx.sql.exec("delete from voice_chats where guild_id = ? and at < ?", guild, Date.now() - CHATS_MS);

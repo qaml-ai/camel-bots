@@ -9,6 +9,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { BOT, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { crisisWords, mayBeCrisis } from "../templates/lib/voice/safety.ts";
 
@@ -615,6 +616,40 @@ test("forget-me leads with what it deleted; nothing is 'nothing saved' only when
     assert.deepEqual(await forget(ada), [`Done. I forgot the one note I'd saved about you.\n-# ${stays}`]);
     assert.deepEqual(await forget(bo), [`Done. I forgot the 2 notes I'd saved about you.\n-# I also deleted 1 thing you said that I'd kept for call notes. ${stays}`]);
     assert.deepEqual(await forget(dee), [`Done. I deleted 1 thing you said that I'd kept for call notes.\n-# ${stays}`]);
+  } finally { rig.close(); }
+});
+
+// ---- Nice to have. `voice forget` stops resetting chats when it is short of time, and the timer does the rest.
+
+/** Voice's files, with the room a forget run keeps for itself changed (config.ts, RESET_ROOM_MS). */
+async function voiceWithRoom(room: string): Promise<Record<string, string>> {
+  const { files, modules } = await assembleTemplate(["voice"]);
+  const from = "export const RESET_ROOM_MS = 5_000;";
+  assert.ok(files["lib/voice/config.ts"]?.includes(from), "config.ts has RESET_ROOM_MS");
+  files["lib/voice/config.ts"] = files["lib/voice/config.ts"]!.replace(from, `export const RESET_ROOM_MS = ${room};`);
+  return { ...files, "bot.ts": botTs(modules) };
+}
+
+test("voice forget: a run short of time resets what it can (the call's memory first), puts the other chats back, and the timer does the rest", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(await voiceWithRoom("1_000_000_000"), pool);
+  try {
+    ok(await rig.command("help"));
+    rig.exec("with recursive n(i) as (select 0 union all select i + 1 from n where i < 29) insert into voice_chats (guild_id, channel_id, at) select ?, '4000000000' || substr('00000' || i, -5), ? + i from n", IDS.guildA, Date.now() - 10 * MINUTE);
+    const chats = () => rig.query<{ n: number }>("select count(*) as n from voice_chats")[0]!.n;
+    const reset = (run: Run) => run.logs.find(line => /forgot call memory: reset/.test(line)) ?? "";
+    const first = await rig.command("voice forget", { what: "calls" });
+    ok(first);
+    assert.match(reset(first), /reset voice-100000000000000001$/, "only the call's own memory");
+    assert.equal(chats(), 30, "no chat was lost");
+    assert.match(replies(first)[0] ?? "", /There are a lot of chats here\. I'm clearing the rest over the next few minutes\./);
+    assert.equal(timers(rig, "forget").length, 1);
+    // With its usual room the timer's run gets through all 30.
+    await rig.update(await voiceWithRoom("5_000"));
+    const later = await fireTimers(rig, "forget");
+    const line = reset(later);
+    assert.equal((line.match(/chat-/g) ?? []).length + Number(/and (\d+) more/.exec(line)?.[1] ?? 0), 30, line);
+    assert.equal(chats(), 0);
+    assert.equal(timers(rig, "forget").length, 0);
   } finally { rig.close(); }
 });
 

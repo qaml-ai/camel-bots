@@ -7,24 +7,31 @@ import { privately, type Timer } from "../core/index.ts";
 import { callIn, leaveCall } from "./calls.ts";
 import { chatKey } from "./chat.ts";
 import { FORGET, commandWords } from "./commands.ts";
-import { CHATS_PER_RUN, FORGET_AGAIN_MS } from "./config.ts";
+import { CHATS_PER_RUN, FORGET_AGAIN_MS, RESET_ROOM_MS } from "./config.ts";
 import { FORGOT } from "./copy.ts";
 import { forgetNotes, forgetServerNotes } from "./memory.ts";
 import { dropLines, dropLinesOf } from "./notes.ts";
 import type { VoiceCore } from "./settings.ts";
-import { takeChats } from "./store.ts";
+import { putBackChats, takeChats } from "./store.ts";
 
 export const FORGET_TIMER = "forget";
 
-/** Reset the text chats' conversations, as many as this run can: how many chats are left for the timer. */
+/**
+ * Reset the text chats' conversations, as many as this run can in the calls and the time it has (the first reset is
+ * always made): how many chats are left for the timer.
+ */
 async function resetChats(ctx: Ctx, core: VoiceCore, guild: string, also: string[] = []): Promise<number> {
   // Room for this run's own queries, and for core's.
   const { channels, left } = await takeChats(ctx, guild, Math.min(CHATS_PER_RUN, core.callsLeft() - 10 - also.length));
   const keys = [...also, ...channels.map(chatKey)];
-  for (const key of keys) await ctx.agent(key, "voice").reset();
-  core.log(`forgot call memory: reset ${keys.slice(0, 10).join(", ")}${keys.length > 10 ? ` and ${keys.length - 10} more` : ""}`);
-  if (left) await core.timers.set({ guild, kind: FORGET_TIMER, key: "chats", when: FORGET_AGAIN_MS });
-  return left;
+  let done = 0;
+  while (done < keys.length && (done === 0 || core.timeLeft() > RESET_ROOM_MS)) await ctx.agent(keys[done++]!, "voice").reset();
+  // The chats it had no time for go back on the list.
+  const undone = channels.slice(Math.max(0, done - also.length));
+  await putBackChats(ctx, guild, undone);
+  core.log(`forgot call memory: reset ${keys.slice(0, Math.min(done, 10)).join(", ")}${done > 10 ? ` and ${done - 10} more` : ""}`);
+  if (left + undone.length) await core.timers.set({ guild, kind: FORGET_TIMER, key: "chats", when: FORGET_AGAIN_MS });
+  return left + undone.length;
 }
 
 /** The chats `voice forget` left for later. */

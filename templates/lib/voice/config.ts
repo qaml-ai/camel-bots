@@ -55,6 +55,8 @@ export const BUSY_CALL_MS = 5 * MINUTE;
 /** `voice forget` resets this many text chats in a run (each is a platform call; a run may make 1,000), the rest in timers. */
 export const CHATS_PER_RUN = 200;
 export const FORGET_AGAIN_MS = 30_000;
+/** A run stops resetting chats when this little of its time is left (each reset takes a moment); the timer does the rest. */
+export const RESET_ROOM_MS = 5_000;
 /** A text chat nobody has written in for this long has nothing left to reset (camelRun drops the conversation), and its row goes. */
 export const CHATS_MS = 30 * DAY;
 /** Two clocks (camel's, this code's) are taken to agree within this. */
