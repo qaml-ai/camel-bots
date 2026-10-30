@@ -147,7 +147,7 @@ The bot needs Manage Roles, and its role above every role it gives. Refusals sho
 
 ## Size and speed
 
-About 110 KB of its own code bundled (110,023 bytes: `ownBytes` in the first test of `tests/templates-welcome.test.ts`),
+About 110 KB of its own code bundled (110,104 bytes: `ownBytes` in the first test of `tests/templates-welcome.test.ts`),
 under the 135 KB ceiling and over the 90 KB tier: everything in the spec's v1 is built, and the first review's fixes
 (waiting, the sweep, raids, role checks) added about 8 KB to the 102 KB it had. Command text: 306 characters of the bot's
 8,000. Queries: a join in a quiet spell is 15 (core's own are 3 of them), or 21 with a Join log channel (6); a join while a
