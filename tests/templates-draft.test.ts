@@ -68,6 +68,18 @@ test("templates marked \"offered\": false are not offered: left out of the list,
   for (const id of UNOFFERED) assert.deepEqual((await assembleTemplate([id])).problems, [], id);
 });
 
+test("a bot made from the starter whose bot.ts changed meanwhile is told every module's lines to add, not none", async () => {
+  const made = await plan({ "bot.ts": TEMPLATE }, ["tickets", "dice"]);
+  const imports = ['import tickets from "./lib/tickets/index.ts";', 'import dice from "./lib/dice/index.ts";'];
+  assert.deepEqual([made.modules, made.botTs.imports, made.botTs.compose], [["tickets", "dice"], imports, ["tickets", "dice"]]);
+  // bot.ts refused as changed (412): the answer gives the lines for both, and bot.ts is a conflict.
+  const answer = await templateAnswer(made, { written: Object.keys(made.writes).filter(path => path !== "bot.ts"), changed: ["bot.ts"] });
+  assert.deepEqual(answer.botTs, { add: `${imports.join("\n")}\n// and in compose([...]), before the bot's own module: tickets, dice` });
+  assert.deepEqual(answer.conflicts?.files, ["bot.ts"]);
+  // Written whole, it just says so.
+  assert.equal((await templateAnswer(made, { written: Object.keys(made.writes), changed: [] })).botTs, "bot.ts composes tickets, dice");
+});
+
 test("a bot made from templates gets modules added: new files only, bot.ts rewritten only while it is as generated", async () => {
   // A bot of core alone, as assembled: its bot.ts is as generated (for no modules).
   const { files } = await assembleTemplate([]);

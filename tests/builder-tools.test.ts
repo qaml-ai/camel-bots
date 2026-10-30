@@ -709,6 +709,7 @@ test("use_template, and create_bot's templates: modules written into the open bo
   const result = await call;
   assert.equal(result.error, false, result.value);
   assert.ok(result.value.conflicts.files.includes("bot.ts"), JSON.stringify(result.value));
+  assert.match(result.value.botTs.add, /^import dice from "\.\/lib\/dice\/index\.ts";\n\/\/ and in compose\(\[\.\.\.\]\), before the bot's own module: dice$/);
   assert.equal(await text(racing, "bot.ts"), "// the agent's\n");
 });
 

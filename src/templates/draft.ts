@@ -6,7 +6,7 @@
  * module the bot then has; the rest of NOTES.md stays. Pure: the caller reads and writes the draft.
  */
 import { BundleError, BUNDLE_LIMITS, builds } from "../runtime/build.ts";
-import { addModules, assembleTemplate, coreVersion, isOffered, mergeNotes, moduleFacts, modulesSection, readCatalog, resolveModules, takesCoreFile, TEMPLATES, type CatalogEntry } from "./assemble.ts";
+import { addModules, assembleTemplate, coreVersion, importLine, importName, isOffered, mergeNotes, moduleFacts, modulesSection, readCatalog, resolveModules, takesCoreFile, TEMPLATES, type CatalogEntry } from "./assemble.ts";
 
 export interface TemplatePlan {
   /** `new`: the bot was the starter, and is made from the modules; `add`: they are added to the bot it is. */
@@ -98,7 +98,7 @@ export async function planTemplate(files: Readonly<Record<string, string>>, ids:
     const version = Object.hasOwn(files, "lib/core/index.ts") ? coreVersion(files["lib/core/version.ts"]) ?? 1 : undefined;
     put("NOTES.md", mergeNotes(files["NOTES.md"], await modulesSection(entries(made.modules), dir, version)));
     await checkBundle({ ...files, ...writes }, made.modules, undefined, { dir, catalog });
-    return { mode: "new", writes, conflicts, added: made.modules, already: [], modules: made.modules, botTs: { rewritten: true, imports: [], compose: [], composes: true } };
+    return { mode: "new", writes, conflicts, added: made.modules, already: [], modules: made.modules, botTs: { rewritten: true, imports: made.modules.map(importLine), compose: made.modules.map(importName), composes: true } };
   }
 
   const present = catalog.filter(entry => entry.kind === "module" && Object.hasOwn(files, `lib/${entry.id}/index.ts`)).map(entry => entry.id);
