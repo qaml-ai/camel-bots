@@ -1,0 +1,48 @@
+TAP version 13
+# (node:73919) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# busy start reply: I couldn't post the giveaway. slow down: camel allows 200 Discord actions per 10 seconds
+# blank prize reply: Posted giveaway \#1 in <\#200000000000000001>. It ends <t:1793405412:R> (<t:1793405412:f>).
+# Wrong time or prize? Cancel it | post: \#\# 🎁 
+# Subtest: Q1 start while Discord is slowed down
+ok 1 - Q1 start while Discord is slowed down
+  ---
+  duration_ms: 95.071583
+  type: 'test'
+  ...
+# first end alarm sends: 2 | state: ended ""
+# second end alarm: actions 3, sql 34 | winners: 2
+# claim alarm 1 sends: 1 | round: 2 | redraws: 1
+# claim alarm 2 (same round again): sends none | round: 2 | redraws: 1 | winners: [{"status":"expired","round":1},{"status":"won","round":2}]
+# Subtest: Q2 timers fired twice: the end timer after a finished draw, and a claim timer after its redraw
+ok 2 - Q2 timers fired twice: the end timer after a finished draw, and a claim timer after its redraw
+  ---
+  duration_ms: 127.136042
+  type: 'test'
+  ...
+# timers left: [{"kind":"purge","key":"1"}] | ended post edits: 0 | calls: getServer,fetchMember,edit,send,reply
+# Results still works if someone has the button; the post itself still reads like it's running (Join button, 'Ends …').
+# Subtest: Q3 the ended post after a busy edit: what stays on it
+ok 3 - Q3 the ended post after a busy edit: what stays on it
+  ---
+  duration_ms: 84.107666
+  type: 'test'
+  ...
+# giveaways mentionRoles: true messages: undefined roles: undefined
+# giveaways+moderation mentionRoles: true messages: true roles: undefined
+# moderation mentionRoles: undefined messages: true roles: undefined
+# Subtest: Q4 manifests: giveaways alone, and with moderation
+ok 4 - Q4 manifests: giveaways alone, and with moderation
+  ---
+  duration_ms: 71.284792
+  type: 'test'
+  ...
+1..4
+# tests 4
+# suites 0
+# pass 4
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 784.622208

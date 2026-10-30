@@ -525,3 +525,96 @@ the timer rows come back, every alarm re-sends the same 83 agent turns, and a cr
 Repro: `critic/character-ship/crisis-paths.test.ts`, test 5. Fix: count calls on the scope, stop starting timers (and
 jobs, bus items, sweep steps) past about 600, as `runOver` does for time, and make the failure path never throw.
 Must land on the templates branch before any template goes live.
+
+## tickets: ship review (Opus, 2026-10-29): ship after SF1-SF3, once core's call-limit fix lands
+Branch `worktree-agent-a41abe570d3d44585`. S1-S9 verified, S1 at every busy point. Probes:
+`critic/tickets-ship/ship.test.mts` (13 tests, output `ship.out`). Its blocker is core's alarm run (100 due close timers
+fail the run every minute), the "core: a run's 1,000 platform calls" fix.
+
+**Should fix**
+- SF1 is done in core (a post over an event's 32 files or 48 MiB is busy). Merge the templates branch first, then check
+  transcript.ts:116-118 and :125 retry a busy post rather than drop it as done, with a test of 60 transcript jobs.
+- **SF2. One server-wide "access" problem** (staff.ts:142). A staff-channel refusal is shown, then a Move that works clears
+  it, and `made_roles` stays [roleA]: S7 is silent again. Give each place its own purpose (staff-channel sync vs Move).
+- **SF3. A rename limit fails the whole Move** (staff.ts:282). `.catch(orNull)` turns Discord's rename limit (2 per 10
+  min, "rate limited for 540000 ms") into busy, so Move says "Something went wrong" until it passes. If the rename fails
+  in any way, keep the old name and answer with `movedKeepsName`.
+
+**Nice to have**
+- ai.ts:75: the double ping. "🔔 … a new ticket is waiting" comes before and after the welcome card. Mark the held first
+  ping as sent, and let `tellStaff` post the card without pings.
+- staff.ts:123: the `again` key `${n}:ping`: a second bus ping inside the busy minute replaces the first's text.
+- events.ts:34: a `tickets:close` sent while Discord is busy is lost, as `tickets:ping` was before.
+- staff.ts:203: with CLAIM_LOCKS on, a busy "helping now" after `lockClaim` undoes `claimed_by` and leaves it locked.
+- transcript.ts:113 (N2): every busy retry asks the AI for the summary again.
+- open.ts:100: an empty text file is listed as "couldn't keep".
+
+## voice: round 2 (Sonnet check, 2026-10-29): ship after S1-S7, then an Opus look at safety and permissions
+Branch `worktree-agent-a9fec3989ae1c0976`. Every round-1 fix verified (leaving before replying holds only on success:
+S5). Probes: `critic/voice-r2/r2.test.ts`, `r2b.test.ts`. 22/22 tests, checkBot clean, 54.6 KB, 592 command characters.
+`ROLE_PINGS` doesn't apply (no `mentionRoles`, no role mentions).
+
+**Should fix**
+- **S1. A person in crisis can get no helpline.** safety.ts:7-11 misses 17 of 30 everyday phrases ("i wanna die", "i wish i
+  was dead", "i want to end it", "nobody would miss me", "i feel like dying", "i'm going to take my own life", "my dad hits
+  me", "ganas de morir", "j'ai envie de mourir", "ich will sterben"). safety.ts:28 `catch { return false }` reads a busy or
+  budget-refused `decide` as "no". chat.ts:28-30 and :31-33: a typed "mochi i want to kill myself" with the budget used gets
+  only the rest line, and with all turns busy "I'm busy right now". Fix: copy the character's `crisis.ts` (stems, the
+  `\1+` fold) and its `CRISIS_WORDS`/`CRISIS_NOT` from its fixed branch `worktree-agent-af7ae885d615ccc06`; when `decide`
+  throws and the words matched, post the line anyway; in `textReply`, when the words match and the send is refused for
+  budget or busy, post `CALL.crisis`, not the rest line. Lead's call: unaddressed speech stays unchecked for now (a
+  founder question).
+- **S2. Anyone can send the bot out of a call from text chat** (tools.ts:79-80 `leave_call` has no caller check). When
+  `!fromCall(call)`, require `await ctx.voice.channelOf(call.user.id, guild) === here.channel`, or say only people in the
+  call can. The same for scores.ts:33-38: an outsider's text `keep_score start` replaces the call's game.
+- **S3. No rule about identifying details in notes** (instructions.ts:34-35). Add the character's MEMORY sentence: never
+  anything that could identify or find them (age, school, address, phone number, full name). Under the 2,500 cap (1,989).
+- **S4. `forget-me` and `ignore-me` leave the person's spoken lines** (forget.ts:15-18, ignore.ts:29): delete that user's
+  `voice_lines` in both, and fix `FORGOT.callMemoryStays`.
+- **S5. A failed leave is announced and not retried** (calls.ts:113-114 timer, speech.ts:49-50). On `isBusy`, rethrow (core
+  retries a busy timer) or re-arm 60 s, and say nothing; say "head out" only when `leaveCall` returned.
+- **S6. After a move, two calls share one `call_since`** (camel's move keeps `created_at`, src/app/voice.ts:1139;
+  speech.ts:73-77; notes.ts:28-34): Bo's notes prompt holds Ada's words from the other channel. Key lines and the summary
+  on a new `started` column set when a record starts.
+- **S7. `join`/`leave` burns the shared AI budget** (calls.ts:73: every fresh join greets). `core.cooldown(guild, user,
+  "join", 30_000)`, and a greeting at most every few minutes a server.
+- **S8. `voice forget` fails past about 990 text chats** (forget.ts:32-33, one `reset` per chat; chat.ts:22 adds a row per
+  channel or thread). Reset at most 200 a run, keep the rest for the next run (`core.callsLeft()` after the merge), and
+  prune old chats.
+
+**Nice to have**
+- N1. A stale quiet timer leaves a new silent call: compare `live.since` with `data.from`, or cancel it in `leaveCall`.
+- N2. A speech within a minute of a moderator's disconnect can post "I'll head out" for a bot already out.
+- N3. The notes line posts twice (calls.ts:74 and speech.ts:42).
+- N4. Ignore slots take the oldest 40 (store.ts:99-102); spec §10 says the newest 40.
+- N5. `ignoreMeCommand` swallows a busy join but replies "nothing you say there reaches me".
+- N6. With another module's `mentionRoles`, streamed replies (chat.ts:26) and the notes card (notes.ts:80-81) can carry a
+  role mention: a zero-width space on cards, and a README line.
+- N7. A failed text-channel scoreboard is queued to an outbox that only a call speech drains: it never posts.
+
+## character: focused check (Sonnet, 2026-10-29): two raid-scale blockers, then an Opus look
+Branch `worktree-agent-af7ae885d615ccc06`, checked merged onto the templates branch (with core's call-limit fix). B1, B2,
+repros 2, 3 and 5 pass (repro 5: the helpline goes in the second alarm, about a minute per 50 due timers). The checker's
+probes are untracked in `.claude/worktrees/agent-af5e4275679fe6618/tests/zz-*` (read them there).
+
+**Blockers**
+1. **A message queued behind a running turn is never crisis-checked** (converse.ts:90-95 `answer()`). The turn reads the
+   newest 150, and `dropPending` (:195) deletes older rows unread: the first of 151 ("i want to kill myself") gets no
+   helpline and no safety line (`zz-check2.test.ts`, "GAP 151"). Fix: in `answer()`, before `addPending`, `if (heard.user &&
+   crisisWords(heard.text)) await crisisLine(ctx, core, convo, [heard.user.id], place.helpline, BEFORE_ANSWER)`.
+2. **B3 isn't worst-case safe** (store.ts:202, 150 rows by count). 150 rows of 2,000 `"`, `\` or control characters pass
+   1 MiB (the JSON is escaped twice). The turn end throws, `busy_turn` stays set, and the next crisis message only queues,
+   until the hourly sweep (`zz-check3.test.ts`). Also cap `listPending` by total length (a window
+   `sum(length(heard)) <= 200000`, or what fits under 1 MiB escaped).
+
+**Should fix**
+- **S3 is partial.** It holds at listen.ts:140, but the rest line still goes to someone helped 5 minutes earlier at
+  converse.ts:265 (a turn failing on budget) and :441 (`sendWaiting` while resting) (`zz-check4.test.ts`).
+- Repro 1's "FINDING 1b" assertion is stale (it expects a held turn; the turn now goes with "Safety. Jo"). Update the copy
+  in the module's tests (`zz-check1.test.ts`).
+- Fallback-only misses: "i really deserve to die", "i probably should just die", "im going to jump off a bridge", "no
+  point in living on this earth", "je pense à me faire du mal". Allow a word or two between "i" and the verb where it
+  stays first person.
+
+**Nice to have**
+- In a backlog the crisis timer waits behind older due timers (about a minute per 50). Make it due as soon as core allows.
