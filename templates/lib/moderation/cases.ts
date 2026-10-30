@@ -60,10 +60,10 @@ export async function setCaseNotes(ctx: Ctx, guild: string, id: number, notes: C
 }
 
 
-/** A member's cases flagged by the bot in the last 30 days, and how many of those staff undid. */
+/** A member's messages flagged by the bot in the last 30 days (an Unsure case and the Remove it that followed are one), and how many staff undid. */
 export async function flaggedCount(ctx: Ctx, guild: string, user: string): Promise<{ n: number; undone: number }> {
   const [row] = await ctx.sql.query<{ n: number; undone: number | null }>(
-    "select count(*) as n, sum(status = 'undone') as undone from moderation_cases where guild_id = ? and user_id = ? and at > ? and by_id = '' and kind in ('remove', 'unsure', 'urgent')",
+    "select count(distinct message_id) as n, sum(status = 'undone') as undone from moderation_cases where guild_id = ? and user_id = ? and at > ? and by_id = '' and kind in ('remove', 'unsure', 'urgent')",
     guild, user, Date.now() - 30 * 86_400_000);
   return { n: row?.n ?? 0, undone: row?.undone ?? 0 };
 }

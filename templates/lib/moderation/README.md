@@ -77,8 +77,8 @@ breaker says so on the card and where the owner raises it.
 
 `moderation_server` (rules, counters, the ping list, bot-wide AI pause and spend), `moderation_messages` (the message
 cache, 24 hours by default), `moderation_members` (new accounts, appeal blocks), `moderation_cases`,
-`moderation_raids`, `moderation_joins`, `moderation_join_days`. The first three migrations are an older version's
-tables, kept so a bot built from it upgrades cleanly. Add a column with a new migration at the end.
+`moderation_raids`, `moderation_joins`, `moderation_join_days`. Each has one `create table` in `MIGRATIONS`. Once a
+bot made from the module has shipped, add a column with a new migration at the end, and never edit one that shipped.
 
 ## For other modules
 

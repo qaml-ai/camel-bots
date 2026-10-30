@@ -218,7 +218,7 @@ test("S4 (C3): Undo on a card of three removals sends the member one apology", {
     ok(await rig.click(`moderation:undo:${mine[0]!.case_id}`, { messageId: mine[0]!.card_id, user: ADA }));
     assert.deepEqual(cases(rig, IDS.bo).map(c => c.status), ["undone", "undone", "undone"]);
     assert.equal(dmMessages(rig).length, 1, "one apology");
-    assert.match(dmMessages(rig)[0]!, /^Sorry about that\. Your message in \*\*Test server\*\* was removed by mistake\. Staff put it back\.$/);
+    assert.match(dmMessages(rig)[0]!, /^Sorry about that\. Your message in \*\*Test server\*\* was removed by mistake\. Staff put it back\. Your timeout is lifted\.$/);
   } finally { rig.close(); }
 });
 
@@ -272,6 +272,86 @@ test("S6 (W9): Remove it where the bot can't delete adds no case each press, and
       assert.match(replyText(run), /^Couldn't delete it\. The bot needs Manage Messages in /);
     }
     assert.deepEqual(cases(rig, IDS.cy).map(one => [one.case_id, one.kind, one.status]), [[c.case_id, "unsure", "open"]]);
+  } finally { rig.close(); }
+});
+// ── Nice to have ──
+
+test("N: hits past one batch's cap wait with their verdict, so the next batch acts on them without asking the AI again", { skip, timeout: 120_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const asked = decideWith(rig, { respect: 0.97 }, { respect: 0.97 }, []);
+    const people = Array.from({ length: 40 }, (_, i) => newAccount(300 + i, `P${i}`));
+    for (const [i, person] of people.entries()) await message(rig, `you are so dumb nobody likes you ${i}`, { user: person, channel: [A, B, C][i % 3], at: Date.now() - 5_000 });
+    assert.equal(waiting(rig), 40);
+    rig.exec("delete from core_queue");
+    await fireTimers(rig, "ai:batch");
+    const afterFirst = asked.length;
+    assert.ok(afterFirst >= 40, "the first batch judged them all");
+    assert.equal(waiting(rig), 16, "24 were acted on; the rest wait, each with its verdict");
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from moderation_messages where ai = 'wait' and hit like 'ai:respect:%'")[0]!.n, 16);
+    await fireTimers(rig, "ai:batch");
+    assert.equal(asked.length, afterFirst, "the AI was not asked about them again");
+    assert.equal(waiting(rig), 0);
+    assert.equal(cases(rig).filter(c => c.rule_id === "respect").length, 40, "every one has its case");
+  } finally { rig.close(); }
+});
+
+test("N: with no appeals for bans, only the case's own ban is refused: a strike's appeal is heard though a later, separate ban exists", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { appeals: "nobans" });
+  try {
+    decideWith(rig, {});
+    pastStrike(rig, IDS.bo, 2, 1);
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam" }));
+    const ban = cases(rig, IDS.bo).find(c => c.kind === "ban")!;
+    const appeal = (caseId: number) => rig.click(`moderation:appeal:${IDS.guildA}:${caseId}`, { user: BO, modal: "moderation-appeal", fields: { what: "I was joking" } });
+    assert.match(replyText(await appeal(ban.case_id)), /doesn't take appeals for bans/);
+    assert.doesNotMatch(replyText(await appeal(1)), /doesn't take appeals for bans/, "the earlier strike's appeal goes through");
+    assert.ok(JSON.parse(rig.query<{ appeal: string }>("select appeal from moderation_cases where case_id = 1")[0]!.appeal).what);
+  } finally { rig.close(); }
+
+  // A strike whose own step banned them is refused, from the strike's DM or the ban's.
+  const stepped = await rigWith(["moderation"], { appeals: "nobans", steps: "2 = ban" });
+  try {
+    decideWith(stepped, {});
+    pastStrike(stepped, IDS.cy, 2, 500);
+    await message(stepped, "you absolute retard", { user: CY, channel: A });
+    const strike = cases(stepped, IDS.cy).find(c => c.case_id !== 500)!;
+    all(await fireTimers(stepped, "queue"));
+    const ban = cases(stepped, IDS.cy).find(c => c.kind === "ban")!;
+    for (const caseId of [strike.case_id, ban.case_id]) {
+      const refused = await stepped.click(`moderation:appeal:${IDS.guildA}:${caseId}`, { user: CY, modal: "moderation-appeal", fields: { what: "x" } });
+      assert.match(replyText(refused), /doesn't take appeals for bans/, `case ${caseId}`);
+    }
+  } finally { stepped.close(); }
+});
+
+test("N: Flagged counts a message once when an Unsure case and the Remove it that followed are both on record", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, { respect: 0.8 });
+    await message(rig, "honestly you are kind of an idiot sometimes", { user: CY, channel: A });
+    const first = cases(rig, IDS.cy)[0]!;
+    ok(await rig.click(`moderation:rm:${first.case_id}`, { messageId: first.card_id, user: ADA }));
+    assert.deepEqual(cases(rig, IDS.cy).map(c => c.kind), ["unsure", "remove"], "two cases for one message");
+    const next = await message(rig, "no really, you are such an idiot at this game", { user: CY, channel: B });
+    assert.match(field(cards(next)[0], "Flagged"), /^2 times in 30 days/, "two messages, not three cases");
+  } finally { rig.close(); }
+});
+
+test("N: Undo of a case that only timed them out says the timeout is lifted, on the card, the reply and the apology", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const raider = newAccount(3, "Newbie");
+    const run = await message(rig, "claim it here https://dіscord-gift.com/free", { user: raider, channel: A });
+    assert.deepEqual(calls(run, "timeout").map(call => call.args[2]), [86_400], "a scam link takes a day's timeout");
+    const c = cases(rig, raider.id)[0]!;
+    rig.exec("delete from core_queue");
+    const undone = await rig.click(`moderation:undo:${c.case_id}`, { messageId: c.card_id, user: ADA });
+    assert.deepEqual(calls(undone, "timeout").map(call => call.args[2]), [null], "the timeout is lifted");
+    assert.match(replyText(undone), /^Undone by you <t:\d+:R>\. The message is back, their timeout is lifted\./);
+    assert.match(edits(undone).map(edit => field(edit, "Handled")).join(""), /their timeout is lifted\./);
+    assert.match(dmMessages(rig)[0] ?? "", /Staff put it back\. Your timeout is lifted\.$/);
   } finally { rig.close(); }
 });
 // END

@@ -31,8 +31,9 @@ export async function submitAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
   const { name } = await serverFacts(ctx, server);
   const c = await getCase(ctx, guild, caseId);
   const blocked = await ctx.sql.query<{ n: number }>("select no_appeals as n from moderation_members where guild_id = ? and user_id = ?", guild, event.user.id);
-  // With "no appeals for bans", a ban a strike step made counts too, whichever DM they press Appeal on.
-  const [after] = c && settings.appeals === "nobans" ? await ctx.sql.query<{ n: number }>("select count(*) as n from moderation_cases where guild_id = ? and user_id = ? and kind = 'ban' and case_id >= ? and status = 'right'", guild, c.user_id, c.case_id) : [];
+  // With "no appeals for bans", the case's own ban counts: itself, or the ban its strike's step made (whichever DM they press Appeal on).
+  const own = JSON.stringify([c?.case_id, (JSON.parse(c?.notes || "{}") as CardNotes).ban]);
+  const [after] = settings.appeals === "nobans" ? await ctx.sql.query<{ n: number }>("select count(*) as n from moderation_cases where guild_id = ? and kind = 'ban' and status = 'right' and case_id in (select value from json_each(?))", guild, own) : [];
   const banned = (after?.n ?? 0) > 0;
   const refusal = !c || c.user_id !== event.user.id ? "That isn't your case."
     : settings.appeals === "off" ? APPEAL.off(name)

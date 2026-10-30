@@ -427,7 +427,7 @@ test("S2: roles picked in setup after the bot made #mod-alerts are told how to g
     const setup = await rig.command("mod setup");
     const pick = await rig.click("moderation:setup:staff", { values: [MODERATOR], messageId: rig.lastMessageId(setup), user: ADA });
     const shown = JSON.stringify(calls(pick, "edit")[0]!.args);
-    assert.match(shown, /can't see <#\d+> yet, and the bot can't change that\. Open its settings, then Permissions, and add <@&100000000000000011> with View Channel\./);
+    assert.match(shown, /can't see <#\d+> yet, and the bot can't change that\. Open the settings of <#\d+>, then Permissions, and add <@&100000000000000011> with View Channel\./);
   } finally { rig.close(); }
 
   const staffFirst = await TemplateRig.start(["moderation"], pool);
@@ -672,7 +672,7 @@ test("S7: Undo says the strike is gone only when there was one", { skip, timeout
     assert.equal(flood.strikes, 0, "flooding is a timeout, not a strike");
     rig.exec("delete from core_queue");
     const undone = await rig.click(`moderation:undo:${flood.case_id}`, { messageId: flood.card_id, user: ADA });
-    assert.match(replyText(undone), /^Undone by you <t:\d+:R>\. The message is back\.$/);
+    assert.match(replyText(undone), /^Undone by you <t:\d+:R>\. The message is back, their timeout is lifted\.$/);
     assert.match(jobs(rig, "dm").map(job => JSON.parse(job.data).message as string).join("\n"), /Sorry about that\. Your message in \*\*Test server\*\* was removed by mistake\. Staff put it back\./);
     assert.doesNotMatch(JSON.stringify(jobs(rig, "dm")), /strike is gone/);
   } finally { rig.close(); }
