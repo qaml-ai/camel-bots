@@ -17,7 +17,7 @@ import { menuClick, menuList, newMenu } from "./menus.ts";
 import { checkPicks, roleJob } from "./roles.ts";
 import { NO_JOINS, pingProblem, saveGuide, setupClick, setupPanel } from "./setup.ts";
 import { redrawStart, refreshStart } from "./start.ts";
-import { answer, say } from "./cards.ts";
+import { answer, answerPanel, say } from "./cards.ts";
 import { deleteMessage } from "./later.ts";
 
 const COMMANDS: Command[] = [
@@ -105,11 +105,13 @@ export default defineModule({
       case "ru": return answer(event, ctx, await rulesPanel(ctx, core, guild, await rulesClick(event, ctx, core, a)));
       case "mn": return answer(event, ctx, a === "list" ? await menuList(ctx, guild) : await newMenu(event, ctx, core));
       case "mb": return answer(event, ctx, await menuClick(event, ctx, core, Number(a), b));
-      case "su":
+      case "su": {
         if (a === "rules") return answer(event, ctx, await rulesPanel(ctx, core, guild));
         // Role menus open as a panel of their own, so setup stays as it was.
         if (a === "menus") return ctx.reply(await menuList(ctx, guild));
-        return answer(event, ctx, await setupPanel(ctx, core, guild, event.user, await setupClick(event, ctx, core, a)));
+        const said = await setupClick(event, ctx, core, a);
+        return answerPanel(event, ctx, said, () => setupPanel(ctx, core, guild, event.user, said));
+      }
     }
   },
 

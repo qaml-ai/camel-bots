@@ -44,6 +44,21 @@ export async function answer(event: InteractionEvent | CommandEvent, ctx: Ctx, m
   await kept(() => (!inPlace || !on ? ctx.reply({ ...message, ephemeral: true }) : ctx.discord.edit(on.id, message)));
 }
 
+/**
+ * A panel drawn again after a change (setup's pickers, Post Start here card, Send a test). The change is done and kept
+ * when Discord or camel says wait while the panel is drawn: the staff member is told, and opens it again.
+ */
+export async function answerPanel(event: InteractionEvent, ctx: Ctx, said: string, draw: () => Promise<LayoutMessage>): Promise<void> {
+  let panel: LayoutMessage;
+  try {
+    panel = await draw();
+  } catch (error) {
+    if (!isBusy(error)) throw error;
+    panel = say(`${said || "Done."} Discord asked me to wait, so I couldn't draw this panel again. Open it again in a minute.`);
+  }
+  await answer(event, ctx, panel);
+}
+
 /** A picker's starting picks: none at all when there are none (Discord refuses an empty list). */
 export const defaults = (ids: readonly string[]) => (ids.length ? { defaults: [...ids] } : {});
 

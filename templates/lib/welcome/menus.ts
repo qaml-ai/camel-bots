@@ -46,7 +46,8 @@ export async function menuList(ctx: Ctx, guild: string, notice = ""): Promise<La
 
 /** A menu's panel: its preview as members see it, what it is, and every change. `here`: the panel's channel. */
 export async function menuPanel(ctx: Ctx, guild: string, menu: Menu, here: string, notice = "", confirming = false): Promise<LayoutMessage> {
-  const roles = await ctx.discord.listRoles(guild);
+  // Its warnings need the server's roles: Discord or camel saying wait leaves them out this time, never fails the change.
+  const roles = await ctx.discord.listRoles(guild).catch(error => { if (isBusy(error)) return []; throw error; });
   const ids = menu.roles.map(role => role.id);
   const above = colorAbove(roles, ids);
   const list = menu.roles.length ? menu.roles.map(role => `${role.emoji ? `${role.emoji} ` : ""}${escapeMarkdown(role.name)}`).join(", ") : "None yet. Pick some below.";

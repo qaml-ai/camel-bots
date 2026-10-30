@@ -28,7 +28,12 @@ const cy: Who = { id: IDS.cy, name: "Cy" }, bo: Who = { id: IDS.bo, name: "Bo" }
 
 // ---- The test server, as each test sets it ----
 
-const world = { members: 300, systemChannel: WELCOME as string | null, joinedAt: new Map<string, number>(), perms: new Map<string, string[]>() };
+const world = {
+  members: 300, systemChannel: WELCOME as string | null, joinedAt: new Map<string, number>(), perms: new Map<string, string[]>(),
+  /** Reads of the server in one event that go through before Discord says wait (null: it never does). */
+  serverReads: null as number | null,
+};
+const readsOfServer = new WeakMap<object, number>();
 {
   const host = RecordingDiscordHost.prototype as unknown as Record<string, (...args: never[]) => Promise<unknown>>;
   const original = { getServer: host.getServer!, fetchMember: host.fetchMember!, memberPermissions: host.memberPermissions! };
@@ -37,6 +42,9 @@ const world = { members: 300, systemChannel: WELCOME as string | null, joinedAt:
     return world.perms.get(args[1] as unknown as string) ?? await original.memberPermissions.apply(this, args);
   };
   host.getServer = async function (this: unknown, ...args: never[]) {
+    const reads = (readsOfServer.get(this as object) ?? 0) + 1;
+    readsOfServer.set(this as object, reads);
+    if (world.serverReads !== null && reads > world.serverReads) throw new Error(BACKLOG);
     const server = await original.getServer.apply(this, args) as ServerInfo;
     return { ...server, name: "Server A", members: world.members, systemChannel: world.systemChannel, icon: null };
   };
@@ -80,6 +88,7 @@ async function open(from: string[] | Record<string, string> = ["welcome"]): Prom
   Object.assign(world, { members: 300, systemChannel: WELCOME });
   world.joinedAt.clear();
   world.perms.clear();
+  world.serverReads = null;
   const rig = await TemplateRig.start(from, pool);
   assert.equal((await rig.command("help")).outcome.ok, true);
   return rig;
@@ -1057,5 +1066,42 @@ test("B3: an answer that waits for Discord (I agree, Say hi, Welcome them by nam
     ok(named);
     assert.equal(cards(rig).length, before + 1);
     assert.match(cardTexts(rig).at(-1)!, /## Welcome, Rude Name!/);
+  } finally { rig.close(); }
+});
+
+test("B3: a staff action that posts (Post Start here card, Send a test, Post a menu) keeps what it did when Discord says wait as the panel is drawn again", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    const setup = await rig.command("welcome setup", {}, { channel: START });
+    const id = lastReplyId(setup)!.id;
+
+    // The card is read once to draw it; the panel's own read of the server then waits.
+    world.serverReads = 1;
+    const posted = await rig.click("welcome:su:start", { messageId: id, channel: START });
+    ok(posted);
+    const startId = sentIds(posted, START)[0]!;
+    assert.equal(stateOf(rig).start.message, startId, "the card is recorded");
+    assert.match(textOf(lastMessage(posted)), /Posted\. Discord asked me to wait, so I couldn't draw this panel again\. Open it again in a minute\./);
+
+    // Posted again: the recorded one is the one taken down.
+    const again = await rig.click("welcome:su:start", { messageId: id, channel: LOBBY });
+    ok(again);
+    assert.deepEqual(deleted(again), [startId]);
+
+    // A test card is deleted after a minute even though the panel waited.
+    const tested = await rig.click("welcome:su:test", { messageId: id });
+    ok(tested);
+    assert.equal(sentIds(tested, WELCOME).length, 1);
+    assert.equal(timers(rig, "delete")[0]?.key, sentIds(tested, WELCOME)[0]);
+    world.serverReads = null;
+
+    // A role menu posted while the server's roles can't be read for its panel.
+    const menu = await newMenu(rig, "empty");
+    rig.exec("update welcome_menus set data = ? where menu_id = ?", JSON.stringify({ ...JSON.parse(rig.query<{ data: string }>("select data from welcome_menus where menu_id = ?", Number(menu.id))[0]!.data), roles: [{ id: IDS.roleA, name: "Pick" }] }), Number(menu.id));
+    rig.refusals.set("listRoles", BACKLOG);
+    const menuPosted = await rig.click(`welcome:mb:${menu.id}:post`, { messageId: menu.panel });
+    ok(menuPosted);
+    const row = JSON.parse(rig.query<{ data: string }>("select data from welcome_menus where menu_id = ?", Number(menu.id))[0]!.data);
+    assert.equal(row.message, sentIds(menuPosted, IDS.general)[0], "the posted menu is recorded");
   } finally { rig.close(); }
 });
