@@ -1,11 +1,12 @@
 // The end, and every redraw after it. Each draw is a round (1 is the end; a reroll or an unclaimed prize starts the
 // next), run by runRound in saved steps, each skipped once done: draw, post, commit, announce, log. A run sets its own
-// retry first (the `end` timer, 2 minutes on), stops early when the event runs short of time (and goes on 2 s later),
-// and gives up loudly in /settings after MAX_TRIES failed runs. The draw is seeded (draw.ts), so a run that has to be
-// redone names the same winners. Also here: `end`, `reroll`, cancelling, a deleted post, and the purge.
+// retry first (the `end` timer, 2 minutes on), stops early when the event runs short of time or has picked
+// PICKS_PER_RUN people (a run may make only 1,000 platform calls), and goes on 2 s later. It gives up loudly in
+// /settings after MAX_TRIES failed runs. The draw is seeded (draw.ts), so a run that has to be redone, or goes on after
+// a stop, names the same winners. Also here: `end`, `reroll`, cancelling, a deleted post, and the purge.
 import type { CommandEvent, Ctx, InteractionEvent, Message } from "camel-bots";
 import { card, errorText, escapeMarkdown, isBusy, privately, userMention } from "../core/index.ts";
-import { BUSY_RETRY_MS, BUSY_WARN_MS, ENTRIES_KEPT_MS, GIVEAWAYS_DM, LOG, MAX_ROUND_SKIPS, MAX_SKIPS, MAX_TRIES, RETRY_MS, SHORT_RETRY_MS, SHORT_RUN_MS, TEXT } from "./config.ts";
+import { BUSY_RETRY_MS, BUSY_WARN_MS, ENTRIES_KEPT_MS, GIVEAWAYS_DM, LOG, MAX_ROUND_SKIPS, MAX_SKIPS, MAX_TRIES, PICKS_PER_RUN, RETRY_MS, SHORT_RETRY_MS, SHORT_RUN_MS, TEXT } from "./config.ts";
 import type { GiveawaySettings, GiveawaysCore } from "./settings.ts";
 import {
   dropEntriesAndDraws, getGiveaway, newest, pickEntry, poolTickets, purgeEntries, replaceWinner, restoreWinners, saveDrawn, setClaimBy, updateGiveaway, winnersOf,
@@ -153,8 +154,10 @@ function placesToDraw(g: Giveaway, winners: readonly Winner[], olds: readonly Wi
 /**
  * Draw people one by one, checking each, each outcome saved as it's found. After MAX_SKIPS skips in a row the pool
  * counts as empty (a deleted role would skip everyone), and a win starts the count again; so does MAX_ROUND_SKIPS
- * skips in all, wins or not (a rule few meet would read thousands of members). "short": it stopped short of
- * time; "busy": Discord said wait while reading someone, so nothing was saved for them.
+ * skips in all, wins or not (a rule few meet would read thousands of members). "short": it stopped for now, short of
+ * time or with PICKS_PER_RUN people picked (a run may make only 1,000 platform calls, and a pick costs about 4); each
+ * is saved, so the next run goes on after them and names the same people an uncut run would; "busy": Discord said wait
+ * while reading someone, so nothing was saved for them.
  */
 async function drawStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings): Promise<"drawn" | "short" | "busy"> {
   const winners = await winnersOf(ctx, g);
@@ -167,9 +170,11 @@ async function drawStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawayS
   let skips = skipsInARow(drawn);
   let skippedInAll = drawn.length - won;
   let busy = false;
+  let picks = 0;
   const done = await drawPeople(generator(g.seed, g.round), drawn.length, won, need,
     { tickets: async () => (skips >= MAX_SKIPS || skippedInAll >= MAX_ROUND_SKIPS ? 0 : poolTickets(ctx, g)), pick: x => pickEntry(ctx, g, x) },
     async person => {
+      picks++;
       const outcome = await eligible(ctx, core, g, s, person.user_id);
       if (outcome === "busy") {
         busy = true;
@@ -185,7 +190,7 @@ async function drawStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawayS
       }
       return outcome.status === "won";
     },
-    () => timeIsShort(core));
+    () => picks >= PICKS_PER_RUN || timeIsShort(core));
   if (!done) return busy ? "busy" : "short";
   // A reroll that found nobody else who could win: the winner it was to replace keeps the prize.
   if (g.round > 1 && won === 0 && g.round_by) await restoreWinners(ctx, g, g.round);

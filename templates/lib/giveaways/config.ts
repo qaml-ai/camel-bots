@@ -54,6 +54,13 @@ export const MAX_SKIPS = 200;
  * and says so as MAX_SKIPS does, and `reroll` draws on.
  */
 export const MAX_ROUND_SKIPS = 2_000;
+/**
+ * People a run of the draw picks before it stops and goes on 2 s later, with the same winners in the same order as one
+ * long run. A run may make only 1,000 platform calls and a pick costs about 4 (the pool's tickets, the pick, the member
+ * read and the save), so a draw that skips hundreds of people (a rule few meet) would otherwise fail at the limit, again
+ * and again, and never get further. 100 picks are about 400 calls, which leaves room for the steps after the draw.
+ */
+export const PICKS_PER_RUN = 100;
 /** Entries are deleted this long after the end, which ends rerolls; giveaways and winners after RECORDS_KEPT_MS. */
 export const ENTRIES_KEPT_MS = 30 * DAY;
 export const RECORDS_KEPT_MS = 365 * DAY;

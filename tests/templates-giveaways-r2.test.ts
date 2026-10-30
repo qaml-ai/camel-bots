@@ -314,6 +314,11 @@ async function crowd(rig: TemplateRig, count: number, options: Record<string, st
 }
 const everyone = (count: number) => Array.from({ length: count }, (_, n) => person(n).id);
 
+// /end names a stop at the skip cap in its reply only when one run reaches the cap, which the shipped PICKS_PER_RUN (100)
+// never does (the cap is 200 skips in a row). So these two raise it above the cap: a run of 206 picks is about 850
+// calls, as it was before the limit. templates-giveaways-ship.test.ts has the shipped limit's own tests (CL).
+const wholeCap = () => files([["config.ts", "export const PICKS_PER_RUN = 100;", "export const PICKS_PER_RUN = 250;"]]);
+
 test("S4 skips are counted in a row, not in all: 1000 entrants, 34 of them eligible, 3 winners, and all 3 are found", { skip, timeout: 240_000 }, async () => {
   const entrants = everyone(1000);
   const eligible = new Set(entrants.filter((_, n) => n % 30 === 0));
@@ -346,7 +351,7 @@ test("S4 skips are counted in a row, not in all: 1000 entrants, 34 of them eligi
 });
 
 test("S4 a draw that stops at 200 skips in a row says so, never 'nobody could win', and /reroll draws on from the people never drawn", { skip, timeout: 240_000 }, async () => {
-  const rig = await TemplateRig.start(["giveaways"], pool);
+  const rig = await TemplateRig.start(await wholeCap(), pool);
   try {
     setGiveaways(rig, { logChannel: IDS.levels });
     const post = await crowd(rig, 250);
@@ -389,7 +394,7 @@ test("S4 a draw that stops after finding some: the announcement says it stopped 
   const entrants = everyone(250);
   const order = drawOrder(entrants, 1, 250);
   const first = order[5]!;
-  const rig = await TemplateRig.start(["giveaways"], pool);
+  const rig = await TemplateRig.start(await wholeCap(), pool);
   try {
     setGiveaways(rig, { logChannel: IDS.levels });
     await crowd(rig, 250, { winners: 2 });

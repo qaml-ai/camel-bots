@@ -82,11 +82,27 @@ async function crowd(rig: TemplateRig, count: number, options: Record<string, st
   return post;
 }
 
+// A run may make 1,000 platform calls, and a pick costs about 4 (the pool's tickets, the pick, the member read, the save).
+// So a draw that needs hundreds of picks (most entrants can't win) stops every PICKS_PER_RUN picks and goes on 2 s later.
+// A /end or /reroll names a stop at the skip cap in its reply only when one run reaches the cap, which the shipped 100
+// picks never do (the cap is 200 skips in a row). The tests of those replies raise the limit to WHOLE_CAP, above the
+// cap (about 850 calls for a run of 206 picks, as before the limit). The CL tests below are the shipped limit's.
+const PICKS = "export const PICKS_PER_RUN = 100;";
+/** The bot's files with giveaways, PICKS_PER_RUN set to `picks`. */
+async function withPicks(picks: number): Promise<Record<string, string>> {
+  const { files: made } = await assembleTemplate(["giveaways"]);
+  const config = "lib/giveaways/config.ts";
+  assert.ok(made[config]!.includes(PICKS), "config.ts has PICKS_PER_RUN");
+  made[config] = made[config]!.replace(PICKS, `export const PICKS_PER_RUN = ${picks};`);
+  return made;
+}
+const WHOLE_CAP = 250;
+
 const STOPPED_LINE = "⚠️ The draw for giveaway #1 stopped after 200 people in a row who couldn't win. Check who can enter, then use /reroll to draw again.";
 const ROLE_LINE = "Check that the giveaway's role still exists.";
 
 test("SF1 a /reroll after a stop that stops again says it stopped, never that nobody else could win", { skip, timeout: 240_000 }, async () => {
-  const rig = await TemplateRig.start(["giveaways"], pool);
+  const rig = await TemplateRig.start(await withPicks(WHOLE_CAP), pool);
   try {
     setGiveaways(rig, { logChannel: IDS.levels });
     await crowd(rig, 450);
@@ -104,7 +120,7 @@ test("SF1 a /reroll after a stop that stops again says it stopped, never that no
 });
 
 test("SF1 a /reroll of one winner that stops at the cap says so, and the old winner keeps the prize", { skip, timeout: 240_000 }, async () => {
-  const rig = await TemplateRig.start(["giveaways"], pool);
+  const rig = await TemplateRig.start(await withPicks(WHOLE_CAP), pool);
   try {
     setGiveaways(rig, { logChannel: IDS.levels });
     await crowd(rig, 450);
@@ -333,13 +349,8 @@ test("NH5 skips in all are capped as well as skips in a row: 20 winners, 1 entra
   const eligible = drawOrder(entrants, 1, 2300).filter((_, at) => at % 151 === 150);
   assert.equal(eligible.length, 15);
   // The rig answers a member read at once, so an event would meet the runtime's 1,000 calls before it ran short of time
-  // (it never does in a server, where each read takes a moment): each run here stops after 150 picks instead.
-  const { files: made } = await assembleTemplate(["giveaways"]);
-  const finish = "lib/giveaways/finish.ts";
-  const real = "return core.timeLeft() < SHORT_RUN_MS;";
-  assert.ok(made[finish]!.includes(real));
-  made[finish] = made[finish]!.replace(real, "return ((globalThis as { checks?: number }).checks = ((globalThis as { checks?: number }).checks ?? 0) + 1) > 150;");
-  const rig = await TemplateRig.start(made, pool);
+  // (it never does in a server, where each read takes a moment): each run stops after PICKS_PER_RUN picks instead.
+  const rig = await TemplateRig.start(["giveaways"], pool);
   try {
     setGiveaways(rig, { logChannel: IDS.levels });
     const post = await crowd(rig, 2300, { winners: 20 });
@@ -358,19 +369,12 @@ test("NH5 skips in all are capped as well as skips in a row: 20 winners, 1 entra
   } finally { rig.close(); }
 });
 
-// A run may make 1,000 platform calls, and a pick costs about 4 (the pool's tickets, the pick, the member read, the save).
-// So a draw that needs hundreds of picks (most entrants can't win) stops every PICKS_PER_RUN picks and goes on 2 s later.
-const PICKS = "export const PICKS_PER_RUN = 100;";
-/** The bot's files with giveaways, PICKS_PER_RUN set to `picks`. */
-async function withPicks(picks: number): Promise<Record<string, string>> {
-  const { files: made } = await assembleTemplate(["giveaways"]);
-  const config = "lib/giveaways/config.ts";
-  assert.ok(made[config]!.includes(PICKS), "config.ts has PICKS_PER_RUN");
-  made[config] = made[config]!.replace(PICKS, `export const PICKS_PER_RUN = ${picks};`);
-  return made;
-}
-/** What the draw saved, in the order it was drawn (drawn_at is strictly later for each), with everything about each row. */
-const rows = (rig: TemplateRig) => rig.query<Row>("select user_id, name, round, status, reason, replaces, out_round, joined_at, claim_by from giveaways_winners where guild_id = ? and number = 1 order by round, drawn_at", IDS.guildA);
+/** What the draw saved, in the order it was drawn (drawn_at is strictly later for each): who, the round, the outcome and why. */
+const rows = (rig: TemplateRig) => rig.query<Row>("select user_id, round, status, reason, replaces, out_round from giveaways_winners where guild_id = ? and number = 1 order by round, drawn_at", IDS.guildA);
+/** The rows a draw makes for these people in this order: a win for each in `wins`, a skip for the rest. */
+const drawn = (order: readonly string[], wins: ReadonlySet<string>) => order.map(id => [id, wins.has(id) ? "won" : "skipped"]);
+/** Who a round drew, in order, and how it went for each. */
+const outcomes = (rig: TemplateRig, round: number) => rows(rig).filter(row => row.round === round).map(row => [row.user_id, row.status]);
 const congrats = (runs: readonly Run[]) => runs.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.general && /Congratulations/.test(textOf(send.message))).length;
 
 test("CL1 a draw that needs more picks than one run can make goes on in the next: 600 entrants, 3 eligible, 3 winners, all found", { skip, timeout: 300_000 }, async () => {
@@ -392,7 +396,7 @@ test("CL1 a draw that needs more picks than one run can make goes on in the next
     const runs = [end, ...(await fireUntil(rig, ended(rig)))];
     assert.ok(runs.length >= 4, `${runs.length} runs`);
     // Exactly the rows an uncut draw makes, in its order.
-    assert.deepEqual(rows(rig).map(row => [row.user_id, row.status]), order.slice(0, 401).map(id => [id, eligible.has(id) ? "won" : "skipped"]));
+    assert.deepEqual(outcomes(rig, 1), drawn(order.slice(0, 401), eligible));
     assert.deepEqual([giveaway(rig).status, giveaway(rig).step, giveaway(rig).tries], ["ended", "", 0]);
     assert.deepEqual(problems(rig), []);
     const shown = postEdits(runs, post).pop()!;
