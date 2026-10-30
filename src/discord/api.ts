@@ -238,6 +238,7 @@ export interface RawMessage {
   sticker_items?: Array<{ id: Snowflake; name: string; format_type: number }>;
   webhook_id?: Snowflake;
   mentions?: RawUser[];
+  mention_roles?: Snowflake[];
   /** What it replies to (type 0, or none), or what it forwards (type 1). */
   message_reference?: { type?: number; message_id?: Snowflake; channel_id?: Snowflake };
   referenced_message?: { id: Snowflake; author?: RawUser } | null;

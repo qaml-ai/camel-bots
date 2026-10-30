@@ -721,3 +721,8 @@ test("text into notes: headings, numbered rules, files in the export's format, s
   assert.equal(normalize("How do I verify?"), "verify");
   assert.deepEqual(noteTerms({ title: "Hours", body: "We open at nine", also: "times" }).slice(0, 2), [["hour", 3], ["tim", 3]]);
 });
+
+test("the question asked of the bot is without a mention in front, of it or of its role", () => {
+  assert.equal(askedText("<@800000000000000001> how do I join?", false), "how do I join?");
+  assert.equal(askedText("<@&800000000000000001> how do I join?", false), "how do I join?");
+});

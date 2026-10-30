@@ -38,7 +38,7 @@ export function skipped(content: string): boolean {
 
 /** The question as asked of the bot: without its mention in front, or its name in front ("mochi, how do I…"). */
 export function asked(content: string, namedFirst: boolean): string {
-  const text = content.replace(/^\s*(<@!?\d+>[\s,:]*)+/, "").trim();
+  const text = content.replace(/^\s*(<@[!&]?\d+>[\s,:]*)+/, "").trim();
   return namedFirst && text === content.trim() ? text.replace(/^[^\s,:]{1,24}[,:]\s+/, "") : text;
 }
 

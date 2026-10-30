@@ -45,7 +45,7 @@ export default {
   async message(event, ctx) {
     const photo = event.message.attachments?.find(file => IMAGE_TYPES.includes(file.contentType ?? ""));
     if (!event.message.mentionsBot || !photo) return;
-    const prompt = event.message.content.replace(/<@!?\d+>/g, "").trim() || "Make it a watercolor painting";
+    const prompt = event.message.content.replace(/<@[!&]?\d+>/g, "").trim() || "Make it a watercolor painting";
     try {
       const image = await ctx.images.generate({ prompt, images: [photo] });
       await ctx.reply({ files: [{ ...image, name: "edited.png" }] });

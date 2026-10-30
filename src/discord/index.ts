@@ -5,6 +5,7 @@ export * from "./api.ts";
 export * from "./app-gateways.ts";
 export * from "./apps.ts";
 export * from "./bio-test.ts";
+export * from "./bot-roles.ts";
 export * from "./breaker.ts";
 export * from "./commands.ts";
 export * from "./directory.ts";

@@ -9,9 +9,9 @@ import { createPool, migrate, transaction } from "../db.ts";
 import { TWITCH_OFF_RELEASE, TWITCH_WEBHOOK_PATH, Twitch, TwitchApi } from "./twitch.ts";
 import type { AgentEvent, AuthorizedEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
-  AppGateways, ASK_PREFIX, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, DmAsks, DmChat, DmCounts, DM_PREFIX, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, joinLimiter, pingLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
+  AppGateways, ASK_PREFIX, BotChatBreaker, BotRoles, CommandRegistrar, DiscordApps, DiscordRest, DmAsks, DmChat, DmCounts, DM_PREFIX, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, joinLimiter, pingLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
   HostError, Intents, PresenceBudget, PresenceFeed, Presences, routePresence, createInteractionHandler, gatewayHandler, globalAllowance, leaveGuild, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type BuilderVia, type RawMessage, type TokenVault, appInstallUrl,
-  InteractionType, MessageFlags, ResponseType, shardOf,
+  InteractionType, MessageFlags, ResponseType, shardOf, type BotMessageOptions,
 } from "../discord/index.ts";
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
 import { addCommand, removeCommand, type ChannelBots } from "../discord/camel/channels.ts";
@@ -387,7 +387,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const directory = config.directory ?? new PgBotDirectory(db);
   // Bots hearing bots (src/discord/hear-bots.ts): the node's breaker, whose trips go in the bots' logs (event 0), which
   // camel-builder's logs tool reads, and in the node's.
-  const botMessages = {
+  const botMessages: BotMessageOptions = {
     camelUsers: [config.discord.applicationId],
     breaker: new BotChatBreaker({
       tripped: note => {
@@ -444,6 +444,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     : undefined;
   // Fed by this node's gateway shards; a channel it has not seen is looked up over REST.
   const threads = new ThreadMap({ rest });
+  botMessages.roles = new BotRoles({ rest });
   // Shared-app bots' webhook personas in servers with other camel bots (src/discord/personas.ts): they need the token
   // vault (for the webhooks' tokens) and the public URL (Discord fetches bots' pictures from it).
   // Bots' secrets (ctx.secrets), sealed by the apps' vault: without one, there are none.
