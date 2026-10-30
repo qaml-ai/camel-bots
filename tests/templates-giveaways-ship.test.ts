@@ -313,3 +313,34 @@ test("NH4 a slow-down on only the confirm card's edit doesn't undo the cancel: t
     assert.match(said(await rig.click("giveaways:join:1", { messageId: post, user: cy })), /^This giveaway was cancelled\.$/m);
   } finally { rig.close(); }
 });
+
+test("NH5 skips in all are capped as well as skips in a row: 20 winners, 1 entrant in 151 eligible, and the draw stops at 2,000 skips", { skip, timeout: 300_000 }, async () => {
+  const entrants = everyone(2300);
+  // Every 151st pick is eligible: 150 skips between wins, never the 200 in a row that already stops a draw.
+  const eligible = drawOrder(entrants, 1, 2300).filter((_, at) => at % 151 === 150);
+  assert.equal(eligible.length, 15);
+  // The rig answers a member read at once, so an event would meet the runtime's 1,000 calls before it ran short of time
+  // (it never does in a server, where each read takes a moment): each run here stops after 150 picks instead.
+  const { files: made } = await assembleTemplate(["giveaways"]);
+  const finish = "lib/giveaways/finish.ts";
+  const real = "return core.timeLeft() < SHORT_RUN_MS;";
+  assert.ok(made[finish]!.includes(real));
+  made[finish] = made[finish]!.replace(real, "return ((globalThis as { checks?: number }).checks = ((globalThis as { checks?: number }).checks ?? 0) + 1) > 150;");
+  const rig = await TemplateRig.start(made, pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels });
+    const post = await crowd(rig, 2300, { winners: 20 });
+    for (const id of eligible) rig.roles.set(id, new Set([IDS.roleA]));
+    const runs = [await rig.command("giveaway end"), ...(await fireUntil(rig, ended(rig), ["end"], 60))];
+    assert.equal(giveaway(rig).step, "");
+    const drawn = winners(rig);
+    // 13 wins and 150 skips before each: 1,950 skips, then 50 more, and the 2,000th stops it with 287 never drawn.
+    assert.equal(drawn.filter(w => w.status === "skipped").length, 2000);
+    assert.deepEqual(drawn.filter(w => w.status === "won").map(w => w.user_id), eligible.slice(0, 13));
+    const shown = postEdits(runs, post).pop()!;
+    assert.match(textOf(shown.type === "edit" ? shown.message : null), /🏆 Won by (<@\d+>, ){11}<@\d+> and <@\d+>\./);
+    assert.match(announced(runs), /The draw stopped early, so there are 13 winners instead of 20\. Staff can draw the rest\./);
+    assert.doesNotMatch(announced(runs), /Only 13 could win/);
+    assert.ok(logLines(runs).includes("⚠️ The draw for giveaway #1 stopped after 2,000 people who couldn't win. Check who can enter, then use /reroll to draw again."), logLines(runs).join("\n"));
+  } finally { rig.close(); }
+});

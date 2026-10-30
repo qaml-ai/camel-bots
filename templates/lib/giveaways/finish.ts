@@ -5,7 +5,7 @@
 // redone names the same winners. Also here: `end`, `reroll`, cancelling, a deleted post, and the purge.
 import type { CommandEvent, Ctx, InteractionEvent, Message } from "camel-bots";
 import { card, errorText, escapeMarkdown, isBusy, privately, userMention } from "../core/index.ts";
-import { BUSY_RETRY_MS, BUSY_WARN_MS, ENTRIES_KEPT_MS, GIVEAWAYS_DM, LOG, MAX_SKIPS, MAX_TRIES, RETRY_MS, SHORT_RETRY_MS, SHORT_RUN_MS, TEXT } from "./config.ts";
+import { BUSY_RETRY_MS, BUSY_WARN_MS, ENTRIES_KEPT_MS, GIVEAWAYS_DM, LOG, MAX_ROUND_SKIPS, MAX_SKIPS, MAX_TRIES, RETRY_MS, SHORT_RETRY_MS, SHORT_RUN_MS, TEXT } from "./config.ts";
 import type { GiveawaySettings, GiveawaysCore } from "./settings.ts";
 import {
   dropEntriesAndDraws, getGiveaway, newest, pickEntry, poolTickets, purgeEntries, replaceWinner, restoreWinners, saveDrawn, setClaimBy, updateGiveaway, winnersOf,
@@ -65,7 +65,8 @@ export async function runRound(ctx: Ctx, core: GiveawaysCore, guild: string, num
     if (timeIsShort(core)) return later(core, g);
     const winners = await winnersOf(ctx, g);
     const file = g.round === 1 && s.logChannel ? await entriesFile(ctx, g) : undefined;
-    const stop = (await stoppedAtCap(ctx, g, winners)) ? LOG.stopped(number, MAX_SKIPS, core.command("reroll")) : null;
+    const cap = await stoppedCap(ctx, g, winners);
+    const stop = cap === "row" ? LOG.stopped(number, MAX_SKIPS, core.command("reroll")) : cap === "all" ? LOG.stoppedInAll(number, MAX_ROUND_SKIPS, core.command("reroll")) : null;
     const logged = await staffLog(core, guild, s, roundLines(g, s, winners, Date.now(), stop), file);
     if (logged && !logged.ok && logged.problem === "busy") return waiting(ctx, core, g, RETRY_MS);
     await updateGiveaway(ctx, g, { step: "", tries: 0, busy_since: 0 });
@@ -128,11 +129,17 @@ function skipsInARow(drawn: readonly Winner[]): number {
 }
 
 /**
- * Whether a round's draw stopped at the skip cap (MAX_SKIPS in a row) with people still never drawn, so that "nobody
- * could win" isn't true. Its post, announcement and log say it stopped, and `reroll` draws on.
+ * Which skip cap a round's draw stopped at, with people still never drawn (so that "nobody could win" isn't true):
+ * MAX_SKIPS in a row, or MAX_ROUND_SKIPS in all. Its post, announcement and log say it stopped, and `reroll` draws on.
  */
+async function stoppedCap(ctx: Ctx, g: Giveaway, winners: readonly Winner[]): Promise<"row" | "all" | null> {
+  const drawn = winners.filter(w => w.round === g.round);
+  const cap = skipsInARow(drawn) >= MAX_SKIPS ? "row" : drawn.filter(w => w.status === "skipped").length >= MAX_ROUND_SKIPS ? "all" : null;
+  return cap && (await poolTickets(ctx, g)) > 0 ? cap : null;
+}
+
 export async function stoppedAtCap(ctx: Ctx, g: Giveaway, winners: readonly Winner[]): Promise<boolean> {
-  return skipsInARow(winners.filter(w => w.round === g.round)) >= MAX_SKIPS && (await poolTickets(ctx, g)) > 0;
+  return (await stoppedCap(ctx, g, winners)) !== null;
 }
 
 /** How many a round draws: round 1, all the places; a redraw, one for each winner it replaces, else (a reroll) the empty places. */
@@ -144,7 +151,8 @@ function placesToDraw(g: Giveaway, winners: readonly Winner[], olds: readonly Wi
 
 /**
  * Draw people one by one, checking each, each outcome saved as it's found. After MAX_SKIPS skips in a row the pool
- * counts as empty (a deleted role would skip everyone), and a win starts the count again. "short": it stopped short of
+ * counts as empty (a deleted role would skip everyone), and a win starts the count again; so does MAX_ROUND_SKIPS
+ * skips in all, wins or not (a rule few meet would read thousands of members). "short": it stopped short of
  * time; "busy": Discord said wait while reading someone, so nothing was saved for them.
  */
 async function drawStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings): Promise<"drawn" | "short" | "busy"> {
@@ -156,9 +164,10 @@ async function drawStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawayS
   const need = placesToDraw(g, winners, olds);
   let won = drawn.filter(w => w.status !== "skipped").length;
   let skips = skipsInARow(drawn);
+  let skippedInAll = drawn.length - won;
   let busy = false;
   const done = await drawPeople(generator(g.seed, g.round), drawn.length, won, need,
-    { tickets: async () => (skips >= MAX_SKIPS ? 0 : poolTickets(ctx, g)), pick: x => pickEntry(ctx, g, x) },
+    { tickets: async () => (skips >= MAX_SKIPS || skippedInAll >= MAX_ROUND_SKIPS ? 0 : poolTickets(ctx, g)), pick: x => pickEntry(ctx, g, x) },
     async person => {
       const outcome = await eligible(ctx, core, g, s, person.user_id);
       if (outcome === "busy") {
@@ -169,7 +178,10 @@ async function drawStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawayS
       if (outcome.status === "won") {
         won++;
         skips = 0;
-      } else skips++;
+      } else {
+        skips++;
+        skippedInAll++;
+      }
       return outcome.status === "won";
     },
     () => timeIsShort(core));

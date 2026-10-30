@@ -23,8 +23,10 @@ docs/templates/giveaways.md.
 - **The draw** is weighted by entries, nobody twice, and each person drawn is checked again (left the server, lost
   the role, now blocked, too new, below the level): skipped ones are kept, so they're never drawn again and Results
   counts them. After 200 skips in a row (`MAX_SKIPS`; a win starts the count again) it stops, as a deleted role would
-  skip everyone. A stopped draw says so on the post, in the announcement and in the staff log (never "nobody could
-  win"), and `/reroll` with no member draws for the empty places from the people never drawn. Another Discord error
+  skip everyone, and so it does after 2,000 skips in all in one round (`MAX_ROUND_SKIPS`), which keeps a rule few meet
+  from reading thousands of members. A stopped draw says so on the post, in the announcement, in the staff log and in
+  a `/reroll` that stops again (never "nobody could win"), and `/reroll` with no member draws for the empty places from
+  the people never drawn. Another Discord error
   reading someone keeps them, and the log says so. A reroll that finds nobody else who can win leaves the old winner.
 - **Claims** (`claim.ts`): with a claim window, winners press Claim in time or a new winner is drawn, 3 times at
   most. With tickets in the bot, the button opens a prize ticket through `tickets:open` (type `prize`).

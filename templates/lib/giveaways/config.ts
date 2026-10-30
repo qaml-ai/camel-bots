@@ -48,6 +48,12 @@ export const SHORT_RUN_MS = 10_000;
  * and `reroll` draws on from the people never drawn.
  */
 export const MAX_SKIPS = 200;
+/**
+ * People skipped in all, in one round, before it stops drawing, whatever the wins between. A rule only a few entrants
+ * meet could otherwise cost thousands of member reads in a round (20 winners at 0.5% eligible: about 4,000). It stops
+ * and says so as MAX_SKIPS does, and `reroll` draws on.
+ */
+export const MAX_ROUND_SKIPS = 2_000;
 /** Entries are deleted this long after the end, which ends rerolls; giveaways and winners after RECORDS_KEPT_MS. */
 export const ENTRIES_KEPT_MS = 30 * DAY;
 export const RECORDS_KEPT_MS = 365 * DAY;
@@ -263,6 +269,8 @@ export const LOG = {
   drewFree: (staff: string, n: number, news: string[], stopped: boolean) =>
     `🔁 ${staff} drew again for giveaway #${n}.${news.length ? ` ${joinList(news)} won.` : stopped ? "" : " Nobody else who entered could win."}`,
   stopped: (n: number, skips: number, reroll: string) => `⚠️ The draw for giveaway #${n} stopped after ${plural(skips, "person", "people")} in a row who couldn't win. Check who can enter, then use /${reroll} to draw again.`,
+  // The same stop when the people who couldn't win added up (MAX_ROUND_SKIPS) without that many in a row.
+  stoppedInAll: (n: number, skips: number, reroll: string) => `⚠️ The draw for giveaway #${n} stopped after ${plural(skips, "person", "people")} who couldn't win. Check who can enter, then use /${reroll} to draw again.`,
   unclaimed: (olds: string[], n: number, time: string, news: string[]) => `⏰ ${joinList(olds)} didn't claim giveaway #${n} in ${time}. ${joinList(news)} ${news.length === 1 ? "was" : "were"} drawn instead.`,
   nobodyClaimed: (n: number, draws: number) => `Nobody claimed giveaway #${n} after ${draws} draws.`,
   nobodyLeft: (olds: string[], n: number, stopped = false) => `${joinList(olds)} didn't claim giveaway #${n} in time${stopped ? "." : ", and there's nobody left to draw."}`,
