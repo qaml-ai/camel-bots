@@ -534,13 +534,13 @@ test("S7. Move on a channel ticket: the old team's access is taken away, a refus
     const refused = await rig.click("tickets:move:1", { channel, values: ["report"] });
     ok(refused);
     assert.equal(ticket(rig).type, "report");
-    assert.match(problems(rig, "access")[0]!.detail, new RegExp(`<@&${IDS.roleA}>: Missing Permissions`));
+    assert.match(problems(rig, "move")[0]!.detail, new RegExp(`<@&${IDS.roleA}>: Missing Permissions`));
     assert.match(sendText(refused, channel), /This ticket was moved to Report a member/);
 
     // Moving back, with Discord working: the problem is gone.
     rig.refusals.delete("setPermissions");
     ok(await rig.click("tickets:move:1", { channel, values: ["support"] }));
-    assert.equal(problems(rig, "access").length, 0);
+    assert.equal(problems(rig, "move").length, 0);
   } finally { rig.close(); }
 });
 
