@@ -682,7 +682,7 @@ test("stats read numbers, not words: 5,000 closed tickets with long answers; a r
     ok(queue);
     const started = await rig.click("tickets:q:stats:0", { messageId: rig.lastMessageId(queue), user: cy });
     ok(started);
-    assert.match(answer(started), /\*\*5000\*\* opened · \*\*5000\*\* closed/);
+    assert.match(answer(started), /\*\*5,000\*\* opened · \*\*5,000\*\* closed/);
     assert.match(answer(started), /Half got a first answer within \*\*10 minutes\*\*/);
   } finally { rig.close(); }
 

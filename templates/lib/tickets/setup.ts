@@ -7,7 +7,7 @@ import { COLORS, card, channelMention, errorText, fitText, formatNumber, joinLis
 import { PANELS, ROLE_PINGS, TEXT, TICKET_TYPES, type Panel } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
 import { countOpen, dropPanel, getFaq, getState, listPanels, pingList, saveFaq, savePanel, saveState, setPings } from "./store.ts";
-import { button, fill, mentions, orNull, panelMessage, panelVersion, row, showPrivately, staffChannelFirst, tell, typeOf } from "./cards.ts";
+import { button, fill, mentions, orBusy, orNull, panelMessage, panelVersion, row, showPrivately, staffChannelFirst, tell, typeOf } from "./cards.ts";
 import { rolePing, setAccess } from "./staff.ts";
 
 /** What the card says besides its parts: the panel was updated, warnings, one notice, a channel to "Use it anyway". */
@@ -74,7 +74,7 @@ async function postPanel(ctx: Ctx, core: TicketsCore, guild: string, channel: st
 
 export async function panelCommand(event: CommandEvent, ctx: Ctx, core: TicketsCore): Promise<void> {
   if (!event.guild) return tell(ctx, TEXT.notInServer);
-  if (PANELS.length === 1) return void (await ctx.reply(await postPanel(ctx, core, event.guild, event.channel, event.user.id, PANELS[0]!)));
+  if (PANELS.length === 1) return orBusy(ctx.reply(await postPanel(ctx, core, event.guild, event.channel, event.user.id, PANELS[0]!)));
   const options = PANELS.slice(0, 25).map(panel => ({
     label: fitText(panel.title, 100), value: panel.id, description: fitText(fill(TEXT.panelOffers, { types: joinList(panel.types.map(id => typeOf(id)?.name ?? id)) }), 100),
   }));

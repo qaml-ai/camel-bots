@@ -14,6 +14,13 @@ close themselves politely, and a closed ticket leaves a rating, a reopen window 
   channel (or a private channel in the category, with overflow categories "Tickets 2", "Tickets 3" when one is full),
   the welcome card, the staff card, the pings, the AI's triage and the check timer. A ticket that can't open tells the
   member honestly and puts the fix on the Tickets page of /settings.
+- **When Discord is busy** (`isBusy`: a rate limit, "fetch failed", "timed out"): a click saves first and changes
+  Discord after, and once a change in Discord can't be undone, nothing after it may throw busy (core would undo the
+  click's saves and Discord would keep the change). So the thread is made, and a busy step after it sets the `staffcard`
+  timer: the welcome card, the staff told, the warning about threads (`finishOpen` in `open.ts`; what is done is marked,
+  so a timer doesn't say it twice). A move's or a reopen's ping, the bus's ping and the lock on a closed ticket set the
+  `again` timer (`notifyAfter` in `staff.ts`). Both try again in a minute. A last touch (a card edited, an answer given)
+  is `quietly`, and a ping comes before it. Keep to this in any new click.
 - **Who hears about it** (`staff.ts`): a ping list per type. Staff join it with **Ping me for new tickets** (on the staff
   channel's first message, on a staff card that pinged the owner, on their first Join or Claim, and in `/… ticket
   queue`). Whoever posts the panel is on it from the start. A type nobody asked for pings the server's owner, so every
@@ -95,8 +102,8 @@ FAQ channel, Remind staff after, Close quiet tickets after, Delete closed channe
 ## Tests a change updates
 
 The tests are `tests/templates-tickets.test.ts` (the spec's scenarios, numbered like docs/templates/tickets.md section
-13) and `tests/templates-tickets-round1.test.ts` (one test for each fix after review). Run both after a change, one
-file at a time: `node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/<file>`. Tests quote
+13), `tests/templates-tickets-round1.test.ts` and `tests/templates-tickets-round2.test.ts` (one test for each fix after
+each review). Run all three after a change, one file at a time: `node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/<file>`. Tests quote
 the default copy and types, so a change to them is a change to the tests that name them:
 
 | You change | Update |

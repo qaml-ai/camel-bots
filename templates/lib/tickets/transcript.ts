@@ -3,11 +3,11 @@
 // staff, and posted to the Transcripts channel (or onto the closed staff card). Get a copy makes the same file without
 // the notes. It runs as a queued job: the summary is saved before anything is posted, so a retry doesn't write it again.
 import type { BotFile, Ctx, FetchedMessage } from "camel-bots";
-import { fitText, zonedParts, type Job } from "../core/index.ts";
+import { errorText, fitText, isBusy, zonedParts, type Job } from "../core/index.ts";
 import { PRIORITIES, SUMMARY_PROMPT, TEXT, TRANSCRIPT_DM, TRANSCRIPT_MAX } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
 import { getState, getTicket, save, type Ticket } from "./store.ts";
-import { logCard, orNull, refreshCards, today, transcriptName, typeName } from "./cards.ts";
+import { logCard, orNull, staffCard, today, transcriptName, typeName } from "./cards.ts";
 import { aiFailed, burstOn } from "./ai.ts";
 
 const PAGE = 100;
@@ -109,16 +109,20 @@ export async function transcriptJob(job: Job, ctx: Ctx, core: TicketsCore): Prom
   const t = await getTicket(ctx, job.guild, Number((job.data as { n?: number }).n));
   const made = t?.status === "closed" && !t.transcript_message_id ? await readTranscript(ctx, core, t) : null;
   if (!t || !made) return;
-  // Saved before anything is posted: a retry doesn't ask the AI again.
+  // On `t` first, for the cards. A busy Discord throws below and the job runs again whole, the summary asked for again.
   await save(ctx, t, { summary: await summaryOf(ctx, core, t, made.read.messages, made.text(true)), message_count: made.read.messages.length });
-  const channel = (await core.settings(t.guild_id)).transcriptChannel;
+  const s = await core.settings(t.guild_id), channel = s.transcriptChannel;
   if (channel) {
     const posted = await core.post({ guild: t.guild_id, channel, purpose: "transcript" }, { ...logCard(t), files: [made.file(true)] });
     if (posted.ok) await save(ctx, t, { transcript_message_id: posted.id });
     else if (posted.problem === "busy") throw new Error(posted.text);
   } else if (t.staff_message_id) {
-    await save(ctx, t, { transcript_message_id: t.staff_message_id });
-    await refreshCards(ctx, core, { ...t, message_id: "" }, [made.file(true)]);
+    // The file goes onto the staff card as that card is edited: a busy Discord throws (the job runs again), and the card is
+    // marked as holding it only once Discord took the edit.
+    const onCard = { ...t, transcript_message_id: t.staff_message_id };
+    await ctx.discord.edit(t.staff_message_id, { ...staffCard(onCard, s), files: [made.file(true)] }, t.staff_channel_id).then(
+      () => save(ctx, t, { transcript_message_id: t.staff_message_id }),
+      error => { if (isBusy(error)) throw error; core.log(`ticket #${t.number}: the transcript wasn't put on its card: ${errorText(error)}`); });
   }
   // The member's copy comes from the same read and never has the staff notes.
   if (TRANSCRIPT_DM) await ctx.discord.dm(t.opener_id, { content: TEXT.copyHere, files: [made.file(false)] }).catch(() => undefined);

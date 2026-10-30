@@ -150,7 +150,7 @@ export const reopen: Action = async (event, ctx, core, t) => {
   if (before.closed_message_id) await quietly(ctx.discord.edit(before.closed_message_id, closedCard(before, s, Infinity), t.channel_id));
   const line = fill(TEXT.reopened, { user: event.channel === t.channel_id ? userMention(event.user.id) : named(t, event.user.id) });
   if (event.channel === t.channel_id) await quietly(ctx.reply(line));
-  else if (await sendIn(ctx, core, t, line).catch(() => null)) await quietly(tell(ctx, fill(TEXT.reopenedPrivately, { channel: channelMention(t.channel_id) })));
+  else if (await sendIn(ctx, core, t, line).catch(() => null)) await tell(ctx, fill(TEXT.reopenedPrivately, { channel: channelMention(t.channel_id) }));
   await refreshCards(ctx, core, t);
   await notifyAfter(ctx, core, t, { do: "reopened", user: event.user.id });
   await setCheck(ctx, core, t, s);

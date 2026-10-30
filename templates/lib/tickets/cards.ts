@@ -29,10 +29,12 @@ export const orNull = (error: unknown): null => {
   if (isBusy(error)) throw error;
   return null;
 };
-/** A private answer to a click or command. */
-export const tell = async (ctx: Ctx, text: string) => void (await ctx.reply(privately(text)));
-/** A last touch (a card edited, an answer given) that must not throw: after Discord was changed, core would undo the writes and the change would stay. */
+/** A last answer to a click or command, which a busy Discord must not undo: after Discord was changed, core would undo the writes and the change would stay. Other errors throw. */
+export const orBusy = (work: Promise<unknown>): Promise<void> => work.then(() => undefined, error => { if (!isBusy(error)) throw error; });
+/** A last touch (a card edited) that must not throw at all, for the same reason. */
 export const quietly = (work: Promise<unknown>): Promise<void> => work.then(() => undefined, () => undefined);
+/** A private answer to a click or command. */
+export const tell = (ctx: Ctx, text: string) => orBusy(ctx.reply(privately(text)));
 /** Today, as the AI budget counts days (UTC). */
 export const today = () => new Date().toISOString().slice(0, 10);
 
@@ -255,7 +257,7 @@ export function logCard(t: Ticket): LayoutMessage {
 /** Show a private card: in place of the one clicked (an edit can't say `ephemeral`), else as the answer. */
 export async function showPrivately(ctx: Ctx, event: { message?: { id: string } }, shown: LayoutMessage): Promise<void> {
   const { ephemeral: _, ...edit } = shown;
-  await (event.message ? ctx.discord.edit(event.message.id, edit) : ctx.reply({ ...edit, ephemeral: true }));
+  await orBusy(event.message ? ctx.discord.edit(event.message.id, edit) : ctx.reply({ ...edit, ephemeral: true }));
 }
 
 /** Redraw a ticket's welcome card and staff card (`files`: the transcript onto the staff card). A failed edit is logged. */

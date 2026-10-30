@@ -6,7 +6,7 @@ import { card, channelMention, errorText, escapeMarkdown, fitText, hasAnyRole, i
 import { CLAIM_LOCKS, MEMBERS_MAY_ADD, NAME_FORMAT, OWNER_FALLBACK, PING_MAX, PING_USERS, PRIORITIES, ROLE_PINGS, TEXT, TICKET_TYPES } from "./config.ts";
 import { teamOf, type TicketSettings, type TicketsCore } from "./settings.ts";
 import { getState, pingList, pingRows, save, setPings, ticketIn, type Ticket } from "./store.ts";
-import { button, fill, isIn, joinClaimRow, mentions, named, noPings, orNull, pingMeButton, quietly, refreshCards, row, sendIn, tell, typeName, typeOf } from "./cards.ts";
+import { button, fill, isIn, joinClaimRow, mentions, named, noPings, orBusy, orNull, pingMeButton, quietly, refreshCards, row, sendIn, tell, typeName, typeOf } from "./cards.ts";
 import { setCheck } from "./timers.ts";
 
 const ALL_TYPES = TICKET_TYPES.map(type => type.id);
@@ -159,7 +159,7 @@ export async function addToTicket(ctx: Ctx, t: Ticket, user: string, fresh = fal
 async function answerWithOffer(ctx: Ctx, guild: string, user: string, type: string, text: string): Promise<void> {
   if ((await pingRows(ctx, guild, user)).length) return text ? tell(ctx, text) : undefined;
   await setPings(ctx, guild, user, [type], false, true);
-  await ctx.reply(card({ text: [text, TEXT.offerPing], rows: [row(pingMeButton("secondary"))], ephemeral: true }));
+  await orBusy(ctx.reply(card({ text: [text, TEXT.offerPing], rows: [row(pingMeButton("secondary"))], ephemeral: true })));
 }
 
 /** Let a staff member into a ticket's thread or channel, kept in `joined` so Join knows. Discord's refusal, or "". */
@@ -289,7 +289,7 @@ export const move: Action = async (event, ctx, core, t) => {
   await sendIn(ctx, core, t, fill(TEXT.moved, { type: to.name }));
   await refreshCards(ctx, core, t);
   await notifyAfter(ctx, core, t, { do: "moved", old });
-  await quietly(tell(ctx, rename ? fill(TEXT.movedAnswer, { type: to.name }) : TEXT.movedKeepsName));
+  await tell(ctx, rename ? fill(TEXT.movedAnswer, { type: to.name }) : TEXT.movedKeepsName);
 };
 
 /** `/ticket add-member` and `remove-member`, in a ticket: staff (and the opener with MEMBERS_MAY_ADD). */
@@ -312,7 +312,7 @@ export async function memberCommand(event: CommandEvent, ctx: Ctx, core: Tickets
   await save(ctx, t, { members, joined: t.joined.filter(id => id !== user) });
   // Someone taken out is named in words: a mention would add them to the thread again.
   const who = adding ? userMention(user) : escapeMarkdown(event.resolved?.users?.[user]?.name ?? TEXT.someone);
-  await ctx.reply(fill(adding ? TEXT.added : TEXT.removed, { user: who, by: userMention(event.user.id) }));
+  await orBusy(ctx.reply(fill(adding ? TEXT.added : TEXT.removed, { user: who, by: userMention(event.user.id) })));
 }
 
 /** Ping me: the presser's pings on (or off) for every type they handle now. What to tell them. */

@@ -226,6 +226,28 @@ test("S1. a busy Discord in the other steps after the thread is made (Ping a rol
   } finally { adding.close(); }
 });
 
+test("S1. a thread made where no panel is, with Discord busy: the warning that members can't write there comes with the welcome and the ping, once", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { panelId } = await panel(rig);
+    rig.exec("delete from tickets_panels");
+    CHANNELS.set(IDS.spam, { overwrites: [{ role: IDS.guildA, allow: [], deny: ["threads"] }] });
+    rig.refusals.set("send", BUSY);
+    const opened = await rig.click("tickets:open:support", { messageId: panelId, modal: "tickets-support", fields: { need: NEED }, user: bo, channel: IDS.spam });
+    ok(opened);
+    const thread = madeIn(opened);
+    assert.equal(called(opened, "createThread")[0]!.args[0], IDS.spam);
+    rig.refusals.delete("send");
+    const retried = await fire(rig, "1", Date.now(), "staffcard");
+    const shown = sends(retried, thread).map(words);
+    assert.equal(shown.length, 3);
+    assert.match(shown[0]!, /Support ticket #1/);
+    assert.match(shown[1]!, /a new ticket is waiting/);
+    assert.match(shown[2]!, new RegExp(`<@${IDS.bo}> can't write here, because members can't send messages in threads in <#${IDS.spam}>`));
+    assert.equal(sends(await fire(rig, "1", Date.now(), "staffcard"), thread).length, 0);
+  } finally { rig.close(); }
+});
+
 /** The Report form with a file field, and `ctx.fetch` answered by `fakeFetch`, which gives what the runtime gives (src/runtime/run.ts, ctx.fetch): text as `body` with no `file`; a picture or other file as `file`. */
 const FAKE_FETCH = `async function fakeFetch(url: string): Promise<any> {
   const answer = { status: 200, ok: true, headers: {}, body: "", text: async () => "", json: async () => ({}) };
@@ -501,6 +523,69 @@ test("S7. Move on a channel ticket: the old team's access is taken away, a refus
     rig.refusals.delete("setPermissions");
     ok(await rig.click("tickets:move:1", { channel, values: ["support"] }));
     assert.equal(problems(rig, "access").length, 0);
+  } finally { rig.close(); }
+});
+
+test("S8. stats over more than 5,000 tickets count them all: the oldest open one is still 'open now', and the rating is the average of every rating", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    await openSupport(rig, panelId);
+    const now = Date.now();
+    for (let from = 0; from < 5000; from += 100) {
+      const values: string[] = [];
+      for (let k = from; k < from + 100; k++) values.push(`('${IDS.guildA}', ${k + 10}, 'support', '${IDS.cy}', 'closed', ${now - k * 60_000}, ${now - k * 60_000 + 3_600_000}, ${k < 1000 ? 5 : 3})`);
+      rig.exec(`insert into tickets_tickets (guild_id, number, type, opener_id, status, opened_at, closed_at, rating) values ${values.join(",")}`);
+    }
+    const queue = await rig.command("ticket queue", {}, { user: cy });
+    ok(queue);
+    for (const days of [0, 7]) {
+      const stats = await rig.click(`tickets:q:stats:${days}`, { messageId: rig.lastMessageId(queue), user: cy });
+      ok(stats);
+      const shown = words(edits(stats)[0]!.message);
+      assert.match(shown, /\*\*5,001\*\* opened · \*\*5,000\*\* closed · \*\*1\*\* open now/, shown);
+      // 1,000 five-star and 4,000 three-star ratings.
+      assert.match(shown, /Rating \*\*3\.4\*\* ★ from 5,?000 ratings/, shown);
+    }
+  } finally { rig.close(); }
+});
+
+test("a last answer to a click that is busy doesn't undo the click: the claim stays, and the announcement in the ticket is not said twice", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    const thread = madeIn(await openSupport(rig, panelId));
+    rig.refusals.set("reply", BUSY);
+    const claimed = await rig.click("tickets:claim:1", { channel: thread, user: cy });
+    ok(claimed);
+    assert.equal(ticket(rig).claimed_by, IDS.cy);
+    assert.match(sendText(claimed, thread), /🙋 <@300000000000000002>, <@300000000000000003> is helping you now\./);
+  } finally { rig.close(); }
+});
+
+test("S6. the transcript onto the staff card (no Transcripts channel): a busy edit makes the job run again, and the card is marked as holding the file only once it does", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    const thread = madeIn(await openSupport(rig, panelId));
+    ok(await rig.command("ticket close", {}, { channel: thread, user: bo }));
+    rig.addHistory(thread, "hello", { user: bo });
+    rig.refusals.set("edit", BUSY);
+    await drain(rig);
+    assert.equal(ticket(rig).transcript_message_id, "", "not marked while the file isn't on the card");
+    assert.equal(jobs(rig), 1, "the job is kept to run again");
+    // Discord is back: the job runs again, and the file goes on the staff card.
+    rig.refusals.delete("edit");
+    rig.exec("update core_queue set not_before = 0");
+    rig.exec("update core_timers set due = ? where module = 'core' and kind = 'queue'", Date.now());
+    rig.alarms.set("core:timer", Date.now());
+    const again = await rig.alarm();
+    ok(again!);
+    assert.equal(ticket(rig).transcript_message_id, ticket(rig).staff_message_id);
+    assert.equal(jobs(rig), 0);
+    const onCard = edits(again!).find(edit => edit.messageId === ticket(rig).staff_message_id)!;
+    assert.deepEqual((onCard.message as { files: Array<{ name: string }> }).files.map(file => file.name), ["support-1.txt"]);
+    assert.match(words(onCard.message), /Closed by <@300000000000000002>/);
   } finally { rig.close(); }
 });
 

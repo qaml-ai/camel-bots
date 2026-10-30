@@ -159,7 +159,7 @@ export const TEXT = {
   faqAsk: "**Want the AI to answer simple questions?** Add your FAQ, and the AI answers from it before a person does.",
   faqHas: "Your FAQ has {n} characters.",
   faqAlso: "It also reads {channel}.",
-  faqHelpdesk: "**Your FAQ is the help desk's notes ({n}).** Add more with /faq note.",
+  faqHelpdesk: "**Your FAQ is the help desk's notes ({n}).** Add more with the help desk's note command.",
   faqAdd: "Add your FAQ",
   faqReplace: "Replace your FAQ",
   // The setup card's AI line, in parts: shown only while the AI is on.
@@ -201,7 +201,7 @@ export const TEXT = {
   noPermission: "I couldn't open your ticket, because I'm missing a permission in {channel}. Please tell a staff member about it.",
   tooMany: "I couldn't open your ticket, because this server has too many ticket channels. Please tell a staff member about it.",
   busy: "Discord is busy right now, so I couldn't open your ticket. Please press the button again in a minute.",
-  failAlert:"⚠️ {user} couldn't open a {type} ticket. {fix}",
+  failAlert: "⚠️ {user} couldn't open a {type} ticket. {fix}",
   fixPermission: "I need {permission} in {channel} to open tickets. Give my role that permission there.",
   fixNotText: "Private threads can only be made in text channels. Move the panel.",
   fixChannels: "I need Manage Channels and Manage Roles to make ticket channels.",
