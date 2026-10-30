@@ -618,3 +618,40 @@ probes are untracked in `.claude/worktrees/agent-af5e4275679fe6618/tests/zz-*` (
 
 **Nice to have**
 - In a backlog the crisis timer waits behind older due timers (about a minute per 50). Make it due as soon as core allows.
+
+## moderation + logs: ship review (Opus, 2026-10-29): ship after B1 and S1-S4
+Branch `worktree-agent-a4ba5b4583cd5eb8c`. Round 2's W-scenarios verified; a big server's ordinary afternoon (P7) removed
+nothing. Probes: `critic/moderation-ship/ship.test.ts` (P1-P9), output `ship.out`. After the fixes, re-run P1-P4 and P9;
+no new round. Fixes come to about +500 B against 3,030 spare.
+
+**Blocker**
+1. **A busy batch passes a run's 1,000 platform calls, then repeats** (automod.ts:222, :227-239; config.ts:56). P9: 100
+   hacked members each post a scam link after posting in 5 channels; the batch fails ("Codemode tool call limit
+   exceeded"), its writes are undone (0 cases, 100 still waiting), but 139 deletes, 23 timeouts and 42 cards went out, and
+   every alarm repeats it. Sweeps in 3 channels make 979 calls; plain AI hits 839 (P4). Fix: write the per-row states
+   (:222) and the waiting rows (:236) as one `json_each` statement each (saves up to about 175 calls), and stop starting a
+   hit when `core.callsLeft()` is under about 250 (core's counter is on the templates branch now).
+
+**Should fix**
+- **S1. A helper with only Manage Messages can unban** (cases.ts:57, from buttons.ts:51, commands.ts:173, appeals.ts:126):
+  Undo on the strike card, or Accept on that strike's appeal, unbans (P1); a banned member can appeal from the strike DM to
+  get around S5's Ban Members check. Lead's call: in `liftStepBan`, if `!mayDo(…, "ban")`, keep the ban; the strike still
+  goes; reply "They're still banned. Unbanning needs Ban Members."
+- **S2. A refused or busy unban is recorded as done** (cases.ts:59-61, commands.ts:167-175, appeals.ts:124). P3: "…the bot
+  will try again in a moment", and nothing does; the case says "undone"; a second press says "Already handled".
+  `undoStaff` the same; `answerAppeal` ignores the unban's result and DMs "accepted". On any refusal put the case back to
+  "right" and tell staff to try again or use `/` + `core.command("unban")`.
+- **S3. Undo of a staff warn leaves the step's timeout on** (commands.ts:170; P2). Lift the bot's own timeout, as undo() does.
+- **S4. Ordinary chants still start a raid** (raid.ts:42/49, automod.ts:96; P5): five send "welcome @Sam" or "happy birthday
+  @Sam" within a minute, three on 10-25-day-old accounts. Lead's call: the same-text sign counts only new accounts
+  (`young = 1`, the 7-day setting).
+
+**Nice to have**
+- copy.ts:214 "That's 1 strikes": plural.
+- appeals.ts:126/132: Accept on a strike appeal sends two DMs, and "Good news" doesn't mention the unban: skip the apology
+  when `to === "accepted"`.
+- buttons.ts:61: give the apology DM job its case, so the card says "Couldn't DM them" when it fails.
+- cases.ts:60: Undo while a step ban waits on camel's rate says "Cy isn't banned here": treat "gone" as lifted.
+- commands.ts:175: "The ban its step made is lifted too." becomes "They're unbanned too."
+- docs/templates/moderation.md: §5.10, setup step 3 and scenario 45 describe the cut rules import; mark them cut. The
+  mentions table row (~379) still says @everyone alone is a hit.
