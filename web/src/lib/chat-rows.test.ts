@@ -218,9 +218,9 @@ describe("a turn the model provider refused", () => {
   });
 
   it("gives the safety filter and the person's credit their own words alone", () => {
-    const said = (error: string) => blocks(chatRows([refused(error)], bots, { store: "https://discord.com/application-directory/1/store" })).map((block) => block.kind === "text" && block.text);
+    const said = (error: string) => blocks(chatRows([refused(error)], bots, { balance: 0 })).map((block) => block.kind === "text" && block.text);
     expect(said("The model refused to complete the request")).toEqual([REFUSAL_MESSAGE]);
-    expect(said('This end user is out of credit: the free $1.00 for "builder" today is used up, and their balance is $0.00')).toEqual([freeAiUsedMessage({ store: "https://discord.com/application-directory/1/store" })]);
+    expect(said('This end user is out of credit: the free $1.00 for "builder" today is used up, and their balance is $0.00')).toEqual([freeAiUsedMessage()]);
   });
 
   it("says a turn camelRun's end-user credit stopped is the daily limit, not camelRun's words", () => {
