@@ -42,7 +42,7 @@ const FOLLOW_RETRY_MS = 60_000;
 
 /** What a bot is told when camelRun's own spending limit (the tenant's monthly cap), not its daily budget, stops a turn. */
 export const SERVICE_LIMIT = "AI is unavailable right now: the AI service's spending limit has been reached";
-export const dailyLimit = (usd: number) => `This bot has used today's AI budget ($${usd}); it resets at midnight UTC`;
+export const dailyLimit = (_usd?: number) => `This bot has used today's AI budget; it resets at midnight UTC`;
 
 /** The post-deploy smoke's agent key (BotAgents.smoke): its own agent, apart from every key the bot uses. */
 export const SMOKE_KEY = "camel-smoke";

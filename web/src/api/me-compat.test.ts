@@ -68,8 +68,8 @@ describe("this node, this page", () => {
   it("reads paid credits: the balance, the plan and the store; a balance not read just now is null; a malformed one is none", () => {
     const store = "https://discord.com/application-directory/1/store";
     const plan = { left: 300, renewsAt: "2026-11-28T00:00:00.000Z", endsAt: null };
-    expect(meSchema.parse({ ...THIS_NODE.discord, credits: { balance: 1240, plan, store } }).credits).toEqual({ balance: 1240, plan, store });
-    expect(meSchema.parse({ ...THIS_NODE.discord, credits: { balance: null, plan: null, store } }).credits).toEqual({ balance: null, plan: null, store });
+    expect(meSchema.parse({ ...THIS_NODE.discord, credits: { balance: 1240, plan, store } }).credits).toEqual({ balance: 1240, plan, store, products: null });
+    expect(meSchema.parse({ ...THIS_NODE.discord, credits: { balance: null, plan: null, store } }).credits).toEqual({ balance: null, plan: null, store, products: null });
     expect(meSchema.parse({ ...THIS_NODE.discord, credits: { balance: "lots" } }).credits).toBeNull();
   });
 
@@ -92,4 +92,9 @@ describe("production's node, production's page (the baseline)", () => {
     expect(productionMeSchema.parse(PRODUCTION_NODE.none)).toEqual(PRODUCTION_NODE.none);
     expect(productionMeSchema.parse(PRODUCTION_NODE.bare)).toEqual(PRODUCTION_NODE.bare);
   });
+});
+
+ it("reads each product link without losing an older server's wallet", () => {
+  const products = { pack500: "p500", pack1000: "p1000", pack2500: "p2500", plan: "plan" };
+  expect(meSchema.parse({ ...THIS_NODE.discord, credits: { balance: 0, plan: null, store: "store", products } }).credits?.products).toEqual(products);
 });

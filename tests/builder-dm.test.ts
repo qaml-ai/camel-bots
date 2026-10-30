@@ -964,7 +964,7 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   await prompted("di", "hello");
   camelRun.endUser(USERS.di.id).spent.builder = 5_000_000;
   dm("di", "hello again");
-  await until(() => posts("di").some(request => /^camel-builder's own daily limit \(\$5, separate from your bots' AI budget\) is used up\. It resets in (about an hour|\d+ hours)\.$/.test(request.body.content ?? "")), 5000);
+  await until(() => posts("di").some(request => /^camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\. It resets in (about an hour|\d+ hours)\.$/.test(request.body.content ?? "")), 5000);
   const di = await signIn("di");
   const refused = await call(di, "POST", CHAT_PATH, { action: "send", text: "from the web", clientId: `client-${randomBytes(6).toString("hex")}` });
   assert.equal(refused.status, 429);
@@ -973,7 +973,7 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   camelRun.down("GET", /^\/v1\/end-users\//, 503);
   try {
     const sent = agentOf("di")!.prompts.length;
-    const limited = () => posts("di").filter(request => /^camel-builder's own daily limit \(\$5, separate from your bots' AI budget\) is used up\./.test(request.body.content ?? "")).length;
+    const limited = () => posts("di").filter(request => /^camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\./.test(request.body.content ?? "")).length;
     const before = limited();
     dm("di", "past the line");
     await until(() => limited() > before, 5000);
@@ -1851,7 +1851,7 @@ test("paid credits on: camel-builder's day used up says so in the free AI's word
     const capped = await prompted("pc", "one more thing");
     camelRun.end(agentOf("pc")!.id, capped.requestId, { reply: "", stopped: "spend_limit", code: "spend_limit", limit: "tenant" });
     await eventually(async () => (await turnOf(capped.requestId))?.state === "ended", 8000);
-    await until(() => [...posts("pc"), ...edits("pc")].some(request => /camel-builder's own daily limit \(\$[\d.]+, separate from your bots' AI budget\) is used up/.test(request.body.content ?? "")), 5000);
+    await until(() => [...posts("pc"), ...edits("pc")].some(request => /camel-builder's own daily limit \(separate from your bots' AI budget\) is used up/.test(request.body.content ?? "")), 5000);
     assert.equal(told().length, toldBefore);
     assert.equal(posts("pc").filter(post => JSON.stringify(post.body.components ?? []).includes('"style":6')).length, offered);
   } finally {

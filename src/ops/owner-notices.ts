@@ -1,3 +1,4 @@
+import { REFERRAL_COPY } from "../shared/referral-copy.ts";
 import { notAddedChannel } from "../discord/manage.ts";
 import { escapeMarkdown } from "../discord/index.ts";
 import { pauseFailingSchedules } from "./schedule-pauses.ts";
@@ -402,11 +403,15 @@ export const freeAiWords = (botName: string) =>
  * What the owner of a bot that used its free AI today is told while paid credits are on: the email links to the store
  * (Buy credits); the DM says the same without the link, under Discord's buy buttons (`dm`, with buyRow).
  */
-export function freeAiNotice(bot: { id: string; name: string }, store: string, publicUrl: string): Notice & { dm: string } {
+export function freeAiNotice(bot: { id: string; name: string }, store: string, publicUrl: string, referrals = false): Notice & { dm: string; plainDm: string } {
   const words = freeAiWords(bot.name);
+  // In a DM only: /camel invite is Discord's. It goes before the line about stopping these messages.
+  const invite = referrals ? `\n\n${REFERRAL_COPY.dayUsed}` : "";
+  const stop = `To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
   return {
     ...problemNotice(`@${bot.name} used today's free AI`, words, bot.name, store, "Buy credits", publicUrl),
-    dm: `${escapeMarkdown(words)}\n\nTo stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`,
+    dm: `${escapeMarkdown(words)}${invite}\n\n${stop}`,
+    plainDm: `${escapeMarkdown(words)}${invite}\n\nBuy credits: ${store}\n\n${stop}`,
   };
 }
 
@@ -813,6 +818,7 @@ export interface OwnerNoticesOptions {
    * today, holding no credits, is told so with Discord's buy buttons (deliverFreeAi). Absent, no such notice.
    */
   paidCredits?: PaidCredits;
+  referrals?: boolean;
   /** Each bot's free AI a UTC day in USD (AI_DAILY_USD), but for owners the team gave their own (users.ai_daily_usd). $1 unless given. */
   botDailyUsd?: number;
 }
@@ -1238,11 +1244,11 @@ export class OwnerNotices {
         }));
       }
       const credits = await wallets.get(row.owner)!;
-      const notice = freeAiNotice({ id: row.bot, name: row.bot_name }, storeUrl(paidCredits.applicationId), publicUrl);
+      const notice = freeAiNotice({ id: row.bot, name: row.bot_name }, storeUrl(paidCredits.applicationId), publicUrl, this.options.referrals);
       due.push({
         bot: row.bot as string, botName: row.bot_name as string, owner: row.owner as string, ...(await this.ownerOf(row.owner)),
         firstAt: new Date(`${row.day}T00:00:00Z`), channels: [], permission: null, incident: row.day as string, credits,
-        notice, dm: { text: notice.dm, components: [buyRow(paidCredits.skus)], plain: notice.text }, ...(credits ? { skip: "holds credits" } : {}),
+        notice, dm: { text: notice.dm, components: [buyRow(paidCredits.skus)], plain: notice.plainDm }, ...(credits ? { skip: "holds credits" } : {}),
       });
     }
     return due;

@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { Bot, BuilderBudget, BuilderChat, BuilderFile, Me } from "@/api";
-import { errorText, keys, useBots, useBuilderBudget } from "@/api/queries";
+import type { Bot, BuilderChat, BuilderFile, Me } from "@/api";
+import { errorText, keys, useBots } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { maskSecrets, secretsHiddenNotice } from "@shared/secrets";
 import { cardPrompt, typedApprovalOf } from "@/lib/cards";
-import { waitingCard } from "@/lib/chat-rows";
-import { buyCreditsAction } from "@/lib/credits";
+import { creditStopped, waitingCard } from "@/lib/chat-rows";
 import { chatBot, panelBot } from "@/lib/current-bot";
 import { KICKOFF_WAIT_MS, kickoff, kickoffWaitsUntil, sessionStore } from "@/lib/kickoff";
 import { faceOf } from "@/lib/rail";
+import { outOfFreeAi, setPaywallRetry } from "@/lib/paywall";
 import { cn } from "@/lib/utils";
 import { splitPreviewNews } from "@/lib/preview-news";
 import { ChatLog, TeamMessage } from "./chat-log";
@@ -50,22 +50,6 @@ function useStickToBottom(force: unknown) {
   return { ref, onScroll };
 }
 
-/** Over the box: camel-builder's free AI nearly used up, the server's words, with a link on "buy credits". */
-function FreeLowLine({ text, store }: { text: string; store: string | undefined }) {
-  const [before, after] = text.split("buy credits");
-  return (
-    <p role="status" className="mb-2 text-xs text-muted">
-      {store && after !== undefined ? (
-        <>
-          {before}
-          <a href={store} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">buy credits</a>
-          {after}
-        </>
-      ) : text}
-    </p>
-  );
-}
-
 /** "camel-builder is typing…", and a way to stop it, while it works. */
 function Working({ on, onStop }: { on: boolean; onStop: () => void }) {
   return (
@@ -94,21 +78,12 @@ function Working({ on, onStop }: { on: boolean; onStop: () => void }) {
  * test channel over it.
  */
 export function ChatPage({ me }: { me: Me }) {
+  const client = useQueryClient();
   const bots = useBots();
   const list = useMemo(() => bots.data ?? [], [bots.data]);
   const builder = useBuilderState();
   const { chat, snapshot, problem, retry } = useUserChat(list);
   const ui = useChatUi();
-  const budget = useBuilderBudget();
-  const client = useQueryClient();
-  // Its free AI nearly used up: the server says so in one answer a day, shown over the box until their next message.
-  const [freeLow, setFreeLow] = useState<string | null>(null);
-  const toldLow = budget.data?.freeLow;
-  useEffect(() => {
-    if (!toldLow) return;
-    setFreeLow(toldLow);
-    client.setQueryData<BuilderBudget>(keys.builderBudget, (day) => day && { ...day, freeLow: undefined });
-  }, [toldLow, client]);
   const messages = snapshot.messages;
 
   const newest = messages.at(-1)?.id ?? null;
@@ -204,16 +179,23 @@ export function ChatPage({ me }: { me: Me }) {
     const text = masked.text.trim() || !files.length ? masked.text : `(sent ${files.length === 1 ? `a ${pictures ? "picture" : "file"}` : `${files.length} ${pictures ? "pictures" : "files"}`})`;
     if (hidden.length) toast.warning(secretsHiddenNotice(hidden));
     setDraftText("");
-    setFreeLow(null);
     sent.current++;
     try {
       await chat.send(text, { data: { viewing: panel?.id, ...(files.length ? { files: files.map(({ path, name }) => ({ path, name })) } : {}) } });
     } catch (error) {
       setDraftText(text);
-      // camel-builder's free AI used up, with paid credits on: Buy credits opens Discord's store.
-      toast.error(errorText(error), buyCreditsAction(error, me.credits));
+      toast.error(errorText(error));
     }
   };
+  // A message refused because camel-builder's free AI is used up. The chat client doesn't throw for it: it marks the
+  // message failed, with the server's code. The paywall opens for it, and once credits arrive it can be sent again.
+  const refused = me.credits ? (messages.findLast((message) => message.role === "user" && message.status === "failed" && message.error?.code === "free_ai_used")?.id ?? null) : null;
+  useEffect(() => {
+    if (!refused || !chat) return;
+    outOfFreeAi();
+    setPaywallRetry(() => void chat.retry(refused));
+    return () => setPaywallRetry(null);
+  }, [refused, chat]);
   const working = snapshot.status === "submitted" || snapshot.status === "streaming";
   // The camel team's messages waiting for the next message (which takes them to camel-builder), at the end of the chat;
   // once one went with a message, it shows just before that message instead.
@@ -222,15 +204,20 @@ export function ChatPage({ me }: { me: Me }) {
   // A message sent while some waited took them along: asked again once camel-builder has answered it.
   const refetchBuilder = builder.refetch;
   const hadTeam = waitingTeam.length > 0;
-  // A turn over: the day read again too, for the free AI's line.
   const wasWorking = useRef(false);
   useEffect(() => {
     if (wasWorking.current && !working) {
       if (hadTeam) void refetchBuilder();
       void client.invalidateQueries({ queryKey: keys.builderBudget });
+      if (me.credits) {
+        // What they hold after this turn, and a purchase made meanwhile.
+        void client.invalidateQueries({ queryKey: keys.me });
+        const last = messages.at(-1);
+        if (me.credits.balance !== null && me.credits.balance <= 0 && last?.role === "assistant" && last.stopReason === "error" && creditStopped(last.error)) outOfFreeAi();
+      }
     }
     wasWorking.current = working;
-  }, [working, hadTeam, refetchBuilder, client]);
+  }, [working, hadTeam, refetchBuilder, client, me.credits, messages]);
 
   return (
     <div className="flex h-dvh min-w-0">
@@ -303,7 +290,6 @@ export function ChatPage({ me }: { me: Me }) {
           ) : null}
           {/* One bar: the bot's LiveBar (a must-do) wins; an announcement waits for it, and for the chat to say which bot it's about. */}
           <BoxBar bot={panel} bots={list} settled={!!bots.data && snapshot.loaded && !builder.isPending} />
-          {freeLow ? <FreeLowLine text={freeLow} store={me.credits?.store} /> : null}
           <Composer bots={list} value={ui.draft.text} onChange={setDraftText} onSend={(text, files) => void send(text, files)} cue={ui.cue} />
           <Working on={working} onStop={() => void chat?.stop()} />
         </div>

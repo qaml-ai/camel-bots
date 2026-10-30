@@ -56,7 +56,7 @@ test("with nothing sold, every day is there with zeros; what hasn't been read ye
   assert.equal(summary.paid.margin_usd, null);
   assert.deepEqual(summary.plans, { active: 0, cancelling: 0, new: 0, renewed: 0, ended: 0 });
   assert.deepEqual(summary.made_with, { plan_people: 0, plan_bots: 0, paid_bots: 0 });
-  assert.deepEqual(summary.funnel, { days: 14, within_days: 7, ran_out: 0, builder: 0, bots: 0, buttons: 0, bought: 0 });
+  assert.deepEqual(summary.funnel, { days: 14, within_days: 7, ran_out: 0, builder: 0, bots: 0, buttons: 0, bought: 0, paywall: { shown: 0, clicked: 0, invited: 0, bought: 0, by_trigger: [] } });
   assert.equal(summary.keep_share, KEEP_SHARE);
 });
 
@@ -174,7 +174,7 @@ test("sales, refunds, plans, buyers, the line's bots and the funnel, from our re
   assert.equal(at(1).first_buyers, 0);
   assert.deepEqual(summary.plans, { active: 2, cancelling: 1, new: 2, renewed: 1, ended: 1 });
   assert.deepEqual(summary.made_with, { plan_people: 1, plan_bots: 2, paid_bots: 1 });
-  assert.deepEqual(summary.funnel, { days: 14, within_days: 7, ran_out: 3, builder: 2, bots: 1, buttons: 1, bought: 2 });
+  assert.deepEqual(summary.funnel, { days: 14, within_days: 7, ran_out: 3, builder: 2, bots: 1, buttons: 1, bought: 2, paywall: { shown: 0, clicked: 0, invited: 0, bought: 0, by_trigger: [] } });
   assert.ok(summary.first_sale_at);
   // What a credit sold brings in: every sale not refunded (Ana's, Cy's packs; four plan months), after Discord's cut.
   assert.equal(summary.paid.kept_per_credit_usd, Math.round((((4.99 + 9.99 + 4.99) + 4 * 9.99) * KEEP_SHARE / 7000) * 1e5) / 1e5);
@@ -247,4 +247,31 @@ test("the watcher copies camelRun's balances and paid spend: only balances that 
   assert.equal(summary.ai_bill.unpaid_usd, 69.21);
   assert.deepEqual(summary.held && { credits: summary.held.credits, people: summary.held.people, owed: summary.held.owed_credits, cost: summary.held.cost_usd }, { credits: 200, people: 1, owed: 0, cost: 1.14 });
   assert.equal(today.held_credits, 200);
+});
+
+test("the paywall funnel counts people and trigger events, first shown to purchase within seven days, without team or tests", async () => {
+  const buyer = "400000000000000101", late = "400000000000000102", tester = "400000000000000103", old = "400000000000000104";
+  await pack("paywall-buyer", buyer, "pack500", 6);
+  await pack("paywall-late", late, "pack500", 1);
+  await pack("paywall-test", tester, "pack500", 1, { test: true });
+  await pack("paywall-old", old, "pack500", 1);
+  for (const [owner, kind, trigger, back] of [
+    [buyer, "shown", "out", 12], [buyer, "shown", "out", 11], [buyer, "buy", "out", 7], [buyer, "buy", "menu", 7],
+    [late, "shown", "out", 13], [late, "shown", "menu", 2], [late, "buy", "low", 2], [late, "invite", "gift", 2], [late, "invite", "gift", 2],
+    [tester, "shown", "out", 2], [old, "shown", "out", 15],
+    [TEAM, "shown", "out", 2], [TEAM, "buy", "menu", 2], [TEAM, "invite", "gift", 2],
+    ["pw_paywall", "shown", "out", 2], [null, "shown", "out", 2],
+  ] as const) {
+    await db.query(`insert into ops_events (kind, subject, detail, at) values ($1, $2, $3, ${ago(back)})`, [`paywall_${kind}`, owner, JSON.stringify({ trigger })]);
+  }
+  const { summary } = await moneyReport(db, team, 1);
+  assert.deepEqual(summary.funnel.paywall, {
+    shown: 3, clicked: 2, invited: 1, bought: 1,
+    by_trigger: [
+      { trigger: "gift", shown: 0, buy: 0, invite: 2 },
+      { trigger: "low", shown: 0, buy: 1, invite: 0 },
+      { trigger: "menu", shown: 1, buy: 1, invite: 0 },
+      { trigger: "out", shown: 4, buy: 1, invite: 0 },
+    ],
+  });
 });

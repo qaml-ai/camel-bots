@@ -4,7 +4,7 @@ import { mockMadeWith } from "./made-with";
 import { usesInLastDay } from "@/lib/activity";
 import { DEFAULT_VOICE } from "@shared/voices";
 import { MAX_APPS } from "@/lib/app-setup";
-import { VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
+import { INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
 
@@ -612,6 +612,11 @@ export function load(): MockState {
   // `?mockAnnouncement=voice`: the voice bots announcement shows above the chat's message box.
   if (params.get("mockAnnouncement") === "voice") {
     state.announcement = { id: VOICE_ANNOUNCEMENT, actions: [] };
+    save(state);
+  }
+  // `?mockAnnouncement=invite`: the invite announcement, for an account with a live bot.
+  if (params.get("mockAnnouncement") === "invite") {
+    state.announcement = { id: INVITE_ANNOUNCEMENT, actions: [] };
     save(state);
   }
   // `?mockCommunity=shown` (or `holdout`): their first bot just went live, so they have the community card.

@@ -1,3 +1,4 @@
+import { mockCredits } from "./made-with";
 import { addressProblem } from "@/lib/email-code";
 import { DESCRIPTION_MAX } from "@/lib/help";
 import type { Api } from "../contract";
@@ -34,7 +35,7 @@ export function mockEmailOf(state: MockState, search: string): MeEmail | null {
  */
 export function mockMeResponse(state: MockState, extra: Partial<MeResponse> = {}): MeResponse {
   const email = state.email === undefined ? DISCORD_EMAIL : state.email;
-  return { ...structuredClone(ME), email: email?.address ?? null, emailSource: email?.source ?? null, termsAgreed: state.termsAgreed ?? true, termsChanged: !(state.termsAgreed ?? true) && !!state.termsChanged, communityCard: mockCommunityCard(state), announcements: mockAnnouncements(state), ...extra };
+  return { ...structuredClone(ME), credits: mockCredits(), ...(state.referralsMode && state.referralsMode !== "off" ? { referrals: true } : {}), email: email?.address ?? null, emailSource: email?.source ?? null, termsAgreed: state.termsAgreed ?? true, termsChanged: !(state.termsAgreed ?? true) && !!state.termsChanged, communityCard: mockCommunityCard(state), announcements: mockAnnouncements(state), ...extra };
 }
 /** The announcements as the server says them: the one the address asked for, until it's closed or ends. */
 function mockAnnouncements(state: MockState): string[] {
