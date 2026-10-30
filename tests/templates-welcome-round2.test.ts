@@ -421,3 +421,40 @@ test("N4, N8: a role that gained Kick, Ban or Admin since it went into a menu is
     assert.equal(roleHeld(rig, cy.id, IDS.roleC), true);
   } finally { rig.close(); }
 });
+
+// ---- N5: a server the bot has left does not keep a batch timer going ----
+
+test("N5: when the server can't be read for a reason that isn't a wait (the bot left it), the batch is cleared and the sweep doesn't set it going again; a wait still holds it", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    busyBatch(rig);
+    const ann = who(61, "Ann");
+    ok(await rig.member("join", { user: ann }));
+    assert.equal(timers(rig, "flush").length, 1);
+
+    // A wait: held, due again soon.
+    rig.refusals.set("getServer", "rate limited by Discord for 2000 ms (try it again later)");
+    ok(await fire(rig, "flush"));
+    assert.ok(stateOf(rig).batchDue > Date.now(), "held");
+    assert.equal(timers(rig, "flush").length, 1);
+
+    // The bot isn't in the server any more: nothing to flush, so the batch is cleared and no timer is left.
+    rig.refusals.set("getServer", "Unknown Guild (10004)");
+    ok(await fire(rig, "flush"));
+    assert.equal(stateOf(rig).batchDue, null);
+    assert.deepEqual(timers(rig, "flush"), []);
+    assert.deepEqual(rig.query("select what, detail from core_failures where module = 'welcome'"), []);
+    // The hourly sweep finds nothing overdue, and its daily clean-up goes on.
+    ok(await rig.schedule("core:sweep"));
+    assert.deepEqual(timers(rig, "flush"), []);
+
+    // Added back: the next join starts a batch again, and the person who waited is on its card.
+    rig.refusals.delete("getServer");
+    busyBatch(rig);
+    const bob = who(62, "Bob");
+    ok(await rig.member("join", { user: bob }));
+    const card = sent(await fire(rig, "flush"), WELCOME).map(textOf);
+    assert.equal(card.length, 1);
+    assert.match(card[0]!, /<@300000000000000261> and <@300000000000000262>/);
+  } finally { rig.close(); }
+});

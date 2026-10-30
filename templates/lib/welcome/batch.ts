@@ -8,7 +8,7 @@
 // (nobody is marked welcomed, and no name is posted that wasn't checked); a post that waits puts everyone back. A join
 // or I agree that flushes is part of an event that is never run again, so flush never throws a wait.
 import type { Ctx, ServerInfo } from "camel-bots";
-import { fillTemplate, formatNumber, isBusy, userMention } from "../core/index.ts";
+import { errorText, fillTemplate, formatNumber, isBusy, userMention } from "../core/index.ts";
 import { BATCH_BY_SIZE, GATHER_MS, NAMES_BUSY_MS, RAID_WAVE_CARDS, REJOIN_MS, RETRY_MS, WAVE_LINE, WAVE_QUIET_MS } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings } from "./settings.ts";
 import { cardPeople, getCard, getJoin, getState, markWelcomed, saveCard, setCardOf, setWaiting, waitingPeople, writeState, type Join, type Person, type State } from "./store.ts";
@@ -67,8 +67,17 @@ export async function flush(ctx: Ctx, core: WelcomeCore, guild: string, read?: S
   }
   const settings = await core.settings(guild);
   const now = Date.now();
-  const server = await ctx.discord.getServer(guild).catch(error => { if (isBusy(error)) return null; throw error; });
-  if (!server) return holdBatch(ctx, core, guild, state, now);
+  let server: ServerInfo;
+  try {
+    server = await ctx.discord.getServer(guild);
+  } catch (error) {
+    if (isBusy(error)) return holdBatch(ctx, core, guild, state, now);
+    // Not a wait: the bot isn't in this server any more. Nobody can be welcomed, so the batch is cleared (those waiting stay
+    // in the table for when it is added again). Left set, the sweep would start it again every hour for ever.
+    core.log(`the server couldn't be read, so the batch is cleared: ${errorText(error)}`);
+    await writeState(ctx, guild, state, { batchDue: null, namesBusySince: 0 });
+    return null;
+  }
   const raid = await core.raid.get(guild);
   const channel = welcomeChannel(settings, server);
   const wave = raid !== null || state.waveUntil > now || n >= WAVE_LINE;
