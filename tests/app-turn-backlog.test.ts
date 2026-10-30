@@ -4,7 +4,7 @@
 // inbox's deadline, given up on already, is not run late. A bot's events queue in the order they came (bot-order.ts);
 // messages addressed to it pass background work, and are shed only past their own cap; a background event's Discord
 // call doesn't wait long on a rate limit while its bot is backlogged. On a real node over Postgres, v8-exec and SQLite.
-import { test, after } from "node:test";
+import { test, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
@@ -184,6 +184,15 @@ async function waitFor(check: () => boolean) {
   }
 }
 
+function backloggedLines(t: TestContext): string[] {
+  const lines: string[] = [], log = console.log;
+  t.mock.method(console, "log", (...args: unknown[]) => {
+    if (typeof args[0] === "string" && args[0].startsWith('{"type":"event_turn_backlogged"')) lines.push(args[0]);
+    else log(...args);
+  });
+  return lines;
+}
+
 test("cap boundary and protected event kinds", () => {
   for (const kind of ["message", "reaction", "member", "audit", "messageEdited", "messageDeleted"]) {
     assert.equal(shedAtBacklog({ kind } as any, BACKLOG_CAP), false);
@@ -242,9 +251,64 @@ test("a bot's messages queue in the order they came, though the first one's look
   assert.equal(node.dispatcher.order.lines, 0, "every place let go");
 });
 
-test("while its bot is backlogged, a background event's Discord call that would wait on a rate limit fails at once", { skip, timeout: 60_000 }, async () => {
+test("a backlogged turn logs where its time went once a minute; a turn without backlog logs nothing", { skip, timeout: 60_000 }, async t => {
+  const { node, rest, store, message } = await setup();
+  const lines = backloggedLines(t);
+  rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
+  const first = await node.dispatcher.dispatch(message("post"));
+  assert.ok(first.ran && first.outcome.ok);
+  assert.equal(lines.length, 0, "no backlog");
+  const db = await store.open(BOT_ID);
+  const posts = () => rest.requests.filter(req => req.method === "POST" && req.path === `/channels/${CHANNEL}/messages`).length;
+  const postBacklogged = async () => {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    rest.handler = async req => {
+      if (req.method === "POST" && req.path === `/channels/${CHANNEL}/messages`) await held;
+      return req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
+    };
+    const before = posts();
+    const posting = node.dispatcher.dispatch(message("post", undefined, false));
+    let waiting: Promise<unknown>[] = [];
+    try {
+      await waitFor(() => posts() === before + 1);
+      // One waiter takes the turn as it commits; BACKLOGGED are still behind that one when the line is written.
+      waiting = Array.from({ length: BACKLOGGED + 1 }, () => db.beginEvent("background").then(() => db.commitEvent()));
+      release();
+      const result = await posting;
+      assert.ok(result.ran && result.outcome.ok);
+    } finally {
+      release();
+      await Promise.allSettled([posting, ...waiting]);
+    }
+  };
+  await postBacklogged();
+  assert.equal(lines.length, 1);
+  const line = JSON.parse(lines[0]!);
+  assert.equal(line.type, "event_turn_backlogged");
+  assert.equal(line.bot, BOT_ID);
+  assert.equal(line.kind, "message");
+  assert.equal(line.ok, true);
+  assert.equal(line.reason, undefined);
+  assert.ok(line.backlog >= BACKLOGGED);
+  assert.ok(line.discordCalls >= 1);
+  assert.equal(line.slowestRoute, `POST /channels/${CHANNEL}/messages`);
+  for (const field of ["turnMs", "handlerMs", "discordMs", "discordSentMs", "slowestMs", "limiterMs", "aiFetchMs", ...(line.cpuMs !== undefined ? ["cpuMs"] : [])]) {
+    assert.ok(Number.isInteger(line[field]) && line[field] >= 0, `${field}: ${line[field]}`);
+  }
+  assert.deepEqual(Object.keys(line).sort(), [
+    "type", "bot", "kind", "ok", "backlog", "turnMs", "handlerMs", "discordCalls", "discordMs", "discordSentMs", "slowestRoute", "slowestMs", "limiterMs", "aiFetchMs",
+    ...(line.cpuMs !== undefined ? ["cpuMs"] : []),
+  ].sort());
+  assert.doesNotMatch(lines[0]!, /"post"|"hi"|"ana"|300000000000000001|inbox:|content|customId|error/);
+  await postBacklogged();
+  assert.equal(lines.length, 1, "the second backlogged turn within the minute isn't logged");
+});
+
+test("while its bot is backlogged, a background event's Discord call that would wait on a rate limit fails at once", { skip, timeout: 60_000 }, async t => {
   const { node, rest, store, message } = await setup();
   await node.dispatcher.dispatch(message("first"));
+  const lines = backloggedLines(t);
   const db = await store.open(BOT_ID);
   const posts = () => rest.requests.filter(req => req.method === "POST" && req.path === `/channels/${CHANNEL}/messages`).length;
   // Discord makes the post wait 5 s.
@@ -253,9 +317,9 @@ test("while its bot is backlogged, a background event's Discord call that would 
     : req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : { body: {} };
   const posting = node.dispatcher.dispatch(message("post", undefined, false));
   await waitFor(() => posts() === 1);
-  // Then the bot falls behind: BACKLOGGED events wait behind the one posting.
+  // Then the bot falls behind, with BACKLOGGED still waiting once this turn ends.
   const started = Date.now();
-  const waiting = Array.from({ length: BACKLOGGED }, () => db.beginEvent("background").then(() => db.commitEvent()));
+  const waiting = Array.from({ length: BACKLOGGED + 1 }, () => db.beginEvent("background").then(() => db.commitEvent()));
   const result = await posting;
   assert.ok(Date.now() - started < 2_000, `held ${Date.now() - started} ms, not Discord's 5 s`);
   assert.equal(result.ran, true);
@@ -263,6 +327,13 @@ test("while its bot is backlogged, a background event's Discord call that would 
   assert.equal(outcome.ok, false);
   assert.match(outcome.error ?? "", /rate limited for \d+ ms: not waited for, as the bot's other events are waiting their turn/);
   assert.equal(posts(), 1, "not sent again");
+  assert.equal(lines.length, 1);
+  const line = JSON.parse(lines[0]!);
+  assert.equal(line.ok, false);
+  assert.equal(line.reason, outcome.reason);
+  assert.equal(line.discordCalls, 1);
+  assert.equal(line.slowestRoute, `POST /channels/${CHANNEL}/messages`);
+  assert.doesNotMatch(lines[0]!, /rate limited|"post"|"hi"|content|customId|error/);
   await Promise.all(waiting);
 });
 

@@ -68,6 +68,10 @@ before the bot runs:
   run is still waiting its bot's turn (its forward timed out behind a burst of the bot's events) joins that run instead
   of queueing again, and an interaction that waited past the 14 min is skipped there, since the person was told it
   failed. A long wait for a bot's turn logs `event_turn_wait` (bot, waitMs, events ahead), once a minute per bot.
+  While 10 or more of its events wait, a turn logs `event_turn_backlogged`, once a minute per bot, saying where the
+  turn's time went: `turnMs`, `handlerMs`, `cpuMs`, `discordCalls`, `discordMs` (`discordSentMs` of it was Discord
+  answering, the rest waits), `slowestRoute`, `slowestMs`, `limiterMs` (the bot's own create and moderation rates) and
+  `aiFetchMs`. No message content or user ids.
 - Discord sends from a retried handler: `ctx.reply` to a message and `ctx.discord.send` carry a `nonce` derived from
   the delivery and the action's index, with `enforce_nonce`, so Discord returns the first message rather than posting
   it again. Edits and reactions are idempotent already. An interaction's reply edits `@original` (idempotent);
