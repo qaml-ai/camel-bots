@@ -47,6 +47,11 @@ export async function countBlank(ctx: Ctx, guild: string, channel: string): Prom
   return row?.blanks ?? 0;
 }
 
+/** Set the blank-message run (0 after a look at the channel shows text can be read). */
+export async function setBlanks(ctx: Ctx, guild: string, channel: string, blanks: number): Promise<void> {
+  await ctx.sql.exec("update counting_channels set blanks = ? where guild_id = ? and channel_id = ?", blanks, guild, channel);
+}
+
 /** Count `numbers` right numbers (and `mistakes` wrong ones) for a member. */
 export async function addToMember(ctx: Ctx, guild: string, user: string, name: string, numbers: number, mistakes = 0): Promise<void> {
   await ctx.sql.exec(

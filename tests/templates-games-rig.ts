@@ -1,7 +1,7 @@
 // Helpers for the games templates' round-1 tests (trivia, counting, dice): small readers of a Run, firing a round's
 // timers, starting rounds, and making the AI answer or fail. Nothing here changes the shared harness.
 import assert from "node:assert/strict";
-import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BOT, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 export type User = { id: string; name: string };
 export const ada: User = { id: IDS.ada, name: "Ada" }, bo: User = { id: IDS.bo, name: "Bo" }, cy: User = { id: IDS.cy, name: "Cy" };
@@ -80,3 +80,11 @@ export function decideFailing(text: string, times = Infinity, then = 0.95): { de
     calls: () => count,
   };
 }
+
+/** A message with more than the rig's `message` takes (stickers, attachments, its own id): any field of a message event. */
+let counter = 0;
+export const messageWith = (rig: TemplateRig, content: string, extra: Record<string, unknown> = {}, user: User = bo, channel: string = IDS.general): Promise<Run> =>
+  (rig as unknown as { run(event: unknown): Promise<Run> }).run({
+    kind: "message", bot: BOT, guild: IDS.guildA, channel, user, at: Date.now(),
+    message: { id: `9100000000000${String(++counter).padStart(5, "0")}`, content, mentionsBot: false, ...extra },
+  });

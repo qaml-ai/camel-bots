@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { BOT, IDS, TemplateRig, commandBudget, textOf, type Run } from "./template-harness.ts";
+import { IDS, TemplateRig, commandBudget, textOf } from "./template-harness.ts";
 import { periodsAt } from "../templates/lib/trivia/store.ts";
-import { ada, bo, cy, ok, reply, roundRow, sends, startRound } from "./templates-games-rig.ts";
+import { ada, bo, cy, messageWith, ok, reply, roundRow, sends, startRound } from "./templates-games-rig.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -124,13 +124,6 @@ test("S9: command budgets: trivia 600 characters, counting 150, dice 200 and the
   assert.ok(own.games <= 950, `games ${own.games}`);
 });
 
-/** A message with stickers or attachments: the rig's `message` sends text only. */
-let counter = 0;
-const messageWith = (rig: TemplateRig, content: string, extra: Record<string, unknown>, user = bo): Promise<Run> =>
-  (rig as unknown as { run(event: unknown): Promise<Run> }).run({
-    kind: "message", bot: BOT, guild: IDS.guildA, channel: IDS.general, user, at: Date.now(),
-    message: { id: `9100000000000${String(++counter).padStart(5, "0")}`, content, mentionsBot: false, ...extra },
-  });
 const problems = (rig: TemplateRig) => rig.query<{ purpose: string }>("select purpose from core_problems where module = 'trivia'").map(row => row.purpose);
 
 test("S10: stickers aren't blank messages, and talk ends a run of blank ones: three in a row, not three in all", { skip, timeout: 120_000 }, async () => {

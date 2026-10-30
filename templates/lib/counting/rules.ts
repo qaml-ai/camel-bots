@@ -21,10 +21,10 @@ export function nextNumber(current: number): number {
 
 /**
  * The whole number a message starts with: "57", "57!", "57 lol", "1,000", "1 000", "1.000" (groups of three digits);
- * null for anything else (talk). "57.5" isn't a count.
+ * null for anything else (talk). "57.5" isn't a count, and neither are "2nd", "3am" or "10k": no letter right after the digits.
  */
 export function parseCount(text: string): number | null {
-  const found = /^(\d{1,3}(?:[,. ]\d{3})+|\d+)(?![\d]|[.,]\d)/.exec(text.trim());
+  const found = /^(\d{1,3}(?:[,. ]\d{3})+|\d+)(?![\p{L}\d]|[.,]\d)/u.exec(text.trim());
   if (!found) return null;
   const value = Number(found[1]!.replace(/[,. ]/g, ""));
   return Number.isSafeInteger(value) ? value : null;
@@ -76,8 +76,9 @@ export function lookBack(messages: readonly FetchedMessage[], state: CountState,
       last = message.author.id;
     }
     if (counted.length && said === nextNumber(current) && (twiceAllowed || user !== last)) return { kind: "missed", counted };
+    // The last count was edited: this number is forgiven only when it follows what the message says now.
     const says = parseCount(people[at]!.content);
-    return says === state.current ? null : { kind: "edited", says: says === null ? people[at]!.content : String(says) };
+    return says !== null && says !== state.current && said === nextNumber(says) ? { kind: "edited", says: String(says) } : null;
   }
   if (!state.lastMessage) return null;
   // The messages reach back past the last count (or are all the channel has), yet it isn't among them: deleted.
@@ -89,4 +90,9 @@ export function lookBack(messages: readonly FetchedMessage[], state: CountState,
 /** Whether Discord id `a` is older than `b` (ids grow with time). */
 function isOlder(a: string, b: string): boolean {
   return a.length < b.length || (a.length === b.length && a < b);
+}
+
+/** Whether Discord message id `a` is newer than `b`. */
+export function isNewer(a: string, b: string): boolean {
+  return isOlder(b, a);
 }
