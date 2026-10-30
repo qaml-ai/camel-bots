@@ -512,7 +512,13 @@ async function sendLine(ctx: Ctx, core: CharacterCore, guild: string, due: reado
 export async function crisisLine(ctx: Ctx, core: CharacterCore, to: Pick<Convo, "guild_id" | "channel_id">, people: readonly string[], tell: Teller, how: Helpline): Promise<void> {
   const due = await owed(ctx, to.guild_id, people, Date.now() - how.again);
   if (!due.length || (await sendLine(ctx, core, to.guild_id, due, tell, how.text))) return;
-  if (to.guild_id) await core.timers.set({ guild: to.guild_id, kind: "crisis", key: to.channel_id, when: CRISIS_RETRY_MS, sooner: true, data: { people: due, since: Date.now() } });
+  if (!to.guild_id) return;
+  // The channel has one timer: whoever it already waits to send the line to stays, and it keeps its earliest start.
+  const [row] = await ctx.sql.query<{ data: string | null }>(
+    "select data from core_timers where module = ? and guild = ? and kind = 'crisis' and key = ?", core.id, to.guild_id, to.channel_id);
+  const earlier = jsonOf<{ people?: string[]; since?: number } | null>(row?.data ?? null, null);
+  const data = { people: [...new Set([...(earlier?.people ?? []), ...due])], since: Math.min(earlier?.since ?? Infinity, Date.now()) };
+  await core.timers.set({ guild: to.guild_id, kind: "crisis", key: to.channel_id, when: CRISIS_RETRY_MS, sooner: true, data });
 }
 
 /** The `crisis` timer: a line that was told to wait is posted in the channel, until it goes, or CRISIS_GIVE_UP_MS. */

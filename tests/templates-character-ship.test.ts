@@ -293,6 +293,32 @@ test("the drain timer, fired while a newer turn runs, is set again for when that
   } finally { rig.close(); }
 });
 
+// ---- Nice to have: a second person's helpline joins the channel's crisis timer.
+
+test("two people's helplines told to wait in one channel share the crisis timer (both people, the earliest start), and the timer sends one line to both", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /want to die/);
+    rig.refusals.set("agent.send", "camel couldn't start the turn: bad request (400)");
+    rig.refusals.set("reply", LATER);
+    const data = () => JSON.parse(timers(rig).find(timer => timer.kind === "crisis")!.data!) as { people: string[]; since: number };
+    await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+    const first = data();
+    assert.deepEqual(first.people, [alex.id]);
+    await rig.message("mochi i want to die too", { user: sam, channel: TRY, mentionsBot: true });
+    const both = data();
+    assert.deepEqual([...both.people].sort(), [alex.id, sam.id].sort(), "both are still owed it");
+    assert.equal(both.since, first.since, "the earliest start, so it gives up on time");
+    assert.equal(timers(rig).filter(timer => timer.kind === "crisis").length, 1);
+    rig.refusals.delete("reply");
+    const sent = await rig.alarm();
+    assert.deepEqual(posts(sent!, TRY), [HELPLINE]);
+    const marked = rig.query<{ user_id: string }>("select user_id from character_people where crisis_at is not null order by user_id").map(row => row.user_id);
+    assert.deepEqual(marked, [alex.id, sam.id].sort());
+  } finally { rig.close(); }
+});
+
 // ---- S1 and S2: the words (CRISIS_WORDS). More ways to say it, and none of the new ones match gaming chat.
 // The round-3 lists (31 phrasings, 8 everyday lines) stay in tests/templates-character-round3.test.ts, and run with it.
 
