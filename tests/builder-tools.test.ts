@@ -633,7 +633,6 @@ test("use_template, and create_bot's templates: modules written into the open bo
   assert.ok(create.inputSchema.properties.templates);
   // The templates marked "offered": false appear nowhere in the tools: not the description, the ids parameter, nor create_bot's.
   const unoffered = readCatalog().filter(entry => entry.offered === false);
-  assert.ok(unoffered.length >= 3);
   const offeredIds = readCatalog().filter(entry => entry.offered !== false).map(entry => entry.id).join(", ");
   assert.equal((use.inputSchema.properties.templates as { description: string }).description, `Template ids: ${offeredIds}`);
   assert.equal((create.inputSchema.properties.templates as { description: string }).description, `Template ids: ${offeredIds}`);

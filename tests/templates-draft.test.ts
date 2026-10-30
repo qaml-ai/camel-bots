@@ -3,16 +3,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TEMPLATE } from "../src/api/bots.ts";
-import { assembleTemplate, botTs, mergeNotes, offeredCatalog, readCatalog, templateFiles, type CatalogEntry } from "../src/templates/assemble.ts";
+import { assembleTemplate, botTs, isOffered, mergeNotes, offeredCatalog, readCatalog, templateFiles, type CatalogEntry } from "../src/templates/assemble.ts";
 import { builds, BUNDLE_LIMITS } from "../src/runtime/build.ts";
 import { isStarter, planTemplate, templateAnswer, templateIds, templateToolDescription } from "../src/templates/draft.ts";
 
-// Leveling is the rig for these tests but is not offered to the builder yet ("offered": false), so they plan with a
-// catalog that offers every entry. The test of what the builder is refused uses the real one.
+// These tests plan with a catalog that offers every entry, whatever is hidden from the builder at the time ("offered":
+// false). The test of what the builder is refused hides three on purpose.
 const everything = readCatalog().map(({ offered: _, ...entry }): CatalogEntry => entry);
 const plan = (files: Record<string, string>, ids: string[]) => planTemplate(files, ids, { starter: TEMPLATE, catalog: everything });
 const core = () => templateFiles("core");
 const UNOFFERED = ["announce", "events", "leveling"];
+const hiding = everything.map((entry): CatalogEntry => UNOFFERED.includes(entry.id) ? { ...entry, offered: false } : entry);
 
 test("a bot still at the starter bot.ts is made from the templates whole: core, the modules, bot.ts, NOTES.md", async () => {
   assert.equal(isStarter({ "bot.ts": TEMPLATE }, TEMPLATE), true);
@@ -45,15 +46,16 @@ test("unknown ids, or none, are refused naming the catalog", async () => {
 });
 
 test("templates marked \"offered\": false are not offered: left out of the list, refused when asked for, and still assembled", async () => {
-  const offered = offeredCatalog().map(entry => entry.id);
-  assert.deepEqual(readCatalog().map(entry => entry.id).filter(id => !offered.includes(id)), UNOFFERED);
+  // The three the builder was first kept from have passed their reviews, and are offered in the real catalog.
+  for (const id of UNOFFERED) assert.ok(offeredCatalog().some(entry => entry.id === id), id);
+  const offered = hiding.filter(isOffered).map(entry => entry.id);
   assert.ok(offered.includes("tickets"));
   // The tool's description lists the offered ones only, even given the whole catalog.
-  const description = templateToolDescription(readCatalog());
+  const description = templateToolDescription(hiding);
   for (const id of UNOFFERED) assert.doesNotMatch(description, new RegExp(`\\n- ${id}:`), id);
   for (const id of offered) assert.match(description, new RegExp(`\\n- ${id}: `), id);
   // Asked for, they are refused as an unknown id is, and the message names the offered ones only.
-  const real = (files: Record<string, string>, ids: string[]) => planTemplate(files, ids, { starter: TEMPLATE });
+  const real = (files: Record<string, string>, ids: string[]) => planTemplate(files, ids, { starter: TEMPLATE, catalog: hiding });
   const names = offered.join(", ");
   for (const id of UNOFFERED) {
     await assert.rejects(real({ "bot.ts": TEMPLATE }, [id]), { message: `No template "${id}": the catalog has ${names}` }, id);
