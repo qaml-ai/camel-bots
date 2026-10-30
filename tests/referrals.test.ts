@@ -93,6 +93,9 @@ test("self, unknown, disabled, normalised email and shared visitor claims are re
   }
   const reasons = (await db.query("select detail->>'reason' as reason from ops_events where kind='referral_refused'")).rows.map(r => r.reason);
   for (const reason of ["self", "unknown_code", "same_email", "same_visitor"]) assert.ok(reasons.includes(reason));
+  const attributed = await db.query("select detail from ops_events where kind='referral_refused' and detail->>'reason' in ('same_email','same_visitor')");
+  assert.ok(attributed.rows.length >= 2);
+  assert.ok(attributed.rows.every(r => r.detail.referrer === f.referrer), "refusals keep attribution without a successful claim");
 });
 
 test("only new accounts or Discord-made accounts under 24 hours with no prior session may claim", async () => {

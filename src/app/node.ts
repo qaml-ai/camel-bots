@@ -798,7 +798,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     // The MCP endpoints (/mcp, and the team's /ops/mcp) and the OAuth server they sign in with: keys derived from the session secret.
     const team = config.ops?.mcpUsers ?? OPS_MCP_USERS;
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team), counts: oauthCounts });
-    opsMcp = createOpsMcp({ db, oauth, team, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret } });
+    opsMcp = createOpsMcp({ db, oauth, team, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
     // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
     const mail = { ...(config.issueReports?.mailer ? { mailer: config.issueReports.mailer } : {}), ...(config.issueReports?.from ? { from: config.issueReports.from } : {}) };
@@ -833,7 +833,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}) },
       ...(config.roblox?.oauth ? { oauth: { ...config.roblox.oauth, ...(config.roblox.oauthBase ? { base: config.roblox.oauthBase } : {}) } } : {}),
     });
-    api = createApi({ ...(robloxLink ? { robloxLink } : {}), auth, bots, journey, ideas: new Ideas(db), builder, firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}) });
+    api = createApi({ ...(robloxLink ? { robloxLink } : {}), auth, bots, journey, ideas: new Ideas(db), builder, firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}) });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -873,7 +873,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
     }
   }
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, referrals, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, referrals, referralSettings: referrals.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}), credits,
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
@@ -1187,7 +1187,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Every node runs one; the one holding its lease checks (src/ops/watcher.ts).
   const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
   const watcher = new OpsWatcher({
-    db, ownership, camelRun: opsCamelRun, credits, paid: config.paid !== undefined, node: config.node, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
+    db, ownership, camelRun: opsCamelRun, credits, paid: config.paid !== undefined, referrals: referrals.options, node: config.node, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     ...(mailer && from && alertTo.length ? { mail: { mailer, from, to: alertTo } } : {}),
     ...(config.ops?.intervalMs ? { intervalMs: config.ops.intervalMs } : {}),
     external: {

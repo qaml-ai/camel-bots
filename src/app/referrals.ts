@@ -43,7 +43,7 @@ const rowsSql = `select r.*, r.friend_month::text as friend_month, r.referrer_mo
  * (whatever came of the referral since, but void: they were promised it at sign-up), or once it qualified; the
  * referrer's once qualified. The round, a claim's place in the queue (reserve) and reserve itself read this one rule.
  */
-const DUE_SQL = (side: string) => `(r.state <> 'void' and case ${side}
+export const DUE_SQL = (side: string) => `(r.state <> 'void' and case ${side}
   when 'friend' then r.friend_month is null and (not r.friend_deferred or r.state in ('qualified','granted','capped'))
   else r.state = 'qualified' and r.referrer_month is null end)`;
 
@@ -92,7 +92,7 @@ export class Referrals {
     const { db } = this.options;
     const refuse = async (reason: string) => {
       console.log(JSON.stringify({ type: "referral_refused", friend: input.friend, reason }));
-      await opsEvent(db, "referral_refused", input.friend, { reason });
+      await opsEvent(db, "referral_refused", input.friend, { reason, referrer: (await db.query("select user_id from referral_codes where code = $1", [input.code.trim().toUpperCase()])).rows[0]?.user_id ?? null });
     };
     const { rows: [user] } = await db.query(`select signup_ref, created_at,
       (select count(*) from sessions where user_id = users.id) as sessions,

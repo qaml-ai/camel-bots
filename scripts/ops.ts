@@ -16,6 +16,7 @@
 //                                              unless we gave them their own) and today's spend; with <usd>, give them
 //                                              their own ($50 at most), from their bots' next AI call; default: everyone's.
 //                                              camelRun's count, their balance and ledger
+//   scripts/ops.ts referrals [--days 30] [--user <id|name>]   referral grants, budget and review flags
 //   scripts/ops.ts referral void <friend> [reason...]   remove referral credits, at most the available balance
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
@@ -64,6 +65,7 @@ const messages = flag("messages");
 const fromDraft = flag("draft") !== undefined;
 const apply = flag("apply") !== undefined;
 const days = flag("days");
+const user = flag("user");
 const attempts = flag("attempts") !== undefined;
 const show = flag("show");
 const [command, ...rest] = args;
@@ -218,6 +220,28 @@ const commands: Record<string, () => Promise<void> | void> = {
     if (content) {
       for (const turn of body.turns) console.log(`\n--- ${turn.at}\n> ${turn.prompt ?? ""}\n${turn.reply ?? ""}`);
     }
+  },
+  async referrals() {
+    const query = new URLSearchParams({ days: days ?? "30", ...(user ? { user } : {}) });
+    const body = await get(`referrals?${query}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    kv({ month: body.month.month, mode: body.month.mode, reserved: `${body.month.reserved_credits}/${body.month.budget_credits} credits`, waiting: body.month.waiting_for_budget });
+    const counts = (row: any) => ({ day: row.day, codes: row.codes, claims: row.claims, refused: row.refused,
+      friend: row.friend_grants, deferred: row.friend_deferred, paid_deferred: row.deferred_grants,
+      reach: row.qualified_reach, purchase: row.qualified_purchase, referrer: row.referrer_grants,
+      capped: row.capped, expired: row.expired, void: row.void, granted: row.credits_granted, refunded: row.credits_refunded });
+    table("referrals by UTC day (outside the team)", body.rows.map(counts));
+    table("team by UTC day", body.rows.filter((row: any) => Object.values(row.team).some(value => typeof value === "number" && value > 0)).map((row: any) => counts({ ...row.team, day: row.day })));
+    table("window totals", [counts({ ...body.summary, day: "outside" }), counts({ ...body.summary.team, day: "team" })]);
+    table("refused by reason (kept 14 days)", ["outside", "team"].flatMap(group => Object.entries((group === "team" ? body.summary.team : body.summary).refused_by_reason).map(([reason, n]) => ({ group, reason, n }))));
+    table("top referrers this month", body.top_referrers.map((row: any) => ({ ...row, flags: row.flags.join(", ") || "-" })));
+    if (body.user) for (const role of ["as_referrer", "as_friend"]) table(`${body.user.id} ${role}`, body.user[role].map((row: any) => ({
+      friend: row.friend, name: row.friend_name, referrer: row.referrer, state: row.state, claimed: ago(row.claimed_at),
+      friend_paid: ago(row.friend_granted_at), qualified: ago(row.qualified_at), by: row.qualified_by ?? "-",
+      referrer_paid: ago(row.referrer_granted_at), voided: ago(row.voided_at), others: row.others_count,
+      friend_refund: row.friend_refund_credits, referrer_refund: row.referrer_refund_credits,
+    })));
+    console.log("Capped: qualification day; expired: claim + 14 days. Credits granted and refunded, not attributable spend.");
   },
   async referral() {
     const [action, friend, ...reason] = rest;

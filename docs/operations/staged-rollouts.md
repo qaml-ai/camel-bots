@@ -32,6 +32,9 @@ nobody or everyone. End-user credits were rolled out this way (`END_USER_CREDITS
 17:44 UTC, everyone at 18:30); the helper they used, `OwnerAllowlist` (src/app/staged.ts), was removed with them
 once they were on for everyone, and can be brought back from git history (589d680f) for the next staged flag.
 
+`REFERRALS` uses `off` → `team` → `on`, with `OPS_MCP_USERS` as its team list; see the
+[referral rollout](../referrals.md#settings-and-rollout).
+
 ### Changing a setting
 
 Settings are `app_env`'s default in infra/terraform/variables.tf, never `app_env` in prod.tfvars (a map there replaces

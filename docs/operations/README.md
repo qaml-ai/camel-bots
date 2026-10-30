@@ -15,6 +15,7 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 |---|---|
 | [observability.md](observability.md) | Something looks wrong in production, or you want numbers: the ops CLI, the watcher's checks and what each finding means, alert emails and the daily digest, the `/ops` dashboard, the ops MCP connector, the read-only ops token, debugging recipes |
 | [triage-agent.md](triage-agent.md) | Working with camel-triage, the agent that files GitHub issues from the findings: its rules, settings, record, kill switch |
+| [../referrals.md](../referrals.md) | Referral credits: `REFERRALS` off/team/on, `REFERRALS_MONTHLY_USD`, reports, review signals and rollout |
 | [staged-rollouts.md](staged-rollouts.md) | Turning on a risky flag (team first, then everyone), the smoke bot, what catches a broken rollout |
 | [gateway-leases.md](gateway-leases.md) | Running more than one gateway task (`DISCORD_SHARDS=leased`): who holds which Discord connection, what moves on a deploy or crash, turning it on and back off |
 | [deploy-safety.md](deploy-safety.md) | Changing anything about how nodes start, drain or hand bots over; judging whether a deploy can lose or repeat an event |
@@ -155,6 +156,9 @@ infra/secrets.sh set <NAME>        # paste the value (hidden) or pipe it in
 
 Then wire it in and roll it out, as above. The steps for each: manual-secrets.md. Tasks read secrets only when they
 start, so a new value takes a deploy.
+
+Referral settings: `REFERRALS` (`off`, `team`, `on`) and `REFERRALS_MONTHLY_USD` (default $500) use the same
+settings procedure. Team means `OPS_MCP_USERS` and `pw_` accounts. See [referrals](../referrals.md#settings-and-rollout).
 
 ## Model settings
 

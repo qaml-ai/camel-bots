@@ -10,6 +10,7 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
 
 - [README.md](README.md): running a node locally, every environment variable.
 - [PLAN.md](PLAN.md): the design and milestones.
+- [docs/referrals.md](docs/referrals.md): referral claims, rewards, review signals and rollout.
 - [docs/ci.md](docs/ci.md): CI, deploys, what to do when main is red, the flaky tests fixed so far.
 - [docs/bot-authoring.md](docs/bot-authoring.md): what bots can do (`ctx`), as bot authors see it;
   `src/runtime/bot-sdk.d.ts` is its type surface.

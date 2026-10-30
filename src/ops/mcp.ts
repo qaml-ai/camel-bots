@@ -13,6 +13,7 @@ import { dashboardServers } from "./servers.ts";
 import { CATEGORIES, botInsights, profilerSpend } from "./profiler.ts";
 import { RATE_DAYS, spendReport } from "./spend.ts";
 import { LIST_PRICE_USD, purchasesReport } from "../app/purchases.ts";
+import { referralsReport, type ReferralSettings } from "./referrals-report.ts";
 import { KEEP_SHARE, MONEY_LIMITS, moneyReport } from "./money.ts";
 import { bioTestReadout } from "./bio-test.ts";
 import { BIO_TEST } from "../discord/bio-test.ts";
@@ -42,12 +43,13 @@ export interface OpsMcpConfig {
   /** The alert-triage agent's tools on this node, for the triage tools (OpsToolsOptions). */
   triage?: OpsToolsOptions["triage"];
   journey?: OpsToolsOptions["journey"];
+  referrals?: ReferralSettings;
 }
 
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "purchases", "money", "blockers", "bio_test", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "purchases", "money", "referrals", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -123,6 +125,7 @@ const TRIAGE_OFF = "The alert-triage agent is off on this node (it needs TRIAGE=
 const ISSUE_BODY_CHARS = 12_000;
 
 export interface OpsToolsOptions {
+  referrals?: ReferralSettings;
   /** This node's configuration, without secret values. Absent means unknown, not disabled. */
   journey?: { enabled: boolean; exportConfigured: boolean };
   /** The alert-triage agent's tools on this node, for `triage` and `triage_problem` (none: they say it is off). */
@@ -424,6 +427,20 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
   });
 
   define({
+    name: "referrals", title: "Referrals",
+    description: "Referral codes, claims, refusals by reason, grants and refunds per UTC day; team pairs counted apart. " +
+      "This month's reserved credits and budget, waiting referrals, and at most 20 top referrers with review flags. " +
+      "Optional user id returns their referrals in both roles across all time. Credits are whole charged cents; " +
+      "refunds count when finished. Capped counts use qualification day; expired counts use the claim's day 14. " +
+      "Refusals are kept for 14 days. Flags are review signals, never automatic blocks. No emails or visitor ids.",
+    input: z.object({
+      days: z.number().int().min(1).max(90).default(30),
+      user: z.string().min(1).optional().describe("camelBots user id"),
+    }),
+    async run(args) { return await referralsReport(db, team, args.days, options.referrals, args.user); },
+  });
+
+  define({
     name: "blockers", title: "What blocks builders",
     description: "What stopped outside people building, the last UTC days (today's so far the last), the team's accounts left out: counts, names and times; never what anyone wrote, and no error text but a failing bot's latest error line (cut short, tokens, emails and keys removed, anything in quotes emptied to \"…\", long numbers folded). " +
       "rows, one per person with any, latest first: id, name, budget (times camel-builder turned them away at their daily budget) and budget_days (days it did), tool_errors (camel-builder's tool calls that failed for them, its own retried mistakes included), turn_errors (its replies that failed, refusals not counted), refusals (replies the AI provider's safety filter refused), reports (issue reports camel-builder sent for them, and help requests they sent from Get help), apps_need_token and apps_turned_off (their own Discord apps that need a fix now, whenever that began), last_at (the latest of those events in the window; null: only an app) and app_refused_at (when Discord last refused one of those apps' tokens; null: not known). " +
@@ -566,7 +583,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
 export function createOpsMcp(config: OpsMcpConfig): (request: Request) => Promise<Response> {
   const { db, oauth, team } = config;
-  const tools = opsTools(db, team, { triage: config.triage, journey: config.journey });
+  const tools = opsTools(db, team, { triage: config.triage, journey: config.journey, referrals: config.referrals });
   const toolList = tools.map(tool => ({
     name: tool.name, title: tool.title, description: tool.description,
     inputSchema: (({ $schema: _, ...schema }) => schema)(z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>),
