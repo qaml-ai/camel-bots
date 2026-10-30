@@ -548,3 +548,46 @@ fail the run every minute), the "core: a run's 1,000 platform calls" fix.
 - staff.ts:203: with CLAIM_LOCKS on, a busy "helping now" after `lockClaim` undoes `claimed_by` and leaves it locked.
 - transcript.ts:113 (N2): every busy retry asks the AI for the summary again.
 - open.ts:100: an empty text file is listed as "couldn't keep".
+
+## voice: round 2 (Sonnet check, 2026-10-29): ship after S1-S7, then an Opus look at safety and permissions
+Branch `worktree-agent-a9fec3989ae1c0976`. Every round-1 fix verified (leaving before replying holds only on success:
+S5). Probes: `critic/voice-r2/r2.test.ts`, `r2b.test.ts`. 22/22 tests, checkBot clean, 54.6 KB, 592 command characters.
+`ROLE_PINGS` doesn't apply (no `mentionRoles`, no role mentions).
+
+**Should fix**
+- **S1. A person in crisis can get no helpline.** safety.ts:7-11 misses 17 of 30 everyday phrases ("i wanna die", "i wish i
+  was dead", "i want to end it", "nobody would miss me", "i feel like dying", "i'm going to take my own life", "my dad hits
+  me", "ganas de morir", "j'ai envie de mourir", "ich will sterben"). safety.ts:28 `catch { return false }` reads a busy or
+  budget-refused `decide` as "no". chat.ts:28-30 and :31-33: a typed "mochi i want to kill myself" with the budget used gets
+  only the rest line, and with all turns busy "I'm busy right now". Fix: copy the character's `crisis.ts` (stems, the
+  `\1+` fold) and its `CRISIS_WORDS`/`CRISIS_NOT` from its fixed branch `worktree-agent-af7ae885d615ccc06`; when `decide`
+  throws and the words matched, post the line anyway; in `textReply`, when the words match and the send is refused for
+  budget or busy, post `CALL.crisis`, not the rest line. Lead's call: unaddressed speech stays unchecked for now (a
+  founder question).
+- **S2. Anyone can send the bot out of a call from text chat** (tools.ts:79-80 `leave_call` has no caller check). When
+  `!fromCall(call)`, require `await ctx.voice.channelOf(call.user.id, guild) === here.channel`, or say only people in the
+  call can. The same for scores.ts:33-38: an outsider's text `keep_score start` replaces the call's game.
+- **S3. No rule about identifying details in notes** (instructions.ts:34-35). Add the character's MEMORY sentence: never
+  anything that could identify or find them (age, school, address, phone number, full name). Under the 2,500 cap (1,989).
+- **S4. `forget-me` and `ignore-me` leave the person's spoken lines** (forget.ts:15-18, ignore.ts:29): delete that user's
+  `voice_lines` in both, and fix `FORGOT.callMemoryStays`.
+- **S5. A failed leave is announced and not retried** (calls.ts:113-114 timer, speech.ts:49-50). On `isBusy`, rethrow (core
+  retries a busy timer) or re-arm 60 s, and say nothing; say "head out" only when `leaveCall` returned.
+- **S6. After a move, two calls share one `call_since`** (camel's move keeps `created_at`, src/app/voice.ts:1139;
+  speech.ts:73-77; notes.ts:28-34): Bo's notes prompt holds Ada's words from the other channel. Key lines and the summary
+  on a new `started` column set when a record starts.
+- **S7. `join`/`leave` burns the shared AI budget** (calls.ts:73: every fresh join greets). `core.cooldown(guild, user,
+  "join", 30_000)`, and a greeting at most every few minutes a server.
+- **S8. `voice forget` fails past about 990 text chats** (forget.ts:32-33, one `reset` per chat; chat.ts:22 adds a row per
+  channel or thread). Reset at most 200 a run, keep the rest for the next run (`core.callsLeft()` after the merge), and
+  prune old chats.
+
+**Nice to have**
+- N1. A stale quiet timer leaves a new silent call: compare `live.since` with `data.from`, or cancel it in `leaveCall`.
+- N2. A speech within a minute of a moderator's disconnect can post "I'll head out" for a bot already out.
+- N3. The notes line posts twice (calls.ts:74 and speech.ts:42).
+- N4. Ignore slots take the oldest 40 (store.ts:99-102); spec §10 says the newest 40.
+- N5. `ignoreMeCommand` swallows a busy join but replies "nothing you say there reaches me".
+- N6. With another module's `mentionRoles`, streamed replies (chat.ts:26) and the notes card (notes.ts:80-81) can carry a
+  role mention: a zero-width space on cards, and a README line.
+- N7. A failed text-channel scoreboard is queued to an outbox that only a call speech drains: it never posts.
