@@ -121,7 +121,8 @@ function pack(rows: ReadonlyArray<{ id: number; data: string }>): Packed[] {
  * (a bulk delete's file on its own). A row leaves the buffer only after its message was posted. A busy Discord means
  * a try again in 30 seconds. A log that can't be posted to (no permission, a deleted channel) keeps its rows for the
  * hour they live and tries again with the next entry; core stops asking Discord after 3 refusals. A message Discord
- * calls invalid is dropped and isn't counted against the log.
+ * calls invalid is dropped and isn't counted against the log. One it refuses for no reason about the channel ("other")
+ * is dropped too, so it can't hold up the entries after it; that counts as a refusal.
  */
 export async function flush(ctx: Ctx, core: LogsCore, guild: string): Promise<void> {
   const channel = (await core.settings(guild)).logChannel;
@@ -131,9 +132,9 @@ export async function flush(ctx: Ctx, core: LogsCore, guild: string): Promise<vo
   for (const { ids, message } of pack(rows)) {
     const sent = await core.post({ guild, channel, purpose: "log" }, message);
     if (!sent.ok && sent.problem === "busy") return core.timers.set({ guild, kind: "flush", key: guild, when: 30_000 });
-    if (!sent.ok && sent.problem === "invalid") {
-      console.warn(`[logs] dropped ${ids.length} entries Discord called invalid: ${sent.text}`);
-      await core.problem(guild, "log", null);
+    if (!sent.ok && (sent.problem === "invalid" || sent.problem === "other")) {
+      console.warn(`[logs] dropped ${ids.length} entries Discord refused as they were: ${sent.text}`);
+      if (sent.problem === "invalid") await core.problem(guild, "log", null);
     } else if (!sent.ok) return;
     await ctx.sql.exec("delete from logs_buffer where guild_id = ? and id in (select value from json_each(?))", guild, JSON.stringify(ids));
   }

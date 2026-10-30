@@ -223,6 +223,22 @@ test("B8: a refusal for size is dropped and isn't counted against the log; three
   } finally { rig.close(); }
 });
 
+test("N: a message Discord refuses for no reason about the channel is dropped, so the entries after it still post", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["logs"]);
+  try {
+    await longEdits(rig, 10);
+    // Only the first send is refused, with something that is neither a permission, a size nor a wait.
+    let once = true;
+    const real = rig.refusals.get.bind(rig.refusals);
+    rig.refusals.get = (key: string) => (key === "send" && once ? ((once = false), "Discord said something unusual (code 99999)") : real(key));
+    const run = await flushRun(rig);
+    assert.equal(run.outcome.ok, true, run.outcome.error);
+    assert.equal(bufferRows(rig), 0, "the refused message left the buffer and the rest were posted");
+    assert.ok(logSends(run).length >= 4, "the later messages were sent in the same flush");
+    assert.deepEqual(rig.query("select * from core_problems"), [], "one refusal among successes leaves no problem");
+  } finally { rig.close(); }
+});
+
 test("B8: a log Discord won't take (no permission) keeps its entries for the hour and posts them once it can", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith(["logs"]);
   try {
