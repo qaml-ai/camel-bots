@@ -151,11 +151,12 @@ export async function purgeEntries(ctx: Ctx, g: Ref): Promise<void> {
 
 /**
  * The daily sweep, across servers: entries of giveaways that ended before `entriesBefore` (a lost purge repaired), and
- * draws and giveaways that ended before `recordsBefore`, each server's newest giveaway kept so numbers never start over.
+ * draws and giveaways that ended before `recordsBefore`, each server's newest giveaway kept (with its draws) so numbers
+ * never start over.
  */
 export async function sweepOld(ctx: Ctx, entriesBefore: number, recordsBefore: number): Promise<void> {
   await ctx.sql.exec("delete from giveaways_entries where exists (select 1 from giveaways_giveaways g where g.guild_id = giveaways_entries.guild_id and g.number = giveaways_entries.number and g.status <> 'running' and g.ends_at < ?)", entriesBefore);
-  await ctx.sql.exec("delete from giveaways_winners where exists (select 1 from giveaways_giveaways g where g.guild_id = giveaways_winners.guild_id and g.number = giveaways_winners.number and g.status <> 'running' and g.ends_at < ?)", recordsBefore);
+  await ctx.sql.exec("delete from giveaways_winners where exists (select 1 from giveaways_giveaways g where g.guild_id = giveaways_winners.guild_id and g.number = giveaways_winners.number and g.status <> 'running' and g.ends_at < ? and g.number < (select max(number) from giveaways_giveaways m where m.guild_id = g.guild_id))", recordsBefore);
   await ctx.sql.exec("delete from giveaways_giveaways where status <> 'running' and ends_at < ? and number < (select max(number) from giveaways_giveaways m where m.guild_id = giveaways_giveaways.guild_id)", recordsBefore);
 }
 

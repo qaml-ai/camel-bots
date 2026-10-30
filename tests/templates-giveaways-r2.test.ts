@@ -214,6 +214,26 @@ test("N6 a winner staff replaced who presses Claim is told so, not that the time
   } finally { rig.close(); }
 });
 
+test("N8 the daily sweep keeps a server's newest giveaway with its winners, and deletes the older ones whole", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    for (const [number, user] of [[1, bo], [2, cy]] as const) {
+      const { post } = await start(rig, { duration: "1d" });
+      ok(await rig.click(`giveaways:join:${number}`, { messageId: post, user }));
+      await rig.command("giveaway end");
+    }
+    assert.deepEqual(winners(rig, 1).map(w => w.user_id), [IDS.bo]);
+    assert.deepEqual(winners(rig, 2).map(w => w.user_id), [IDS.cy]);
+    // Both ended over a year ago.
+    rig.exec("update giveaways_giveaways set ends_at = ?", Date.now() - 400 * 86_400_000);
+    ok((await rig.schedule("core:sweep"))!);
+    assert.deepEqual(rig.query("select number from giveaways_giveaways"), [{ number: 2 }]);
+    assert.deepEqual(winners(rig, 1), [], "the older one is gone whole");
+    assert.deepEqual(winners(rig, 2).map(w => [w.user_id, w.status]), [[IDS.cy, "won"]], "the newest keeps its winners");
+    assert.deepEqual(rig.query("select * from giveaways_entries"), [], "entries go at 30 days");
+  } finally { rig.close(); }
+});
+
 // The draw order of S4's entrants: one entry each, so the draw picks the person at index floor(random() × people left)
 // of those left (user id order), and a resumed or fresh run with the same key picks the same.
 const SEED = "89abcdef0123456789abcdef01234567";
