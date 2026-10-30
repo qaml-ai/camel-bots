@@ -39,8 +39,7 @@ export async function setupCard(ctx: Ctx, core: TicketsCore, guild: string, user
     ...(s.logChannel ? [] : [row(button("tickets:setup:make", TEXT.makeOne, "🛠️"))]),
     text(faqText),
     ...(helpdesk ? [] : [row(button("tickets:setup:faq", faq.text ? TEXT.faqReplace : TEXT.faqAdd, "📝", "secondary", "tickets-faq"))]),
-    { type: "separator" },
-    text(helpdesk ? TEXT.aiLineHelpdesk : TEXT.aiLine),
+    ...(s.ai === "off" ? [] : [{ type: "separator" } as const, text(`-# ${[TEXT.aiRead, s.transcripts ? TEXT.aiClosed : "", s.ai === "answer" ? (helpdesk ? TEXT.aiAnswersHelpdesk : TEXT.aiAnswers) : "", TEXT.aiTurnOff].filter(Boolean).join(" ")}`)]),
   ];
   return { layout: [{ type: "container", accentColor: COLORS.good, components: components as Array<Exclude<LayoutComponent, { type: "container" }>> }], ephemeral: true };
 }

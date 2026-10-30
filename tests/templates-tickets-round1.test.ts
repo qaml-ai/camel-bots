@@ -346,6 +346,23 @@ test("a busy Discord is no refusal, and a try that fails doesn't start the coold
   } finally { rig.close(); }
 });
 
+test("the welcome card holds the member's whole report; the setup card's AI line says what the AI reads, and goes when the AI is off", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const story = "He sent me a scam link in DMs. ".repeat(33).slice(0, 1000).trim();
+    const { run, panelId } = await panel(rig);
+    const line = (setup: Run) => answer(setup).split("\n").find(text => text.startsWith("-# The AI"));
+    assert.equal(line(run), "-# The AI reads new tickets to sort them by how urgent they are. When a ticket closes, it also reads the whole ticket, staff notes included, to write a short summary for the staff. It answers members' questions only once you add a FAQ. You can turn it off on the Tickets page of /settings, with the rest of the settings.");
+    const opened = await openReport(rig, panelId, bo, story);
+    assert.ok(textOf(sends(opened, madeIn(opened))[0]).includes(story), "all 1,000 characters");
+    // Sorting only, no summaries, and the AI off.
+    set(rig, { ai: "sort", transcripts: false });
+    assert.equal(line(await rig.command("ticket panel", {}, { channel: IDS.general })), "-# The AI reads new tickets to sort them by how urgent they are. You can turn it off on the Tickets page of /settings, with the rest of the settings.");
+    set(rig, { ai: "off" });
+    assert.equal(line(await rig.command("ticket panel", {}, { channel: IDS.general })), undefined);
+  } finally { rig.close(); }
+});
+
 /** The Report form with a file field, and `ctx.fetch` answering each file from its own details (the rig's fetch has no files). */
 const withFiles = () => bot({
   "config.ts": ['formTitle: "Report a member",\n    questions: [', 'formTitle: "Report a member",\n    questions: [\n      { id: "shots", type: "file", label: "Screenshots", required: false, max: 10 },'],

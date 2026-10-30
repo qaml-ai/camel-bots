@@ -119,19 +119,30 @@ function withFiles(message: LayoutMessage, names: readonly string[] = []): Layou
   return message;
 }
 
-/** The welcome card: the ticket's first message. Claim shows only when a team handles it (one person has nothing to claim). */
+/** A card's paragraphs after its title, uncut: card() gives every paragraph an equal share of the layout's 4,000 characters, which cuts a member's report. */
+function withText(message: LayoutMessage, texts: readonly string[]): LayoutMessage {
+  const box = message.layout[0];
+  if (box?.type === "container") box.components.splice(1, 0, ...texts.filter(text => text.trim()).map(content => ({ type: "text" as const, content })));
+  return message;
+}
+
+/** What the welcome card gives the form's answers of the layout's 4,000 characters (each answer at most 1,000); its own words take the rest. */
+const ANSWERS_ROOM = 2_800;
+
+/** The welcome card: the ticket's first message, with the form's answers in full. Claim shows only when a team handles it (one person has nothing to claim). */
 export function welcomeCard(t: Ticket, s: TicketSettings): LayoutMessage {
   const type = typeOf(t.type);
   const open = t.status === "open";
   const team = s.staffRoles.length > 0 || teamOf(s, t.type).length > 0;
   const claim = t.claimed_by ? button(`tickets:unclaim:${t.number}`, TEXT.unclaim) : team ? button(`tickets:claim:${t.number}`, TEXT.claim, "🙋", "primary") : null;
   const welcome = fill(type?.welcome ?? (t.answers.length ? TEXT.welcomeAnswers : TEXT.welcomeEmpty), { user: userMention(t.opener_id) });
-  return withFiles(card({
+  const message = card({
     title: fill(TEXT.welcomeTitle, { emoji: type?.emoji ?? "🎫", name: typeName(t), number: t.number }),
-    text: [welcome, ...answerBlocks(t, 700), t.extra.timedOut ? TEXT.timedOut : "", memberStatus(t, s)],
     rows: open ? [row(...(claim ? [claim] : []), button(`tickets:close:${t.number}`, TEXT.close, "🔒", "secondary", "tickets-close")), t.staff_message_id ? null : t.extra.rows?.[0] ?? null] : [],
     footer: TEXT.privateLine, color: open ? COLORS.brand : COLORS.muted,
-  }), t.extra.files);
+  });
+  const answers = answerBlocks(t, Math.min(1_000, Math.floor(ANSWERS_ROOM / Math.max(1, t.answers.length))));
+  return withFiles(withText(message, [welcome, ...answers, t.extra.timedOut ? TEXT.timedOut : "", memberStatus(t, s)]), t.extra.files);
 }
 
 function staffStatus(t: Ticket, s: TicketSettings): string {
