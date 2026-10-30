@@ -55,9 +55,9 @@ export function noteTerms(note: { title: string; body: string; also: string }): 
   return [...weights].sort((a, b) => b[1] - a[1] || (counts.get(b[0]) ?? 0) - (counts.get(a[0]) ?? 0)).slice(0, LIMITS.termsPerNote);
 }
 
-/** Index a note again (its learned words stay). */
-export async function indexNote(ctx: Ctx, guild: string, id: number, note: { title: string; body: string; also: string }): Promise<void> {
-  await ctx.sql.exec("delete from helpdesk_terms where guild_id = ? and note_id = ? and learned = 0", guild, id);
+/** Index a note again (its learned words stay). `fresh`: a note just made, with no words to replace. */
+export async function indexNote(ctx: Ctx, guild: string, id: number, note: { title: string; body: string; also: string }, fresh = false): Promise<void> {
+  if (!fresh) await ctx.sql.exec("delete from helpdesk_terms where guild_id = ? and note_id = ? and learned = 0", guild, id);
   await ctx.sql.exec(
     `insert into helpdesk_terms (guild_id, term, note_id, weight, learned) select ?, json_extract(value, '$[0]'), ?, json_extract(value, '$[1]'), 0
      from json_each(?) where true on conflict (guild_id, term, note_id) do update set weight = excluded.weight, learned = 0`,

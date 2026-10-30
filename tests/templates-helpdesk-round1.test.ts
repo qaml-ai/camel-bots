@@ -9,7 +9,8 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { cleanAnswer, parseUsed } from "../templates/lib/helpdesk/agent.ts";
-import { parseFile, splitNotes } from "../templates/lib/helpdesk/importer.ts";
+import { exportText, parseFile, splitNotes } from "../templates/lib/helpdesk/importer.ts";
+import type { Note } from "../templates/lib/helpdesk/store.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -177,6 +178,211 @@ test("S10. a FAQ written as Q: and A: lines makes a note for each question, in a
   const expected = [["How do I join?", "Use play.example.net on Java 1.21."], ["Is it free?", "Yes, always free to play."], ["Can I use cracked clients?", "No, premium accounts only."]];
   assert.deepEqual(splitNotes(faq).map(piece => [piece.title, piece.body]), expected);
   assert.deepEqual(parseFile(faq).map(piece => [piece.title, piece.body]), expected);
+});
+
+/** A test module that runs the help desk's file merge on text it is given (the rig's ctx.fetch reads nothing back). */
+const MERGE_PROBE = `import { defineModule } from "../core/index.ts";
+import { mergeFile } from "../helpdesk/importer.ts";
+export default defineModule({
+  id: "probe", title: "Probe",
+  manifest: { commands: [{ name: "merge", description: "mergeFile", options: [{ name: "text", description: "The file", type: "string", required: true }, { name: "name", description: "Its name", type: "string" }] }] },
+  async command(event, ctx, core) {
+    const out = await mergeFile(ctx, core as never, event.guild!, String(event.options.text), String(event.options.name ?? "help-desk-notes.md"), event.user);
+    await ctx.reply({ content: JSON.stringify(out), ephemeral: true });
+  },
+});`;
+/** What `merge` said: the reply text and whether the merge went on later. */
+const merged = async (rig: TemplateRig, fileText: string, name?: string) => {
+  const run = await rig.command("merge", { text: fileText, ...(name ? { name } : {}) });
+  ok(run);
+  return JSON.parse(text(replies(run)[0])) as { said: string; more: boolean };
+};
+/** The text `faq export-notes` attaches (the preview keeps only the file's size, which is checked against it). */
+async function exported(rig: TemplateRig): Promise<string> {
+  const run = await rig.command("faq export-notes");
+  ok(run);
+  const file = exportText(rig.query<Note>("select * from helpdesk_notes where guild_id = ? order by id", IDS.guildA));
+  assert.equal((replies(run)[0] as unknown as { message: { files: Array<{ name: string; size: number }> } }).message.files[0]!.size, Buffer.byteLength(file));
+  return file;
+}
+
+test("B3. export, change a note, import the file: the note changes in place, nothing doubles, its counts stay", { skip, timeout: 60_000 }, async () => {
+  const rig = await start({ probes: { probe: MERGE_PROBE } });
+  try {
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC, Monday to Friday.", "hours, open");
+    await note(rig, "Server IP", "play.example.net");
+    rig.exec("update helpdesk_notes set uses = 5, helpful = 2 where id = 1");
+    const file = await exported(rig);
+    assert.equal(file, "## Opening hours\nWe're open 9 to 5 UTC, Monday to Friday.\nAlso asked as: hours, open\n\n## Server IP\nplay.example.net\n");
+
+    // Imported as it came: nothing changes, and it says so.
+    const same = await merged(rig, file);
+    assert.match(same.said, /^Nothing changed\. Every note in help\\-desk\\-notes\.md was here already\.$/);
+    assert.equal(notes(rig).length, 2);
+
+    // One body edited, one note's other ways added: both change in place, under their ids.
+    const edited = file.replace("9 to 5 UTC", "10 to 6 UTC").replace("## Server IP\nplay.example.net", "## server ip\nplay.example.net\nAlso asked as: address, join");
+    const changed = await merged(rig, edited);
+    assert.equal(changed.said, "Updated 2, added 0 and removed 0 notes from help\\-desk\\-notes.md.");
+    assert.deepEqual(notes(rig).map(found => [found.id, found.body, found.also, found.source]), [
+      [1, "We're open 10 to 6 UTC, Monday to Friday.", "hours, open", "staff"], [2, "play.example.net", "address, join", "staff"],
+    ]);
+    assert.deepEqual([notes(rig)[0]!.uses, notes(rig)[0]!.helpful], [5, 2]);
+    // Its words follow: the new "other ways" find the note.
+    assert.ok(rig.query("select term from helpdesk_terms where note_id = 2 and term = 'address'").length);
+
+    // A new title makes a note (from the file); left out of the file next time, it goes again. Staff notes stay.
+    const added = await merged(rig, `${edited}\n## Parking\nIn the lot behind the hall.\n`);
+    assert.equal(added.said, "Made **1** note from help\\-desk\\-notes.md.");
+    assert.deepEqual(notes(rig).map(found => [found.title, found.source]), [["Opening hours", "staff"], ["server ip", "staff"], ["Parking", "file"]]);
+    const dropped = await merged(rig, edited);
+    assert.equal(dropped.said, "Updated 0, added 0 and removed 1 notes from help\\-desk\\-notes.md.");
+    assert.deepEqual(notes(rig).map(found => found.title), ["Opening hours", "server ip"]);
+  } finally { rig.close(); }
+});
+
+test("B3. two notes with one title keep their own words when a file with both comes back", { skip, timeout: 60_000 }, async () => {
+  const rig = await start({ probes: { probe: MERGE_PROBE } });
+  try {
+    await note(rig, "Rules", "Be kind.");
+    await note(rig, "Rules", "No ads.");
+    const same = await merged(rig, await exported(rig));
+    assert.match(same.said, /^Nothing changed/);
+    const edited = await merged(rig, "## Rules\nBe kind to everyone.\n\n## Rules\nNo ads at all.\n");
+    assert.match(edited.said, /^Updated 2, added 0 and removed 0 notes/);
+    assert.deepEqual(notes(rig).map(found => found.body), ["Be kind to everyone.", "No ads at all."]);
+  } finally { rig.close(); }
+});
+
+test("B3. a note that came from a channel is kept in step with it unless the file changes it", { skip, timeout: 60_000 }, async () => {
+  const rig = await start({ probes: { probe: MERGE_PROBE } });
+  try {
+    rig.addHistory(RULES, "**No spam**\nDon't post ads.", { user: ada });
+    ok(await rig.command("faq import-notes", { channel: RULES }));
+    const file = await exported(rig);
+    assert.match((await merged(rig, file)).said, /^Nothing changed/);
+    assert.equal(notes(rig)[0]!.source, "import");
+    await merged(rig, file.replace("Don't post ads.", "No ads anywhere."));
+    assert.deepEqual(notes(rig).map(found => [found.body, found.source]), [["No ads anywhere.", "staff"]], "changed by hand, it stops following the message");
+  } finally { rig.close(); }
+});
+
+/** Platform calls a run made: its queries and its Discord calls (kv is a table, so its queries count). */
+const callsOf = (run: Run) => run.sql.length + run.calls.length;
+/** Fire the next due core timer, as if its time came. */
+async function nextTimer(rig: TemplateRig): Promise<Run> {
+  rig.exec("update core_timers set due = ?", Date.now() - 1_000);
+  rig.alarms.set("core:timer", Date.now() - 1_000);
+  const run = await rig.alarm();
+  assert.ok(run, "a timer was set");
+  ok(run);
+  return run;
+}
+const importTimers = (rig: TemplateRig) => rig.query("select key from core_timers where module = 'helpdesk' and kind = 'import'").length;
+
+test("E1. a long channel import stays inside a run's 1,000 platform calls and goes on from a timer", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    for (let n = 1; n <= 230; n++) rig.addHistory(RULES, `**Topic ${n}**\nThe answer to topic number ${n} is in the pinned post.`, { user: ada });
+    const first = await rig.command("faq import-notes", { channel: RULES });
+    ok(first);
+    console.log(JSON.stringify({ helpdesk: "import of 230 messages, first run", calls: callsOf(first), notes: notes(rig).length }));
+    assert.equal(notes(rig).length, 230);
+    assert.ok(callsOf(first) < 900, `${callsOf(first)} calls to make 230 notes`);
+    assert.equal(importTimers(rig), 0);
+    const stored = JSON.parse(rig.query<{ value: string }>("select value from core_settings where module = 'helpdesk'")[0]!.value);
+    assert.deepEqual(stored.syncChannels, [RULES]);
+    // Imported again, nothing is new.
+    const same = await rig.command("faq import-notes", { channel: RULES });
+    assert.match(text(replies(same)[0]), /^Updated 0, added 0 and removed 0 notes from /);
+    assert.ok(callsOf(same) < 100, `${callsOf(same)} calls to read 230 messages again`);
+
+    // Every message edited: 230 changes cost more than a run has, so the import stops early and goes on from a timer.
+    rig.history.set(RULES, rig.history.get(RULES)!.map(message => ({ ...message, content: `${message.content} Updated.` })));
+    const edited = await rig.command("faq import-notes", { channel: RULES });
+    ok(edited);
+    const done = () => notes(rig).filter(found => found.body.endsWith("Updated.")).length;
+    console.log(JSON.stringify({ helpdesk: "import of 230 edited messages, first run", calls: callsOf(edited), changed: done() }));
+    assert.ok(callsOf(edited) < 1_000, `${callsOf(edited)} calls`);
+    assert.ok(done() > 100 && done() < 230, `${done()} notes changed in the first run`);
+    assert.match(text(replies(edited)[0]), /still reading\. The rest of the notes will be there in a minute or two\./);
+    assert.equal(importTimers(rig), 1);
+    // The timer goes on from the start: what changed is skipped, and the rest changes, until it is all done.
+    for (let round = 0; importTimers(rig) && round < 5; round++) {
+      const next = await nextTimer(rig);
+      assert.ok(callsOf(next) < 1_000, `${callsOf(next)} calls`);
+    }
+    assert.equal(importTimers(rig), 0);
+    assert.equal(done(), 230);
+    assert.equal(notes(rig).length, 230, "no doubles");
+  } finally { rig.close(); }
+});
+
+test("E1. a long file import goes on from a timer too (the merge says when it needs one)", { skip, timeout: 120_000 }, async () => {
+  const rig = await start({ probes: { probe: MERGE_PROBE } });
+  try {
+    await note(rig, "Seed", "A note to make the server's state.");
+    const file = Array.from({ length: 240 }, (_, index) => `## Topic ${index + 1}\nThe answer to topic number ${index + 1}.`).join("\n\n");
+    const run = await rig.command("merge", { text: file });
+    ok(run);
+    assert.equal(JSON.parse(text(replies(run)[0])).more, false);
+    assert.equal(notes(rig).length, 241);
+    const edited = file.replaceAll("The answer", "The new answer");
+    const second = await rig.command("merge", { text: edited });
+    ok(second);
+    const out = JSON.parse(text(replies(second)[0]));
+    assert.equal(out.more, true);
+    assert.match(out.said, /still reading/);
+    assert.ok(callsOf(second) < 1_000, `${callsOf(second)} calls`);
+    const changed = () => notes(rig).filter(found => found.body.startsWith("The new answer")).length;
+    assert.ok(changed() > 100 && changed() < 240, `${changed()} changed`);
+    // Run again, as the timer does, until it says it is done.
+    for (let round = 0; round < 5 && changed() < 240; round++) ok(await rig.command("merge", { text: edited }));
+    assert.equal(changed(), 240);
+    assert.equal(notes(rig).length, 241);
+  } finally { rig.close(); }
+});
+
+test("S9. an import checks each author for a staff role once, however many messages they posted", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    staffCy(rig);
+    // Bo posts 35 times, then Cy (staff) once: Bo's messages spent no more than one check, so Cy's still counts.
+    for (let n = 1; n <= 35; n++) rig.addHistory(RULES, `**Bo's rule ${n}**\nPost whatever you like, number ${n}.`, { user: bo });
+    rig.addHistory(RULES, "**Be kind**\nTreat everyone well.", { user: cy });
+    const run = await rig.command("faq import-notes", { channel: RULES });
+    ok(run);
+    assert.deepEqual(notes(rig).map(found => found.title), ["Be kind"]);
+    assert.match(text(replies(run)[0]), /I skipped 35 messages by other people\./);
+    assert.equal(run.calls.filter(call => call.method === "fetchMember").length, 2, "Bo once, Cy once");
+  } finally { rig.close(); }
+});
+
+test("S9. an import checks 30 authors at most", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    staffCy(rig);
+    for (let n = 1; n <= 40; n++) rig.addHistory(RULES, `**Rule ${n}**\nSomething about rule ${n}.`, { user: { id: `3000000000001${String(n).padStart(2, "0")}`, name: `Member ${n}` } });
+    const run = await rig.command("faq import-notes", { channel: RULES });
+    ok(run);
+    assert.equal(run.calls.filter(call => call.method === "fetchMember").length, 30);
+    assert.match(text(replies(run)[0]), /I skipped 40 messages by other people\./);
+  } finally { rig.close(); }
+});
+
+test("E1. a busy Discord while reading a channel asks the person to try again; nothing is half-made", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    rig.addHistory(RULES, "**No spam**\nDon't post ads.", { user: ada });
+    rig.refusals.set("fetchMessages", "slow down: Discord is rate limiting this bot");
+    const busy = await rig.command("faq import-notes", { channel: RULES });
+    ok(busy);
+    assert.match(text(replies(busy)[0]), /^Discord is busy right now\. Try again in a moment\./);
+    assert.equal(notes(rig).length, 0);
+    rig.refusals.delete("fetchMessages");
+    ok(await rig.command("faq import-notes", { channel: RULES }));
+    assert.deepEqual(notes(rig).map(found => found.title), ["No spam"]);
+  } finally { rig.close(); }
 });
 
 // ---- end ----

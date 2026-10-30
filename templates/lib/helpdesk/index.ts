@@ -10,7 +10,7 @@ import { AGENT, AGENT_NAME, agentTimer, aiPaused, onAgentEnd } from "./agent.ts"
 import { answerClick, questionsDeleted, ticketOpened } from "./answers.ts";
 import { armWeekly, cardClick, cardTimer, weeklySummary } from "./staff.ts";
 import { noteFormSent, notesClick, notesCommand, teach, tipFor } from "./notes.ts";
-import { exportCommand, forgetUnsynced, importCommand, syncDeleted, syncEdited } from "./importer.ts";
+import { exportCommand, forgetUnsynced, importCommand, importTimer, syncDeleted, syncEdited } from "./importer.ts";
 import { panelLines, unansweredCard } from "./views.ts";
 import { helpdeskApi } from "./api.ts";
 import { TOOLS } from "./tools.ts";
@@ -104,7 +104,8 @@ export default defineModule({
 
   agent: (event, ctx, core) => onAgentEnd(event, ctx, core),
 
-  timer: (timer, ctx, core) => (timer.kind === "weekly" ? weeklySummary(timer, ctx, core) : timer.kind === "card" ? cardTimer(timer, ctx, core) : agentTimer(timer, ctx, core)),
+  timer: (timer, ctx, core) => (timer.kind === "weekly" ? weeklySummary(timer, ctx, core) : timer.kind === "card" ? cardTimer(timer, ctx, core)
+    : timer.kind === "import" ? importTimer(timer, ctx, core) : agentTimer(timer, ctx, core)),
 
   // A ticket opened from Ask the staff's button: the question it carries is with the staff now.
   on: { "tickets:opened": (data, ctx) => ticketOpened(data.guild, data.ticket.opener, ctx) },

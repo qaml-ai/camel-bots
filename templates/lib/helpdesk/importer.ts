@@ -3,7 +3,7 @@
 // server's owner, bots, the person importing, staff who imported that channel before, and people with a staff role.
 // Embeds count as text (a bot's rules embed), so only pictures can't be read.
 import type { Attachment, CommandEvent, Ctx, FetchedMessage, MessageDeletedEvent, MessageEditedEvent, MessageEvent, ReceivedEmbed } from "camel-bots";
-import { channelMention, escapeMarkdown, fillTemplate, fitText, isBusy, privately } from "../core/index.ts";
+import { channelMention, escapeMarkdown, fillTemplate, fitText, isBusy, privately, type Timer } from "../core/index.ts";
 import { COPY, IMPORT_FROM, LIMITS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
 import { allNotes, notesFromMessage, type Note } from "./store.ts";
@@ -110,7 +110,18 @@ const trustKey = (guild: string, channel: string) => `helpdesk:sync:${guild}:${c
 const trusted = async (ctx: Ctx, guild: string, channel: string, user: string) =>
   IMPORT_FROM === "anyone" || ((await ctx.kv.get<string[]>(trustKey(guild, channel))) ?? []).includes(user);
 
-async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channel: string, by: { id: string; name: string }): Promise<string> {
+type Person = { id: string; name: string };
+/** What an import that ran out of room keeps in its timer: the channel or the file to go on with, and who asked. */
+interface ImportLater { channel?: string; file?: { name: string; url: string; size: number }; by: Person }
+
+/** Platform calls an import leaves unspent before it stops and goes on from a timer (core keeps 100 more for itself). */
+const IMPORT_ROOM = 150;
+/** Whether an import must stop here: the event is short of platform calls or time. */
+const outOfRoom = (core: Pick<HelpdeskCore, "callsLeft" | "timeLeft">) => core.callsLeft() < IMPORT_ROOM || core.timeLeft() < 4_000;
+/** Go on with an import in a second, from the start: what it made already is skipped at no cost. */
+const goOn = (core: HelpdeskCore, guild: string, key: string, later: ImportLater) => core.timers.set({ guild, kind: "import", key, when: 1_000, data: { ...later } });
+
+async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channel: string, by: Person): Promise<string> {
   const where = channelMention(channel);
   // The newest LIMITS.importMessages messages, oldest first, 100 at a time while the event has time.
   const messages: FetchedMessage[] = [];
@@ -133,9 +144,16 @@ async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channe
   for (const author of IMPORT_FROM === "anyone" ? authors : authors.slice(0, ROLE_CHECKS)) {
     if (IMPORT_FROM === "anyone" || (core.timeLeft() > 5_000 && (await core.isStaff(guild, author)))) people.add(author);
   }
+  // Synced from now on, and everyone it trusted here (never a bot: bots' posts don't reach it) is followed too. Saved
+  // before the messages are read, so an import that goes on from a timer starts from the same people.
+  const synced = (await core.settings(guild)).syncChannels;
+  if (!synced.includes(channel) && synced.length < 10) await core.setSetting(guild, "syncChannels", [...synced, channel]);
+  await ctx.kv.set(trustKey(guild, channel), [...people].slice(0, 100));
   const existing = (await allNotes(ctx, guild)).filter(note => note.source === "import" && note.source_channel === channel);
   const totals = { updated: 0, added: 0, removed: 0, used: 0, skipped: 0, pictures: 0, full: false };
+  let more = false;
   for (const message of messages) {
+    if (outOfRoom(core)) { more = true; break; }
     const text = messageText(message.content, message.embeds);
     if (!message.author.bot && !people.has(message.author.id)) totals.skipped += text.trim() ? 1 : 0;
     else if (!text.trim()) totals.pictures += message.attachments?.length ? 1 : 0;
@@ -146,23 +164,59 @@ async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channe
       if (pieces.length) totals.used++;
     }
   }
-  // Notes whose message is gone: within what was read (all of it, or from its oldest message on).
-  const read = new Set(messages.map(message => message.id));
-  const oldest = BigInt(messages[0]?.id ?? "0");
-  const gone = existing.filter(note => !read.has(note.source_message) && (all || BigInt(note.source_message || "0") > oldest)).map(note => note.id);
-  await removeNotes(ctx, guild, gone);
-  totals.removed += gone.length;
-  const synced = (await core.settings(guild)).syncChannels;
-  if (!synced.includes(channel) && synced.length < 10) await core.setSetting(guild, "syncChannels", [...synced, channel]);
-  // Everyone it trusted here (never a bot: bots' posts don't reach it), so their new posts and edits follow too.
-  await ctx.kv.set(trustKey(guild, channel), [...people].slice(0, 100));
+  if (more) await goOn(core, guild, channel, { channel, by });
+  else {
+    // Notes whose message is gone: within what was read (all of it, or from its oldest message on).
+    const read = new Set(messages.map(message => message.id));
+    const oldest = BigInt(messages[0]?.id ?? "0");
+    const gone = existing.filter(note => !read.has(note.source_message) && (all || BigInt(note.source_message || "0") > oldest)).map(note => note.id);
+    await removeNotes(ctx, guild, gone);
+    totals.removed += gone.length;
+  }
+  // At the cap nothing was made, and the cap's own words say so.
   const said = existing.length ? fillTemplate(COPY.reimported, { u: totals.updated, a: totals.added, r: totals.removed, channel: where })
-    : totals.used ? COPY.imported(totals.added, totals.used, where) : fillTemplate(COPY.nothingUsable, { channel: where });
-  return [said, totals.skipped ? COPY.skipped(totals.skipped) : "", totals.pictures ? COPY.pictures(totals.pictures) : "", totals.full ? COPY.noteCap : ""]
-    .filter(Boolean).join("\n");
+    : totals.added ? COPY.imported(totals.added, totals.used, where) : totals.used ? "" : fillTemplate(COPY.nothingUsable, { channel: where });
+  return [said, totals.skipped ? COPY.skipped(totals.skipped) : "", totals.pictures ? COPY.pictures(totals.pictures) : "", totals.full ? COPY.noteCap : "",
+    more ? COPY.importMore : ""].filter(Boolean).join("\n");
 }
 
-async function importFile(ctx: Ctx, guild: string, file: Attachment, by: { id: string; name: string }): Promise<string> {
+const sameTitle = (title: string) => title.trim().toLowerCase();
+
+/**
+ * A file's notes against the server's: a note of the same title changes in place (an export, edited, then imported;
+ * two notes with one title pair off in order), a new title makes a note, and one this file made before and left out
+ * now goes, so importing a file again never makes doubles. `more`: it ran out of room, and goes on from a timer.
+ */
+export async function mergeFile(ctx: Ctx, core: Pick<HelpdeskCore, "callsLeft" | "timeLeft">, guild: string, text: string, fileName: string, by: Person): Promise<{ said: string; more: boolean }> {
+  const name = escapeMarkdown(fileName);
+  const pieces = parseFile(text);
+  if (!pieces.length) return { said: fillTemplate(COPY.nothingUsable, { channel: name }), more: false };
+  const notes = await allNotes(ctx, guild);
+  const open = new Map<string, Note[]>();
+  for (const note of notes) open.set(sameTitle(note.title), [...(open.get(sameTitle(note.title)) ?? []), note]);
+  const paired = new Set<number>();
+  const counts = { u: 0, a: 0, r: 0, full: false };
+  let more = false;
+  for (const piece of pieces) {
+    if (outOfRoom(core)) { more = true; break; }
+    const same = open.get(sameTitle(piece.title))?.shift();
+    if (same) {
+      paired.add(same.id);
+      if (same.body !== piece.body || same.also !== piece.also) { await changeNote(ctx, guild, same.id, piece, same.source === "import"); counts.u++; }
+    } else if ((await saveNote(ctx, guild, { ...piece, source: "file", file: fileName, author: by })) === null) { counts.full = true; break; }
+    else counts.a++;
+  }
+  if (!more) {
+    const gone = notes.filter(note => note.source === "file" && note.source_file === fileName && !paired.has(note.id)).map(note => note.id);
+    await removeNotes(ctx, guild, gone);
+    counts.r = gone.length;
+  }
+  const said = counts.u || counts.r ? fillTemplate(COPY.reimported, { u: counts.u, a: counts.a, r: counts.r, channel: name })
+    : counts.a ? COPY.fileMade(counts.a, name) : counts.full ? "" : fillTemplate(COPY.fileUnchanged, { file: name });
+  return { said: [said, counts.full ? COPY.noteCap : "", more ? COPY.importMore : ""].filter(Boolean).join("\n"), more };
+}
+
+async function importFile(ctx: Ctx, core: HelpdeskCore, guild: string, file: Attachment, by: Person): Promise<string> {
   if (!/\.(txt|md)$/i.test(file.name)) return COPY.fileTypes;
   if (file.size > LIMITS.fileBytes) return COPY.fileTooBig;
   let text: string;
@@ -171,30 +225,20 @@ async function importFile(ctx: Ctx, guild: string, file: Attachment, by: { id: s
     if (!response.ok) throw new Error(`status ${response.status}`);
     text = response.file ? fromUtf8(await ctx.files.read(response.file)) : response.body;
   } catch (error) {
+    if (isBusy(error)) throw error;
     console.warn(`[helpdesk] file ${file.name}: ${error}`);
     return COPY.fileUnreadable;
   }
-  const pieces = parseFile(text);
-  const name = escapeMarkdown(file.name);
-  if (!pieces.length) return fillTemplate(COPY.nothingUsable, { channel: name });
-  // A note of the same title changes in place (an export, edited, then imported), and one this file made before and
-  // left out now goes: so importing a file again never makes doubles.
-  const notes = await allNotes(ctx, guild);
-  const key = (title: string) => title.trim().toLowerCase();
-  const counts = { u: 0, a: 0, r: 0, full: false };
-  for (const piece of pieces) {
-    const same = notes.find(note => key(note.title) === key(piece.title));
-    if (same) {
-      if (same.body !== piece.body || same.also !== piece.also) { await changeNote(ctx, guild, same.id, piece, same.source === "import"); counts.u++; }
-    } else if ((await saveNote(ctx, guild, { ...piece, source: "file", file: file.name, author: by })) === null) counts.full = true;
-    else counts.a++;
-  }
-  const kept = new Set(pieces.map(piece => key(piece.title)));
-  const gone = notes.filter(note => note.source === "file" && note.source_file === file.name && !kept.has(key(note.title))).map(note => note.id);
-  await removeNotes(ctx, guild, gone);
-  counts.r = gone.length;
-  const said = counts.u || counts.r ? fillTemplate(COPY.reimported, { u: counts.u, a: counts.a, r: counts.r, channel: name }) : COPY.fileMade(counts.a, name);
-  return counts.full ? `${said}\n${COPY.noteCap}` : said;
+  const { said, more } = await mergeFile(ctx, core, guild, text, file.name, by);
+  if (more) await goOn(core, guild, file.name, { file: { name: file.name, url: file.url, size: file.size }, by });
+  return said;
+}
+
+/** An import that ran out of room (a long channel, a big file) goes on a second later, from the start. */
+export async function importTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+  const { channel, file, by } = timer.data as unknown as ImportLater;
+  if (channel) await importChannel(ctx, core, timer.guild, channel, by);
+  else if (file) await importFile(ctx, core, timer.guild, file as Attachment, by);
 }
 
 /** `faq import-notes channel: file:`. */
@@ -204,7 +248,10 @@ export async function importCommand(event: CommandEvent, ctx: Ctx, core: Helpdes
   const file = typeof event.options.file === "object" ? event.options.file : null;
   if (!channel && !file) return void (await ctx.reply(privately(COPY.pickOne)));
   await ensureState(ctx, core, guild);
-  const said = file ? await importFile(ctx, guild, file, event.user) : await importChannel(ctx, core, guild, channel!, event.user);
+  // Discord or camel asking to wait: nothing is lost (what was made stays, and an import goes on where it left off), so
+  // the person is asked to try again.
+  const said = await (file ? importFile(ctx, core, guild, file, event.user) : importChannel(ctx, core, guild, channel!, event.user))
+    .catch(error => { if (isBusy(error)) return COPY.busy; throw error; });
   const tip = await tipFor(ctx, core, guild);
   await ctx.reply(privately(named(core, tip ? `${said}\n${tip}` : said)));
 }

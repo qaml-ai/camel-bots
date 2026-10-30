@@ -20,19 +20,22 @@ export interface NoteInput {
 const clean = (note: { title: string; body: string; also?: string }) =>
   ({ title: fitText(note.title.replace(/\s+/g, " ").trim(), 100), body: fitText(note.body.trim(), LIMITS.noteChars), also: fitText((note.also ?? "").trim(), 300) });
 
-/** Save a new note: its id, or null at the server's cap (LIMITS.notes). The server's state row must exist. */
+/**
+ * Save a new note: its id, or null at the server's cap (LIMITS.notes). The server's state row must exist. Three platform
+ * calls (the count and size are added to in the first), since an import makes up to 250 of them in one run.
+ */
 export async function saveNote(ctx: Ctx, guild: string, note: NoteInput): Promise<number | null> {
-  const [next] = await ctx.sql.query<{ id: number }>(
-    "update helpdesk_state set next_note = next_note + 1 where guild_id = ? and notes < ? returning next_note - 1 as id", guild, LIMITS.notes);
-  if (!next) return null;
   const words = clean(note);
+  const [next] = await ctx.sql.query<{ id: number }>(
+    "update helpdesk_state set next_note = next_note + 1, notes = notes + 1, chars = chars + ? where guild_id = ? and notes < ? returning next_note - 1 as id",
+    words.title.length + words.body.length + words.also.length, guild, LIMITS.notes);
+  if (!next) return null;
   await ctx.sql.exec(
     `insert into helpdesk_notes (guild_id, id, title, body, also, source, source_channel, source_message, source_file, author_id, author_name, created_at, updated_at)
      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     guild, next.id, words.title, words.body, words.also, note.source, note.channel ?? "", note.message ?? "", note.file ?? "",
     note.author?.id ?? "", note.author?.name ?? "", Date.now(), Date.now());
-  await indexNote(ctx, guild, next.id, words);
-  await refreshCounts(ctx, guild);
+  await indexNote(ctx, guild, next.id, words, true);
   return next.id;
 }
 

@@ -220,6 +220,8 @@ export const COPY = {
   cantRead: "I can't read {channel} yet. Run `/camel add` in {channel} to add me there, then try again.",
   nothingUsable: "I found nothing to make notes from in {channel}.",
   fileMade: (notes: number, file: string) => `Made **${notes}** ${notes === 1 ? "note" : "notes"} from ${file}.`,
+  fileUnchanged: "Nothing changed. Every note in {file} was here already.",
+  importMore: "-# There's a lot in it, so I'm still reading. The rest of the notes will be there in a minute or two.",
   fileTypes: "I can only read .txt and .md files.",
   fileTooBig: "That file is too big. Files can be 1 MB at most.",
   fileUnreadable: "I couldn't read that file. Try again in a moment.",
