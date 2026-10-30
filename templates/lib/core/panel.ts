@@ -123,14 +123,17 @@ function blocksFor(module: AnyModule, values: Record<string, unknown>, hidden: R
   return blocks;
 }
 
-/** Common time zones for the picker (a select takes 25): the rest are typed. */
-const ZONES: ReadonlyArray<[string, string]> = [
-  ["UTC", "UTC"], ["America/Los_Angeles", "Los Angeles (US Pacific)"], ["America/Denver", "Denver (US Mountain)"], ["America/Chicago", "Chicago (US Central)"],
-  ["America/New_York", "New York (US Eastern)"], ["America/Mexico_City", "Mexico City"], ["America/Bogota", "Bogotá, Lima"], ["America/Sao_Paulo", "São Paulo"],
-  ["America/Argentina/Buenos_Aires", "Buenos Aires"], ["Europe/London", "London, Lisbon"], ["Europe/Paris", "Paris, Berlin, Madrid"], ["Europe/Athens", "Athens, Kyiv"],
-  ["Europe/Istanbul", "Istanbul"], ["Europe/Moscow", "Moscow"], ["Africa/Lagos", "Lagos"], ["Africa/Johannesburg", "Johannesburg"], ["Asia/Dubai", "Dubai"],
-  ["Asia/Kolkata", "India"], ["Asia/Jakarta", "Jakarta, Bangkok"], ["Asia/Manila", "Manila, Singapore"], ["Asia/Shanghai", "China"], ["Asia/Tokyo", "Tokyo, Seoul"],
-  ["Australia/Sydney", "Sydney"], ["Pacific/Auckland", "Auckland"],
+/**
+ * Common time zones for the picker (a select takes 25), labelled with the places people know: the rest are typed.
+ * Modules that ask for a zone themselves (announce's composer, events' preview) show this same list.
+ */
+export const ZONES: ReadonlyArray<[string, string]> = [
+  ["UTC", "UTC"], ["Pacific/Honolulu", "Honolulu"], ["America/Anchorage", "Anchorage"], ["America/Los_Angeles", "Los Angeles"], ["America/Denver", "Denver"],
+  ["America/Chicago", "Chicago"], ["America/New_York", "New York"], ["America/Mexico_City", "Mexico City"], ["America/Bogota", "Bogotá and Lima"],
+  ["America/Sao_Paulo", "São Paulo and Brasília"], ["America/Argentina/Buenos_Aires", "Buenos Aires"], ["Europe/London", "London and Lisbon"],
+  ["Europe/Paris", "Paris, Berlin and Madrid"], ["Europe/Athens", "Athens, Helsinki and Kyiv"], ["Europe/Istanbul", "Istanbul"], ["Europe/Moscow", "Moscow"],
+  ["Asia/Riyadh", "Riyadh"], ["Asia/Dubai", "Dubai"], ["Asia/Karachi", "Karachi"], ["Asia/Kolkata", "India"], ["Asia/Bangkok", "Bangkok and Jakarta"],
+  ["Asia/Shanghai", "China, Singapore and Manila"], ["Asia/Tokyo", "Tokyo and Seoul"], ["Australia/Sydney", "Sydney"], ["Pacific/Auckland", "Auckland"],
 ];
 
 /** A time zone: a select of common ones, each with its time now, and a button to type any other (or a city). */

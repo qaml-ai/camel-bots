@@ -1,20 +1,20 @@
 // Announce's tables, and every query on them. Every key starts with guild_id; ids are TEXT; times are epoch ms. Post
-// numbers people see (#3) and reminder numbers count up per server.
+// numbers and reminder numbers count up across the bot and are never reused.
 import type { Ctx, SqlValue } from "camel-bots";
 import type { Repeat } from "../core/index.ts";
 
 export const MIGRATIONS = [
-  `create table if not exists announce_posts (guild_id text not null, id integer not null, channel_id text not null, home_channel_id text not null, author_id text not null,
+  `create table if not exists announce_posts (guild_id text not null, id integer primary key autoincrement, channel_id text not null, home_channel_id text not null, author_id text not null,
     title text not null default '', body text not null default '', picture text not null default '', rule text, zone text not null, next_at integer,
     ping_list integer not null default 0, ping_role integer not null default 0, state text not null, reason text not null default '', fails integer not null default 0,
-    retry_at integer, posts integer not null default 0, variant integer not null default 0, last_at integer, last_message_id text, last_channel_id text,
-    missed_at integer, alert_id text, alert_channel_id text, code_key text, created_at integer not null, updated_at integer not null, updated_by text,
-    primary key (guild_id, id))`,
+    retry_at integer, retry_for integer, posts integer not null default 0, variant integer not null default 0, last_at integer, last_message_id text, last_channel_id text,
+    missed_at integer, alert_id text, alert_channel_id text, code_key text, code_when text, code_zone text, created_at integer not null, updated_at integer not null, updated_by text,
+    unique (guild_id, id))`,
   "create index if not exists announce_posts_due on announce_posts (state, next_at)",
   "create table if not exists announce_drafts (guild_id text not null, user_id text not null, id integer not null, data text not null, expires_at integer not null, primary key (guild_id, user_id))",
-  `create table if not exists announce_reminders (guild_id text not null, id integer not null, user_id text not null, channel_id text not null, text text not null,
+  `create table if not exists announce_reminders (guild_id text not null, id integer primary key autoincrement, user_id text not null, channel_id text not null, text text not null,
     rule text, zone text not null, due_at integer not null, state text not null, message_id text, told integer not null default 1, dm integer not null default 0,
-    created_at integer not null, done_at integer, primary key (guild_id, id))`,
+    created_at integer not null, done_at integer, unique (guild_id, id))`,
   "create index if not exists announce_reminders_user on announce_reminders (guild_id, user_id, state)",
   "create index if not exists announce_reminders_due on announce_reminders (state, due_at)",
   "create table if not exists announce_people (guild_id text not null, user_id text not null, zone text, pings integer not null default 0, updated_at integer not null, primary key (guild_id, user_id))",
@@ -27,9 +27,9 @@ export interface PostRow {
   rule: string | null; zone: string; next_at: number | null; ping_list: number; ping_role: number; state: "scheduled" | "paused" | "sent" | "missed" | "failed" | "deleted";
   /** The last refusal's kind (core's PostProblem), and how many in a row. */
   reason: string; fails: number;
-  /** The occurrence a retry timer is for. */
-  retry_at: number | null; posts: number; variant: number; last_at: number | null; last_message_id: string | null; last_channel_id: string | null;
-  missed_at: number | null; alert_id: string | null; alert_channel_id: string | null; code_key: string | null; created_at: number; updated_at: number; updated_by: string | null;
+  /** When a retry runs, and the occurrence it is for. */
+  retry_at: number | null; retry_for: number | null; posts: number; variant: number; last_at: number | null; last_message_id: string | null; last_channel_id: string | null;
+  missed_at: number | null; alert_id: string | null; alert_channel_id: string | null; code_key: string | null; code_when: string | null; code_zone: string | null; created_at: number; updated_at: number; updated_by: string | null;
 }
 export interface ReminderRow {
   guild_id: string; id: number; user_id: string; channel_id: string; text: string; rule: string | null; zone: string; due_at: number;
@@ -54,11 +54,11 @@ export async function getRow<T>(ctx: Ctx, table: Table, guild: string, id: numbe
   return row ?? null;
 }
 
-/** Insert a row, numbered next in its server: its number. */
+/** Insert a row with a number that is never reused. */
 export async function insertRow(ctx: Ctx, table: Table, guild: string, values: Record<string, SqlValue>): Promise<number> {
   const keys = columns(values);
-  const statement = `insert into ${table} (guild_id, id, ${keys.join(", ")}) values (?, (select coalesce(max(id), 0) + 1 from ${table} where guild_id = ?), ${keys.map(() => "?").join(", ")}) returning id`;
-  const [row] = await ctx.sql.query<{ id: number }>(statement, guild, guild, ...Object.values(values));
+  const statement = `insert into ${table} (guild_id, ${keys.join(", ")}) values (?, ${keys.map(() => "?").join(", ")}) returning id`;
+  const [row] = await ctx.sql.query<{ id: number }>(statement, guild, ...Object.values(values));
   return row!.id;
 }
 
@@ -83,9 +83,9 @@ export async function countRows(ctx: Ctx, count: string, ...params: SqlValue[]):
 
 export async function saveDraft(ctx: Ctx, guild: string, user: string, data: object): Promise<number> {
   const [row] = await ctx.sql.query<{ id: number }>(
-    `insert into announce_drafts (guild_id, user_id, id, data, expires_at) values (?, ?, (select coalesce(max(id), 0) + 1 from announce_drafts where guild_id = ?), ?, ?)
+    `insert into announce_drafts (guild_id, user_id, id, data, expires_at) values (?, ?, ?, ?, ?)
      on conflict (guild_id, user_id) do update set id = excluded.id, data = excluded.data, expires_at = excluded.expires_at returning id`,
-    guild, user, guild, JSON.stringify(data), Date.now() + 86_400_000,
+    guild, user, Date.now(), JSON.stringify(data), Date.now() + 86_400_000,
   );
   return row!.id;
 }

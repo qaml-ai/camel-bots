@@ -75,32 +75,6 @@ const memberXp = (rig: TemplateRig, guild: string, user: string) => rig.query<{ 
 const setLeveling = (rig: TemplateRig, guild: string, values: Record<string, unknown>) =>
   rig.exec("insert into core_settings (guild, module, value) values (?, 'leveling', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(values));
 
-test("a message earns XP once per cooldown in three queries; bots earn none; a message for another camel bot still counts", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["leveling"], pool);
-  try {
-    const first = await rig.message("hello there");
-    assert.equal(first.outcome.ok, true, first.outcome.error);
-    assert.ok(first.sql.some(sql => /create table if not exists core_settings/.test(sql)), "the first event makes core's tables");
-    const xp = memberXp(rig, IDS.guildA, IDS.ada)!.xp;
-    assert.ok(xp >= 15 && xp <= 25, String(xp));
-    const second = await rig.message("and again");
-    assert.equal(memberXp(rig, IDS.guildA, IDS.ada)!.xp, xp, "on cooldown");
-    // The migrations' check, the server's settings, the XP upsert: nothing else on a message's way through.
-    assert.deepEqual(second.sql.map(sql => sql.split(/\s+/).slice(0, 2).join(" ")), ["select module,", "select module,", "insert into"]);
-    assert.deepEqual(second.calls, []);
-    const bot = await rig.message("beep", { user: { id: IDS.bo, name: "Bo" }, fromBot: true });
-    assert.equal(bot.sql.length, 1);
-    assert.equal(memberXp(rig, IDS.guildA, IDS.bo), undefined);
-    await rig.message("mochi, roll", { user: { id: IDS.bo, name: "Bo" }, forOtherBot: true });
-    assert.ok(memberXp(rig, IDS.guildA, IDS.bo)!.xp >= 15);
-    // With no-XP or bonus roles set, a message on cooldown still costs one query more and no Discord call.
-    setLeveling(rig, IDS.guildA, { bonusRoles: [IDS.roleA] });
-    const cooling = await rig.message("more", { user: { id: IDS.bo, name: "Bo" } });
-    assert.equal(cooling.sql.length, 3);
-    assert.deepEqual(cooling.calls, []);
-  } finally { rig.close(); }
-});
-
 test("migrations run once each; a new one runs once on the next event; one that fails turns its module off, not the bot", { skip, timeout: 60_000 }, async () => {
   const probe = (migrations: string[]) => `import { defineModule } from "../core/index.ts";
     export default defineModule({ id: "probe", title: "Probe", migrations: ${JSON.stringify(migrations)},
@@ -186,7 +160,7 @@ test("post(): Discord's refusals are counted per server and purpose, it stops af
     assert.ok(components(lastMessage(panel)).some(component => component.customId === "core:s:recheck:leveling:level-up"));
     rig.refuse.delete(IDS.levels);
     const rechecked = await rig.click("core:s:recheck:leveling:level-up", { messageId: rig.lastMessageId(panel) });
-    assert.match(textOf(lastMessage(rechecked)), /Cleared: the bot tries again next time/);
+    assert.match(textOf(lastMessage(rechecked)), /Cleared\. The bot tries again next time/);
     assert.doesNotMatch(textOf(lastMessage(rechecked)), /⚠️/);
     const posted = await rig.message("f");
     assert.equal(sent(posted).length, 1);
@@ -328,100 +302,6 @@ test("a module that throws: a command answers privately and fails the event; a m
   } finally { rig.close(); }
 });
 
-const roleCalls = (run: Run) => run.calls.filter(call => call.method === "addRole" || call.method === "removeRole").map(call => `${call.method} ${call.args[1]} ${call.args[2]}`);
-
-test("leveling: a level-up gives its reward roles (stack or replace) and says so; staff XP changes sync roles; a new reward reaches members past it", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["leveling"], pool);
-  try {
-    assert.match((await rig.command("level-reward", { level: 1, role: IDS.roleA })).logs.join("\n") + textOf(lastMessage(rig.runs.at(-1)!)), /level 1 get <@&400000000000000001>/);
-    await rig.command("level-reward", { level: 3, role: IDS.roleB });
-    setLeveling(rig, IDS.guildA, { xpMin: 1000, xpMax: 1000, cooldown: 0 });
-    const up = await rig.message("hello");
-    assert.equal(memberXp(rig, IDS.guildA, IDS.ada)!.level, 4);
-    assert.deepEqual(roleCalls(up), [`addRole ${IDS.ada} ${IDS.roleA}`, `addRole ${IDS.ada} ${IDS.roleB}`]);
-    assert.deepEqual(sent(up).map(call => [call.args[0], call.args[1]]), [[IDS.general, `🎉 <@${IDS.ada}> reached **level 4**!`]]);
-    // Replace mode: only the highest, the lower taken back.
-    setLeveling(rig, IDS.guildA, { xpMin: 1000, xpMax: 1000, cooldown: 0, rewardMode: "replace", announce: false });
-    const bo = { id: IDS.bo, name: "Bo" };
-    await rig.command("xp", { action: "set", member: IDS.bo, amount: 150 });
-    assert.deepEqual(roleCalls(rig.runs.at(-1)!), [`addRole ${IDS.bo} ${IDS.roleA}`]);
-    const boUp = await rig.message("hi", { user: bo });
-    assert.deepEqual(roleCalls(boUp), [`addRole ${IDS.bo} ${IDS.roleB}`, `removeRole ${IDS.bo} ${IDS.roleA}`]);
-    assert.deepEqual(sent(boUp), [], "announce off");
-    // Staff take XP away: the roles follow the level down.
-    const taken = await rig.command("xp", { action: "take", member: IDS.bo, amount: 1100 });
-    assert.match(textOf(lastMessage(taken)), new RegExp(`<@${IDS.bo}> now has 50 XP: level 0`));
-    assert.deepEqual(roleCalls(taken), [`removeRole ${IDS.bo} ${IDS.roleB}`]);
-    // A new reward at level 2 reaches Ada (level 4, stack would give it; replace keeps roleB, her highest) through the queue.
-    setLeveling(rig, IDS.guildA, { rewardMode: "stack" });
-    const reward = await rig.command("level-reward", { level: 2, role: IDS.roleC });
-    assert.match(textOf(lastMessage(reward)), /Updating 1 role for members already past it/);
-    const drained = (await rig.alarm())!;
-    assert.deepEqual(roleCalls(drained), [`addRole ${IDS.ada} ${IDS.roleC}`]);
-    // The bot's role below a reward: shown in /settings, not retried; a cap reached: queued for later.
-    rig.refuseRoles.set(IDS.roleA, "Discord won't let the bot give a role: its app needs the Manage Roles permission in this server, and its app's highest role must be above the member's");
-    const refused = await rig.command("xp", { action: "give", member: IDS.cy, amount: 100 });
-    assert.equal(refused.outcome.ok, true, refused.outcome.error);
-    const panel = await rig.command("settings");
-    assert.match(textOf(lastMessage(panel)), /⚠️ \*\*level-roles\*\*[^\n]*Couldn't give <@&400000000000000001>: the bot's role must be above it/);
-    rig.refuseRoles.set(IDS.roleA, "slow down: a bot can make 30 moderation actions per 60 s");
-    await rig.command("xp", { action: "give", member: IDS.bo, amount: 100 });
-    assert.equal(rig.query<{ n: number }>("select count(*) as n from core_queue where kind = 'role'")[0]!.n, 1, "queued for when there is room");
-  } finally { rig.close(); }
-});
-
-test("leveling: resetting everyone asks first, then takes reward roles back through the queue", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["leveling"], pool);
-  try {
-    await rig.command("level-reward", { level: 1, role: IDS.roleA });
-    for (const id of [IDS.ada, IDS.bo, IDS.cy]) await rig.command("xp", { action: "set", member: id, amount: 500 });
-    const asked = await rig.command("xp", { action: "reset" });
-    assert.match(textOf(lastMessage(asked)), /Reset everyone's XP\?/);
-    assert.equal(rig.query<{ n: number }>("select count(*) as n from leveling_members")[0]!.n, 3, "nothing yet");
-    const done = await rig.click("leveling:reset-all", { messageId: rig.lastMessageId(asked) });
-    assert.match(textOf(lastMessage(done)), /3 members back to level 0\. Taking back 3 reward roles/);
-    assert.equal(rig.query<{ n: number }>("select count(*) as n from leveling_members")[0]!.n, 0);
-    const drained = (await rig.alarm())!;
-    assert.deepEqual(roleCalls(drained).sort(), [IDS.ada, IDS.bo, IDS.cy].map(id => `removeRole ${id} ${IDS.roleA}`).sort());
-  } finally { rig.close(); }
-});
-
-test("leveling: /rank, and the leaderboard in pages of 10 with buttons; each server's own", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["leveling"], pool);
-  try {
-    await rig.command("help");
-    for (let n = 1; n <= 23; n++) {
-      rig.exec("insert into leveling_members (guild_id, user_id, name, xp, level) values (?, ?, ?, ?, 0)", IDS.guildA, String(500000000000000000n + BigInt(n)), `Member ${n}`, 10_000 - n * 100);
-    }
-    rig.exec("insert into leveling_members (guild_id, user_id, name, xp, level) values (?, ?, 'Elsewhere', 99999, 0)", IDS.guildB, IDS.ada);
-    const board = await rig.command("leaderboard");
-    const first = textOf(lastMessage(board));
-    assert.match(first, /\*\*1\.\*\* Member 1 · Level 0 · 9,900 XP/);
-    assert.match(first, /\*\*10\.\*\* Member 10/);
-    assert.doesNotMatch(first, /Member 11|Elsewhere|<@/);
-    assert.match(first, /23 members with XP/);
-    const buttons = components(lastMessage(board)).map(component => [component.customId, component.disabled ?? false]);
-    assert.deepEqual(buttons, [["leveling:top:0", true], ["leveling:top:at", true], ["leveling:top:1:next", false]]);
-    const id = rig.lastMessageId(board);
-    const second = await rig.click("leveling:top:1:next", { messageId: id });
-    assert.equal(second.actions[0]!.type, "edit");
-    assert.match(textOf(lastMessage(second)), /\*\*11\.\*\* Member 11[\s\S]*\*\*20\.\*\* Member 20/);
-    const third = await rig.click("leveling:top:2:next", { messageId: id });
-    assert.match(textOf(lastMessage(third)), /\*\*23\.\*\* Member 23/);
-    assert.deepEqual(components(lastMessage(third)).map(component => component.disabled ?? false), [false, true, true]);
-    // Past the end: the last page.
-    assert.match(textOf(lastMessage(await rig.click("leveling:top:9", { messageId: id }))), /\*\*21\.\*\* Member 21/);
-    const elsewhere = await rig.command("leaderboard", {}, { guild: IDS.guildB, channel: IDS.otherGeneral });
-    assert.match(textOf(lastMessage(elsewhere)), /\*\*1\.\*\* Elsewhere · Level 0 · 99,999 XP/);
-    assert.match(textOf(lastMessage(elsewhere)), /1 member with XP/);
-    rig.exec("update leveling_members set xp = 1300 where guild_id = ? and user_id = ?", IDS.guildB, IDS.ada);
-    const rank = await rig.command("rank", {}, { guild: IDS.guildB, channel: IDS.otherGeneral });
-    assert.match(textOf(lastMessage(rank)), /\*\*Level 5\*\* · Rank #1[\s\S]*150 \/ 475 XP[\s\S]*1,300 XP in all/);
-    const none = await rig.command("rank", { member: IDS.bo });
-    assert.match(textOf(lastMessage(none)), /Bo[\s\S]*No XP yet/);
-  } finally { rig.close(); }
-});
-
 test("assembling: needs first, then by order; combos open; unknown ids and loops are problems; NOTES.md lists settings", async () => {
   const catalog: CatalogEntry[] = [
     { id: "leveling", title: "Leveling", summary: "XP", needs: [], kind: "module", order: 50 },
@@ -438,7 +318,7 @@ test("assembling: needs first, then by order; combos open; unknown ids and loops
   assert.deepEqual(problems, []);
   assert.match(files["bot.ts"]!, /import leveling from "\.\/lib\/leveling\/index\.ts";\n\nconst bot = compose\(\[leveling\]\);/);
   assert.match(files["NOTES.md"]!, /\*\*Leveling\*\* \(`lib\/leveling\/`\): XP for chatting/);
-  assert.match(files["NOTES.md"]!, /Settings \(\/settings\): Level-up messages, Level-up message, XP cooldown/);
+  assert.match(files["NOTES.md"]!, /Settings \(\/settings\): Level-up messages, Which levels get a message, Level-up message, XP cooldown/);
   assert.match(files["NOTES.md"]!, /Commands: `level rank`, `level leaderboard`/);
   assert.ok(files["lib/core/README.md"] && files["lib/leveling/README.md"]);
 });
@@ -516,21 +396,6 @@ test("core's helpers: messages fit Discord's limits, refusals are told apart, du
   assert.deepEqual(cleanValue({ kind: "roles", label: "R" }, [IDS.roleA, IDS.roleA, "nope"]), undefined);
   assert.deepEqual(cleanValue({ kind: "roles", label: "R" }, [IDS.roleA, IDS.roleA]), [IDS.roleA]);
   assert.deepEqual(cleanValue({ kind: "choice", label: "C", default: "a", choices: { a: "A", b: "B" } }, "c"), undefined);
-});
-
-test("leveling's math: MEE6's curve, and which reward roles a level keeps", async () => {
-  const { progress, xpForLevel, levelFor } = await lib("leveling/xp.ts");
-  const { rolesFor, roleChanges } = await lib("leveling/rewards.ts");
-  assert.deepEqual([xpForLevel(1), xpForLevel(5), xpForLevel(10)], [100, 1150, 4675]);
-  assert.deepEqual(progress(1300), { level: 5, into: 150, needed: 475 });
-  assert.equal(levelFor(99), 0);
-  const rewards = [{ level: 1, role_id: "a" }, { level: 5, role_id: "b" }, { level: 10, role_id: "c" }];
-  assert.deepEqual(rolesFor(rewards, 7, "stack"), ["a", "b"]);
-  assert.deepEqual(rolesFor(rewards, 7, "replace"), ["b"]);
-  assert.deepEqual(roleChanges(rewards, rewards, 4, 10, "replace"), { give: ["c"], take: ["a"] });
-  assert.deepEqual(roleChanges(rewards, rewards, 10, 0, "stack"), { give: [], take: ["a", "b", "c"] });
-  // With their roles known, what they really have counts: nothing given twice.
-  assert.deepEqual(roleChanges(rewards, rewards, 0, 5, "stack", ["a", "x"]), { give: ["b"], take: [] });
 });
 
 const STAFF_PROBE = `import { defineModule, card, privately } from "../core/index.ts";

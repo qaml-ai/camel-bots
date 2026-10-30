@@ -2,12 +2,12 @@
 // it will look, where it posts, the reminder before it, the channel check). Post it checks the channel again (no
 // same-channel pass: reminders and card edits come later, from timers), saves the event, then posts the card.
 import type { Ctx, InteractionEvent, Message } from "camel-bots";
-import { COLORS, channelMention, idParts, parseWhen, roleMention, timestamp, zonedParts, type When } from "../core/index.ts";
+import { COLORS, channelMention, idParts, parseWhen, timestamp, zonedParts, type When } from "../core/index.ts";
 import { DEFAULT_TIME, EVENT_LENGTH, MAX_EVENTS, TEXT } from "./config.ts";
-import type { EventsCore } from "./settings.ts";
+import { pingRoleOf, type EventsCore } from "./settings.ts";
 import { deleteEvent, getDraft, getEvent, insertEvent, patchEvent, saveDraft, updateDraft, type EventRow } from "./store.ts";
 import { arm } from "./timeline.ts";
-import { button, channelSelect, checkChannel, checkLine, clockText, describeRule, eventCard, jump, named, panel, passes, row, say, show, zoneName, zoneSelect } from "./views.ts";
+import { button, channelSelect, checkChannel, checkLine, clockText, describeRule, eventCard, jump, named, panel, passes, postTo, quietTitle, row, say, show, zoneName, zoneSelect } from "./views.ts";
 
 /** What plan's form said (every field optional, since Change opens the same form), and the preview's choices since. */
 interface EventDraft { title: string; when: string; where: string; details: string; spots: string; channel: string; home: string; remind: string; ampm?: "am" | "pm"; role?: boolean }
@@ -37,38 +37,39 @@ export async function planForm(event: InteractionEvent, ctx: Ctx, core: EventsCo
     title: keepOr(f.title, ""), when: keepOr(f.when, ""), where: keepOr(f.where, ""), details: keepOr(f.details, ""), spots: f.spots?.trim() ?? "",
     channel: settings.eventChannel ?? event.channel, home: event.channel, remind: settings.eventReminder,
   };
-  await ctx.reply(await preview(ctx, core, guild, await saveDraft(ctx, guild, event.user.id, "event", draft), draft, event.user.id));
+  await ctx.reply(await preview(ctx, core, guild, await saveDraft(ctx, guild, event.user.id, "event", draft), draft, event.user.id, event.user.name));
 }
 
 /** A draft as the event it would be (shown in the preview, and saved). */
-function asEvent(draft: EventDraft, when: When, host: string, role: boolean): Omit<EventRow, "guild_id" | "id"> {
+function asEvent(draft: EventDraft, when: When, host: string, name: string, role: boolean): Omit<EventRow, "guild_id" | "id"> {
   const now = Date.now();
   return {
-    channel_id: draft.channel, message_id: null, home_channel_id: draft.home, host_id: host, title: draft.title.slice(0, 100), details: draft.details.slice(0, 1_000),
+    channel_id: draft.channel, message_id: null, home_channel_id: draft.home, host_id: host, host_name: name, title: quietTitle(draft.title.slice(0, 100)), details: draft.details.slice(0, 1_000),
     place: draft.where.slice(0, 100), starts_at: when.at, ends_at: when.at + (when.length ?? EVENT_LENGTH), zone: when.zone, spots: spotsOf(draft.spots, null), remind: draft.remind,
-    rule: when.repeat ? JSON.stringify(when.repeat) : null, series_id: 0, next_step: null, next_at: null, state: "scheduled", card_gone: 0, ping_role: role ? 1 : 0,
+    rule: when.repeat ? JSON.stringify(when.repeat) : null, series_id: 0, series_at: null, series_zone: null, series_len: null, next_step: null, next_at: null, state: "scheduled", card_gone: 0, ping_role: role ? 1 : 0,
     next_id: null, created_at: now, updated_at: now,
   };
 }
 
 /** The preview: the card as it will look, then where and when, the reminder, the checks, and the buttons. */
-async function preview(ctx: Ctx, core: EventsCore, guild: string, n: number, draft: EventDraft, host: string): Promise<Message> {
+async function preview(ctx: Ctx, core: EventsCore, guild: string, n: number, draft: EventDraft, host: string, name: string): Promise<Message> {
   const id = `events:e:${n}`;
   const change = button(`${id}:change`, TEXT.change, "secondary", { modal: "events-event" });
   if (!draft.title || !draft.when) return panel(draft.title ? TEXT.needWhen : TEXT.needName, [row({ ...change, label: TEXT.tryAgain, style: "primary" }, button(`${id}:cancel`, TEXT.cancel))]);
   const settings = await core.settings(guild);
   const zone = await core.timezone(guild);
-  const askZone = zone === "UTC" && !(await ctx.kv.get(`events:utc:${guild}`));
+  const noZone = zone === "UTC" && !(await ctx.kv.get(`events:utc:${guild}`));
+  const askZone = noZone && await core.isStaff(guild, host);
   const { when, error } = readEventTime(draft.when, zone, draft.ampm);
   if (!when) return panel(error!, [row({ ...change, style: "primary" }, button(`${id}:cancel`, TEXT.cancel))]);
-  const check = await checkChannel(ctx, guild, draft.channel);
-  const role = settings.pingRole && (draft.role ?? true) ? settings.pingRole : null;
-  const card = eventCard({ guild_id: guild, id: 0, ...asEvent(draft, when, host, !!role) }, [], { preview: true, role }) as { layout: never[] };
+  const check = await checkChannel(ctx, core, guild, draft.channel);
+  const role = pingRoleOf(settings) && (draft.role ?? true) ? pingRoleOf(settings) : null;
+  const card = eventCard({ guild_id: guild, id: 0, ...asEvent(draft, when, host, name, !!role) }, [], { preview: true }) as { layout: never[] };
   const lines = [
     say(TEXT.postsIn, { channel: channelMention(draft.channel), remind: (TEXT.remindChoices[draft.remind] ?? "").toLowerCase() }) + (when.repeat ? say(TEXT.repeats, { rule: describeRule(when.repeat) }) : ""),
-    askZone ? TEXT.noZone : say(TEXT.zoneLine, { zone: zoneName(when.zone), clock: timestamp(when.at, "t") }),
+    noZone ? (askZone ? TEXT.noZone : TEXT.noZoneMember) : say(TEXT.zoneLine, { zone: zoneName(when.zone), clock: timestamp(when.at, "t") }),
     checkLine(check, draft.channel),
-    role ? say(TEXT.pingsRole, { role: roleMention(role) }) : "",
+    role ? TEXT.pingsRole : "",
   ];
   const hour = when.ambiguous ? zonedParts(when.at, when.zone) : null;
   const options = Object.entries(TEXT.remindChoices).map(([value, label]) => ({ label, value }));
@@ -78,7 +79,7 @@ async function preview(ctx: Ctx, core: EventsCore, guild: string, n: number, dra
     row({ type: "select", customId: `${id}:remind`, placeholder: TEXT.remindChoices[draft.remind] ?? "", options }),
     ...(askZone ? [zoneSelect(`${id}:zone`)] : []),
     row(passes(check) ? button(`${id}:post`, TEXT.postIt, "primary") : button(`${id}:check`, TEXT.checkAgain, "primary"), change, button(`${id}:cancel`, TEXT.cancel)),
-    row(hour && button(`${id}:flip`, say(TEXT.makeIt, { time: clockText(`${(hour.hour + 12) % 24}:${hour.minute}`) })), !!settings.pingRole && button(`${id}:role`, say(TEXT.rolePing, { state: role ? TEXT.on : TEXT.off }))),
+    row(hour && button(`${id}:flip`, say(TEXT.makeIt, { time: clockText(`${(hour.hour + 12) % 24}:${hour.minute}`) })), !!pingRoleOf(settings) && button(`${id}:role`, say(TEXT.rolePing, { state: role ? TEXT.on : TEXT.off }))),
   ].filter(component => component.type !== "row" || component.components.length);
   return { layout: [...card.layout, { type: "container", accentColor: COLORS.muted, components: controls as never }], ephemeral: true };
 }
@@ -95,13 +96,13 @@ export async function draftClick(event: InteractionEvent, ctx: Ctx, core: Events
     return void (await show(event, ctx, panel(TEXT.notPosted)));
   }
   if (action === "post") return postEvent(event, ctx, core, Number(n), draft);
-  if (action === "check") await checkChannel(ctx, guild, draft.channel, true);
+  if (action === "check") await checkChannel(ctx, core, guild, draft.channel, true);
   if (action === "chan" && value) draft.channel = value;
   if (action === "remind" && value) draft.remind = value;
   if (action === "flip") draft.ampm = (draft.ampm ?? "pm") === "pm" ? "am" : "pm";
   if (action === "role") draft.role = !(draft.role ?? true);
   // Picking a zone sets the server's (core keeps it); When is read again in it.
-  if (action === "zone" && value) {
+  if (action === "zone" && value && await core.isStaff(guild, user)) {
     await core.setGeneral(guild, "timezone", value);
     if (value === "UTC") await ctx.kv.set(`events:utc:${guild}`, true);
   }
@@ -111,7 +112,7 @@ export async function draftClick(event: InteractionEvent, ctx: Ctx, core: Events
     if (f.when?.trim()) Object.assign(draft, { when: f.when.trim(), ampm: undefined });
   }
   await updateDraft(ctx, guild, user, "event", draft);
-  await show(event, ctx, await preview(ctx, core, guild, Number(n), draft, user));
+  await show(event, ctx, await preview(ctx, core, guild, Number(n), draft, user, event.user.name));
 }
 
 /** Post it: checked again, saved, then the card posted (a card Discord refuses saves nothing). */
@@ -119,18 +120,19 @@ async function postEvent(event: InteractionEvent, ctx: Ctx, core: EventsCore, n:
   const guild = event.guild!;
   const settings = await core.settings(guild);
   const { when } = readEventTime(draft.when, await core.timezone(guild), draft.ampm);
-  const again = async (notice?: string) => void (await show(event, ctx, notice ? panel(notice, [row(button(`events:e:${n}:check`, TEXT.checkAgain, "primary"))]) : await preview(ctx, core, guild, n, draft, event.user.id)));
-  if (!when || !passes(await checkChannel(ctx, guild, draft.channel))) return again();
+  const again = async (notice?: string) => void (await show(event, ctx, notice ? panel(notice, [row(button(`events:e:${n}:check`, TEXT.checkAgain, "primary"))]) : await preview(ctx, core, guild, n, draft, event.user.id, event.user.name)));
+  if (!when || !passes(await checkChannel(ctx, core, guild, draft.channel))) return again();
   const [{ n: planned } = { n: 0 }] = await ctx.sql.query<{ n: number }>("select count(*) as n from events_events where guild_id = ? and state in ('scheduled', 'live')", guild);
   if (planned >= MAX_EVENTS) return void (await show(event, ctx, panel(named(core, TEXT.tooMany))));
-  const role = settings.pingRole && (draft.role ?? true) ? settings.pingRole : null;
-  const id = await insertEvent(ctx, guild, asEvent(draft, when, event.user.id, !!role));
+  const role = pingRoleOf(settings) && (draft.role ?? true) ? pingRoleOf(settings) : null;
+  const id = await insertEvent(ctx, guild, asEvent(draft, when, event.user.id, event.user.name, !!role));
   await patchEvent(ctx, guild, id, { series_id: id });
   const saved = (await getEvent(ctx, guild, id))!;
-  const sent = await core.post({ guild, channel: saved.channel_id, purpose: `event-${id}` }, eventCard(saved, [], { role }));
+  const sent = await postTo(core, { guild, channel: saved.channel_id, purpose: `event-${id}` }, eventCard(saved, [], { role }));
   if (!sent.ok) {
     await deleteEvent(ctx, guild, id);
-    return again(`⚠️ ${sent.text}`);
+    await core.problem(guild, `event-${id}`, null);
+    return again(sent.problem === "busy" ? TEXT.checkPost : `⚠️ ${sent.text}`);
   }
   await patchEvent(ctx, guild, id, { message_id: sent.id });
   await arm(ctx, core, { ...saved, message_id: sent.id });

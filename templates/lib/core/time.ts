@@ -9,7 +9,8 @@ export interface LocalTime { year: number; month: number; day: number; hour: num
 
 /** A repeat at a wall-clock time in a zone ("09:00"), or every N hours from an anchor (absolute, so it never drifts). */
 export type Repeat =
-  | { kind: "daily"; time: string }
+  /** `every` 2-60: every so many days (2: every other day), counted from `anchor`'s day, at the same wall-clock time. */
+  | { kind: "daily"; time: string; every?: number; anchor?: number }
   | { kind: "weekdays"; time: string }
   /** `days`: 0 (Sunday) to 6. `every` 2: every other week, counted from `anchor`'s week (epoch ms). */
   | { kind: "weekly"; time: string; days: readonly number[]; every?: 1 | 2; anchor?: number }
@@ -96,16 +97,20 @@ export function nextRepeat(repeat: Repeat, after: number, zone: string): number 
   }
   const [hour, minute] = clock(repeat.time);
   const start = zonedParts(after, zone);
-  const anchor = repeat.kind === "weekly" && repeat.every === 2 && repeat.anchor !== undefined ? zonedParts(repeat.anchor, zone) : null;
-  const anchorWeek = anchor ? weekNumber(dayNumber(anchor.year, anchor.month, anchor.day)) : null;
-  // Two months of days covers every rule (a monthly day 31, every other week).
+  // Every other week, or every N days: counted from the anchor's day (in the zone).
+  const cycle = repeat.kind === "weekly" || repeat.kind === "daily" ? { every: repeat.every ?? 1, anchor: repeat.anchor } : { every: 1, anchor: undefined };
+  const every = cycle.every > 1 && cycle.anchor !== undefined ? cycle.every : 0;
+  const anchor = every ? zonedParts(cycle.anchor!, zone) : null;
+  const anchorDay = anchor ? dayNumber(anchor.year, anchor.month, anchor.day) : 0;
+  // Two months of days covers every rule (a monthly day 31, every other week, every 60 days).
   for (let offset = 0; offset < 64; offset++) {
     const date = new Date(Date.UTC(start.year, start.month - 1, start.day + offset));
     const [year, month, day, weekday] = [date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), date.getUTCDay()];
     if (repeat.kind === "weekdays" && (weekday === 0 || weekday === 6)) continue;
+    if (repeat.kind === "daily" && every && (dayNumber(year, month, day) - anchorDay) % every !== 0) continue;
     if (repeat.kind === "weekly") {
       if (!repeat.days.includes(weekday)) continue;
-      if (anchorWeek !== null && (weekNumber(dayNumber(year, month, day)) - anchorWeek) % 2 !== 0) continue;
+      if (anchor && (weekNumber(dayNumber(year, month, day)) - weekNumber(anchorDay)) % every !== 0) continue;
     }
     if (repeat.kind === "monthly") {
       const last = new Date(Date.UTC(year, month, 0)).getUTCDate();

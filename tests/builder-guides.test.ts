@@ -414,7 +414,6 @@ test("the templates guide is the module contract for changing a composed bot; of
 
 test("nothing the builder reads names a template marked \"offered\": false (they are not for builders yet)", () => {
   const unoffered = readCatalog().filter(entry => entry.offered === false).map(entry => entry.id);
-  assert.ok(unoffered.includes("leveling"));
   const texts = [
     ...topicNames().flatMap(topic => (["builder", "worker"] as const).map(who => [`guide ${topic} (${who})`, readGuide(topic, who)] as const)),
     ["prompt", BUILDER_INSTRUCTIONS], ["worker prompt", WORKER_INSTRUCTIONS], ["lean prompt", LEAN_BUILDER_INSTRUCTIONS], ["lean worker prompt", LEAN_WORKER_INSTRUCTIONS],

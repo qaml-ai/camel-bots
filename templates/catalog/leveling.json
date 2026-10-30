@@ -4,6 +4,5 @@
   "summary": "XP for chatting with a cooldown, levels, level-up messages, role rewards, /rank and a paged leaderboard, staff XP commands.",
   "needs": [],
   "kind": "module",
-  "order": 50,
-  "offered": false
+  "order": 50
 }

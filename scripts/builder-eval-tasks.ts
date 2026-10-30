@@ -445,6 +445,86 @@ export function templateTasks({ call }: EvalEnv): Record<string, Task> {
         ];
       },
     },
+    // leveling: the preview can't reach real role order or a long chat reaching a reward; it checks XP and reward setup.
+    tleveling: {
+      pick: newest,
+      prompt: "Levels for my server. People earn XP for chatting and level up, reaching a level can give them a role, and there's a rank command and a leaderboard." + ASK,
+      followups: [],
+      async check({ cookie, bot, preview, reset, templates }) {
+        const commands = await commandsOf(call, cookie, bot);
+        const named = (name: string) => commands.find(entry => entry.name === name);
+        await reset();
+        const said = await preview({ kind: "message", content: "Anyone up for a game tonight?", as: "alex" });
+        const rank = named("rank") ? await preview({ kind: "command", command: "rank", as: "alex" }) : null;
+        const board = named("leaderboard") ? await preview({ kind: "command", command: "leaderboard", as: "alex" }) : null;
+        const reward = named("level-reward");
+        const given = { level: 1, role: "Member" };
+        const set = reward ? await preview({ kind: "command", command: "level-reward", options: previewOptions(reward, given) }) : null;
+        const refused = reward ? await preview({ kind: "command", command: "level-reward", options: previewOptions(reward, given), as: "alex" }) : null;
+        return [
+          gradeUsesTemplate(templates, "leveling"),
+          { name: "chatting earns alex XP shown by rank", pass: ok(said) && ok(rank) && namesAlex(texts(rank)) && /\b[1-9]\d*\s+XP\b/i.test(texts(rank)) && !/\bno XP\b/i.test(texts(rank)), detail: `${short(said)} / ${short(rank)}` },
+          { name: "the leaderboard names alex", pass: ok(board) && namesAlex(texts(board)), detail: short(board) },
+          { name: "staff can set a role reward for level 1", pass: ok(set) && /\blevel\s+1\b/i.test(texts(set)) && /reward|reaching|gets?|receive|gives?/i.test(texts(set)) && /<@&|\bMember\b/i.test(texts(set)), detail: short(set) },
+          { name: "only staff can set a level reward", pass: !!refused && refusedToMember(refused), detail: short(refused) },
+        ];
+      },
+    },
+    // announce: the preview submits forms and saves schedules, but can't reach their delivery in Discord hours later.
+    tannounce: {
+      pick: newest,
+      prompt: "Announcements for my server. Staff schedule posts for a channel, once or repeating, and members can set themselves reminders." + ASK,
+      followups: [],
+      async check({ cookie, bot, preview, reset, templates }) {
+        const commands = await commandsOf(call, cookie, bot);
+        const named = (name: string) => commands.find(entry => entry.name === name);
+        await reset();
+        const post = named("post");
+        const draft = post?.modal ? await preview({ kind: "interaction", customId: post.name, fields: { text: "Meet at the old lighthouse", when: "in 2 hours" } }) : null;
+        const schedule = draft ? buttons(draft).find((entry: any) => /schedule|:send\b/i.test(`${entry.label} ${entry.customId}`)) : undefined;
+        const saved = schedule ? await preview({ kind: "interaction", customId: schedule.customId, ...(schedule.messageId ? { messageId: schedule.messageId } : {}) }) : null;
+        const posts = named("posts") ? await preview({ kind: "command", command: "posts" }) : null;
+        const refused = post ? await preview({ kind: "command", command: post.name, as: "alex" }) : null;
+        const remind = named("remind");
+        const set = remind ? await preview({ kind: "command", command: remind.name, options: previewOptions(remind, { when: "in 2 hours", what: "Bring the lantern" }), as: "alex" }) : null;
+        const reminders = named("reminders") ? await preview({ kind: "command", command: "reminders", as: "alex" }) : null;
+        return [
+          gradeUsesTemplate(templates, "announce"),
+          { name: "post opens a form for staff and previews a Schedule button", pass: !!post?.modal && ok(draft) && !!schedule && /old lighthouse/i.test(texts(draft)), detail: short(draft) },
+          { name: "Schedule saves the post and posts lists it", pass: ok(saved) && /scheduled|saved|set/i.test(texts(saved)) && ok(posts) && /old lighthouse/i.test(texts(posts)), detail: `${short(saved)} / ${short(posts)}` },
+          { name: "only staff can write a post", pass: !!refused && refusedToMember(refused), detail: short(refused) },
+          { name: "alex can set a reminder", pass: ok(set) && /remind you|reminder.*(set|saved)|got it/i.test(texts(set)), detail: short(set) },
+          { name: "alex's reminders list what they asked for", pass: ok(reminders) && /bring the lantern/i.test(texts(reminders)), detail: short(reminders) },
+        ];
+      },
+    },
+    // events: the preview can't reach attendance or reminders hours later; it posts a card and takes one RSVP.
+    tevents: {
+      pick: newest,
+      prompt: "Event sign-ups for my server. Staff plan a game night with a time and a number of spots, and people press a button to say they're going. If it fills up there's a waiting list." + ASK,
+      followups: [],
+      async check({ cookie, bot, preview, reset, templates }) {
+        const commands = await commandsOf(call, cookie, bot);
+        const named = (name: string) => commands.find(entry => entry.name === name);
+        await reset();
+        const plan = named("plan");
+        const draft = plan?.modal ? await preview({ kind: "interaction", customId: plan.name, fields: { title: "Game night", when: "in 2 hours", spots: "2" } }) : null;
+        const post = draft ? buttons(draft).find((entry: any) => /post|publish/i.test(`${entry.label} ${entry.customId}`)) : undefined;
+        const posted = post ? await preview({ kind: "interaction", customId: post.customId, ...(post.messageId ? { messageId: post.messageId } : {}) }) : null;
+        const going = posted ? buttons({ actions: (posted.actions ?? []).filter((action: any) => action.type === "send") }).find((entry: any) => /going|join|rsvp/i.test(`${entry.label} ${entry.customId}`)) : undefined;
+        const joined = going ? await preview({ kind: "interaction", customId: going.customId, as: "alex", ...(going.messageId ? { messageId: going.messageId } : {}) }) : null;
+        const upcoming = named("upcoming") ? await preview({ kind: "command", command: "upcoming", as: "alex" }) : null;
+        const refused = plan ? await preview({ kind: "command", command: plan.name, as: "alex" }) : null;
+        return [
+          gradeUsesTemplate(templates, "events"),
+          { name: "plan opens a form for staff and previews a button to post the card", pass: !!plan?.modal && ok(draft) && !!post && /game night/i.test(texts(draft)), detail: short(draft) },
+          { name: "the posted event card has a Going button", pass: ok(posted) && has(posted, "send") && !!going && /game night/i.test(texts(posted)), detail: short(posted) },
+          { name: "alex's Going press is answered", pass: ok(joined) && has(joined, "reply") && texts(joined).length > 0, detail: short(joined) },
+          { name: "members can see the event in upcoming", pass: ok(upcoming) && /game night/i.test(texts(upcoming)), detail: short(upcoming) },
+          { name: "only staff can plan an event", pass: !!refused && refusedToMember(refused), detail: short(refused) },
+        ];
+      },
+    },
     // games (trivia, counting and dice together): the preview can't reach members taking turns in a counting channel for
     // long, or a whole trivia round of 10 questions, so it plays the first question of one, counts 1 and 2, and rolls.
     tgames: {
