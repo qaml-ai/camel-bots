@@ -73,8 +73,8 @@ as a commit starting "WIP (<module>)", which may not build.
   - trivia gets 90 KB of bank data on top;
   - the tier (90/60/45 KB) is the target critics use;
   - the commonest all-in-one must leave 64 KB of the 1 MB.
-- **Merged modules:** leveling (built and reference), moderation + logs, tickets, welcome, the character, giveaways
-  and voice (passed their ship reviews), plus announce, events and core's `when.ts` (merged before their critic fixes).
+- **Merged modules:** leveling (built and reference), moderation + logs, tickets, welcome, the character, the help
+  desk, giveaways and voice (passed their ship reviews), plus announce, events and core's `when.ts` (merged before their critic fixes).
 
 ## Modules
 
@@ -83,7 +83,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | moderation + logs | a4c9bade3a9446dca (was a4ba5b4583cd5eb8c, adb149df2276f4729, ae7ddddc2d917711d) | 213,905 B of 215,040; logs 15.2 KB | 33 + 33 + 19 + 16, logs 11 | **Shipped: merged** (f0708f74), tests pass on the templates branch. Rules import cut; punycode not decoded | In PR 1 |
 | tickets | aad723ea6db141858 (was a41abe570d3d44585, a1d7a78dba5f34cc3, a3fb922212ee316df) | 132.0 KB | 18 + 20 + 23 + 10 | **Shipped: merged** (efaecb90), tests pass on the templates branch. N2 left: a busy retry asks the AI for the summary again | In PR 1 |
 | character | ab4c8e20719f9ec04 (was aa832c317a0217d4c and four before) | 104 KB | 19 + 23 + 26 + 14 + 32 + 38 | **Shipped: merged** (925f6ce9, `crisis_owed` in the create 4a4c9879); tests pass on the templates branch | In PR 1 |
-| helpdesk | a00ad22cfc5024721 (was a51976daf5299a899 and two before) | 136.3 KB | 21 + 44 + 28 + 11 | Merged (1b683ded). Throttle review: ship after 3 fixes (a gated follow-up, staff pings in a flood, copy). **Fixes running** (Sonnet) | Merge the follow-up |
+| helpdesk | a00ad22cfc5024721 (was a51976daf5299a899 and two before) | 137.1 KB | 21 + 44 + 28 + 14 + 3 | **Shipped: merged** (1b683ded, throttle follow-up b18d8360); tests pass on the templates branch. Threads and the owner DM wait on platform asks 28 | In PR 1 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
 | giveaways | a0786a4499c3d9ad9 (was a30df6377e926a470, ab24e5b74d4c8e0df, a2c125bb371661b22) | ~77 KB | 23 + 13 + 16 | **Shipped: merged** (adc305c9). A draw stops at 100 picks a run (about 415 calls) and goes on in a timer | In PR 1 |
 | voice | a66861cd8cc9bce58 (was a22e29546e19740a4, a9fec3989ae1c0976) | 73.7 KB | 22 + 22 + 20 | **Shipped: merged** (1eec4c37); tests pass on the templates branch. Unaddressed speech unchecked (founder question) | In PR 1 |
