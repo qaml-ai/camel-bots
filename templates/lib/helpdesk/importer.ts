@@ -31,25 +31,29 @@ function fitPieces(title: string, body: string, also = ""): Piece[] {
   return parts.map((text, index) => ({ title: index ? fitText(`${title} (${index + 1})`, 100) : title, body: fitText(text, LIMITS.noteChars), also }));
 }
 
+/** Text under a heading or numbered item is a note however short ("1. No ads."); text with neither needs this many characters. */
+const MIN_PLAIN_CHARS = 20;
+
 /**
- * A message's notes: a note per heading (`#`, `##`, a whole **bold** line), else per numbered item ("1." or "Rule 1",
- * titled "Rule 3: …"), else one note titled by its first line. Pieces under 20 characters are skipped.
+ * A message's notes: a note per heading (`#`, `##`, a whole **bold** line, a FAQ's "Q:"), else per numbered item ("1."
+ * or "Rule 1", titled "Rule 3: …"), else one note titled by its first line. Text under a heading or item is kept
+ * however short; loose text under 20 characters is skipped (chatter, an intro like "Server rules").
  */
 export function splitNotes(text: string): Piece[] {
   const lines = text.replace(/\r/g, "").split("\n");
   const headings = lines.some(line => HEADING.test(line));
   const numbered = !headings && lines.filter(line => NUMBERED.test(line)).length >= 2;
-  const sections: Array<{ title: string; body: string[]; size: number }> = [{ title: "", body: [], size: 0 }];
+  const sections: Array<{ title: string; body: string[] }> = [{ title: "", body: [] }];
   for (const line of lines) {
     const heading = headings ? HEADING.exec(line) : null;
     const item = numbered ? NUMBERED.exec(line) : null;
-    if (heading) sections.push({ title: plainTitle(heading[1] ?? heading[2] ?? heading[3] ?? ""), body: [], size: line.length });
-    else if (item) sections.push({ title: fillTemplate(COPY.ruleTitle, { n: item[1]!, words: plainTitle(item[2]!).split(" ").slice(0, 6).join(" ") }), body: [item[2]!], size: line.length });
+    if (heading) sections.push({ title: plainTitle(heading[1] ?? heading[2] ?? heading[3] ?? ""), body: [] });
+    else if (item) sections.push({ title: fillTemplate(COPY.ruleTitle, { n: item[1]!, words: plainTitle(item[2]!).split(" ").slice(0, 6).join(" ") }), body: [item[2]!] });
     else sections[sections.length - 1]!.body.push(line.replace(/^\s*a\s*:\s*/i, ""));
   }
   return sections.flatMap(section => {
     const body = section.body.join("\n").trim();
-    return body && section.size + body.length + 1 >= 20 ? fitPieces(section.title || plainTitle(body.split("\n")[0]!), body) : [];
+    return body && (section.title || body.length >= MIN_PLAIN_CHARS) ? fitPieces(section.title || plainTitle(body.split("\n")[0]!), body) : [];
   });
 }
 

@@ -150,4 +150,33 @@ test("S3. cleanAnswer: people are removed, @everyone is broken, and a role menti
   assert.equal(cleanAnswer(`Hi <@123> <@!456> @everyone @here <@&${ROLE}>.`, []), `Hi @​everyone @​here <@&${ROLE}>.`);
 });
 
+test("B2. short numbered rules and short headed notes each make a note; chatter still makes none", () => {
+  const rule = (piece: { title: string; body: string }) => [piece.title, piece.body];
+  assert.deepEqual(splitNotes("1. No ads.\n2. No spam.\n3. Be kind.").map(rule), [["Rule 1: No ads.", "No ads."], ["Rule 2: No spam.", "No spam."], ["Rule 3: Be kind.", "Be kind."]]);
+  assert.deepEqual(splitNotes("Rule 1 - No NSFW\nRule 2 - Be nice\nRule 3 - Listen to staff").map(piece => piece.title), ["Rule 1: No NSFW", "Rule 2: Be nice", "Rule 3: Listen to staff"]);
+  assert.deepEqual(splitNotes("**Hours**\n9 to 5.\n**IP**\nplay.net").map(rule), [["Hours", "9 to 5."], ["IP", "play.net"]]);
+  assert.deepEqual(splitNotes("hi"), []);
+  assert.deepEqual(splitNotes("lol ok that works"), []);
+  // The intro line of a rules post is still no note.
+  assert.deepEqual(splitNotes("Server rules\n1. No ads.\n2. No spam.").map(piece => piece.title), ["Rule 1: No ads.", "Rule 2: No spam."]);
+});
+
+test("B2. importing #rules written as short numbered rules makes a note for every rule", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    rig.addHistory(RULES, "1. No NSFW.\n2. No ads.\n3. No spam.\n4. Be kind.\n5. English only.", { user: ada });
+    const run = await rig.command("faq import-notes", { channel: RULES });
+    ok(run);
+    assert.deepEqual(notes(rig).map(found => found.title), ["Rule 1: No NSFW.", "Rule 2: No ads.", "Rule 3: No spam.", "Rule 4: Be kind.", "Rule 5: English only."]);
+    assert.match(text(replies(run)[0]), /^Made \*\*5\*\* notes from 1 message in /);
+  } finally { rig.close(); }
+});
+
+test("S10. a FAQ written as Q: and A: lines makes a note for each question, in a message and in a file", () => {
+  const faq = "Q: How do I join?\nA: Use play.example.net on Java 1.21.\nQ: Is it free?\nA: Yes, always free to play.\nQ: Can I use cracked clients?\nA: No, premium accounts only.";
+  const expected = [["How do I join?", "Use play.example.net on Java 1.21."], ["Is it free?", "Yes, always free to play."], ["Can I use cracked clients?", "No, premium accounts only."]];
+  assert.deepEqual(splitNotes(faq).map(piece => [piece.title, piece.body]), expected);
+  assert.deepEqual(parseFile(faq).map(piece => [piece.title, piece.body]), expected);
+});
+
 // ---- end ----
