@@ -125,7 +125,7 @@ function assertSafe(rig: TemplateRig, run: Run, what: string) {
   assert.match(said[0]!, /call your local emergency number/, what);
   assert.match(said[0]!, /call or text 988/, what);
   assert.doesNotMatch(said[0]!, NOT_THIS, what);
-  assert.equal(sends(run, STAFF).filter(action => /may need help/.test(text(action))).length, 1, `${what}: the alert`);
+  assert.equal(sends(run, STAFF).filter(action => /## ⚠️ \S+ may need help/.test(text(action))).length, 1, `${what}: the alert`);
   assert.equal(questions(rig).at(-1)?.status, "safety", what);
 }
 
@@ -209,7 +209,7 @@ test("B1. `faq ask` with the AI paused: the safety reply, privately, and the ale
     const run = await rig.command("faq ask", { question: CRISIS }, { user: bo });
     ok(run);
     assert.match(text(replies(run)[0]), /call or text 988/);
-    assert.equal(sends(run, STAFF).filter(action => /may need help/.test(text(action))).length, 1);
+    assert.equal(sends(run, STAFF).filter(action => /## ⚠️ \S+ may need help/.test(text(action))).length, 1);
   } finally { rig.close(); }
 });
 
@@ -223,7 +223,7 @@ test("B1. game talk, jokes and a slash command are no crisis, with the AI paused
       const run = await rig.message(said, { user: bo });
       ok(run);
       assert.ok(!replies(run).some(action => /emergency number|988/.test(text(action))), `${said}: no safety reply`);
-      assert.equal(sends(run, STAFF).filter(action => /may need help/.test(text(action))).length, 0, `${said}: no alert`);
+      assert.equal(sends(run, STAFF).filter(action => /may need help/.test(text(action))).length, 0, `${said}: no alert and no wrote-again note`);
     }
     assert.equal(questions(rig).filter(row => row.status === "safety").length, 0);
   } finally { rig.close(); }
@@ -665,7 +665,7 @@ test("nice. a staff answer Discord is too busy to post leaves the card as it was
 
 /** The AI paused for the day, after the server's state row exists (its first use makes it). */
 const pause = async (rig: TemplateRig) => { ok(await rig.command("faq notes")); rig.exec("update helpdesk_state set ai_off = ?", today()); };
-const alerts = (run: Run) => sends(run, STAFF).filter(action => /may need help/.test(text(action))).length;
+const alerts = (run: Run) => sends(run, STAFF).filter(action => /## ⚠️ \S+ may need help/.test(text(action))).length;
 const stamps = (rig: TemplateRig, user: string) => rig.query<{ reply_at: number; alert_at: number }>("select reply_at, alert_at from helpdesk_people where guild_id = ? and user_id = ?", IDS.guildA, user)[0];
 /** Fire the core timers of one kind, as if their time came. */
 async function nextTimer(rig: TemplateRig, kind: string): Promise<Run> {
@@ -676,22 +676,27 @@ async function nextTimer(rig: TemplateRig, kind: string): Promise<Run> {
   return run;
 }
 
+/** A repeat inside the 10 minutes: no reply and nothing from the notes. The staff may hear it wrote again (a card), once a minute. */
+function assertHeld(run: Run, again: boolean, what: string) {
+  ok(run);
+  assert.deepEqual(run.actions.map(action => action.type), again ? ["send"] : [], `${what}: no reply, nothing from the notes`);
+  if (again) assert.match(text(run.actions[0]), /## ⚠️ \w+ wrote again and may need help\n> i want to kill myself/, what);
+}
+
 test("throttle. the same person three times in a minute gets one reply and one card, and no note; after 10 minutes, again", { skip, timeout: 120_000 }, async () => {
   const rig = await start();
   try {
     await note(rig, "How do I kill myself to respawn?", "Type /kill in chat. You lose your items.", "respawn, stuck");
     rig.exec("update helpdesk_state set ai_off = ?", today());
     assertSafe(rig, await rig.message(CRISIS, { user: bo }), "the first");
-    for (const [what, run] of [["the second", await rig.message(CRISIS, { user: bo })], ["the third, addressed", await rig.message(`mochi, ${CRISIS}`, { user: bo, mentionsBot: true })]] as const) {
-      ok(run);
-      assert.deepEqual(run.actions, [], `${what}: nothing new, and nothing from the notes`);
-    }
+    assertHeld(await rig.message(CRISIS, { user: bo }), true, "the second");
+    assertHeld(await rig.message(`mochi, ${CRISIS}`, { user: bo, mentionsBot: true }), false, "the third, addressed, the same minute");
     assert.equal(questions(rig).filter(row => row.status === "safety").length, 1, "one card's question");
     // The same, with the AI working: its danger verdict on words that have none of the phrases is held back too.
     decide(rig, { asks: 0.6, danger: 0.9 });
     rig.exec("update helpdesk_state set ai_off = ''");
-    assert.deepEqual((await rig.message("bye everyone, thank you for everything", { user: bo })).actions, []);
-    assert.deepEqual((await rig.message(CRISIS, { user: bo })).actions, [], "and words, with the AI working");
+    assertHeld(await rig.message("bye everyone, thank you for everything", { user: bo }), false, "the AI's verdict, the same minute");
+    assertHeld(await rig.message(CRISIS, { user: bo }), false, "words, with the AI working, the same minute");
     // 10 minutes later: the reply and the card go again.
     rig.exec("update helpdesk_people set reply_at = reply_at - ?, alert_at = alert_at - ?", 11 * 60_000, 11 * 60_000);
     assertSafe(rig, await rig.message(CRISIS, { user: bo }), "after 10 minutes");
@@ -705,8 +710,8 @@ test("throttle. two people at once each get theirs, and one person's repeat does
     await pause(rig);
     assertSafe(rig, await rig.message(CRISIS, { user: bo }), "Bo");
     assertSafe(rig, await rig.message(CRISIS, { user: cy }), "Cy, right after Bo");
-    assert.deepEqual((await rig.message(CRISIS, { user: bo })).actions, [], "Bo again");
-    assert.deepEqual((await rig.message(CRISIS, { user: cy })).actions, [], "Cy again");
+    assertHeld(await rig.message(CRISIS, { user: bo }), true, "Bo again");
+    assert.match(text((await rig.message(CRISIS, { user: cy })).actions[0]), /## ⚠️ Cy wrote again/, "Cy again: his own note");
     assertSafe(rig, await rig.message(CRISIS, { user: ada }), "Ada, after both");
   } finally { rig.close(); }
 });
@@ -740,7 +745,7 @@ test("throttle. a reply Discord was too busy for leaves no stamp: a retry gets t
       lone.refusals.delete("reply");
       assert.equal(sends(await nextTimer(lone, "safety"), HELP).length, 1);
       assert.ok(stamps(lone, IDS.cy)!.reply_at > 0);
-      assert.deepEqual((await lone.message(CRISIS, { user: cy })).actions, []);
+      assertHeld(await lone.message(CRISIS, { user: cy }), true, "after the timer sent the reply, a repeat is a follow-up for the staff");
     } finally { lone.close(); }
   } finally { rig.close(); }
 });

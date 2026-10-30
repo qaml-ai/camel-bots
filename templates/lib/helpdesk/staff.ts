@@ -4,16 +4,18 @@
 // press Ping me are mentioned on new help requests and safety alerts, and so is Ping a role when it's set.
 import type { Button, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import {
-  COLORS, card, channelMention, escapeMarkdown, fillTemplate, fitText, idParts, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
+  COLORS, card, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, idParts, isBusy, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
 } from "../core/index.ts";
-import { COPY, LIMITS, ROLE_PINGS, times } from "./config.ts";
+import { COPY, CRISIS_AGAIN_MS, LIMITS, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { closeSameWording, getQuestion, readState, setStaffDown, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question } from "./store.ts";
+import { closeSameWording, endAlert, getQuestion, markSafety, readState, setStaffDown, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question } from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
 import { saveNote, teach } from "./notes.ts";
 import { named, unansweredCard } from "./views.ts";
 
-export type CardKind = "request" | "unanswered" | "safety";
+/** "safety": someone may need help; "again": they wrote again while the staff already knew. */
+export type CardKind = "request" | "unanswered" | "safety" | "again";
+const alertKind = (kind: CardKind) => kind === "safety" || kind === "again";
 /** A question's cards in the help requests channel, oldest first: each message's id and kind. */
 export const cardsOf = (row: Pick<Question, "cards">) => JSON.parse(row.cards || "[]") as Array<[string, CardKind]>;
 /** A card's state before staff did anything: not done, no lines. The row keeps its newest card's. */
@@ -30,22 +32,22 @@ const canAnswer = (row: Question) => row.mode !== "private" && row.channel_id !=
 function whereLine(core: HelpdeskCore, guild: string, row: Question, kind: CardKind): string {
   const values = { channel: channelMention(row.channel_id), time: timestamp(row.asked_at), link: messageLink(guild, row.channel_id, row.message_id) };
   if (row.mode === "private") return named(core, COPY.askedPrivately);
-  if (row.message_id) return fillTemplate(kind === "safety" ? COPY.safetyIn : COPY.askedIn, values);
+  if (row.message_id) return fillTemplate(alertKind(kind) ? COPY.safetyIn : COPY.askedIn, values);
   return fillTemplate(row.channel_id ? COPY.askedThrough : COPY.askedInVoice, values);
 }
 
 /** A card, from its question's row. `mentions`: the line above its heading, when it's first posted. */
 function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: CardKind, mentions = ""): LayoutMessage {
-  const title = kind === "safety" ? COPY.safetyTitle : kind === "unanswered" ? COPY.unansweredTitle : row.user_id ? COPY.requestTitle : COPY.someoneInVoice;
+  const title = { safety: COPY.safetyTitle, again: COPY.safetyAgainTitle, unanswered: COPY.unansweredTitle, request: row.user_id ? COPY.requestTitle : COPY.someoneInVoice }[kind];
   const texts = [mentions, `## ${fillTemplate(title, { name: escapeMarkdown(row.user_name) })}`, quoted(fitText(row.text, 500))];
-  if (kind !== "safety") texts.push(`${COPY.iSaid}\n${isAnswer(row.mode) && row.answer ? fitText(row.answer, 300) : COPY.iDidntKnow}`);
+  if (!alertKind(kind)) texts.push(`${COPY.iSaid}\n${isAnswer(row.mode) && row.answer ? fitText(row.answer, 300) : COPY.iDidntKnow}`);
   texts.push(whereLine(core, guild, row, kind), (JSON.parse(row.card_lines || "[]") as string[]).join("\n"));
   const button = (action: string, label: string, style: Button["style"], modal?: string): Button =>
     ({ type: "button", customId: `helpdesk:card:${action}`, label, style, ...(modal ? { modal } : {}) });
   const buttons = kind === "unanswered"
     ? [button(`teach:${row.id}`, COPY.answer, "primary", "helpdesk-teach"), button(`dismiss:${row.id}`, COPY.dismiss, "secondary")]
     : [
-      ...(row.claimed_by ? [] : [button(`take:${row.id}`, COPY.take, "primary")]),
+      ...(row.claimed_by || kind === "again" ? [] : [button(`take:${row.id}`, COPY.take, "primary")]),
       ...(kind === "request" && canAnswer(row) ? [button(`answer:${row.id}`, COPY.answer, "secondary", "helpdesk-reply")] : []),
       button(`done:${row.id}`, COPY.done, "success"),
     ];
@@ -57,15 +59,17 @@ function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: Car
 
 /**
  * Post a card for a question in the help requests channel: "posted"; "busy" (Discord said wait: a `card` timer posts it
- * in 30 s); "refused" (no channel, or it refused).
+ * in 30 s); "refused" (no channel, or it refused). A safety card that posts notes `alert_at`, and clears the problem; an
+ * alert or "wrote again" that is refused is a problem in /settings and the owner is told (`unreached`).
  */
 export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: number, kind: CardKind, settings: HelpdeskSettings): Promise<"posted" | "busy" | "refused"> {
   const channel = settings.staffChannel;
   const row = await getQuestion(ctx, guild, id);
   if (!channel || !row) return "refused";
-  const people = kind === "unanswered" ? [] : await ctx.sql.query<{ user_id: string }>("select user_id from helpdesk_pings where guild_id = ? order by rowid limit ?", guild, LIMITS.pings);
+  // A "wrote again" card pings no one: the first alert did, and a troll or a raid could ping all day.
+  const people = kind === "unanswered" || kind === "again" ? [] : await ctx.sql.query<{ user_id: string }>("select user_id from helpdesk_pings where guild_id = ? order by rowid limit ?", guild, LIMITS.pings);
   // The one place a role is mentioned, where the ping is meant (mentionRoles makes role mentions ping bot-wide).
-  const role = ROLE_PINGS && settings.pingRole ? [roleMention(settings.pingRole)] : [];
+  const role = ROLE_PINGS && settings.pingRole && kind !== "again" ? [roleMention(settings.pingRole)] : [];
   const mentions = [...people.map(person => userMention(person.user_id)), ...role].join(" ");
   // A new card starts clean: the done state and lines on the row are the question's newest card's, not an older one's.
   const posted = await core.post({ guild, channel, purpose: kind }, cardMessage(core, guild, { ...row, ...CLEAN }, kind, mentions));
@@ -74,6 +78,10 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
     await updateQuestion(ctx, guild, id, { cards: JSON.stringify([...cards, [posted.id, kind]]), ...CLEAN });
     // A person asked for help: the "I couldn't answer" card for the same question has done its job, so its buttons go.
     if (kind !== "unanswered") for (const [message, before] of cards) if (before === "unanswered") await closeCard(ctx, core, guild, channel, message, row);
+    if (kind === "safety") {
+      await markSafety(ctx, guild, row.user_id, "alert_at");
+      await core.problem(guild, "safety-alert", null);
+    }
     return "posted";
   }
   if (posted.problem === "busy") {
@@ -81,7 +89,28 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
     return "busy";
   }
   if (DOWN.includes(posted.problem)) await setStaffDown(ctx, guild, channel);
+  if (alertKind(kind)) await unreached(ctx, core, guild, row, kind, posted.text);
   return "refused";
+}
+
+/**
+ * No one on the staff could be told that someone may need help: a problem in /settings, and the server's owner told in
+ * a DM, once a minute for a person (the bot must be allowed to send DMs: OWNER_DM, or another module asks for it).
+ */
+async function unreached(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, kind: CardKind, why: string): Promise<void> {
+  const name = escapeMarkdown(row.user_name);
+  await core.problem(guild, "safety-alert", `${fillTemplate(COPY.unreached, { name })} ${why}`);
+  if ((await core.cooldown(guild, row.user_id, "owner", CRISIS_AGAIN_MS)) !== 0) return;
+  try {
+    const server = await ctx.discord.getServer(guild);
+    const headline = fillTemplate(COPY.unreachedOwner, { name: userMention(row.user_id), server: escapeMarkdown(server.name) });
+    const lines = [headline, quoted(fitText(row.text, 500)), whereLine(core, guild, row, "safety"), `${why} ${COPY.unreachedFix}`];
+    await ctx.discord.dm(server.owner, fitText(lines.join("\n"), 2_000));
+  } catch (error) {
+    // Discord too busy for the DM: the card is tried again after the minute, which is refused again and so asks again.
+    if (isBusy(error)) await core.timers.set({ guild, kind: "card", key: `${row.id}-${kind}`, when: CRISIS_AGAIN_MS + 1_000 });
+    else console.warn(`[helpdesk] couldn't tell the owner: ${errorText(error)}`);
+  }
 }
 
 /** An "I couldn't answer" card made moot by a help request: greyed, no buttons. Best effort, since it is only tidying. */
@@ -124,7 +153,11 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
     if (event.message) await ctx.discord.edit(event.message.id, cardMessage(core, guild, next, kind));
   };
   if (action === "take") return update(row.claimed_by ? [] : [fillTemplate(COPY.onIt, { staff })], row.claimed_by ? {} : { claimed_by: event.user.name });
-  if (action === "done") return update([fillTemplate(COPY.doneBy, { staff })], { card_done: 1 });
+  if (action === "done") {
+    // Done with someone who may need help: what they write next is a new alert.
+    if (alertKind(kind)) await endAlert(ctx, guild, row.user_id);
+    return update([fillTemplate(COPY.doneBy, { staff })], { card_done: 1 });
+  }
   if (action === "dismiss") {
     await closeSameWording(ctx, guild, row.norm, "dismissed");
     return update([fillTemplate(COPY.dismissedBy, { staff })], { card_done: 1, status: "dismissed" });

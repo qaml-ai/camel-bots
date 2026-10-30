@@ -51,8 +51,9 @@ export interface Note {
 
 /**
  * A question someone asked, from the check to its end. `status`: waiting, answering, answered, quoted, unsure, unknown
- * (those two are the unanswered list), handed (passed to the staff), staff (only they can do it), safety, limited,
- * dismissed, removed. `mode`: what it posted: notes, general, quote, reply (a fixed one), private, agent ("" nothing).
+ * (those two are the unanswered list), handed (passed to the staff), staff (only they can do it), safety (an alert),
+ * again (a "wrote again" note for the staff), limited, dismissed, removed. `mode`: what it posted: notes, general, quote,
+ * reply (a fixed one), private, agent ("" nothing).
  * `quiet`: asked in a help channel without addressing the bot. `cards`: its cards in the help requests channel, as JSON
  * [message id, kind] pairs (staff.ts); `card_lines` and `card_done`: what staff did, shown on each.
  */
@@ -155,19 +156,22 @@ export interface Asker {
   replied: number;
   /** Checks run for them today (checksPerPerson), and whether they were told today that they had asked too much. */
   checks: number; told: boolean;
+  /** Whether they got the safety reply, or the staff an alert about them, since `crisisSince` (epoch ms). */
+  crisis: boolean;
   /** Their newest question since `since`. */
   last: Question | null;
 }
 
 /** Who is asking, in one query. */
-export async function askerToday(ctx: Ctx, guild: string, user: string, since: number): Promise<Asker> {
-  const [row] = await ctx.sql.query<Question & { replied: number; checks: number; told: number }>(
+export async function askerToday(ctx: Ctx, guild: string, user: string, since: number, crisisSince: number): Promise<Asker> {
+  const [row] = await ctx.sql.query<Question & { replied: number; checks: number; told: number; crisis: number }>(
     `select (select count(*) from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? and mode <> '') as replied,
        coalesce((select checks from helpdesk_people where guild_id = ? and user_id = ? and day = ?), 0) as checks,
-       coalesce((select told = ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as told, q.*
+       coalesce((select told = ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as told,
+       coalesce((select max(reply_at, alert_at) > ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as crisis, q.*
      from (select 1) left join (select * from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? order by asked_at desc, id desc limit 1) q`,
-    guild, user, Date.parse(utcDay()), guild, user, utcDay(), utcDay(), guild, user, guild, user, since);
-  return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, last: row!.id === null ? null : row! };
+    guild, user, Date.parse(utcDay()), guild, user, utcDay(), utcDay(), guild, user, crisisSince, guild, user, guild, user, since);
+  return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, crisis: row!.crisis === 1, last: row!.id === null ? null : row! };
 }
 
 /** One more check run for them today. */
@@ -197,6 +201,11 @@ const MARKS = {
 /** The safety reply went to them, or the staff were alerted, now. */
 export async function markSafety(ctx: Ctx, guild: string, user: string, column: keyof typeof MARKS): Promise<void> {
   await ctx.sql.exec(MARKS[column], guild, user, Date.now());
+}
+
+/** The staff are done with them: their next danger message is a new alert, not a "wrote again". */
+export async function endAlert(ctx: Ctx, guild: string, user: string): Promise<void> {
+  await ctx.sql.exec("update helpdesk_people set alert_at = 0 where guild_id = ? and user_id = ?", guild, user);
 }
 
 export interface NewQuestion {

@@ -44,6 +44,23 @@ export const TICKETS_TYPE: string | null = null;
 export const ROLE_PINGS: boolean = false;
 
 /**
+ * Whether the bot may DM the server's owner when it couldn't tell the staff that someone may need help (the help
+ * requests channel won't take the card). true: the manifest asks for `messages`, so servers are asked for Manage
+ * Messages, which the help desk otherwise never needs. false: no extra permission. The owner is still tried, and is told
+ * when another module in the bot already asks for `messages` (moderation does). Either way /settings shows the problem.
+ */
+export const OWNER_DM: boolean = false;
+
+/**
+ * Whether words of danger in a thread under a help channel get the help channel's safety reply and alert. A message in a
+ * thread names only the thread, so the bot asks Discord which channel it is in, which needs `channels`. true: the
+ * manifest asks for it, so servers are asked for Manage Channels and Manage Threads, which the help desk otherwise never
+ * needs. false: no extra permission, and it works only when another module in the bot already asks for `channels`
+ * (tickets and moderation do).
+ */
+export const THREAD_CRISIS: boolean = false;
+
+/**
  * true when another module chats (the AI character): the help desk then keeps help channels only, leaves chat,
  * greetings and mentions elsewhere to it, and Answer when mentioned starts off.
  */
@@ -215,10 +232,17 @@ export const CRISIS_FILLER: readonly string[] = [
 
 /**
  * How long after the safety reply (and the alert to the staff) the same person is not answered again: a repeat in that
- * time gets nothing new, and isn't answered from the notes either. Someone else is never held back by it. The AI
+ * time gets no second reply and isn't answered from the notes either. Someone else is never held back by it. The AI
  * character holds its helpline back the same 10 minutes.
  */
 export const CRISIS_EVERY_MS = 10 * 60_000;
+
+/**
+ * In those 10 minutes the staff still hear when the same person writes again, in a danger message (by the words or
+ * the AI), as a "wrote again" card: at most one in this long. Staff pressing Done on a card ends it: the person's next
+ * danger message is a new alert.
+ */
+export const CRISIS_AGAIN_MS = 60_000;
 
 /** "1 note", "3 notes". */
 const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
@@ -288,6 +312,10 @@ export const COPY = {
   requestTitle: "🙋 {name} needs help",
   unansweredTitle: "❓ I couldn't answer {name}",
   safetyTitle: "⚠️ {name} may need help",
+  safetyAgainTitle: "⚠️ {name} wrote again and may need help",
+  unreached: "I couldn't tell the staff that {name} may need help.",
+  unreachedOwner: "{name} may need help in {server}, and I couldn't tell the staff.",
+  unreachedFix: "Fix it in /settings.",
   someoneInVoice: "Someone in a voice call asked for a person.",
   iSaid: "**I said**",
   iDidntKnow: "I didn't know.",
