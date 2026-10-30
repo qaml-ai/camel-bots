@@ -3,11 +3,11 @@
 // text change. Posting it again deletes the old one. An edit that Discord refuses marks it "post it again" in setup;
 // one that Discord or camel says wait to is a `start` timer, so the card never stays out of date.
 import type { Ctx } from "camel-bots";
-import { channelMention, errorText, fitMessage, isBusy } from "../core/index.ts";
+import { channelMention, errorText, fitMessage } from "../core/index.ts";
 import type { WelcomeCore } from "./settings.ts";
 import { getState, setState } from "./store.ts";
 import { cardBase, startCard } from "./cards.ts";
-import { couldntPost, orLater, takeDown } from "./later.ts";
+import { couldntPost, isWait, orLater, takeDown } from "./later.ts";
 
 async function drawStart(ctx: Ctx, core: WelcomeCore, guild: string) {
   const card = startCard(await cardBase(ctx, guild, await core.settings(guild), await ctx.discord.getServer(guild)));
@@ -32,7 +32,7 @@ export async function redrawStart(ctx: Ctx, core: WelcomeCore, guild: string): P
   try {
     await ctx.discord.edit(start.message, await drawStart(ctx, core, guild), start.channel);
   } catch (error) {
-    if (isBusy(error)) throw error;
+    if (isWait(error)) throw error;
     core.log(`the Start here card couldn't be edited: ${errorText(error)}`);
     await setState(ctx, guild, { start: { ...start, ok: false } });
   }

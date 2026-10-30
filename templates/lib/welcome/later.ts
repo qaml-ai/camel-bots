@@ -1,4 +1,4 @@
-// When Discord or camel says wait (core's isBusy), what is done so far stays and the rest is tried again from a timer.
+// When Discord or camel says wait (core's isBusy, or isWait here), what is done so far stays and the rest is tried again from a timer.
 // An event that threw instead would be undone whole, and a join, a leave or a press is never run again: a role would
 // be given with no card, or a leaver would still be welcomed. So write first, then act; once Discord has changed,
 // nothing after it may throw a wait; and an edit or delete that waits is a timer, whose handler runs the same code.
@@ -6,6 +6,14 @@ import type { Ctx, Json } from "camel-bots";
 import { errorText, isBusy, type PostResult } from "../core/index.ts";
 import { COPY, RETRY_MS } from "./config.ts";
 import type { WelcomeCore } from "./settings.ts";
+
+/**
+ * Whether Discord or camel says wait (core's isBusy), or the event has used its 200 Discord actions: the same call works
+ * in the next event, so here it is a wait too. (Not in core's isBusy: a timer that always passes 200 would retry for ever.)
+ */
+export function isWait(error: unknown): boolean {
+  return isBusy(error) || /Discord actions per event/i.test(errorText(error));
+}
 
 /**
  * Run `act` (a Discord edit, delete or post, after what it needs is written). When Discord or camel says wait, the
@@ -16,7 +24,7 @@ export async function orLater(core: WelcomeCore, guild: string, kind: string, ke
     await act();
     return true;
   } catch (error) {
-    if (!isBusy(error)) throw error;
+    if (!isWait(error)) throw error;
     core.log(`${kind}: Discord or camel said wait, so it is tried again in ${RETRY_MS / 1000} s`);
     await core.timers.set({ guild, kind, key, when: RETRY_MS, ...(data === undefined ? {} : { data }) });
     return false;
@@ -33,7 +41,7 @@ export async function unlessBusy(core: WelcomeCore, what: string, act: () => Pro
   try {
     await act();
   } catch (error) {
-    if (isBusy(error)) throw error;
+    if (isWait(error)) throw error;
     core.log(`${what}: ${errorText(error)}`);
   }
 }

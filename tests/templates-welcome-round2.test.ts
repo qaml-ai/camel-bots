@@ -229,3 +229,58 @@ test("S2: when Discord says wait, Send a test, Start here and Post here tell the
     assert.match(reply(await rig.click("welcome:su:test", { messageId: panel })), /I couldn't send it\. The bot can't post in <#200000000000000041>/);
   } finally { rig.close(); }
 });
+
+// ---- N1: an event's action cap is a wait for welcome's edits and deletes ----
+
+const CAP = "an event may make 200 Discord actions per event";
+const START = "200000000000000042";
+const cy: Who = { id: IDS.cy, name: "Cy" };
+const sentIds = (run: Run, channel: string) => run.actions.flatMap(action => (action.type === "send" && action.channel === channel ? [action.id] : []));
+const deleted = (run: Run) => called(run, "delete").map(call => call.args[1] as string);
+async function newMenu(rig: TemplateRig, preset: string): Promise<{ panel: string; id: string }> {
+  const panel = lastReplyId(await rig.command("welcome menu"))!.id;
+  const run = await rig.click("welcome:mn:new", { messageId: panel, values: [preset] });
+  ok(run);
+  return { panel, id: String(components(lastMessage(run)).find(found => String(found.customId).endsWith(":roles"))!.customId).split(":")[2]! };
+}
+
+test("N1: the per-event cap on Discord actions is a wait in welcome: a quick leaver's card, a Start here card, a menu and an old message are tried again, not forgotten", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    // A quick leaver's card: the delete hits the cap, so the card row stays and a timer takes the message down later.
+    const card = sentIds(await rig.member("join", { user: cy }), WELCOME)[0]!;
+    rig.refusals.set("delete", CAP);
+    ok(await rig.member("leave", { user: cy }));
+    assert.equal(rig.query("select * from welcome_cards where message_id = ?", card).length, 1, "the card is kept until it is deleted");
+    assert.equal(timers(rig, "card")[0]?.key, card);
+    rig.refusals.delete("delete");
+    assert.deepEqual(deleted(await fire(rig, "card")), [card]);
+    assert.equal(rig.query("select * from welcome_cards where message_id = ?", card).length, 0);
+
+    // A Start here card and a posted menu whose edits hit the cap: not marked "post it again", edited by a timer.
+    const setup = await rig.command("welcome setup", {}, { channel: START });
+    const panel = lastReplyId(setup)!.id;
+    const startId = sentIds(await rig.click("welcome:su:start", { messageId: panel, channel: START }), START)[0]!;
+    const menu = await newMenu(rig, "colors");
+    const posted = sentIds(await rig.click(`welcome:mb:${menu.id}:post`, { messageId: menu.panel, channel: START }), START)[0]!;
+    rig.refusals.set(`edit:${startId}`, CAP);
+    rig.refusals.set(`edit:${posted}`, CAP);
+    ok(await rig.click("welcome:ru:common", { messageId: panel, channel: START }));
+    const red = (JSON.parse(rig.query<{ data: string }>("select data from welcome_menus where menu_id = ?", Number(menu.id))[0]!.data).roles as Array<{ id: string }>)[0]!;
+    ok(await rig.click(`welcome:mb:${menu.id}:roles`, { messageId: menu.panel, values: [red.id] }));
+    assert.equal(stateOf(rig).start.ok, true, "the Start here card isn't given up on");
+    assert.equal(timers(rig, "start")[0]?.key, A);
+    assert.equal(timers(rig, "menu")[0]?.key, menu.id);
+    rig.refusals.delete(`edit:${startId}`);
+    rig.refusals.delete(`edit:${posted}`);
+    const edits = called(await fire(rig, "start", "menu"), "edit").map(call => call.args[1]);
+    assert.ok(edits.includes(startId) && edits.includes(posted), "both are edited by the timers");
+
+    // An old Start here card, when the new one goes elsewhere: its delete is a timer.
+    rig.refusals.set("delete", CAP);
+    ok(await rig.click("welcome:su:start", { messageId: panel, channel: WELCOME }));
+    assert.equal(timers(rig, "delete")[0]?.key, startId);
+    rig.refusals.delete("delete");
+    assert.deepEqual(deleted(await fire(rig, "delete")), [startId]);
+  } finally { rig.close(); }
+});

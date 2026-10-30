@@ -3,14 +3,14 @@
 // your roles, and the roles command: every menu they may use, a step each). A press is one fetchMember, the role
 // change (two for a swap) and one edit; nothing is queued, so the picker always shows what they really have.
 import type { Button, CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
-import { errorText, escapeMarkdown, fillTemplate, fitMessage, fitText, formatNumber, isBusy, roleMention } from "../core/index.ts";
+import { errorText, escapeMarkdown, fillTemplate, fitMessage, fitText, formatNumber, roleMention } from "../core/index.ts";
 import { CLICKS_A_MINUTE, CLICK_GAP_MS, COPY, MAX_ROLE_BUTTONS } from "./config.ts";
 import type { WelcomeCore } from "./settings.ts";
 import { getMenu, getState, listMenus, pressAllowed, saveMenu, type Menu, type MenuRole } from "./store.ts";
 import { answer, box, button, row, say, text } from "./cards.ts";
 import { changeRole, gates, type Outcome } from "./roles.ts";
 import { refreshStart } from "./start.ts";
-import { orLater } from "./later.ts";
+import { isWait, orLater } from "./later.ts";
 
 /** "🔴 **Red**". */
 export const roleText = (role: MenuRole) => `${role.emoji ? `${role.emoji} ` : ""}**${escapeMarkdown(role.name)}**`;
@@ -152,7 +152,7 @@ export async function redrawPosted(ctx: Ctx, core: WelcomeCore, guild: string, i
     await ctx.discord.edit(menu.message, fitMessage(message) ?? message, menu.channel);
     if (menu.stale) await saveMenu(ctx, guild, id, { ...menu, stale: false });
   } catch (error) {
-    if (isBusy(error)) throw error;
+    if (isWait(error)) throw error;
     core.log(`a posted role menu couldn't be edited: ${errorText(error)}`);
     await saveMenu(ctx, guild, id, { ...menu, stale: true });
   }
