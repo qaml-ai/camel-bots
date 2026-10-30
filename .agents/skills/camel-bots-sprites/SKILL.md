@@ -20,8 +20,14 @@ It leases a free sprite, ships the committed tree only (never `.env.local` or ig
 reinstalls dependencies or rebuilds v8-exec only when they changed, runs the command and releases the lease. Exit status
 75 means every sprite is busy. Logs stay in `~/runs/` on the sprite.
 
-`SPRITE_POOL` changes the pool size, `SPRITE_LEASE_HOURS` the takeover age (default 3), and `SPRITE_NAME` pins one
-sprite. Don't exec on a pool sprite outside a lease: another agent may be mid-run, and each run replaces `~/bots`.
+The command runs detached on the sprite (`nohup`), so a dropped connection or a sleeping laptop doesn't end it. The
+script polls and streams its output; the job writes `~/runs/<id>.log` and `~/runs/<id>.exit` and releases the lease
+itself. Exit status 69 means the script lost contact: the job carries on, so read those two files instead of rerunning.
+Postgres runs as CI's does (`fsync=off`, `synchronous_commit=off`, `full_page_writes=off`, 1000 connections).
+
+`SPRITE_ORG` changes the org, `SPRITE_POOL` the pool size, `SPRITE_LEASE_HOURS` the takeover age (default 3),
+`SPRITE_RUN_HOURS` the job's time limit (default 2), `SPRITE_POLL_FAILURES` the failed polls before giving up (default
+40, about 10 minutes), and `SPRITE_NAME` pins one sprite. Don't exec on a pool sprite outside a lease: another agent may be mid-run, and each run replaces `~/bots`.
 
 Sprites have no Docker, so anything that needs it stays on the devbox or CI. Web checks need their own install:
 `scripts/sprite-test HEAD sh -c 'cd web && npm ci && npm test'`.
