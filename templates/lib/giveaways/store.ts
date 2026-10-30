@@ -160,7 +160,10 @@ export async function sweepOld(ctx: Ctx, entriesBefore: number, recordsBefore: n
   await ctx.sql.exec("delete from giveaways_giveaways where status <> 'running' and ends_at < ? and number < (select max(number) from giveaways_giveaways m where m.guild_id = giveaways_giveaways.guild_id)", recordsBefore);
 }
 
-/** A reroll that found nobody: the winners it was to replace get back what they had (won, or claimed). */
+/**
+ * A reroll that found nobody: the winners it was to replace get back what they had (won, or claimed). Their `out_round`
+ * stays: it only says which round tried to replace them, and nothing reads it once that round is done.
+ */
 export async function restoreWinners(ctx: Ctx, g: Ref, round: number): Promise<void> {
   await ctx.sql.exec("update giveaways_winners set status = case when claimed_at is null then 'won' else 'claimed' end where guild_id = ? and number = ? and out_round = ? and status = 'replaced'", g.guild_id, g.number, round);
 }
