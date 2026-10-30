@@ -124,3 +124,22 @@ test("the bank's round-1 edits: the typed answers people give are accepted, thre
   assert.match(byKey("spo12").q, /regular 5-on-5 basketball game/);
   assert.equal(byKey("food04").kind, "choice", "buttons only: several fruits could be argued");
 });
+
+test("round 2 S1: real words one changed letter away are different answers; an added, dropped or swapped letter is a typo", () => {
+  const apart: Array<[string, string]> = [
+    ["Manet", "Monet"], ["Rhone", "Rhine"], ["Rhône", "Rhine"], ["Mouse", "Moose"], ["Photon", "Proton"], ["Hindi", "Hindu"], ["Hindu", "Hindi"],
+    ["Athens", "Athena"], ["Plato", "Pluto"], ["Iceland", "Ireland"], ["Ireland", "Iceland"], ["Lactase", "Lactose"], ["Cerium", "Cesium"],
+    ["Freyr", "Freya"], ["Linus", "Linux"], ["Carver", "Carter"], ["Ilium", "Ileum"], ["Hermes", "Herpes"], ["Sweden", "Swedes"], ["Slovakia", "Slovenia"],
+  ];
+  const accepted = apart.filter(([guess, right]) => codeMatches(guess, [right])).map(([guess, right]) => `${guess} for ${right}`);
+  assert.deepEqual(accepted, []);
+  // Added, dropped and swapped letters, in 5 to 8 letter words, are still typos; a changed letter is when the word is long.
+  const typos: Array<[string, string]> = [
+    ["Mose", "Moose"], ["Mosoe", "Moose"], ["Moosee", "Moose"], ["Plutoo", "Pluto"], ["Plto", "Pluto"], ["Pluot", "Pluto"], ["Protn", "Proton"], ["Photn", "Photon"],
+    ["Ireand", "Ireland"], ["Irelnad", "Ireland"], ["Monnet", "Monet"], ["Slovenai", "Slovenia"], ["Beethovan", "Beethoven"], ["Tchaikovski", "Tchaikovsky"],
+  ];
+  assert.deepEqual(typos.filter(([guess, right]) => !codeMatches(guess, [right])).map(([guess]) => guess), []);
+  // A changed letter in a word of 9 letters or more is still a typo ("Beethovan"), but not in a short one.
+  assert.equal(codeMatches("Mitochondrea", ["Mitochondria"]), true);
+  assert.equal(codeMatches("Mooze", ["Moose"]), false);
+});

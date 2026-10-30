@@ -17,12 +17,15 @@ export function normalize(text: string): string {
   return words.join(" ");
 }
 
-/** Edits between two texts (Damerau-Levenshtein, with swaps of two neighbours as one edit). */
-export function distance(a: string, b: string): number {
+/**
+ * Edits between two texts (Damerau-Levenshtein, with swaps of two neighbours as one edit). `changes` false: a letter can't
+ * be changed for another, only added, dropped or swapped with its neighbour ("Monet" and "Manet" are then 2 apart).
+ */
+export function distance(a: string, b: string, changes = true): number {
   const rows = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
   for (let i = 1; i <= a.length; i++) {
     for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      const cost = a[i - 1] === b[j - 1] ? 0 : changes ? 1 : Infinity;
       let best = Math.min(rows[i - 1]![j]! + 1, rows[i]![j - 1]! + 1, rows[i - 1]![j - 1]! + cost);
       if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) best = Math.min(best, rows[i - 2]![j - 2]! + 1);
       rows[i]![j] = best;
@@ -37,16 +40,20 @@ const NUMERAL = /^(?=[mdclxvi])m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{
 /** The same text, or the same without its spaces ("newyork city"). */
 const same = (typed: string, right: string) => typed === right || typed.replace(/ /g, "") === right.replace(/ /g, "");
 
+/** From this many letters a typo may be a changed letter (and 2 edits); a shorter word's typo is an added, dropped or swapped one. */
+const CHANGE_FROM = 9;
+
 /** How many edits a typed word may be from this right word: none in short words, numbers and numerals, else 1 or 2. */
 function allowance(word: string): number {
   if (word.length < 5 || /\d/.test(word) || NUMERAL.test(word)) return 0;
-  return word.length >= 8 ? 2 : 1;
+  return word.length >= CHANGE_FROM ? 2 : 1;
 }
 
 /**
- * Whether `typed` is a typo of `right` (both normalized): the same number of words, 1 edit in
- * all (2 in an answer of 10 letters or more), only inside words of 5 letters or more, and a word keeps its first
- * letter and stays 4 letters or more.
+ * Whether `typed` is a typo of `right` (both normalized): the same number of words, 1 edit in all (2 in an answer of 10
+ * letters or more), only inside words of 5 letters or more, and a word keeps its first letter and stays 4 letters or
+ * more. In a word under CHANGE_FROM letters the edit is an added, dropped or swapped letter, never a changed one: real
+ * words one letter apart (Monet and Manet, Rhine and Rhone, Pluto and Plato) are different answers.
  */
 function isTypo(typed: string, right: string): boolean {
   const a = typed.split(" "), b = right.split(" ");
@@ -56,7 +63,7 @@ function isTypo(typed: string, right: string): boolean {
     if (a[i] === b[i]) continue;
     const room = Math.min(left, allowance(b[i]!));
     if (!room || a[i]![0] !== b[i]![0] || a[i]!.length < 4) return false;
-    const edits = distance(a[i]!, b[i]!);
+    const edits = distance(a[i]!, b[i]!, b[i]!.length >= CHANGE_FROM);
     if (edits > room) return false;
     left -= edits;
   }
