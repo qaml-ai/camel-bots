@@ -1,5 +1,5 @@
-// The builder eval's template tasks (scripts/builder-eval.ts; docs/operations/builder-eval.md, "Templates"), dicey's
-// (tnovel and tlate start from it), and what they preview through: apart from the eval's node and camelRun, so
+// The builder eval's template tasks (scripts/builder-eval.ts; docs/operations/builder-eval.md, "Templates"), dicey's,
+// the converter's (tnovel and tlate start from it), and what they preview through: apart from the eval's node and camelRun, so
 // tests/builder-eval-tasks.test.ts runs each on a node with camelRun faked, where it must pass on the bot the templates
 // make and fail on the starter bot. They read the node's API as the person does (`call`).
 import { PREVIEW_PEOPLE } from "../src/api/bots.ts";
