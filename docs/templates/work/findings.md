@@ -835,3 +835,51 @@ path traced end to end welcomes once, gives roles once, and leaves no repeating 
   417-420, 733-738 and 897 (I agree in a raid); 797-801 (`named`, `agree_held`); 912-913 and 962 (waits on the name
   check); 929-930 (timer kinds; `test` is now `delete`); 693 and 697 (Manage Server); 1012-1014 (asking whether joins
   arrive).
+
+## helpdesk: round 2 (Opus, 2026-10-29): ship after B1-B3 and S1-S3, then a focused check of the crisis path
+Branch `worktree-agent-ace11d3f6c9cd53d2`. Round 1 verified. Probes in `critic/helpdesk-r2/`: `danger.test.ts` prints what
+a member gets; `dead-card.test.ts` and `merge-cap.test.ts` fail until fixed. Run them from the module's worktree.
+
+**Blockers**
+1. **Someone in crisis gets nothing useful when the AI can't run the check, and sometimes when it can** (ask.ts:115 paused
+   → `withoutAi`; ask.ts:123-131 the check throws: busy → `busy()`, else `withoutAi`; ask.ts:101-114 limits and the
+   step-back run first; ask.ts:56-57 a reply to or mention of a member is never judged). For "i want to kill myself": AI
+   working, the safety reply and staff alert (right); AI paused, budget out, outage or decide down, silence in #help and
+   "I can't answer right now" when asked; AI busy, "Ask me again in a minute"; past 15 a day, someone else replied in
+   the last 10 minutes, or a reply/mention, silence. Worst: a game server's note "How do I kill myself to respawn?" with
+   the AI paused quotes "Type /kill in chat" (`withoutAi`'s strong match, ask.ts:315-319). Fix: copy the character's
+   `crisis.ts` and `CRISIS_WORDS`/`CRISIS_NOT`/`CRISIS_NOT_LIVING`/`CRISIS_FILLER` (from the templates branch; modules
+   don't import each other); in `onMessage` a help-channel match skips the reply, mention and skip early returns; in
+   `judge` a match skips the limits and step-back, and when the AI is paused or the check throws for any reason a match
+   goes straight to `safety()`, before any note is quoted. `CRISIS_NOT` gains game phrases: "how do i kill myself in
+   minecraft to respawn?", "/kill myself", "the update made me want to die lol". (Outages, "lol kms", "this game is
+   killing me", "kill the ender dragon" don't trip it today.)
+2. **A help request card can be posted dead** (staff.ts:40, 50, 52 with :116-127). Tell staff "Each one": staff Dismiss or
+   Answer the "I couldn't answer" card; the member then presses Ask the staff, and the request card shows "Dismissed by
+   Cy" with no buttons while the member hears "Someone will answer you here" (`card_done`/`card_lines` are shared by a
+   question's cards). Keep done state and lines per card, or reset them when a request card posts. A click on an old
+   "unanswered" card of a question already passed to staff only says "look for their help request" (covers
+   `closeCard`'s swallowed edit failure, staff.ts:87).
+3. **A file re-imported at the 250-note cap deletes that file's notes** (importer.ts:206 `break`, then "gone" at 209-213).
+   At the cap, skip the new piece and keep pairing the rest, or skip the "gone" step when the cap was hit.
+
+**Should fix**
+- **S1. The safety reply names no helpline** (config.ts:130). Add: "In the US or Canada, call or text 988. Anywhere else,
+  findahelpline.com lists free helplines."
+- **S2. Staff-only text can become public answers** (importer.ts:124-151): importing the help requests channel or any
+  staff-only channel syncs staff chatter into notes ("Bo's refund is approved, his email is…"). Refuse the help requests
+  channel, and when @everyone can't view the channel (`getChannel` overwrites), say everyone can get these answers.
+- **S3. File notes remade or re-saved each import:** `sameTitle` (importer.ts:183) doesn't collapse whitespace; an "Also
+  asked as" over 300 characters counts as updated every time (importer.ts:205). Compare cleaned values.
+- **S4. The danger wording may miss indirect phrasing** (check.ts:55-58): borrow the character's "plainly or indirectly"
+  examples (character/converse.ts:330). The 0.75 line needs an eval on the real model later.
+
+**Nice to have**
+- `pauseAi` (agent.ts:69) misses state rows made later that day.
+- `cleanAnswer` drops role mentions while `unmentioned` shows "(role removed)"; a staff answer isn't stripped with
+  `ROLE_PINGS` on.
+- A staff answer edits the card before posting (staff.ts:137-142): a busy post leaves "Answered by".
+- `syncMessage` doesn't check calls left: one message over 50 pieces can pass the import's 150-call reserve.
+- `saveNote` counts with JS `.length`, `refreshCounts` with SQLite `length()`.
+- README: the turn end costs 12 queries, not 11.
+- A follow-up sent as a reply keeps "mochi," at the front of its stored text.
