@@ -118,6 +118,8 @@ export interface State {
   lastLog: number;
   logDue: number | null;
   start: { channel: string; message: string; ok: boolean } | null;
+  /** The highest role menu id ever made, so a deleted menu's id (still in a posted message's buttons) is never reused. */
+  menuSeq: number;
   /** Whether joins reach the bot ("" not known yet): yes after a join in the last day, else as Discord last answered. */
   joins: "" | "yes" | "no";
   joinsCheckedAt: number;
@@ -131,7 +133,7 @@ export interface State {
   notes: Record<string, { name: string; note: string }>;
 }
 const EMPTY: State = {
-  count: 0, lastCard: 0, batchDue: null, waveUntil: 0, namesBusySince: 0, lastWave: null, lastLog: 0, logDue: null, start: null, joins: "", joinsCheckedAt: 0, lastJoinAt: 0,
+  count: 0, lastCard: 0, batchDue: null, waveUntil: 0, namesBusySince: 0, lastWave: null, lastLog: 0, logDue: null, start: null, menuSeq: 0, joins: "", joinsCheckedAt: 0, lastJoinAt: 0,
   postProblem: null, roleProblem: null, rules: [], notes: {},
 };
 
@@ -237,11 +239,17 @@ export async function addLogLine(ctx: Ctx, guild: string, line: LogLine): Promis
   await ctx.sql.exec("insert into welcome_log (guild_id, at, user_id, kind, line) values (?, ?, ?, ?, ?) on conflict do nothing", guild, line.at, line.user_id, line.kind, line.line);
 }
 
-/** Every line waiting, oldest first, taken out (a post either goes out or puts them back). */
-export async function takeLogLines(ctx: Ctx, guild: string): Promise<LogLine[]> {
-  const rows = await ctx.sql.query<LogLine>("select at, user_id, kind, line from welcome_log where guild_id = ? order by at, user_id limit 2000", guild);
-  await ctx.sql.exec("delete from welcome_log where guild_id = ?", guild);
-  return rows;
+/** The most lines one post reads (the rest wait for the next). */
+export const LOG_READ = 2_000;
+
+/** The lines waiting, oldest first, up to LOG_READ. They stay until a post has gone out (dropLogLines). */
+export async function waitingLogLines(ctx: Ctx, guild: string): Promise<LogLine[]> {
+  return ctx.sql.query<LogLine>("select at, user_id, kind, line from welcome_log where guild_id = ? order by at, user_id, kind limit ?", guild, LOG_READ);
+}
+
+/** The lines up to and including `last` (what waitingLogLines gave), now posted. Lines that came since stay. */
+export async function dropLogLines(ctx: Ctx, guild: string, last: LogLine): Promise<void> {
+  await ctx.sql.exec("delete from welcome_log where guild_id = ? and (at, user_id, kind) <= (?, ?, ?)", guild, last.at, last.user_id, last.kind);
 }
 
 /** Old rows, across servers: joins a week after their last join or leave, cards after 30 days, stale lines and presses. */

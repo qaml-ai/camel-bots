@@ -28,10 +28,14 @@ const cy: Who = { id: IDS.cy, name: "Cy" }, bo: Who = { id: IDS.bo, name: "Bo" }
 
 // ---- The test server, as each test sets it ----
 
-const world = { members: 300, systemChannel: WELCOME as string | null, joinedAt: new Map<string, number>() };
+const world = { members: 300, systemChannel: WELCOME as string | null, joinedAt: new Map<string, number>(), perms: new Map<string, string[]>() };
 {
   const host = RecordingDiscordHost.prototype as unknown as Record<string, (...args: never[]) => Promise<unknown>>;
-  const original = { getServer: host.getServer!, fetchMember: host.fetchMember! };
+  const original = { getServer: host.getServer!, fetchMember: host.fetchMember!, memberPermissions: host.memberPermissions! };
+  // Permissions a test gives someone (a staff member's, say); everyone else's are the preview's.
+  host.memberPermissions = async function (this: unknown, ...args: never[]) {
+    return world.perms.get(args[1] as unknown as string) ?? await original.memberPermissions.apply(this, args);
+  };
   host.getServer = async function (this: unknown, ...args: never[]) {
     const server = await original.getServer.apply(this, args) as ServerInfo;
     return { ...server, name: "Server A", members: world.members, systemChannel: world.systemChannel, icon: null };
@@ -75,6 +79,7 @@ async function fire(rig: TemplateRig, ...kinds: string[]): Promise<Run> {
 async function open(from: string[] | Record<string, string> = ["welcome"]): Promise<TemplateRig> {
   Object.assign(world, { members: 300, systemChannel: WELCOME });
   world.joinedAt.clear();
+  world.perms.clear();
   const rig = await TemplateRig.start(from, pool);
   assert.equal((await rig.command("help")).outcome.ok, true);
   return rig;
@@ -849,5 +854,96 @@ test("S8: I agree during a raid holds the agreeing role as join roles are held, 
     // Not in a raid, I agree gives it at once.
     const later = await rig.click("welcome:agree", { messageId: rules, user: bo });
     assert.deepEqual(roleCalls(later), [`addRole ${bo.id} ${IDS.roleA}`]);
+  } finally { rig.close(); }
+});
+
+// ---- The nice-to-haves ----
+
+test("N1: the join log reads 2,000 lines a post and drops only those, keeps lines when the post waits, and goes on until none is left", { skip, timeout: 120_000 }, async () => {
+  const rig = await open();
+  try {
+    setWelcome(rig, { logChannel: LOG });
+    const base = Date.now() - 5_000;
+    for (let at = 0; at < 2_100; at++) rig.exec("insert into welcome_log (guild_id, at, user_id, kind, line) values (?, ?, ?, 'joined', ?)", A, base + at, `3000000000000${String(at).padStart(5, "0")}`, `📥 <@3000000000000${String(at).padStart(5, "0")}> joined.`);
+    patchState(rig, { logDue: base, lastLog: 0 });
+    rig.exec("insert into core_timers (module, guild, kind, key, due, data, tries) values ('welcome', ?, 'log', ?, ?, null, 0)", A, A, Date.now() - 1);
+    const left = () => rig.query<{ n: number }>("select count(*) as n from welcome_log")[0]!.n;
+
+    // Discord says wait: nothing is dropped (and nothing is put back one by one), and the post comes again a minute on.
+    rig.refuse.set(LOG, SLOW);
+    ok(await fire(rig, "log"));
+    assert.equal(left(), 2_100);
+    assert.ok(Math.abs(timers(rig, "log")[0]!.due - (Date.now() + 60_000)) < 5_000);
+    rig.refuse.delete(LOG);
+
+    // One post reads 2,000, drops those, and the rest are posted by the next.
+    const first = await fire(rig, "log");
+    assert.equal(sent(first, LOG).length, 1);
+    assert.equal(left(), 100);
+    assert.equal(timers(rig, "log").length, 1, "the rest come on a timer");
+    const second = await fire(rig, "log");
+    assert.equal(sent(second, LOG).length, 1);
+    assert.equal(left(), 0);
+    assert.deepEqual(timers(rig, "log"), []);
+  } finally { rig.close(); }
+});
+
+test("N3: the Start here card has Rules first, then Pick your roles", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    patchState(rig, { rules: ["Be kind."] });
+    await newMenu(rig, "colors");
+    const setup = await rig.command("welcome setup", {}, { channel: START });
+    const card = sent(await rig.click("welcome:su:start", { messageId: lastReplyId(setup)!.id, channel: START }), START)[0];
+    assert.deepEqual(components(card).map(found => found.customId), ["welcome:rules", "welcome:tour:0"]);
+    // The welcome card keeps Say hi first.
+    assert.deepEqual(components(sent(await rig.member("join", { user: cy }), WELCOME)[0]).map(found => found.customId), ["welcome:hi", "welcome:tour:0", "welcome:rules"]);
+  } finally { rig.close(); }
+});
+
+test("N4: a deleted menu's id isn't used again, so an old posted message never opens a new menu", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    const first = await newMenu(rig, "empty");
+    const second = await newMenu(rig, "empty");
+    assert.equal(second.id, String(Number(first.id) + 1));
+    await rig.click(`welcome:mb:${second.id}:delete`, { messageId: second.panel });
+    ok(await rig.click(`welcome:mb:${second.id}:confirm`, { messageId: second.panel }));
+    const third = await newMenu(rig, "empty");
+    assert.equal(third.id, String(Number(second.id) + 1));
+  } finally { rig.close(); }
+});
+
+test("N5: Welcome them by name also works for anyone with Manage Server", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    setWelcome(rig, { logChannel: LOG });
+    names(rig, { is: 0.99 });
+    const rude = who(71, "Rude Name");
+    await rig.member("join", { user: rude });
+    const log = await fire(rig, "log");
+    const button = String(components(sent(log, LOG)[0]).find(found => String(found.customId).startsWith("welcome:log:name:"))!.customId);
+    const logId = sentIds(log, LOG)[0]!;
+    world.perms.set(bo.id, []);
+    assert.match(textOf(lastMessage(await rig.click(button, { messageId: logId, channel: LOG, user: bo }))), /Only the staff can do that\./);
+    world.perms.set(bo.id, ["manageServer"]);
+    assert.match(textOf(lastMessage(await rig.click(button, { messageId: logId, channel: LOG, user: bo }))), /Done\. I welcomed them by name\./);
+  } finally { rig.close(); }
+});
+
+test("N6: a posted menu too long for Discord is cut to fit when it is edited, not marked deleted", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    const menu = await newMenu(rig, "empty");
+    const row = () => JSON.parse(rig.query<{ data: string }>("select data from welcome_menus where menu_id = ?", Number(menu.id))[0]!.data);
+    const roles = Array.from({ length: 25 }, (_, at) => ({ id: `4000000000000009${String(at).padStart(2, "0")}`, name: `${"R".repeat(70)}${at}`, note: "n".repeat(100) }));
+    rig.exec("update welcome_menus set data = ? where menu_id = ?", JSON.stringify({ ...row(), roles }), Number(menu.id));
+    const posted = await post(rig, menu);
+    const changed = await rig.click(`welcome:mb:${menu.id}:look`, { messageId: menu.panel, values: ["open"] });
+    ok(changed);
+    const edit = called(changed, "edit").find(found => found.args[1] === posted.id);
+    assert.ok(edit, "the posted message is edited");
+    assert.ok(textOf(edit.args[2]).length <= 4_050, String(textOf(edit.args[2]).length));
+    assert.equal(row().stale, false);
   } finally { rig.close(); }
 });

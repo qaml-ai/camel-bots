@@ -6,7 +6,7 @@ import type { Ctx, InteractionEvent, LayoutMessage, Row } from "camel-bots";
 import { channelMention, escapeMarkdown, fitText, formatNumber, joinList, plural, roleMention } from "../core/index.ts";
 import { MAX_MENUS, MAX_MENU_ROLES, PRESETS, type MenuMode } from "./config.ts";
 import type { WelcomeCore } from "./settings.ts";
-import { getMenu, listMenus, saveMenu, type Menu, type MenuRole } from "./store.ts";
+import { getMenu, getState, listMenus, saveMenu, setState, type Menu, type MenuRole } from "./store.ts";
 import { box, button, defaults, row, text } from "./cards.ts";
 import { checkPicks, colorAbove, staffSounding } from "./roles.ts";
 import { postedMenu, refreshPosted, ruleLine } from "./picker.ts";
@@ -105,10 +105,11 @@ export async function newMenu(event: InteractionEvent, ctx: Ctx, core: WelcomeCo
   // Roles the bot just made have no permissions, so a moderator may use them even though they sit above their own.
   const { kept, said } = await checkPicks(ctx, core, guild, event.user.id, roles.map(role => role.id), "menu", new Set(made));
   const menu: Menu = {
-    id: Math.max(0, ...menus.map(other => other.id)) + 1, title: preset.title, text: preset.text, mode: preset.mode, max: preset.max ?? 0, look: "buttons",
+    id: Math.max((await getState(ctx, guild)).menuSeq, ...menus.map(other => other.id)) + 1, title: preset.title, text: preset.text, mode: preset.mode, max: preset.max ?? 0, look: "buttons",
     only: null, onlyName: "", roles: roles.filter(role => kept.includes(role.id)), channel: null, message: null, stale: false,
   };
   await saveMenu(ctx, guild, menu.id, menu);
+  await setState(ctx, guild, { menuSeq: menu.id });
   if (menu.roles.length) await refreshStart(ctx, core, guild);
   const names = made.map(roleMention);
   const madeLine = !names.length ? "" : `Made ${names.length > 3 ? `${names.slice(0, 2).join(", ")} and ${formatNumber(names.length - 2)} more` : joinList(names)}. Rename or recolor them in Server Settings > Roles.`;

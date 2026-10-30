@@ -7,7 +7,7 @@ import type { Ctx, InteractionEvent } from "camel-bots";
 import { formatNumber, plural, privately } from "../core/index.ts";
 import { COPY } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings } from "./settings.ts";
-import { addLogLine, getJoin, getState, setState, takeLogLines, type LogLine } from "./store.ts";
+import { LOG_READ, addLogLine, dropLogLines, getJoin, getState, setState, waitingLogLines, type LogLine } from "./store.ts";
 import { box, button, text, type Part } from "./cards.ts";
 import { welcome } from "./batch.ts";
 
@@ -46,19 +46,27 @@ export async function logLine(ctx: Ctx, core: WelcomeCore, guild: string, settin
   await core.timers.set({ guild, kind: "log", key: guild, when: new Date(due) });
 }
 
-/** The `log` timer: one post of what waits, most useful first. Safe to run twice (lines are taken once). */
+/**
+ * The `log` timer: one post of what waits, most useful first. The lines it posted are dropped once it has gone out, so
+ * Discord saying wait leaves them for the next try (a minute on), and lines past what one post reads wait for the next.
+ */
 export async function postLog(ctx: Ctx, core: WelcomeCore, guild: string): Promise<void> {
   const settings = await core.settings(guild);
-  const lines = await takeLogLines(ctx, guild);
-  await setState(ctx, guild, { logDue: null, lastLog: Date.now() });
-  if (!lines.length || !settings.logChannel) return;
-  const rank = (kind: string) => (ORDER.includes(kind) ? ORDER.indexOf(kind) : ORDER.length);
-  const sorted = [...lines].sort((a, b) => rank(a.kind) - rank(b.kind) || a.at - b.at);
-  const posted = await core.post({ guild, channel: settings.logChannel, purpose: "join-log" }, box(logParts(sorted)));
-  if (posted.ok || posted.problem !== "busy") return;
-  // Discord said wait: the lines go back for a minute from now.
-  for (const line of lines) await addLogLine(ctx, guild, line);
-  await setState(ctx, guild, { logDue: Date.now() + MINUTE });
+  const lines = await waitingLogLines(ctx, guild);
+  const last = lines[lines.length - 1];
+  const now = Date.now();
+  await setState(ctx, guild, { logDue: null, lastLog: now });
+  if (!last) return;
+  let again = lines.length >= LOG_READ;
+  if (settings.logChannel) {
+    const rank = (kind: string) => (ORDER.includes(kind) ? ORDER.indexOf(kind) : ORDER.length);
+    const sorted = [...lines].sort((a, b) => rank(a.kind) - rank(b.kind) || a.at - b.at);
+    const posted = await core.post({ guild, channel: settings.logChannel, purpose: "join-log" }, box(logParts(sorted)));
+    if (!posted.ok && posted.problem === "busy") again = true;
+    else await dropLogLines(ctx, guild, last);
+  } else await dropLogLines(ctx, guild, last);
+  if (!again) return;
+  await setState(ctx, guild, { logDue: now + MINUTE });
   await core.timers.set({ guild, kind: "log", key: guild, when: MINUTE });
 }
 
@@ -79,12 +87,17 @@ function logParts(lines: readonly LogLine[]): Part[] {
   return parts;
 }
 
+/** Staff (the General page's roles, the owner), or anyone with Manage Server. */
+async function mayName(ctx: Ctx, core: WelcomeCore, guild: string, user: string, roles: readonly string[]): Promise<boolean> {
+  return (await core.isStaff(guild, user, roles)) || ((await ctx.discord.memberPermissions(guild, user)) ?? []).includes("manageServer");
+}
+
 /** "Welcome them by name" on a hidden name's line: staff only; posts their normal card (pinging them once). */
 export async function welcomeByName(event: InteractionEvent, ctx: Ctx, core: WelcomeCore, user: string): Promise<void> {
   const guild = event.guild!;
   const presser = await core.member(guild, event.user.id);
   const join = await getJoin(ctx, guild, user);
-  const refused = !(await core.isStaff(guild, event.user.id, presser?.roles ?? [])) ? COPY.staffOnly
+  const refused = !(await mayName(ctx, core, guild, event.user.id, presser?.roles ?? [])) ? COPY.staffOnly
     : !join ? "That was too long ago to change now."
     : join.left_at !== null ? "They left, so there's nobody to welcome now."
     : join.state !== "hidden" ? "They've been welcomed by name already." : "";

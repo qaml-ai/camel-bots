@@ -103,10 +103,12 @@ export function guideLines(base: CardBase): string[] {
 /** Say hi, Pick your roles and Rules, each when it applies (and other modules' buttons on the Start here card). */
 export function cardButtons(base: CardBase, options: { sayHi: boolean; disabled?: boolean; extra?: boolean }): Row | null {
   const more = options.disabled ? { disabled: true } : {};
+  const roles = base.menus ? button("welcome:tour:0", COPY.pickRoles, { emoji: "🎭", ...more }) : null;
+  const rules = base.rules ? button("welcome:rules", COPY.rules, { emoji: "📜", ...more }) : null;
   const buttons = [
     options.sayHi && base.settings.sayHi ? button("welcome:hi", COPY.sayHi, { emoji: "👋", ...more }) : null,
-    base.menus ? button("welcome:tour:0", COPY.pickRoles, { emoji: "🎭", ...more }) : null,
-    base.rules ? button("welcome:rules", COPY.rules, { emoji: "📜", ...more }) : null,
+    // The Start here card says "Press Rules first", so Rules is first on it.
+    ...(options.extra ? [rules, roles] : [roles, rules]),
     ...(options.extra ? EXTRA_BUTTONS.slice(0, 2).map(extra => button(extra.customId, extra.label, extra.emoji ? { emoji: extra.emoji } : {})) : []),
   ].filter((found): found is Button => found !== null);
   return buttons.length ? row(...buttons) : null;
