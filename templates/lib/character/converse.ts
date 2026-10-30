@@ -202,6 +202,10 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
   return { result: "sent" };
 }
 
+/** Who spoke in a turn, by user id: the rows that waited, then what came now. */
+const speakerIds = (turn: Pick<Turn, "waiting" | "fresh">): string[] =>
+  [...new Set([...turn.waiting.map(row => jsonOf<Heard | null>(row.heard, null)), ...turn.fresh].flatMap(heard => (heard?.user ? [heard.user.id] : [])))];
+
 /** Who in a turn may be in crisis (the check above its line). */
 const crisisIn = (said: readonly Heard[]) => [...new Set(said.filter(heard => heard.user && (heard.flags?.crisis ?? 0) > DECIDE.crisis).map(heard => heard.user!.id))];
 
@@ -266,8 +270,13 @@ async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Tur
   if (why === "budget") {
     await markRest(ctx, now);
     // Its line goes where a person talked to it; a starter, staff's say or a welcome say nothing there. Someone who may
-    // be in crisis got the helpline: that is the whole answer (as while resting), not "I've used up my energy" too.
-    if ((turn.kind === "reply" || turn.kind === "batch") && !crisis.length) await restLine(ctx, place, now, place.react === true);
+    // be in crisis got the helpline: that is the whole answer (as while resting), not "I've used up my energy" too. So
+    // it is for anyone it went to in the last hour: as while resting (listen.ts), they get it again when due, no 💤.
+    if (turn.kind === "reply" || turn.kind === "batch") {
+      const lately = await helpedAmong(ctx, guild, speakerIds(turn).filter(user => !crisis.includes(user)), now);
+      await crisisLine(ctx, core, convo, lately, place.helpline, NO_ANSWER);
+      if (!crisis.length && !lately.length) await restLine(ctx, place, now, place.react === true);
+    }
     return { result: "resting", until: nextMidnight(now) };
   }
   if (chime) return { result: "refused" };
@@ -441,9 +450,11 @@ async function sendWaiting(ctx: Ctx, core: CharacterCore, convo: Convo, stream: 
   for (const heard of said) await crisisCheck(ctx, heard, false);
   await dropPending(ctx, convo.guild_id, convo.key);
   const crisis = crisisIn(said);
-  await crisisLine(ctx, core, convo, crisis, place.helpline, NO_ANSWER);
-  // Its rest line is for a person who waited, and the helpline is the whole answer to someone who may be in crisis.
-  if (said.length && !crisis.length) await restLine(ctx, place, Date.now(), false);
+  const lately = await helpedAmong(ctx, convo.guild_id, said.map(heard => heard.user!.id).filter(user => !crisis.includes(user)), Date.now());
+  await crisisLine(ctx, core, convo, [...crisis, ...lately], place.helpline, NO_ANSWER);
+  // Its rest line is for a person who waited, and the helpline is the whole answer to someone who may be in crisis, or whom
+  // it went to in the last hour (as in listen.ts, they get it again when due).
+  if (said.length && !crisis.length && !lately.length) await restLine(ctx, place, Date.now(), false);
 }
 
 /** The drain timer (and the next turn's end elsewhere): a channel's messages that waited for room. */
@@ -491,8 +502,13 @@ export const NO_ANSWER: Helpline = { text: SAY.crisis, again: 10 * MINUTE };
 
 /** Whether the helpline line went to this person in the last hour (their `crisis_at`). */
 export async function helpedLately(ctx: Ctx, guild: string, user: string, now: number): Promise<boolean> {
-  const [row] = await peopleRows(ctx, guild, [user]);
-  return (row?.crisis_at ?? 0) > now - HOUR;
+  return (await helpedAmong(ctx, guild, [user], now)).length > 0;
+}
+
+/** Who of `people` the helpline line went to in the last hour. */
+async function helpedAmong(ctx: Ctx, guild: string, people: readonly string[], now: number): Promise<string[]> {
+  const rows = await peopleRows(ctx, guild, people);
+  return people.filter(user => (rows.find(row => row.user_id === user)?.crisis_at ?? 0) > now - HOUR);
 }
 
 /** Who of `people` the helpline line is due to: nobody told them since `cutoff`. */

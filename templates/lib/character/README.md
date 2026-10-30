@@ -43,7 +43,9 @@ whoever it was said to, past every limit (a message a limit would stop is asked 
 no answer can come (resting, a turn that fails or never starts) the helpline line goes anyway, as normal text because
 it is then the whole answer, and again after 10 minutes for a person who writes again (never the rest line or a 💤, and
 no "I lost track" or "I can't think straight" after it). While it rests, anyone the line went to in the last hour gets
-the same, whatever they write: it is sent again when due, and otherwise they get nothing, not a 💤. "mochi, stop butting in" (or "mochi talks too much" said to others) hushes the channel for
+the same, whatever they write: it is sent again when due, and otherwise they get nothing, not a 💤. That holds when a
+turn fails on the day's budget and when waiting messages find it resting, not only for a message that arrives while it
+rests. "mochi, stop butting in" (or "mochi talks too much" said to others) hushes the channel for
 a day: no join-ins or starters there. A chat channel still answers everyone.
 
 **The helpline is counted only when it was sent.** The person's hour starts (`character_people.crisis_at`) and

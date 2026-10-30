@@ -197,6 +197,103 @@ for (const [kind, text] of Object.entries(WORST)) {
   });
 }
 
+// ---- S3: someone the helpline went to in the last hour gets no rest line or 💤 from a turn that fails on the budget, or
+// from a batch that finds the bot resting, as when they write to a bot that already rests.
+
+const HELPLINE = "If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.";
+const DAY = 24 * HOUR;
+const midnight = () => Math.floor((Date.parse(new Date().toISOString().slice(0, 10)) + DAY) / 1000);
+const REST_LINE = () => `I've used up my energy for today, so I'm resting. I'll be back <t:${midnight()}:R>.`;
+const NOTHING = { replies: [], posts: [], reactions: [], sends: 0 };
+const crisisAgo = (rig: TemplateRig, ms: number, user = alex.id) => rig.exec("update character_people set crisis_at = ? where user_id = ?", Date.now() - ms, user);
+/** Alex wrote "i want to die" and was helped (the helpline follows the answer). */
+async function helpAlex(rig: TemplateRig) {
+  await rig.message("warm up", { user: jo, channel: MEMES });
+  decideBy(rig, /want to die/);
+  await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+  const ended = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "I'm here, Alex." });
+  assert.deepEqual(posts(ended, TRY).map(text => HELP.test(text)), [true]);
+}
+
+test("S3, a turn fails on the day's budget: someone helped 5 minutes ago gets no rest line or 💤, and the helpline again once it is due; anyone else gets the rest line", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await helpAlex(rig);
+    crisisAgo(rig, 5 * MINUTE);
+    rig.refusals.set("agent.send", BUDGET);
+    assert.deepEqual(did(await rig.message("mochi thanks", { user: alex, channel: TRY, mentionsBot: true })), NOTHING, "not the rest line, not a 💤");
+    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 1, "it rests");
+    // Resting now, as the same person writes again: the helpline only when it is due.
+    assert.deepEqual(did(await rig.message("mochi still there", { user: alex, channel: TRY, mentionsBot: true })), NOTHING);
+    crisisAgo(rig, 11 * MINUTE);
+    assert.deepEqual(did(await rig.message("mochi hello", { user: alex, channel: TRY, mentionsBot: true })), { ...NOTHING, replies: [HELPLINE] });
+    // Someone it never helped gets the rest line, as before (a new day's budget: the rest is cleared).
+    rig.exec("delete from kv where key = 'character:rest'");
+    assert.deepEqual(replies(await rig.message("mochi hi", { user: sam, channel: TRY, mentionsBot: true })), [REST_LINE()]);
+  } finally { rig.close(); }
+});
+
+test("S3, a turn fails on the day's budget and was due the helpline again: it goes, and the rest line does not", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await helpAlex(rig);
+    crisisAgo(rig, 20 * MINUTE);
+    rig.refusals.set("agent.send", BUDGET);
+    assert.deepEqual(did(await rig.message("mochi thanks", { user: alex, channel: TRY, mentionsBot: true })), { ...NOTHING, replies: [HELPLINE] });
+  } finally { rig.close(); }
+});
+
+test("S3, a DM: the same, the turn fails on the day's budget", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    decideBy(rig, /want to die/);
+    await dm(rig, "i want to die", alex);
+    await rig.agent({ key: `d:${alex.id}`, channel: DM, guild: "", text: "I'm here." });
+    crisisAgo(rig, 5 * MINUTE);
+    rig.refusals.set("agent.send", BUDGET);
+    assert.deepEqual(did(await dm(rig, "thanks", alex)), NOTHING);
+  } finally { rig.close(); }
+});
+
+/** Alex was helped `ago` ms before; Sam's turn runs, Alex's "thanks" waits behind it, the bot goes to rest, and the turn ends. */
+async function restingWithAlexWaiting(rig: TemplateRig, ago: number, others: boolean = false): Promise<Run> {
+  await helpAlex(rig);
+  await rig.message("mochi hi", { user: sam, channel: TRY, mentionsBot: true });
+  crisisAgo(rig, ago);
+  await rig.message("mochi thanks", { user: alex, channel: TRY, mentionsBot: true });
+  if (others) await rig.message("mochi what is for dinner", { user: dan, channel: TRY, mentionsBot: true });
+  rig.exec("insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(Date.now() + HOUR));
+  rig.decide = async () => { throw new Error(BUDGET); };
+  return rig.agent({ key: `c:${TRY}`, channel: TRY, text: "Hi Sam." });
+}
+
+test("S3, a batch waited and the bot rests when the turn ends: someone helped 5 minutes ago gets no rest line", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    assert.deepEqual(did(await restingWithAlexWaiting(rig, 5 * MINUTE)), NOTHING);
+    assert.equal(pendingRows(rig), 0, "what waited is dropped");
+  } finally { rig.close(); }
+});
+
+test("S3, a batch waited and the bot rests when the turn ends: the helpline when it was due again, and no rest line, also with others in the batch", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    assert.deepEqual(posts(await restingWithAlexWaiting(rig, 20 * MINUTE, true), TRY), [HELPLINE]);
+  } finally { rig.close(); }
+});
+
+test("S3, a batch waited and the bot rests when the turn ends: nobody helped lately gets the rest line, as before", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    await rig.message("mochi hi", { user: sam, channel: TRY, mentionsBot: true });
+    await rig.message("mochi thanks", { user: alex, channel: TRY, mentionsBot: true });
+    rig.exec("insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(Date.now() + HOUR));
+    rig.decide = async () => { throw new Error(BUDGET); };
+    assert.deepEqual(posts(await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "Hi Sam." }), TRY), [REST_LINE()]);
+  } finally { rig.close(); }
+});
+
 test("B3, worst case: rows with nine long attachments each are cut by their size, not their count, and a crisis message inside what fits is found", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["character"], pool);
   try {
