@@ -275,12 +275,15 @@ export const move: Action = async (event, ctx, core, t) => {
   const rename = now - t.renamed_at > 10 * 60_000;
   const claimed = t.claimed_by && (await isTicketStaff(ctx, core, t.guild_id, t.claimed_by, to.id)) ? t.claimed_by : "";
   const { ids } = await pingedFor(ctx, core, t.guild_id, to.id, !!t.staff_channel_id);
+  const renamedBefore = t.renamed_at;
   await save(ctx, t, { type: to.id, type_name: to.name, pinged: ids, claimed_by: claimed, renamed_at: rename ? now : t.renamed_at });
   // First what is safe to repeat, so a busy Discord throws and the move is pressed again: with no staff channel the new
-  // team is let into a thread (as a new ticket does, or the ping below names only "Staff"), the rename, a channel's access.
+  // team is let into a thread (as a new ticket does, or the ping below names only "Staff"), a channel's access.
   if (t.kind === "thread" && !t.staff_channel_id) for (const id of ids.slice(0, 9).filter(found => !isIn(t, found))) await letIn(ctx, t, id);
   const name = fill(NAME_FORMAT, { type: to.id, number: t.number, user: t.opener_name }).slice(0, 100);
-  if (rename) await (t.kind === "thread" ? ctx.discord.editThread(t.channel_id, { name }) : ctx.discord.editChannel(t.channel_id, { name })).catch(orNull);
+  // Discord limits renames (two in 10 minutes, by anyone): if it won't, in any way, the old name stays and the move goes on.
+  const renamed = rename && await (t.kind === "thread" ? ctx.discord.editThread(t.channel_id, { name }) : ctx.discord.editChannel(t.channel_id, { name })).then(() => true, () => false);
+  if (rename && !renamed) await save(ctx, t, { renamed_at: renamedBefore });
   if (t.kind === "channel") {
     const allow: ChannelPermissions = { allow: ["view", "send", "history"] };
     const changes: Array<[string, ChannelPermissions | null]> = [...oldHandlers.filter(role => !newHandlers.includes(role)).map(role => [role, null] as [string, null]), ...newHandlers.map(role => [role, allow] as [string, ChannelPermissions])];
@@ -290,7 +293,7 @@ export const move: Action = async (event, ctx, core, t) => {
   await sendIn(ctx, core, t, fill(TEXT.moved, { type: to.name }));
   await refreshCards(ctx, core, t);
   await notifyAfter(ctx, core, t, { do: "moved", old });
-  await tell(ctx, rename ? fill(TEXT.movedAnswer, { type: to.name }) : TEXT.movedKeepsName);
+  await tell(ctx, renamed ? fill(TEXT.movedAnswer, { type: to.name }) : TEXT.movedKeepsName);
 };
 
 /** `/ticket add-member` and `remove-member`, in a ticket: staff (and the opener with MEMBERS_MAY_ADD). */

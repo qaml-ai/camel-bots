@@ -170,3 +170,27 @@ test("SF2. the staff channel's access problem stays when a Move works, and a ref
     assert.deepEqual(JSON.parse(rig.query<{ made_roles: string }>("select made_roles from tickets_state")[0]!.made_roles), [IDS.roleB]);
   } finally { rig.close(); }
 });
+
+// ---- SF3: a rename Discord won't do doesn't stop a Move ----------------------------------------------------------
+
+test("SF3. Move when Discord rate-limits the rename: the old name stays, the ticket is moved and told so, and the next Move may rename", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { panelId } = await panel(rig);
+    set(rig, { logChannel: STAFF, staffRoles: [IDS.roleA], maxOpen: 5 });
+    const thread = madeIn(await openSupport(rig, panelId));
+    rig.refusals.set("editThread", "You are being rate limited. Retry after 540000 ms (rate limited for 540000 ms)");
+    const moved = await rig.click("tickets:move:1", { channel: thread, values: ["report"] });
+    ok(moved);
+    assert.equal(ticket(rig).type, "report");
+    assert.match(replies(moved).join(" "), /^Moved\. Discord only lets me rename it twice in 10 minutes, so its name stays for now\./);
+    assert.match(words(sends(moved, thread)[0]), /This ticket was moved to Report a member/);
+    assert.equal(ticket(rig).renamed_at, 0, "no rename was made, so the next Move may try");
+    // The limit is over: the next Move renames.
+    rig.refusals.delete("editThread");
+    const back = await rig.click("tickets:move:1", { channel: thread, values: ["support"] });
+    ok(back);
+    assert.match(replies(back).join(" "), /^Moved to Support\./);
+    assert.ok(Number(ticket(rig).renamed_at) > 0);
+  } finally { rig.close(); }
+});
