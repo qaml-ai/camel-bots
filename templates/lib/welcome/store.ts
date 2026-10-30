@@ -7,8 +7,9 @@ import type { MenuMode } from "./config.ts";
 
 export const MIGRATIONS = [
   // state: waiting | welcomed | hidden (name left out) | quiet (back within a week, or waits for rules or verification)
-  // | left. roles: '' nothing owed | later (the delay's timer) | raid (held until it ends). named: staff said their name is fine.
-  "create table if not exists welcome_joins (guild_id text not null, user_id text not null, joined_at integer not null, name text not null, avatar text, state text not null, roles text not null default '', card_id text, welcomed_at integer, left_at integer, named integer not null default 0, primary key (guild_id, user_id))",
+  // | left. roles: '' nothing owed | later (the delay's timer) | raid (held until it ends). agree_held: the agreeing role is
+  // held until a raid ends. named: staff said their name is fine.
+  "create table if not exists welcome_joins (guild_id text not null, user_id text not null, joined_at integer not null, name text not null, avatar text, state text not null, roles text not null default '', card_id text, welcomed_at integer, left_at integer, named integer not null default 0, agree_held integer not null default 0, primary key (guild_id, user_id))",
   "create index if not exists welcome_joins_state on welcome_joins (guild_id, state, joined_at)",
   "create index if not exists welcome_joins_card on welcome_joins (guild_id, card_id)",
   "create table if not exists welcome_state (guild_id text primary key not null, data text not null)",
@@ -77,7 +78,16 @@ export async function setCardOf(ctx: Ctx, guild: string, at: number, card: strin
 
 /** Someone left: when, their picture forgotten, and nothing owed (held roles dropped, out of a batch). */
 export async function markLeft(ctx: Ctx, guild: string, user: string, at: number): Promise<void> {
-  await ctx.sql.exec("update welcome_joins set left_at = ?, avatar = null, roles = '', state = case when state = 'waiting' then 'left' else state end where guild_id = ? and user_id = ?", at, guild, user);
+  await ctx.sql.exec("update welcome_joins set left_at = ?, avatar = null, roles = '', agree_held = 0, state = case when state = 'waiting' then 'left' else state end where guild_id = ? and user_id = ?", at, guild, user);
+}
+
+/** Someone agreed to the rules in a raid: the agreeing role is held for them until it ends (a row made if they have none). */
+export async function holdAgreeRole(ctx: Ctx, guild: string, person: Person, joinedAt: number): Promise<void> {
+  await ctx.sql.exec(
+    `insert into welcome_joins (guild_id, user_id, joined_at, name, avatar, state, agree_held) values (?, ?, ?, ?, null, 'quiet', 1) on conflict (guild_id, user_id)
+     do update set agree_held = 1`,
+    guild, person.id, joinedAt, person.name,
+  );
 }
 
 /** Who a card still welcomes (not left), in the order they came. */
@@ -85,11 +95,12 @@ export async function cardPeople(ctx: Ctx, guild: string, card: string): Promise
   return ctx.sql.query<Join>("select user_id, joined_at, name, avatar, state, roles, card_id, welcomed_at, left_at, named from welcome_joins where guild_id = ? and card_id = ? and left_at is null order by joined_at, user_id", guild, card);
 }
 
-/** Join roles held for a raid, of people still here: no longer held. */
-export async function takeHeldRoles(ctx: Ctx, guild: string): Promise<string[]> {
-  const rows = await ctx.sql.query<{ user_id: string }>("select user_id from welcome_joins where guild_id = ? and roles = 'raid' and left_at is null", guild);
-  await ctx.sql.exec("update welcome_joins set roles = '' where guild_id = ? and roles = 'raid'", guild);
-  return rows.map(row => row.user_id);
+/** Roles held for a raid, of people still here: no longer held. `join`: who is owed the join roles, `agree`: the agreeing role. */
+export async function takeHeldRoles(ctx: Ctx, guild: string): Promise<{ join: string[]; agree: string[] }> {
+  const rows = await ctx.sql.query<{ user_id: string; roles: string; agree_held: number }>(
+    "select user_id, roles, agree_held from welcome_joins where guild_id = ? and (roles = 'raid' or agree_held = 1) and left_at is null", guild);
+  await ctx.sql.exec("update welcome_joins set roles = case when roles = 'raid' then '' else roles end, agree_held = 0 where guild_id = ? and (roles = 'raid' or agree_held = 1)", guild);
+  return { join: rows.filter(row => row.roles === "raid").map(row => row.user_id), agree: rows.filter(row => row.agree_held === 1).map(row => row.user_id) };
 }
 
 // ---- A server's state ----
@@ -235,7 +246,7 @@ export async function takeLogLines(ctx: Ctx, guild: string): Promise<LogLine[]> 
 
 /** Old rows, across servers: joins a week after their last join or leave, cards after 30 days, stale lines and presses. */
 export async function sweepOld(ctx: Ctx, now: number, rejoinMs: number): Promise<void> {
-  await ctx.sql.exec("delete from welcome_joins where state <> 'waiting' and max(joined_at, coalesce(left_at, 0)) < ?", now - rejoinMs);
+  await ctx.sql.exec("delete from welcome_joins where state <> 'waiting' and roles <> 'raid' and agree_held = 0 and max(joined_at, coalesce(left_at, 0)) < ?", now - rejoinMs);
   await ctx.sql.exec("delete from welcome_cards where posted_at < ?", now - 30 * 86_400_000);
   await ctx.sql.exec("delete from welcome_log where at < ?", now - 86_400_000);
   await ctx.sql.exec("delete from welcome_clicks where last_at < ?", now - 86_400_000);

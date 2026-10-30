@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { assembleTemplate } from "../src/templates/assemble.ts";
+import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { GuildMember, ServerInfo } from "../src/types.ts";
 import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
@@ -785,5 +785,69 @@ test("S7: a role in a menu that has since become the agreeing role, a staff role
     rig.exec("update welcome_menus set data = ? where menu_id = ?", JSON.stringify({ ...row(), roles: [{ id: IDS.roleA, name: "Pick 0" }] }), Number(menu.id));
     assert.match(textOf(lastMessage(await press(IDS.roleA, bo))), /Took off/);
     assert.equal(roleHeld(rig, bo.id, IDS.roleA), false);
+  } finally { rig.close(); }
+});
+
+// ---- S8: I agree during a raid ----
+
+const RAIDER = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "raider", title: "Raider",
+  manifest: { commands: [{ name: "raid", group: "raider", description: "Raid mode", options: [{ name: "on", description: "On", type: "boolean", required: true }] }] },
+  async command(event, ctx, core) {
+    if (event.options.on) await core.raid.start(event.guild ?? "", { by: "raider", reason: "a test", force: true });
+    else await core.raid.end(event.guild ?? "", event.user.id);
+    await ctx.reply({ content: "ok", ephemeral: true });
+  },
+});`;
+
+test("S8: I agree during a raid holds the agreeing role as join roles are held, and the raid's end queues both", { skip, timeout: 60_000 }, async () => {
+  const { files, modules } = await assembleTemplate(["welcome"]);
+  const rig = await open({ ...files, "bot.ts": botTs([...modules, "raider"]), "lib/raider/index.ts": RAIDER });
+  try {
+    setWelcome(rig, { when: "rules", agreeRole: IDS.roleA, autoRoles: [IDS.roleB] });
+    patchState(rig, { rules: ["Be kind."] });
+    ok(await rig.command("raider raid", { on: true }));
+    const dee = who(61, "Dee"), eve = who(62, "Eve"), old = who(63, "Old Timer");
+    await rig.member("join", { user: dee });
+    await rig.member("join", { user: eve });
+    assert.equal(joinRow(rig, dee.id)!.roles, "raid");
+    world.joinedAt.set(dee.id, Date.now());
+    world.joinedAt.set(eve.id, Date.now());
+    world.joinedAt.set(old.id, Date.now() - 400 * DAY);
+    const rules = lastReplyId(await rig.click("welcome:rules", { user: dee }))!.id;
+
+    // The press holds the role: nothing is given or queued, and they are told it is on its way.
+    const agreed = await rig.click("welcome:agree", { messageId: rules, user: dee });
+    ok(agreed);
+    assert.deepEqual(roleCalls(agreed), []);
+    assert.match(textOf(lastMessage(agreed)), /Thanks for agreeing! 🎉 Your role is on its way\./);
+    assert.equal(joinRow(rig, dee.id)!.agree_held, 1);
+    assert.equal(rig.query("select * from core_queue where module = 'welcome'").length, 0);
+    // Pressing again changes nothing; a regular with no row is held too (a row is made for them).
+    assert.deepEqual(roleCalls(await rig.click("welcome:agree", { messageId: rules, user: dee })), []);
+    assert.deepEqual(roleCalls(await rig.click("welcome:agree", { messageId: rules, user: old })), []);
+    assert.equal(joinRow(rig, old.id)!.agree_held, 1);
+    // Someone who agrees and leaves is owed nothing.
+    await rig.click("welcome:agree", { messageId: rules, user: eve });
+    assert.equal(joinRow(rig, eve.id)!.agree_held, 1);
+    await rig.member("leave", { user: eve });
+    assert.equal(joinRow(rig, eve.id)!.agree_held, 0);
+
+    // A daily sweep a week into a long raid doesn't lose the hold.
+    rig.exec("update welcome_joins set joined_at = ? where user_id = ?", Date.now() - 30 * DAY, old.id);
+    ok(await rig.schedule("core:sweep"));
+    assert.equal(joinRow(rig, old.id)!.agree_held, 1);
+
+    // The raid ends: dee gets both roles, the regular the agreeing role, in the queue.
+    ok(await rig.command("raider raid", { on: false }));
+    const jobs = rig.query<{ data: string }>("select data from core_queue where module = 'welcome' and kind = 'role' order by id").map(row => JSON.parse(row.data));
+    assert.deepEqual(jobs.map(job => `${job.user} ${job.role}`).sort(), [`${dee.id} ${IDS.roleA}`, `${dee.id} ${IDS.roleB}`, `${old.id} ${IDS.roleA}`].sort());
+    assert.equal(joinRow(rig, dee.id)!.agree_held, 0);
+    await settle(rig);
+    assert.equal(roleHeld(rig, dee.id, IDS.roleA) && roleHeld(rig, dee.id, IDS.roleB) && roleHeld(rig, old.id, IDS.roleA), true);
+    // Not in a raid, I agree gives it at once.
+    const later = await rig.click("welcome:agree", { messageId: rules, user: bo });
+    assert.deepEqual(roleCalls(later), [`addRole ${bo.id} ${IDS.roleA}`]);
   } finally { rig.close(); }
 });

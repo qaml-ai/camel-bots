@@ -4,9 +4,9 @@
 // rules or joins don't reach the bot, welcomes anyone who joined in the last week (never a regular).
 import type { Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import { escapeMarkdown, fillTemplate, fitText, privately, roleMention } from "../core/index.ts";
-import { COMMON_RULES, COPY, MAX_RULES, REJOIN_MS, RULE_MAX } from "./config.ts";
+import { COMMON_RULES, COPY, MAX_RULES, RAID_HOLDS_ROLES, REJOIN_MS, RULE_MAX } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings, When } from "./settings.ts";
-import { getJoin, getState, listMenus, setState } from "./store.ts";
+import { getJoin, getState, holdAgreeRole, listMenus, setState, type Person } from "./store.ts";
 import { answer, box, button, defaults, row, say, text } from "./cards.ts";
 import { changeRole, checkPicks } from "./roles.ts";
 import { welcome } from "./batch.ts";
@@ -57,7 +57,7 @@ export async function agree(event: InteractionEvent, ctx: Ctx, core: WelcomeCore
     await answer(event, ctx, say(verifies ? COPY.agreeVerify : COPY.agreedAgain));
     return;
   }
-  const words = role ? await giveAgreeRole(ctx, core, guild, event.user.id, role) : COPY.agreed;
+  const words = role ? await giveAgreeRole(ctx, core, guild, { id: event.user.id, name: member?.name || event.user.name, avatar: null }, member?.joinedAt ?? Date.now(), role) : COPY.agreed;
   if (member && Date.now() - member.joinedAt < REJOIN_MS) {
     const waits = welcomeWhen(settings.when, false) === "rules" || (await joinsMissing(ctx, guild));
     if (waits && !(await getJoin(ctx, guild, event.user.id))?.welcomed_at) {
@@ -69,8 +69,13 @@ export async function agree(event: InteractionEvent, ctx: Ctx, core: WelcomeCore
   else await answer(event, ctx, say(`${words}\n${COPY.agreedNext}`, row(button("welcome:tour:0", COPY.pickRoles, { emoji: "🎭", style: "primary" }))));
 }
 
-/** The agreeing role, now (or queued when Discord is busy): what to tell them. */
-async function giveAgreeRole(ctx: Ctx, core: WelcomeCore, guild: string, user: string, role: string): Promise<string> {
+/** The agreeing role, now (held while a raid is on, so raiders don't spend the role changes moderation needs; queued when Discord is busy): what to tell them. */
+async function giveAgreeRole(ctx: Ctx, core: WelcomeCore, guild: string, person: Person, joinedAt: number, role: string): Promise<string> {
+  if (RAID_HOLDS_ROLES && (await core.raid.get(guild))) {
+    await holdAgreeRole(ctx, guild, person, joinedAt);
+    return COPY.agreedQueued;
+  }
+  const user = person.id;
   const outcome = await changeRole(ctx, guild, user, role, true, "Welcome: agreed to the rules");
   if (outcome === "done") return fillTemplate(COPY.agreedRole, { role: roleMention(role) });
   if (outcome === "busy") {
