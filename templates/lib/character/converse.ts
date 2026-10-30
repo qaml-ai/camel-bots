@@ -221,9 +221,10 @@ function turnText(content: string, context: readonly ContextLine[], checks: read
 
 /**
  * The day's AI budget used up, in camel's words: a live bot's ("today's AI budget") and a preview's ("camel-builder's own
- * daily limit … is used up"). A turn stopped by its own limit ("This turn used its own budget") isn't.
+ * daily limit … is used up"; a dot between digits, as in "$2.50", is part of its sentence). A turn stopped by its own
+ * limit ("This turn used its own budget") isn't.
  */
-const DAY_BUDGET = /today's AI budget|own daily limit[^.]*is used up/i;
+const DAY_BUDGET = /today's AI budget|own daily limit(?:[^.]|(?<=\d)\.(?=\d))*is used up/i;
 
 /** Why a send failed, by camel's words (its errors have no code yet: README.md, "Platform gaps"). */
 function sendError(error: unknown): "budget" | "later" | "refused" | "failed" {

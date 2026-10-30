@@ -229,6 +229,19 @@ test("the helpline for a message that waits for room is normal text; the turn's 
   } finally { rig.close(); }
 });
 
+// ---- Nice to have: a limit with cents in it ("$2.50") is still the day's budget.
+
+test("a preview's daily limit written with cents ($2.50) rests the character, like one in whole dollars", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    rig.refusals.set("agent.send", "camel-builder's own daily limit ($2.50, separate from your bots' AI budget), which pays for AI in previews, is used up. It resets in 3 hours.");
+    const first = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(replies(first), [REST_LINE()], "not 'I can't think straight'");
+    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 1);
+  } finally { rig.close(); }
+});
+
 // ---- S1 and S2: the words (CRISIS_WORDS). More ways to say it, and none of the new ones match gaming chat.
 // The round-3 lists (31 phrasings, 8 everyday lines) stay in tests/templates-character-round3.test.ts, and run with it.
 
