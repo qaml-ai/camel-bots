@@ -89,7 +89,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | voice | a66861cd8cc9bce58 (was a22e29546e19740a4, a9fec3989ae1c0976) | 73.7 KB | 22 + 22 + 20 | **Shipped: merged** (1eec4c37); tests pass on the templates branch. Unaddressed speech unchecked (founder question) | In PR 1 |
 | games (trivia, counting, dice) | a04c72e7464297089 | 116 KB + 85 KB bank, 20, 9 | 19 | **Critic r1 running** (Opus; samples 150+ bank questions) | Fix r1 |
 | economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
-| welcome | af2c10de4455741f8 (was a76e09a9d16b4d312) | 110 KB | 18 + 34 | r1 fixed, every blocker and should-fix (7d4b913e); busy waits held or retried from timers (`later.ts`). **Critic r2 running** (Opus, the busy paths) | Ship, or fix r2; then the spec matches the code |
+| welcome | af2c10de4455741f8 (was a76e09a9d16b4d312) | 109.6 KB | 18 + 34 | Critic r2: ship after B1 (a camel outage posts names unchecked), S1, S2; no new round. **Last fixes running** (Sonnet), with the spec brought up to date | Re-run the probe; merge |
 | roblox | aecaf3db39d30d6cc | 135 KB | 11 | Built (in-game events cut). Critic r1 was stopped | Critic r1 |
 | applications | a70ece05eaed9dc95 | 145 KB | 43 | Built, but over the 135 KB ceiling. Size pass **not started** | Cut the spec's list to about 125 KB, ROLE_PINGS off, then critic r1 |
 | verification | aff6caac73cfbb016 | ? | ? | **First build in progress (WIP)**. Roblox moved to the roblox module | Finish the build |
