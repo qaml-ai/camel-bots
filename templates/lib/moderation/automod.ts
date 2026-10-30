@@ -9,7 +9,7 @@ import type { Ctx, MessageDeletedEvent, MessageEditedEvent, MessageEvent } from 
 import { STOP, type Raid, type Stop } from "../core/index.ts";
 import { AI_MIN_LETTERS, BATCH, BATCH_ACT, JUDGE_NOW_LAG_MS, MINORS_DELETE_AT_ONCE, YOUNG_MS } from "./config.ts";
 import { brandNew, hasLinkOrMention, letterCount, runCheck, textKey, youngerThan, type Facts } from "./checks.ts";
-import { aiAnswered, aiFailed, aiPaused, judge, stateOf, type Judged, type Judging } from "./ai.ts";
+import { aiAnswered, aiFailed, aiPaused, budgetPaused, judge, stateOf, type Judged, type Judging } from "./ai.ts";
 import { readServer, rowOf, saveRow, type Rule, type Server } from "./server.ts";
 import { cachedMessage, cachedMessages, markRemoved, noteNewAccount, type Cached } from "./store.ts";
 import { respond, type Caught, type Hit } from "./respond.ts";
@@ -116,7 +116,11 @@ async function check(ctx: Ctx, core: ModCore, server: Server, settings: ModSetti
       ai = stateOf(judged);
       if (judged?.verdict) hit = { rule: judged.verdict.rule, verdict: judged.verdict, message };
     }
-  } else if (asks) ai = "skipped";
+  } else if (asks) {
+    ai = "skipped";
+    // The day's budget is the bot's, not one server's: every server is told when its AI check is paused by it.
+    if (budgetPaused(server)) await aiPauseCard(ctx, core, server, settings);
+  }
   const waits = behind && hit !== null && !raided;
   await remember(ctx, guild, message, key, settings.keepText, { young: message.young, first: message.first, ai: waits ? "wait" : ai, hit: hit && !hit.verdict ? hit.rule.id : "", cost, edit: options.edit === true, removed: raided });
   if (ai === "wait" || waits) await core.timers.set({ guild: "", kind: "ai:batch", key: "batch", when: 1_000, sooner: true });

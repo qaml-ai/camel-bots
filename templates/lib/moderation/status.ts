@@ -4,7 +4,7 @@ import type { Ctx } from "camel-bots";
 import { COLORS, joinList, localDate, roleMention, userMention, zonedTime } from "../core/index.ts";
 import { CARD, STATUS, PINGS } from "./copy.ts";
 import { gentleUntil, pingList, rowOf, saveRow, type Server } from "./server.ts";
-import { aiPaused } from "./ai.ts";
+import { aiPaused, budgetPaused } from "./ai.ts";
 import { alertsChannel, serverFacts, slash } from "./cases.ts";
 import { parseSteps, stepsWords } from "./strikes.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
@@ -44,7 +44,7 @@ export async function aiPauseCard(ctx: Ctx, core: ModCore, server: Server, setti
   if (rowOf<string>(server.rows, "pause_card", "") === day) return;
   await saveRow(ctx, server.guild, "pause_card", day);
   server.rows.set("pause_card", day);
-  const until = rowOf<number>(server.bot, "ai_paused_until", Date.now());
+  const until = rowOf<number>(server.bot, "ai_budget_until", Date.now());
   await core.problem(server.guild, "ai-budget", CARD.aiPaused(until));
   const channel = await alertsChannel(ctx, core, server, settings);
   await core.post({ guild: server.guild, channel, purpose: "alerts" }, { embeds: [{ title: "The AI check is paused", description: CARD.aiPaused(until), color: COLORS.warn }] });
@@ -52,7 +52,7 @@ export async function aiPauseCard(ctx: Ctx, core: ModCore, server: Server, setti
 
 /** The pause is over: its problem goes (once). */
 export async function aiResumed(ctx: Ctx, core: ModCore, server: Server): Promise<void> {
-  if (!server.rows.has("pause_card") || rowOf<number>(server.bot, "ai_paused_until", 0) > Date.now()) return;
+  if (!server.rows.has("pause_card") || budgetPaused(server)) return;
   await core.problem(server.guild, "ai-budget", null);
   await ctx.sql.exec("delete from moderation_server where guild_id = ? and key = 'pause_card'", server.guild);
   server.rows.delete("pause_card");

@@ -119,13 +119,18 @@ export function aiPaused(server: Server, now = Date.now()): boolean {
   return rowOf<number>(server.bot, "ai_paused_until", 0) > now || rowOf<number>(server.rows, "ai_paused_until", 0) > now;
 }
 
+/** Whether the AI is paused because the day's budget is used: the bot's, so every server hears of it, not only the one that hit it. */
+export const budgetPaused = (server: Server, now = Date.now()) => rowOf<number>(server.bot, "ai_budget_until", 0) > now;
+
 /** A call failed: camel's budget pauses the AI until midnight UTC; other failures, 5 in a row, rest it 5 minutes. */
 export async function aiFailed(ctx: Ctx, core: ModCore, server: Server, error: unknown): Promise<"budget" | "trouble" | "failed"> {
   const said = errorText(error);
   core.log(`the AI check failed, so a message stays up: ${said}`);
   if (/AI budget/i.test(said)) {
     server.bot.set("ai_paused_until", nextMidnight());
+    server.bot.set("ai_budget_until", nextMidnight());
     await saveRow(ctx, "", "ai_paused_until", nextMidnight());
+    await saveRow(ctx, "", "ai_budget_until", nextMidnight());
     return "budget";
   }
   const failures = Math.max(0, rowOf<number>(server.bot, "ai_failures", 0)) + 1;
