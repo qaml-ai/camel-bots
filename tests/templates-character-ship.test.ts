@@ -262,6 +262,37 @@ test("a helpline that went to two people marks both in one statement", { skip, t
   } finally { rig.close(); }
 });
 
+// ---- Nice to have: the drain timer goes on while a turn runs.
+
+test("the drain timer, fired while a newer turn runs, is set again for when that turn counts as gone, and then sends what waited", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    await rig.message("mochi hello", { user: jo, channel: TRY, mentionsBot: true });
+    await rig.message("mochi are you there?", { user: alex, channel: TRY, mentionsBot: true });
+    // The first turn ends and sends Alex's message as a new turn. Sam writes while that one runs: it has the one timer set before.
+    const second = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "Hi Jo." });
+    assert.equal(second.agentSends.length, 1);
+    await rig.message("mochi me too", { user: sam, channel: TRY, mentionsBot: true });
+    assert.equal(pendingRows(rig), 1);
+    // The timer fires; the second turn is running, so nothing is sent. Its agent event may never come, so the timer stays.
+    const early = await rig.alarm();
+    assert.ok(early);
+    assert.equal(early!.agentSends.length, 0);
+    const [timer] = timers(rig);
+    assert.deepEqual([timer?.kind, timer?.key], ["drain", `c:${TRY}`], "set again");
+    const wait = timer!.due - Date.now();
+    assert.ok(wait > 2 * MINUTE && wait <= 3 * MINUTE + 15_000, `due in ${wait} ms: when the turn counts as gone`);
+    // That turn counts as gone: the timer sends Sam's message.
+    rig.exec("update character_convos set busy_at = busy_at - ?", 4 * MINUTE);
+    const late = await rig.alarm();
+    assert.ok(late);
+    assert.equal(late!.agentSends.length, 1);
+    assert.match(late!.agentSends[0]!.text, /mochi me too/);
+    assert.equal(pendingRows(rig), 0);
+  } finally { rig.close(); }
+});
+
 // ---- S1 and S2: the words (CRISIS_WORDS). More ways to say it, and none of the new ones match gaming chat.
 // The round-3 lists (31 phrasings, 8 everyday lines) stay in tests/templates-character-round3.test.ts, and run with it.
 

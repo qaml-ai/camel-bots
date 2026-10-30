@@ -203,6 +203,11 @@ export async function listPending(ctx: Ctx, guild: string, key: string): Promise
   );
 }
 
+/** Whether anything waits in a conversation. */
+export async function hasPending(ctx: Ctx, guild: string, key: string): Promise<boolean> {
+  return (await ctx.sql.query("select 1 from character_pending where guild_id = ? and key = ? limit 1", guild, key)).length > 0;
+}
+
 /** Delete a conversation's waiting messages, up to `upTo` (those just sent), or all. */
 export async function dropPending(ctx: Ctx, guild: string, key: string, upTo = Number.MAX_SAFE_INTEGER): Promise<void> {
   await ctx.sql.exec("delete from character_pending where guild_id = ? and key = ? and id <= ?", guild, key, upTo);

@@ -15,7 +15,7 @@ import { crisisWords } from "./crisis.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
 import {
-  DAY, HOUR, MINUTE, addPending, claimTurn, dropPending, findConvo, givePicture, jsonOf, linesOf, listPending, markCrisis, nextMidnight, oldestWaiting,
+  DAY, HOUR, MINUTE, addPending, claimTurn, dropPending, findConvo, givePicture, hasPending, jsonOf, linesOf, listPending, markCrisis, nextMidnight, oldestWaiting,
   peopleRows, recordTurn, saveConvo, takePicture, utcDay, type Convo, type Pending, type Person,
 } from "./store.ts";
 import { clean, contentLine, contextLines, hash, linesBefore, saidText, type ContextLine, type Flags, type Heard } from "./turn.ts";
@@ -444,7 +444,14 @@ async function sendWaiting(ctx: Ctx, core: CharacterCore, convo: Convo, stream: 
 /** The drain timer (and the next turn's end elsewhere): a channel's messages that waited for room. */
 export async function drain(ctx: Ctx, core: CharacterCore, guild: string, key: string): Promise<void> {
   const convo = await findConvo(ctx, guild, key);
-  if (convo && !turnRunning(convo, Date.now())) await sendWaiting(ctx, core, convo, { channel: convo.channel_id });
+  if (!convo) return;
+  const now = Date.now();
+  if (!turnRunning(convo, now)) return sendWaiting(ctx, core, convo, { channel: convo.channel_id });
+  // A turn that began since the timer was set is running, and the timers set while it ran folded into this one: its end
+  // sends what waits there, and if that event is lost the timer must come back for when the turn counts as gone.
+  if (guild && (await hasPending(ctx, guild, key))) {
+    await core.timers.set({ guild, kind: "drain", key, when: new Date((convo.busy_at ?? now) + STALE_MS + 15_000) });
+  }
 }
 
 /** A join-in's answer: posted unless it said (skip), or came too late (45 s after the message, or 3 newer lines). */
