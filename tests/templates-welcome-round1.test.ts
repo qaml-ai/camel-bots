@@ -270,6 +270,16 @@ test("B2: when camel says wait, a name isn't posted unchecked: the card waits an
     mode.is = "busy";
     const ad = await rig.member("join", { user: who(7, "join discord.gg/abc") });
     assert.match(textOf(sent(ad, WELCOME)[0]), /## Welcome!\nWelcome to \*\*Server A\*\*, new member!/);
+
+    // Everyone waiting leaves while camel is busy: the wait is forgotten, not carried to the next card.
+    quiet(rig);
+    const gone = who(8, "Gone Soon");
+    await rig.member("join", { user: gone });
+    assert.ok(stateOf(rig).namesBusySince > 0);
+    await rig.member("leave", { user: gone });
+    await fire(rig, "flush");
+    assert.equal(stateOf(rig).namesBusySince, 0);
+    assert.equal(stateOf(rig).batchDue, null);
   } finally { rig.close(); }
 });
 

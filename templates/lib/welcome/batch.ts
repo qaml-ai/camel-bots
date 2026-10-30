@@ -62,7 +62,7 @@ async function holdBatch(ctx: Ctx, core: WelcomeCore, guild: string, state: Stat
 export async function flush(ctx: Ctx, core: WelcomeCore, guild: string, read?: State & { waiting: number }): Promise<number | null> {
   const { waiting: n, ...state } = read ?? (await getState(ctx, guild));
   if (!n) {
-    if (state.batchDue !== null) await writeState(ctx, guild, state, { batchDue: null });
+    if (state.batchDue !== null || state.namesBusySince) await writeState(ctx, guild, state, { batchDue: null, namesBusySince: 0 });
     return null;
   }
   const settings = await core.settings(guild);
@@ -74,7 +74,7 @@ export async function flush(ctx: Ctx, core: WelcomeCore, guild: string, read?: S
   const wave = raid !== null || state.waveUntil > now || n >= WAVE_LINE;
   if (!channel || (raid && !RAID_WAVE_CARDS)) {
     await markWelcomed(ctx, guild, now, []);
-    await writeState(ctx, guild, state, { batchDue: null, count: Math.max(server.members, state.count + n) });
+    await writeState(ctx, guild, state, { batchDue: null, namesBusySince: 0, count: Math.max(server.members, state.count + n) });
     if (!channel) await core.problem(guild, "welcome", `There's no welcome channel. Pick one with /${core.command("setup")}.`);
     return null;
   }
@@ -100,7 +100,7 @@ export async function flush(ctx: Ctx, core: WelcomeCore, guild: string, read?: S
       await setCardOf(ctx, guild, now, null);
       return holdBatch(ctx, core, guild, state, now, { namesBusySince: 0 });
     }
-    await writeState(ctx, guild, state, { batchDue: null, postProblem: posted.text });
+    await writeState(ctx, guild, state, { batchDue: null, namesBusySince: 0, postProblem: posted.text });
     return null;
   }
   await writeState(ctx, guild, state, {
