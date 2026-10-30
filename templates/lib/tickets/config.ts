@@ -113,7 +113,13 @@ export const PING_MAX = 10;
 export const MEMBERS_MAY_ADD = false;
 /** A claimed channel ticket is read-only for the other handlers (threads can't hide from people in them). */
 export const CLAIM_LOCKS = false;
-/** User ids always on every type's ping list (a one-server bot). */
+/**
+ * Turn on the Ping a role setting (and the bot's right to ping roles). Off: new tickets ping the staff by name, which
+ * needs nothing from the server. On: the role picked in /settings is also pinged for a new ticket, if the server lets
+ * anyone mention it. Only that ping mentions a role.
+ */
+export const ROLE_PINGS = false;
+/** User ids always on every type's ping list (a one-server bot). They are pinged only while they are ticket staff. */
 export const PING_USERS: readonly string[] = [];
 /** People's words (answers, notes, reasons, summaries) are wiped this long after a ticket closes; its row later. */
 export const RETENTION = { words: 90 * 86_400_000, rows: 400 * 86_400_000 } as const;

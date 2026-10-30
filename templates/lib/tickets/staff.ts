@@ -3,7 +3,7 @@
 // press each button is checked once, in index.ts (ACTIONS), before these run.
 import type { ChannelPermissions, CommandEvent, Ctx, InteractionEvent, Message } from "camel-bots";
 import { card, channelMention, errorText, escapeMarkdown, fitText, hasAnyRole, joinList, roleMention, userMention } from "../core/index.ts";
-import { CLAIM_LOCKS, MEMBERS_MAY_ADD, NAME_FORMAT, OWNER_FALLBACK, PING_MAX, PING_USERS, PRIORITIES, TEXT, TICKET_TYPES } from "./config.ts";
+import { CLAIM_LOCKS, MEMBERS_MAY_ADD, NAME_FORMAT, OWNER_FALLBACK, PING_MAX, PING_USERS, PRIORITIES, ROLE_PINGS, TEXT, TICKET_TYPES } from "./config.ts";
 import { teamOf, type TicketSettings, type TicketsCore } from "./settings.ts";
 import { getState, pingList, pingRows, save, setPings, ticketIn, type Ticket } from "./store.ts";
 import { button, fill, isIn, joinClaimRow, mentions, named, orNull, pingMeButton, refreshCards, row, sendIn, tell, typeName, typeOf } from "./cards.ts";
@@ -58,9 +58,9 @@ export async function pingedFor(ctx: Ctx, core: TicketsCore, guild: string, type
   return { ids: [(await ctx.discord.getServer(guild)).owner], owner: true };
 }
 
-/** The Ping a role setting's mention, or "" (none set, or a role the server doesn't let anyone mention). */
+/** The Ping a role setting's mention, or "" (ROLE_PINGS off, none set, or a role the server doesn't let anyone mention). */
 export async function rolePing(ctx: Ctx, guild: string, s: TicketSettings): Promise<string> {
-  if (!s.pingRole) return "";
+  if (!ROLE_PINGS || !s.pingRole) return "";
   const role = (await ctx.discord.listRoles(guild).catch(orNull))?.find(found => found.id === s.pingRole);
   return role?.mentionable === false ? "" : roleMention(s.pingRole);
 }

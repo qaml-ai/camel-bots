@@ -996,8 +996,8 @@ test("68-70: the retention sweep; a message outside a ticket costs one query and
 
 const MODERATOR = "100000000000000011", MEMBER_ROLE = "100000000000000012";
 
-test("Ping a role, a message's cost in a ticket, the transcript on the staff card, a rating's comment, a thread deleted by hand", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["tickets"], pool);
+test("Ping a role (ROLE_PINGS on), a message's cost in a ticket, the transcript on the staff card, a rating's comment, a thread deleted by hand", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(await bot(config => config.replace("export const ROLE_PINGS = false;", "export const ROLE_PINGS = true;")), pool);
   try {
     assert.equal(rig.version.manifest.mentionRoles, true);
     // Ping a role: a role the server lets anyone mention is pinged with the staff; one it doesn't is left out, and said.

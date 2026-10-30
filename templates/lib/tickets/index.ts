@@ -4,7 +4,7 @@
 // the bus (events.ts) and read them through the registry (api.ts). README.md says what to change where.
 import type { Command, Ctx, InteractionEvent, Modal } from "camel-bots";
 import { defineModule, fitText, idParts, pageOf } from "../core/index.ts";
-import { FORMS, TEXT, TICKET_TYPES, TRANSCRIPT_DM } from "./config.ts";
+import { FORMS, ROLE_PINGS, TEXT, TICKET_TYPES, TRANSCRIPT_DM } from "./config.ts";
 import { SETTINGS, type TicketsCore } from "./settings.ts";
 import { MIGRATIONS, getTicket, type Ticket } from "./store.ts";
 import { formName, showPrivately, tell } from "./cards.ts";
@@ -100,8 +100,8 @@ export default defineModule({
   staff: true,
   timezone: true,
   // channels: tickets' threads and channels. roles: adding people to them (and channel tickets' permissions).
-  // history: transcripts and the FAQ channel. mentionRoles: the Ping a role setting's ping.
-  manifest: { channels: true, roles: true, history: true, mentionRoles: true, messages: TRANSCRIPT_DM, commands: COMMANDS, modals: MODALS },
+  // history: transcripts and the FAQ channel. mentionRoles: the Ping a role setting's ping (only with ROLE_PINGS).
+  manifest: { channels: true, roles: true, history: true, ...(ROLE_PINGS ? { mentionRoles: true } : {}), messages: TRANSCRIPT_DM, commands: COMMANDS, modals: MODALS },
 
   // Reads every message in its tickets and answers none itself (timers.ts).
   message: onMessage,
@@ -142,8 +142,8 @@ export default defineModule({
   sweep,
   settingsChanged,
   panelText,
-  // The FAQ channel isn't used when the help desk is in the bot: its notes are the FAQ.
-  hidden: (guild, ctx, core) => (core.module("helpdesk") ? ["faqChannel"] : []),
+  // The FAQ channel isn't used when the help desk is in the bot (its notes are the FAQ), and Ping a role is off (ROLE_PINGS).
+  hidden: (guild, ctx, core) => [...(core.module("helpdesk") ? ["faqChannel"] : []), ...(ROLE_PINGS ? [] : ["pingRole"])],
   on: LISTENERS,
   api: ticketsApi,
 });

@@ -319,6 +319,43 @@ test("4. the transcript DM is made from the job's one read and never has the sta
   } finally { rig.close(); }
 });
 
+const MODERATOR = "100000000000000011";
+const rolePings = (on: boolean) => bot(on ? { "config.ts": ["export const ROLE_PINGS = false;", "export const ROLE_PINGS = true;"] } : {});
+
+test("ROLE_PINGS is off: no role is pinged, the manifest doesn't ask for it, and Ping a role is hidden", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await rolePings(false), pool);
+  try {
+    assert.equal(rig.version.manifest.mentionRoles, undefined);
+    const panelId = await staffed(rig, { pingRole: MODERATOR });
+    const opened = await openSupport(rig, panelId);
+    assert.doesNotMatch(sendText(opened, STAFF), /<@&/);
+    const page = await rig.click("core:s:go", { values: ["tickets"] });
+    assert.match(answer(page), /Ticket staff/, "the page is there");
+    assert.doesNotMatch(answer(page), /Ping a role/);
+  } finally { rig.close(); }
+});
+
+test("ROLE_PINGS on: only a new ticket's ping mentions the role, not reminders, hand-offs asked for by the member, or a move", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await rolePings(true), pool);
+  try {
+    assert.equal(rig.version.manifest.mentionRoles, true);
+    const panelId = await staffed(rig, { pingRole: MODERATOR });
+    faq(rig);
+    decides(rig, 1, 0.1);
+    // The AI can't answer: the ping it held back is the new ticket's, so it names the role.
+    const opened = await openSupport(rig, panelId, bo, "How do I get verified?");
+    assert.doesNotMatch(sendText(opened, STAFF), /🔔/, "held back while the AI may answer");
+    const [handed] = await drain(rig);
+    assert.match(sendText(handed!, STAFF), new RegExp(`🔔 <@${IDS.ada}> <@&${MODERATOR}>, Support #1 needs a person`));
+    // Later pings name the staff only.
+    const reminded = await fire(rig, 1, Number(ticket(rig).last_at) + HOUR);
+    assert.match(sendText(reminded, STAFF), /⏰ Support #1 has waited 1 hour for an answer\. 🔔 <@300000000000000001>/);
+    assert.doesNotMatch(sendText(reminded, STAFF), /<@&/);
+    const moved = await rig.click("tickets:move:1", { channel: STAFF, values: ["report"], user: cy });
+    assert.doesNotMatch(sendText(moved, STAFF), /<@&/);
+  } finally { rig.close(); }
+});
+
 test("the daily sweep rotates through quiet tickets, and a ticket whose thread was deleted can't be reopened", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {

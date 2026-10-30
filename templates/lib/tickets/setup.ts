@@ -4,7 +4,7 @@
 // first message, the staff channel the bot made following Ticket staff, and the Tickets page's lines in /settings.
 import type { ChannelInfo, CommandEvent, Ctx, InteractionEvent, LayoutComponent, LayoutMessage } from "camel-bots";
 import { COLORS, card, channelMention, errorText, fitText, formatNumber, joinList, roleMention, timestamp, userMention } from "../core/index.ts";
-import { PANELS, TEXT, TICKET_TYPES, type Panel } from "./config.ts";
+import { PANELS, ROLE_PINGS, TEXT, TICKET_TYPES, type Panel } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
 import { countOpen, dropPanel, getFaq, getState, listPanels, pingList, saveFaq, savePanel, saveState, setPings } from "./store.ts";
 import { button, fill, mentions, panelMessage, panelVersion, row, showPrivately, staffChannelFirst, tell, typeOf } from "./cards.ts";
@@ -142,7 +142,7 @@ export async function panelText(guild: string, ctx: Ctx, core: TicketsCore): Pro
     faqParts.length ? fill(TEXT.pageFaq, { faq: faqParts.join(", plus ") }) : "",
     people.length ? fill(TEXT.pagePinged, { people: people.map(userMention).join(", ") }) : "", open ? fill(TEXT.pageOpen, { n: open }) : "",
   ];
-  const role = s.pingRole && !(await rolePing(ctx, guild, s)) ? fill(TEXT.roleUnpingable, { role: roleMention(s.pingRole) }) : "";
+  const role = ROLE_PINGS && s.pingRole && !(await rolePing(ctx, guild, s)) ? fill(TEXT.roleUnpingable, { role: roleMention(s.pingRole) }) : "";
   return [lines.filter(Boolean).join(" "), role].filter(Boolean).join("\n");
 }
 
