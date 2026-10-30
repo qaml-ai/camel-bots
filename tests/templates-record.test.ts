@@ -85,10 +85,10 @@ test("a second use_template records the new module and keeps older rows unchange
   // Simulate copies from the baseline release, before the current fix.
   await db.query("update bot_template_files set version = 1, copied_at = '2026-01-01' where bot = $1", [bot]);
   const before = await readCopies(db, bot);
-  await use(["leveling"]);
+  await use(["welcome"]);
   const after = await readCopies(db, bot);
   assert.deepEqual(after.filter(copy => before.some(old => old.path === copy.path)), before);
-  assert.deepEqual(withoutTime(after.filter(copy => !before.some(old => old.path === copy.path))), originals(templateFiles("leveling")));
+  assert.deepEqual(withoutTime(after.filter(copy => !before.some(old => old.path === copy.path))), originals(templateFiles("welcome")));
 });
 
 test("use_template records neither existing files nor conflicts nor files changed during the write", async () => {
@@ -153,9 +153,9 @@ test("a record failure logs the error and does not fail use_template", async t =
   await db.query("alter table bot_template_files rename to bot_template_files_unavailable");
   try {
     assert.ok((await use()).written > 0);
-    const failure = new DraftWriteError("bot.ts", "Source unavailable", ["lib/leveling/settings.ts"], ["bot.ts"]);
+    const failure = new DraftWriteError("bot.ts", "Source unavailable", ["lib/welcome/settings.ts"], ["bot.ts"]);
     t.mock.method(drafts, "write", async () => { throw failure; });
-    await assert.rejects(() => use(["leveling"]), error => error === failure);
+    await assert.rejects(() => use(["welcome"]), error => error === failure);
     const failures = log.mock.calls.map(call => JSON.parse(String(call.arguments[0]))).filter(line => line.type === "template_record_failed");
     assert.equal(failures.length, 2);
     assert.ok(failures.every(line => line.bot === bot && /bot_template_files.*does not exist/.test(line.error)));
