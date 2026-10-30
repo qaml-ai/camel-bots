@@ -8,7 +8,7 @@ import { COPY } from "./copy.ts";
 import { boardCard, statsCard, type Which } from "./boards.ts";
 import { answerDaily, armDaily, closeDayAgain, nextDaily, postDaily, postDailyAgain, postWeekly, postWeeklyAgain, toggleNotify, writeDaily } from "./daily.ts";
 import {
-  askNext, close, currentQuestion, endAgain, getRound, hint, payAgain, postEnd, roundScores, settle, showAgain, startRound, stopRound, submitGuess, typedMessage, typedQuestion, writeForRound, pick, type Step,
+  askNext, close, currentQuestion, endAgain, getRound, hint, lobbyAgain, payAgain, postEnd, roundScores, settle, showAgain, startRound, stopRound, submitGuess, typedMessage, typedQuestion, writeForRound, pick, type Step,
 } from "./rounds.ts";
 import { SETTINGS } from "./settings.ts";
 import { pointsCommand, questionsCard, questionsClick, report, resetAll } from "./staff.ts";
@@ -131,6 +131,7 @@ export default defineModule({
     if (timer.kind === "show") return showAgain(ctx, core, timer);
     if (timer.kind === "end") return endAgain(ctx, core, timer);
     if (timer.kind === "pay") return payAgain(ctx, core, timer);
+    if (timer.kind === "lobby") return lobbyAgain(ctx, core, timer);
     if (timer.kind === "gen") return timer.key === "daily" ? writeDaily(ctx, core, timer.guild, step.again ?? 0) : writeForRound(ctx, core, timer.guild, timer.key, step);
     if (timer.kind === "ask") return askNext(ctx, core, timer.guild, timer.key, step);
     if (timer.kind === "hint") return hint(ctx, core, timer.guild, timer.key, step);

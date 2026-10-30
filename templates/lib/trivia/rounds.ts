@@ -265,9 +265,22 @@ async function fallBack(ctx: Ctx, core: TriviaCore, round: Round, now: number): 
   await editLobby(ctx, core, round);
 }
 
-async function editLobby(ctx: Ctx, core: TriviaCore, round: Round): Promise<void> {
+/** The lobby card as the round says it now (its notes: the AI is writing, it couldn't, only so many). A busy edit is tried again (the `lobby` timer). */
+async function editLobby(ctx: Ctx, core: TriviaCore, round: Round, tries = 0): Promise<void> {
   if (!round.lobby_id) return;
-  await ctx.discord.edit(round.lobby_id, lobbyCard(round, namesOf(core)), round.channel_id).catch(() => undefined);
+  try {
+    await ctx.discord.edit(round.lobby_id, lobbyCard(round, namesOf(core)), round.channel_id);
+  } catch (error) {
+    core.log(`couldn't update the lobby: ${errorText(error)}`);
+    if (isBusy(error) && tries < POST_TRIES) await core.timers.set({ guild: round.guild_id, kind: "lobby", key: round.channel_id, when: POST_AGAIN_MS, data: { round: round.round_id, again: tries + 1 } });
+  }
+}
+
+/** The `lobby` timer: a lobby edit that was busy, made again with the round as it is now. */
+export async function lobbyAgain(ctx: Ctx, core: TriviaCore, timer: Timer): Promise<void> {
+  const data = (timer.data ?? {}) as { round?: string; again?: number };
+  const round = await getRound(ctx, timer.guild, timer.key);
+  if (round && round.round_id === data.round) await editLobby(ctx, core, round, data.again ?? POST_TRIES);
 }
 
 /** The `ask` timer: post the next question (or end the round when there is none). */

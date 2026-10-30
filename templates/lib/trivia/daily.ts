@@ -203,12 +203,12 @@ export async function postWeekly(ctx: Ctx, core: TriviaCore, timer: Timer): Prom
 
 /** The `wpost` timer: last week's results, not posted yet because Discord said "slow down". */
 export async function postWeeklyAgain(ctx: Ctx, core: TriviaCore, timer: Timer): Promise<void> {
-  const data = (timer.data ?? {}) as { week?: string; again?: number };
-  if (data.week) await sendWeekly(ctx, core, timer.guild, data.week, data.again ?? POST_TRIES);
+  const data = (timer.data ?? {}) as { week?: string; again?: number; champion?: string | null };
+  if (data.week) await sendWeekly(ctx, core, timer.guild, data.week, data.again ?? POST_TRIES, data.champion ?? null);
 }
 
 /** A week's top 3 in the daily question's channel, once: the week is marked posted after the post, and a busy one is tried again. */
-async function sendWeekly(ctx: Ctx, core: TriviaCore, guild: string, week: string, tries: number): Promise<void> {
+async function sendWeekly(ctx: Ctx, core: TriviaCore, guild: string, week: string, tries: number, held: string | null = null): Promise<void> {
   const settings = await core.settings(guild);
   if (!settings.weekly || !settings.dailyChannel) return;
   const [done] = await ctx.sql.query<{ posted: number }>("select posted from trivia_weeks where guild_id = ? and period = ?", guild, week);
@@ -218,13 +218,14 @@ async function sendWeekly(ctx: Ctx, core: TriviaCore, guild: string, week: strin
   const winner = top[0]?.user_id ?? "";
   const noteWeek = () => ctx.sql.exec("insert into trivia_weeks (guild_id, period, posted, winner_id) values (?, ?, 1, ?) on conflict (guild_id, period) do update set posted = 1, winner_id = excluded.winner_id", guild, week, winner);
   if (!top.length) return void (await noteWeek());
-  const champion = TRIVIA_CHAMPION && settings.championRole ? await moveChampionRole(ctx, core, guild, settings.championRole, week, winner) : null;
+  // The role moves on the first try only; a retry says what the first one did (`held`).
+  const champion = tries > 0 ? held : TRIVIA_CHAMPION && settings.championRole ? await moveChampionRole(ctx, core, guild, settings.championRole, week, winner) : null;
   const medals = ["🥇", "🥈", "🥉"];
   const posted = await core.post({ guild, channel: settings.dailyChannel, purpose: "trivia-weekly" }, card({
     title: COPY.weeklyTitle,
     text: [top.map((row, index) => COPY.weeklyLine(medals[index]!, userMention(row.user_id), row.points)).join("\n"), champion ? COPY.weeklyChampion(userMention(winner), champion) : "", COPY.weeklyFoot(count?.count ?? top.length)],
   }));
-  if (!posted.ok && posted.problem === "busy" && tries < POST_TRIES) return void (await core.timers.set({ guild, kind: "wpost", key: "", when: POST_AGAIN_MS, data: { week, again: tries + 1 } }));
+  if (!posted.ok && posted.problem === "busy" && tries < POST_TRIES) return void (await core.timers.set({ guild, kind: "wpost", key: "", when: POST_AGAIN_MS, data: { week, again: tries + 1, champion } }));
   await noteWeek();
 }
 

@@ -4,10 +4,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { assembleTemplate } from "../src/templates/assemble.ts";
 import { IDS, TemplateRig, components, textOf } from "./template-harness.ts";
 import { periodsAt } from "../templates/lib/trivia/store.ts";
 import {
-  SLOW, ada, bo, dueNow, edits, fireUntil, ok, points, reveals, roundRow, sends, startRound, timers, typedRound,
+  BUDGET, SLOW, ada, bo, called, decideWith, dueNow, edits, fireUntil, ok, points, reveals, roundRow, sends, startRound, timers, typedRound,
 } from "./templates-games-rig.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -138,6 +139,45 @@ test("round 2 S3: yesterday's card is closed later when its edit was busy", { sk
     assert.match(textOf(edit.message), /## Yesterday's question\n-# Day 1 ·[\s\S]*The answer was \*\*.+\*\*\. 0 of 0 got it right\./);
     assert.deepEqual(components(edit.message), []);
     assert.deepEqual(timers(rig, "dclose"), []);
+  } finally { rig.close(); }
+});
+
+test("round 2: the lobby edit that says the AI couldn't write is tried again when it was busy", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["trivia"], pool);
+  rig.ai = async () => { throw new Error(BUDGET); };
+  rig.decide = decideWith(0.97);
+  try {
+    await rig.command("trivia play", { topic: "volcanoes", questions: 3 }, { user: bo });
+    rig.refusals.set("edit", SLOW);
+    const fell = ok(await rig.alarm());
+    assert.ok(called(fell, "edit").length > 0 && !edits(fell).length, "the lobby edit was tried and told to wait");
+    assert.deepEqual(timers(rig, "lobby").map(timer => timer.key), [IDS.general]);
+    rig.refusals.delete("edit");
+    const shown = await fireUntil(rig, run => edits(run).some(edit => /couldn.t write/.test(textOf(edit.message))), 4);
+    assert.equal(edits(shown)[0]!.messageId, roundRow(rig)!.lobby_id);
+    assert.deepEqual(timers(rig, "lobby"), []);
+  } finally { rig.close(); }
+});
+
+test("round 2: a weekly post told to wait is posted again without moving the champion role again", { skip, timeout: 120_000 }, async () => {
+  const { files } = await assembleTemplate(["trivia"]);
+  const rig = await TemplateRig.start({ ...files, "lib/trivia/config.ts": files["lib/trivia/config.ts"]!.replace("export const TRIVIA_CHAMPION = false;", "export const TRIVIA_CHAMPION = true;") }, pool);
+  try {
+    await rig.command("help");
+    const panel = rig.lastMessageId(await rig.command("settings"));
+    ok(await rig.click("core:s:set:trivia:championRole", { messageId: panel, values: [IDS.roleA] }));
+    ok(await rig.click("core:s:set:trivia:dailyChannel", { messageId: panel, values: [IDS.levels] }));
+    const reported = periodsAt(Date.now() - 86_400_000, "UTC").week;
+    rig.exec("insert into trivia_periods (guild_id, period, user_id, points) values (?, ?, ?, 500), (?, ?, ?, 300)", IDS.guildA, reported, IDS.bo, IDS.guildA, reported, IDS.ada);
+    rig.exec("delete from core_timers where module = 'trivia' and kind = 'daily'");
+    dueNow(rig, "week");
+    rig.refusals.set("send", SLOW);
+    const first = ok(await rig.alarm());
+    assert.equal(called(first, "addRole").length, 1, "the champion got the role");
+    rig.refusals.delete("send");
+    const again = ok(await rig.alarm());
+    assert.equal(called(again, "addRole").length + called(again, "removeRole").length, 0, "and is not given it again");
+    assert.match(textOf(sends(again)[0]!.message), new RegExp(`<@${IDS.bo}> has the .+ role this week\\.`));
   } finally { rig.close(); }
 });
 
