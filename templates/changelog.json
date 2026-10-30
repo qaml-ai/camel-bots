@@ -1,0 +1,12 @@
+{
+  "baseline": 1,
+  "entries": [
+    {
+      "version": 2,
+      "kind": "safety",
+      "files": ["lib/core/panel.ts"],
+      "data": false,
+      "summary": "The /settings buttons, menus and forms now only work for people who can manage the server."
+    }
+  ]
+}

@@ -22,6 +22,8 @@ import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
 import { TEMPLATE_LINE, guideDoc, leanBuilderInstructions, readGuide, topicNames, withoutTemplates, type PromptMode } from "./guides.ts";
 import { offeredCatalog } from "../templates/assemble.ts";
+import { templatesVersion } from "../templates/changelog.ts";
+import { recordCopies } from "../templates/record.ts";
 import { planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
 import { DraftProject, DraftWriteError, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
@@ -2013,10 +2015,18 @@ export class Builder {
     const { draft, versions } = await this.drafts.readVersions(bot.id);
     if (draft.problems.length) throw new Error(`The draft can't be read whole (${draft.problems.map(problem => `${problem.file ? `${problem.file}: ` : ""}${problem.message}`).join("; ")}): fix that first`);
     const plan = await planTemplate(draft.files, ids, { starter: TEMPLATE });
-    const outcome = await this.drafts.write(bot.id, Object.entries(plan.writes).map(([path, content]) => ({ path, content, version: versions[path] ?? 0 }))).catch((error: unknown) => {
-      if (error instanceof DraftWriteError) console.log(JSON.stringify({ type: "builder_template_stopped", bot: bot.id, mode: plan.mode, asked: templateIds(ids), failed: error.path, written: error.written.length, notWritten: error.notWritten.length }));
+    const record = async (written: readonly string[]) => {
+      try { await recordCopies(this.config.db, bot.id, plan.writes, written, templatesVersion()); }
+      catch (error) { console.log(JSON.stringify({ type: "template_record_failed", bot: bot.id, error: (error as Error).message })); }
+    };
+    const outcome = await this.drafts.write(bot.id, Object.entries(plan.writes).map(([path, content]) => ({ path, content, version: versions[path] ?? 0 }))).catch(async (error: unknown) => {
+      if (error instanceof DraftWriteError) {
+        await record(error.written);
+        console.log(JSON.stringify({ type: "builder_template_stopped", bot: bot.id, mode: plan.mode, asked: templateIds(ids), failed: error.path, written: error.written.length, notWritten: error.notWritten.length }));
+      }
       throw error;
     });
+    await record(outcome.written);
     console.log(JSON.stringify({ type: "builder_template", bot: bot.id, mode: plan.mode, asked: templateIds(ids), added: plan.added, written: outcome.written.length, conflicts: plan.conflicts.length + outcome.changed.length }));
     return { bot, ...await templateAnswer(plan, outcome) };
   }
