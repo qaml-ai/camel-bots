@@ -48,6 +48,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Host.AuditLogOptions, NonNullable<Parameters<Sdk.Ctx["discord"]["fetchAuditLog"]>[1]>>,
       Same<Host.SqlValue, Sdk.SqlValue>,
       Same<Host.Transcript, Sdk.Transcript>,
+      Same<Awaited<ReturnType<NonNullable<Host.BotHost["commandPrefix"]>>>, Sdk.Ctx["commandPrefix"]>,
       Same<Awaited<ReturnType<Host.BotHost["ai"]>>, Awaited<ReturnType<Sdk.Ctx["ai"]>>>,
       Same<Awaited<ReturnType<Host.BotHost["sql"]["exec"]>>, Awaited<ReturnType<Sdk.Sql["exec"]>>>,
       Same<Parameters<Host.BotHost["schedule"]["every"]>, Parameters<Sdk.Ctx["schedule"]["every"]>>,
@@ -82,7 +83,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Parameters<Host.BotHost["discord"]["addRole"]>, [Snowflake, Snowflake, Snowflake, Sdk.ModerationOptions]>,
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
-    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
       true, true, true, true, true, true, true, true, true, true, true,
       true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
     type Snowflake = string;`;

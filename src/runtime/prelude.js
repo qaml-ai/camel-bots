@@ -5,7 +5,7 @@
 //
 // It has no less-than sign anywhere: v8-exec runs code with one through its TypeScript stripper first, and this is
 // plain JavaScript (tests/runtime.test.ts checks). Globals here are v8-exec's: `tools`, `text` and the built-ins.
-(async function (event, source, handlerName, limits, handlerNames, secrets) {
+(async function (event, source, handlerName, limits, handlerNames, secrets, commandPrefix) {
   "use strict";
   // Every call the bot makes, so the handler's end can wait for those it did not await (v8-exec fails an execution
   // that returns with calls in flight, and a forgotten `await ctx.reply(...)` is an easy mistake).
@@ -205,6 +205,7 @@
   };
 
   const ctx = Object.freeze({
+    commandPrefix,
     reply: message => withMessage("reply", {}, message),
     discord: Object.freeze({
       send: (channel, message) => withMessage("discord_send", { channel }, message),

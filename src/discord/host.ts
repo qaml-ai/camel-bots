@@ -351,7 +351,13 @@ export class DiscordBotHost implements DiscordHost {
     this.#presence = options.presence ?? null;
     this.#sharedPresence = options.sharedPresence === true;
     // Through someone's own install: every call but answering is refused before it reaches Discord.
-    if (this.#userContext) return answeringOnly(this);
+    if (this.#userContext) return answeringOnly(this, ["commandPrefix"]);
+  }
+
+  /** Read for each run, so command copy follows the bot's current name and app. */
+  async commandPrefix(): Promise<string> {
+    const profile = await this.#directory.bot(this.#bot);
+    return profile?.app ? "" : profile?.name ?? "";
   }
 
   /** Whether the event ran through someone's own install of the app (USER_CONTEXT_CALLS). */

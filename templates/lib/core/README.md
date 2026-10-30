@@ -228,8 +228,9 @@ Typed times (`when.ts`): `parseWhen(text, now, zone, { ampm, time })` reads what
   `core.cooldown(guild, user, name, ms)` (0: go; else ms left). Reading a member needs no manifest flag.
 - Other modules: `core.module(id)` is its api or null; `core.has(id)` is whether it is in the bot at all (for a setting
   shown only beside it, when it has no api).
-- Commands in copy: `core.command("end")` is one of the module's own commands as people type it after the bot's name,
-  "end" in a bot of this module alone and "giveaway end" once there are two. Write "/" + it, never a fixed "giveaway end".
+- Commands in copy: `core.command("end")` is one of the module's own commands as people type it after `/`:
+  "mochi end" on the shared app, "end" on its own app. With two modules it keeps its group: "mochi giveaway end" or
+  "giveaway end". Write "/" + it, never a fixed "giveaway end".
 - Errors: `isBusy(error)` is true for a Discord or camel call that threw because it was slowed down or briefly out:
   stop, save nothing that depends on it, and let a retry (a timer, the queue) try again. Never treat it as "no" or
   "unchecked". `classifyRefusal(text)` says why Discord refused a post.

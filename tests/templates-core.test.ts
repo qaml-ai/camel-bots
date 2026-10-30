@@ -318,7 +318,7 @@ export default defineModule({ id: "${id}", title: "${id}", manifest: { commands:
     assert.equal(textOf(lastMessage(await rig.command("verify setup"))), "verify verify setup");
     assert.equal(textOf(lastMessage(await rig.command("mod setup"))), "mod mod setup");
     assert.throws(() => rig.command("setup"), /\/setup is in more than one group \(\/mod setup, \/verify setup\): name it with its group/);
-    assert.match(textOf(lastMessage(await rig.command("help"))), /`mod setup` Set up mod[\s\S]*`verify setup` Set up verify/);
+    assert.match(textOf(lastMessage(await rig.command("help"))), /`\/mod setup` Set up mod[\s\S]*`\/verify setup` Set up verify/);
   } finally { rig.close(); }
   const flat = await TemplateRig.start(await withProbes([], { mod: setup("mod") }, files => {
     files["lib/core/compose.ts"] = files["lib/core/compose.ts"]!.replace('COMMAND_NAMES: "grouped" | "single-flat" = "grouped"', 'COMMAND_NAMES: "grouped" | "single-flat" = "single-flat"');
@@ -327,6 +327,47 @@ export default defineModule({ id: "${id}", title: "${id}", manifest: { commands:
     assert.deepEqual(flat.version.manifest.commands!.map(command => [command.group, command.name]), [[undefined, "help"], [undefined, "setup"]]);
     assert.equal(textOf(lastMessage(await flat.command("setup"))), "mod mod setup");
   } finally { flat.close(); }
+});
+
+test("core.command and help name shared and own app commands under grouped and single-flat policies", { skip, timeout: 120_000 }, async () => {
+  const giveaway = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "giveaway", title: "Giveaway",
+  manifest: { commands: [{ name: "end", group: "giveaway", description: "End a giveaway" }, { name: "status", description: "Show status" }] },
+  async command(event, ctx, core) { await ctx.reply(JSON.stringify([core.command("end"), core.command("end", "giveaway"), core.command("status")])); },
+  async message(event, ctx, core) { await ctx.reply("/" + core.command("end")); },
+  async interaction(event, ctx, core) { await ctx.reply("/" + core.command("end")); },
+});`;
+  for (const { policy, other, grouped } of [
+    { policy: "single-flat", other: false, grouped: false },
+    { policy: "single-flat", other: true, grouped: true },
+    { policy: "grouped", other: false, grouped: true },
+  ]) {
+    const files = await withProbes([], {
+      giveaway,
+      ...(other ? { other: `import { defineModule } from "../core/index.ts"; export default defineModule({ id: "other", title: "Other" });` } : {}),
+    }, files => {
+      files["lib/core/names.ts"] = files["lib/core/names.ts"]!.replace(/(export const COMMAND_NAMES:[^\n]+ = )"(?:grouped|single-flat)";/, `$1"${policy}";`);
+    });
+    const rig = await TemplateRig.start(files, pool);
+    const reply = (run: Run) => { ok(run); return textOf(lastMessage(run)); };
+    try {
+      assert.equal(rig.commandPrefix, "");
+      for (const prefix of ["", "mochi"]) {
+        rig.commandPrefix = prefix;
+        const lead = prefix ? `${prefix} ` : "";
+        const end = `${lead}${grouped ? "giveaway " : ""}end`;
+        const named = reply(await rig.command(grouped ? "giveaway end" : "end"));
+        assert.deepEqual(JSON.parse(named), [end, end, `${lead}status`]);
+        const help = reply(await rig.command("help"));
+        assert.ok(help.includes(`\`/${end}\` End a giveaway`), help);
+        assert.ok(help.includes(`\`/${lead}status\` Show status`), help);
+        assert.ok(help.includes(`\`/${lead}help\``), help);
+        assert.equal(reply(await rig.message("commands")), `/${end}`);
+        assert.equal(reply(await rig.click("giveaway:commands")), `/${end}`);
+      }
+    } finally { rig.close(); }
+  }
 });
 
 test("the rig: Discord refuses on demand, `requires` as Discord checks it, Ada owns the server, voice and speech recorded, the DM button reaches the dmChat module", { skip, timeout: 60_000 }, async () => {

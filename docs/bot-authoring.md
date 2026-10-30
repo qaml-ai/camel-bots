@@ -4,6 +4,7 @@
 
 Every bot has its own SQLite database (`ctx.sql`) and JSON key-value store (`ctx.kv`): `read_guide` storage.
 Values go in `?` parameters, never in the text. Await each call before the next: they run one at a time.
+`ctx.commandPrefix` is the bot's current name on the shared app (`"mochi"` for `/mochi end`), or `""` on its own app (`/end`).
 
 ## How events and your writes fit together
 

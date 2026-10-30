@@ -891,6 +891,8 @@ declare module "camel-bots" {
   }
 
   export interface Ctx {
+    /** The bot's current name on the shared app ("mochi" for /mochi end), or "" on its own app (/end). */
+    readonly commandPrefix: string;
     webhooks: WebhookApi; crypto: WebhookCrypto;
     feeds: Feeds;
     /** Answer the event: a reply to a message, or the response to a command or component. */

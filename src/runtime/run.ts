@@ -68,9 +68,10 @@ export async function execute(options: {
   bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
   /** ctx.secrets: each name's stand-in (src/runtime/secrets.ts), never its value. */
   secrets?: Record<string, string>;
+  commandPrefix?: string;
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
-  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }, HANDLERS, options.secrets ?? {}].map(literal).join(", ")});`;
+  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }, HANDLERS, options.secrets ?? {}, options.commandPrefix ?? ""].map(literal).join(", ")});`;
   // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
   const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
   let logs = 0;
@@ -120,6 +121,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     if (shown.kind === "recording") shown = { ...shown, recording: await tools.recording(shown.recording) };
     const { result, cpuMs } = await execute({
       script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, bridge: tools,
+      commandPrefix: await host.commandPrefix?.() ?? "",
       ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
       onLog: log => {
         logs.push(log);

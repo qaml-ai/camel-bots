@@ -177,6 +177,50 @@ test("the prelude has no less-than sign, so v8-exec never runs it through its Ty
   assert.ok(!PRELUDE.includes("<"));
 });
 
+test("ctx.commandPrefix is a frozen string and follows a shared-app bot's current name on each run", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        if (typeof ctx.commandPrefix !== "string" || !Object.isFrozen(ctx)) throw new Error("ctx must have a frozen string prefix");
+        if (Reflect.set(ctx, "commandPrefix", "wrong")) throw new Error("commandPrefix must be read-only");
+        await ctx.reply(ctx.commandPrefix);
+      },
+    };
+  `);
+  const directory = new MemoryBotDirectory();
+  await directory.upsertBot({ id: "b1", name: "mochi" });
+  const discord = new DiscordBotHost({
+    rest: new DiscordRest({ token: "t", baseUrl: "http://127.0.0.1:9" }), applicationId: "500000000000000001",
+    directory, limiter: new SendLimiter(), event: events.message,
+  });
+  const { host, calls } = fakeHost();
+  host.commandPrefix = () => discord.commandPrefix();
+  const first = await run(bot, events.message, host);
+  assert.equal(first.ok, true, first.error);
+  await directory.upsertBot({ id: "b1", name: "pebble" });
+  const renamed = await run(bot, events.message, host);
+  assert.equal(renamed.ok, true, renamed.error);
+  assert.deepEqual(calls, [["reply", "message", "mochi"], ["reply", "message", "pebble"]]);
+});
+
+test("ctx.commandPrefix is empty on an own app, including through a user's install", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async command(event, ctx) { await ctx.reply(JSON.stringify([typeof ctx.commandPrefix, ctx.commandPrefix])); } };`);
+  const directory = new MemoryBotDirectory();
+  await directory.createBot({ id: "b1", name: "mochi", app: "500000000000000002" });
+  for (const context of [undefined, "user"] as const) {
+    const event = { ...events.command, context };
+    const discord = new DiscordBotHost({
+      rest: new DiscordRest({ token: "t", baseUrl: "http://127.0.0.1:9" }), applicationId: "500000000000000002", ownApp: true,
+      directory, limiter: new SendLimiter(), event,
+    });
+    const { host, calls } = fakeHost();
+    host.commandPrefix = () => discord.commandPrefix();
+    const outcome = await run(bot, event, host);
+    assert.equal(outcome.ok, true, outcome.error);
+    assert.deepEqual(calls, [["reply", "command", '["string",""]']]);
+  }
+});
+
 test("DM commands survive the sandbox manifest schema (#408, #383)", { skip }, async () => {
   const command = { name: "ping", description: "Pong", dms: true };
   const source = (value: unknown) => `export const manifest = { commands: [${JSON.stringify(value)}] }; export default { command() {} };`;

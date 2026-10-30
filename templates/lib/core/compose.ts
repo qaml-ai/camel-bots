@@ -268,7 +268,7 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
     const route = routeOf(event);
     const module = route?.module;
     if (module === core) {
-      await answer(ctx, core, `/${event.name}`, () => (event.name === "settings" ? settingsCommand(scope, event.guild) : ctx.reply(helpCard(all, [...routes.values()]))));
+      await answer(ctx, core, `/${event.name}`, () => (event.name === "settings" ? settingsCommand(scope, event.guild) : ctx.reply(helpCard(all, [...routes.values()], ctx.commandPrefix))));
       return;
     }
     if (!route || !module?.command) {

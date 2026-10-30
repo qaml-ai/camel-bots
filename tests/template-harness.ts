@@ -153,6 +153,8 @@ type At = { guild?: string; channel?: string; user?: Person };
  */
 export class TemplateRig {
   version: BotVersion;
+  /** ctx.commandPrefix for each run: empty for an own app, or the shared app's bot name. */
+  commandPrefix = "";
   readonly pool: V8Exec;
   /** Alarms and schedules the bot set, by name: when (epoch ms) or its spec. */
   readonly alarms = new Map<string, number>();
@@ -462,6 +464,7 @@ export class TemplateRig {
     const db = this.db;
     const alarms = this.alarms;
     const host: BotHost = {
+      commandPrefix: async () => this.commandPrefix,
       discord: discord as unknown as BotHost["discord"],
       // A game server's status (ctx.games): offline, unless a module's tests stub it.
       games: { status: async () => ({ online: false, players: { online: 0, max: 0 }, latencyMs: 0 }) as never },

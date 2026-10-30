@@ -647,6 +647,8 @@ export interface GameStatus {
  * trust arguments.
  */
 export interface BotHost {
+  /** The bot's current command prefix: its name on the shared app, or "" on its own app. */
+  commandPrefix?(): Promise<string>;
   webhooks?: WebhookHost;
   discord: {
     reply(event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake | null }>;
