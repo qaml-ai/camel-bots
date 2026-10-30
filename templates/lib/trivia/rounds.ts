@@ -2,7 +2,7 @@
 // take picks and typed guesses, hint, settle typed guesses, reveal, and end. Every step after the start is a core
 // timer keyed by the channel, safe to run twice (it checks the round and question it was set for). Answers are timed
 // by Discord's clock (`event.at`, and the question card's id), so the order the bot handles them in never matters.
-import type { Ctx, LayoutMessage } from "camel-bots";
+import type { Ctx, LayoutMessage, Message } from "camel-bots";
 import { card, channelMention, errorText, escapeMarkdown, isBusy, joinList, localDate, privately, STOP, type Stop, type Timer } from "../core/index.ts";
 import {
   AI_BATCH, AI_BATCHES, AI_CHECKS_A_DAY, AI_CHECKS_A_PERSON, AI_CHECKS_A_QUESTION, AI_MIN, AI_BUSY_TRIES, AI_BUSY_WAIT_MS, AI_NEEDS_MS, BLANKS_TO_WARN, BUSY_AGAIN_MS, CLOSE_EARLY, CLOSE_EARLY_MS, GAP_MS,
@@ -99,7 +99,7 @@ function choose(options: PlayOptions): { pool: "bank" | "own" | "ai"; category: 
 
 /** `trivia play` (and Play again): the checks, in order, each a private reply; else a new round and its lobby, publicly. */
 export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, options: PlayOptions): Promise<void> {
-  const say = async (text: string) => { if (who.post) core.log(text); else await ctx.reply(privately(text)); };
+  const say = async (text: string) => { if (!(await answer(ctx, who, privately(text)))) core.log(text); };
   const guild = who.guild;
   if (!guild) return void (await say(COPY.inServers));
   const settings = await core.settings(guild);
@@ -157,14 +157,21 @@ export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, optio
   if (choice.pool === "ai") await core.timers.set({ guild, kind: "gen", key: who.channel, when: 1_000, data: { round: round.round_id } });
   else await core.timers.set({ guild, kind: "ask", key: who.channel, when: new Date(round.due_at), data: { round: round.round_id } });
   // A timer's round has no event to answer: the lobby is posted in the channel.
-  let lobbyId: string | null;
-  if (who.post) {
-    const posted = await core.post({ guild, channel: who.channel, purpose: "trivia-round" }, lobbyCard(round, namesOf(core)));
-    lobbyId = posted.ok ? posted.id : null;
-  } else {
-    lobbyId = (await ctx.reply(lobbyCard(round, namesOf(core)))).id;
-  }
+  const lobby = lobbyCard(round, namesOf(core));
+  const answered = await answer(ctx, who, lobby);
+  const lobbyId = answered ? answered.id : await core.post({ guild, channel: who.channel, purpose: "trivia-round" }, lobby).then(posted => (posted.ok ? posted.id : null));
   if (lobbyId) await setRound(ctx, round, { lobby_id: lobbyId });
+}
+
+/** Answer the command or button; null when there is nothing to answer (`who.post`, or a schedule started the round). */
+async function answer(ctx: Ctx, who: Starter, message: Message): Promise<{ id: string | null } | null> {
+  if (who.post) return null;
+  try {
+    return await ctx.reply(message);
+  } catch (error) {
+    if (/nothing to reply to/.test(errorText(error))) return null;
+    throw error;
+  }
 }
 
 /** A channel's last round's questions, answers and guesses, gone before a new round there. */

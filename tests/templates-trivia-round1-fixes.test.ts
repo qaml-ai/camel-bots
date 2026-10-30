@@ -109,6 +109,18 @@ test("S8: a round started from a timer (the README's auto-round recipe) posts it
     assert.deepEqual(sends(again), []);
     assert.ok(again.logs.some(line => /already on here/.test(line)));
   } finally { rig.close(); }
+  // The same recipe without `post: true` (as an older README had it) works too: a schedule has nothing to reply to.
+  const plain = { ...files, "lib/trivia/index.ts": recipe["lib/trivia/index.ts"]!.replace(", post: true }", " }") };
+  assert.doesNotMatch(plain["lib/trivia/index.ts"]!, /post: true/);
+  const rigPlain = await TemplateRig.start(plain, pool);
+  try {
+    await rigPlain.command("help");
+    rigPlain.exec("insert into core_timers (module, guild, kind, key, due, data, tries) values ('trivia', ?, 'auto', ?, ?, null, 0)", IDS.guildA, IDS.general, Date.now() - 1);
+    rigPlain.alarms.set("core:timer", Date.now());
+    const started = ok(await rigPlain.alarm());
+    assert.match(textOf(sends(started)[0]!.message), /## Mixed trivia/);
+    assert.ok(roundRow(rigPlain)!.lobby_id);
+  } finally { rigPlain.close(); }
 });
 
 test("S9: command budgets: trivia 600 characters, counting 150, dice 200 and the games combo 950", { skip, timeout: 120_000 }, async () => {
