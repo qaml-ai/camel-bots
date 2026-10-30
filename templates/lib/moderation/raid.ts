@@ -9,7 +9,7 @@ import { COLORS, privately, type Events } from "../core/index.ts";
 import { BREAKER, RAID } from "./config.ts";
 import { CARD, LIMITS_TEXT, RAID_TEXT, REPLY } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
-import { accountMadeAt, youngerThan } from "./checks.ts";
+import { youngerThan } from "./checks.ts";
 import { exempt, mayDo } from "./exempt.ts";
 import { auditReason, byChannel, deleteMessages, removeMember } from "./act.ts";
 import { alertsChannel, pingLine, nameOf } from "./cases.ts";
@@ -130,7 +130,7 @@ export async function noteRaider(ctx: Ctx, core: ModCore, guild: string, user: s
 export async function onJoin(event: MemberEvent, ctx: Ctx, core: ModCore, settings: ModSettings): Promise<void> {
   if (event.action !== "join" || event.member.bot || settings.raid === "off") return;
   const guild = event.guild, now = Date.now();
-  await ctx.sql.exec("insert into moderation_joins (guild_id, at, user_id, account_at) values (?, ?, ?, ?) on conflict do nothing", guild, now, event.user.id, accountMadeAt(event.user.id));
+  await ctx.sql.exec("insert into moderation_joins (guild_id, at, user_id) values (?, ?, ?) on conflict do nothing", guild, now, event.user.id);
   await ctx.sql.exec("insert into moderation_join_days (guild_id, day, joins) values (?, ?, 1) on conflict (guild_id, day) do update set joins = joins + 1", guild, new Date(now).toISOString().slice(0, 10));
   const [row] = await ctx.sql.query<{ minute: number; week: number | null }>(
     "select (select count(*) from moderation_joins where guild_id = ? and at > ?) as minute, (select sum(joins) from moderation_join_days where guild_id = ? and day >= ?) as week",

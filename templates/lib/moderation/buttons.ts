@@ -8,7 +8,7 @@ import { COLORS, channelMention, escapeMarkdown, fitText, privately, userMention
 import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
-import { auditReason, deleteMessages, timeoutMember } from "./act.ts";
+import { auditReason, deleteMessages, orNull, timeoutMember } from "./act.ts";
 import { cardCases, getCase, handle, markCard, noteOnCard, serverFacts, slash, type Case, type CardNotes } from "./cases.ts";
 import { cachedMessages } from "./store.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
@@ -32,25 +32,24 @@ export async function learn(ctx: Ctx, server: Server, rule: Rule | undefined, mo
  * the bot's timeouts gone, the message put back, an apology queued, and (`learns`) the rule taught. Null when someone
  * handled it first; `lost` lists the texts that couldn't go back, for staff.
  */
-export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string }): Promise<{ back: boolean; struck: boolean; lifted: boolean; learned: boolean; lost: string[] } | null> {
+export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string }): Promise<{ back: boolean; struck: boolean; learned: boolean; lost: string[] } | null> {
   // A case merged onto a card: the card's own case and all of its cases, whichever of their buttons was pressed.
   const cases = options.merged ? await cardCases(ctx, server.guild, c.card_case || c.case_id) : [c];
   if (!(await handle(ctx, server.guild, cases.map(one => one.case_id), ["open", "right"], options.to ?? "undone", by.id))) return null;
   const { name } = await serverFacts(ctx, server);
-  const done = { back: false, struck: false, lifted: false, learned: false, lost: [] as string[] };
+  const done = { back: false, struck: false, learned: false, lost: [] as string[] };
   for (const one of cases) {
     // Only what was true is said: a strike given, a timeout the bot set, a message put back.
-    const was = { back: false, struck: one.strikes > 0 && !one.cleared, lifted: false };
+    const was = { back: false, struck: one.strikes > 0 && !one.cleared };
     if (one.timed_out_until > Date.now()) {
       // Only the bot's own timeout: one staff changed since is theirs to keep.
-      const now = (await core.member(server.guild, one.user_id).catch(() => null))?.timedOutUntil;
-      if (now === undefined || Math.abs(now - one.timed_out_until) < 60_000) { await timeoutMember(ctx, server.guild, { id: one.user_id, name: one.user_name }, 0, auditReason("Undone", by.name, one.case_id)); was.lifted = true; }
+      const now = (await orNull(core.member(server.guild, one.user_id)))?.timedOutUntil;
+      if (now === undefined || Math.abs(now - one.timed_out_until) < 60_000) await timeoutMember(ctx, server.guild, { id: one.user_id, name: one.user_name }, 0, auditReason("Undone", by.name, one.case_id));
     }
     const back = await putBack(ctx, one);
     was.back = back === true;
     done.back ||= was.back;
     done.struck ||= was.struck;
-    done.lifted ||= was.lifted;
     if (typeof back === "string") done.lost.push(back);
     done.lost.push(...(await putBackSwept(ctx, one)));
     if ((one.kind === "remove" || one.kind === "urgent") && settings.dm) {

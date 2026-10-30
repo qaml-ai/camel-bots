@@ -70,7 +70,7 @@ export function nextStepSentence(next: { at: number; kind: string; ms: number } 
 }
 
 /** What an Undo did, for the words that say so. */
-export interface Undone { back: boolean; struck: boolean; lifted: boolean }
+export interface Undone { back: boolean; struck: boolean }
 export const DM = {
   removedTitle: (server: string) => `Your message in ${server} was removed.`,
   strikes: (n: number, lasts: number) => `You have ${plural(n, "strike")} now. Each one goes away ${lengthWords(lasts)} after it was given.`,
@@ -150,7 +150,7 @@ export const CARD = {
   staffTitle: (what: string, by: string) => `${what} · by ${by}`,
   handled: { undone: "Undone ·", right: "Right call ·", dismissed: "Dismissed ·", removed: "Removed ·", deleted: "Deleted ·", onIt: "On it ·", accepted: "Accepted ·", kept: "Kept ·" },
   undoneBy: (who: string, at: number, what: Undone, learns: boolean) => {
-    const items = [what.back && "The message is back", what.struck && "the strike is gone", what.lifted && "their timeout is lifted"].filter(Boolean);
+    const items = [what.back && "The message is back", what.struck && "the strike is gone"].filter(Boolean);
     return `Undone by ${who} ${timestamp(at)}.${items.length ? ` ${items.join(", ")}` : ""}${learns ? `${items.length ? ", and the" : " The"} bot will be a little less strict about this rule` : ""}${items.length || learns ? "." : ""}`;
   },
   handledBy: (who: string, at: number) => `By ${who} ${timestamp(at)}.`,
@@ -259,7 +259,7 @@ export const RAID_TEXT = {
   banThem: "Ban them", cancel: "Cancel",
   alreadyBanning: "They're already being banned.",
   /** Timeouts queued behind camel's rate (30 moderation actions a minute), and where the owner raises it. */
-  waiting: (n: number) => `${plural(n, "timeout")} ${n === 1 ? "is" : "are"} waiting for camel's rate (30 actions a minute).`,
+  waiting: (n: number) => `${n} timeouts wait for camel's rate (30 actions a minute).`,
 };
 
 // ── Other staff lines ──

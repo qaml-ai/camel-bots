@@ -5,15 +5,15 @@
 // here too.
 import type { Ctx, Embed, Row } from "camel-bots";
 import { COLORS, channelMention, escapeMarkdown, fitText, userMention, type Job, type Raid } from "../core/index.ts";
-import { BREAKER, DM_STALE_MS, FORGIVE_MS, GENTLE, MINORS_DELETE_AT_ONCE, NOTICE_COOLDOWN, NOTICE_MS, RAID, STEP_RETRY_MS } from "./config.ts";
+import { BREAKER, DM_STALE_MS, FORGIVE_MS, GENTLE, MINORS_DELETE_AT_ONCE, NOTICE_COOLDOWN, NOTICE_MS, RAID } from "./config.ts";
 import { CARD, DM, DONE, NOTE, RESPONSE_DOES, lengthWords, nextStepSentence, quoted, reasonFor, APPEAL } from "./copy.ts";
 import { actLine, gentleUntil, rowOf, saveRow, type Server, type Rule } from "./server.ts";
 import type { Found } from "./checks.ts";
 import { accountMadeAt } from "./checks.ts";
 import type { Verdict } from "./ai.ts";
-import { auditReason, byChannel, deleteMessages, deletesNow, removeMember, removalsNow, tell, timeoutMember, type Refusal } from "./act.ts";
+import { auditReason, byChannel, deleteMessages, deletesNow, orNull, removeMember, removalsNow, tell, timeoutMember, type Refusal } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor, type Step } from "./strikes.ts";
-import { armSummary, describe, dropCase, flaggedCount, getCase, messageLink, newCase, noteOnCard, postCard, serverFacts, setDmOk, type Case, type CardKind, type CardNotes } from "./cases.ts";
+import { armSummary, describe, dropCase, flaggedCount, getCase, messageLink, newCase, noteOnCard, postCard, serverFacts, type Case, type CardKind, type CardNotes } from "./cases.ts";
 import { messagesOf } from "./store.ts";
 import { noteRaider } from "./raid.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
@@ -116,7 +116,7 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
   const raider = raided && plan.card === null && plan.timeoutMs > 0;
   if (raider && (await noteRaider(ctx, core, guild, message.user.id, plan.delete))) plan.timeoutMs = 0;
   if (plan.timeoutMs) {
-    const longer = (await core.member(guild, message.user.id).catch(() => null))?.timedOutUntil ?? 0;
+    const longer = (await orNull(core.member(guild, message.user.id)))?.timedOutUntil ?? 0;
     if (longer < Date.now() + plan.timeoutMs) {
       const refused = await timeoutMember(ctx, guild, message.user, plan.timeoutMs, auditReason(reasonFor(rule, hit.found?.found), null, caseId));
       if (!refused) { timedOutUntil = Date.now() + plan.timeoutMs; done.push(step?.kind === "timeout" ? DONE.step(active, `timed out for ${lengthWords(step.ms)}`) : DONE.timedOut(lengthWords(plan.timeoutMs))); }
@@ -135,7 +135,7 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     await core.queue.add(guild, "remove", [{ user: message.user.id, name: message.user.name, action: step.kind, case: caseId, reason: `${active} strikes. The last one was for breaking the rule ${rule.name}.` }], "moderation");
     done.push(DONE.step(active, step.kind === "kick" ? "kicked" : "banned"));
   }
-  if (timedOutUntil) await ctx.sql.exec("update moderation_cases set timed_out_until = ?, step = ? where guild_id = ? and case_id = ?", timedOutUntil, step ? JSON.stringify(step) : "", guild, caseId);
+  if (timedOutUntil) await ctx.sql.exec("update moderation_cases set timed_out_until = ? where guild_id = ? and case_id = ?", timedOutUntil, guild, caseId);
   if (plan.card === "minorsHeld") await core.timers.set({ guild, kind: "minors", key: String(caseId), when: 10 * 60_000 });
   const quiet = raided;
   // Protect minors is told to staff alone: the channel gets no note naming it (a wrong call would be a public accusation).
@@ -277,11 +277,11 @@ async function stepRemoval(ctx: Ctx, core: ModCore, server: Server, data: StepJo
   if (!own) {
     own = await newCase(ctx, guild, { user_id: data.user, user_name: data.name, kind: data.action, rule_id: strike?.rule_id ?? "", reason: data.reason, status: "right" });
     const appeal = ban ? appealFor(await core.settings(guild), guild, own, true) : null;
-    await tell(ctx, data.user, removalDm((await serverFacts(ctx, server)).name, data.action, { reason: data.reason, by: "bot", appeal }));
+    await tell(ctx, data.user, removalDm((await serverFacts(ctx, server)).name, data.action, { reason: data.reason, by: "bot", appeal }), true);
   }
   const refused = await removeMember(ctx, server, data.action, { id: data.user, name: data.name }, auditReason(data.reason, null, own), { limit: BREAKER.queuedRemovals });
   if (refused?.why === "rate" || refused?.why === "busy" || refused?.why === "held") {
-    await core.timers.set({ guild, kind: "step", key: String(data.case), when: STEP_RETRY_MS, data: { ...data, own } });
+    await core.timers.set({ guild, kind: "step", key: String(data.case), when: 60_000, data: { ...data, own } });
     return;
   }
   if (!refused) return;
@@ -300,11 +300,8 @@ export async function runJob(job: Job, ctx: Ctx, core: ModCore, server: Server):
   const guild = job.guild;
   if (job.kind === "dm") {
     if (Date.now() - Number(data.at) > DM_STALE_MS) return;
-    const ok = await tell(ctx, String(data.user), data.message);
-    if (data.case) {
-      await setDmOk(ctx, guild, Number(data.case), ok);
-      if (!ok) await noteOnCard(ctx, guild, Number(data.case), CARD.noDm);
-    }
+    const ok = await tell(ctx, String(data.user), data.message, true);
+    if (data.case && !ok) await noteOnCard(ctx, guild, Number(data.case), CARD.noDm);
   } else if (job.kind === "remove") {
     await stepRemoval(ctx, core, server, data as StepJob);
   } else if (job.kind === "delete") {

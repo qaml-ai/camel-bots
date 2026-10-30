@@ -4,11 +4,17 @@
 // messages (a custom purge) should go through deleteMessages here, or these counts miss it. Discord's and camel's
 // refusals come back as plain words for staff (refusalText), never as a throw.
 import type { Ctx } from "camel-bots";
-import { errorText, fitText } from "../core/index.ts";
+import { errorText, fitText, isBusy } from "../core/index.ts";
 import { BREAKER, CAMEL } from "./config.ts";
 import { LIMITS_TEXT, REPLY } from "./copy.ts";
 import { addToWindow, windowCount, type Server } from "./server.ts";
 import { markRemoved } from "./store.ts";
+
+/**
+ * A Discord read whose failure means "no" (null), unless Discord or camel said wait: then it throws, and the event stops
+ * and is tried again later. A member who can't be read for a moment is never taken for "not staff".
+ */
+export const orNull = <T>(read: Promise<T>): Promise<T | null> => read.catch(error => { if (isBusy(error)) throw error; return null; });
 
 /** Why something wasn't done: Discord's permission or role order, camel's rate or breaker, or the bot held back. */
 export type Refusal = { why: "permission" | "role" | "rate" | "breaker" | "held" | "busy" | "gone" | "other"; text: string; until?: number };
@@ -132,11 +138,13 @@ export async function removeMember(ctx: Ctx, server: Server, action: "kick" | "b
 }
 
 /** DM someone, never throwing: whether it went (their DMs may be closed, or the bot's 10 a minute used). */
-export async function tell(ctx: Ctx, user: string, message: Parameters<Ctx["discord"]["dm"]>[1]): Promise<boolean> {
+export async function tell(ctx: Ctx, user: string, message: Parameters<Ctx["discord"]["dm"]>[1], waits = false): Promise<boolean> {
   try {
     await ctx.discord.dm(user, message);
     return true;
   } catch (error) {
+    // `waits`: a queued job lets a "slow down" through, so the queue tries it again (a busy DM is not a closed one).
+    if (waits && isBusy(error)) throw error;
     console.log(`[moderation] couldn't DM ${user}: ${errorText(error)}`);
     return false;
   }

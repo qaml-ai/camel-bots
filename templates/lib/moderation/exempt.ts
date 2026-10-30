@@ -5,18 +5,19 @@ import type { Ctx } from "camel-bots";
 import { hasAnyRole, type Raid } from "../core/index.ts";
 import { STAFF_PERMISSIONS } from "./config.ts";
 import { rowOf, saveRow, type Server } from "./server.ts";
+import { orNull } from "./act.ts";
 import { serverFacts } from "./cases.ts";
 import type { Hit } from "./respond.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
 /** A member's Discord permissions by name, whatever their roles (the bot reads them); none when Discord won't say. */
-const permissionsOf = async (ctx: Ctx, guild: string, user: string): Promise<readonly string[]> => (await ctx.discord.memberPermissions(guild, user).catch(() => null)) ?? [];
+const permissionsOf = async (ctx: Ctx, guild: string, user: string): Promise<readonly string[]> => (await orNull(ctx.discord.memberPermissions(guild, user))) ?? [];
 
 /** Is this person let be by every rule: the owner, a bot, a trusted or skipped role, staff by role or by Discord permission? */
 export async function exempt(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, user: string, skipRoles: readonly string[] = []): Promise<boolean> {
   const guild = server.guild;
   if ((await serverFacts(ctx, server)).owner === user) return true;
-  const member = await core.member(guild, user).catch(() => null);
+  const member = await orNull(core.member(guild, user));
   if (member?.bot) return true;
   const roles = member?.roles ?? [];
   if (hasAnyRole(roles, settings.trustedRoles) || hasAnyRole(roles, skipRoles)) return true;
@@ -46,7 +47,7 @@ async function ageRestricted(ctx: Ctx, server: Server, channel: string): Promise
   const kept = rowOf<Record<string, [boolean, number]>>(server.rows, "nsfw", {});
   const known = kept[channel];
   if (known && known[1] > Date.now() - 86_400_000) return known[0];
-  const nsfw = await ctx.discord.getChannel(channel).then(info => info.nsfw, () => false);
+  const nsfw = (await orNull(ctx.discord.getChannel(channel)))?.nsfw === true;
   const entries = Object.entries({ ...kept, [channel]: [nsfw, Date.now()] as [boolean, number] }).slice(-200);
   await saveRow(ctx, server.guild, "nsfw", Object.fromEntries(entries));
   return nsfw;

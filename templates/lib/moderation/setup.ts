@@ -1,7 +1,7 @@
 // /mod setup: two minutes, one private message that edits itself step by step (Back and Next on each; Next never
 // blocks, as every step has a good default). Run again, it opens on the last step with today's numbers on top.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage, Row } from "camel-bots";
-import { card, channelMention, COLORS, joinList, privately, roleMention, userMention } from "../core/index.ts";
+import { card, channelMention, COLORS, isBusy, joinList, privately, roleMention, userMention } from "../core/index.ts";
 import { GENTLE } from "./config.ts";
 import { INTRO, PINGS, STATUS } from "./copy.ts";
 import { gentleUntil, pingList, readServer, rowOf, saveRow, type Server } from "./server.ts";
@@ -146,7 +146,8 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: ModCor
       const { id: channel } = await ctx.discord.createChannel({ guild, name: "server-log", private: true, roles: (await core.staffRoles(guild)).slice(0, 20), topic: "The server log from this bot. Only staff can see this channel." });
       await core.emit("logs:use-channel", { guild, channel });
       return void (await show(5, `✅ Made ${channelMention(channel)}.`));
-    } catch {
+    } catch (error) {
+      if (isBusy(error)) throw error;
       return void (await show(4, "⚠️ The bot couldn't make #server-log. It needs Manage Channels. Or pick a channel."));
     }
   }

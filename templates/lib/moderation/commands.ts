@@ -134,7 +134,6 @@ export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings
     }
     if (ban && what.banFor) {
       await core.timers.set({ guild, kind: "unban", key: target.id, when: new Date(Date.now() + what.banFor), data: { name: target.name } });
-      await ctx.sql.exec("update moderation_cases set unban_at = ? where guild_id = ? and case_id = ?", Date.now() + what.banFor, guild, caseId);
     }
     const deleted = what.deleteSeconds === 3600 ? "the last hour" : what.deleteSeconds === 86_400 ? "the last day" : what.deleteSeconds ? "the last 7 days" : null;
     reply = ban ? REPLY.banned(mention, deleted) : REPLY.kicked(mention);

@@ -4,7 +4,7 @@
 // summary, where Put one back can still undo them); urgent, safety, raid and staff cards, and long timeouts, never wait.
 // The first card makes a private #mod-alerts when no channel is set.
 import type { Button, Ctx, Embed, Row } from "camel-bots";
-import { COLORS, channelMention, escapeMarkdown, fitText, joinList, plural, userMention, zonedParts } from "../core/index.ts";
+import { COLORS, channelMention, escapeMarkdown, fitText, isBusy, joinList, plural, userMention, zonedParts } from "../core/index.ts";
 import { CARDS_PER_HOUR, MERGE_MS, PINGS_MAX, SPOILERED, UNSURE_PER_HOUR } from "./config.ts";
 import { CARD, INTRO, PINGS, RESPONSES, quoted } from "./copy.ts";
 import { countHour, hourCount, pingList, rowOf, saveRow, type Server } from "./server.ts";
@@ -13,21 +13,21 @@ import type { ModCore, ModSettings } from "./settings.ts";
 
 export interface Case {
   guild_id: string; case_id: number; user_id: string; user_name: string; user_avatar: string; kind: string; rule_id: string;
-  strikes: number; cleared: number; step: string; by_id: string; by_name: string; reason: string; channel_id: string;
+  strikes: number; cleared: number; by_id: string; by_name: string; reason: string; channel_id: string;
   message_id: string; reply_to: string; text: string; files: string; score: number; status: string; card_id: string;
-  card_channel: string; card_case: number; summed: number; dm_ok: number; appeal: string; timed_out_until: number;
-  unban_at: number; notes: string; at: number; handled_by: string; handled_at: number;
+  card_channel: string; card_case: number; summed: number; appeal: string; timed_out_until: number;
+  notes: string; at: number; handled_by: string;
 }
 export type NewCase = Partial<Case> & { user_id: string; kind: string };
 
-const COLUMNS = ["user_id", "user_name", "user_avatar", "kind", "rule_id", "strikes", "step", "by_id", "by_name", "reason", "channel_id", "message_id", "reply_to", "text", "files", "score", "status", "summed", "timed_out_until", "unban_at", "at"] as const;
+const COLUMNS = ["user_id", "user_name", "user_avatar", "kind", "rule_id", "strikes", "by_id", "by_name", "reason", "channel_id", "message_id", "reply_to", "text", "files", "score", "status", "summed", "timed_out_until", "at"] as const;
 
 /** Keep a case, numbered after the server's last: its number. */
 export async function newCase(ctx: Ctx, guild: string, fields: NewCase): Promise<number> {
-  const values = COLUMNS.map(column => (fields as Record<string, unknown>)[column] ?? (column === "at" ? Date.now() : column === "status" ? "open" : ["strikes", "score", "summed", "timed_out_until", "unban_at"].includes(column) ? 0 : "")) as Array<string | number>;
+  const values = COLUMNS.map(column => (fields as Record<string, unknown>)[column] ?? (column === "at" ? Date.now() : column === "status" ? "open" : ["strikes", "score", "summed", "timed_out_until"].includes(column) ? 0 : "")) as Array<string | number>;
   const [row] = await ctx.sql.query<{ case_id: number }>(
-    `insert into moderation_cases (guild_id, case_id, user_id, user_name, user_avatar, kind, rule_id, strikes, step, by_id, by_name, reason, channel_id, message_id, reply_to, text, files, score, status, summed, timed_out_until, unban_at, at)
-     select ?, coalesce(max(case_id), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? from moderation_cases where guild_id = ? returning case_id`,
+    `insert into moderation_cases (guild_id, case_id, user_id, user_name, user_avatar, kind, rule_id, strikes, by_id, by_name, reason, channel_id, message_id, reply_to, text, files, score, status, summed, timed_out_until, at)
+     select ?, coalesce(max(case_id), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? from moderation_cases where guild_id = ? returning case_id`,
     guild, ...values, guild);
   return row!.case_id;
 }
@@ -45,8 +45,8 @@ export async function cardCases(ctx: Ctx, guild: string, id: number): Promise<Ca
 /** Mark a case handled, only while it's in one of `from` (one statement: a second press finds it handled). */
 export async function handle(ctx: Ctx, guild: string, ids: readonly number[], from: readonly string[], to: string, by: string): Promise<number> {
   const { changes } = await ctx.sql.exec(
-    "update moderation_cases set status = ?, handled_by = ?, handled_at = ? where guild_id = ? and case_id in (select value from json_each(?)) and status in (select value from json_each(?))",
-    to, by, Date.now(), guild, JSON.stringify(ids), JSON.stringify(from));
+    "update moderation_cases set status = ?, handled_by = ? where guild_id = ? and case_id in (select value from json_each(?)) and status in (select value from json_each(?))",
+    to, by, guild, JSON.stringify(ids), JSON.stringify(from));
   return changes;
 }
 
@@ -59,9 +59,6 @@ export async function setCaseNotes(ctx: Ctx, guild: string, id: number, notes: C
   await ctx.sql.exec("update moderation_cases set notes = ? where guild_id = ? and case_id = ?", JSON.stringify(notes), guild, id);
 }
 
-export async function setDmOk(ctx: Ctx, guild: string, id: number, ok: boolean): Promise<void> {
-  await ctx.sql.exec("update moderation_cases set dm_ok = ? where guild_id = ? and case_id = ?", ok ? 1 : 0, guild, id);
-}
 
 /** A member's cases flagged by the bot in the last 30 days, and how many of those staff undid. */
 export async function flaggedCount(ctx: Ctx, guild: string, user: string): Promise<{ n: number; undone: number }> {
@@ -82,7 +79,8 @@ export async function serverFacts(ctx: Ctx, server: Server): Promise<{ owner: st
     server.rows.set("owner", facts);
     await saveRow(ctx, server.guild, "owner", facts);
     return facts;
-  } catch {
+  } catch (error) {
+    if (isBusy(error)) throw error;
     return kept ?? { owner: "", name: "the server" };
   }
 }
@@ -106,6 +104,7 @@ export async function alertsChannel(ctx: Ctx, core: ModCore, server: Server, set
     await postIntro(ctx, core, server, id);
     return id;
   } catch (error) {
+    if (isBusy(error)) throw error;
     core.log(`couldn't make #mod-alerts: ${(error as Error).message}`);
     await core.problem(server.guild, "alerts", INTRO.noChannel(slash(core, "setup")));
     if (rowOf<string>(server.rows, "noplace_dm", "") !== today) {

@@ -266,6 +266,37 @@ test("B6: a ban Discord refuses after the member was told leaves no case, and th
   } finally { capped.close(); }
 });
 
+// ── The rule for every module: a busy Discord is waited out, never read as "no" ──
+
+test("R: when Discord is busy, a member who can't be read is not taken for non-staff (nothing is done to the message), and a busy DM is tried again, not called closed", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    setStaff(rig, [IDS.roleA]);
+    rig.roles.set(IDS.cy, new Set([IDS.roleA]));
+    rig.refusals.set("fetchMember", "slow down: Discord asked the bot to wait");
+    const busy = await message(rig, "free nitro https://dlscord-gift.com/claim", { user: CY });
+    assert.deepEqual([deletedIds(busy), cases(rig), timeouts(busy)], [[], [], []], "a staff member's scam link is not punished while the bot can't tell");
+    rig.refusals.delete("fetchMember");
+    assert.deepEqual(deletedIds(await message(rig, "free nitro https://dlscord-gift.com/claim", { user: CY })), [], "and once it can, staff are still let be");
+    const stranger = await message(rig, "free nitro https://dlscord-gift.com/claim", { user: newAccount(400, "Eve") });
+    assert.equal(deletedIds(stranger).length, 1);
+
+    // A busy DM waits in the queue; the card is not told "their DMs are closed".
+    await message(rig, "what a r3tard", { user: BO });
+    const strike = cases(rig, IDS.bo)[0]!;
+    rig.refusals.set("dm", "slow down: Discord asked the bot to wait");
+    const drained = all(await fireTimers(rig, "queue"));
+    assert.equal(jobs(rig, "dm").length >= 1, true, "the DM job waits");
+    assert.doesNotMatch(JSON.stringify(edits(drained)), /DMs are closed/);
+    rig.refusals.delete("dm");
+    rig.exec("update core_queue set not_before = 0");
+    const later = all(await fireTimers(rig, "queue"));
+    assert.equal(calls(later, "dm").length >= 1, true);
+    assert.ok(strike.case_id);
+  } finally { rig.close(); }
+});
+
 // ── Nice to have ──
 
 test("N: a blocked word with zero-width characters, Cyrillic lookalikes or spaced letters is still caught; a lookalike Discord site is a scam; plain chat is not", { skip, timeout: 60_000 }, async () => {
@@ -380,7 +411,7 @@ test("S1: the raid card says when timeouts wait on camel's rate and where the ow
     assert.equal(jobs(rig, "timeout").length, 3);
     const edited = all(await fireTimers(rig, "raidcard"));
     const card = edits(edited).find(sent => sent.embeds?.[0]?.title === "Possible raid")!;
-    assert.match(field(card, "Done so far"), /3 timeouts are waiting for camel's rate \(30 actions a minute\)\. The owner can raise this on the bot's page at bots\.camelai\.com \(Settings, Safety limits\)\./);
+    assert.match(field(card, "Done so far"), /3 timeouts wait for camel's rate \(30 actions a minute\)\. The owner can raise this on the bot's page at bots\.camelai\.com \(Settings, Safety limits\)\./);
   } finally { rig.close(); }
 });
 
@@ -630,7 +661,7 @@ test("S6: ROLE_PINGS is off: no mention of roles in the manifest and no Ping a r
 
 // ── Should fix: copy ──
 
-test("S7: Undo says the strike is gone only when there was one, and says what it did lift", { skip, timeout: 60_000 }, async () => {
+test("S7: Undo says the strike is gone only when there was one", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
     decideWith(rig, {});
@@ -639,7 +670,7 @@ test("S7: Undo says the strike is gone only when there was one, and says what it
     assert.equal(flood.strikes, 0, "flooding is a timeout, not a strike");
     rig.exec("delete from core_queue");
     const undone = await rig.click(`moderation:undo:${flood.case_id}`, { messageId: flood.card_id, user: ADA });
-    assert.match(replyText(undone), /^Undone by you <t:\d+:R>\. The message is back, their timeout is lifted\.$/);
+    assert.match(replyText(undone), /^Undone by you <t:\d+:R>\. The message is back\.$/);
     assert.match(jobs(rig, "dm").map(job => JSON.parse(job.data).message as string).join("\n"), /Sorry about that\. Your message in \*\*Test server\*\* was removed by mistake\. Staff put it back\./);
     assert.doesNotMatch(JSON.stringify(jobs(rig, "dm")), /strike is gone/);
   } finally { rig.close(); }

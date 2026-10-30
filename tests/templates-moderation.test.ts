@@ -424,7 +424,7 @@ test("22, 23, 23a: only staff press Undo; Undo removes the strike and the bot's 
     assert.deepEqual(learned.examples.map((example: { text: string; by: string }) => [example.text, example.by]), [["you're so dumb nobody wants you here", IDS.ada]]);
     const card = edits(undo).find(sent => sent.embeds?.[0]?.title?.startsWith("Undone ·"))!;
     assert.equal(card.embeds?.[0]?.color, 0x99aab5);
-    assert.match(field(card, "Handled"), /Undone by <@300000000000000001>.*The message is back, the strike is gone, their timeout is lifted, and the bot will be a little less strict about this rule\./);
+    assert.match(field(card, "Handled"), /Undone by <@300000000000000001>.*The message is back, the strike is gone, and the bot will be a little less strict about this rule\./);
     assert.deepEqual(components(card).map(found => found.label), ["History"]);
     assert.match(replyText(await rig.click(`moderation:undo:${caseId}`, { user: ADA })), /Already handled by <@300000000000000001>/);
 
