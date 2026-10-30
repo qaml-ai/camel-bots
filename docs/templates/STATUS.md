@@ -55,7 +55,7 @@ as a commit starting "WIP (<module>)", which may not build.
 - **Done here:**
   - core v2, flat command names for one-template bots, `core.command`, `core.has`;
   - compose for every newer platform part: role pings, Twitch, webhooks, feeds, ER:LC, presence, recording;
-  - `isBusy` and `classifyRefusal` exported;
+  - `isBusy` and `classifyRefusal` exported, and `isBusy` knows the AI service's 429 (81f27b27);
   - a fast `formatNumber`;
   - the harness's `webhook`, `twitch`, `feed` and `erlc` events.
 - **Platform changes:**
@@ -76,7 +76,7 @@ as a commit starting "WIP (<module>)", which may not build.
 |---|---|---|---|---|---|
 | moderation + logs | ae7ddddc2d917711d | 203 KB, logs 13.7 KB | 33 + 6 | Critic r1: 8 blockers. **Fix r1 running** (Sonnet, from 23:23 UTC) | Then critic r2 (Opus) |
 | tickets | a1d7a78dba5f34cc3 (was a3fb922212ee316df) | 126 KB | 18 + 20 | r1 fixed, every item (cc389fb8). **Critic r2 running** (Opus) | Ship, or fix r2 |
-| character | af6462742adf8bb4b (was aa745ef6f24026dc7) | 91 KB | 19 + 23 | r2 fixed (12c2812b): crisis words in 5 languages, helpline on every path with decide out of budget. **Critic r3 running** (Opus, the last round) | Fix what r3 finds, then merge |
+| character | af6462742adf8bb4b (was aa745ef6f24026dc7) | 91 KB | 19 + 23 | r2 fixed (12c2812b). Critic r3: ship after 2 blockers (a busy helpline lost; crisis-word gaps) and 2 should-fixes. **Fix r3 running** (Sonnet) | Opus ship review of the fix, then merge |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
 | giveaways | a2c125bb371661b22, fixes on a new branch | 68 KB | 23 | Check r2: all r1 fixes verified, ship after S1-S4 (`work/findings.md`). **Fix r2 running** (Sonnet) | Opus ship review, then merge |
