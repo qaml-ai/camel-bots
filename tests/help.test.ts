@@ -10,7 +10,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { Help, browserOf, firstLine, helpId, type HelpConfig, type HelpInput } from "../src/api/help.ts";
+import { HELP_PER_HOUR, Help, browserOf, firstLine, helpId, type HelpConfig, type HelpInput } from "../src/api/help.ts";
 import { notFound } from "../src/api/http.ts";
 import { reportEmail } from "../src/api/issue-reports.ts";
 import type { OutgoingMail } from "../src/api/mail.ts";
@@ -277,10 +277,10 @@ test("the bot's errors (secrets removed) and the user's recent reports go to the
   assert.ok(internal.text.includes("Last 24 h: 0 used, 3 failed"));
 });
 
-test("five an hour per user, then 429 help_rate_limited with Retry-After; sending the same one again is free", async () => {
+test("60 an hour per user, then 429 help_rate_limited with Retry-After; sending the same one again is free", async () => {
   const first = request();
   assert.equal((await ask("dee", first)).status, 201);
-  for (let i = 0; i < 4; i++) assert.equal((await ask("dee", request())).status, 201);
+  for (let i = 0; i < HELP_PER_HOUR - 1; i++) assert.equal((await ask("dee", request())).status, 201);
   const limited = await ask("dee", request());
   assert.equal(limited.status, 429);
   const wait = limited.body.error.retryAfter;

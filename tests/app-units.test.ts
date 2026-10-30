@@ -154,8 +154,8 @@ test("schedules: manifest ones sync on release, bots set their own, and due ones
   await schedules.sync("b", { schedules: [{ name: "daily", every: "0 9 * * *" }] });
   assert.deepEqual(await rows(), [["daily", "manifest", "0 9 * * *"], ["mine", "dynamic", 120_000]]);
   assert.deepEqual((await db.query("select next_at from bot_schedules where name = 'daily'")).rows[0].next_at, daily);
-  for (let i = 0; i < 24; i++) await schedules.every("b", `s${i}`, 60_000);
-  await assert.rejects(schedules.every("b", "one-too-many", 60_000), /at most 25/);
+  for (let i = 0; i < SCHEDULE_LIMITS.dynamicPerBot - 1; i++) await schedules.every("b", `s${i}`, 60_000);
+  await assert.rejects(schedules.every("b", "one-too-many", 60_000), /at most 100/);
   await schedules.cancel("b", "s0");
   await schedules.every("b", "one-too-many", 60_000);
 
@@ -166,7 +166,7 @@ test("schedules: manifest ones sync on release, bots set their own, and due ones
   assert.equal(claimed.length, 20);
   assert.equal(new Set(claimed).size, 20);
   const third = await schedules.claimDue(100);
-  assert.equal(third.length, 6);
+  assert.equal(third.length, 81);
   assert.deepEqual(await schedules.claimDue(100), []);
   assert.ok(third.every(event => event.kind === "schedule" && event.bot === "b" && event.channel === null));
 });
@@ -243,7 +243,7 @@ test("alarms: when (a delay, a Date's ISO string or an ISO time) and data, check
   assert.throws(() => scheduleData("é".repeat(2_048)), /4096 bytes/);
 });
 
-test("alarms: set, replaced and cancelled by name beside schedules, 200 at most, claimed once and run only by the claim that holds them", async () => {
+test("alarms: set, replaced and cancelled by name beside schedules, up to the most, claimed once and run only by the claim that holds them", async () => {
   const { pool } = await testDatabase();
   const db = pool();
   await migrate(db);
@@ -279,23 +279,23 @@ test("alarms: set, replaced and cancelled by name beside schedules, 200 at most,
   await schedules.sync("b", { schedules: [{ name: "daily", every: "0 9 * * *" }, { name: "weekly", every: "0 9 * * 1" }] });
   assert.deepEqual([(await row("weekly")).source, (await row("weekly")).data, (await row("weekly")).fire_at], ["manifest", null, null]);
 
-  // 200 alarms, apart from the 25 schedules: the 201st is refused, replacing one is not, and one gone makes room.
-  for (let i = 0; i < 25; i++) await schedules.every("b", `s${i}`, 60_000);
+  // Alarms apart from the schedules: one past the most is refused, replacing one is not, and one gone makes room.
+  for (let i = 0; i < SCHEDULE_LIMITS.dynamicPerBot; i++) await schedules.every("b", `s${i}`, 60_000);
   for (let i = 0; i < SCHEDULE_LIMITS.alarmsPerBot; i++) await schedules.at("b", `a${i}`, 3_600_000 + i);
-  await assert.rejects(schedules.at("b", "a-too-many", 5_000), /at most 200 alarms/);
-  await assert.rejects(schedules.every("b", "s-too-many", 60_000), /at most 25 schedules/);
+  await assert.rejects(schedules.at("b", "a-too-many", 5_000), /at most 2000 alarms/);
+  await assert.rejects(schedules.every("b", "s-too-many", 60_000), /at most 100 schedules/);
   await schedules.at("b", "a0", 7_200_000);
   await schedules.cancel("b", "a1");
   await schedules.at("b", "a-too-many", 5_000);
-  // Another bot has its own 200.
+  // Another bot has its own.
   await schedules.at("other", "a0", 5_000);
 
   // Due: two nodes claim at once, and each alarm goes to one of them, with a claim token and a lease.
   await db.query("update bot_schedules set next_at = now() - interval '1 second', fire_at = now() - interval '1 second' where source = 'alarm'");
-  const [first, second] = await Promise.all([schedules.claimDue(120), schedules.claimDue(120)]);
+  const [first, second] = await Promise.all([schedules.claimDue(1_100), schedules.claimDue(1_100)]);
   const alarms = [...first, ...second].filter(event => event.once);
-  assert.equal(alarms.length, 201);
-  assert.equal(new Set(alarms.map(event => `${event.bot}/${event.name}`)).size, 201);
+  assert.equal(alarms.length, SCHEDULE_LIMITS.alarmsPerBot + 1);
+  assert.equal(new Set(alarms.map(event => `${event.bot}/${event.name}`)).size, SCHEDULE_LIMITS.alarmsPerBot + 1);
   assert.ok(alarms.every(event => event.claim && event.scheduledAt < event.firedAt && event.at === event.firedAt));
   assert.deepEqual(await schedules.claimDue(500), []);
   const a0 = alarms.find(event => event.bot === "b" && event.name === "a0")!;

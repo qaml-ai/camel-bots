@@ -7,9 +7,9 @@ import { resumeSchedules } from "../ops/schedule-pauses.ts";
 import { nextCron, parseCron } from "./cron.ts";
 
 export const SCHEDULE_LIMITS = Object.freeze({
-  dynamicPerBot: 25, minIntervalMs: 60_000, maxIntervalMs: 31 * 24 * 3600_000, nameLength: 64,
+  dynamicPerBot: 100, minIntervalMs: 60_000, maxIntervalMs: 31 * 24 * 3600_000, nameLength: 64,
   /** One-time alarms (`at`): pending ones per bot, apart from the repeating ones; how near and how far ahead. */
-  alarmsPerBot: 200, minDelayMs: 1_000, maxDelayMs: 365 * 24 * 3600_000,
+  alarmsPerBot: 2_000, minDelayMs: 1_000, maxDelayMs: 365 * 24 * 3600_000,
   /** `data`'s JSON, in bytes. */
   dataBytes: 4_096,
   /** A claimed alarm the owner has not taken yet is claimable again after this, up to `alarmAttempts` claims in all. */
@@ -122,7 +122,7 @@ export class Schedules {
     checkName(name);
     const schedule = spec(every), json = scheduleData(data), at = next(schedule);
     await this.set(bot, name, "dynamic", [schedule.cron, schedule.intervalMs, at, json, null], SCHEDULE_LIMITS.dynamicPerBot,
-      `A bot can set at most ${SCHEDULE_LIMITS.dynamicPerBot} schedules of its own`);
+      `A bot can set at most ${SCHEDULE_LIMITS.dynamicPerBot} schedules of its own: cancel one it doesn't need (ctx.schedule.cancel)`);
     this.onSet?.(at);
   }
 
@@ -131,7 +131,7 @@ export class Schedules {
     checkName(name);
     const at = alarmTime(when), json = scheduleData(data);
     await this.set(bot, name, "alarm", [null, null, at, json, at], SCHEDULE_LIMITS.alarmsPerBot,
-      `A bot can have at most ${SCHEDULE_LIMITS.alarmsPerBot} alarms pending`);
+      `A bot can have at most ${SCHEDULE_LIMITS.alarmsPerBot} alarms pending: cancel one it doesn't need (ctx.schedule.cancel)`);
     this.onSet?.(at);
   }
 

@@ -610,14 +610,14 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
     return dispatched.outcome.ok ? null : dispatched.outcome.error;
   };
 
-  // Four turns at once; the fifth send is refused.
+  // TURN_LIMITS.perBot turns at once; the next send is refused.
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   camelRun.state.script = async turn => { await gate; await turn.say("done"); return { reply: "done", costUsd: 0.001 }; };
-  for (let i = 0; i < 4; i++) assert.equal(await failure(`q${i}`), null);
-  assert.match((await failure("one too many"))!, /This bot has 4 agent turns running; try again when one ends/);
+  for (let i = 0; i < 16; i++) assert.equal(await failure(`q${i}`), null);
+  assert.match((await failure("one too many"))!, /This bot has 16 agent turns running; try again when one ends/);
   release();
-  await env.delivered(4);
+  await env.delivered(16);
 
   // How turns end: a time stop, a budget stop, a failure; each delivered as such.
   const ends = [
@@ -629,7 +629,7 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
     camelRun.state.script = async () => end;
     assert.equal(await failure("go"), null);
   }
-  const rows = (await env.delivered(7)).slice(4);
+  const rows = (await env.delivered(19)).slice(16);
   assert.deepEqual(rows.map(row => [row.outcome.phase, row.outcome.stopped ?? null, row.outcome.error?.code ?? null]), [
     ["done", "time", null], ["done", "budget", null], ["error", null, "failed"],
   ]);
@@ -645,7 +645,7 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
   assert.deepEqual((await a.db.query("select subject, detail from ops_events where kind = 'busy_agent_limit'")).rows.map(row => [row.subject, row.detail.where]), [[BOT, "bot"]]);
   camelRun.state.refuseCode = "";
   camelRun.state.refusePrompt = 0;
-  assert.equal((await env.turnRows()).length, 7);
+  assert.equal((await env.turnRows()).length, 19);
 
   // The day's budget is camelRun's (src/app/credits.ts): bot_ai_spend, only the dashboard's record, refuses nothing, and
   // a turn's own limit is a quarter of the day by default.

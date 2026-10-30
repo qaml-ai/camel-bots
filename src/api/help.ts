@@ -31,7 +31,7 @@ import type { HelpRequest, HelpSent as HelpSentSchema } from "./schemas.ts";
  * logged once as `help_email_given_up`, and only the digest lists the request. Without a mailer the request is only
  * stored (`help_email_skipped`).
  */
-export const HELP_PER_HOUR = 5;
+export const HELP_PER_HOUR = 60;
 /** Where requests go without HELP_TO. */
 export const HELP_TO_DEFAULT = "support@camelai.com";
 /** Tries at a request's emails: the first and 9 more, RETRY_MS apart, so an SES outage of about 6 hours loses none. */

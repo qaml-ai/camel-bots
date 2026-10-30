@@ -15,8 +15,8 @@ import { DATA_POLICY } from "./camelrun.ts";
 
 /** Limits on a bot's agents and their turns (docs/agents.md, "Limits and billing"). */
 export const TURN_LIMITS = Object.freeze({
-  /** Turns running or queued at once, across a bot's agents. */
-  perBot: 4,
+  /** Turns running or queued at once, across a bot's agents: spend is what its credit holds; this stops a loop. */
+  perBot: 16,
   /** And across its previews' agents (their own, apart from the live bot's). */
   previewPerBot: 2,
   textCharacters: 16_000,

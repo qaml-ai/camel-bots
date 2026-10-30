@@ -200,7 +200,7 @@ export const helloForm = (input: Pick<AgentInput, "kind" | "detail">) =>
 
 /** What a person may use of their camel-builder: its spend per UTC day, and how many messages in a window. */
 export interface BuilderLimits { dailyUsd: number; messages: number; windowMs: number }
-export const BUILDER_LIMITS: Readonly<BuilderLimits> = Object.freeze({ dailyUsd: 50, messages: 120, windowMs: 10 * 60_000 });
+export const BUILDER_LIMITS: Readonly<BuilderLimits> = Object.freeze({ dailyUsd: 50, messages: 600, windowMs: 10 * 60_000 });
 /** Why a message is refused when the day's spend is used: also what a turn stopped by the limit says. */
 /** camel-builder's own daily limit, used up: what it is, apart from the bots' AI budget, and when it starts again. */
 export const dailyBuilderLimit = (usd: number, now = Date.now()) => `camel-builder's own daily limit ($${usd}, separate from your bots' AI budget) is used up. It resets ${resetsIn(now)}.`;

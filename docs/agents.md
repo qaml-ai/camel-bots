@@ -209,7 +209,7 @@ Discord        edge/owner node                 Postgres              camelRun   
 
 `send` runs on the owner node inside the handler (the host's `agent_send` tool). It:
 1. checks the text and options, that the agent name is in the released manifest, the bot's daily budget has money
-   left, and fewer than `TURN_LIMITS.perBot` (4) of its turns are running or queued;
+   left, and fewer than `TURN_LIMITS.perBot` (16) of its turns are running or queued;
 2. finds or makes the camelRun agent (`bot_agents`: bot, name, key → agent id, last used): the key in camelRun is
    `cb-<bot>-<name>-<sha256(key) in 20 hex>` (camelRun keys are 80 characters of `[A-Za-z0-9_-]`; the bot's key is
    any text). Made from the bot's definition for that name, with `subject` the bot's owner and `context`

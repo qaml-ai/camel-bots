@@ -14,7 +14,7 @@ import type { BotHost } from "../types.ts";
 
 export const SECRET_LIMITS = Object.freeze({
   /** Secrets per bot. */
-  count: 10,
+  count: 25,
   /** A name: an environment variable's, upper case, as code reads it (ctx.secrets.STRIPE_KEY). */
   nameLength: 40,
   /** A value's characters (KMS seals 4 KB at most; API keys are far shorter). */
