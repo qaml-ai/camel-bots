@@ -36,7 +36,7 @@ export async function onCountingMessage(event: MessageEvent, ctx: Ctx, core: Cou
 
 /**
  * A reaction or a reply, best effort: the count is written already, and a refusal must not undo it. Busy ones are only
- * logged; a missing permission shows on the Counting page (Recheck clears it).
+ * logged; a missing permission shows on the Counting page (Recheck clears it), as Add Reactions or as Send Messages.
  */
 async function softly(core: CountingCore, event: MessageEvent, what: "react" | "reply", run: () => Promise<unknown>): Promise<void> {
   try {
@@ -44,7 +44,9 @@ async function softly(core: CountingCore, event: MessageEvent, what: "react" | "
   } catch (error) {
     core.log(`couldn't ${what} in ${event.channel}: ${errorText(error)}`);
     const refusal = classifyRefusal(errorText(error));
-    if (refusal === "no_permission" || refusal === "no_access") await core.problem(event.guild!, "counting-react", COPY.cantReact(channelMention(event.channel)));
+    if (refusal === "no_permission" || refusal === "no_access") {
+      await core.problem(event.guild!, `counting-${what}`, what === "react" ? COPY.cantReact(channelMention(event.channel)) : COPY.cantReply(channelMention(event.channel)));
+    }
   }
 }
 

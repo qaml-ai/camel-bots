@@ -19,6 +19,7 @@ export const COPY = {
   edited: (name: string, count: number, next: number) => `${name}'s message said ${n(count)} when it counted. The next number is **${n(next)}**.`,
   behind: (said: number, next: number) => `I missed some messages here, so I've taken ${n(said)} as the count. The next number is **${n(next)}**.`,
   cantReact: (channel: string) => `I can't add reactions in ${channel}, so I count without them. Give me Add Reactions there.`,
+  cantReply: (channel: string) => `I can't send messages in ${channel}, so I count without saying anything. Give me Send Messages there.`,
   cantReadBack: (channel: string) => `I can't read back in ${channel}, so I can't check for missed numbers. Give me Read Message History there.`,
   noContent: "I can't read messages in this server, so typed answers and counting don't work. If this bot has its own app, turn on Message Content Intent in the Discord Developer Portal.",
 

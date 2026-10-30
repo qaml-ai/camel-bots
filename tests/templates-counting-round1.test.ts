@@ -75,6 +75,23 @@ test("B3: no Add Reactions shows on the Counting page, once, and counting goes o
   } finally { rig.close(); }
 });
 
+test("round 2 S1: a refused reply is its own problem, 'Send Messages', not a reactions one", { skip, timeout: 60_000 }, async () => {
+  const { rig } = await counting();
+  try {
+    await count(rig, [["1", ada], ["2", bo]]);
+    setRow(rig, "current = 99, last_user_id = ?", IDS.bo);
+    rig.refusals.set("reply", "Missing Permissions (50013)");
+    ok(await rig.message("100", { user: ada })); // earns a save: a reply
+    assert.equal(row(rig).current, 100);
+    assert.deepEqual(problems(rig), ["counting-reply"]);
+    assert.match(rig.query<{ detail: string }>("select detail from core_problems where purpose = 'counting-reply'")[0]!.detail, /can't send messages in <#\d+>.*Send Messages/);
+    // And a refused reaction is still the reactions one.
+    rig.refusals.set("react", "Missing Permissions (50013)");
+    ok(await rig.message("101", { user: bo }));
+    assert.deepEqual(problems(rig).sort(), ["counting-react", "counting-reply"]);
+  } finally { rig.close(); }
+});
+
 test("S1: a number the look-back already counted is not judged again when its own event arrives", { skip, timeout: 60_000 }, async () => {
   const { rig } = await counting();
   try {
