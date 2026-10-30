@@ -54,7 +54,7 @@ export function questionCard(round: Round, n: number, asked: Asked, state: { clo
 /** What a reveal says, in order: who got it, the answer, then the `why` and the AI note. */
 export function revealLines(asked: Asked, seen: {
   answered: number; right: number; fastest: { name: string; ms: number } | null;
-  winner: { name: string; guess: string; ms: number; judged: boolean } | null; aiNote: boolean;
+  winner: { name: string; guess: string; ms: number; judged: boolean } | null; aiNote: boolean; unchecked?: boolean;
 }): string[] {
   const answer = escapeMarkdown(asked.a);
   const lines = [
@@ -65,6 +65,7 @@ export function revealLines(asked: Asked, seen: {
   ];
   if (asked.why) lines.push(COPY.why(escapeMarkdown(asked.why)));
   if (seen.aiNote) lines.push(COPY.aiChecksOff);
+  else if (seen.unchecked) lines.push(COPY.aiChecksBusy);
   return lines;
 }
 

@@ -29,6 +29,9 @@ export const guesses = (rig: TemplateRig) => rig.query<{ user_id: string; state:
 export const timers = (rig: TemplateRig, kind?: string) =>
   rig.query<{ kind: string; key: string; due: number; data: string }>("select kind, key, due, data from core_timers where module = 'trivia'" + (kind ? " and kind = ?" : ""), ...(kind ? [kind] : []));
 
+/** The rig keeps real time, which a test cannot wait out: make a kind of trivia timer due now. */
+export const dueNow = (rig: TemplateRig, kind: string) => rig.exec("update core_timers set due = ? where module = 'trivia' and kind = ?", Date.now() - 1, kind);
+
 /** Fire alarms until a run did what `until` looks for (a round's steps are timers): that run. */
 export async function fireUntil(rig: TemplateRig, until: (run: Run) => boolean, most = 10): Promise<Run> {
   for (let i = 0; i < most; i++) {

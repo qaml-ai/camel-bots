@@ -5,7 +5,7 @@ import type { Ctx, LayoutMessage, Row } from "camel-bots";
 import { COLORS, card, channelMention, errorText, escapeMarkdown, localDate, nextRepeat, timestamp, userMention, zonedParts, type Timer } from "../core/index.ts";
 import { AI_CHECKS_A_DAY, AI_NEEDS_MS, DAILY_POINTS, NOTIFY_MAX, TRIVIA_CHAMPION } from "./config.ts";
 import { COPY, DIFFICULTY_NAMES } from "./copy.ts";
-import { judgeGuesses, writeQuestions } from "./ai.ts";
+import { aiTrouble, judgeGuesses, writeQuestions } from "./ai.ts";
 import { codeMatches, normalize } from "./judge.ts";
 import { addQuestions, markSeen, pickQuestions, toAsk, topicKey, unseenCount, type Asked, type Pool, type Question } from "./questions.ts";
 import type { TriviaCore, TriviaSettings } from "./settings.ts";
@@ -113,6 +113,8 @@ export async function answerDaily(ctx: Ctx, core: TriviaCore, guild: string, use
   const [done] = await ctx.sql.query<{ correct: number }>("select correct from trivia_daily_answers where guild_id = ? and day = ? and user_id = ?", guild, day, user.id);
   if (done) return COPY.dailyDone(timestamp(today.closes_at));
   const right = pick.option !== undefined ? pick.option === asked.right : await typedRight(ctx, core, guild, asked, pick.typed ?? "");
+  // The AI was busy: nothing is recorded, so the one try (and the streak) is still theirs.
+  if (right === "busy") return COPY.dailyBusy;
   await ctx.sql.exec("insert into trivia_daily_answers (guild_id, day, user_id, correct, at) values (?, ?, ?, ?, ?)", guild, day, user.id, right ? 1 : 0, at);
   const [me] = await ctx.sql.query<{ daily_streak: number; daily_last: number }>("select daily_streak, daily_last from trivia_scores where guild_id = ? and user_id = ?", guild, user.id);
   const before = me && me.daily_last === day - 1 ? me.daily_streak : 0;
@@ -128,8 +130,8 @@ export async function answerDaily(ctx: Ctx, core: TriviaCore, guild: string, use
   return COPY.dailyRight(answer, streak, points, tally?.correct ?? 1, tally?.total ?? 1);
 }
 
-/** A typed daily answer: code first, then one ctx.decide call (unless AI checks are off for the day). */
-async function typedRight(ctx: Ctx, core: TriviaCore, guild: string, asked: Asked, text: string): Promise<boolean> {
+/** A typed daily answer: code first, then one ctx.decide call (unless AI checks are off for the day); "busy" when the AI could not be asked. */
+async function typedRight(ctx: Ctx, core: TriviaCore, guild: string, asked: Asked, text: string): Promise<boolean | "busy"> {
   if (codeMatches(text, [asked.a, ...asked.also], asked.wrong)) return true;
   if (!normalize(text)) return false;
   const today = localDate(Date.now(), await core.timezone(guild));
@@ -138,8 +140,8 @@ async function typedRight(ctx: Ctx, core: TriviaCore, guild: string, asked: Aske
     const [right] = await judgeGuesses(ctx, [{ question: asked.q, answer: asked.a, also: asked.also, guess: text.slice(0, 100) }], (await core.settings(guild)).language);
     await addUsage(ctx, guild, today, 0, 1);
     return right === true;
-  } catch {
-    return false;
+  } catch (error) {
+    return aiTrouble(error) === "busy" ? "busy" : false;
   }
 }
 

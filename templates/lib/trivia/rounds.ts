@@ -5,12 +5,12 @@
 import type { Ctx, LayoutMessage } from "camel-bots";
 import { card, channelMention, errorText, escapeMarkdown, joinList, localDate, privately, STOP, type Stop } from "../core/index.ts";
 import {
-  AI_BATCH, AI_BATCHES, AI_CHECKS_A_DAY, AI_CHECKS_A_PERSON, AI_CHECKS_A_QUESTION, AI_MIN, AI_NEEDS_MS, CLOSE_EARLY, CLOSE_EARLY_MS, GAP_MS,
+  AI_BATCH, AI_BATCHES, AI_CHECKS_A_DAY, AI_CHECKS_A_PERSON, AI_CHECKS_A_QUESTION, AI_MIN, AI_NEEDS_MS, BUSY_AGAIN_MS, CLOSE_EARLY, CLOSE_EARLY_MS, GAP_MS,
   GRACE_MS, LOBBY_MS, MAX_ROUNDS, POINTS, QUIET_STOP, SETTLE_MS, SPEED_SHARE, STREAK_BONUS, STREAK_FROM, STUCK_MS, TYPED_EXTRA_MS,
 } from "./config.ts";
 import { COPY } from "./copy.ts";
 import { endCard, lobbyCard, questionCard, revealLines, type Names, type Result } from "./cards.ts";
-import { judgeGuesses, topicIsFine, writeQuestions } from "./ai.ts";
+import { aiTrouble, judgeGuesses, topicIsFine, writeQuestions } from "./ai.ts";
 import { codeMatches, looksLikeAnswer, namesWrongOption, normalize } from "./judge.ts";
 import { addQuestions, markSeen, pickQuestions, toAsk, topicKey, type Asked, type Difficulty, type Pool, type Question } from "./questions.ts";
 import type { TriviaCore } from "./settings.ts";
@@ -27,7 +27,7 @@ export interface Round {
 /** A question of a round as stored: what was asked, and when it opened and closes. */
 interface RoundQuestion { n: number; qkey: string; snap: string; asked_at: number; closes_at: number; time_ms: number; revealed: number }
 /** What a round's timers carry: the round and question they were set for. */
-export interface Step { round: string; n?: number }
+export interface Step { round: string; n?: number; again?: number }
 /** Who starts a round, where, and when (a command, or Play again). */
 export interface Starter { guild: string | null; channel: string; user: { id: string; name: string }; at: number }
 /** `trivia play`'s choices. */
@@ -374,20 +374,48 @@ export async function settle(ctx: Ctx, core: TriviaCore, guild: string, channel:
   const open = await openStep(ctx, guild, channel, step);
   if (!open) return;
   const { round, question, asked } = open;
-  if (asked.typed) await judgePending(ctx, core, round, asked);
-  const [winner] = asked.typed ? await ctx.sql.query<Winner>(
-    "select message_id, user_id, name, text, at, state from trivia_guesses where guild_id = ? and channel_id = ? and n = ? and state in ('right', 'ai') order by at, length(message_id), message_id limit 1",
-    guild, channel, round.n) : [];
-  if (winner || closing) await reveal(ctx, core, round, question, asked, winner ?? null);
+  const checked = asked.typed ? await judgePending(ctx, core, round, asked) : "done";
+  let winner = asked.typed ? await firstRight(ctx, round) : null;
+  let unchecked = false;
+  if (checked === "busy") {
+    // The AI was busy: its guesses wait, never read as wrong. A winner stands when no waiting guess came before it.
+    const [waiting] = await ctx.sql.query<{ count: number }>(
+      "select count(*) as count from trivia_guesses where guild_id = ? and channel_id = ? and n = ? and state = 'pending' and at < ?", guild, channel, round.n, winner?.at ?? Number.MAX_SAFE_INTEGER);
+    if (waiting?.count) {
+      const data = { round: round.round_id, n: round.n };
+      if (!closing) return void (await core.timers.set({ guild, kind: "settle", key: channel, when: BUSY_AGAIN_MS, data }));
+      // The question is over: ask once more, then judge by code alone and say so.
+      if (!step.again) {
+        await setRound(ctx, round, { due_at: Date.now() + BUSY_AGAIN_MS + GRACE_MS });
+        return void (await core.timers.set({ guild, kind: "close", key: channel, when: BUSY_AGAIN_MS, data: { ...data, again: 1 } }));
+      }
+      await ctx.sql.exec("update trivia_guesses set state = 'wrong' where guild_id = ? and channel_id = ? and n = ? and state = 'pending'", guild, channel, round.n);
+      unchecked = true;
+      winner = await firstRight(ctx, round);
+    }
+  }
+  if (winner || closing) await reveal(ctx, core, round, question, asked, winner, unchecked);
 }
 
 /** A typed question's winning guess. */
 type Winner = { message_id: string; user_id: string; name: string; text: string; at: number; state: string };
 
-async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Asked): Promise<void> {
+/** The earliest right guess of the open question (by Discord's clock), or null. */
+async function firstRight(ctx: Ctx, round: Round): Promise<Winner | null> {
+  const [winner] = await ctx.sql.query<Winner>(
+    "select message_id, user_id, name, text, at, state from trivia_guesses where guild_id = ? and channel_id = ? and n = ? and state in ('right', 'ai') order by at, length(message_id), message_id limit 1",
+    round.guild_id, round.channel_id, round.n);
+  return winner ?? null;
+}
+
+/**
+ * Judge a question's pending guesses in one ctx.decide call. "busy": the AI could not be asked just now (slow down,
+ * briefly out), so they stay pending. Out of budget, or over the day's checks: code alone for the rest of the round.
+ */
+async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Asked): Promise<"done" | "busy"> {
   const pending = await ctx.sql.query<{ message_id: string; text: string }>(
     "select message_id, text from trivia_guesses where guild_id = ? and channel_id = ? and n = ? and state = 'pending' order by at", round.guild_id, round.channel_id, round.n);
-  if (!pending.length) return;
+  if (!pending.length) return "done";
   const settings = await core.settings(round.guild_id);
   const today = localDate(Date.now(), await core.timezone(round.guild_id));
   let verdicts: boolean[] | null = null;
@@ -396,7 +424,8 @@ async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Ask
       verdicts = await judgeGuesses(ctx, pending.map(guess => ({ question: asked.q, answer: asked.a, also: asked.also, guess: guess.text })), settings.language);
       await addUsage(ctx, round.guild_id, today, 0, pending.length);
     } catch (error) {
-      core.log(`typed answers judged by code only: ${errorText(error)}`);
+      core.log(`typed answers ${aiTrouble(error) === "busy" ? "wait for the AI" : "judged by code only"}: ${errorText(error)}`);
+      if (aiTrouble(error) === "busy") return "busy";
     }
   }
   // AI checks off (the budget, or the day's cap): code only for the rest of the round, and the reveal says so once.
@@ -404,6 +433,7 @@ async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Ask
   for (const [index, guess] of pending.entries()) {
     await ctx.sql.exec("update trivia_guesses set state = ? where guild_id = ? and message_id = ?", verdicts?.[index] ? "ai" : "wrong", round.guild_id, guess.message_id);
   }
+  return "done";
 }
 
 /** The `hint` timer of a typed question: the card shows the answer's shape, and the winner gets half points from now. */
@@ -431,7 +461,7 @@ export async function close(ctx: Ctx, core: TriviaCore, guild: string, channel: 
  * The reveal: points to everyone right (one statement a table), the card edited, guesses (people's messages) deleted,
  * then the next question 5 s later, or the end.
  */
-async function reveal(ctx: Ctx, core: TriviaCore, round: Round, question: RoundQuestion, asked: Asked, winner: Winner | null): Promise<void> {
+async function reveal(ctx: Ctx, core: TriviaCore, round: Round, question: RoundQuestion, asked: Asked, winner: Winner | null, unchecked = false): Promise<void> {
   const { guild_id: guild, channel_id: channel, n } = round;
   await ctx.sql.exec("update trivia_round_questions set revealed = 1 where guild_id = ? and channel_id = ? and n = ?", guild, channel, n);
   question.revealed = 1;
@@ -455,7 +485,7 @@ async function reveal(ctx: Ctx, core: TriviaCore, round: Round, question: RoundQ
   const right = answers.filter(answer => answer.correct);
   const lines = revealLines(asked, {
     answered: answers.length, right: right.length, fastest: !asked.typed && right.length >= 2 ? { name: right[0]!.name, ms: right[0]!.at - question.asked_at } : null,
-    winner: winner ? { name: winner.name, guess: winner.text, ms: winner.at - question.asked_at, judged: winner.state === "ai" } : null, aiNote: note,
+    winner: winner ? { name: winner.name, guess: winner.text, ms: winner.at - question.asked_at, judged: winner.state === "ai" } : null, aiNote: note, unchecked,
   });
   await ctx.discord.edit(round.message_id, questionCard(round, n, asked, { closesAt: question.closes_at, hinted: round.hinted_at > 0, reveal: lines }), channel).catch(error => core.log(`couldn't reveal question ${n}: ${errorText(error)}`));
   if (quiet >= QUIET_STOP) return postEnd(ctx, core, round, "quiet");

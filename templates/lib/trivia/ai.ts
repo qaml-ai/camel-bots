@@ -2,18 +2,29 @@
 // time) and checking each one four ways by code and six by ctx.decide before it may play; and judging typed answers
 // that code couldn't settle (one ctx.decide call for a question's pending guesses). The prompts are in config.ts.
 import type { Ctx } from "camel-bots";
-import { fillTemplate } from "../core/index.ts";
+import { errorText, fillTemplate } from "../core/index.ts";
 import { AI_BATCH, CHECK_THRESHOLDS, CHECKS, JUDGE, JUDGE_RIGHT, TOPIC_CHECK, TOPIC_OK, WRITER_ASK, WRITER_PROMPT } from "./config.ts";
 import { normalize } from "./judge.ts";
 import type { Difficulty, NewQuestion } from "./questions.ts";
 
-/** Whether a topic is fine to write about; null when the check couldn't run (the budget, an error). */
-export async function topicIsFine(ctx: Ctx, topic: string): Promise<boolean | null> {
+/** The AI's budget for the day, used up, in camel's words (a live bot's, a preview's, and the service's own cap). */
+const BUDGET = /AI budget|daily limit|spending limit|request was refused/i;
+
+/**
+ * Why an AI call failed: "budget" (used up until tomorrow, so don't ask again today) or "busy" (slow down, briefly
+ * out, a hiccup: ask again soon, and never read it as an answer).
+ */
+export function aiTrouble(error: unknown): "budget" | "busy" {
+  return BUDGET.test(errorText(error)) ? "budget" : "busy";
+}
+
+/** Whether a topic is fine to write about; "busy" or "budget" when the check couldn't run (never read as fine). */
+export async function topicIsFine(ctx: Ctx, topic: string): Promise<boolean | "busy" | "budget"> {
   try {
     const { answers } = await ctx.decide({ state: { topic }, questions: TOPIC_CHECK });
     return answers.fine.noul >= TOPIC_OK;
-  } catch {
-    return null;
+  } catch (error) {
+    return aiTrouble(error);
   }
 }
 

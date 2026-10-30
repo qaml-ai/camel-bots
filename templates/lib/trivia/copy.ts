@@ -59,6 +59,7 @@ export const COPY = {
   typedJudged: (name: string, guess: string, answer: string) => `✅ **${name}** got it with “${guess}”. The answer is **${answer}**.`,
   why: (why: string) => `-# ${why}`,
   aiChecksOff: "-# Typed answers have to match closely for now. I can't check looser answers until tomorrow.",
+  aiChecksBusy: "-# I couldn't check looser answers on this question just now, so only close matches counted.",
   quiet: (play: string) => `Nobody answered the last 3 questions, so I stopped the round. Start a new one with ${cmd(play)}.`,
 
   // The end card (5.6)
@@ -90,6 +91,7 @@ export const COPY = {
   dailyWrongStreak: (answer: string, streak: number) => `Not this time. The answer is **${answer}**. Your ${streak}-day streak starts again with tomorrow's question.`,
   dailyWrong: (answer: string) => `Not this time. The answer is **${answer}**. Try again tomorrow.`,
   dailyDone: (at: string) => `You've answered today's question. The next one comes ${at}.`,
+  dailyBusy: "I couldn't check that just now. Try again in a minute.",
   dailyClosed: (channel: string) => `This question has closed. Today's is in ${channel}.`,
   notifyOn: "Done. I'll mention you when each daily question posts. Press 🔔 again to stop.",
   notifyOff: "Done. No more mentions for the daily question.",
