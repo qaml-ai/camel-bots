@@ -883,3 +883,102 @@ a member gets; `dead-card.test.ts` and `merge-cap.test.ts` fail until fixed. Run
 - `saveNote` counts with JS `.length`, `refreshCounts` with SQLite `length()`.
 - README: the turn end costs 12 queries, not 11.
 - A follow-up sent as a reply keeps "mochi," at the front of its stored text.
+
+## games (trivia, counting, dice): round 1 (Opus, 2026-10-29)
+Branch `worktree-agent-a04c72e7464297089`. Repros in `critic/games/`: `typed.test.mts` (B1, B2), `counting.test.mts` (B3,
+counting S1), `dayone.test.mts` + `dayone.out` (day one, trivia S1), `changes.test.mts` (§9). Run from the module's
+worktree. Verdicts: trivia another (focused) round on B1 and the busy paths; counting ship after B3 and S1-S4; dice ship
+after S1-S3. Solid: fairness by Discord's clock, timers safe to run twice, cheap message paths, permissions and SQL, the
+dice parser. **The bank:** 0 wrong in a seeded sample of 180 (15 per category, two web checkers); no full pass needed now.
+
+### trivia
+**Blockers**
+1. **Plausible wrong typed answers are accepted** (judge.ts:35-47: one or two typo edits on the whole string). "Vitamin
+   A/B/K" match "Vitamin C"; 7 wrong options across the 419 typeable questions (gen33 QWERTZ, sci38 "A negative", food17
+   Vitamin A/D/K, nat32 Invertebrates, word02 Childrens); the daily uses the same matcher (daily.ts:133); Roman numerals
+   too (Louis XIV/XVI). A guess equal to a wrong option, or nearer one, is never right; typos only inside words of 5+
+   letters, never in a short token or a first letter; a bank test that no wrong option is accepted.
+2. **A busy `ctx.decide` counts as "wrong"** (rounds.ts:392-404: pending guesses marked wrong, `ai_note=1` turns AI judging
+   off for the round, "I can't check looser answers until tomorrow"; daily.ts:137-143: the one daily try recorded wrong,
+   a 4-day streak reset). On `isBusy`, keep guesses pending and set `settle` again in about 3 s; at close retry once, then
+   judge by code with a neutral line; only the budget or daily cap (`classifyRefusal`) sets `ai_note`. A busy daily
+   answer replies "I couldn't check that just now. Try again in a minute." and records nothing.
+
+**Should fix**
+1. A corrected question can silently never play: new own questions get `max(id)+1` (questions.ts:150), a removed `q:N` is
+   'removed' (staff.ts:83-84), so the correction reuses the id and never plays; staff.ts:70-71 leaves reports and seen
+   rows. Never-reused ids (a counter); a dropped own question deletes its benched, report and seen rows.
+2. Half points without a hint: rounds.ts:411-412 sets `hinted_at` before the edit and swallows its failure. Set it after
+   the edit succeeds; retry on busy.
+3. Busy posts dropped: daily.ts:78-79 (the day's row written, the post lost for good), daily.ts:172-176 (`posted=1` before
+   the weekly post), rounds.ts:458 (reveal edit only logged), :491 (end card), :264 (the busy retry doesn't move
+   `due_at`, so a second busy ends the round as "away"). Re-set a timer on busy and move `due_at`.
+4. The topic check fails open (ai.ts:11-17, rounds.ts:125): busy or budget starts an AI round on an unchecked topic shown
+   in the public lobby; `COPY.aiFailed(topic)` (rounds.ts:234) is unescaped. Busy: private "try again in a minute";
+   budget: the "AI rounds are off" reply; escape the topic.
+5. AI writing gives up on busy (rounds.ts:204-207, daily.ts:207-209): retry `gen` once or twice first.
+6. My stats shows "**0 points** (#3 of 2)" (boards.ts:63-69): with no points this week, say so.
+7. The 20-question cap is hard-coded (rounds.ts:129, index.ts:24 "3 to 20"): read the max from SETTINGS (the README's
+   "Longer rounds" recipe plays 20).
+8. The README's auto-round recipe fails from a timer ("a schedule has nothing to reply to": the lobby uses `ctx.reply`,
+   rounds.ts:151): post through `core.post` when there's no event to reply to.
+9. Command budgets over spec and untested: trivia 630 (≤600), the games combo 962 (≤950); scenario 50 isn't asserted
+   (tests/templates-trivia.test.ts:573). Trim option descriptions; assert the budgets.
+10. Stickers and polls count as blank messages (index.ts:80): three in a typed round set `trivia:blank`, so rounds are
+    buttons-only until Recheck. Check `stickers` and polls.
+11. Unbounded work: the sweep ends up to 20 stuck rounds, each with an end card and a `trivia:points` emit per scorer
+    (index.ts:177-178), which can pass 1,000 calls: stop when `core.callsLeft()` runs low. `trivia_seen` is never pruned
+    and read whole twice per pick (questions.ts:61-62, 79): prune evicted `a:` keys and pass `seen` once.
+
+**Nice to have**
+- A click in time but handled after the round ended scores but misses the end card and `trivia:points` (rounds.ts:289, 301).
+- With buttons forced (no Message Content), typed-only own questions are still picked (rounds.ts:128, 138).
+- Copy: "1 questions" (copy.ts:29-30, 121); "Only Bo or the server's owner" leaves out staff (copy.ts:40); "stopped the
+  round after question 0" while writing; own-question rounds say "easy ones first".
+- My stats shows a broken daily streak as current (boards.ts:71).
+- In typed rounds, people who only chatted count in "N played" and `players` (rounds.ts:438-444).
+- One statement instead of a loop for import (questions.ts:147) and for the reveal's guessers (rounds.ts:440).
+- **Bank edits:** why lines: spo41 "Each side has seven players in the pool, usually six field players and a goalkeeper.";
+  food39 "Most vanilla comes from Vanilla planifolia, a climbing orchid native to Mexico."; sci18 "…holds the protons and
+  neutrons…". Ambiguous: spo12 ask about "a regular 5-on-5 game"; food04 make it kind c (buttons only). Typed answers to
+  add: ani06 Kira; his40 Persian; his13 MLK Jr, Dr King; his14 Tut; his22 Spartans; gen14 San Fran; sci45 Sputnik I.
+
+### counting
+**Blocker**
+3. **A failed reaction or reply undoes the count** (count.ts:43-48 writes, then reacts or replies; any throw rolls back:
+   the 200-actions cap, a 5xx, a quickly deleted message, no Add Reactions). Ada's "4" is lost, then Bo's right "5" gets
+   "❌ … the next number was 4". `mistake()` reacts ❌ before writing (count.ts:101). Write first; react and reply
+   best-effort (log busy, show "can't react" on the Counting page); never undo the count.
+
+**Should fix**
+1. A number the look-back already counted is judged again (a reply to the bot runs first and counts Bo's queued 11; his
+   own 11 is then wrong). At count.ts:22 ignore a number whose id isn't newer than `last_message_id` (`isOlder`, rules.ts).
+2. A wrong number at 0 spends a save (count.ts:97-112): at 0, ❌ only.
+3. An edited last count forgives every wrong number every 10 s while the edit stays (rules.ts:79-80): forgive only a
+   number that follows the edited value, then clear `last_message_id`.
+4. `count restore` doesn't set `best`/`best_at` (index.ts:67); the 'behind' path (count.ts:89) sets `best` not `best_at`.
+5. Stickers and polls count as blank (count.ts:19), and talk never resets the blank count: a false "turn on Message
+   Content" problem.
+6. Count by 2s fights the copy: "**1**" hard-coded (copy.ts:9-10, 15), "Count up from 1" (copy.ts:23). Use `nextNumber(0)`.
+
+**Nice to have**
+- "Cy · 1 numbers" (copy.ts:31). "2nd", "3am", "5 lol" read as counts (rules.ts:27): no letter right after the digits.
+- The 🏆 is lost when the record is passed inside a look-back. The intro isn't retried when its post is busy.
+
+### dice
+**Should fix**
+1. `pick` echoes @everyone/@here ("🤔 I pick **@everyone**.", index.ts:50) and anyone can press Pick again: neutralise
+   with a zero-width space.
+2. Member mentions show as raw text (`escapeMarkdown` breaks `<@id>`): keep user mentions, neutralise role and everyone.
+3. Long text overflows (over about 1,900 characters in a dice text, copy.ts:8, or a pick option): cut echoes to about
+   40 characters and options to 100.
+
+**Nice to have**
+- `formatNumber` for totals ("**52104**").
+- A label after the dice ("d20+5 perception") and repeated rolls (six 4d6kh3): the gap that matters most against Dice
+  Maiden and Avrae.
+
+### After the merge (all three)
+`isBusy` (with the AI service's 429) in `settle`, `typedRight`, `topicIsFine` and both `gen`s; `classifyRefusal` so only
+the budget sets `ai_note`; `core.callsLeft()` in the sweep's stuck loop, `endRound`'s emits and import; `formatNumber`
+for dice and `notifyFull`.
