@@ -239,10 +239,10 @@ test("Discord's refusals said plainly: the permission, the role hierarchy, and t
   assert.ok([...directory.actions.get("mod1")!.values()].every((a) => a.done));
 });
 
-test("rates: 30 moderation and role actions a minute per bot, across its events", async () => {
+test("rates: 120 moderation and role actions a minute per bot, across its events", async () => {
   const limiter = moderationLimiter();
   for (let i = 0; i < MANAGE_LIMITS.moderationPerMinute; i++) await host(messageEvent(), { moderation: limiter }).addRole(GUILD, ANA, STAFF, {});
-  await assert.rejects(host(messageEvent(), { moderation: limiter }).ban(GUILD, ANA, {}), refused(/slow down: a bot can make 30 moderation and role actions per 60 s/));
+  await assert.rejects(host(messageEvent(), { moderation: limiter }).ban(GUILD, ANA, {}), refused(/slow down: a bot can make 120 moderation and role actions per 60 s/));
   // Another bot has its own.
   await host(messageEvent({ bot: "rex1", channel: "200000000000000003" }), { moderation: limiter }).addRole(GUILD, ANA, STAFF, {});
   // Reading roles and members doesn't count.

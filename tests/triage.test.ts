@@ -1702,7 +1702,7 @@ test("abuse and safety are ops only: moderation breakers, provider refusals, fla
   await w.db.query("insert into ops_findings (key, \"check\", severity, class, summary, detail) values ('builder_refusals:300000000000000501:2026-10-15', 'builder_refusals', 'warn', 'product_signal', 'camel-builder: the model provider blocked 4 of owner''s requests today (safety filter)', '{\"user\":\"300000000000000501\",\"blocked\":4}')");
   await w.db.query("insert into bot_insights (bot, status, risk, risk_reasons, profiled_at) values ('b5a0000000000002', 'done', 'review', '{spam}', now())");
   // Its owner raised nuker's limits (the watcher's quiet raised_safety_limits finding, and the row it reads).
-  await w.db.query(`insert into bot_safety_limits (bot, limits, set_by, set_at) values ('b5a0000000000001', '{"moderationPerMinute": 30, "queue": false, "breaker": {"channels": 25}}', '300000000000000501', '2026-10-29T12:00:00Z')`);
+  await w.db.query(`insert into bot_safety_limits (bot, limits, set_by, set_at) values ('b5a0000000000001', '{"moderationPerMinute": 120, "queue": true, "breaker": {"channels": 25}}', '300000000000000501', '2026-10-29T12:00:00Z')`);
   await w.db.query("insert into ops_findings (key, \"check\", severity, class, summary, detail) values ('raised_safety_limits:b5a0000000000001', 'raised_safety_limits', 'warn', 'quiet', '@nuker: its owner raised its safety limits', '{\"bot\":\"b5a0000000000001\"}')");
 
   // On the shared app a breaker is ours, and still no issue: the problem is recorded, and the safety section has it.

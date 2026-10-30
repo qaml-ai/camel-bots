@@ -1713,7 +1713,7 @@
     },
     "/api/bots/{id}/safety-limits": {
       "put": {
-        "summary": "Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, and the moderation breaker's limit for each kind, each up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't",
+        "summary": "Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, up to 300 a minute on the camel app and 1,000 on its own Discord app, and the moderation breaker's limit for each kind, up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't",
         "operationId": "putApiBotsBy_idSafetylimits",
         "parameters": [
           {
@@ -4928,13 +4928,13 @@
         "properties": {
           "moderationPerMinute": {
             "type": "integer",
-            "minimum": 30,
-            "maximum": 150,
-            "description": "moderation and role actions a minute: 30 (the default) to 150"
+            "minimum": 120,
+            "maximum": 1000,
+            "description": "moderation and role actions a minute: 120 (the default) to 300 on the camel app, 1000 on its own Discord app"
           },
           "queue": {
             "type": "boolean",
-            "description": "Past that rate, a moderation or role action waits for room while its event has time, instead of failing at once"
+            "description": "Past that rate, a moderation or role action waits for room while its event has time and nobody waits behind it, instead of failing at once (true by default)"
           },
           "breaker": {
             "type": "object",
@@ -5019,20 +5019,20 @@
           "queue",
           "breaker"
         ],
-        "description": "Every limit, each from its default up to its ceiling; all at their defaults (queue false) sets the bot back to the defaults"
+        "description": "Every limit, each from its default up to its ceiling; all at their defaults (queue true) sets the bot back to the defaults"
       },
       "BotSafetyLimits": {
         "type": "object",
         "properties": {
           "moderationPerMinute": {
             "type": "integer",
-            "minimum": 30,
-            "maximum": 150,
-            "description": "moderation and role actions a minute: 30 (the default) to 150"
+            "minimum": 120,
+            "maximum": 1000,
+            "description": "moderation and role actions a minute: 120 (the default) to 300 on the camel app, 1000 on its own Discord app"
           },
           "queue": {
             "type": "boolean",
-            "description": "Past that rate, a moderation or role action waits for room while its event has time, instead of failing at once"
+            "description": "Past that rate, a moderation or role action waits for room while its event has time and nobody waits behind it, instead of failing at once (true by default)"
           },
           "breaker": {
             "type": "object",

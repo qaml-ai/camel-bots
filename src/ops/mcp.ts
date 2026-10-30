@@ -171,7 +171,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
   define({
     name: "bots", title: "Bots",
-    description: `One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers; its last 7 days: ${WEEK}; people_reached_others_7d (of those people, the ones other than the bot's owner); last_event (its latest event of any kind, one it only saw included), paused, and raised_safety_limits (null: everyone's defaults; else the safety limits its owner raised for it, in words: its moderation rate and the moderation breaker's limits, up to 5 times the defaults) and database_mb (its database's size at its latest snapshot, against a 100 MB cap past which its writes fail; null: no snapshot yet).`,
+    description: `One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers; its last 7 days: ${WEEK}; people_reached_others_7d (of those people, the ones other than the bot's owner); last_event (its latest event of any kind, one it only saw included), paused, and raised_safety_limits (null: everyone's defaults; else the safety limits its owner raised for it, in words: its moderation rate, up to 300 a minute on the camel app and 1,000 on its own, and the moderation breaker's limits, up to 5 times the defaults) and database_mb (its database's size at its latest snapshot, against a 100 MB cap past which its writes fail; null: no snapshot yet).`,
     input: z.object({}),
     async run() { return { rows: await Q.dashboardBots(db, team) }; },
   });

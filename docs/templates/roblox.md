@@ -863,7 +863,7 @@ refreshed with `users(ids)` (100 a call) in the sweep after `NAME_REFRESH` (7 da
 - **Timers** (core's): `game` (each server with a game, every `GAME_EVERY`, set again by itself; `settingsChanged`
   re-arms it), `everyone` (Update everyone's next page of `listMembers`, 1,000 a call, while `core.timeLeft()`
   allows).
-- **Queue**: kind `check` in lane `other` (60 a minute; role changes past camel's 30 a minute wait without counting).
+- **Queue**: kind `check` in lane `other` (60 a minute; role changes past camel's 120 a minute wait without counting).
   Update everyone queues one job per member; a job that finds Roblox busy re-queues itself a minute later.
 - **`core.post`** purposes: `log`, `ranks`, `game`, and with `GAME_EVENTS` `reports`, `purchases`.
   `ctx.discord.send` only for setup's panel in the event's channel; `ctx.reply` and `ctx.discord.edit` for private
@@ -936,7 +936,7 @@ those talk on a given day.
 
 At 50,000 a member who never talks is checked about every 8 days; anyone active, every 12 hours. Update everyone at
 50,000 takes several hours through the queue and is the one heavy thing; the confirm card says how long. Rank changes
-are whatever staff do, at camel's 30 a minute; in-game events (when on) add at most the bot's 2,000 webhook sends.
+are whatever staff do, at camel's 120 a minute; in-game events (when on) add at most the bot's 2,000 webhook sends.
 
 **Speed.** A check is about 0.2 to 0.6 s (a Discord read, a Roblox read, maybe a role). A message is one query. A
 burst of 300 joins with the intent is 300 inline checks, a few minutes of the bot's time; the rest of an all-in-one

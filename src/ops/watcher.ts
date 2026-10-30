@@ -16,7 +16,7 @@ import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilder
 import { captureCreditDays } from "./money.ts";
 import type { ReferralSettings } from "./referrals-report.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
-import { raisedText, safetyLimitsFrom } from "../shared/safety-limits.ts";
+import { raisedText, safetyLimitsFrom, safetyLimitsRaised } from "../shared/safety-limits.ts";
 import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } from "./after-signin.ts";
 import { DEFAULT_LIMITS } from "../storage/local-db.ts";
 
@@ -677,9 +677,9 @@ async function massModeration(db: Db): Promise<Finding[]> {
  */
 async function moderationBreakers(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`
-    select m.bot, d.name, d.app, m.kind, m.count, m.max, m.guild, m.until, m.trips, s.limits is not null as raised
+    select m.bot, d.name, d.app, m.kind, m.count, m.max, m.guild, m.until, m.trips, s.limits
     from moderation_breakers m left join discord_bots d using (bot) left join bot_safety_limits s using (bot) where m.until > now()`);
-  return rows.map(row => ({
+  return rows.map(row => ({ ...row, raised: row.limits !== null && safetyLimitsRaised(safetyLimitsFrom(row.limits)) })).map(row => ({
     key: `moderation_breaker:${row.bot}`, check: "moderation_breaker", severity: "warn", ...(row.app ? {} : { class: "platform_fault" as const }),
     summary: `@${row.name ?? row.bot}: stopped from destructive actions until ${(row.until as Date).toISOString().slice(11, 16)} UTC (${row.count} ${row.kind} against a limit of ${row.max}${row.raised ? ", its owner's raised limit" : ""}${row.app ? "" : "; on the camel app"})`,
     detail: { bot: row.bot, kind: row.kind, count: row.count, max: row.max, guild: row.guild, until: (row.until as Date).toISOString(), trips: row.trips, raised: row.raised },
@@ -696,7 +696,7 @@ async function raisedSafetyLimits(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`
     select s.bot, d.name, d.app, s.limits, s.set_by, s.set_at, b.owner
     from bot_safety_limits s left join discord_bots d using (bot) left join app_bots b using (bot)`);
-  return rows.map(row => ({
+  return rows.filter(row => safetyLimitsRaised(safetyLimitsFrom(row.limits))).map(row => ({
     key: `raised_safety_limits:${row.bot}`, check: "raised_safety_limits", severity: "warn",
     summary: `@${row.name ?? row.bot}: its owner raised its safety limits ${(row.set_at as Date).toISOString().slice(0, 10)} (${raisedText(safetyLimitsFrom(row.limits))}${row.app ? "" : "; on the camel app"})`,
     detail: { bot: row.bot, owner: row.owner, limits: safetyLimitsFrom(row.limits), set_by: row.set_by, set_at: (row.set_at as Date).toISOString() },

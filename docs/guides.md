@@ -226,7 +226,7 @@ Compare with `listRoles` and `fetchMember` before sending a removal DM.
   { reason })` (`guild` when the event has none). The group's owner makes an Open Cloud API key at create.roblox.com
   (Creations, the group, Open Cloud, API keys: group:write, for that group) and adds it as the bot's secret
   ROBLOX_API_KEY (another name: `{ secret: "NAME" }`). Ask them for it (`request_bot_secret`); never in chat. It
-  can't give rank 0 or 255, or roles above the key owner's. 30 a minute; past 60 in 10 minutes camel stops it for 30
+  can't give rank 0 or 255, or roles above the key owner's. 120 a minute; past 60 in 10 minutes camel stops it for 30
   minutes. `changed` false: they had it. Promote only on a staff command (`requires`) or a rule they asked for.
 - ER:LC (PRC's private server API): `const server = ctx.roblox.erlc()`, the key in the bot's secret ERLC_SERVER_KEY
   (`request_bot_secret`; they copy it from the private server's settings, ER:LC API). `server()`, `players()`,

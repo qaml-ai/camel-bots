@@ -5,7 +5,7 @@ import { providerRefusal } from "../app/refusal.ts";
 import { clip, MEMBER_RETENTION_DAYS } from "./events.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 import { commandPath } from "../discord/commands.ts";
-import { raisedText, safetyLimitsFrom } from "../shared/safety-limits.ts";
+import { raisedText, safetyLimitsChanged, safetyLimitsFrom } from "../shared/safety-limits.ts";
 
 /**
  * What the operator API answers (src/ops/api.ts), read from Postgres. Every query names its columns: tokens, client
@@ -558,7 +558,7 @@ export async function dashboardBots(db: Db, team: string[]) {
     events_7d: row.events_7d as number, quiet_7d: row.quiet_7d as number, failed_7d: row.failed_7d as number, heard_7d: row.heard_7d as number,
     untracked_7d: row.untracked_7d as number, people_reached_7d: row.people_reached_7d as number, people_reached_others_7d: row.people_reached_others_7d as number,
     last_event: iso(row.last_event), paused: Boolean(row.paused),
-    raised_safety_limits: row.safety_limits ? raisedText(safetyLimitsFrom(row.safety_limits)) : null,
+    raised_safety_limits: row.safety_limits && safetyLimitsChanged(safetyLimitsFrom(row.safety_limits)) ? raisedText(safetyLimitsFrom(row.safety_limits)) : null,
     database_mb: row.database_bytes === null ? null : Math.round(Number(row.database_bytes) / 104857.6) / 10,
   }));
 }

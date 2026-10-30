@@ -139,6 +139,16 @@
       ],
       "data": false,
       "summary": "The help desk now answers when someone mentions the bot's role instead of the bot itself."
+    },
+    {
+      "version": 9,
+      "kind": "normal",
+      "files": [
+        "lib/moderation/copy.ts",
+        "lib/moderation/raid.ts"
+      ],
+      "data": false,
+      "summary": "The raid card now says how fast waiting timeouts really go."
     }
   ]
 }

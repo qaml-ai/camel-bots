@@ -47,29 +47,29 @@ is taken back.
 
 | kind | limit in 10 min | a nuke without the breaker | why a moderation bot stays under it |
 |---|---|---|---|
-| members banned or kicked | 20 | 300 (moderation's 30 a minute) | Outside a raid, a server bans a handful of people a day. In a raid, timeouts stop the raiders and aren't counted; the bans can follow at 20 per 10 minutes. Most servers here have under a few hundred members, so a higher limit would let a nuke empty one. |
-| channels deleted (not the bot's own) | 5 | 300 | Nobody deletes six of a server's channels in ten minutes on purpose; a /nuke of one channel is one delete. Deleted channels can't be restored. |
-| roles deleted (not the bot's own) | 5 | 300 | As channels: a cleanup of a few old roles fits, emptying a server's roles doesn't. A deleted role's members and permissions can't be restored. |
-| emojis and stickers deleted (not the bot's own) | 10 | 300 | A cleanup of a few old ones fits; a server has 50 to 250 emoji slots and 5 to 60 sticker slots, so more would empty one. Deleted ones can't be restored. |
-| scheduled events deleted (not the bot's own) | 5 | 300 | Servers schedule a handful at a time; their interested lists go with them. |
+| members banned or kicked | 20 | 1,200 (moderation's 120 a minute; 3,000 at the camel app's highest, 10,000 at an own app's) | Outside a raid, a server bans a handful of people a day. In a raid, timeouts stop the raiders and aren't counted; the bans can follow at 20 per 10 minutes. Most servers here have under a few hundred members, so a higher limit would let a nuke empty one. |
+| channels deleted (not the bot's own) | 5 | 1,200 | Nobody deletes six of a server's channels in ten minutes on purpose; a /nuke of one channel is one delete. Deleted channels can't be restored. |
+| roles deleted (not the bot's own) | 5 | 1,200 | As channels: a cleanup of a few old roles fits, emptying a server's roles doesn't. A deleted role's members and permissions can't be restored. |
+| emojis and stickers deleted (not the bot's own) | 10 | 1,200 | A cleanup of a few old ones fits; a server has 50 to 250 emoji slots and 5 to 60 sticker slots, so more would empty one. Deleted ones can't be restored. |
+| scheduled events deleted (not the bot's own) | 5 | 1,200 | Servers schedule a handful at a time; their interested lists go with them. |
 | other people's messages deleted | 500 | 60,000 (60 bulk deletes a minute) | Five full purges of 100, or an automod deleting 50 messages a minute for ten minutes. |
-| members moved or disconnected in voice | 60 | 300 (moderation's 30 a minute) | An AFK mover or a "move everyone to the stage" moves tens; disconnecting a server's calls over and over is the abuse. |
+| members moved or disconnected in voice | 60 | 1,200 (moderation's 120 a minute) | An AFK mover or a "move everyone to the stage" moves tens; disconnecting a server's calls over and over is the abuse. |
 | ER:LC bans, kicks and unbans run | 20 | 120 (PRC's 1 command per 5 s per server) | A staff command bans or kicks one player at a time; a script banning a server's players is the abuse. |
-| Roblox group ranks changed | 60 | 300 (moderation's 30 a minute) | Promotions by staff commands, or a sync after a shift: tens. Demoting a whole group (a bad sync, a hijacked key) is the abuse, and the group's owner fixes each by hand. |
+| Roblox group ranks changed | 60 | 1,200 (moderation's 120 a minute) | Promotions by staff commands, or a sync after a shift: tens. Demoting a whole group (a bad sync, a hijacked key) is the abuse, and the group's owner fixes each by hand. |
 
 A /nuke of a channel (`cloneChannel`, then `deleteChannel`) counts as one channel: the copy is a create.
 
 ## Owners' raised limits
 
-A bot's owner can raise its limits for that bot alone on its page (Settings → Safety limits; `PUT /api/bots/{id}/safety-limits`;
-src/shared/safety-limits.ts): each breaker kind's limit, and its moderation and role actions a minute (30), each up to 5
-times its default (100 members, 25 channels, 25 roles, 50 emojis and stickers, 25 scheduled events, 2,500 messages, 250 people added, 300 moved in voice; 150 a minute), and "wait
-instead of failing": an action past the rate waits for room while its event has time, instead of throwing. Saving a
-raise first shows a warning (what a nuke or raid could do, and that Discord's own rate limits still apply). They are
+A bot's owner can change its limits for that bot alone on its page (Settings → Safety limits; `PUT /api/bots/{id}/safety-limits`;
+src/shared/safety-limits.ts). Each breaker kind's limit goes up to 5 times its default (100 members, 25 channels, 25 roles, 50 emojis and stickers, 25 scheduled events, 2,500 messages, 250 people added, 300 moved in voice). Its moderation and role actions a minute (120 by default) go up to 300 on the shared camel app, whose bots share one Discord budget, and 1,000 on its own Discord app; the page offers 120 and 300, and on an own app 600 and 1,000.
+A bot that moves to the shared app with more set is held to 300 from its next event (`moderationRate`, when it is read, and on the page, which says so); the stored value stays until its owner saves there.
+"Wait instead of failing" is on by default: an action past the rate waits for room while its event has time, instead of throwing. It holds the bot's turn while it waits, so it gives up at once when a command, a click, a message addressed to the bot or an agent waits behind it, and after 2 s when 10 events do; its refusal says it couldn't wait. An owner can turn it off.
+Saving a raise first shows a warning (what a nuke or raid could do, and that Discord's own rate limits still apply). They are
 kept with who set them and when (`bot_safety_limits`), and every change in `bot_safety_limit_changes`. The host reads
-them at an event's first moderation action; a kind the owner raised takes the higher of theirs and the node's, the
+them at an event's first moderation action; a limit the owner raised takes the higher of theirs and the node's (a rate stored below today's default is read as the default), the
 others stay the node's. camel-builder can explain and link the setting but has no tool to change it. The watcher's
-`raised_safety_limits` finding (quiet) and the digest's safety section list bots with raised limits.
+`raised_safety_limits` finding (quiet) and the digest's safety section list bots with raised limits (not a bot that only turned waiting off).
 
 ```sql
 -- Bots with raised limits, and their history.

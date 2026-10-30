@@ -259,8 +259,8 @@ export const RAID_TEXT = {
   banConfirm: (n: number) => `Ban ${plural(n, "account")} and delete their messages from the last day?`,
   banThem: "Ban them", cancel: "Cancel",
   alreadyBanning: "They're already being banned.",
-  /** Timeouts queued behind camel's rate (30 moderation actions a minute), and where the owner raises it. */
-  waiting: (n: number) => `${n} timeouts wait for camel's rate (30 actions a minute).`,
+  /** Timeouts queued at the bot's moderation lane (LANE_CAPS: 25 a minute, under camel's rate). */
+  waiting: (n: number) => `${n} timeouts wait their turn (25 actions a minute).`,
 };
 
 // ── Other staff lines ──

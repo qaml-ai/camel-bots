@@ -22,7 +22,7 @@ Roblox's sign-in.
 - **Rank changes** (`ctx.roblox.setRank`): manifest opt-in `robloxRanks` (on the publish card), with the group owner's
   Open Cloud API key in the bot's secrets (ROBLOX_API_KEY by default). Open Cloud's PATCH
   `/cloud/v2/groups/:group/memberships/:user`. Each is a ledgered action (discord_actions `robloxRank`, target
-  `group:user`), 30 a minute per bot, and the moderation breaker's `ranks` kind: past 60 in 10 minutes it stops
+  `group:user`), 120 a minute per bot by default, and the moderation breaker's `ranks` kind: past 60 in 10 minutes it stops
   (moderation-breaker.md).
 
 ## Turning on Roblox's sign-in

@@ -96,6 +96,15 @@ export function shedAtBacklog(event: BotEvent, waiting: number, interactive = 0)
   return lane === "interactive" && event.kind === "message" && !("interaction" in event && event.interaction) && interactive > ADDRESSED_CAP;
 }
 
+/**
+ * How long a moderation action past its rate may wait now, given the bot's waiting events (`waiting`) and how many of
+ * them are background work (ms). It holds its bot's turn, in any lane: so none while a person or an agent waits behind
+ * it, and not long while its bot is backlogged. It fails, saying so, and the bot can try again.
+ */
+export function moderationWaitAllowed(waiting: number, background: number): number {
+  return waiting > background ? 0 : waiting >= BACKLOGGED ? BACKLOGGED_RATE_WAIT_MS : Infinity;
+}
+
 /** The owner a forward went to is draining or gone: worth asking again where the bot is. */
 class OwnerAway extends Error {}
 
@@ -460,7 +469,7 @@ export class Dispatcher {
    * The event's Discord host: with the shared app's token, or its bot's own app's (throws AppUnavailable when that can't
    * be used), and what the running version's manifest lets it do.
    */
-  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"], clock: EventClock, rateWaitMs?: () => number): Promise<{ host: DiscordBotHost; shared: boolean }> {
+  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"], clock: EventClock, rateWaitMs?: () => number, moderationWaitMs?: () => number): Promise<{ host: DiscordBotHost; shared: boolean }> {
     const { directory, apps } = this.options.discord;
     const profile = await directory.bot(event.bot);
     const app = profile?.app;
@@ -481,12 +490,12 @@ export class Dispatcher {
     if (!app) {
       // On the shared app, its DM messages start with its name line, have its button, and are counted.
       const inDms = { ...(profile ? this.inDms(profile) : {}), ...(this.options.dms ? { dms: this.options.dms } : {}) };
-      return { host: new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...inDms }), shared: true };
+      return { host: new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...inDms }), shared: true };
     }
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
     const { personas: _, ...shared } = this.options.discord;
-    return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}) }), shared: false };
+    return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}) }), shared: false };
   }
 
   /**
@@ -589,7 +598,8 @@ export class Dispatcher {
       wallMs: event.kind === "tool" ? toolLimits(version.manifest, event.name).wallMs : EVENT_LIMITS.defaults.wallMs, maxMs: EVENT_LIMITS.defaults.waitingWallMs,
       mayWait: () => !this.draining && (eventLane(event) !== "background" || database.backlog < BACKLOGGED),
     });
-    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs);
+    const moderationWaitMs = () => moderationWaitAllowed(database.backlog, database.waitingIn("background"));
+    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs, moderationWaitMs);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
     // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again.
     if (event.kind === "schedule" && !(await schedules.take(event))) return { ran: false, reason: "the alarm was cancelled, replaced or claimed again" };

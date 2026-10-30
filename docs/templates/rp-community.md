@@ -344,7 +344,7 @@ mustn't be able to wipe a friend's record.
   member list here, so people join the roster the next time they use the bot. You can also add them below.`
 - **Make rank roles for me**: makes the department role (the preset's colour), then each rank from the highest down
   (no colour, not hoisted). Discord puts each new role at the bottom, so they land in order; the bot reads `listRoles`
-  and calls `editRole` only if one is out of place. Up to 10 creates fit one event (camel allows 30 role actions a
+  and calls `editRole` only if one is out of place. Up to 10 creates fit one event (camel allows 120 role actions a
   minute per bot); if camel says slow down, the rest are made by a queue job and the page says `Making the rest of
   the roles. They'll show here in a minute.` Then: `Made {n} roles for {name}. You can rename, recolour and move them
   in Server Settings. The ranks follow.` Past the 50 roles a bot may make in a server: `I can make 50 roles in a
@@ -1020,7 +1020,7 @@ sweep timer. The `week` timer is armed by a server's first use of the module and
 the `week` timer when **Weeks start on** or the time zone changes.
 
 **The queue**: role changes for many members (Add members, a removed department, suspension roles) in lane
-`moderation` (25 a minute, under camel's 30 role actions a minute per bot); roster panels in lane `send`; without the
+`moderation` (25 a minute, under camel's 120 role actions a minute per bot); roster panels in lane `send`; without the
 members intent, the daily check's `fetchMember` calls in lane `other`, one job per member (60 a minute, so a roster of
 1,000 takes about 17 minutes); nicknames (code switch) in `moderation`.
 
@@ -1159,7 +1159,7 @@ Files, one job each. Roster: `index.ts`, `settings.ts`, `config.ts`, `copy.ts`, 
 - **Raids.** Nothing here reacts to joins; buttons need a role or the roster, and votes only start a host's decision.
 - **Many servers.** Everything is keyed by server; the queue and timers are per server; the daily check is spread by
   starting at a random minute per server.
-- **Rate limits.** Camel allows 30 role actions a minute per bot, across all its servers: role changes past one or
+- **Rate limits.** Camel allows 120 role actions a minute per bot, across all its servers: role changes past one or
   two go through the queue (25 a minute); Make rank roles (10 creates) fits one event and hands any rest to the
   queue; pings are 5 messages at most.
 - **Time zones.** Weeks and the `SCHEDULE` vote time follow core v2's server time zone, so a week starting Monday
@@ -1513,7 +1513,7 @@ Second author's pass, 2026-10-28.
   `roles` (`core.isStaff` needs no flag); the sweeps are core's hook; staff-role commands' descriptions start
   "Staff:"; shift pay is an `economy:reward`; events.md now matches section 12.
 - **Feasibility.** Panels post through the queue Panels post through the queue (50 sends don't fit 30 s in
-  one channel). Make rank roles respects camel's 30 role actions a minute. The daily check pages `listMembers` when it
+  one channel). Make rank roles respects camel's 120 role actions a minute. The daily check pages `listMembers` when it
   can (50 calls for 50,000 members, not 1,000). Counters replace `max(n) + 1`. The details form uses a radio, not a
   drafts table. The combo's message cost and permissions now count applications.
 - **The game API.** Re-read the docs: public applications, the shared rate limit, the read-only boundary of

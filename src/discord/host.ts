@@ -26,7 +26,7 @@ import { checkEmojiOptions, checkStickerOptions, emojiId, serverEmoji, serverSti
 import { EVENT_LIMITS, EntityType, STATUS_CODES, checkScheduledEvent, scheduledEvent, type CheckedEvent, type RawScheduledEvent } from "./scheduled-events.ts";
 import { sendDepth } from "./hear-bots.ts";
 import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, withOwnerLimits, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
-import type { SafetyLimits } from "../shared/safety-limits.ts";
+import { SAFETY_DEFAULTS, SAFETY_RATE_CEILING, moderationRate, safetyRateCeiling, type SafetyLimits } from "../shared/safety-limits.ts";
 import { PersonaGone, asPersonaReply, replyLine, type Persona, type Personas } from "./personas.ts";
 import { DiscordApiError, RateLimitedError, isUnknownWebhook, type DiscordRest, type RequestOptions } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
@@ -38,6 +38,9 @@ import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parse
 import { limitHit } from "../ops/limit-hits.ts";
 
 export { HostError };
+
+/** How often a SendLimiter's wait asks again how long it may wait. */
+const WAIT_TICK_MS = 250;
 
 /** A sliding-window cap on Discord actions per bot, shared by all of a bot's events on this node. */
 export class SendLimiter {
@@ -58,25 +61,32 @@ export class SendLimiter {
 
   /**
    * As `take`, but waiting for room when it comes within `maxWaitMs` (the oldest in the window ageing out): a batch of
-   * creates in one handler goes on at the limit's pace instead of failing. Past that, `take`'s refusal.
+   * creates in one handler goes on at the limit's pace instead of failing. Past that, `take`'s refusal. A function is
+   * how long it may wait from now, asked again as it waits (WAIT_TICK_MS).
    */
-  async wait(bot: string, maxWaitMs: number, limit = this.#limit): Promise<void> {
+  async wait(bot: string, maxWaitMs: number | (() => number), limit = this.#limit, more = this.#more): Promise<void> {
+    const until = typeof maxWaitMs === "number" ? Date.now() + maxWaitMs : 0;
+    const allowed = typeof maxWaitMs === "number" ? () => until - Date.now() : maxWaitMs;
     for (;;) {
       const now = Date.now();
       const recent = (this.#recent.get(bot) ?? []).filter((t) => t > now - this.#windowMs);
-      if (recent.length < limit || limit < 1) return this.take(bot, limit);
+      if (recent.length < limit || limit < 1) return this.take(bot, limit, more);
       const ready = recent[recent.length - limit]! + this.#windowMs + 1;
-      if (ready - now > maxWaitMs) return this.take(bot, limit);
-      maxWaitMs -= ready - now;
-      await sleep(ready - now);
+      if (ready - now > allowed()) return this.take(bot, limit, more);
+      await sleep(Math.min(ready - now, WAIT_TICK_MS));
     }
   }
 
-  /** `limit`: this bot's own (its owner raised it: src/shared/safety-limits.ts), else the limiter's. */
-  take(bot: string, limit = this.#limit): void {
+  /** The limiter's limit: a bot's unless its owner has its own. */
+  get limit(): number {
+    return this.#limit;
+  }
+
+  /** `limit`: this bot's own (its owner raised it: src/shared/safety-limits.ts), else the limiter's; `more`: what the refusal adds, else the limiter's. */
+  take(bot: string, limit = this.#limit, more = this.#more): void {
     if (this.tryTake(bot, limit)) return;
     limitHit(`rate:${this.#what}`, bot, null, limit);
-    throw new HostError(`slow down: a bot can make ${limit} ${this.#what} per ${this.#windowMs / 1000} s${this.#more}`);
+    throw new HostError(`slow down: a bot can make ${limit} ${this.#what} per ${this.#windowMs / 1000} s${more}`);
   }
 
   /** As `take`, but false (and nothing taken) past the limit. */
@@ -132,6 +142,11 @@ export interface DiscordHostOptions {
    * (src/app/dispatcher.ts), so the call fails rather than hold up the bot's other events. Unset: no limit of its own.
    */
   rateWaitMs?: () => number;
+  /**
+   * How long a moderation or role action past its rate may wait now (ms; Infinity: while the event has time), asked again
+   * as it waits: none while people wait behind it (src/app/dispatcher.ts). Unset: as `rateWaitMs`.
+   */
+  moderationWaitMs?: () => number;
   /** The node's cap on a bot's moderation and role actions (MANAGE_LIMITS.moderationPerMinute by default). */
   moderationLimiter?: SendLimiter;
   /** The node's caps on a bot's deletes of others' messages and its DMs (MANAGE_LIMITS.deletesPerMinute, dmsPerMinute). */
@@ -190,8 +205,16 @@ export const createLimiter = () => new SendLimiter({
 /** A new SendLimiter for moderation and role actions, at MANAGE_LIMITS' rate. */
 export const moderationLimiter = () => new SendLimiter({
   limit: MANAGE_LIMITS.moderationPerMinute, windowMs: 60_000, what: "moderation and role actions",
-  more: " (its owner can raise this for the bot, or have actions wait for room instead, in its settings: Safety limits)",
 });
+
+/** What a moderation refusal adds, for a bot at `rate`: why it didn't wait, and what its owner can still change. */
+function moderationRefusal(rate: number, queue: boolean, ownApp: boolean): string {
+  const atCeiling = rate >= safetyRateCeiling(ownApp);
+  const asks = [...(atCeiling ? [] : ["raise this for the bot"]), ...(queue ? [] : ["have actions wait for room instead"])];
+  return (queue ? "; this one couldn't wait for room, with its event nearly out of time or others waiting" : "")
+    + (asks.length ? ` (its owner can ${asks.join(", or ")}, in its settings: Safety limits)` : "")
+    + (atCeiling && !ownApp ? ` (the most on the camel app: ${SAFETY_RATE_CEILING.ownApp} on its own Discord app)` : "");
+}
 /** New SendLimiters for deletes of anyone's messages and for DMs, at MANAGE_LIMITS' rates. */
 export const deleteLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.deletesPerMinute, windowMs: 60_000, what: "message deletes" });
 export const dmLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.dmsPerMinute, windowMs: 60_000, what: "DMs", more: ", since Discord flags apps that DM fast. Send the rest from a later event, with ctx.schedule.at." });
@@ -289,6 +312,7 @@ export class DiscordBotHost implements DiscordHost {
   #saidSplit = false;
   readonly #deadline: (() => number) | null;
   readonly #rateWaitMs: () => number;
+  readonly #moderationWaitMs: () => number;
   readonly #moderationLimiter: SendLimiter;
   readonly #deleteLimiter: SendLimiter;
   readonly #dmLimiter: SendLimiter;
@@ -356,6 +380,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#createLimiter = options.createLimiter ?? createLimiter();
     this.#deadline = eventEnd;
     this.#rateWaitMs = options.rateWaitMs ?? (() => Infinity);
+    this.#moderationWaitMs = options.moderationWaitMs ?? this.#rateWaitMs;
     this.#moderationLimiter = options.moderationLimiter ?? moderationLimiter();
     this.#deleteLimiter = options.deleteLimiter ?? deleteLimiter();
     this.#dmLimiter = options.dmLimiter ?? dmLimiter();
@@ -451,9 +476,9 @@ export class DiscordBotHost implements DiscordHost {
    * for the rest), and as long as `rateWaitMs` lets it wait.
    */
   async #roomToCreate(): Promise<void> {
-    const left = this.#deadline === null ? 0 : this.#deadline() - Date.now() - 5_000;
+    const deadline = this.#deadline;
     const started = performance.now();
-    try { await this.#createLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs()))); }
+    try { await this.#createLimiter.wait(this.#bot, () => (deadline === null ? 0 : Math.min(deadline() - Date.now() - 5_000, this.#rateWaitMs()))); }
     finally { this.#spent.limiterMs += performance.now() - started; }
   }
 
@@ -1555,11 +1580,6 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /**
-   * Room for one more moderation or role action, at the bot's rate (its owner's, when raised): at once, or with the
-   * owner's "queue" on, once the minute lets it while the handler has time (5 s kept for the rest) and `rateWaitMs`
-   * lets it wait. Past that, the limiter's refusal.
-   */
-  /**
    * A DM takes its place in the bot's DM rate, once the minute lets it while the handler has time (5 s kept for the rest)
    * and `rateWaitMs` lets it wait, as a create does: the rate holds, and a batch goes on at its pace rather than failing.
    */
@@ -1570,12 +1590,21 @@ export class DiscordBotHost implements DiscordHost {
     finally { this.#spent.limiterMs += performance.now() - started; }
   }
 
+  /**
+   * Room for one more moderation or role action, at the bot's rate (its owner's, when raised, held to its app's ceiling;
+   * never below the node's): at once, or with "wait" on (the default) once the minute lets it while the handler has time
+   * (5 s kept for the rest) and `moderationWaitMs` lets it wait, both asked again as it waits: it holds its bot's turn,
+   * and every event behind it. Past that, the limiter's refusal.
+   */
   async #moderationRoom(): Promise<void> {
     const own = await this.#ownLimits();
-    if (!own?.queue) return this.#moderationLimiter.take(this.#bot, own?.moderationPerMinute);
-    const left = this.#deadline === null ? 0 : this.#deadline() - Date.now() - 5_000;
+    const queue = own ? own.queue : SAFETY_DEFAULTS.queue;
+    const rate = moderationRate(own?.moderationPerMinute ?? 0, this.#ownApp, this.#moderationLimiter.limit);
+    const more = moderationRefusal(rate, queue, this.#ownApp);
+    if (!queue) return this.#moderationLimiter.take(this.#bot, rate, more);
+    const deadline = this.#deadline;
     const started = performance.now();
-    try { await this.#moderationLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs())), own.moderationPerMinute); }
+    try { await this.#moderationLimiter.wait(this.#bot, () => (deadline === null ? 0 : Math.min(deadline() - Date.now() - 5_000, this.#moderationWaitMs())), rate, more); }
     finally { this.#spent.limiterMs += performance.now() - started; }
   }
 
@@ -2164,7 +2193,7 @@ export class DiscordBotHost implements DiscordHost {
     const { reason } = checkModeration(options);
     const guild = await this.#guildOf(target);
     this.#take();
-    this.#moderationLimiter.take(this.#bot);
+    await this.#moderationRoom();
     await this.#call("Pin Messages", guild, async () => {
       const path = `/channels/${target}/messages/pins/${messageId}`, asked = { reason: await this.#reason(reason) };
       return call === "pin" ? this.#rest.put(path, asked) : this.#rest.delete(path, asked);
@@ -2238,13 +2267,13 @@ export class DiscordBotHost implements DiscordHost {
     const guild = await this.#server(given ?? null, "createEmoji");
     for (const role of roles) if (role === guild) throw new HostError("roles: an emoji kept to @everyone is everyone's: leave roles out");
     this.#take();
-    this.#moderationLimiter.take(this.#bot);
     const reason = await this.#reason();
     const made: { raw?: RawEmoji } = {};
     const id = await this.#create(
       { guild, parent: null, kind: "emoji", name },
       async () => (await this.#rest.get<RawEmoji[]>(`/guilds/${guild}/emojis`)).filter((emoji) => emoji.name === name),
       async () => {
+        await this.#moderationRoom();
         await this.#roomToCreate();
         made.raw = await this.#call("Create Expressions", guild, () => this.#rest.post<RawEmoji>(`/guilds/${guild}/emojis`, { body: { name, image, ...(roles.length ? { roles } : {}) }, reason }));
         if (!isSnowflake(made.raw?.id)) throw new Error("Discord didn't return the emoji");
@@ -2299,13 +2328,13 @@ export class DiscordBotHost implements DiscordHost {
     const { guild: given, name, tags, description, file } = checkStickerOptions(options);
     const guild = await this.#server(given ?? null, "createSticker");
     this.#take();
-    this.#moderationLimiter.take(this.#bot);
     const reason = await this.#reason();
     const made: { raw?: RawSticker } = {};
     const id = await this.#create(
       { guild, parent: null, kind: "sticker", name },
       async () => (await this.#rest.get<RawSticker[]>(`/guilds/${guild}/stickers`)).filter((sticker) => sticker.name === name),
       async () => {
+        await this.#moderationRoom();
         await this.#roomToCreate();
         made.raw = await this.#call("Create Expressions", guild, () => this.#rest.post<RawSticker>(`/guilds/${guild}/stickers`, { form: { name, tags, description, file }, reason }));
         if (!isSnowflake(made.raw?.id)) throw new Error("Discord didn't return the sticker");
@@ -2354,13 +2383,13 @@ export class DiscordBotHost implements DiscordHost {
     const guild = await this.#server(checked.guild ?? null, "createScheduledEvent");
     const place = await this.#eventPlace(guild, checked);
     this.#take();
-    this.#moderationLimiter.take(this.#bot);
     const reason = await this.#reason();
     const made: { raw?: RawScheduledEvent } = {};
     const id = await this.#create(
       { guild, parent: null, kind: "event", name: checked.name! },
       async () => (await this.#rest.get<RawScheduledEvent[]>(`/guilds/${guild}/scheduled-events`)).filter((event) => event.name === checked.name),
       async () => {
+        await this.#moderationRoom();
         await this.#roomToCreate();
         made.raw = await this.#call("Create Events", guild, () => this.#rest.post<RawScheduledEvent>(`/guilds/${guild}/scheduled-events`, {
           body: { ...this.#eventBody(checked), ...place, privacy_level: 2 }, reason,

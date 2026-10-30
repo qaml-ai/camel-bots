@@ -1,5 +1,5 @@
 // A bot's safety limits (src/shared/safety-limits.ts, migrations/137): its owner raises them for that bot alone through
-// the web API (PUT /api/bots/:id/safety-limits: Settings → Safety limits), each up to 5 times its default, recorded with
+// the web API (PUT /api/bots/:id/safety-limits: Settings → Safety limits), within their ceilings, recorded with
 // who and when and every change kept; all at the defaults sets it back; nobody else can, and camel-builder's update_bot
 // has no field for them. The host's directory reads them (the moderation rate and breaker against them:
 // tests/moderation-breaker.test.ts). A real node on Postgres, Discord faked at its HTTP boundary.
@@ -26,7 +26,7 @@ const USERS = {
 };
 const publicUrl = "https://bots.example";
 
-test("safety limits: its owner raises them for that bot, within 5x, recorded with who and when; back to the defaults; nobody else", { skip, timeout: 120_000 }, async () => {
+test("safety limits: its owner raises them for that bot, within their ceilings, recorded with who and when; back to the defaults; nobody else", { skip, timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
   const v8 = new V8Exec({ prespawn: 1 });
@@ -73,8 +73,8 @@ test("safety limits: its owner raises them for that bot, within 5x, recorded wit
   assert.equal(made.body.safetyLimits, undefined);
   assert.equal(await directory.safetyLimits(bot), null);
 
-  // Raised: 90 a minute, waiting past it, 25 channels.
-  const raised = { ...SAFETY_DEFAULTS, moderationPerMinute: 90, queue: true, breaker: { ...SAFETY_DEFAULTS.breaker, channels: 25 } };
+  // Raised: 300 a minute, 25 channels.
+  const raised = { ...SAFETY_DEFAULTS, moderationPerMinute: 300, breaker: { ...SAFETY_DEFAULTS.breaker, channels: 25 } };
   const put = await api(ana, "PUT", `/api/bots/${bot}/safety-limits`, raised);
   assert.equal(put.status, 200, JSON.stringify(put.body));
   const { setAt, ...shown } = put.body.safetyLimits;
@@ -83,9 +83,9 @@ test("safety limits: its owner raises them for that bot, within 5x, recorded wit
   assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}`)).body.safetyLimits.breaker.channels, 25);
   assert.deepEqual(await directory.safetyLimits(bot), raised);
 
-  // Past 5x, below the default, or not whole: refused, nothing changed.
+  // Past a ceiling, below the default, or not whole: refused, nothing changed.
   for (const wrong of [
-    { ...raised, moderationPerMinute: 151 }, { ...raised, moderationPerMinute: 29 }, { ...raised, breaker: { ...raised.breaker, members: 101 } },
+    { ...raised, moderationPerMinute: 301 }, { ...raised, moderationPerMinute: 1001 }, { ...raised, moderationPerMinute: 119 }, { ...raised, breaker: { ...raised.breaker, members: 101 } },
     { ...raised, breaker: { ...raised.breaker, messages: 500.5 } }, { moderationPerMinute: 60 },
   ]) {
     const refused = await api(ana, "PUT", `/api/bots/${bot}/safety-limits`, wrong);
@@ -101,6 +101,20 @@ test("safety limits: its owner raises them for that bot, within 5x, recorded wit
   // camel-builder's update_bot sends S.UpdateBot, which has no safety limits: the owner's alone.
   assert.equal(Object.keys(S.UpdateBot.shape).some(key => /safety|limit|breaker|queue/i.test(key)), false);
 
+  // On its own Discord app it goes to 1,000; moved back to the camel app, the row stays, and past 300 is refused again.
+  await db.query("insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status) values ($1, $2, $1, 'Own', 'k', 't', 'ready')", ["500000000000000077", USERS.ana.id]);
+  await db.query("update discord_bots set app = $1 where bot = $2", ["500000000000000077", bot]);
+  const most = { ...raised, moderationPerMinute: 1000 };
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/safety-limits`, most)).status, 200);
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/safety-limits`, { ...raised, moderationPerMinute: 1001 })).status, 400);
+  await db.query("update discord_bots set app = null where bot = $1", [bot]);
+  assert.deepEqual(await directory.safetyLimits(bot), most);
+  assert.match((await api(ana, "PUT", `/api/bots/${bot}/safety-limits`, most)).body.error.message, /from 120 to 300 on the camel app \(1000 on its own Discord app\)/);
+  // Waiting turned off, and nothing else: kept, though nothing is raised.
+  const noWait = { ...SAFETY_DEFAULTS, queue: false };
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/safety-limits`, noWait)).body.safetyLimits.queue, false);
+  assert.deepEqual(await directory.safetyLimits(bot), noWait);
+
   // All at the defaults: back on them, and the row goes.
   const back = await api(ana, "PUT", `/api/bots/${bot}/safety-limits`, SAFETY_DEFAULTS);
   assert.equal(back.status, 200, JSON.stringify(back.body));
@@ -108,5 +122,5 @@ test("safety limits: its owner raises them for that bot, within 5x, recorded wit
   assert.equal(await directory.safetyLimits(bot), null);
   // Every change kept, with who.
   const { rows } = await db.query("select limits, set_by from bot_safety_limit_changes where bot = $1 order by id", [bot]);
-  assert.deepEqual(rows, [{ limits: raised, set_by: USERS.ana.id }, { limits: null, set_by: USERS.ana.id }]);
+  assert.deepEqual(rows, [raised, most, noWait, null].map(limits => ({ limits, set_by: USERS.ana.id })));
 });

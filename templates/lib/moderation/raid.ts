@@ -7,7 +7,7 @@
 import type { Ctx, Embed, InteractionEvent, MemberEvent, Row } from "camel-bots";
 import { COLORS, privately, type Events } from "../core/index.ts";
 import { BREAKER, RAID } from "./config.ts";
-import { CARD, LIMITS_TEXT, RAID_TEXT, REPLY } from "./copy.ts";
+import { CARD, RAID_TEXT, REPLY } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
 import { hasLinkOrMention, letterCount, youngerThan } from "./checks.ts";
 import { exempt, mayDo } from "./exempt.ts";
@@ -205,7 +205,7 @@ function raidCard(row: RaidRow, options: { ended?: string; waiting?: number } = 
   const signs = row.signs.split("\n").filter(Boolean).join(" ");
   const fields = [
     { name: RAID_TEXT.modeField, value: ended ?? RAID_TEXT.modeOn(row.ends_at) },
-    { name: RAID_TEXT.doneField, value: `${RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban)}${counts.left ? `. ${RAID_TEXT.banLeft}` : ""}${waiting ? `. ${RAID_TEXT.waiting(waiting)} ${LIMITS_TEXT.where}` : ""}` },
+    { name: RAID_TEXT.doneField, value: `${RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban)}${counts.left ? `. ${RAID_TEXT.banLeft}` : ""}${waiting ? `. ${RAID_TEXT.waiting(waiting)}` : ""}` },
     { name: RAID_TEXT.elseField, value: [RAID_TEXT.pause, RAID_TEXT.lockByHand].join(" ") },
   ];
   const description = by ? RAID_TEXT.startedBy(/^\d+$/.test(by) ? `<@${by}>` : by, signs) : RAID_TEXT.started(row.started_at, signs);

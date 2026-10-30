@@ -688,7 +688,7 @@ check alone is about $0.000004, an answer with five questions about $0.00002.
 |---|---|---|---|---|
 | 100 members | about 2 | about 2 name checks | under $0.0001 | about 10 |
 | 5,000 members | about 40 | about 40, a few with answers | about $0.0003 | about 200 |
-| 50,000 members | about 400 | about 400, about 100 with answers | about $0.004 | about 2,000; role gives past 30 a minute queue |
+| 50,000 members | about 400 | about 400, about 100 with answers | about $0.004 | about 2,000; role gives past the queue's 25 a minute wait |
 | A raid of 1,000 accounts | 1,000 | about 2,000 (every one answers, in Stricter) | about $0.03 | most stop before a role |
 
 These are estimates from the per-question price; the people-a-day figures assume about 1% of members join and verify
@@ -1052,7 +1052,7 @@ Second author's pass, 2026-10-28. What changed and why:
   Without the members intent, presses are the right signal: accounts that never press can't see the server.
 - **Feasibility fixes.** `verification:rec:…:<user>:<caller>` was over 60 characters; staff buttons now all check
   `core.isStaff`, and only setup's carry the caller. `/verify member` became `/verify lookup`. A 3-second press
-  cooldown. A pass costs one role action per role, under camel's 30 a minute per bot, so the README steers to one
+  cooldown. A pass costs one role action per role, under camel's 120 a minute per bot, so the README steers to one
   role. Costs use the $0.042 per million tokens price. The tickets help thread in #verify needed staff to see #verify,
   which the original's "Hide the verify channel after" took away; `CHANNELS` now lets staff roles see it.
 - **Copy.** Rewrote the steps, the problems and the budget line in plain words; no colon joins.

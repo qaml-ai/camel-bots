@@ -30,7 +30,7 @@ import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type Made
 import { labelProblem } from "../shared/version-label.ts";
 import { helloChannelOf } from "./first-users.ts";
 import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice, previewLine } from "../shared/voices.ts";
-import { raisedText, safetyLimitsFrom, safetyLimitsProblem, safetyLimitsRaised, type SafetyLimits } from "../shared/safety-limits.ts";
+import { raisedText, safetyLimitsChanged, safetyLimitsFrom, safetyLimitsProblem, type SafetyLimits } from "../shared/safety-limits.ts";
 import { needsChannel, readsChannels, voiceUse, type StepsManifest, type VoiceUse } from "../shared/next-steps.ts";
 import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
@@ -944,9 +944,9 @@ export class Bots {
    */
   async setSafetyLimits(user: string, bot: string, input: SafetyLimits) {
     await this.owned(user, bot);
-    const problem = safetyLimitsProblem(input);
+    const problem = safetyLimitsProblem(input, Boolean((await this.deps.admin.directory.bot(bot))?.app));
     if (problem) throw badRequest(problem);
-    const limits = safetyLimitsRaised(input) ? { moderationPerMinute: input.moderationPerMinute, queue: input.queue, breaker: { ...input.breaker } } : null;
+    const limits = safetyLimitsChanged(input) ? { moderationPerMinute: input.moderationPerMinute, queue: input.queue, breaker: { ...input.breaker } } : null;
     await transaction(this.deps.db, async sql => {
       if (limits) {
         await sql.query(`insert into bot_safety_limits (bot, limits, set_by) values ($1, $2, $3)

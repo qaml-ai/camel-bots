@@ -1131,8 +1131,8 @@ declare module "camel-bots" {
   export interface DiscordMembers {
     // Moderation needs `moderation: true`, roles `roles: true` (listRoles either; getRole and fetchMember nothing). Only in the bot's
     // servers (`event.guild`), and as Discord's role hierarchy allows: its app's highest role must be above the
-    // member's (and above any role it gives, takes or edits), and nobody can act on the server's owner. 30 a minute
-    // per bot; each is in the server's audit log as "camel bot <name> (<id>): <reason>" and in the bot's logs, and a
+    // member's (and above any role it gives, takes or edits), and nobody can act on the server's owner. 120 a minute
+    // per bot by default; each is in the server's audit log as "camel bot <name> (<id>): <reason>" and in the bot's logs, and a
     // retried event doesn't do it twice. A bot that bans or kicks more than 20 members in 10 minutes is stopped from
     // bans and kicks for 30 minutes (they throw, saying until when; its owner is told): time out the rest of a raid.
     // Its owner alone (not camel-builder) can raise these for the bot, up to 5 times (60 a minute … 150; the stop's
@@ -1239,7 +1239,7 @@ declare module "camel-bots" {
     /**
      * Move a member who is in voice to another voice or stage channel of the server, or disconnect them (`channel`
      * null; someone already out of voice is fine): needs `moveMembers: true` (its servers are asked for Move Members
-     * and Connect). An AFK mover, a "move everyone to the stage" command. A moderation action: 30 a minute, in the
+     * and Connect). An AFK mover, a "move everyone to the stage" command. A moderation action: 120 a minute, in the
      * audit log with its reason; past 60 moves and disconnects in 10 minutes a bot's moves, deletes, bans and kicks
      * are stopped for 30 minutes. Throws when they aren't in voice (a move), or as the role hierarchy refuses.
      */
@@ -1366,7 +1366,7 @@ declare module "camel-bots" {
    *   of the bot's servers. Previews: everyone is linked to Roblox's own account (id 1).
    * - `setRank(group, robloxUser, role, { reason, guild, secret })`: `role` is a rank (1-254) or a role's name. Needs
    *   `robloxRanks: true` and the group's Open Cloud API key (group:write) in the bot's secret ROBLOX_API_KEY (or
-   *   `secret`). 30 a minute; past 60 in 10 minutes camel stops it for 30 minutes. `changed` false: they had it.
+   *   `secret`). 120 a minute; past 60 in 10 minutes camel stops it for 30 minutes. `changed` false: they had it.
    *   `guild`: the server it's for, when the event has none.
    * - `erlc(secret?)`: an ER:LC private server (PRC's API), its key in the bot's secret ERLC_SERVER_KEY (or `secret`, or
    *   the manifest's `erlc.secret`): `server()` (name, players, maxPlayers, joinKey), `players()` (team, permission,

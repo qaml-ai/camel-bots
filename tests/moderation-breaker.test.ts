@@ -164,29 +164,94 @@ test("a bot whose owner raised its breaker limit goes on to that limit; another 
   await assert.rejects(host(event("rex1")).ban(GUILD, user(14), {}), stopped);
 });
 
-const rated = (limiter: SendLimiter, e: MessageEvent = event(), deadline?: number) => new DiscordBotHost({
+const rated = (limiter: SendLimiter, e: MessageEvent = event(), deadline?: number, more: { ownApp?: boolean; moderationWaitMs?: () => number } = {}) => new DiscordBotHost({
   rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event: e, maxActionsPerEvent: 400, breaker: LIMITS,
-  capabilities: { moderation: true, roles: true }, moderationLimiter: limiter, ...(deadline ? { deadline } : {}),
+  capabilities: { moderation: true, roles: true }, moderationLimiter: limiter, ...(deadline ? { deadline } : {}), ...more,
 });
 
-test("a bot whose owner raised its moderation rate goes on past 30 a minute, to its own; the refusal says where to raise it", async () => {
+test("a bot whose owner raised its moderation rate goes on past 120 a minute, to its own; the refusal says where to raise it", async () => {
   const limiter = moderationLimiter();
   const role = "400000000000000001";
-  for (let i = 0; i < 30; i++) await rated(limiter).addRole(GUILD, user(i % 50), role, {});
+  directory.safety.set("mod1", own({ queue: false }));
+  for (let i = 0; i < 120; i++) await rated(limiter).addRole(GUILD, user(i % 50), role, {});
   await assert.rejects(rated(limiter).addRole(GUILD, user(1), role, {}),
-    (e: unknown) => e instanceof HostError && /^slow down: a bot can make 30 moderation and role actions per 60 s \(its owner can raise this for the bot, or have actions wait for room instead, in its settings: Safety limits\)$/.test(e.message));
-  directory.safety.set("mod1", own({ moderationPerMinute: 60 }));
-  for (let i = 30; i < 60; i++) await rated(limiter).addRole(GUILD, user(i % 50), role, {});
-  await assert.rejects(rated(limiter).setNickname(GUILD, user(1), "x", {}), /slow down: a bot can make 60 moderation and role actions per 60 s/);
-  // rex: 30, as everyone.
-  for (let i = 0; i < 30; i++) await rated(limiter, event("rex1")).addRole(GUILD, user(i % 50), role, {});
-  await assert.rejects(rated(limiter, event("rex1")).addRole(GUILD, user(1), role, {}), /a bot can make 30 moderation/);
+    (e: unknown) => e instanceof HostError && /^slow down: a bot can make 120 moderation and role actions per 60 s \(its owner can raise this for the bot, or have actions wait for room instead, in its settings: Safety limits\)$/.test(e.message));
+  directory.safety.set("mod1", own({ moderationPerMinute: 240, queue: false }));
+  for (let i = 120; i < 240; i++) await rated(limiter).addRole(GUILD, user(i % 50), role, {});
+  await assert.rejects(rated(limiter).setNickname(GUILD, user(1), "x", {}), /slow down: a bot can make 240 moderation and role actions per 60 s/);
+  // rex: 120, as everyone.
+  for (let i = 0; i < 120; i++) await rated(limiter, event("rex1")).addRole(GUILD, user(i % 50), role, {});
+  await assert.rejects(rated(limiter, event("rex1")).addRole(GUILD, user(1), role, {}), /a bot can make 120 moderation/);
 });
 
-test("with queue on, a moderation action past the rate waits for room while the event has time, instead of failing", async () => {
+test("a bot's moderation rate is held to its app's ceiling when it is read, and a raise never lowers it below the default", async () => {
+  const role = "400000000000000001";
+  const full = (taken: number) => {
+    const limiter = moderationLimiter();
+    for (let i = 0; i < taken; i++) limiter.take("mod1", 1000);
+    return limiter;
+  };
+  directory.safety.set("mod1", own({ moderationPerMinute: 1000, queue: false }));
+  // Set on its own app: 1,000 there, 300 once it is on the shared one, with the row left as it is.
+  await assert.rejects(rated(full(1000), event(), undefined, { ownApp: true }).addRole(GUILD, user(1), role, {}), /a bot can make 1000 moderation/);
+  await rated(full(999), event(), undefined, { ownApp: true }).addRole(GUILD, user(1), role, {});
+  await assert.rejects(rated(full(300)).addRole(GUILD, user(1), role, {}), /a bot can make 300 moderation/);
+  await rated(full(299)).addRole(GUILD, user(1), role, {});
+  assert.equal((await directory.safetyLimits("mod1"))!.moderationPerMinute, 1000);
+  // A rate stored when the default was lower: still the default.
+  directory.safety.set("mod1", own({ moderationPerMinute: 30, queue: false }));
+  await rated(full(119)).addRole(GUILD, user(1), role, {});
+  await assert.rejects(rated(full(120)).addRole(GUILD, user(1), role, {}), /a bot can make 120 moderation/);
+});
+
+test("a moderation refusal says only what its owner can still change", async () => {
+  const role = "400000000000000001";
+  const refusal = async (limits: Partial<SafetyLimits>, taken: number, ownApp = false) => {
+    directory.safety.set("mod1", own(limits));
+    const limiter = moderationLimiter();
+    for (let i = 0; i < taken; i++) limiter.take("mod1", 1000);
+    return rated(limiter, event(), undefined, { ownApp }).addRole(GUILD, user(1), role, {}).then(() => "", (e: Error) => e.message);
+  };
+  const out = "; this one couldn't wait for room, with its event nearly out of time or others waiting";
+  assert.equal(await refusal({ queue: true }, 120), `slow down: a bot can make 120 moderation and role actions per 60 s${out} (its owner can raise this for the bot, in its settings: Safety limits)`);
+  assert.equal(await refusal({ moderationPerMinute: 300, queue: true }, 300), `slow down: a bot can make 300 moderation and role actions per 60 s${out} (the most on the camel app: 1000 on its own Discord app)`);
+  assert.equal(await refusal({ moderationPerMinute: 300, queue: false }, 300), "slow down: a bot can make 300 moderation and role actions per 60 s (its owner can have actions wait for room instead, in its settings: Safety limits) (the most on the camel app: 1000 on its own Discord app)");
+  assert.equal(await refusal({ moderationPerMinute: 1000, queue: true }, 1000, true), `slow down: a bot can make 1000 moderation and role actions per 60 s${out}`);
+});
+
+test("with no limits of its own, a bot's moderation action past the rate waits for room", async () => {
   const limiter = new SendLimiter({ limit: 2, windowMs: 400, what: "moderation and role actions" });
   const role = "400000000000000001";
-  directory.safety.set("mod1", own({ moderationPerMinute: 2 }));
+  const h = rated(limiter, event(), Date.now() + 60_000);
+  await h.addRole(GUILD, user(1), role, {});
+  await h.addRole(GUILD, user(2), role, {});
+  const started = Date.now();
+  await h.addRole(GUILD, user(3), role, {});
+  assert.ok(Date.now() - started >= 250, `waited ${Date.now() - started} ms`);
+});
+
+test("a waiting moderation action gives up when it may no longer wait, without holding its event until its room comes", async () => {
+  const limiter = new SendLimiter({ limit: 1, windowMs: 60_000, what: "moderation and role actions" });
+  const role = "400000000000000001";
+  await rated(limiter).addRole(GUILD, user(1), role, {});
+  // Room in a minute, with the event's 60 s not enough for it: at once.
+  let started = Date.now();
+  await assert.rejects(rated(limiter, event(), Date.now() + 30_000).addRole(GUILD, user(2), role, {}), /couldn't wait for room/);
+  assert.ok(Date.now() - started < 200, `took ${Date.now() - started} ms`);
+  // Someone comes to wait behind it: it gives way as it waits.
+  let waiting = 0;
+  const h = rated(limiter, event(), Date.now() + 120_000, { moderationWaitMs: () => (waiting ? 0 : Infinity) });
+  started = Date.now();
+  const refused = assert.rejects(h.addRole(GUILD, user(2), role, {}), /couldn't wait for room/);
+  setTimeout(() => { waiting = 1; }, 100);
+  await refused;
+  assert.ok(Date.now() - started < 2_000, `took ${Date.now() - started} ms`);
+});
+
+test("with queue on, and only then, a moderation action past the rate waits for room while the event has time, instead of failing", async () => {
+  const limiter = new SendLimiter({ limit: 2, windowMs: 400, what: "moderation and role actions" });
+  const role = "400000000000000001";
+  directory.safety.set("mod1", own({ moderationPerMinute: 2, queue: false }));
   const h = rated(limiter, event(), Date.now() + 60_000);
   await h.addRole(GUILD, user(1), role, {});
   await h.addRole(GUILD, user(2), role, {});

@@ -403,7 +403,7 @@ test("S1: the raid card's Ban needs the presser's own Ban Members, and a second 
   } finally { rig.close(); }
 });
 
-test("S1: the raid card says when timeouts wait on camel's rate and where the owner raises it", { skip, timeout: 60_000 }, async () => {
+test("S1: the raid card says when timeouts wait their turn in the queue's lane", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
     const senders = [BO, CY, newAccount(2, "N1"), newAccount(2, "N2"), newAccount(2, "N3")];
@@ -411,7 +411,7 @@ test("S1: the raid card says when timeouts wait on camel's rate and where the ow
     assert.equal(jobs(rig, "timeout").length, 3);
     const edited = all(await fireTimers(rig, "raidcard"));
     const card = edits(edited).find(sent => sent.embeds?.[0]?.title === "Possible raid")!;
-    assert.match(field(card, "Done so far"), /3 timeouts wait for camel's rate \(30 actions a minute\)\. The owner can raise this on the bot's page at bots\.camelai\.com \(Settings, Safety limits\)\./);
+    assert.match(field(card, "Done so far"), /3 timeouts wait their turn \(25 actions a minute\)\./);
   } finally { rig.close(); }
 });
 

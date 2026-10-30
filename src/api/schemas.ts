@@ -7,7 +7,7 @@ import { FRONT_DOOR_EVENTS, FRONT_DOOR_SOURCES } from "../shared/front-door.ts";
 import { COMMUNITY_CARD_ACTIONS, COMMUNITY_CARD_DAYS } from "./community-card.ts";
 import { ANNOUNCEMENT_ACTIONS, ANNOUNCEMENTS } from "../shared/announcements.ts";
 import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice as isBotVoice } from "../shared/voices.ts";
-import { SAFETY_CEILING, SAFETY_DEFAULTS, SAFETY_KINDS, SAFETY_LABELS, type SafetyKind } from "../shared/safety-limits.ts";
+import { SAFETY_CEILING, SAFETY_DEFAULTS, SAFETY_KINDS, SAFETY_RATE_CEILING, SAFETY_LABELS, type SafetyKind } from "../shared/safety-limits.ts";
 import { VoiceCharacterSchema } from "../runtime/voice-character.ts";
 import { HANDLERS } from "../types.ts";
 
@@ -196,14 +196,15 @@ export const SetMadeWith = z.object({
   expect: z.union([z.literal(0), z.literal(100)]).optional().describe("With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now"),
 }).meta({ id: "SetMadeWith" });
 
-/** A limit an owner can set: a whole number from its default to SAFETY_CEILING times it. */
+/** A breaker limit an owner can set: a whole number from its default to SAFETY_CEILING times it. */
 const safetyLimit = (defaultValue: number, what: string) =>
   z.number().int().min(defaultValue).max(defaultValue * SAFETY_CEILING).describe(`${what}: ${defaultValue} (the default) to ${defaultValue * SAFETY_CEILING}`);
 export const SafetyLimitsInput = z.object({
-  moderationPerMinute: safetyLimit(SAFETY_DEFAULTS.moderationPerMinute, SAFETY_LABELS.moderationPerMinute),
-  queue: z.boolean().describe("Past that rate, a moderation or role action waits for room while its event has time, instead of failing at once"),
+  moderationPerMinute: z.number().int().min(SAFETY_DEFAULTS.moderationPerMinute).max(SAFETY_RATE_CEILING.ownApp)
+    .describe(`${SAFETY_LABELS.moderationPerMinute}: ${SAFETY_DEFAULTS.moderationPerMinute} (the default) to ${SAFETY_RATE_CEILING.sharedApp} on the camel app, ${SAFETY_RATE_CEILING.ownApp} on its own Discord app`),
+  queue: z.boolean().describe("Past that rate, a moderation or role action waits for room while its event has time and nobody waits behind it, instead of failing at once (true by default)"),
   breaker: z.object(Object.fromEntries(SAFETY_KINDS.map(kind => [kind, safetyLimit(SAFETY_DEFAULTS.breaker[kind], `The moderation breaker's limit: ${SAFETY_LABELS[kind]}`)])) as Record<SafetyKind, z.ZodNumber>),
-}).meta({ id: "SafetyLimitsInput", description: "Every limit, each from its default up to its ceiling; all at their defaults (queue false) sets the bot back to the defaults" });
+}).meta({ id: "SafetyLimitsInput", description: "Every limit, each from its default up to its ceiling; all at their defaults (queue true) sets the bot back to the defaults" });
 export const BotSafetyLimits = SafetyLimitsInput.extend({
   setBy: z.string().describe("The user who set them (the bot's owner)"),
   setAt: z.string().describe("ISO 8601"),

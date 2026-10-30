@@ -12,7 +12,7 @@ import { CHECK_CLASS, fixFor } from "./watcher.ts";
 import type { Alarm, AlarmChange, AlarmHistory, AlarmLister } from "./triage-alarms.ts";
 import { GitHubApp, GitHubError, labelNames, type GitHubIssue, type GitHubPull } from "./triage-github.ts";
 import { GITHUB_MCP_SOURCE, GITHUB_MCP_URL, TRIAGE_CONTEXT, TRIAGE_DAILY_USD, TRIAGE_RUN_LIMITS, TRIAGE_RUN_USD, githubTokenAudience, triageAudience, triageKey, triagePrompt } from "./triage-agent.ts";
-import { raisedText, safetyLimitsFrom } from "../shared/safety-limits.ts";
+import { raisedText, safetyLimitsFrom, safetyLimitsRaised } from "../shared/safety-limits.ts";
 
 /**
  * The alert-triage agent's tool server, at /ops/triage/mcp (docs/operations/triage-agent.md). The agent runs on
@@ -1397,7 +1397,7 @@ export class Triage {
       select s.bot, d.name as bot_name, b.owner, s.limits, s.set_by, s.set_at
       from bot_safety_limits s join app_bots b using (bot) left join discord_bots d using (bot)
       where not (b.owner = any($1)) order by s.set_at desc limit 20`, [this.config.team]);
-    const raised = raisedRows.map(row => ({ bot: row.bot as string, bot_name: row.bot_name as string | null, owner: row.owner as string, set_by: row.set_by as string, set_at: row.set_at as Date, raised: raisedText(safetyLimitsFrom(row.limits)) }));
+    const raised = raisedRows.filter(row => safetyLimitsRaised(safetyLimitsFrom(row.limits))).map(row => ({ bot: row.bot as string, bot_name: row.bot_name as string | null, owner: row.owner as string, set_by: row.set_by as string, set_at: row.set_at as Date, raised: raisedText(safetyLimitsFrom(row.limits)) }));
     return { breakers, refusals, flagged, flaggedTotal: (flagged[0]?.total as number | undefined) ?? 0, raised };
   }
 

@@ -1227,7 +1227,7 @@ that deletes others' messages, kicks or bans, so the breaker counts live in one 
     minutes, or time them out now."
   - What it can't count: another module of this bot that deletes others' messages (a custom purge). camel-builder
     routes such code through `act.ts`, and the README says so.
-- **Moderation actions** are 30 a minute per bot (timeouts, roles, overwrites); the queue's lane takes 25. DMs are 10 a
+- **Moderation actions** are 120 a minute per bot by default (timeouts, roles, overwrites); the queue's lane takes 25. DMs are 10 a
   minute (lane 8).
 - **#552's fail fast**: while 10 or more events wait, a Discord call that would wait over 2 s fails at once. A delete or
   timeout that fails that way is queued (`delete` or `moderation` lane), never dropped.

@@ -556,10 +556,10 @@ test("a bot whose owner raised its safety limits is a quiet finding while they a
   const BOT = "b0123456789abcdef";
   const found = async () => (await detect(db)).find(finding => finding.key === `raised_safety_limits:${BOT}`);
   assert.equal(await found(), undefined);
-  await db.query(`insert into bot_safety_limits (bot, limits, set_by, set_at) values ($1, '{"moderationPerMinute": 90, "queue": true, "breaker": {"members": 20, "channels": 25, "roles": 5, "messages": 500, "joins": 50}}', 'u1', '2026-10-29T12:00:00Z')`, [BOT]);
+  await db.query(`insert into bot_safety_limits (bot, limits, set_by, set_at) values ($1, '{"moderationPerMinute": 300, "queue": true, "breaker": {"members": 20, "channels": 25, "roles": 5, "messages": 500, "joins": 50}}', 'u1', '2026-10-29T12:00:00Z')`, [BOT]);
   const raised = await found();
   assert.equal(classOf(raised!), "quiet");
-  assert.equal(raised!.summary, "@mochi: its owner raised its safety limits 2026-10-29 (90 moderation and role actions a minute (queued past it), 25 channels deleted in 10 minutes)");
+  assert.equal(raised!.summary, "@mochi: its owner raised its safety limits 2026-10-29 (300 moderation and role actions a minute, 25 channels deleted in 10 minutes)");
   assert.deepEqual([raised!.detail!.set_by, raised!.detail!.set_at, (raised!.detail!.limits as { breaker: { channels: number } }).breaker.channels], ["u1", "2026-10-29T12:00:00.000Z", 25]);
   assert.equal(fixFor("raised_safety_limits", raised!.detail!), `scripts/ops.ts bot ${BOT}`);
   // Back to the defaults (the row goes): resolved.

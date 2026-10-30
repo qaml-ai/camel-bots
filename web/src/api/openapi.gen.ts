@@ -600,7 +600,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, and the moderation breaker's limit for each kind, each up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't */
+        /** Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, up to 300 a minute on the camel app and 1,000 on its own Discord app, and the moderation breaker's limit for each kind, up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't */
         put: operations["putApiBotsBy_idSafetylimits"];
         post?: never;
         delete?: never;
@@ -1689,11 +1689,11 @@ export interface components {
             /** @description With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now */
             expect?: 0 | 100;
         };
-        /** @description Every limit, each from its default up to its ceiling; all at their defaults (queue false) sets the bot back to the defaults */
+        /** @description Every limit, each from its default up to its ceiling; all at their defaults (queue true) sets the bot back to the defaults */
         SafetyLimitsInput: {
-            /** @description moderation and role actions a minute: 30 (the default) to 150 */
+            /** @description moderation and role actions a minute: 120 (the default) to 300 on the camel app, 1000 on its own Discord app */
             moderationPerMinute: number;
-            /** @description Past that rate, a moderation or role action waits for room while its event has time, instead of failing at once */
+            /** @description Past that rate, a moderation or role action waits for room while its event has time and nobody waits behind it, instead of failing at once (true by default) */
             queue: boolean;
             breaker: {
                 /** @description The moderation breaker's limit: members banned or kicked in 10 minutes: 20 (the default) to 100 */
@@ -1719,9 +1719,9 @@ export interface components {
             };
         };
         BotSafetyLimits: {
-            /** @description moderation and role actions a minute: 30 (the default) to 150 */
+            /** @description moderation and role actions a minute: 120 (the default) to 300 on the camel app, 1000 on its own Discord app */
             moderationPerMinute: number;
-            /** @description Past that rate, a moderation or role action waits for room while its event has time, instead of failing at once */
+            /** @description Past that rate, a moderation or role action waits for room while its event has time and nobody waits behind it, instead of failing at once (true by default) */
             queue: boolean;
             breaker: {
                 /** @description The moderation breaker's limit: members banned or kicked in 10 minutes: 20 (the default) to 100 */

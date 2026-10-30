@@ -356,8 +356,8 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   });
   assert.deepEqual([row(bots, "name", "teambot").team, row(bots, "name", "teambot").runs_on, row(bots, "name", "teambot").live_version], [true, "shared camel app", null]);
   // A bot whose owner raised its safety limits says which.
-  await db.query(`insert into bot_safety_limits (bot, limits, set_by) values ($1, '{"moderationPerMinute": 60, "queue": false, "breaker": {"members": 40}}', $2)`, [mochi.id, EVE.id]);
-  assert.equal(row((await call(access_token, "bots")).structuredContent.rows, "name", "mochi").raised_safety_limits, "60 moderation and role actions a minute, 40 members banned or kicked in 10 minutes");
+  await db.query(`insert into bot_safety_limits (bot, limits, set_by) values ($1, '{"moderationPerMinute": 300, "queue": false, "breaker": {"members": 40}}', $2)`, [mochi.id, EVE.id]);
+  assert.equal(row((await call(access_token, "bots")).structuredContent.rows, "name", "mochi").raised_safety_limits, "300 moderation and role actions a minute (failing past it), 40 members banned or kicked in 10 minutes");
   await db.query("delete from bot_safety_limits");
 
   const today = new Date().toISOString().slice(0, 10);

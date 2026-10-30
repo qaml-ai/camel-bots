@@ -19,7 +19,7 @@ import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
 import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
-import { safetyLimitsProblem, safetyLimitsRaised } from "@shared/safety-limits";
+import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits";
 
 /** Half a second of a soft tone at `hz`, as a WAV (24 kHz mono 16-bit, as camelRun's previews are). */
 function chime(hz: number): Blob {
@@ -555,9 +555,9 @@ export const mockApi: Api = {
     await latency();
     fitsRequest(limits);
     const entry = find(id);
-    const problem = safetyLimitsProblem(limits);
+    const problem = safetyLimitsProblem(limits, Boolean(entry.bot.app));
     if (problem) throw new ApiError(400, "invalid_request", problem);
-    entry.bot.safetyLimits = safetyLimitsRaised(limits) ? { ...structuredClone(limits), setBy: ME.id, setAt: new Date().toISOString() } : undefined;
+    entry.bot.safetyLimits = safetyLimitsChanged(limits) ? { ...structuredClone(limits), setBy: ME.id, setAt: new Date().toISOString() } : undefined;
     touch(entry);
     return botView(state, entry.bot);
   },

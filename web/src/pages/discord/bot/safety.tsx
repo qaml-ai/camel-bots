@@ -10,16 +10,16 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { currentLimits, raises, sameLimits } from "@/lib/safety-limits";
-import { SAFETY_DEFAULTS, SAFETY_KINDS, SAFETY_LABELS, raisedText, safetyChoices, safetyLimitsRaised, type SafetyKind, type SafetyLimits } from "@shared/safety-limits";
+import { SAFETY_DEFAULTS, SAFETY_KINDS, SAFETY_LABELS, SAFETY_RATE_CEILING, raisedText, safetyChoices, safetyLimitsChanged, safetyLimitsRaised, safetyRateCeiling, safetyRateChoices, type SafetyKind, type SafetyLimits } from "@shared/safety-limits";
 import { small } from "./problems";
 
 const select = "h-8 w-full rounded-md border-input bg-dc-field text-sm text-dc-strong sm:w-28";
 
 /**
- * Settings → Safety limits (@shared/safety-limits): what stops a runaway bot or a nuke, raised for this bot alone, up to
- * 5 times each default: its moderation and role actions a minute (or have those past it wait for room), and the
- * moderation breaker's limit for each kind. Raising one asks first, with what it risks; lowering saves at once. Only
- * its owner can: camel-builder explains it and links here.
+ * Settings → Safety limits (@shared/safety-limits): what stops a runaway bot or a nuke, for this bot alone: its
+ * moderation and role actions a minute, up to its app's ceiling, whether those past it wait for room (on by default),
+ * and the moderation breaker's limit for each kind, up to 5 times its default. Raising one asks first, with what it
+ * risks; anything else saves at once. Only its owner can: camel-builder explains it and links here.
  */
 export function SafetyRow({ bot }: { bot: Bot }) {
   const client = useQueryClient();
@@ -34,12 +34,14 @@ export function SafetyRow({ bot }: { bot: Bot }) {
       storeBot(client, saved);
       setDraft(currentLimits(saved));
       setConfirming(false);
-      toast.success(saved.safetyLimits ? `${saved.name}'s safety limits are raised` : `${saved.name} is back on the default safety limits`, { id: `safety-${bot.id}` });
+      toast.success(saved.safetyLimits ? `${saved.name}'s safety limits are ${safetyLimitsRaised(currentLimits(saved)) ? "raised" : "saved"}` : `${saved.name} is back on the default safety limits`, { id: `safety-${bot.id}` });
     },
     onError: (error) => toast.error(errorText(error), { id: `safety-${bot.id}` }),
   });
   const submit = (limits: SafetyLimits) => (raises(now, limits) ? setConfirming(true) : save.mutate(limits));
-  const own = bot.safetyLimits;
+  const own = bot.safetyLimits && safetyLimitsChanged(now) ? bot.safetyLimits : undefined;
+  const ownApp = Boolean(bot.app);
+  const mostRate = safetyRateCeiling(ownApp);
   const setter = own ? (own.setBy === me.data?.id ? "you" : "another account") : null;
 
   return (
@@ -51,24 +53,30 @@ export function SafetyRow({ bot }: { bot: Bot }) {
         </CollapsibleTrigger>
         {own ? (
           <p className="pb-1 text-[13px] text-muted-foreground">
-            Raised {new Date(own.setAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })} by {setter}: {raisedText(now)}.
+            {safetyLimitsRaised(now) ? "Raised" : "Changed"} {new Date(own.setAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })} by {setter}: {raisedText(now)}.
+          </p>
+        ) : null}
+        {own && own.moderationPerMinute > mostRate ? (
+          <p className="pb-1 text-[13px] text-muted-foreground">
+            It's set to {own.moderationPerMinute.toLocaleString()} actions a minute, but a bot on the camel app stops at {mostRate}. It's at {mostRate} now, and back at {own.moderationPerMinute.toLocaleString()} if it moves to
+            its own Discord app, unless you save here.
           </p>
         ) : null}
         <CollapsibleContent className="grid gap-3 py-2">
           <p className="text-[13px] text-muted-foreground">
             Camel stops a bot that bans, kicks or deletes too much at once, so a bug or someone misusing it can't wreck a server. If {bot.name} does big cleanups on purpose (an
-            anti-raid bot, a mass rename), you can raise its limits here, up to 5 times the default. This changes {bot.name} only.
+            anti-raid bot, a mass rename), you can raise its limits here. Its rate goes up to {mostRate.toLocaleString()} a minute{ownApp ? "" : ` on the camel app (${SAFETY_RATE_CEILING.ownApp.toLocaleString()} on its own Discord app)`}, the rest up to 5 times the default. This changes {bot.name} only.
           </p>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <span className="min-w-0 flex-1 text-sm text-dc-strong">Moderation and role actions a minute</span>
-            <LimitSelect label="Moderation and role actions a minute" value={draft.moderationPerMinute} defaultValue={SAFETY_DEFAULTS.moderationPerMinute} onChange={(value) => setDraft({ ...draft, moderationPerMinute: value })} />
+            <LimitSelect label="Moderation and role actions a minute" value={draft.moderationPerMinute} defaultValue={SAFETY_DEFAULTS.moderationPerMinute} choices={safetyRateChoices(ownApp, draft.moderationPerMinute)} onChange={(value) => setDraft({ ...draft, moderationPerMinute: value })} />
           </div>
           <div className="flex items-center gap-4">
             <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
               <label htmlFor={queueId} className="text-dc-strong">
                 Wait instead of failing
               </label>
-              <span className="text-[13px] text-muted-foreground">Past that rate, an action waits for room while its event has time, instead of failing at once.</span>
+              <span className="text-[13px] text-muted-foreground">Past that rate, an action waits for room while its event has time and nobody is waiting behind it, instead of failing at once.</span>
             </div>
             <Switch id={queueId} checked={draft.queue} className="data-[state=checked]:bg-brand" onCheckedChange={(queue) => setDraft({ ...draft, queue })} />
           </div>
@@ -81,7 +89,7 @@ export function SafetyRow({ bot }: { bot: Bot }) {
             </div>
           ))}
           <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-            {safetyLimitsRaised(now) ? (
+            {safetyLimitsChanged(now) ? (
               <Button variant="text-link" className={small} disabled={save.isPending} onClick={() => save.mutate(structuredClone(SAFETY_DEFAULTS) as SafetyLimits)}>
                 Back to defaults
               </Button>
@@ -103,7 +111,7 @@ export function SafetyRow({ bot }: { bot: Bot }) {
               <div className="grid gap-2">
                 <p>
                   These limits are what stops a bot from nuking a server: banning its members or deleting its channels and roles, which can't be undone. With them raised, a bug in{" "}
-                  {bot.name}'s code, or someone using it in a raid, can do up to 5 times more damage before it's stopped.
+                  {bot.name}'s code, or someone using it in a raid, can do more damage before it's stopped: up to 5 times more with a higher stop, and faster with a higher rate.
                 </p>
                 <p>Discord's own rate limits still apply: actions past them still fail. This changes {bot.name} only, and is recorded with your account and the time.</p>
                 <p className="text-dc-strong">New limits: {raisedText(draft)}.</p>
@@ -124,14 +132,14 @@ export function SafetyRow({ bot }: { bot: Bot }) {
   );
 }
 
-function LimitSelect({ label, value, defaultValue, onChange }: { label: string; value: number; defaultValue: number; onChange: (value: number) => void }) {
+function LimitSelect({ label, value, defaultValue, choices = safetyChoices(defaultValue), onChange }: { label: string; value: number; defaultValue: number; choices?: number[]; onChange: (value: number) => void }) {
   return (
     <Select value={String(value)} onValueChange={(next) => onChange(Number(next))}>
       <SelectTrigger aria-label={label} className={select}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {safetyChoices(defaultValue).map((choice) => (
+        {choices.map((choice) => (
           <SelectItem key={choice} value={String(choice)}>
             {choice}
             {choice === defaultValue ? " (default)" : ""}

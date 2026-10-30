@@ -1,10 +1,11 @@
 /**
  * A bot's safety limits, which its owner can raise for that bot alone (the web app's Settings → Safety limits;
- * PUT /api/bots/:id/safety-limits): the rate of its moderation and role actions (MANAGE_LIMITS.moderationPerMinute) and
- * each kind's limit in the moderation breaker (src/discord/breaker.ts), up to CEILING times the default, and whether a
- * moderation action past the rate waits for room instead of failing. Stored in bot_safety_limits with who set them and
- * when (migrations/137); the host reads them at the bot's first moderation action of an event. camel-builder can't
- * change them: only the owner, signed in. The watcher lists bots with raised ones (raised_safety_limits).
+ * PUT /api/bots/:id/safety-limits): the rate of its moderation and role actions (MANAGE_LIMITS.moderationPerMinute), up
+ * to SAFETY_RATE_CEILING, each kind's limit in the moderation breaker (src/discord/breaker.ts), up to SAFETY_CEILING
+ * times the default, and whether a moderation action past the rate waits for room instead of failing (on by default;
+ * its owner can turn it off). Stored in bot_safety_limits with who set them and when (migrations/137); the host reads
+ * them at the bot's first moderation action of an event. camel-builder can't change them: only the owner, signed in. The
+ * watcher lists bots with raised ones (raised_safety_limits).
  *
  * No imports: the web app imports this file too, as `@shared/safety-limits` (web/vite.config.ts).
  */
@@ -24,13 +25,29 @@ export interface SafetyLimits {
 
 /** Everyone's limits, and every bot's until its owner raises them. */
 export const SAFETY_DEFAULTS: SafetyLimits = Object.freeze({
-  moderationPerMinute: 30,
-  queue: false,
+  moderationPerMinute: 120,
+  queue: true,
   breaker: Object.freeze({ members: 20, channels: 5, roles: 5, expressions: 10, events: 5, messages: 500, joins: 50, voice: 60, ranks: 60, erlc: 20 }),
 });
 
-/** The most an owner can raise a limit to: this many times its default. */
+/** The most an owner can raise a breaker limit to: this many times its default. */
 export const SAFETY_CEILING = 5;
+
+/**
+ * The most an owner can raise the moderation rate to, a minute: bots on the shared camel app share one Discord rate
+ * limit budget, so theirs is lower. A bot that moves to the shared app with more set is held to this (moderationRate).
+ */
+export const SAFETY_RATE_CEILING = Object.freeze({ sharedApp: 300, ownApp: 1000 });
+
+/** The moderation rate's ceiling for a bot on its own Discord app, or on the shared one. */
+export const safetyRateCeiling = (ownApp: boolean): number => (ownApp ? SAFETY_RATE_CEILING.ownApp : SAFETY_RATE_CEILING.sharedApp);
+
+/**
+ * A bot's moderation rate as it is used: what it has set, held to its app's ceiling now, and never below `floor` (the
+ * default, or the node's limiter).
+ */
+export const moderationRate = (set: number, ownApp: boolean, floor = SAFETY_DEFAULTS.moderationPerMinute): number =>
+  Math.max(floor, Math.min(safetyRateCeiling(ownApp), set));
 
 /** What each limit counts, for the settings page and the ops tools. */
 export const SAFETY_LABELS: Record<SafetyKind | "moderationPerMinute", string> = {
@@ -47,41 +64,66 @@ export const SAFETY_LABELS: Record<SafetyKind | "moderationPerMinute", string> =
   erlc: "ER:LC bans, kicks and unbans in 10 minutes",
 };
 
-/** The values an owner can pick for a limit: its default and each multiple of it up to the ceiling. */
+/** The values an owner can pick for a breaker limit: its default and each multiple of it up to the ceiling. */
 export const safetyChoices = (defaultValue: number): number[] => Array.from({ length: SAFETY_CEILING }, (_, i) => defaultValue * (i + 1));
 
 /**
- * What is wrong with limits asked for, or null: each a whole number from its default to SAFETY_CEILING times it
- * (lowering one isn't offered: the defaults are everyone's floor).
+ * The moderation rates an owner can pick for a bot: those its app allows, and `current` too when it is another allowed
+ * value (a limit saved before this list).
  */
-export function safetyLimitsProblem(limits: SafetyLimits): string | null {
+export function safetyRateChoices(ownApp: boolean, current: number = SAFETY_DEFAULTS.moderationPerMinute): number[] {
+  const most = safetyRateCeiling(ownApp);
+  const choices = [120, 300, 600, 1000].filter(choice => choice <= most);
+  return choices.includes(current) || current > most ? choices : [...choices, current].sort((a, b) => a - b);
+}
+
+/**
+ * What is wrong with limits asked for, or null: a breaker limit, a whole number from its default to SAFETY_CEILING times
+ * it; the rate, from its default to its app's ceiling (lowering one isn't offered: the defaults are everyone's floor).
+ */
+export function safetyLimitsProblem(limits: SafetyLimits, ownApp: boolean): string | null {
   const check = (name: string, value: number, defaultValue: number) => {
     const most = defaultValue * SAFETY_CEILING;
     return Number.isInteger(value) && value >= defaultValue && value <= most ? null : `${name}: a whole number from ${defaultValue} to ${most}`;
   };
-  return check("moderationPerMinute", limits.moderationPerMinute, SAFETY_DEFAULTS.moderationPerMinute)
+  const rate = limits.moderationPerMinute, lowest = SAFETY_DEFAULTS.moderationPerMinute, most = safetyRateCeiling(ownApp);
+  const rateProblem = Number.isInteger(rate) && rate >= lowest && rate <= most ? null
+    : `moderationPerMinute: a whole number from ${lowest} to ${most} ${ownApp ? "on its own Discord app" : `on the camel app (${SAFETY_RATE_CEILING.ownApp} on its own Discord app)`}`;
+  return rateProblem
     ?? SAFETY_KINDS.map(kind => check(`breaker.${kind}`, limits.breaker[kind], SAFETY_DEFAULTS.breaker[kind])).find(Boolean)
     ?? null;
 }
 
-/** Limits as stored (bot_safety_limits.limits) or sent: each missing or odd one is its default's. */
+/**
+ * Limits as stored (bot_safety_limits.limits) or sent: each missing or odd one is its default's, and a rate below the
+ * default (saved when the default was lower) is the default: what an owner raised never lowers a bot. Its app's ceiling
+ * is moderationRate's, when it is used: a limit set on its own app is kept while it is on the shared one.
+ */
 export function safetyLimitsFrom(value: unknown): SafetyLimits {
   const given = (value ?? {}) as { moderationPerMinute?: unknown; queue?: unknown; breaker?: Record<string, unknown> };
   const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isInteger(v) && v > 0 ? v : fallback);
   const breaker = {} as Record<SafetyKind, number>;
   for (const kind of SAFETY_KINDS) breaker[kind] = num(given.breaker?.[kind], SAFETY_DEFAULTS.breaker[kind]);
-  return { moderationPerMinute: num(given.moderationPerMinute, SAFETY_DEFAULTS.moderationPerMinute), queue: given.queue === true, breaker };
+  return {
+    moderationPerMinute: Math.max(SAFETY_DEFAULTS.moderationPerMinute, num(given.moderationPerMinute, SAFETY_DEFAULTS.moderationPerMinute)),
+    queue: typeof given.queue === "boolean" ? given.queue : SAFETY_DEFAULTS.queue,
+    breaker,
+  };
 }
 
-/** Whether any limit differs from the defaults. */
+/** Whether any limit is above its default. Turning "wait" off isn't a raise: it only makes a bot fail sooner. */
 export const safetyLimitsRaised = (limits: SafetyLimits): boolean =>
-  limits.queue || limits.moderationPerMinute !== SAFETY_DEFAULTS.moderationPerMinute || SAFETY_KINDS.some(kind => limits.breaker[kind] !== SAFETY_DEFAULTS.breaker[kind]);
+  limits.moderationPerMinute > SAFETY_DEFAULTS.moderationPerMinute || SAFETY_KINDS.some(kind => limits.breaker[kind] > SAFETY_DEFAULTS.breaker[kind]);
 
-/** The limits that differ from the defaults, in a line: "90 moderation and role actions a minute (queued), 60 members banned…". */
+/** Whether anything differs from the defaults: raised, or "wait" turned off. All at the defaults, a bot has no row. */
+export const safetyLimitsChanged = (limits: SafetyLimits): boolean =>
+  safetyLimitsRaised(limits) || limits.queue !== SAFETY_DEFAULTS.queue;
+
+/** The limits that differ from the defaults, in a line: "300 moderation and role actions a minute (failing past it), 60 members banned…". */
 export function raisedText(limits: SafetyLimits): string {
   const parts: string[] = [];
-  if (limits.moderationPerMinute !== SAFETY_DEFAULTS.moderationPerMinute || limits.queue) {
-    parts.push(`${limits.moderationPerMinute} ${SAFETY_LABELS.moderationPerMinute}${limits.queue ? " (queued past it)" : ""}`);
+  if (limits.moderationPerMinute !== SAFETY_DEFAULTS.moderationPerMinute || limits.queue !== SAFETY_DEFAULTS.queue) {
+    parts.push(`${limits.moderationPerMinute} ${SAFETY_LABELS.moderationPerMinute}${limits.queue ? "" : " (failing past it)"}`);
   }
   for (const kind of SAFETY_KINDS) if (limits.breaker[kind] !== SAFETY_DEFAULTS.breaker[kind]) parts.push(`${limits.breaker[kind]} ${SAFETY_LABELS[kind]}`);
   return parts.join(", ");

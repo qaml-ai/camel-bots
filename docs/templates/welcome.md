@@ -1048,7 +1048,7 @@ boosters" (`boosts: true` and a `boost` handler in its own file).
   by default and say "left", never anything warm.
 - **Offensive names:** hidden from cards and shown to staff; a wrong call is undone with "Welcome them by name". An
   offensive name the check missed: staff delete the card (anyone with Manage Messages can).
-- **Many servers, one bot:** every row is per server; the bot's caps are shared (30 role actions a minute, 10 DMs a
+- **Many servers, one bot:** every row is per server; the bot's caps are shared (120 role actions a minute, 10 DMs a
   minute, one event at a time). The queue keeps join roles under 25 a minute, and member presses are slowed per
   member so one busy server can't use them all.
 - **Spam-clicking menus:** CLICK_GAP_MS and CLICKS_A_MINUTE per member.

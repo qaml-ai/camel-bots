@@ -153,7 +153,7 @@ test("all v1 fixtures are recognized; the character normal fix holds the safety 
   const plan = await w.service.plan(BOT);
   assert.deepEqual(plan.files.map(file => file.path), Object.keys(old).filter(path => old[path] !== current[path]).sort());
   assert.ok(plan.files.every(file => file.action === "update"));
-  assert.deepEqual(plan.pending.map(fix => fix.version), readChangelog().entries.map(fix => fix.version));
+  assert.deepEqual(plan.pending.map(fix => fix.version), readChangelog().entries.filter(fix => fix.files.some(path => Object.hasOwn(old, path))).map(fix => fix.version));
   assert.equal(plan.state, "held");
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "held");
   assert.equal(await w.live(), 1);
