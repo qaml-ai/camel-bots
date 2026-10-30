@@ -5,7 +5,8 @@
 // minutes it's dropped with a line), and a DM is asked to send again. Before a send, a conversation over FRESH_DAYS old,
 // past FRESH_START_TURNS turns, or with a changed persona starts over; at 900 agents the least recently used one is
 // reset. Whatever goes wrong, a message that may be a crisis gets the helpline (crisisLine: counted only once it went;
-// a channel's is sent again by the `crisis` timer when Discord or camel said wait).
+// a channel's is sent again by the `crisis` timer when Discord or camel said wait), and one that waits behind a running
+// turn gets it when it arrives, since the turn that ends may never read it.
 import type { AgentEvent, AgentSendOptions, Ctx, DecisionState, NoulQuestion } from "camel-bots";
 import { errorText, fillTemplate, fitText, isBusy, timestamp, type Timer } from "../core/index.ts";
 import { DECIDE, FRESH_DAYS, FRESH_START_TURNS, JOIN_IN, PICTURE_CAPS, PICTURES } from "./config.ts";
@@ -91,6 +92,10 @@ export async function answer(ctx: Ctx, core: CharacterCore, place: Place, heard:
     await addPending(ctx, guild, convo.key, heard);
     // The turn's end sends it. If that agent event is lost, the turn counts as gone after STALE_MS, and the drain timer sends it.
     if (guild) await core.timers.set({ guild, kind: "drain", key: convo.key, when: STALE_MS + 15_000, sooner: true });
+    // The turn's end reads only the newest of what waited (store.ts, listPending) and drops the rest unread, so in a raid this
+    // message may never be checked. One that may be a crisis by words (the AI isn't asked for every message that waits) gets
+    // the helpline now: normal text, once an hour, so the turn's end then adds none.
+    if (heard.user && crisisWords(heard.text)) await crisisLine(ctx, core, convo, [heard.user.id], place.helpline, BEFORE_ANSWER);
     return { result: "queued" };
   }
   return sendTurn(ctx, core, place, { waiting: await listPending(ctx, guild, convo.key), fresh: [heard], stream, kind, known: person ? [person] : [] });

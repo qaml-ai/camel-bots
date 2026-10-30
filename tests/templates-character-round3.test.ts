@@ -232,8 +232,10 @@ test("blocker 1, a busy channel post from a say() turn that picked up a waiting 
     // A turn is running in the channel; Alex writes while it runs, so his message waits.
     await rig.message("mochi, hello", { user: jo, channel: TRY, mentionsBot: true });
     const waited = await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
-    assert.deepEqual(did(waited), { replies: [], posts: [], reactions: [], sends: 0 });
+    assert.deepEqual(did(waited), { replies: [HELPLINE], posts: [], reactions: [], sends: 0 }, "the helpline at once, since the message waits");
     assert.equal(rig.query("select * from character_pending").length, 1);
+    // Say that was over 10 minutes ago, and no answer came since: it is owed again when a turn cannot answer.
+    rig.exec("update character_people set crisis_at = ?", Date.now() - 11 * MINUTE);
     // The turn's end was lost: after 3 minutes the channel counts as free, and staff's `chat say` picks the waiting message up.
     rig.exec("update character_convos set busy_at = busy_at - ? where key = ?", 4 * MINUTE, `c:${TRY}`);
     rig.refusals.set("agent.send", BUDGET);
@@ -253,6 +255,8 @@ test("blocker 1, the same say() turn with the post told to wait: nothing is logg
     decideBy(rig, /want to die/);
     await rig.message("mochi, hello", { user: jo, channel: TRY, mentionsBot: true });
     await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+    // The helpline at arrival was over 10 minutes ago, and no answer came since: owed again when a turn can't answer.
+    rig.exec("update character_people set crisis_at = null");
     rig.exec("update character_convos set busy_at = busy_at - ? where key = ?", 4 * MINUTE, `c:${TRY}`);
     rig.refusals.set("agent.send", BUDGET);
     rig.refusals.set("send", SLOW);
@@ -360,6 +364,8 @@ test("should-fix 2: resting, what waited is dropped: the rest line only for a pe
     await rig.message("mochi, hello once more", { user: jo, channel: TRY, mentionsBot: true });
     await rig.message("mochi, i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
     await rig.message("mochi, what is for lunch?", { user: sam, channel: TRY, mentionsBot: true });
+    // The helpline they got when their message arrived (README, "A message that waits") is cleared: this case is about the turn's own paths.
+    rig.exec("update character_people set crisis_at = null");
     resting(rig);
     assert.deepEqual(posts(await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi" }), TRY), [HELPLINE]);
   } finally { rig.close(); }

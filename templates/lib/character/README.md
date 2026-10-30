@@ -28,6 +28,11 @@ fires while a newer turn runs, it sets itself again for when that turn counts as
 waiting messages (`store.ts`, `PENDING_READ`), each kept to 2,000 characters, and clears the older ones with them: a raid
 of long messages can't pass a call's 1 MB result and jam the conversation, a crisis message included.
 
+**A message that waits.** The turn's end reads only the newest of what waited and clears the older ones unread, so in a
+raid a message queued behind a running turn may never be checked. So it is read by words (`crisis.ts`) when it arrives,
+and one that may be a crisis gets the helpline line at once, as normal text, once an hour (the turn's end then adds none).
+The AI is not asked for each message that waits; the turn that sends it checks it as usual.
+
 Every answered message is checked for a **crisis** (any language), a **picture** ask and **hush** in the same decision.
 A crisis turn tells the character to step out of character, and the helpline line follows the answer, in small grey
 text (once per person an hour, where they wrote). When the message has to wait for room, the line goes at once as normal

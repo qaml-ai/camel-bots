@@ -8,10 +8,17 @@ const plain = (text: string) =>
   text.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/['’‘`´]/g, "")
     .replace(/(\p{L})\1+/gu, "$1").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
-/** The phrases as one pattern: each a whole word or words (a letter or number on either side is no match), or a stem. */
+/**
+ * The phrases as one pattern: each a whole word or words (a letter or number on either side is no match), or a stem. The
+ * end-of-word check is written once after all the whole phrases: a copy for each made the pattern take 35 ms to build,
+ * which every message event paid at load.
+ */
 const anyOf = (phrases: readonly string[], flags: string) => {
-  const one = (phrase: string) => `${plain(phrase.replace(/\*$/, "")).replace(/ /g, "\\s+")}${phrase.endsWith("*") ? "" : "(?![\\p{L}\\p{N}])"}`;
-  return new RegExp(`(?<![\\p{L}\\p{N}])(?:${phrases.map(one).join("|")})`, flags);
+  const words = (list: readonly string[]) => list.map(phrase => plain(phrase).replace(/ /g, "\\s+")).join("|");
+  const whole = phrases.filter(phrase => !phrase.endsWith("*")), stems = phrases.filter(phrase => phrase.endsWith("*")).map(phrase => phrase.slice(0, -1));
+  const parts = [...(whole.length ? [`(?:${words(whole)})(?![\\p{L}\\p{N}])`] : []), ...(stems.length ? [words(stems)] : [])];
+  // No phrases: a pattern that matches nothing (an empty one would match everywhere).
+  return new RegExp(parts.length ? `(?<![\\p{L}\\p{N}])(?:${parts.join("|")})` : "(?!)", flags);
 };
 
 const WORDS = anyOf(CRISIS_WORDS, "u");

@@ -170,6 +170,8 @@ test("blocker 1, decideFlags: decide throwing (the whole call, or one item) answ
     await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     await rig.message("mochi, what's for dinner", { user: sam, channel: TRY, mentionsBot: true });
     await rig.message("mochi, quiero morirme", { user: jo, channel: TRY, mentionsBot: true });
+    // The helpline they got when their message arrived (README, "A message that waits") is cleared: this case is about the turn's own paths.
+    fresh(rig);
     const batch = await rig.agent({ text: "hi" });
     assert.equal(batch.agentSends.length, 1);
     assert.match(batch.agentSends[0]!.text, /⟦bot⟧ Safety\. Jo may be going through something serious/);
@@ -244,6 +246,8 @@ test("blocker 1, sendWaiting's drop: what waited while the bot went to rest is d
     await rig.message("mochi, what's for dinner", { user: sam, channel: TRY, mentionsBot: true });
     await rig.message("mochi, me quiero morir", { user: jo, channel: TRY, mentionsBot: true });
     assert.equal(rig.query("select * from character_pending").length, 2);
+    // The helpline they got when their message arrived (README, "A message that waits") is cleared: this case is about the turn's own paths.
+    fresh(rig);
     // The first turn ends with the day's budget used up: the rest starts, and the two that waited are not sent.
     const ended = await rig.agent({ phase: "error", error: { code: "budget", message: BUDGET } });
     assert.equal(ended.agentSends.length, 0);
@@ -256,6 +260,7 @@ test("blocker 1, sendWaiting's drop: what waited while the bot went to rest is d
     rig.exec("update character_convos set limits_told = '{}'");
     await rig.message("mochi, hello again", { user: alex, channel: TRY, mentionsBot: true });
     await rig.message("mochi, ich will mich umbringen", { user: sam, channel: TRY, mentionsBot: true });
+    fresh(rig);
     resting(rig);
     const done = await rig.agent({ text: "hi" });
     assert.deepEqual(posts(done, TRY), [CRISIS_PLAIN]);
@@ -290,6 +295,8 @@ test("blocker 2: a crisis among the oldest of a big batch is checked on its own,
     await rig.message("warm up", { user: jo, channel: MEMES });
     const asked = decideBy(rig, /end my life/);
     await waiting(rig, ["lol first", "mochi i want to end my life", ...Array.from({ length: 28 }, (_, n) => `lol message ${n + 1}`)]);
+    // The helpline they got when their message arrived (README, "A message that waits") is cleared: this case is about the turn's own paths.
+    fresh(rig);
     asked.length = 0;
     const ended = await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "hi sam" });
     // The newest 20 get all three questions, then the 10 oldest (the crisis among them) the crisis question alone.
@@ -310,6 +317,8 @@ test("blocker 2: with decide throwing the budget, words find the crisis among th
     await rig.message("warm up", { user: jo, channel: MEMES });
     budgetOut(rig);
     await waiting(rig, ["lol first", "mochi i want to end my life", ...Array.from({ length: 28 }, (_, n) => `lol message ${n + 1}`)]);
+    // The helpline they got when their message arrived (README, "A message that waits") is cleared: this case is about the turn's own paths.
+    fresh(rig);
     const small = await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "hi sam" });
     assert.match(small.agentSends[0]!.text, /Jo: mochi i want to end my life/);
     assert.match(small.agentSends[0]!.text, /⟦bot⟧ Safety\. Jo may be/);

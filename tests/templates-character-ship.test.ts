@@ -252,6 +252,8 @@ test("a helpline that went to two people marks both in one statement", { skip, t
     await rig.message("mochi hi", { user: jo, channel: TRY, mentionsBot: true });
     await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
     await rig.message("mochi i want to die too", { user: sam, channel: TRY, mentionsBot: true });
+    // The helpline they got when their message arrived (README, "A message that waits") is cleared: this case is about the turn's own paths.
+    rig.exec("update character_people set crisis_at = null");
     const batch = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi Jo" });
     assert.match(batch.agentSends[0]?.text ?? "", /Safety\. Alex[^]*Safety\. Sam/);
     const ended = await rig.agent({ key: `c:${TRY}`, channel: TRY, error: { code: "service", message: "the model failed" } });
