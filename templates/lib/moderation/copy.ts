@@ -242,7 +242,7 @@ export const RAID_TEXT = {
     [`${plural(deleted, "message")} deleted`, `${plural(timedOut, "account")} timed out for 1 day`, `${plural(held, "new account")} held until it ends`, ...(ban ? [`Banned ${banned} of ${ban}`] : [])].join(" · "),
   elseField: "What else to do",
   pause: "Pause invites in Discord too. It's in Server Settings > Safety Setup.",
-  lockByHand: "To stop everyone posting for a while, lock channels by hand, or ask the bot's builder to let it lock them.",
+  lockByHand: "To stop everyone posting for a while, lock channels by hand.",
   banLeft: "Banning them also removes their messages.",
   end: "End raid mode", notARaid: "It's not a raid",
   ban: (n: number) => `Ban the ${plural(n, "spam account")}`,

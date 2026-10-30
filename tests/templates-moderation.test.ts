@@ -23,7 +23,7 @@ test("the catalog entry checks clean alone and with leveling: no problems, no wa
     assert.deepEqual(checked.warnings, [], `${ids}: warnings`);
     assert.ok(checked.commands!.characters <= checked.commands!.limits.characters);
     const manifest = checked.manifest!;
-    assert.equal(manifest.manageChannels, undefined, "35a: no Manage Channels and Manage Roles without LOCKDOWN");
+    assert.equal(manifest.manageChannels, undefined, "35a: no Manage Channels and Manage Roles: the bot doesn't lock channels");
     assert.equal(manifest.mentionRoles, true);
     console.log(JSON.stringify({ template: ids.join("+"), bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: checked.commands }));
   }
@@ -671,8 +671,8 @@ test("34, 35a: the same text from 5 members (3 new) starts raid mode: one raid c
     const card = cards(last).find(sent => sent.embeds?.[0]?.title === "Possible raid")!;
     assert.equal(card.content, `<@${IDS.ada}>, this needs someone now.`);
     assert.match(card.embeds?.[0]?.description ?? "", /5 accounts sent the same message\./);
-    assert.match(field(card, "What else to do"), /lock channels by hand, or ask the bot's builder to let it lock them/);
-    assert.ok(!components(card).some(found => /Lock/.test(String(found.label))), "35a: no Lock down without LOCKDOWN");
+    assert.match(field(card, "What else to do"), /lock channels by hand\./);
+    assert.ok(!components(card).some(found => /Lock/.test(String(found.label))), "35a: no Lock down button");
     assert.deepEqual(jobs(rig, "timeout").map(job => JSON.parse(job.data).user).sort(), senders.slice(2).map(user => user.id).sort(), "only the new accounts");
     assert.ok(jobs(rig, "timeout").every(job => JSON.parse(job.data).ms === 86_400_000));
     assert.equal(deletedIds(last).length, 3);

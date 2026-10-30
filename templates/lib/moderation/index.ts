@@ -3,9 +3,8 @@
 // protection and a server log. README.md says what to change where.
 import type { Manifest, Modal } from "camel-bots";
 import { defineModule, idParts, privately } from "../core/index.ts";
-import { LOCKDOWN } from "./config.ts";
 import { CARD, RESPONSES } from "./copy.ts";
-import { LOCK_SETTINGS, SETTINGS } from "./settings.ts";
+import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS } from "./store.ts";
 import { onDeleted, onEdit, onMessage, runBatch } from "./automod.ts";
 import { readServer } from "./server.ts";
@@ -52,10 +51,9 @@ const MODALS: Record<string, Modal> = {
 // `moderation`: timeouts, kicks and bans; `messages`: deleting anyone's messages, and DMs; `channels`: making
 // #mod-alerts and #server-log, and reading a channel's age restriction; `history`: purge and importing rules; `edits`:
 // edited and deleted messages; `members`: joins (where Discord allows it); `audit`: role and server changes, staff's
-// own actions; `mentionRoles`: "Ping a role" on urgent cards. Manage Roles only with LOCKDOWN (config.ts).
+// own actions; `mentionRoles`: "Ping a role" on urgent cards.
 const MANIFEST: Manifest = {
   moderation: true, messages: true, channels: true, history: true, edits: true, members: true, audit: true, mentionRoles: true,
-  ...(LOCKDOWN ? { manageChannels: true } : {}),
   commands: COMMANDS, modals: MODALS,
 };
 
@@ -130,8 +128,6 @@ export default defineModule({
   async panelText(guild, ctx, core) {
     return panelText(ctx, core, await readServer(ctx, guild), await core.settings(guild));
   },
-
-  hidden: () => (LOCKDOWN ? [] : LOCK_SETTINGS),
 
   async settingsChanged(guild, changed, ctx, core) {
     const settings = await core.settings(guild);

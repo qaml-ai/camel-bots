@@ -18,8 +18,6 @@ export const PINGS_START_WITH_OWNER = true;
 
 // ── Switches ──
 
-/** Locking channels in a raid (off: it asks servers for Manage Channels and Manage Roles). On adds the lock settings and /mod lockdown. */
-export const LOCKDOWN = false;
 /** Appeals from members still in the server become tickets when the Tickets module is in the bot. */
 export const APPEALS_AS_TICKETS = true;
 

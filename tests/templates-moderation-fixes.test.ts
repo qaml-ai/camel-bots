@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import type { BotHost, DecisionItem } from "../src/types.ts";
-import { components, IDS, TemplateRig, type Run } from "./template-harness.ts";
+import { checkBot, components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
   A, ADA, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, edits, field, fireTimers, HOUR, jobs, message, MODERATOR, newAccount,
   notes, ok, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Sent,
@@ -527,6 +527,25 @@ test("S5: Protect minors and Check on people at risk don't offer what happens (i
     const on = await rig.click("moderation:rules:onoff:hate", { messageId: id });
     assert.match(JSON.stringify(calls(on, "edit")[0]!.args), /12 AI rules on/);
     assert.equal(rowValue(rig, IDS.guildA, "rule:hate").on, false, "it stays off");
+  } finally { rig.close(); }
+});
+
+// ── Should fix: lockdown is gone ──
+
+test("S6: no lockdown: its settings, manifest asks and promises are gone, and the raid card says to lock by hand", { skip, timeout: 120_000 }, async () => {
+  const { files } = await assembleTemplate(["moderation"]);
+  const source = Object.entries(files).filter(([path]) => path.startsWith("lib/moderation/") && path.endsWith(".ts")).map(([, text]) => text).join("\n");
+  assert.doesNotMatch(source, /LOCKDOWN|LOCK_SETTINGS|raidLock|lockChannels|lockFor|\/mod lockdown/);
+  const checked = await checkBot(files, { pool });
+  assert.deepEqual([checked.problems, checked.warnings], [[], []]);
+  assert.equal(checked.manifest!.manageChannels, undefined);
+  const rig = await rigWith();
+  try {
+    // Every page of Moderation's settings.
+    const pages = [];
+    for (let page = 0; page < 4; page++) pages.push(JSON.stringify((await rig.click(`core:s:go:moderation:${page}`, { user: ADA })).actions));
+    assert.match(pages.join(""), /Raid protection/);
+    assert.doesNotMatch(pages.join(""), /Lock channels|Lockdowns last|Channels to lock/);
   } finally { rig.close(); }
 });
 

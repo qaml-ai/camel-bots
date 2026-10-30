@@ -47,8 +47,9 @@ they have no group (`/setup`, `/warn`). Copy that names one uses `slash(core, "s
    rule, How sure the AI must be in `/mod rules`.
 6. **Allow links from a site, or for a role**: `allowedSites` in `settings.ts`; per rule, Roles this rule skips.
 7. **A server log**: add the Logs module (`lib/logs/`). Moderation tells it what it needs.
-8. **Lock channels in a raid**: `LOCKDOWN` in `config.ts` (asks servers for Manage Roles; not built yet, see below).
-   A ban step in a raid goes in `raid.ts`.
+8. **Lock channels in a raid**: not built. The raid card tells staff to lock by hand (`lockByHand` in `copy.ts`). A bot
+   that locks them would need Manage Channels and Manage Roles in the manifest, which this module doesn't ask for. A
+   ban step in a raid goes in `raid.ts`.
 9. **What the bot says, or in another language**: `copy.ts` has every text; the AI rules' words in `config.ts` work in
    any language.
 10. **Appeals as tickets**: on when the Tickets module is in the bot (`APPEALS_AS_TICKETS` in `config.ts`). A
@@ -83,5 +84,6 @@ tables, kept so a bot built from it upgrades cleanly. Add a column with a new mi
 
 ## Not built in this version
 
-Lockdown (`LOCKDOWN`, off), saving mode near the AI budget (cut for size; camel's budget error still pauses the AI
-until midnight UTC), and the 3-hour raid question. Images, stickers and voice aren't checked.
+Lockdown, saving mode near the AI budget (cut for size: a server past about 140,000 messages a day pauses its AI
+until midnight UTC, when camel's budget error comes), and the 3-hour raid question. Images, stickers and voice
+aren't checked.

@@ -3,10 +3,10 @@
 // its part while it's on, whoever started it: it times out the accounts that sent the raid's message and deletes
 // their last 10 minutes (holding back near camel's breaker, where Ban does the cleanup), holds new accounts that join
 // (a 1-hour timeout, renewed, lifted at the end), sends no notes or DMs, and keeps one live raid card in Mod alerts.
-// Locking channels is opt-in (LOCKDOWN in config.ts): the card says how to lock by hand meanwhile.
+// It does not lock channels (that needs Manage Channels and Manage Roles): the card says how to lock by hand meanwhile.
 import type { Ctx, Embed, InteractionEvent, MemberEvent, Row } from "camel-bots";
 import { COLORS, privately, type Events } from "../core/index.ts";
-import { BREAKER, LOCKDOWN, RAID } from "./config.ts";
+import { BREAKER, RAID } from "./config.ts";
 import { CARD, LIMITS_TEXT, RAID_TEXT, REPLY } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
 import { accountMadeAt, youngerThan } from "./checks.ts";
@@ -199,7 +199,7 @@ function raidCard(row: RaidRow, options: { ended?: string; waiting?: number } = 
   const fields = [
     { name: RAID_TEXT.modeField, value: ended ?? RAID_TEXT.modeOn(row.ends_at) },
     { name: RAID_TEXT.doneField, value: `${RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban)}${counts.left ? `. ${RAID_TEXT.banLeft}` : ""}${waiting ? `. ${RAID_TEXT.waiting(waiting)} ${LIMITS_TEXT.where}` : ""}` },
-    { name: RAID_TEXT.elseField, value: [RAID_TEXT.pause, ...(LOCKDOWN ? [] : [RAID_TEXT.lockByHand])].join(" ") },
+    { name: RAID_TEXT.elseField, value: [RAID_TEXT.pause, RAID_TEXT.lockByHand].join(" ") },
   ];
   const description = by ? RAID_TEXT.startedBy(/^\d+$/.test(by) ? `<@${by}>` : by, signs) : RAID_TEXT.started(row.started_at, signs);
   const embed: Embed = { title: RAID_TEXT.title, description, color: ended ? COLORS.muted : COLORS.bad, fields };

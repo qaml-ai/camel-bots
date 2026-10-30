@@ -20,9 +20,6 @@ export const SETTINGS = {
   raid: { kind: "choice", label: "Raid protection", default: "act", choices: { act: "Alert and act", watch: "Alert staff only", off: "Off" } },
   raidJoins: { kind: "number", label: "Joins that start a raid", default: 10, min: 3, max: 500, integer: true, help: "In one minute, and 4 times the usual. Only when the bot can see joins." },
   newAccount: { kind: "duration", label: "New account means younger than", default: 7 * DAY, min: HOUR, max: 90 * DAY, help: "In a raid, new accounts are held and treated strictly." },
-  raidLock: { kind: "choice", label: "Lock channels in a raid", default: "ask", choices: { ask: "Ask, then lock after 5 minutes", never: "Only when staff press Lock", now: "Right away" } },
-  lockChannels: { kind: "channels", label: "Channels to lock", help: "Empty: the 15 busiest of the last day." },
-  lockFor: { kind: "duration", label: "Lockdowns last", default: 30 * 60_000, min: 5 * 60_000, max: DAY, help: "It always ends by itself." },
   keepText: { kind: "duration", label: "Keep message text for", default: DAY, min: HOUR, max: 3 * DAY, help: "For logs, undo and context. Then it's deleted." },
   allowedSites: { kind: "text", label: "Allowed sites", default: "youtube.com, youtu.be, tenor.com, giphy.com, twitch.tv, imgur.com, reddit.com, x.com, twitter.com, wikipedia.org, github.com, spotify.com", max: 1000, help: "For the links and invites checks. discord.gg/yourcode allows that invite." },
   blockedWords: { kind: "text", label: "This server's blocked words", default: "", max: 1000, help: "Comma-separated." },
@@ -31,9 +28,6 @@ export const SETTINGS = {
   floodLimit: { kind: "number", label: "Messages in 8 seconds", default: 6, min: 3, max: 30, integer: true },
   repeatLimit: { kind: "number", label: "Same message this many times", default: 3, min: 2, max: 20, integer: true, help: "Within 60 seconds." },
 } as const satisfies Settings;
-
-/** The settings only lockdown uses (LOCKDOWN in config.ts): hidden while it's off. */
-export const LOCK_SETTINGS = ["raidLock", "lockChannels", "lockFor"] as const;
 
 export type ModCore = Core<typeof SETTINGS>;
 export type ModSettings = SettingValues<typeof SETTINGS>;
