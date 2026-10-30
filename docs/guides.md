@@ -38,8 +38,6 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   app's until its app is added again), then add the channels.
 - In `preview`, a message is one in its channel, addressing the bot when it starts with its name ("mochi, roll") or
   `replyTo` one of its messages. Preview one not for it too, and see it stay quiet.
-- Buttons, selects and form submits carry `event.permissions`: the presser's channel permissions by name (all for
-  the owner or an Administrator; absent in DMs). Check them for restricted actions; no lookup or manifest flag.
 
 ## Previews
 <!-- index: drafts: drafts: open_bot, check, save, preview kinds/options, preview_data, logs, versions -->
@@ -259,6 +257,8 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
   opens the form, and its submit is an interaction with the select's `customId`, the form's fields, and `values` (what
   was chosen). The customId, the form's name and the longest choice fit in about 90 characters.
 - Preview it as an interaction with `customId`, `modal`, `values` and `fields`.
+- Buttons, selects and form submits carry `event.permissions`: the presser's channel permissions by name, all for
+  the owner or an Administrator, absent in DMs. Check these before a restricted action; no lookup or manifest flag.
 
 ## Chat in DMs
 
