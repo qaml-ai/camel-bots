@@ -297,6 +297,8 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
   opens the form, and its submit is an interaction with the select's `customId`, the form's fields, and `values` (what
   was chosen). The customId, the form's name and the longest choice fit in about 90 characters.
 - Preview it as an interaction with `customId`, `modal`, `values` and `fields`.
+- Buttons, selects and form submits carry `event.permissions`: the presser's channel permissions by name, all for
+  the owner or an Administrator, absent in DMs. Check these before a restricted action; no lookup or manifest flag.
 
 ## Chat in DMs
 

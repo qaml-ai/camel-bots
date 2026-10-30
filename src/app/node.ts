@@ -67,6 +67,7 @@ import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
 import { clip as clipError, opsEvent, routeOf } from "../ops/events.ts";
 import { opsHandler } from "../ops/api.ts";
+import type { BotFiles } from "../ops/bot-code.ts";
 import { OPS_MCP_USERS, createOpsMcp } from "../ops/mcp.ts";
 import { OpsReadTokens } from "../ops/read-tokens.ts";
 import { OpsWatcher } from "../ops/watcher.ts";
@@ -686,6 +687,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   let journey: BotJourney | undefined;
   let web: ((request: Request) => Promise<Response | null>) | undefined;
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
+  // With the web API: what the team reads a bot's code with (src/ops/bot-code.ts).
+  let botFiles: BotFiles | undefined;
   // Made below, once the operator API's camelRun is: the ops tools read it when called (`triage`, `triage_problem`).
   let triage: Triage | undefined;
   let healer: Healer | undefined;
@@ -808,7 +811,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     // The MCP endpoints (/mcp, and the team's /ops/mcp) and the OAuth server they sign in with: keys derived from the session secret.
     const team = config.ops?.mcpUsers ?? OPS_MCP_USERS;
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team), counts: oauthCounts });
-    opsMcp = createOpsMcp({ db, oauth, team, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options });
+    botFiles = bots;
+    opsMcp = createOpsMcp({ db, oauth, team, code: bots, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
     // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
     const mail = { ...(config.issueReports?.mailer ? { mailer: config.issueReports.mailer } : {}), ...(config.issueReports?.from ? { from: config.issueReports.from } : {}) };
@@ -883,7 +887,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
     }
   }
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, referrals, referralSettings: referrals.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, referralSettings: referrals.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}), credits,
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;

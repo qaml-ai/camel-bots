@@ -106,6 +106,8 @@ declare module "camel-bots" {
   /** A button, select or modal of the bot's own. */
   export interface InteractionEvent extends EventBase {
     kind: "interaction";
+    /** The presser's permissions in the channel, as Discord computed them for this click, select or form submit in a server; absent in a DM. By name, as memberPermissions returns: every one for the owner or an Administrator. */
+    permissions?: CommandPermission[];
     /** The component's customId as the bot set it: a form's submit has its button's, or a command's form the command's name. */
     customId: string;
     /** A grouped command's form, submitted: its group. */

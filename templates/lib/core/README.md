@@ -2,7 +2,7 @@
 
 This bot is modules (`lib/<module>/`) put together by `compose([...])` in `bot.ts`. Core gives them one manifest, one
 handler per kind of event, `/settings` and `/help`, and the helpers below. It is the bot's own code: change it when
-needed, but every module relies on it, so keep its functions' shapes. Its version is `CORE_VERSION` (`version.ts`, 2).
+needed, but every module relies on it, so keep its functions' shapes. Its version is `CORE_VERSION` (`version.ts`, 3).
 
 ## A module
 
@@ -86,6 +86,8 @@ channel and role ones may say what `empty` means.
 - `await core.setSetting(guild, key, value)` changes one (a module's own command, say).
 - `/settings` (Manage Server, private) shows a page per module: pickers start on the current values, toggles flip,
   numbers, times and text open a form. Problems (below) show at the top of their module's page with a Recheck button.
+  Every click, select and form submit checks `event.permissions` for Manage Server or Administrator; missing
+  permissions are refused.
 - **General** (core's page) holds what the whole server shares, shown when a module uses it: the staff roles
   (`core.staffRoles(guild)`) and the time zone (`await core.timezone(guild)`, "UTC" until set; staff pick one of 24
   common zones, each with its time now, or type any zone or city). A module's own setup may set them with

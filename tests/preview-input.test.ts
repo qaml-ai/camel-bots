@@ -30,6 +30,41 @@ test("preview recovery leaves empty, ambiguous and unrelated events for validati
   for (const input of inputs) assert.deepEqual(previewAsked(input), input);
 });
 
+test("a kind left out is the one its fields name", () => {
+  assert.deepEqual(previewAsked({ command: "settings", options: { mode: "on" } }), { kind: "command", command: "settings", options: { mode: "on" } });
+  assert.deepEqual(previewAsked({ customId: "ticket:open", messageId: "123" }), { kind: "interaction", customId: "ticket:open", messageId: "123" });
+  assert.deepEqual(previewAsked({ schedule: "daily" }), { kind: "schedule", schedule: "daily" });
+  assert.deepEqual(previewAsked({ emoji: "✅", messageId: "123", action: "remove" }), { kind: "reaction", emoji: "✅", messageId: "123", action: "remove" });
+  assert.deepEqual(previewAsked({ content: "hello", as: "pip" }), { kind: "message", content: "hello", as: "pip" });
+  // A command with form values is its form, as with a kind given; a blank or empty field names nothing.
+  assert.deepEqual(previewAsked({ command: "apply", fields: { why: "test" } }), { kind: "interaction", customId: "apply", fields: { why: "test" } });
+  assert.deepEqual(previewAsked({ command: "settings", content: "  " }), { kind: "command", command: "settings", content: "  " });
+  assert.deepEqual(previewAsked({ content: "hello", customId: "", fields: {} }), { kind: "message", content: "hello", fields: {} });
+});
+
+test("a kind left out is refused when no field names the event", () => {
+  const none = /kind: which event to run\. No field names one: send kind, or one of command, customId, schedule, emoji or content$/;
+  const inputs: Array<Omit<PreviewInput, "kind">> = [{}, { as: "alex" }, { content: "  " }, { command: "" }, { options: { mode: "on" } }, { messageId: "123" }, { attachments: ["file"] }, { feed: "https://example.com/rss" }];
+  for (const input of inputs) assert.throws(() => previewAsked(input), none);
+});
+
+test("a kind left out is refused when its fields disagree, never guessed", () => {
+  assert.throws(() => previewAsked({ command: "settings", content: "hello" }), /kind: command and content name different events: send kind to say which$/);
+  assert.throws(() => previewAsked({ command: "settings", customId: "apply" }), /kind: command and customId name different events/);
+  assert.throws(() => previewAsked({ schedule: "daily", emoji: "✅" }), /kind: schedule and emoji name different events/);
+  assert.throws(() => previewAsked({ content: "hello", options: { mode: "on" } }), /kind: content means kind message, but options belongs to another event: send kind to say which$/);
+  assert.throws(() => previewAsked({ content: "hello", messageId: "123", action: "add" }), /kind: content means kind message, but messageId and action belong to another event/);
+  assert.throws(() => previewAsked({ schedule: "daily", webhook: "stripe" }), /kind: schedule means kind schedule, but webhook belongs to another event/);
+  assert.throws(() => previewAsked({ emoji: "✅", options: { mode: "on" } }), /kind: emoji means kind reaction, but options belongs/);
+});
+
+test("a kind given always wins over what the fields would name", () => {
+  assert.deepEqual(previewAsked({ kind: "messageEdited", content: "changed", messageId: "123" }), { kind: "messageEdited", content: "changed", messageId: "123" });
+  assert.deepEqual(previewAsked({ kind: "twitch", content: "someone", action: "offline" }), { kind: "twitch", content: "someone", action: "offline" });
+  // Fields that would conflict with no kind aren't refused here: the kind's own recovery and validation deal with them.
+  assert.deepEqual(previewAsked({ kind: "message", content: "/settings", command: "settings" }), { kind: "message", content: "/settings", command: "settings" });
+});
+
 test("a builder's preview takes the one sensible value it left out, says so, and never guesses between several", async () => {
   const offered = { commands: ["roll"], forms: ["apply"], schedules: ["daily"], components: [{ customId: "ticket:open", messageId: "123456789012345678" }] };
   const offer = async () => offered;
@@ -60,6 +95,12 @@ test("a builder's preview takes the one sensible value it left out, says so, and
   for (const input of [{ kind: "command", command: "flip" }, { kind: "message", content: "yo" }, { kind: "interaction", customId: "no", messageId: "1" }, { kind: "schedule", schedule: "x" }] as PreviewInput[]) {
     assert.deepEqual(await previewDefaults(input, unread), { input, defaulted: [] });
   }
+});
+
+test("a builder's preview with no kind fills in what the kind its fields name leaves out", async () => {
+  const unread = async () => assert.fail("not read when nothing is missing");
+  assert.deepEqual(await previewDefaults({ content: "yo" }, unread), { input: { kind: "message", content: "yo" }, defaulted: [] });
+  await assert.rejects(previewDefaults({}, unread), /kind: which event to run/);
 });
 
 test("a channel option for a kind the test server has none of (a category) says what it has, not \"()\"", () => {

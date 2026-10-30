@@ -31,6 +31,18 @@ description is this catalog's summaries, and BUILDER_TEMPLATES=off takes it out.
 nothing is rewritten on the way. Templates are bot code, outside the repository's `npm run typecheck`: tests check each
 assembled bot with the real pipeline, and `npx tsc -p templates` checks them in place with the bot check's options.
 
+## Fixes to templates
+
+Every change to an already released file under `templates/lib/` after #570 needs an entry in `changelog.json`.
+A feature or new module is not an entry. Add the next version (one higher, newest last), `kind` (`safety` or `normal`),
+the changed files as bot paths (`lib/...`), and one plain sentence for bot owners. Set `data` to true if the fix changes
+a bot's data or tables; such fixes must never be automatic updates. Version 1 is #570 (3cbee36b); versions 2 to 4 are the
+help desk's crisis line (6b6e5168), the character's /memories in DMs (7b88b841) and the /settings permission fix in #575
+(231ad1f4).
+
+Bots' copies are recorded in `bot_template_files`: each copied file's original hash and templates version.
+Source lives in camelRun, so a table keeps the record outside the files the builder can see and edit.
+
 ## Adding a module: the checklist
 
 1. **A folder** `lib/<id>/`, the id 1-16 lowercase letters, digits and `-`. `index.ts`:
@@ -63,8 +75,9 @@ assembled bot with the real pipeline, and `npx tsc -p templates` checks them in 
    that acts only on messages addressed to the bot sets `messageEvents: "addressed"` in its manifest (compose skips it
    for the rest, and the whole bot asks for only those when every such module does); a passive one (XP, logs) says in a
    comment why it reads them all.
-9. **Who may**: commands use `requires`; staff buttons and selects (which have no `requires`) check
-   `core.isStaff(guild, user, roles?)` and set `staff: true` on the module; acting on a member checks
+9. **Who may**: commands use `requires`; buttons, selects and form submits check `event.permissions` for Discord
+   permissions (no lookup or manifest flag). For configured staff roles, check `core.isStaff(guild, user, roles?)` and
+   set `staff: true` on the module; acting on a member checks
    `core.mayActOn(guild, actor, target, verb)` first. Read members with `core.member(guild, user)` (once per event for
    every module; no manifest flag), not ctx.discord.fetchMember.
 10. **Flags** the module uses in its `manifest` (`roles`, `messages`, `moderation`, …). compose ORs them and sets the

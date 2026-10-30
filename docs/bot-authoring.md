@@ -17,6 +17,8 @@ AI errors' `error.limit === "day"` means today's budget is used up (`read_guide`
   Optional: `event.parent` is a thread's parent channel; `event.message.mentionsEveryone` means @everyone/@here actually pinged.
 - Slash commands work in servers. Own app only, not with `requires`: `dms: true` adds DMs with it (`event.guild`
   null); `userInstall: true`, "Add to my apps" (any server or DM; `event.context` "user": only ctx.reply).
+- Buttons, selects and form submits carry `event.permissions`: the presser's channel permissions by name, all for
+  the owner or an Administrator, absent in DMs. Check these before a restricted action; no lookup or manifest flag.
 - **Several camel bots in one server share one @camelBot**, so a message is one bot's when it starts with its name or
   prefix (`mochi, roll`) or replies to its message; every other bot there gets it with `forOtherBot: true`. A bot
   answering messages starts its `message` handler with this (another may join later), unless it must see every

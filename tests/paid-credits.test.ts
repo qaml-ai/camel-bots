@@ -40,6 +40,7 @@ after(async () => {
 
 const creditsOf = (paid?: boolean) => new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 10, ...(paid === undefined ? {} : { paid }) });
 const credits = creditsOf(true);
+camelRun.credits.settings.dailyLimit = 5_000_000;
 await credits.configure();
 const purchasesOf = (skus = SKUS, rest = new DiscordRest({ token: "t", baseUrl: discord.url, maxRetries: 0 })) =>
   new Purchases({ db, ownership, rest, credits, skus, applicationId: APP, node: "paid-credits-test" });
@@ -69,17 +70,17 @@ test("CREDIT_SKUS: four products by SKU id, or off; anything malformed stops the
   ] as const) assert.throws(() => parseCreditSkus(value), says);
 });
 
-test("paid on, camelRun gets the markup, the day's cap and bucket limits; with CREDIT_SKUS unset, those are left as they were", async () => {
+test("paid on, camelRun gets the markup, no daily limit and bucket limits; with CREDIT_SKUS unset, those are left as they were", async () => {
   const settings = camelRun.credits.settings;
-  assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, 5_000_000, { "*": 0, builder: 5_000_000, "bot:*": 5_000_000, "decide:*": 0 }]);
-  Object.assign(settings, { markupBps: 0, dailyLimit: null, bucketLimits: {} });
+  assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, null, { "*": 0, builder: 1_000_000_000_000, "bot:*": 1_000_000_000_000, "decide:*": 0 }]);
+  Object.assign(settings, { markupBps: 0, dailyLimit: 5_000_000, bucketLimits: {} });
   const calls = camelRun.calls.length;
   await creditsOf().configure();
   const put = camelRun.calls.slice(calls).find(call => call.method === "PUT" && call.path === "/v1/end-user-settings")!;
   assert.deepEqual(Object.keys(put.body).sort(), ["allowances", "enabled"]);
-  assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [0, null, {}]);
+  assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [0, 5_000_000, {}]);
   await credits.configure();
-  assert.equal(settings.markupBps, 7_500);
+  assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, null, { "*": 0, builder: 1_000_000_000_000, "bot:*": 1_000_000_000_000 }]);
 
   // The gateway: purchase events go to `purchases` when there is one, else nowhere.
   const seen: string[] = [];

@@ -1132,7 +1132,7 @@ export type WorkerToken = z.infer<typeof workerTokenSchema>;
 
 /** The person's camel-builder chat: its route, its agent (null until it first opens), and the bot whose draft it has open. */
 /** The person's camel-builder budget today (UTC): what their builder's turns and their previews' AI spent of it. */
-export const builderBudgetSchema = z.object({ dailyUsd: z.number(), spentUsd: z.number(), previewsUsd: z.number() });
+export const builderBudgetSchema = z.object({ dailyUsd: z.number(), spentUsd: z.number(), previewsUsd: z.number(), freeLow: z.string().optional() });
 export type BuilderBudget = z.infer<typeof builderBudgetSchema>;
 
 /** A message from the camel team to the person, not yet given to camel-builder: the chat shows it as the team's. */

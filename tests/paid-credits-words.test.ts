@@ -1,10 +1,10 @@
 // What people read about paid credits (docs/paid-credits.md) where they meet them: camel-builder's free AI used up (its
-// words by camelRun's reason, the same in DMs, the web and the ChatGPT app), what camel-builder is told, a worker's line,
+// words, the same in DMs, the web and the ChatGPT app), what camel-builder is told, a worker's line,
 // the owner notice of a bot's free AI used, and /api/me's credits (which never wait long on camelRun). No database.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createApi, WALLET_WAIT_MS, type ApiConfig } from "../src/api/api.ts";
-import { builderDayUsed, builderFreeUsed, capReached, creditsNote, dailyBuilderLimit } from "../src/api/builder.ts";
+import { builderDayUsed, builderFreeLow, builderFreeUsed, creditsNote, dailyBuilderLimit } from "../src/api/builder.ts";
 import { BuilderDm } from "../src/app/builder-dm.ts";
 import { parseCreditSkus, storeUrl, type PaidCredits, type Wallet } from "../src/app/credit-skus.ts";
 import { freeAiNotice } from "../src/ops/owner-notices.ts";
@@ -16,15 +16,15 @@ const STORE = storeUrl(APP);
 /** 19:00 UTC: five hours to midnight. */
 const at19 = Date.UTC(2026, 9, 28, 19);
 
-test("camel-builder's free AI used up: buy credits, or (at the day's cap) that it resets; the daily limit's words while paid credits are off", () => {
-  assert.equal(builderFreeUsed("balance", at19), "camel-builder's free AI for today is used up. It comes back at midnight UTC (in 5 hours), or buy credits to keep going.");
-  assert.equal(builderFreeUsed(undefined, at19), builderFreeUsed("balance", at19));
-  assert.equal(builderFreeUsed("daily_limit", at19), "camel-builder's free AI for today is used up, and you've used 500 credits today, the most a day allows. Both reset at midnight UTC (in 5 hours).");
-  assert.equal(builderFreeUsed("bucket_limit", at19), builderFreeUsed("daily_limit", at19));
-  assert.deepEqual(["balance", "daily_limit", "bucket_limit", null].map(capReached), [false, true, true, false]);
+test("camel-builder's free AI used up: buy credits or wait for midnight; the daily limit's words while paid credits are off", () => {
+  assert.equal(builderFreeUsed(at19), "camel-builder's free AI for today is used up. It comes back at midnight UTC (in 5 hours), or buy credits to keep going.");
   const on = paid(async () => ({ credits: 0, plan: null }));
-  assert.equal(builderDayUsed(on, "balance", 50, at19), builderFreeUsed("balance", at19));
-  assert.equal(builderDayUsed(undefined, "balance", 50, at19), dailyBuilderLimit(50, at19));
+  assert.equal(builderDayUsed(on, 50, at19), builderFreeUsed(at19));
+  assert.equal(builderDayUsed(undefined, 50, at19), dailyBuilderLimit(50, at19));
+});
+
+test("camel-builder's free AI nearly used up: about how much is left, when it comes back, and buying credits", () => {
+  assert.equal(builderFreeLow(at19), "About 4 messages of today's free AI left. It comes back at midnight UTC (in 5 hours), or buy credits to keep going.");
 });
 
 test("camel-builder is told the free amounts as configured, where credits are bought, and never to promise free AI", () => {
@@ -35,6 +35,7 @@ test("camel-builder is told the free amounts as configured, where credits are bo
   assert.match(other, /\$2 of yours \(about 40 messages\) and \$0\.50 for each of the person's bots/);
   assert.match(other, /1,000 credits are \$9\.99/);
   assert.match(note, /voice calls/);
+  assert.ok(note.includes("- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out."));
   assert.ok(note.includes(STORE));
   assert.match(note, /1,000 credits are \$9\.99/);
   assert.match(note, /the account menu \(their avatar\) has Buy credits/);
