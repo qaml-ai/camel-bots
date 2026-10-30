@@ -8,6 +8,7 @@ import { ADDRESSED_ONLY, CHAT_MODULE, COPY, LIMITS } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import { addQuestion, askerToday, bumpDay, bumpNotes, countCheck, getNote, markTold, nextQuestionId, questionBy, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
 import { normalize, search, strongMatch } from "./words.ts";
+import { crisisWords } from "./crisis.ts";
 import { notesForCheck, runCheck, type Verdict } from "./check.ts";
 import { aiPaused, fallback, isBudget, pauseAi, quoteText, sendTurn, turnText } from "./agent.ts";
 import { answerMessage, hasWay, isAnswer, rate, refreshAnswer, staffEnding, staffRow, staffWay, type Way } from "./answers.ts";
@@ -52,9 +53,12 @@ export async function onMessage(event: MessageEvent, ctx: Ctx, core: HelpdeskCor
   const inHelp = !ADDRESSED_ONLY && settings.helpChannels.includes(event.channel);
   if (!message.mentionsBot) {
     if (!inHelp) return;
-    // Members helping each other: a reply to someone else's question makes the bot step back from it.
-    if (message.replyTo) return othersHelping(ctx, guild, message.replyTo, event.user.id);
-    if (skipped(message.content) || (await core.raid.get(guild))) return;
+    // Words of danger are never skipped: not as a reply, not beside a mention of a member, not in a raid.
+    if (!crisisWords(message.content)) {
+      // Members helping each other: a reply to someone else's question makes the bot step back from it.
+      if (message.replyTo) return othersHelping(ctx, guild, message.replyTo, event.user.id);
+      if (skipped(message.content) || (await core.raid.get(guild))) return;
+    }
   } else if (!inHelp && (CHAT_MODULE || !settings.answerAddressed)) return;
   const judged = await ask(ctx, core, settings, {
     guild, channel: event.channel, user: { id: event.user.id, name: event.user.name }, message: message.id,
@@ -96,23 +100,27 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
     await say(ctx, core, q, COPY.pictureAlone);
     return true;
   }
+  // Words of danger get past the limits and past others helping: the AI checks them if it can, else the words decide.
+  const worried = crisisWords(q.text);
   const now = Date.now();
   const today = await askerToday(ctx, q.guild, q.user.id, now - LIMITS.followUpMs);
-  if (today.replied >= settings.perPerson) {
+  const checksUsed = today.checks >= LIMITS.checksPerPerson || (quiet && state.checked >= LIMITS.checksPerServer);
+  if (!worried && today.replied >= settings.perPerson) {
     // Past their answers for today: told once when they ask the bot, silent (and left to others) in a help channel.
     if (quiet) return false;
     await limitReached(ctx, core, q, way, today.told);
     return true;
   }
-  if (today.checks >= LIMITS.checksPerPerson || (quiet && state.checked >= LIMITS.checksPerServer)) {
+  if (!worried && checksUsed) {
     if (q.private) await say(ctx, core, q, COPY.limit);
     return false;
   }
   const replied = q.replyTo ? await questionBy(ctx, q.guild, "answer_id", q.replyTo) : null;
   const earlier = replied?.user_id === q.user.id ? replied : today.last;
   // Someone else is helping them: wait until they address the bot.
-  if (quiet && earlier && earlier.people_at > now - LIMITS.stepBackMs) return false;
-  if (aiPaused(state)) return withoutAi(ctx, core, q, way);
+  if (!worried && quiet && earlier && earlier.people_at > now - LIMITS.stepBackMs) return false;
+  // No check for words of danger when the AI is paused or the checks are used up (the checks are what costs).
+  if (aiPaused(state) || checksUsed) return withoutAi(ctx, core, q, way, worried ? settings : null);
   const notes = await notesForCheck(ctx, q.guild, state, earlier ? `${earlier.text}\n${q.text}` : q.text);
   let verdict: Verdict;
   try {
@@ -123,11 +131,12 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
   } catch (error) {
     const said = errorText(error);
     console.warn(`[helpdesk] the check didn't run: ${said}`);
-    // The AI service saying wait: no answer, no guess. Nothing is kept, and whoever asked is asked to try again.
-    if (isBusy(error)) return busy(ctx, core, q);
+    // The AI service saying wait: no answer, no guess. Nothing is kept, and whoever asked is asked to try again. Words
+    // of danger don't wait: they get the safety reply now.
+    if (isBusy(error) && !worried) return busy(ctx, core, q);
     // The AI allowance used (paused for the day), or decisions unavailable (this question only): notes as written.
     if (isBudget(said)) await pauseAi(ctx);
-    return withoutAi(ctx, core, q, way);
+    return withoutAi(ctx, core, q, way, worried ? settings : null);
   }
   await countCheck(ctx, q.guild, q.user.id);
   q.tally.checked = 1;
@@ -308,10 +317,16 @@ async function unknown(ctx: Ctx, core: HelpdeskCore, q: Asking, found: Found): P
 }
 
 /**
- * The AI paused or unavailable: a note as written when the words match it clearly, else "I can't answer right now."
- * In a help channel, with no check to tell questions from chat, only a message with a "?" goes on the unanswered list.
+ * No check could run (the AI paused, busy or down). Words of danger (`danger`: the settings, else null) get the safety
+ * reply first, before any note is looked at. Else a note as written when the words match it clearly, or "I can't answer
+ * right now." In a help channel, with no check to tell questions from chat, only a message with a "?" goes on the
+ * unanswered list.
  */
-async function withoutAi(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way): Promise<boolean> {
+async function withoutAi(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, danger: HelpdeskSettings | null): Promise<boolean> {
+  if (danger) {
+    await safety(ctx, core, q, danger);
+    return true;
+  }
   const match = strongMatch(await search(ctx, q.guild, q.text, 2));
   const note = match ? await getNote(ctx, q.guild, match.id) : null;
   if (note) {

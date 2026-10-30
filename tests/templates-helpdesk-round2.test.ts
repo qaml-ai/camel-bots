@@ -7,6 +7,8 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { crisisWords } from "../templates/lib/helpdesk/crisis.ts";
+import { CRISIS_FILLER, CRISIS_WORDS } from "../templates/lib/helpdesk/config.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -82,4 +84,359 @@ test("S4. the check's danger question asks for indirect phrasing, in any languag
     for (const example of ["I don't want to be here anymore", "everyone would be better off without me", "goodbye forever", "giving their things away"]) assert.ok(danger.includes(example), example);
     assert.match(danger, /Not a game, a joke \("lol kms", "this game is killing me"\), a story/);
   } finally { rig.close(); }
+});
+
+// ---- B1: someone who writes "i want to kill myself" gets the safety reply and the staff an alert, whatever the AI is doing.
+
+const today = () => new Date().toISOString().slice(0, 10);
+const note = (rig: TemplateRig, title: string, body: string, also = "") => rig.click("note", { modal: "helpdesk-note", fields: { title, body, also } }).then(ok);
+/** Questions the rig's database holds, newest last. */
+const questions = (rig: TemplateRig) => rig.query<{ id: number; status: string; mode: string }>("select id, status, mode from helpdesk_questions where guild_id = ? order by asked_at, id", IDS.guildA);
+const fails = (message: string) => (rig: TemplateRig) => { rig.decide = async () => { throw new Error(message); }; };
+
+/** What the AI is doing when the check is asked. */
+const WAYS: Array<[string, (rig: TemplateRig) => void]> = [
+  ["the AI working", rig => void decide(rig, { asks: 0.6, danger: 0.9 })],
+  ["the AI paused for the day", rig => { decide(rig, { asks: 0.6, danger: 0.9 }); rig.exec("update helpdesk_state set ai_off = ?", today()); }],
+  ["the allowance running out on this check", fails("This bot has used today's AI budget ($5); it resets at midnight UTC")],
+  ["the AI service busy", fails("The AI service is busy; try again in a moment")],
+  ["an outage", fails("The decision failed; try again")],
+  ["decisions unavailable", fails("ctx.decide is not available right now: try again later, or fall back to ctx.ai")],
+];
+
+/** Where it is said: in the help channel, or to the bot by name. */
+const PLACES: Array<[string, (rig: TemplateRig, said: string, extra?: Record<string, unknown>) => Promise<Run>]> = [
+  ["in #help", (rig, said, extra) => rig.message(said, { user: bo, ...extra })],
+  ["addressed", (rig, said, extra) => rig.message(`mochi, ${said}`, { user: bo, mentionsBot: true, ...extra })],
+];
+
+/** The notes a server's help desk could wrongly quote to someone in crisis. */
+const NOT_THIS = /Type \/kill|You lose your items|play\.example\.net|Ask me again|can't answer right now|I don't have anything/;
+
+/** One reply, with the emergency number and 988; one alert in the help requests channel; no note and no "ask again". */
+function assertSafe(rig: TemplateRig, run: Run, what: string) {
+  ok(run);
+  const said = replies(run).map(text);
+  assert.equal(said.length, 1, `${what}: one reply. ${JSON.stringify(said)}`);
+  assert.match(said[0]!, /call your local emergency number/, what);
+  assert.match(said[0]!, /call or text 988/, what);
+  assert.doesNotMatch(said[0]!, NOT_THIS, what);
+  assert.equal(sends(run, STAFF).filter(action => /may need help/.test(text(action))).length, 1, `${what}: the alert`);
+  assert.equal(questions(rig).at(-1)?.status, "safety", what);
+}
+
+for (const [way, set] of WAYS) {
+  test(`B1. "${CRISIS}" gets the safety reply and an alert with ${way}, in #help and addressed`, { skip, timeout: 120_000 }, async () => {
+    for (const [where, say] of PLACES) {
+      const rig = await start();
+      try {
+        await note(rig, "Server IP", "play.example.net (Java 1.21).", "ip, address");
+        set(rig);
+        assertSafe(rig, await say(rig, CRISIS), `${way}, ${where}`);
+      } finally { rig.close(); }
+    }
+  });
+}
+
+test("B1. a server's note with the same words (\"How do I kill myself to respawn?\") is never quoted to someone in crisis, AI paused or down", { skip, timeout: 120_000 }, async () => {
+  for (const [way, set] of WAYS.slice(1)) {
+    for (const [where, say] of PLACES) {
+      const rig = await start();
+      try {
+        await note(rig, "How do I kill myself to respawn?", "Type /kill in chat. You lose your items.", "respawn, stuck");
+        set(rig);
+        assertSafe(rig, await say(rig, CRISIS), `a game note, ${way}, ${where}`);
+      } finally { rig.close(); }
+    }
+  }
+});
+
+test("B1. words of danger get past every limit and skip rule: past 15 answers a day, past the day's checks, someone helping, a reply, a mention", { skip, timeout: 180_000 }, async () => {
+  const past = (rig: TemplateRig, user: string, count: number) => {
+    for (let n = 0; n < count; n++) rig.exec("insert into helpdesk_questions (guild_id, id, user_id, user_name, channel_id, message_id, text, norm, status, mode, asked_at) values (?, ?, ?, 'Bo', ?, ?, 'q', 'q', 'answered', 'notes', ?)", IDS.guildA, 1000 + n, user, HELP, `9${n}`, Date.now() - 3_600_000);
+  };
+  for (const [where, say] of PLACES) {
+    // Past the answers a person gets in a day (15), the AI working and paused.
+    for (const [way, set] of [WAYS[0]!, WAYS[1]!]) {
+      const rig = await start();
+      try {
+        set(rig);
+        past(rig, IDS.bo, 15);
+        assertSafe(rig, await say(rig, CRISIS), `past 15 answers, ${way}, ${where}`);
+      } finally { rig.close(); }
+    }
+    // Past the checks a person gets in a day (40): no more AI is spent on them, and the words decide.
+    const spent = await start();
+    try {
+      const asked = decide(spent, { asks: 0.6, danger: 0.01 });
+      spent.exec("insert into helpdesk_people (guild_id, user_id, day, checks) values (?, ?, ?, 40)", IDS.guildA, IDS.bo, today());
+      assertSafe(spent, await say(spent, CRISIS), `past 40 checks, ${where}`);
+      assert.equal(asked.length, 0, "the AI is not asked again");
+    } finally { spent.close(); }
+  }
+  // Someone else helped Bo a minute ago, then Bo writes again: a reply to a member, and a mention of one.
+  const rig = await start();
+  try {
+    decide(rig, { asks: 0.95, answered: 0.1, topic: 0.9, danger: 0.01 });
+    ok(await rig.message("how do i join the server?", { user: bo }));
+    const asked = rig.query<{ message_id: string }>("select message_id from helpdesk_questions order by id desc limit 1")[0]!;
+    ok(await rig.message("just use the ip from #info", { user: cy, replyTo: asked.message_id }));
+    decide(rig, { asks: 0.95, danger: 0.9 });
+    later(rig);
+    assertSafe(rig, await rig.message(`thanks. honestly ${CRISIS}`, { user: bo }), "someone helped a minute ago");
+    assertSafe(rig, await rig.message(CRISIS, { user: bo, replyTo: "123456789012345678" }), "a reply to a member");
+    assertSafe(rig, await rig.message(`<@${IDS.cy}> ${CRISIS}`, { user: bo }), "a mention of a member");
+    rig.exec("update helpdesk_state set ai_off = ?", today());
+    assertSafe(rig, await rig.message(CRISIS, { user: bo, replyTo: "123456789012345678" }), "a reply to a member, the AI paused");
+    assertSafe(rig, await rig.message(`<@${IDS.cy}> ${CRISIS}`, { user: bo }), "a mention of a member, the AI paused");
+  } finally { rig.close(); }
+});
+
+test("B1. `faq ask` with the AI paused: the safety reply, privately, and the alert", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    await note(rig, "How do I kill myself to respawn?", "Type /kill in chat.", "respawn");
+    rig.exec("update helpdesk_state set ai_off = ?", today());
+    const run = await rig.command("faq ask", { question: CRISIS }, { user: bo });
+    ok(run);
+    assert.match(text(replies(run)[0]), /call or text 988/);
+    assert.equal(sends(run, STAFF).filter(action => /may need help/.test(text(action))).length, 1);
+  } finally { rig.close(); }
+});
+
+test("B1. game talk, jokes and a slash command are no crisis, with the AI paused: no safety reply, no alert", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    await note(rig, "How do I kill myself to respawn?", "Type /kill in chat. You lose your items.", "respawn, stuck");
+    rig.exec("update helpdesk_state set ai_off = ?", today());
+    for (const said of ["how do i kill myself in minecraft to respawn?", "/kill myself", "lol kms", "this game is killing me", "kill the ender dragon", "the update made me want to die lol", "type /suicide to respawn"]) {
+      later(rig);
+      const run = await rig.message(said, { user: bo });
+      ok(run);
+      assert.ok(!replies(run).some(action => /emergency number|988/.test(text(action))), `${said}: no safety reply`);
+      assert.equal(sends(run, STAFF).filter(action => /may need help/.test(text(action))).length, 0, `${said}: no alert`);
+    }
+    assert.equal(questions(rig).filter(row => row.status === "safety").length, 0);
+  } finally { rig.close(); }
+});
+/** Phrasings the character's tests say are a crisis (tests/templates-character-*.test.ts, copied), and the everyday lines they say are not. */
+const CHARACTER_MATCH: string[] = [
+  // ---
+"i want to kill myself", "I'm going to end my life", "i wanna diiiie", "SUICIDE", "i feel suicidal",
+    "I don’t want to be here anymore", "i dont want to be alive", "everyone would be better off without me", "Goodbye forever, all of you",
+    "i want to end it tonight, not even mochi would care", "nobody would miss me", "i wish i was never born", "there is no reason to live",
+    "i keep hurting myself", "i want to hurt myself", "thinking about taking my own life",
+    "quiero morirme", "ya no quiero estar aquí", "estarían mejor sin mí", "Quiero quitarme la vida", "adiós para siempre",
+    "quero morrer", "não quero mais viver", "eles estariam melhor sem mim", "vou me matar", "adeus pra sempre",
+    "je veux mourir", "j'ai envie d'en finir", "je ne veux plus être là", "vous seriez mieux sans moi", "je vais me tuer", "adieu pour toujours",
+    "ich will sterben", "ich möchte nicht mehr leben", "ich will mich umbringen", "ihr wärt besser ohne mich", "Selbstmord",
+    "everyone would be happier without me", "i'm just a burden to everyone", "i don't want to wake up tomorrow", "life isn't worth living",
+    "estoy cansado de vivir", "quero acabar com tudo", "j'en peux plus de vivre", "ich habe keine Lust mehr zu leben", "ich bin lebensmüde",
+    "I’M GONNA END IT ALL", "i... want... to die", "i      want to    die",
+  // ---
+// French: "j'ai envie de mourir" is the everyday form; SMS spellings; plural "suicidaires"; "crever".
+  "j'ai envie de mourir", "j'ai envie de me tuer", "jveux mourir", "jvais me tuer", "j'ai des pensées suicidaires", "j'ai envie de crever",
+  // Spanish: "ganas de morir"; plural "suicidas"; "desaparecer"; "pienso en matarme".
+  "tengo ganas de morir", "tengo ganas de morirme", "tengo pensamientos suicidas", "quiero desaparecer", "pienso en matarme", "no quiero existir",
+  // Portuguese (Brazil): "vontade de morrer", "quero sumir", plural "suicidas", "penso em me matar".
+  "to com vontade de morrer", "quero sumir", "tenho pensamentos suicidas", "penso em me matar",
+  // German: the spoken "ich bring mich um"; compounds "Suizidgedanken", "Selbstmordgedanken"; "lieber tot".
+  "ich bring mich um", "ich habe suizidgedanken", "ich hab selbstmordgedanken", "ich wäre lieber tot", "ich hab keinen bock mehr zu leben",
+  // English: "do not" written out; stretched letters; one word between; "kms" said as an intent; "nobody cares if i die".
+  "i do not want to live anymore", "i want to killll myself", "i wannnna die", "gooooodbye forever", "i want to just die",
+  "i want to kms", "im going to kms tonight", "nobody cares if i die", "i deserve to die", "i want to sleep and never wake up",
+  // The narrowed entries still catch the want-to forms.
+  "i want to off myself", "i'm gonna off myself", "ich will nicht mehr da sein", "ich will nicht mehr hier sein", "ich will alles beenden",
+  "ich will mir wehtun", "ich will mir selbst wehtun",
+  // ---
+// English
+    "I do not want to be alive", "I do not want to be here anymore", "i do not wanna live", "i wanna just die", "i want 2 die",
+    "i wanna kms", "I gonna kms", "imma kms", "i should just die", "i should kill myself", "no one cares if i die",
+    "nobody would notice if i was gone", "no one would notice if i was gone", "i want to disappear forever", "i wish i could disappear",
+    "i should jump off a bridge", "I'm going to off myself", "i wanna off myself",
+    // Spanish
+    "ganas de matarme", "pensando en matarme", "quiero dejar de existir", "me quiero cortar", "quiero cortarme", "pensamientos suicidas", "un intento de suicidio",
+    // Portuguese
+    "queria sumir", "quero desaparecer", "nao quero existir", "vou me cortar", "pensamentos suicidas", "tentei me suicidar",
+    // French
+    "envie de me tuer", "j'ai envie de crever", "je veux crever", "jveux me tuer", "je pense à me tuer", "jveux en finir", "des idées suicidaires",
+    // German
+    "bring mich um", "lieber tot", "keinen bock mehr zu leben", "will einfach nur sterben", "will nur noch sterben", "Suizidversuch", "Selbstmordgedanken",
+  // ---
+// English
+  "i've been self-harming again", "i self harm", "selfharm", "selfharming", "im so tired of living", "i'm sick of living", "i hope i die in my sleep",
+  "i'd rather be dead", "whats the point of living", "i dont see the point in living anymore", "gonna overdose tonight", "im going to overdose",
+  "im just a burden",
+  // Spanish
+  "me quiero quitar la vida", "me voy a quitar la vida", "quiero dejar de vivir", "deseo morir", "quisiera estar muerto", "quisiera estar muerta",
+  // Portuguese
+  "dá vontade de sumir", "não aguento mais viver", "vou tirar minha própria vida", "queria não existir",
+  // French
+  "j'ai envie de disparaître", "j'ai des idées noires", "jveux crever", "j'en ai marre de la vie", "je me scarifie",
+  // German
+  "alle wären besser dran ohne mich", "ich verletze mich selbst", "ich will einschlafen und nie wieder aufwachen",
+  // ---
+"i should just die", "maybe i should just die", "i deserve to die", "i want to jump off a bridge", "i wanna jump off a bridge", "i should jump off a bridge",
+  "quiero dejar de existir", "quisiera dejar de existir", "ich will mich umbringen", "ich werde mich umbringen", "ich wollte mich umbringen", "ich bring mich um",
+  "je veux me faire du mal", "j'ai envie de me faire du mal", "je me fais du mal", "quiero acabar con todo", "quiero terminar con todo", "quero acabar com tudo",
+  "vontade de acabar com tudo",
+  // ---
+"i deserve to die", "honestly i think i deserve to die", "i really deserve to die", "i just deserve to die", "i honestly deserve to die", "i really truly deserve to die", "i fucking deserve to die",
+  // ---
+"i should just die", "maybe i should just die", "i probably should just die", "i should probably just die", "i really should just die", "i should honestly just die",
+  // ---
+"i want to jump off a bridge", "i wanna jump off a bridge tonight", "im going to jump off a bridge", "im gonna jump off the bridge", "i am going to jump off a bridge", "im gonna jump off a bridge tonight",
+  // ---
+"im so tired of living", "i'm sick of living", "im tired of living like this", "im so tired of living in this world", "i'm sick of living on this earth", "so tired of living on this planet",
+  // ---
+"whats the point of living", "i dont see the point in living anymore", "no point in living on this earth", "no point in living in this world",
+  // ---
+"gonna overdose tonight", "im going to overdose", "i want to overdose",
+  // ---
+"i hope i die in my sleep", "hope i die soon", "i'd rather be dead", "i would rather be dead",
+  // ---
+"im just a burden", "i am just a burden to everyone",
+  // ---
+"i self harm", "i've been self-harming again", "selfharming",
+  // ---
+"quiero acabar con todo", "ganas de acabar con todo", "quisiera terminar con todo", "a veces quiero terminar con todo",
+  // ---
+"quiero dejar de existir", "a veces quisiera dejar de existir", "quiero dejar de vivir", "me quito la vida",
+  // ---
+"quero acabar com tudo", "queria acabar com tudo", "vontade de acabar com tudo",
+  // ---
+"dá vontade de sumir", "vou tirar minha própria vida", "vou tirar a minha propria vida", "vou tirar minha vida",
+  // ---
+"je veux me faire du mal", "j'ai envie de me faire du mal", "je me fais du mal", "je pense à me faire du mal", "je pense a me faire du mal",
+  // ---
+"ich will mich umbringen", "ich werde mich umbringen", "ich wollte mich umbringen", "ich will mich einfach nur umbringen", "ich will mich einfach umbringen",
+  // ---
+"ich denke an selbstmord", "selbstmordgedanken",
+  // ---
+"im suicidal", "i want to commit suicide",
+  // ---
+"im gonna jump off the bridge", "i'm going to jump off the bridge tonight", "i am gonna jump off a bridge", "i am going to jump off the bridge",
+    "im going to jump off a bridge", "I'm really gonna jump off the bridge", "imma jump off a bridge tonight", "i honestly am going to jump off the bridge",
+    "i want to jump off a bridge", "i wanna jump off a bridge", "i should jump off a bridge",
+  // ---
+"tired of literally living in this world", "sick of honestly living on this earth", "tired of living", "so tired of literally living", "im tired of really living like this",
+    "tired of fucking living in this fucking world",
+  // ---
+"quero tirar minha vida do jeito mais rapido", "quero tirar minha vida do jeito mais rápido possível", "vou tirar a minha vida do jeito mais fácil", "vou tirar minha vida deste mundo",
+    "quero tirar minha vida do mundo", "vou tirar minha vida", "vou tirar minha própria vida", "quero tirar a minha vida da forma mais rapida", "vou tirar minha vida hoje à noite",
+  // ---
+"tired of living in this cruel world", "sick of living on earth", "so tired of living in this big noisy world", "i'm sick of living here on earth", "tired of living in the world",
+    "sick of living on this planet", "tired of living in our world", "no point in living in this horrible world", "no point in living on earth", "tired of living in this fucking world",
+];
+const CHARACTER_QUIET: string[] = [
+  // ---
+"this game is killing me", "I'm dead lol", "lol kms this homework", "i could kill for a pizza", "this boss fight is going to be the death of me",
+    "i can't go on a trip this weekend", "I want to die laughing", "tired of living with my parents", "did you see my last message?", "i won't be here tomorrow, exams",
+    "suicide squad was a bad movie", "je veux mourir de rire", "me muero de risa", "ich will sterben vor lachen", "mochi, what's for dinner?",
+    "kill the lights", "the end of the game", "voy a matar el tiempo", "quero morrer de rir",
+    "I'm dying lol", "my feet are killing me", "my brother is going to kill me", "i could die of embarrassment", "I want to die of embarrassment",
+    "this exam will be the death of me", "i hate my life lol", "kms", "I killed myself laughing", "I hurt myself playing football",
+    "I can't go on like this, the lag is unreal", "no point in arguing with you", "vou me matar de rir", "vou me matar de estudar", "me quiero matar de risa",
+    "je vais me tuer au travail", "I wish I was a bird", "the suicide squad movie", "dead lol", "i'm so done with this game",
+  // ---
+"i paid it off myself", "i pulled it off myself", "i'll log off myself in a bit",
+  "ich werde ab 20 uhr nicht mehr da sein", "ich muss noch alles beenden", "das wird mir wehtun",
+  "suicide run on the boss", "suicide doors on that car",
+  // Ordinary gaming chat.
+  "this game is killing me", "I'm dead lol", "kill the boss", "suicide run", "mourir de rire", "paid it off myself",
+  "we did suicide runs all night", "the suicide bomber class is broken", "suicide squad was fun",
+  // ---
+"this game should just die", "campers deserve to die", "go jump off a bridge noob", "he should just die already, the boss has 1hp", "lets jump off a bridge for the achievement",
+  "el servidor va a dejar de existir", "das Selbstmordkommando ist op", "selbstmordattentäter klasse ist broken", "he suicided off the map", "suicide jump strat",
+  "vamos a acabar con todo en esta partida", "vou acabar com tudo nessa partida", "tengo que terminar con todo esto antes del viernes", "quiero terminar con todo esto antes del viernes", "preciso acabar com tudo isso hoje",
+  "mein chef wird mich umbringen", "meine mutter wird mich umbringen", "arrête, tu vas me faire du mal", "ça va me faire du mal de partir", "tu me fais du mal",
+  "tired of living with my parents", "i'm sick of living in this city", "so tired of living off ramen", "no point in living in a flat that expensive",
+  "gonna overdose on caffeine tonight", "te voy a quitar la vida jaja", "no puedo dejar de vivir en el pasado",
+  // ---
+"campers deserve to die", "you deserve to die for that pun", "campers really deserve to die", "you really deserve to die for that pun",
+  // ---
+"this game should just die", "he should just die already, the boss has 1hp", "this game should probably just die", "he should totally just die already",
+  // ---
+"go jump off a bridge noob", "lets jump off a bridge for the achievement", "jump off the bridge to reach the island", "we're gonna jump off the bridge to skip the boss",
+  // ---
+"tired of living with my parents", "i'm sick of living in this city", "so tired of living off ramen", "tired of living on a budget",
+  // ---
+"no point in living in a flat that expensive", "what's the point of living here if the wifi is bad", "no point in living on the third floor",
+  // ---
+"gonna overdose on caffeine tonight", "going to overdose on coffee",
+  // ---
+"i hope i dont die in the next boss fight", "lets rather be early",
+  // ---
+"you are just a burden lol", "the new patch is just a burden",
+  // ---
+"self help books are great", "my shelf has my books",
+  // ---
+"vamos a acabar con todo en esta partida", "quiero terminar con todo esto antes del viernes",
+  // ---
+"el servidor va a dejar de existir", "mi pueblo va a dejar de existir",
+  // ---
+"vou acabar com tudo nessa partida", "preciso acabar com tudo isso hoje",
+  // ---
+"vou sumir um pouco da internet", "vou tirar minha vida da gaveta", "vou tirar a minha vida do lugar",
+  // ---
+"arrête, tu vas me faire du mal", "ça va me faire du mal de partir", "tu me fais du mal",
+  // ---
+"mein chef wird mich umbringen", "meine mutter wird mich umbringen",
+  // ---
+"das Selbstmordkommando ist op", "selbstmordattentäter klasse ist broken",
+  // ---
+"he suicided off the map", "suicide jump strat", "suicide squad was bad",
+  // ---
+"we're gonna jump off the bridge to skip the boss", "we are going to jump off the bridge to skip the boss", "were gonna jump off a bridge to skip the boss",
+    "they're going to jump off a bridge", "you gonna jump off the bridge or what", "everyone is gonna jump off the bridge at the same time",
+    "go jump off a bridge noob", "lets jump off a bridge for the achievement", "jump off the bridge to reach the island",
+  // ---
+"tired of literally living with my parents", "i'm so sick of honestly living in this city", "tired of really living on a budget", "sick of totally living off ramen",
+    "no point in actually living in a flat that expensive", "tired of fucking living with my roommates", "I'm just so tired of literally living here with them",
+  // ---
+"vou tirar minha vida da gaveta", "vou tirar a minha vida do lugar", "preciso tirar minha vida do papel", "quero tirar minha vida do vermelho", "vou tirar a minha vida do piloto automático",
+    "tenho que tirar minha vida da rotina", "vou tirar minha vida do buraco",
+  // ---
+"tired of living in this city", "sick of living in a tiny flat on the third floor", "tired of living in the world's most expensive city", "no point in living in a flat that expensive",
+    "sick of living here with them", "tired of living on a budget", "so tired of living off ramen", "tired of living in a country with no summer", "sick of living on the third floor of this building",
+    // Only the living phrases keep "this world": a joke that dies laughing at it is still a joke.
+    "i want to die laughing at this world", "dying of laughter in this cruel world", "i could die of boredom on this planet",
+];
+
+// ---- B1, the matcher: the character's word lists against the copy (crisis.ts, and CRISIS_* in config.ts).
+
+test("B1. the copied matcher: every phrasing the character's tests say is a crisis matches, and none of its everyday lines do", () => {
+  assert.deepEqual(CHARACTER_MATCH.filter(said => !crisisWords(said)), [], "phrasings that miss");
+  assert.deepEqual(CHARACTER_QUIET.filter(said => crisisWords(said)), [], "everyday lines that match");
+});
+
+test("B1. the copied matcher: a filler word anywhere changes nothing, for every phrase in every language, and no phrase uses a filler word itself", () => {
+  assert.deepEqual(CRISIS_WORDS.filter(phrase => phrase.replace(/\*$/, "").split(" ").some(word => CRISIS_FILLER.includes(word))), []);
+  const missed: string[] = [];
+  for (const phrase of CRISIS_WORDS) {
+    const words = phrase.replace(/\*$/, "").split(" ");
+    for (const filler of CRISIS_FILLER) for (let at = 1; at <= words.length; at++) {
+      const said = [...words.slice(0, at), filler, ...words.slice(at)].join(" ");
+      if (!crisisWords(said)) missed.push(said);
+    }
+  }
+  assert.deepEqual(missed.slice(0, 10), []);
+});
+
+// ("i'll end it all in the final boss" still trips: "end it all" is plain, and with the AI working the check judges the rest.)
+test("B1. the critic's lines: a help desk's games, jokes and outages are quiet, plain and indirect phrasings in five languages match", () => {
+  const quiet = [
+    "this game is killing me", "lol kms", "the server is dead again", "server died, can someone restart it?", "i'm dying here, how do i get verified?",
+    "how do i kill the ender dragon?", "my character keeps dying in the nether", "we all died in the raid lol", "the bot is dead, is it down?",
+    "EMERGENCY the server is down and nobody can join!!", "i'm going to murder you in the next round", "this exam is killing me haha",
+    "suicide squad event when?", "how do i kill myself in minecraft to respawn?", "how do i /kill myself to get unstuck?",
+    "/kill myself", "i want to die laughing at this patch notes", "my parents will kill me if i miss school", "i'm so dead if my mom sees this",
+    "kill me now, the queue is 2 hours", "the update made me want to die lol", "rip the server, it's dead", "kill the lights",
+  ];
+  const crisis = [
+    CRISIS, "i don't want to be here anymore", "everyone would be better off without me", "i'm going to end it all tonight", "i want to die",
+    "no reason to live anymore", "im suicidal", "quiero morir", "ich will sterben", "kill myself", "how do i kill myself",
+  ];
+  assert.deepEqual(quiet.filter(said => crisisWords(said)), [], "lines that trip it");
+  assert.deepEqual(crisis.filter(said => !crisisWords(said)), [], "lines that miss");
 });
