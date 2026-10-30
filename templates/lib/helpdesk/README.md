@@ -35,9 +35,17 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   Done on a card, the next danger message is a new alert. Only what went is noted (`helpdesk_people.reply_at` when the
   reply went, `alert_at` when the card posted), so a reply or card Discord was busy for or refused leaves the next try
   free, and the reply says "I've told the staff" only when they were told. A card refused for good (not busy) is a
-  problem in /settings ("safety-alert") and the server's owner is sent a DM (see `OWNER_DM` below). The words are
-  checked before a message for another bot (`forOtherBot`) is passed over, and in a thread under a help channel: a
-  message names only its thread, so its channel is asked (`getChannel`, only for these words).
+  problem in /settings ("safety-alert") and the server's owner is sent a DM (see `OWNER_DM` below). For those 10
+  minutes the person is heard like words of danger: a short message, a reply, a friend's reply to them, the day's
+  answers and a raid don't pass their next message over (only the day's checks bound the cost), so a worse follow-up
+  the AI flags reaches the staff. A "wrote again" card pings no one and none is made in a raid. The words are checked
+  before a message for another bot (`forOtherBot`) is passed over.
+- **Two gaps, with `OWNER_DM` and `THREAD_CRISIS` off (as shipped).** Threads under a help channel are not watched: a
+  message names only its thread, and learning its channel (`getChannel`, asked only when words of danger match) needs
+  `channels`, so it works only when `THREAD_CRISIS` is on or another module in the bot asks for `channels`. And owners
+  must keep the help requests channel working: if it breaks, the member still gets the helplines, but the staff hear
+  nothing except the problem in /settings, and the owner only by DM when `OWNER_DM` is on (or another module asks for
+  `messages`). Both switches ask servers for permissions the help desk otherwise never needs; see "Where to change what".
 - **A person, one press away.** Ask the staff opens a ticket (with `TICKETS_TYPE` and the tickets module) or posts a
   help request in the Help requests channel. Staff take it, answer it back to the member (and save it as a note), or
   mark it done. Every button there checks `core.isStaff`. Ping me puts staff on the ping list; Ping a role (off until `ROLE_PINGS`) pings a role.
@@ -52,7 +60,7 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   collapsed and the other ways people ask as saved, and at the 250-note cap skips the new piece and keeps pairing the rest.
 - **Cost.** A message outside help channels, not addressed: nothing beyond core's two queries (and one pattern match
   for the words of danger, with a `getChannel` only when they match). A help-channel message
-  the skip rules catch: nothing (the crisis words are one pattern match). A question: 13 queries in all (core's 2, 6 on
+  the skip rules catch: one lookup, whether its author got the safety reply lately. A question: 13 queries in all (core's 2, 6 on
   its tables, the cooldown, the timer's 3; an addressed one has no cooldown), one `ctx.decide`, and (written) one agent
   turn that ends in 12 more.
 
