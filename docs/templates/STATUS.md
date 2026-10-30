@@ -79,7 +79,7 @@ as a commit starting "WIP (<module>)", which may not build.
 
 | Module | Branch id | Size | Tests | Where it stands | Next step |
 |---|---|---|---|---|---|
-| moderation + logs | a4ba5b4583cd5eb8c (was adb149df2276f4729, ae7ddddc2d917711d) | 212,010 B of 215,040; logs 15.2 KB | 33 + 33 + 19, logs 11 | r2 fixed, every item (e2dd65ad); rules import cut to fit. **Ship review running** (Opus) | Merge on ship; then the spec says rules import is cut and fixes its @everyone row (~379) |
+| moderation + logs | a4ba5b4583cd5eb8c (was adb149df2276f4729, ae7ddddc2d917711d) | 212,010 B of 215,040; logs 15.2 KB | 33 + 33 + 19, logs 11 | Ship review: ship after B1 (a busy batch passes 1,000 calls) and S1-S4 (unbans, timeouts, chants), about +500 B. **Last fixes running** (Sonnet) | Re-run P1-P4, P9; merge |
 | tickets | aad723ea6db141858 (was a41abe570d3d44585, a1d7a78dba5f34cc3, a3fb922212ee316df) | 132.0 KB | 18 + 20 + 23 + 10 | **Shipped: merged** (efaecb90), tests pass on the templates branch. N2 left: a busy retry asks the AI for the summary again | In PR 1 |
 | character | af7ae885d615ccc06 (was afaa026c090aaf1ce, af6462742adf8bb4b, aa745ef6f24026dc7) | 100.4 KB | 19 + 23 + 26 + 14 | Focused check: two raid-scale crisis blockers (a queued message never checked; a 1 MiB jam). **Fix running** (Sonnet) | Opus look at the crisis path, then merge |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
