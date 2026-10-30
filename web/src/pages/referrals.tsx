@@ -9,7 +9,7 @@ import { REFERRAL_COPY as copy, referralDate } from "@shared/referral-copy";
 
 export function ReferralsPage() {
   const referrals = useReferrals();
-  if (referrals.isError) return <p role="alert" className="p-6">Couldn't load invites.</p>;
+  if (referrals.isError) return <p role="alert" className="p-6">{copy.loadFailed}</p>;
   if (!referrals.data) return <main className="min-h-dvh" aria-busy="true" />;
   return <ReferralsView data={referrals.data} />;
 }
@@ -32,7 +32,7 @@ export function ReferralsView({ data }: { data: Referrals }) {
           try { await navigator.clipboard.writeText(data.link!); setCopied(true); setFailed(false); }
           catch { setFailed(true); }
         }}>{copied ? copy.copied : copy.copy}</Button>
-        {failed ? <p role="alert">Couldn't copy link.</p> : null}
+        {failed ? <p role="alert">{copy.copyFailed}</p> : null}
       </section>
       {copy.steps.map(step => <p key={step} className="text-sm text-muted-foreground">{step}</p>)}
       <div className="grid gap-2 rounded-lg border border-input p-4">
@@ -50,7 +50,7 @@ export function ReferralLanding({ code }: { code: string }) {
   const me = useMe();
   const invite = useQuery({ queryKey: ["referral-invite", code], queryFn: () => api.referralInvite(code), retry: false, enabled: !me.isPending && !me.data });
   if (me.isPending || (!me.data && invite.isPending)) return <main className="min-h-dvh" aria-busy="true" />;
-  if (me.isError || (invite.isError && !(invite.error instanceof ApiError && invite.error.status === 404))) return <p role="alert" className="p-6">Couldn't load invites.</p>;
+  if (me.isError || (invite.isError && !(invite.error instanceof ApiError && invite.error.status === 404))) return <p role="alert" className="p-6">{copy.loadFailed}</p>;
   return <ReferralLandingView code={code} signedIn={!!me.data} invite={invite.data ?? null} />;
 }
 
