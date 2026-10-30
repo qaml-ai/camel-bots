@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { endUserCredit, type AgentInput } from "@camelai/run";
+import type { AgentInput } from "@camelai/run";
 import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { resumeId } from "../app/builder-dm.ts";
 import { REFUSAL_MESSAGE, providerRefusal } from "../app/refusal.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, capReached, led, type Builder } from "./builder.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, led, type Builder } from "./builder.ts";
 import { creditRefused, creditStopped, refusedAtStart } from "../app/credits.ts";
 import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
@@ -147,6 +147,22 @@ class ToolError extends Error {
 }
 
 const botArg = z.string().trim().min(1).max(64).describe("The bot's name (as list_bots shows it, with or without @) or id");
+/**
+ * How a turn ended, for the logs alone: a credit stop reads `done` to the client, but `refused` here. A symbol, so it
+ * goes through the spreads to `call` and never into what the client is sent (JSON leaves symbols out).
+ */
+const ENDED = Symbol("ended");
+interface TurnEnd { outcome?: string; code?: string; status?: string; partial?: boolean; reason?: string; stopped?: string }
+
+/** Why a turn failed, as a code: camelRun's, or the class of its error, never the error's words (they can echo a message). */
+function failureReason(record: { outcome?: { error?: unknown; result?: { error?: unknown; code?: unknown; stopped?: unknown; modelError?: { errorClass?: unknown } } } }): string {
+  const { error, result } = record.outcome ?? {};
+  for (const name of [result?.code, result?.modelError?.errorClass, result?.stopped]) if (typeof name === "string" && name) return name;
+  if (refusedAtStart(error)) return `refused_${refusedAtStart(error)}`;
+  if (/Compaction failed|Summarization failed/i.test(String(result?.error ?? error ?? ""))) return "compaction";
+  return error ? "runtime" : "unknown";
+}
+
 const clip = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
 
 export function createMcp(config: McpConfig): (request: Request) => Promise<Response> {
@@ -154,13 +170,10 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   const turnWaitMs = config.turnWaitMs ?? 40_000;
   const origin = new URL(publicUrl).origin;
 
-  /**
-   * camel-builder's day used up, as camelRun said why (`reason`): with paid credits on, and not at the day's cap (when
-   * buying doesn't help until midnight UTC), where credits are bought follows: the store, a link that opens anywhere.
-   */
-  const withStore = (text: string, reason: string | null | undefined) =>
-    paidCredits && !capReached(reason) ? `${text} Credits are bought in Discord, in camelBot's store: ${storeUrl(paidCredits.applicationId)}` : text;
-  const dayUsed = (reason: string | null | undefined) => withStore(builderDayUsed(paidCredits, reason, builder.limits.dailyUsd), reason);
+  /** camel-builder's day used up: with paid credits on, the store follows, a link that opens anywhere. */
+  const withStore = (text: string) =>
+    paidCredits ? `${text} Credits are bought in Discord, in camelBot's store: ${storeUrl(paidCredits.applicationId)}` : text;
+  const dayUsed = () => withStore(builderDayUsed(paidCredits, builder.limits.dailyUsd));
 
   /** The person's bot named `ref` (its id, or its name with or without @). */
   const botOf = async (owner: Owner, ref: string) => {
@@ -263,15 +276,17 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       [requestId, owner.id, agent])),
     polled: async (owner: Owner, requestId: string) => (await turns.safely("polled", () => db.query(
       "update mcp_turns set polls = polls + 1 where request_id = $1 and owner = $2 returning polls", [requestId, owner.id])))?.rows[0]?.polls as number | undefined ?? null,
-    delivered: async (owner: Owner, result: { requestId: string; status: string; asks?: Array<{ kind: string; action?: string }>; files?: unknown[] }) => {
+    delivered: async (owner: Owner, result: { requestId: string; status: string; asks?: Array<{ kind: string; action?: string }>; files?: unknown[]; [ENDED]?: TurnEnd }) => {
       if (result.status === "working") return;
+      const ended = result[ENDED] ?? {};
+      const status = ended.status ?? result.status;
       const found = await turns.safely("delivered", () => db.query(`
         update mcp_turns set delivered_at = now(), status = $3 where request_id = $1 and owner = $2 and delivered_at is null
-        returning polls, extract(epoch from now() - started_at) * 1000 as wait_ms, abandoned_at is not null as late`, [result.requestId, owner.id, result.status]));
+        returning polls, extract(epoch from now() - started_at) * 1000 as wait_ms, abandoned_at is not null as late`, [result.requestId, owner.id, status]));
       const row = found?.rows[0];
       if (!row) return;
       console.log(JSON.stringify({
-        type: "mcp_turn_delivered", owner: owner.id, client: owner.client, request: result.requestId, status: result.status, polls: row.polls, waitMs: Math.round(Number(row.wait_ms)),
+        type: "mcp_turn_delivered", owner: owner.id, client: owner.client, request: result.requestId, ...ended, status, polls: row.polls, waitMs: Math.round(Number(row.wait_ms)),
         ...(result.asks?.length ? { asks: result.asks.map(ask => ask.action ? `${ask.kind}:${ask.action}` : ask.kind) } : {}), ...(result.files?.length ? { files: result.files.length } : {}), ...(row.late ? { late: true } : {}),
       }));
     },
@@ -396,15 +411,17 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       // monthly cap) is not the person's day: it fails as before, with nothing to buy.
       const result = record.outcome?.result;
       if (paidCredits && (creditStopped(result) || refusedAtStart(record.outcome?.error) === "budget")) {
-        return { requestId, status: "done", reply: reply ?? "", ...await presentedFiles(agent, result), note: dayUsed(endUserCredit(result)?.reason) };
+        return { requestId, status: "done", reply: reply ?? "", ...await presentedFiles(agent, result), note: dayUsed(), [ENDED]: { outcome: "refused", code: "credits", status: "refused", ...(reply ? { partial: true } : {}) } };
+      }
+      // Out of time (BUILDER_TURN_SECONDS): what it wrote, or that it stopped, and how to go on. camelRun gives this stop an
+      // `error` too, so it comes before failures. Not context_too_large, also stopped turn_limit: "continue" can't fix that.
+      const code = record.outcome?.result?.code;
+      if (code === "turn_limit" || (!code && (record.outcome?.result?.stopped ?? record.stopped) === "turn_limit")) {
+        return { requestId, status: "done", reply: reply ?? TURN_LIMIT_REPLY, ...await presentedFiles(agent, record.outcome?.result), note: "camel-builder reached its time limit for one answer. To go on, send it \"continue\" with message_builder.", [ENDED]: { stopped: "turn_limit" } };
       }
       const failed = record.status === "failed" || record.outcome?.error || record.outcome?.result?.error;
-      if (failed && providerRefusal(record.outcome?.result?.error)) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: REFUSAL_MESSAGE };
-      if (failed) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: String(record.outcome?.result?.error ?? record.outcome?.error ?? record.error ?? "camel-builder's turn failed") };
-      // Out of time (BUILDER_TURN_SECONDS): what it wrote, or that it stopped, and how to go on.
-      if ((record.outcome?.result?.stopped ?? record.stopped) === "turn_limit" || record.outcome?.result?.code === "turn_limit") {
-        return { requestId, status: "done", reply: reply ?? TURN_LIMIT_REPLY, ...await presentedFiles(agent, record.outcome?.result), note: "camel-builder reached its time limit for one answer. To go on, send it \"continue\" with message_builder." };
-      }
+      if (failed && providerRefusal(record.outcome?.result?.error)) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: REFUSAL_MESSAGE, [ENDED]: { reason: "provider_refusal" } };
+      if (failed) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: String(record.outcome?.result?.error ?? record.outcome?.error ?? record.error ?? "camel-builder's turn failed"), [ENDED]: { reason: failureReason(record) } };
       return { requestId, status: "done", reply: reply ?? "", ...await presentedFiles(agent, record.outcome?.result) };
     }
   };
@@ -416,7 +433,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     let agent = await builder.ensureAgent(owner.id);
     const refused = await builder.admit(owner.id, agent, "mcp");
     // Builder.admit's two refusals: its rate ("That's N messages in M minutes"), else the day's credits.
-    if (refused) throw new ToolError(refused.credit ? withStore(refused.text, refused.credit) : refused.text, refused.credit ? "credits" : "rate");
+    if (refused) throw new ToolError(refused.credit ? withStore(refused.text) : refused.text, refused.credit ? "credits" : "rate");
     // Other keys are hidden, and the message goes on without them; the person is told (the conversation still has them).
     const masked = maskSecrets(raw, { discordTokens: false });
     const text = masked.text;
@@ -443,7 +460,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const status = (error as { status?: number }).status;
       console.error(JSON.stringify({ type: "mcp_builder_send_failed", owner: owner.id, status, error: (error as Error).message }));
       // camelRun's end-user credit (src/app/credits.ts): the person's camel-builder day is used.
-      if (creditRefused(error)) throw new ToolError(dayUsed(endUserCredit(error)?.reason), "credits");
+      if (creditRefused(error)) throw new ToolError(dayUsed(), "credits");
       throw new ToolError(status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
         : status === 429 ? "camel-builder is busy; try again in a moment." : "camel-builder couldn't be reached. Try again in a minute.", status === 402 ? "service_limit" : status === 429 ? "busy" : "unreachable");
     }
@@ -746,9 +763,10 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   /**
    * One tools/call, logged once as `mcp_call`: the tool, who, their client, how long, and the outcome: `ok`; `refused`
-   * (answered, with what it couldn't do: add_to_channel's private channel); `tool_error` with its `code` (ToolError's,
+   * (answered, with what it couldn't do: add_to_channel's private channel; a turn its end user's credit stopped, with code
+   * `credits`, though the client reads status done); `tool_error` with its `code` (ToolError's,
    * an ApiError's, or invalid_args, no_tool); `failed` (ours: mcp_tool_failed has the error). A turn's `status` and
-   * `request`, and get_builder_reply's `poll` (its number for that request).
+   * `request`, its `reason` if it failed, `stopped` if its time ran out, and get_builder_reply's `poll` (its number for that request).
    */
   const call = async (owner: Owner, name: string, args: unknown) => {
     const started = Date.now();
@@ -781,9 +799,9 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
         ({ text, structured, log } = await tool.run(owner, parsed.data));
         if (building) structured = { ...structured, building };
       }
-      const turn = structured.builder as { status?: string; requestId?: string } | undefined;
-      const { outcome = "ok", ...fields } = log ?? {};
-      logged(String(outcome), { ...(turn ? { status: turn.status, request: turn.requestId } : {}), ...(building ? { firstBuild: true } : {}), ...fields });
+      const turn = structured.builder as { status?: string; requestId?: string; [ENDED]?: TurnEnd } | undefined;
+      const { outcome = turn?.[ENDED]?.outcome ?? "ok", ...fields } = log ?? {};
+      logged(String(outcome), { ...(turn ? { status: turn.status, request: turn.requestId, ...turn[ENDED] } : {}), ...(building ? { firstBuild: true } : {}), ...fields });
       return { content: [{ type: "text", text: text ? `${text}\n${JSON.stringify(structured)}` : JSON.stringify(structured) }], structuredContent: structured };
     } catch (error) {
       if (error instanceof ToolError || error instanceof ApiError) {

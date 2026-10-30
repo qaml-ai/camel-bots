@@ -1,0 +1,26 @@
+{
+  "baseline": 1,
+  "entries": [
+    {
+      "version": 2,
+      "kind": "safety",
+      "files": ["lib/helpdesk/README.md", "lib/helpdesk/config.ts"],
+      "data": false,
+      "summary": "The help desk now shows its crisis-help message sooner when someone may be at risk."
+    },
+    {
+      "version": 3,
+      "kind": "normal",
+      "files": ["lib/character/README.md", "lib/character/commands.ts", "lib/character/config.ts"],
+      "data": false,
+      "summary": "The character's /memories command no longer appears in direct messages unless you switch that on."
+    },
+    {
+      "version": 4,
+      "kind": "safety",
+      "files": ["lib/core/panel.ts"],
+      "data": false,
+      "summary": "The /settings buttons, menus and forms now only work for people who can manage the server."
+    }
+  ]
+}

@@ -7,13 +7,18 @@ founder on 2026-10-28; the numbers behind it are in the "Why" section.
 
 - **Free, every UTC day**: $1 of camel-builder AI (about 20 messages) and $1 of AI for each bot (`ctx.ai`, agents,
   voice calls; about 5 minutes of a voice call). Free spend comes first.
+- **A warning before camel-builder's free AI runs out**: under $0.20 left and no credits, once a UTC day per person
+  (`builder_agents.free_low_day`), a footnote on a DM's answer or a line over the web chat's box. Only a message:
+  nothing is limited, and the model isn't told.
 - **Credits**: 1 credit = 1 US cent of what we charge. Spent once a free amount is used up, by camel-builder and by
   every bot of the person who holds them. A camel-builder message is about 8 credits.
 - **Packs** (Discord consumables, never expire): 500 credits for $4.99, 1,000 for $9.99, 2,500 for $24.99.
 - **Plan** (Discord user subscription, monthly): 1,250 credits each month for $9.99, 25% more than the $9.99 pack.
   Plan credits are spent before pack credits and end with the month: what is left of them when the next month's
   credits come (or the plan ends) is taken away.
-- **A day's cap**: at most 500 credits of paid spend a person a UTC day, so a runaway bot can't empty a balance.
+- **No day's cap** (removed 2026-10-30): credits work as soon as they are bought, until they run out. A 500-credit
+  day's cap stopped our first buyer with 2,002 credits unused, and buying more did nothing. A busy or runaway bot can
+  now spend its owner's whole balance in a day: only the balance bounds it.
 - **No "Made with camelAI" line** (added 2026-10-28 by the founder): Camel ends every bot's About me with "Made with
   camelAI · bots.camelai.com" (src/shared/made-with.ts). A switch in a bot's Settings takes it off that bot. The plan
   covers up to 3 of the person's bots at no charge while it lasts (when it starts, it takes the line off their bots
@@ -32,8 +37,8 @@ camelRun's end-user credits do the accounting (camelRun docs/guides/end-user-cre
 |---|---|---|
 | `allowances` | `builder`: $1, `bot:*`: $1 (raw cost) | the free amounts (`BUILDER_DAILY_USD`, `AI_DAILY_USD`) |
 | `markupBps` | 7500 | paid spend is charged at cost +75% |
-| `dailyLimit` | $5 charged | the day's cap (500 credits) |
-| `bucketLimits` | `*`: 0, `builder` and `bot:*`: the day's cap | only camel-builder and bots spend paid credit; triage, self-healing and anything unnamed never do |
+| `dailyLimit` | `null` | no cap; sent so it clears the old 500 |
+| `bucketLimits` | `*`: 0, `builder` and `bot:*`: $1,000,000, camelRun's highest, in effect none | only camel-builder and bots spend paid credit; triage, self-healing and anything unnamed never do |
 
 A person's balance is in charged micro-USD, so a credit is 10,000 of them. A pack grants its credits at the pack's
 rate; the plan grants 1,250 credits, which at the +75% markup cost us $7.14 (cost +40% against its $9.99).
@@ -110,15 +115,13 @@ team's accounts (OPS_MCP_USERS).
 - **camel-builder** knows the free amounts and credits (`creditsNote` in src/api/builder.ts, after docs/builder.md in
   its prompt while paid credits are on), so it can answer "how do I get more?" and never promises free AI it can't give.
 
-What each place says when camel-builder's free AI is used up (`builderFreeUsed`, by camelRun's `reason`): "camel-builder's
-free AI for today is used up. It comes back at midnight UTC (in N hours), or buy credits to keep going." At the day's
-cap (`daily_limit`, `bucket_limit`), that it is reached and resets at midnight UTC, with no buy buttons or link. Only
-camelRun's end-user credit says so: the tenant's monthly cap (a spend limit without an end-user reason, or a service
-refusal) keeps the daily limit's or the service's words, with nothing to buy. The web chat's refusal is a 429
-`free_ai_used` (or `credit_day_limit`) while paid credits are on, `builder_limit` as before while off. A turn the web
-chat sees stopped for credit says "camel-builder's AI for today is used up. It comes back at midnight UTC, or buy
-credits to keep going." with the store's link: its history doesn't say which reason, so the words fit both. A bot
-that used its free AI tells its owner once that day: at 99% of its free amount, or past half of it when our records
+What each place says when camel-builder's free AI is used up (`builderFreeUsed`): "camel-builder's free AI for today
+is used up. It comes back at midnight UTC (in N hours), or buy credits to keep going." Only camelRun's end-user credit
+says so: the tenant's monthly cap (a spend limit without an end-user reason, or a service refusal) keeps the daily
+limit's or the service's words, with nothing to buy. The web chat's refusal is a 429 `free_ai_used` while paid credits
+are on, `builder_limit` as before while off. A turn the web chat sees stopped for credit says "camel-builder's AI for
+today is used up. It comes back at midnight UTC, or buy credits to keep going." with the store's link. A bot that
+used its free AI tells its owner once that day: at 99% of its free amount, or past half of it when our records
 show camelRun refused it for the day (a voice call ended for the budget, an agent turn, a failed event), since
 camelRun holds a call's input before making it (docs/operations/owner-notices.md).
 

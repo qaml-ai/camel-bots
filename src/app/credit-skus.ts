@@ -17,8 +17,6 @@ export const PRODUCT_CREDITS: Readonly<Record<CreditProduct, number>> = Object.f
 export const CREDIT_MICRO_USD = 10_000;
 /** Paid spend's markup over raw cost (camelRun's markupBps): cost +75%. */
 export const CREDIT_MARKUP_BPS = 7_500;
-/** The most a person's paid spend may be in a UTC day, in credits, so a runaway bot can't empty a balance. */
-export const CREDIT_DAILY_LIMIT = 500;
 
 /**
  * What 30 days of one bot without the "Made with camelAI" line cost (src/shared/made-with.ts). With the plan, up to

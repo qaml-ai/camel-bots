@@ -1,9 +1,10 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { avatarUrl } from "../src/discord/api.ts";
+import { avatarUrl, Permissions, type RawInteraction } from "../src/discord/api.ts";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { CommandEvent, InteractionEvent } from "../src/types.ts";
+import { COMMAND_PERMISSIONS } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DM_PREFIX, DmChat, dmButtonRow, dmsClosed, withoutButton } from "../src/discord/dm-chat.ts";
 import type { DmKind } from "../src/discord/dm-counts.ts";
@@ -327,6 +328,30 @@ test("a button that removes its own message: delete goes through the interaction
   await h.delete(CHANNEL, interaction.message.id);
   await h.finalize({ ok: true });
   assert.deepEqual(fake.requests.map((r) => `${r.method} ${r.path}`), [`DELETE /webhooks/${APP}/${interaction.token}/messages/@original`]);
+});
+
+test("components carry Discord's named channel permissions; Administrator has all, missing or invalid bits and DMs omit them", async () => {
+  for (const [type, componentType] of [[3, 2], [3, 3], [5, undefined]]) {
+    for (const [raw, expected] of [
+      [String(Permissions.MANAGE_GUILD), ["manageServer"]],
+      [String(Permissions.ADMINISTRATOR), [...COMMAND_PERMISSIONS]],
+      ["0", []], [undefined, undefined], ["invalid", undefined], ["-1", undefined], ["", undefined],
+    ] as const) {
+      const customId = type === 5 ? "f:mochi1:apply:pick" : "b:mochi1:pick";
+      const interaction = component(customId, {
+        type, member: { user: USER, permissions: raw },
+        data: { custom_id: customId, ...(componentType ? { component_type: componentType } : {}), ...(componentType === 3 ? { values: ["a"] } : {}), ...(type === 5 ? { components: [] } : {}) },
+      }) as RawInteraction;
+      for (const result of [await route(directory, interaction), await routeApp(directory, { id: "mochi1", name: "mochi" }, interaction)]) {
+        assert.ok(result.ok && "event" in result);
+        assert.deepEqual((result.event as InteractionEvent).permissions, expected);
+        assert.equal(Object.hasOwn(result.event, "permissions"), expected !== undefined);
+      }
+    }
+  }
+  const dm = await route(directory, component("b:mochi1:pick", { guild_id: undefined, member: undefined, user: USER }) as RawInteraction);
+  assert.ok(dm.ok && "event" in dm);
+  assert.equal(Object.hasOwn(dm.event, "permissions"), false);
 });
 
 test("a select and a modal carry their values and fields", async () => {

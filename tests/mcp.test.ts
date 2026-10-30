@@ -266,8 +266,10 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   // A key in a message is hidden from camel-builder, and the person is told; a turn out of time says how to go on.
   const key = `AIza${"x1".repeat(17)}y`;
   const keyed = call("message_builder", { message: `use my gemini key ${key}` });
-  await playTurn(/^use my gemini key \[hidden: Google API key\]$/, (agent, request) => camelRun.end(agent, request, { stopped: "turn_limit", code: "turn_limit" }, { stopped: "turn_limit" }));
+  await playTurn(/^use my gemini key \[hidden: Google API key\]$/, (agent, request) => camelRun.end(agent, request, { stopped: "turn_limit", code: "turn_limit", error: "This run stopped at its time limit of 5 minutes. Send another message to continue" }, { stopped: "turn_limit", status: "failed" }));
   const outOfTime = (await keyed).structuredContent.builder;
+  assert.equal(outOfTime.status, "done");
+  assert.equal(outOfTime.error, undefined);
   assert.equal(outOfTime.reply, TURN_LIMIT_REPLY);
   assert.match(outOfTime.note, /time limit for one answer\. To go on, send it "continue"/);
   assert.match(outOfTime.secretsHidden, /^Tell the person: I hid a Google API key in your message[\s\S]*this ChatGPT conversation/);

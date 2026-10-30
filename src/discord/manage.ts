@@ -158,6 +158,15 @@ export function namedPermissions(bits: bigint): CommandPermission[] {
   return COMMAND_PERMISSION_NAMES.filter(name => (bits & COMMAND_PERMISSION_BITS[name]) === COMMAND_PERMISSION_BITS[name]);
 }
 
+/** An interaction's channel permissions by name; Administrator has every one. Missing or invalid bits are unknown. */
+export function interactionPermissions(raw: unknown): CommandPermission[] | undefined {
+  if (typeof raw !== "string" || !/^\d+$/.test(raw)) return undefined;
+  try {
+    const bits = BigInt(raw);
+    return bits & Permissions.ADMINISTRATOR ? [...COMMAND_PERMISSION_NAMES] : namedPermissions(bits);
+  } catch { return undefined; }
+}
+
 /**
  * A member's permissions by name, as memberPermissions gives them: the server's owner and an Administrator have every
  * one; otherwise their roles' (@everyone's too), then in a channel its overwrites (reach.ts channelPermissions). In a
