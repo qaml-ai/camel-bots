@@ -55,7 +55,8 @@ as a commit starting "WIP (<module>)", which may not build.
 - **Done here:**
   - core v2, flat command names for one-template bots, `core.command`, `core.has`;
   - compose for every newer platform part: role pings, Twitch, webhooks, feeds, ER:LC, presence, recording;
-  - `isBusy` and `classifyRefusal` exported, and `isBusy` knows the AI service's 429 (81f27b27);
+  - `isBusy` and `classifyRefusal` exported, `isBusy` knows the AI service's 429 (81f27b27), and a post over an event's
+    200 Discord actions is busy, not a refusal (9a556248);
   - a fast `formatNumber`;
   - the harness's `webhook`, `twitch`, `feed` and `erlc` events.
 - **Platform changes:**
@@ -68,18 +69,19 @@ as a commit starting "WIP (<module>)", which may not build.
   - trivia gets 90 KB of bank data on top;
   - the tier (90/60/45 KB) is the target critics use;
   - the commonest all-in-one must leave 64 KB of the 1 MB.
-- **Merged modules:** leveling (built and reference), plus announce, events and core's `when.ts` (merged before their critic fixes).
+- **Merged modules:** leveling (built and reference), giveaways (passed its ship review), plus announce, events and core's
+  `when.ts` (merged before their critic fixes).
 
 ## Modules
 
 | Module | Branch id | Size | Tests | Where it stands | Next step |
 |---|---|---|---|---|---|
-| moderation + logs | ae7ddddc2d917711d | 203 KB, logs 13.7 KB | 33 + 6 | Critic r1: 8 blockers. **Fix r1 running** (Sonnet, from 23:23 UTC) | Then critic r2 (Opus) |
-| tickets | a1d7a78dba5f34cc3 (was a3fb922212ee316df) | 126 KB | 18 + 20 | r1 fixed, every item (cc389fb8). **Critic r2 running** (Opus) | Ship, or fix r2 |
-| character | af6462742adf8bb4b (was aa745ef6f24026dc7) | 91 KB | 19 + 23 | r2 fixed (12c2812b). Critic r3: ship after 2 blockers (a busy helpline lost; crisis-word gaps) and 2 should-fixes. **Fix r3 running** (Sonnet) | Opus ship review of the fix, then merge |
+| moderation + logs | adb149df2276f4729 (was ae7ddddc2d917711d) | 214,378 B of 215,040 (662 spare) | 33 + 10 + 33 | r1 fixed (0b6b8a9b). Critic r2: 3 blockers (spaced letters, a raid over "hi", the 200-call cap) and 11 should-fixes, about +345 B. **Fix r2 running** (Sonnet) | Opus ship review, then merge |
+| tickets | a41abe570d3d44585 (was a1d7a78dba5f34cc3, a3fb922212ee316df) | 130.7 KB | 18 + 20 + 23 | r2 fixed, S1-S9 (c08c9b82). **Ship review running** (Opus, S1 closely) | Merge on ship |
+| character | afaa026c090aaf1ce (was af6462742adf8bb4b, aa745ef6f24026dc7) | 95.4 KB | 19 + 23 + 26 | Ship review: ship after B1-B3 and S3 (crisis paths), with S1-S2 (words). **Last fixes running** (Sonnet) | One focused check, then merge (after core's call-limit fix) |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
-| giveaways | ab24e5b74d4c8e0df (was a2c125bb371661b22) | 74 KB | 23 + 13 | r2 fixed, every item (2a74a8af). **Ship review running** (Opus) | Merge on ship |
+| giveaways | a0786a4499c3d9ad9 (was a30df6377e926a470, ab24e5b74d4c8e0df, a2c125bb371661b22) | ~77 KB | 23 + 13 + 16 | **Shipped: merged** (adc305c9). A draw stops at 100 picks a run (about 415 calls) and goes on in a timer | In PR 1 |
 | voice | a9fec3989ae1c0976 | 53 KB | 22 | r1 fixed (df247ce8). Critic r2 was stopped | Critic r2 |
 | games (trivia, counting, dice) | a04c72e7464297089 | 116 KB + 85 KB bank, 20, 9 | 19 | Built. Critic r1 was stopped | Critic r1 (check the bank's facts) |
 | economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
@@ -89,6 +91,10 @@ as a commit starting "WIP (<module>)", which may not build.
 | verification | aff6caac73cfbb016 | ? | ? | **First build in progress (WIP)**. Roblox moved to the roblox module | Finish the build |
 | streams | ac07f7457daef669e | ? | ? | **First build in progress (WIP)** (fd9a3054 + WIP) | Finish the build |
 | store, collecting, rp-community | none | | | Not started (wave 2). Specs are ready; rp-community's erlc is on `ctx.roblox.erlc` | Merge tickets, economy and applications into the templates branch first |
+
+## Core, open
+- **A run's 1,000 platform calls** (fix running, Sonnet) (`work/findings.md`, "core: a run's 1,000 platform calls"): the alarm run has no
+  limit on calls, so 84 due timers fail it and every alarm repeats them. Must land before any template goes live.
 
 ## Rules every module now follows
 These are in the briefs.
@@ -103,6 +109,7 @@ These are in the briefs.
   - logs: `moderation:deleted`, `moderation:edited`, `logs:use-channel`, `activeStrikes`, `joinLog`, `channel`, and catalog order 12;
   - announce and events: the rows from their builder's report.
 - Merge the `events.ts` lines from moderation, welcome, roblox and applications.
+- Remove `LOCKDOWN` from seams.md, welcome.md, verification.md and moderation.md (moderation dropped it in r1).
 - `tests/templates-welcome.test.ts` (around line 230) opens a support ticket without its form.
 - Add the "Voice bots" line in docs/guides.md (text in `work/agent-log.md`).
 - Builder eval tasks for every template, then one eval session (and stop it after).

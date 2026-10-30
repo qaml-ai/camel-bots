@@ -1,0 +1,8 @@
+{
+  "id": "giveaways",
+  "title": "Giveaways",
+  "summary": "Timed giveaways with a Join button and a live entry count, a role rule, an account-age gate, extra entries for chosen roles, a fair draw that skips winners who left, rerolls, end early, cancel, a claim window that redraws, prize tickets with the tickets module, an optional role ping, and a staff log.",
+  "needs": [],
+  "kind": "module",
+  "order": 56
+}

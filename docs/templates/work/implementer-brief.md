@@ -115,6 +115,8 @@ Either way, say which you chose in your report.
 - **Correct under the platform's rules.**
   - Each event runs alone and one at a time per bot.
   - A handler gets 2 s of CPU and 30 s in all.
+  - A run makes at most 1,000 platform calls (every `ctx.sql`, `ctx.kv` and `ctx.discord` call). A loop over many rows
+    or members stops early, saves where it got to, and goes on in a timer.
   - Discord actions aren't rolled back, so write first, then act.
   - Timers can run twice, so make handlers safe to run again.
   - Rate caps go through `core.queue`.
