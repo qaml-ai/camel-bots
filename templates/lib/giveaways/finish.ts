@@ -313,7 +313,14 @@ export async function rerollCommand(event: CommandEvent, ctx: Ctx, core: Giveawa
   if (!(await poolTickets(ctx, g))) return say(ctx, TEXT.nobodyNew);
   if ((await startRedraw(ctx, core, g, [old.user_id], "replaced", event.user.name)) !== "done") return say(ctx, TEXT.drawingNew(g.number));
   const fresh = (await winnersOf(ctx, g)).find(w => w.replaces === old.user_id);
-  await say(ctx, fresh ? TEXT.drew(userMention(fresh.user_id), name(old)) : TEXT.noNewWinner(name(old)));
+  if (fresh) return say(ctx, TEXT.drew(userMention(fresh.user_id), name(old)));
+  await say(ctx, (await redrawStopped(ctx, g)) ? TEXT.noNewWinnerStopped(name(old), core.command("reroll")) : TEXT.noNewWinner(name(old)));
+}
+
+/** Whether the redraw that just ran stopped at the skip cap (read again: the giveaway is on its new round). */
+async function redrawStopped(ctx: Ctx, g: Giveaway): Promise<boolean> {
+  const after = (await getGiveaway(ctx, g.guild_id, g.number))!;
+  return stoppedAtCap(ctx, after, await winnersOf(ctx, after));
 }
 
 /** A reroll with no member where places are empty: draw for them from the people never drawn. */
@@ -324,8 +331,10 @@ async function rerollEmptyPlaces(ctx: Ctx, core: GiveawaysCore, g: Giveaway, by:
   const after = (await getGiveaway(ctx, g.guild_id, g.number))!;
   const drawn = await winnersOf(ctx, g);
   const fresh = drawn.filter(w => w.round === after.round && w.status === "won").map(w => userMention(w.user_id));
-  const more = (await stoppedAtCap(ctx, after, drawn)) ? ` ${TEXT.drawMore(core.command("reroll"))}` : "";
-  await say(ctx, `${fresh.length ? TEXT.drewFree(fresh) : TEXT.nobodyElse}${more}`);
+  const stopped = await stoppedAtCap(ctx, after, drawn);
+  const reroll = core.command("reroll");
+  if (!fresh.length) return say(ctx, stopped ? TEXT.nobodyElseStopped(reroll) : TEXT.nobodyElse);
+  await say(ctx, stopped ? `${TEXT.drewFree(fresh)} ${TEXT.drawMore(reroll)}` : TEXT.drewFree(fresh));
 }
 
 /** The cancel confirm card (only the staff member who asked sees it), or why it can't be cancelled. */

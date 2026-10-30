@@ -1,0 +1,142 @@
+// lib/giveaways, the ship review's fixes (docs/templates/work/findings.md, "giveaways: ship review"): each one, as the
+// server would meet it. The other two files have the acceptance scenarios (templates-giveaways.test.ts) and round 2's
+// fixes (templates-giveaways-r2.test.ts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { assembleTemplate } from "../src/templates/assemble.ts";
+import { components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { generator } from "../templates/lib/giveaways/draw.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+test.after(() => pool.close());
+
+const BUSY = "slow down: camel allows 200 Discord actions per 10 seconds";
+const bo = { id: IDS.bo, name: "Bo" };
+const cy = { id: IDS.cy, name: "Cy" };
+
+const ok = (run: Run) => assert.equal(run.outcome.ok, true, run.outcome.error);
+const sends = (run: Run) => run.actions.filter(action => action.type === "send");
+const edits = (run: Run) => run.actions.filter(action => action.type === "edit");
+const said = (run: Run) => textOf(run.actions.filter(action => action.type === "reply" || action.type === "edit").map(action => ("message" in action ? action.message : null)));
+
+type Row = Record<string, unknown>;
+const giveaway = (rig: TemplateRig, n = 1) => rig.query<Row>("select * from giveaways_giveaways where guild_id = ? and number = ?", IDS.guildA, n)[0]!;
+const winners = (rig: TemplateRig, n = 1) => rig.query<{ user_id: string; status: string; round: number }>("select user_id, status, round from giveaways_winners where guild_id = ? and number = ? order by round, drawn_at, user_id", IDS.guildA, n);
+const timers = (rig: TemplateRig) => rig.query<{ kind: string; key: string; due: number }>("select kind, key, due from core_timers where module = 'giveaways' order by kind, key");
+const problems = (rig: TemplateRig) => rig.query<{ purpose: string }>("select purpose from core_problems where module = 'giveaways'").map(row => row.purpose);
+function setGiveaways(rig: TemplateRig, values: Record<string, unknown>) {
+  rig.exec("create table if not exists core_settings (guild text not null, module text not null, value text not null, primary key (guild, module))");
+  rig.exec("insert into core_settings (guild, module, value) values (?, ?, ?) on conflict (guild, module) do update set value = excluded.value", IDS.guildA, "giveaways", JSON.stringify(values));
+}
+
+/** The staff log's lines in these runs, without the "Skipped …" ones (a long log is cut at the end, so they come last). */
+function logLines(runs: readonly Run[]): string[] {
+  return runs.flatMap(run => sends(run)).filter(send => send.type === "send" && send.channel === IDS.levels)
+    .flatMap(send => textOf(send.type === "send" ? send.message : null).split("\n")).filter(line => line && !line.startsWith("Skipped"));
+}
+/** What the bot said to everyone in the giveaway's channel in these runs. */
+const announced = (runs: readonly Run[]) => textOf(runs.flatMap(run => sends(run)).filter(send => send.type === "send" && send.channel === IDS.general).map(send => (send.type === "send" ? send.message : null)));
+
+async function start(rig: TemplateRig, options: Record<string, string | number> = {}): Promise<{ run: Run; post: string }> {
+  const run = await rig.command("giveaway start", { prize: "Nitro", duration: "3d", ...options });
+  ok(run);
+  const post = sends(run)[0];
+  return { run, post: post && "id" in post ? post.id : "" };
+}
+
+/** Fire core's timer alarm, giveaways' timers of these kinds made due (never the purge), until `done` holds (or `most` times). */
+async function fireUntil(rig: TemplateRig, done: () => boolean, kinds: string[] = ["end"], most = 40): Promise<Run[]> {
+  const runs: Run[] = [];
+  for (let i = 0; i < most && !done(); i++) {
+    rig.exec(`update core_timers set due = ? where module = 'giveaways' and kind in (${kinds.map(() => "?").join(", ")})`, Date.now() - 1, ...kinds);
+    const run = await rig.alarm();
+    if (!run) break;
+    ok(run);
+    runs.push(run);
+  }
+  return runs;
+}
+const ended = (rig: TemplateRig, n = 1) => () => giveaway(rig, n).status !== "running" && giveaway(rig, n).step === "";
+
+// The draw order of the crowd's entrants: one entry each, so the draw picks the person at index floor(random() × people
+// left) of those left (user id order), and a resumed or fresh run with the same key picks the same.
+const SEED = "89abcdef0123456789abcdef01234567";
+const person = (n: number) => ({ id: `30000000000000${String(1000 + n)}`, name: `M${n}` });
+const nameOf = (id: string) => `M${Number(id.slice(-4)) - 1000}`;
+const everyone = (count: number) => Array.from({ length: count }, (_, n) => person(n).id);
+function drawOrder(people: readonly string[], round: number, count: number): string[] {
+  const random = generator(SEED, round);
+  const left = [...people].sort();
+  const out: string[] = [];
+  while (out.length < count && left.length) out.push(left.splice(Math.floor(random() * left.length), 1)[0]!);
+  return out;
+}
+/** A giveaway for people who must have roleA, with `count` entrants from an hour ago and the draw key set to SEED. */
+async function crowd(rig: TemplateRig, count: number, options: Record<string, string | number> = {}): Promise<string> {
+  const { post } = await start(rig, { duration: "3d", role: IDS.roleA, ...options });
+  rig.exec("insert into giveaways_entries (guild_id, number, user_id, name, tickets, entered_at) select ?, 1, '30000000000000' || (1000 + value), 'M' || value, 1, ? from (with recursive c(value) as (select 0 union all select value + 1 from c where value < ?) select value from c)", IDS.guildA, Date.now() - 3_600_000, count - 1);
+  rig.exec("update giveaways_giveaways set entries = ?, tickets = ?, seed = ?", count, count, SEED);
+  return post;
+}
+
+const STOPPED_LINE = "⚠️ The draw for giveaway #1 stopped after 200 people in a row who couldn't win. Check who can enter, then use /reroll to draw again.";
+const ROLE_LINE = "Check that the giveaway's role still exists.";
+
+test("SF1 a /reroll after a stop that stops again says it stopped, never that nobody else could win", { skip, timeout: 240_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels });
+    await crowd(rig, 450);
+    // Nobody has the role (it was deleted): 200 skipped, 250 never drawn. The role is still gone for the reroll.
+    await rig.command("giveaway end");
+    await fireUntil(rig, ended(rig));
+    assert.equal(winners(rig).length, 200);
+    const reroll = await rig.command("giveaway reroll");
+    ok(reroll);
+    assert.equal(winners(rig).length, 400, "the reroll drew 200 more and stopped again");
+    assert.match(said(reroll), /^The draw stopped early and found no one\. To draw more, use \/reroll\.$/m);
+    assert.doesNotMatch(said(reroll), /Nobody else who entered/);
+    assert.deepEqual(logLines([reroll]), ["🔁 Ada drew again for giveaway #1.", STOPPED_LINE, ROLE_LINE]);
+  } finally { rig.close(); }
+});
+
+test("SF1 a /reroll of one winner that stops at the cap says so, and the old winner keeps the prize", { skip, timeout: 240_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels });
+    await crowd(rig, 450);
+    const first = drawOrder(everyone(450), 1, 1)[0]!;
+    rig.roles.set(first, new Set([IDS.roleA]));
+    await rig.command("giveaway end");
+    await fireUntil(rig, ended(rig));
+    assert.deepEqual(winners(rig).map(w => w.user_id), [first]);
+    // Everyone else lacks the role: the redraw skips 200 in a row, with 249 never drawn.
+    const reroll = await rig.command("giveaway reroll", { member: first });
+    ok(reroll);
+    assert.match(said(reroll), new RegExp(`^The draw stopped early and found no one new, so ${nameOf(first)} keeps the prize\\. To try again, use /reroll\\.$`, "m"));
+    assert.doesNotMatch(said(reroll), /Nobody else who entered/);
+    assert.deepEqual(logLines([reroll]), [`🔁 Ada redrew giveaway #1. ${nameOf(first)} keeps the prize.`, STOPPED_LINE, ROLE_LINE]);
+    assert.equal(winners(rig).find(w => w.user_id === first)!.status, "won", "the old winner has the prize back");
+  } finally { rig.close(); }
+});
+
+test("SF1 an unclaimed prize whose redraw stops at the cap: the log says it stopped, not that nobody is left to draw", { skip, timeout: 240_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels, claimTime: 3_600_000 });
+    await crowd(rig, 450);
+    const first = drawOrder(everyone(450), 1, 1)[0]!;
+    rig.roles.set(first, new Set([IDS.roleA]));
+    await rig.command("giveaway end");
+    await fireUntil(rig, ended(rig));
+    // The hour to claim passes; the claim timer draws again, and everyone it finds has lost the role.
+    rig.exec("update giveaways_winners set claim_by = ?", Date.now() - 1000);
+    const redone = await fireUntil(rig, () => winners(rig).length > 1 && ended(rig)(), ["claim", "end"]);
+    assert.equal(winners(rig).filter(w => w.round === 2).length, 200);
+    assert.deepEqual(logLines(redone), [`${nameOf(first)} didn't claim giveaway #1 in time.`, STOPPED_LINE, ROLE_LINE]);
+    assert.doesNotMatch(announced(redone), /Congratulations/, "nobody new was found, so nothing is announced");
+  } finally { rig.close(); }
+});

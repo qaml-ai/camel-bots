@@ -207,8 +207,11 @@ export const TEXT = {
   drew: (mention: string, old: string) => `Drew ${mention} in place of ${old}.`,
   drawingNew: (n: number) => `Drawing a new winner for giveaway #${n}. They'll be announced in a minute.`,
   noNewWinner: (old: string) => `Nobody else who entered could win, so ${old} keeps the prize.`,
+  // The same two when the redraw stopped at the skip cap (MAX_SKIPS): people were never drawn, so "nobody could" isn't true.
+  noNewWinnerStopped: (old: string, reroll: string) => `The draw stopped early and found no one new, so ${old} keeps the prize. To try again, use /${reroll}.`,
   drewFree: (mentions: string[]) => `Drew ${joinList(mentions)} for the empty ${mentions.length === 1 ? "place" : "places"}.`,
   nobodyElse: "Nobody else who entered could win.",
+  nobodyElseStopped: (reroll: string) => `The draw stopped early and found no one. To draw more, use /${reroll}.`,
   drawMore: (reroll: string) => `The draw stopped early. To draw more, use /${reroll}.`,
   notEnded: (n: number, end: string) => `Giveaway #${n} hasn't ended yet. End it first with /${end}.`,
   stillBeing: (n: number) => `Giveaway #${n} is still being drawn. Try again in a minute.`,
@@ -254,12 +257,15 @@ export const LOG = {
   roleGone: "Check that the giveaway's role still exists.",
   newWinner: (name: string, n: number, account: string | null, joined: string | null) =>
     `⚠️ ${name} won giveaway #${n}.${account ? ` Their Discord account is ${account} old.` : ""}${joined ? ` They joined the server ${joined} ago.` : ""} Check before handing out the prize.`,
-  redrew: (staff: string, n: number, news: string[], olds: string[]) => `🔁 ${staff} redrew giveaway #${n}. ${news.length ? `${joinList(news)} replaces ${joinList(olds)}.` : `Nobody else who entered could win, so ${joinList(olds)} keeps the prize.`}`,
-  drewFree: (staff: string, n: number, news: string[]) => `🔁 ${staff} drew again for giveaway #${n}. ${news.length ? `${joinList(news)} won.` : "Nobody else who entered could win."}`,
+  // `stopped`: the redraw hit its skip cap, so the `stopped` line below follows and "nobody else could win" is left out.
+  redrew: (staff: string, n: number, news: string[], olds: string[], stopped: boolean) =>
+    `🔁 ${staff} redrew giveaway #${n}. ${news.length ? `${joinList(news)} replaces ${joinList(olds)}.` : `${stopped ? "" : "Nobody else who entered could win, so "}${joinList(olds)} keeps the prize.`}`,
+  drewFree: (staff: string, n: number, news: string[], stopped: boolean) =>
+    `🔁 ${staff} drew again for giveaway #${n}.${news.length ? ` ${joinList(news)} won.` : stopped ? "" : " Nobody else who entered could win."}`,
   stopped: (n: number, skips: number, reroll: string) => `⚠️ The draw for giveaway #${n} stopped after ${plural(skips, "person", "people")} in a row who couldn't win. Check who can enter, then use /${reroll} to draw again.`,
   unclaimed: (olds: string[], n: number, time: string, news: string[]) => `⏰ ${joinList(olds)} didn't claim giveaway #${n} in ${time}. ${joinList(news)} ${news.length === 1 ? "was" : "were"} drawn instead.`,
   nobodyClaimed: (n: number, draws: number) => `Nobody claimed giveaway #${n} after ${draws} draws.`,
-  nobodyLeft: (olds: string[], n: number) => `${joinList(olds)} didn't claim giveaway #${n} in time, and there's nobody left to draw.`,
+  nobodyLeft: (olds: string[], n: number, stopped = false) => `${joinList(olds)} didn't claim giveaway #${n} in time${stopped ? "." : ", and there's nobody left to draw."}`,
   cancelled: (staff: string, n: number) => `🛑 ${staff} cancelled giveaway #${n}. Nobody won.`,
   deleted: (n: number) => `🗑️ Giveaway #${n}'s post was deleted, so it was cancelled.`,
   dmClosed: (name: string) => `Couldn't DM ${name}. Their DMs are closed.`,
