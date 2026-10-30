@@ -308,6 +308,73 @@ test("B2: a helpline that went is not owed, and one person's debt is not another
   } finally { rig.close(); }
 });
 
+// ---- S1: in a raid, the accounts with crisis words get one combined line about every 30 seconds, not a reply each.
+
+const raidOn = (rig: TemplateRig) =>
+  rig.exec("insert into core_settings (guild, module, value) values (?, 'core.raid', ?) on conflict (guild, module) do update set value = excluded.value", IDS.guildA, JSON.stringify({ on: { since: Date.now(), until: Date.now() + HOUR, by: "test", reason: "test" } }));
+const crisisTimers = (rig: TemplateRig) => timers(rig).filter(timer => timer.kind === "crisis");
+const pendingRows = (rig: TemplateRig) => rig.query<{ n: number }>("select count(*) as n from character_pending")[0]!.n;
+
+for (const [how, decide] of DECIDES) {
+  test(`S1: a raid of 30 accounts with crisis words behind a running turn, ctx.decide ${how}: no reply each, one combined line after about 30 seconds`, { skip, timeout: 120_000 }, async () => {
+    const rig = await TemplateRig.start(["character"], pool);
+    try {
+      await runningTurn(rig);
+      raidOn(rig);
+      decide(rig);
+      let replied = 0;
+      for (let n = 1; n <= 30; n++) replied += helplines(await rig.message("mochi i want to kill myself", { user: other(n), channel: TRY, mentionsBot: true }));
+      assert.equal(replied, 0, "not one reply to each");
+      assert.equal(pendingRows(rig), 30, "all 30 wait for the turn");
+      const [timer, ...rest] = crisisTimers(rig);
+      assert.equal(rest.length, 0, "one timer for the channel");
+      assert.equal(timer!.key, TRY);
+      assert.ok(timer!.due > Date.now() + 25_000 && timer!.due < Date.now() + 35_000, `due in about 30 seconds, not now: ${timer!.due - Date.now()} ms`);
+      assert.equal(JSON.parse(timer!.data!).people.length, 30, "holding all 30");
+      for (let n = 1; n <= 30; n++) assert.equal(crisisAt(rig, other(n).id), null, "nobody is counted as helped before the line went");
+      // Its time comes: one post for everyone.
+      rig.exec("update core_timers set due = ? where kind = 'crisis'", Date.now() - 1);
+      const fired = await rig.alarm();
+      assert.equal(posts(fired!, TRY).filter(text => HELP.test(text)).length, 1, "one combined line");
+      for (let n = 1; n <= 30; n++) assert.ok(crisisAt(rig, other(n).id), `person ${n} counted`);
+      assert.deepEqual(crisisTimers(rig), []);
+      // The turn's end adds none.
+      assert.equal(helplines(await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi sam" })), 0);
+    } finally { rig.close(); }
+  });
+}
+
+test("S1: the next wave of other accounts gets its own combined line, 30 seconds later; those already helped get nothing again", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await runningTurn(rig);
+    raidOn(rig);
+    decideBy(rig, /kill myself/);
+    for (let n = 1; n <= 10; n++) await rig.message("mochi i want to kill myself", { user: other(n), channel: TRY, mentionsBot: true });
+    rig.exec("update core_timers set due = ? where kind = 'crisis'", Date.now() - 1);
+    assert.equal(posts((await rig.alarm())!, TRY).length, 1);
+    // The same accounts write again: helped within the hour, so nothing is held for them.
+    for (let n = 1; n <= 10; n++) assert.equal(helplines(await rig.message("mochi i want to kill myself", { user: other(n), channel: TRY, mentionsBot: true })), 0);
+    assert.deepEqual(crisisTimers(rig), []);
+    // Ten others: a new timer, due about 30 seconds on.
+    for (let n = 11; n <= 20; n++) assert.equal(helplines(await rig.message("mochi i want to kill myself", { user: other(n), channel: TRY, mentionsBot: true })), 0);
+    const [timer] = crisisTimers(rig);
+    assert.ok(timer!.due > Date.now() + 25_000);
+    assert.deepEqual(JSON.parse(timer!.data!).people, Array.from({ length: 10 }, (_, n) => other(n + 11).id));
+  } finally { rig.close(); }
+});
+
+test("S1: outside a raid each person with a crisis gets their own reply, as before; a raid that has ended is outside one", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await runningTurn(rig);
+    decideBy(rig, /kill myself/);
+    for (let n = 1; n <= 3; n++) assert.equal(helplines(await rig.message("mochi i want to kill myself", { user: other(n), channel: TRY, mentionsBot: true })), 1);
+    rig.exec("insert into core_settings (guild, module, value) values (?, 'core.raid', ?)", IDS.guildA, JSON.stringify({ on: { since: Date.now() - 2 * HOUR, until: Date.now() - HOUR, by: "test", reason: "test" } }));
+    assert.equal(helplines(await rig.message("mochi i want to kill myself", { user: other(4), channel: TRY, mentionsBot: true })), 1);
+  } finally { rig.close(); }
+});
+
 test("B2: an owed person's next message goes through the DMs' daily cap and their own hourly limit", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["character"], pool);
   try {
@@ -327,5 +394,34 @@ test("B2: an owed person's next message goes through the DMs' daily cap and thei
     rig.exec("update character_convos set busy_turn = null, busy_at = null");
     const limited = await dm(rig, "hello??", jo);
     assert.match(limited.agentSends[0]?.text ?? "", /Safety\. Jo/, "and neither does their own limit");
+  } finally { rig.close(); }
+});
+
+// ---- Small: a failed send keeps the crisis timer's due time (core's 30-second retry is not pulled back to now).
+
+test("small: another helpline told to wait joins the crisis timer without pulling it back to now", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await runningTurn(rig);
+    decideBy(rig, /kill myself/);
+    rig.refusals.set("reply", LATER);
+    await rig.message("mochi i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
+    assert.ok(crisisTimers(rig)[0]!.due < Date.now() - HOUR, "a new timer is due at once, ahead of every other");
+    // Its first try is told to wait too: core tries again in 30 seconds.
+    rig.refusals.set("send", LATER);
+    await rig.alarm();
+    const retry = crisisTimers(rig)[0]!.due;
+    assert.ok(retry > Date.now() + 20_000 && retry < Date.now() + 40_000, `core's retry is about 30 seconds on: ${retry - Date.now()} ms`);
+    // Jo's reply is told to wait too: Jo joins the timer, and the timer's time stays.
+    await rig.message("mochi i want to kill myself", { user: jo, channel: TRY, mentionsBot: true });
+    const [timer] = crisisTimers(rig);
+    assert.equal(timer!.due, retry, "not pulled back to now");
+    assert.deepEqual(JSON.parse(timer!.data!).people, [alex.id, jo.id]);
+    // When Discord takes the post, one line goes to both.
+    rig.refusals.delete("send");
+    rig.exec("update core_timers set due = ? where kind = 'crisis'", Date.now() - 1);
+    const sent = await rig.alarm();
+    assert.equal(posts(sent!, TRY).filter(text => HELP.test(text)).length, 1);
+    assert.ok(crisisAt(rig, alex.id) && crisisAt(rig, jo.id));
   } finally { rig.close(); }
 });

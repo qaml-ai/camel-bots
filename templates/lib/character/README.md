@@ -36,7 +36,9 @@ or that the AI already flagged (its name in the middle of a message), is asked t
 decide only when the AI is told to wait or refuses. One that is a crisis gets the helpline line at once, as normal text, once
 an hour (the turn's end then adds none). A joke that has the words ("lol i want to die this boss is impossible") gets none when
 the AI says it is no crisis. The AI is not asked for a message with no crisis words, and its answer for the others is kept with
-the waiting message, so the turn that sends it doesn't ask again.
+the waiting message, so the turn that sends it doesn't ask again. In a raid (core's raid mode) the helpline is not a reply to
+each account: everyone who is a crisis joins the channel's `crisis` timer, and one combined line is posted in the channel
+about every 30 seconds (`RAID_LINE_MS` in `converse.ts`).
 
 Every answered message is checked for a **crisis** (any language), a **picture** ask and **hush** in the same decision.
 A crisis turn tells the character to step out of character, and the helpline line follows the answer, in small grey

@@ -97,8 +97,10 @@ export async function answer(ctx: Ctx, core: CharacterCore, place: Place, heard:
     await addPending(ctx, guild, convo.key, heard);
     // The turn's end sends it. If that agent event is lost, the turn counts as gone after STALE_MS, and the drain timer sends it.
     if (guild) await core.timers.set({ guild, kind: "drain", key: convo.key, when: STALE_MS + 15_000, sooner: true });
-    // A crisis gets the helpline now: normal text, once an hour, so the turn's end then adds none.
-    if (crisis) await crisisLine(ctx, core, convo, [heard.user!.id], place.helpline, BEFORE_ANSWER);
+    // A crisis gets the helpline now: normal text, once an hour, so the turn's end then adds none. In a raid, a combined line
+    // about every 30 seconds for all of them, rather than a reply to each account.
+    if (crisis && guild && (await core.raid.get(guild))) await raidLine(ctx, core, convo, [heard.user!.id]);
+    else if (crisis) await crisisLine(ctx, core, convo, [heard.user!.id], place.helpline, BEFORE_ANSWER);
     return { result: "queued" };
   }
   return sendTurn(ctx, core, place, { waiting: await listPending(ctx, guild, convo.key), fresh: [heard], stream, kind, known: person ? [person] : [] });
@@ -494,6 +496,10 @@ async function postJoinIn(core: CharacterCore, convo: Convo, event: AgentEvent, 
  */
 const CRISIS_FIRST = new Date(0);
 const CRISIS_GIVE_UP_MS = 10 * MINUTE;
+/** In a raid, the people with crisis words get one combined line about this often (a post in the channel, not a reply each). */
+const RAID_LINE_MS = 30_000;
+/** The most people one channel's crisis timer holds: the line is a post everyone in the channel sees, so a raid of thousands needs no more. */
+const CRISIS_PEOPLE_MAX = 200;
 
 /** The helpline line's words, and how soon the same person gets it again. */
 export interface Helpline { text: string; again: number }
@@ -541,12 +547,30 @@ export async function crisisLine(ctx: Ctx, core: CharacterCore, to: Pick<Convo, 
   const due = await owed(ctx, to.guild_id, people, Date.now() - how.again);
   if (!due.length || (await sendLine(ctx, core, to.guild_id, due, tell, how.text))) return;
   if (!to.guild_id) return oweCrisis(ctx, due, Date.now());
-  // The channel has one timer: whoever it already waits to send the line to stays, and it keeps its earliest start.
-  const [row] = await ctx.sql.query<{ data: string | null }>(
-    "select data from core_timers where module = ? and guild = ? and kind = 'crisis' and key = ?", core.id, to.guild_id, to.channel_id);
+  await holdLine(ctx, core, to, due, CRISIS_FIRST);
+}
+
+/**
+ * In a raid: the line for these people (their message waits behind a running turn) is not a reply to each of them, but the
+ * channel's `crisis` timer, due in RAID_LINE_MS from its first, with everyone who writes meanwhile in it: one combined line.
+ */
+async function raidLine(ctx: Ctx, core: CharacterCore, to: Pick<Convo, "guild_id" | "channel_id">, people: readonly string[]): Promise<void> {
+  const due = await owed(ctx, to.guild_id, people, Date.now() - BEFORE_ANSWER.again);
+  if (due.length) await holdLine(ctx, core, to, due, new Date(Date.now() + RAID_LINE_MS));
+}
+
+/**
+ * Give the channel's `crisis` timer these people to send the line to. The channel has one timer: whoever it already waits to
+ * send the line to stays, it keeps its earliest start, and its due time (a timer in core's 30-second retry is not pulled
+ * back to now by every failed send); a new one is due at `first`.
+ */
+async function holdLine(ctx: Ctx, core: CharacterCore, to: Pick<Convo, "guild_id" | "channel_id">, due: readonly string[], first: Date): Promise<void> {
+  const [row] = await ctx.sql.query<{ data: string | null; due: number }>(
+    "select data, due from core_timers where module = ? and guild = ? and kind = 'crisis' and key = ?", core.id, to.guild_id, to.channel_id);
   const earlier = jsonOf<{ people?: string[]; since?: number } | null>(row?.data ?? null, null);
-  const data = { people: [...new Set([...(earlier?.people ?? []), ...due])], since: Math.min(earlier?.since ?? Infinity, Date.now()) };
-  await core.timers.set({ guild: to.guild_id, kind: "crisis", key: to.channel_id, when: CRISIS_FIRST, sooner: true, data });
+  const people = [...new Set([...(earlier?.people ?? []), ...due])].slice(0, CRISIS_PEOPLE_MAX);
+  const data = { people, since: Math.min(earlier?.since ?? Infinity, Date.now()) };
+  await core.timers.set({ guild: to.guild_id, kind: "crisis", key: to.channel_id, when: row ? new Date(row.due) : first, sooner: true, data });
 }
 
 /** The `crisis` timer: a line that was told to wait is posted in the channel, until it goes, or CRISIS_GIVE_UP_MS. */
