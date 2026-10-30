@@ -1,4 +1,8 @@
-/** Referral attribution, grants and refunds. Team pairs are separate; reservations include them in the budget. */
+/**
+ * Referral attribution, grants and refunds (docs/referrals.md), for noticing farming early: claims a day, the top
+ * referrers this month with how many of their friends never messaged camel-builder or published a bot, and the budget
+ * used. Team pairs are counted apart; reservations include them in the budget.
+ */
 import type { Db } from "../db.ts";
 import { creditsOf } from "../app/credit-skus.ts";
 import { DUE_SQL, type ReferralMode } from "../app/referrals.ts";
@@ -8,17 +12,21 @@ export interface ReferralSettings { mode: ReferralMode; monthlyUsd: number }
 export const DEFAULT_REFERRALS: ReferralSettings = { mode: "off", monthlyUsd: 500 };
 interface ReferralDetail {
   friend: string; friend_name: string; referrer: string; referrer_name: string; state: string;
-  claimed_at: Date; friend_deferred: boolean; friend_month: string | null; friend_granted_at: Date | null;
-  qualified_at: Date | null; qualified_by: string | null; referrer_month: string | null;
-  referrer_granted_at: Date | null; voided_at: Date | null; void_reason: string | null; others_count: number;
+  claimed_at: Date; friend_month: string | null; friend_granted_at: Date | null; referrer_month: string | null;
+  referrer_granted_at: Date | null; voided_at: Date | null; void_reason: string | null;
   friend_refunded_at: Date | null; friend_refund_amount: string | null;
   referrer_refunded_at: Date | null; referrer_refund_amount: string | null;
 }
-const METRICS = ["codes", "claims", "refused", "friend_grants", "friend_deferred", "deferred_grants", "qualified_reach", "qualified_purchase", "referrer_grants", "capped", "expired", "void", "credits_granted", "credits_refunded"] as const;
+const METRICS = ["codes", "claims", "refused", "friend_grants", "referrer_grants", "capped", "void", "credits_granted", "credits_refunded"] as const;
+/** Whether friend `f` (a users row's id column) ever messaged camel-builder (the web, DMs, ChatGPT), as after-signin's `built` reads it. */
+const MESSAGED_SQL = (f: string) => `(exists (select 1 from builder_daily d where d.owner = ${f}) or exists (select 1 from builder_sends s where s.source <> 'heal' and s.owner = ${f})
+  or exists (select 1 from builder_dm_turns t where t.owner = ${f}))`;
+/** Whether friend `f` has a published bot (a version released, as FIRST_LIVE_SQL). */
+const PUBLISHED_SQL = (f: string) => `exists (select 1 from app_bots b join bot_versions v using (bot) where b.owner = ${f})`;
 const empty = () => ({ ...Object.fromEntries(METRICS.map(key => [key, 0])) as Record<typeof METRICS[number], number>, refused_by_reason: {} as Record<string, number> });
 const pairTeam = `(${TEAM_SQL("r.referrer")} or ${TEAM_SQL("r.friend")})`;
 
-/** Today's UTC bucket is partial. Terminal states have no transition time: capped uses qualified_at, expired day 14. */
+/** Today's UTC bucket is partial. Capped counts on its claim's day (a claim is capped or paid as it's made). */
 export async function referralsReport(db: Db, team: string[], days = 30, settings = DEFAULT_REFERRALS, user?: string, now = new Date()) {
   const end = new Date(now); end.setUTCHours(0, 0, 0, 0); end.setUTCDate(end.getUTCDate() + 1);
   const start = new Date(end); start.setUTCDate(start.getUTCDate() - days);
@@ -30,14 +38,9 @@ export async function referralsReport(db: Db, team: string[], days = 30, setting
         'refused', 1, coalesce(e.detail->>'reason', 'unknown') from ops_events e where e.kind = 'referral_refused'
       union all select e.at, ${pairTeam}, e.kind, e.n, null from referrals r cross join lateral (values
         (r.claimed_at, 'claims', 1::bigint),
-        (r.claimed_at, 'friend_deferred', case when r.friend_deferred then 1 else 0 end),
         (r.friend_granted_at, 'friend_grants', 1),
-        (r.friend_granted_at, 'deferred_grants', case when r.friend_deferred then 1 else 0 end),
-        (r.qualified_at, 'qualified_reach', case when r.qualified_by = 'reach' then 1 else 0 end),
-        (r.qualified_at, 'qualified_purchase', case when r.qualified_by = 'purchase' then 1 else 0 end),
         (r.referrer_granted_at, 'referrer_grants', 1),
-        (r.qualified_at, 'capped', case when r.state = 'capped' then 1 else 0 end),
-        (r.claimed_at + interval '14 days', 'expired', case when r.state = 'expired' then 1 else 0 end),
+        (r.claimed_at, 'capped', case when r.state = 'capped' then 1 else 0 end),
         (r.voided_at, 'void', 1),
         (r.friend_granted_at, 'credits_granted', 500), (r.referrer_granted_at, 'credits_granted', 500),
         (r.friend_refunded_at, 'refund_micro', coalesce(r.friend_refund_amount, 0)),
@@ -46,30 +49,31 @@ export async function referralsReport(db: Db, team: string[], days = 30, setting
     ) select to_char(at at time zone 'utc', 'YYYY-MM-DD') as day, team, kind, reason, sum(n) as n
       from events where at >= $2 and at < $3 and n > 0 group by 1, 2, 3, 4`, [team, start, end]),
     db.query(`select
+      (select count(*) from referrals x where x.state <> 'void' and x.claimed_at >= $4)::int as referred,
+      (select count(*) from referrals x where x.state <> 'void' and x.claimed_at >= $4 and not ${MESSAGED_SQL("x.friend")})::int as never_messaged,
+      (select count(*) from referrals x where x.state <> 'void' and x.claimed_at >= $4 and not ${PUBLISHED_SQL("x.friend")})::int as never_published,
       count(*) filter (where friend_month = $2)::int + count(*) filter (where referrer_month = $2)::int as reserved_sides,
       count(*) filter (where ($3 = 'on' or ($3 = 'team' and ${TEAM_SQL("r.referrer")}))
         and (${DUE_SQL("'friend'")} or (${DUE_SQL("'referrer'")} and
           (select count(*) from referrals c where c.referrer = r.referrer and c.referrer_month = $2) < 10)))::int as waiting_for_budget
-      from referrals r`, [team, month, settings.mode]),
+      from referrals r`, [team, month, settings.mode, start]),
     db.query(`with current as (select * from referrals where
         (claimed_at >= $2::date::timestamp at time zone 'utc' and claimed_at < $3)
         or (referrer_granted_at >= $2::date::timestamp at time zone 'utc' and referrer_granted_at < $3)
-        or (state = 'capped' and qualified_at >= $2::date::timestamp at time zone 'utc' and qualified_at < $3)),
-      shared as (select r.referrer from referrals r cross join lateral jsonb_array_elements_text(coalesce(r.signals->'others', '[]')) o(id)
-        group by r.referrer, o.id having count(distinct r.friend) >= 2)
+),
+      friends as (select f.referrer, f.friend, ${MESSAGED_SQL("f.friend")} as messaged, ${PUBLISHED_SQL("f.friend")} as published
+        from referrals f where f.state <> 'void' and f.referrer in (select referrer from current))
       select u.id, u.name, ${TEAM_SQL("u.id")} as team,
         count(*) filter (where r.claimed_at >= $2::date::timestamp at time zone 'utc' and r.claimed_at < $3)::int as friends_claimed,
         count(*) filter (where r.referrer_granted_at >= $2::date::timestamp at time zone 'utc' and r.referrer_granted_at < $3)::int as granted,
-        count(*) filter (where r.state = 'capped' and r.qualified_at >= $2::date::timestamp at time zone 'utc' and r.qualified_at < $3)::int as capped,
-        (select count(*) from referrals f where f.referrer = u.id and not exists(select 1 from app_bots b where b.owner = f.friend)) >= 5 as no_bot_friends,
-        exists(select 1 from shared s where s.referrer = u.id) as shared_others,
-        exists(select 1 from ops_events e where e.kind = 'referral_refused' and e.at >= $2::date::timestamp at time zone 'utc'
-          and e.at < $3 and e.detail->>'referrer' = u.id and e.detail->>'reason' in ('same_email','same_visitor')) as refused_same
+        count(*) filter (where r.state = 'capped' and r.claimed_at >= $2::date::timestamp at time zone 'utc' and r.claimed_at < $3)::int as capped,
+        (select count(*) from friends f where f.referrer = u.id)::int as friends_all_time,
+        (select count(*) from friends f where f.referrer = u.id and not f.messaged)::int as friends_never_messaged,
+        (select count(*) from friends f where f.referrer = u.id and not f.published)::int as friends_never_published
       from current r join users u on u.id = r.referrer group by u.id order by friends_claimed desc, u.id limit 20`, [team, month, end]),
     user ? db.query<ReferralDetail>(`select r.friend, f.name as friend_name, r.referrer, u.name as referrer_name, r.state, r.claimed_at,
-      r.friend_deferred, r.friend_month::text, r.friend_granted_at, r.qualified_at, r.qualified_by,
+      r.friend_month::text, r.friend_granted_at,
       r.referrer_month::text, r.referrer_granted_at, r.voided_at, r.void_reason,
-      jsonb_array_length(coalesce(r.signals->'others', '[]')) as others_count,
       r.friend_refunded_at, r.friend_refund_amount, r.referrer_refunded_at, r.referrer_refund_amount
       from referrals r join users f on f.id = r.friend join users u on u.id = r.referrer
       where r.friend = $1 or r.referrer = $1 order by r.claimed_at desc, r.friend`, [user]) : null,
@@ -90,11 +94,20 @@ export async function referralsReport(db: Db, team: string[], days = 30, setting
   const reservedCredits = budget.rows[0].reserved_sides * 500;
   return {
     days, rows, summary,
+    // Of the accounts referred in these days (void left out): how many never messaged camel-builder, and never
+    // published a bot. Real friends mostly do one; farmed accounts mostly do neither.
+    referred: { accounts: budget.rows[0].referred, never_messaged: budget.rows[0].never_messaged, never_published: budget.rows[0].never_published,
+      never_messaged_pct: pct(budget.rows[0].never_messaged, budget.rows[0].referred), never_published_pct: pct(budget.rows[0].never_published, budget.rows[0].referred) },
     month: { month, mode: settings.mode, reserved_credits: reservedCredits, budget_credits: settings.monthlyUsd * 100, waiting_for_budget: budget.rows[0].waiting_for_budget },
-    top_referrers: top.rows.map(({ no_bot_friends, shared_others, refused_same, team, ...row }) => ({ ...row, flags: [no_bot_friends && "no_bot_friends", shared_others && "shared_others", refused_same && "refused_same", team && "team"].filter(Boolean) })),
+    // A referrer with 5 or more friends, most of whom never messaged camel-builder, looks like accounts made for the
+    // credits (`idle_friends`): a review signal only, for `scripts/ops.ts referral void`.
+    top_referrers: top.rows.map(({ team, ...row }) => ({ ...row,
+      flags: [row.friends_all_time >= 5 && row.friends_never_messaged * 2 > row.friends_all_time && "idle_friends", team && "team"].filter(Boolean) })),
     ...(person ? { user: { id: user, as_referrer: person.rows.filter(row => row.referrer === user).map(refundCredits), as_friend: person.rows.filter(row => row.friend === user).map(refundCredits) } } : {}),
   };
 }
+
+const pct = (n: number, of: number) => of ? Math.round(n * 1000 / of) / 10 : null;
 
 function refundCredits(row: ReferralDetail) {
   return { ...row, friend_refund_credits: creditsOf(Number(row.friend_refund_amount ?? 0)), referrer_refund_credits: creditsOf(Number(row.referrer_refund_amount ?? 0)) };

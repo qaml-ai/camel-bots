@@ -429,10 +429,10 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
   define({
     name: "referrals", title: "Referrals",
     description: "Referral codes, claims, refusals by reason, grants and refunds per UTC day; team pairs counted apart. " +
-      "This month's reserved credits and budget, waiting referrals, and at most 20 top referrers with review flags. " +
+      "This month's reserved credits and budget, waiting referrals, how many referred accounts never messaged camel-builder or published a bot, " +
+      "and at most 20 top referrers with those counts and review flags (idle_friends: 5+ friends, most never messaged). " +
       "Optional user id returns their referrals in both roles across all time. Credits are whole charged cents; " +
-      "refunds count when finished. Capped counts use qualification day; expired counts use the claim's day 14. " +
-      "Refusals are kept for 14 days. Flags are review signals, never automatic blocks. No emails or visitor ids.",
+      "refunds count when finished. Refusals are kept for 14 days. Flags are review signals, never automatic blocks. No emails.",
     input: z.object({
       days: z.number().int().min(1).max(90).default(30),
       user: z.string().min(1).optional().describe("camelBots user id"),

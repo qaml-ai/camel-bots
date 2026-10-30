@@ -34,9 +34,9 @@ export function ReferralsView({ data }: { data: Referrals }) {
         }}>{copied ? copy.copied : copy.copy}</Button>
         {failed ? <p role="alert">Couldn't copy link.</p> : null}
       </section>
-      <ol className="list-decimal space-y-2 pl-5">{copy.steps.map(step => <li key={step}>{step}</li>)}</ol>
+      {copy.steps.map(step => <p key={step} className="text-sm text-muted-foreground">{step}</p>)}
       <div className="grid gap-2 rounded-lg border border-input p-4">
-        <p>{copy.waiting(data.waiting)}</p><p>{copy.month(data.thisMonth)}</p><p>{copy.total(data.totalCredits)}</p>
+        <p>{copy.month(data.thisMonth)}</p><p>{copy.total(data.totalCredits)}</p>
       </div>
       {data.thisMonth >= data.cap ? <p>{copy.cap(referralDate(data.resetsOn))}</p> : null}
       {data.friends.length ? <ul className="divide-y divide-input">{data.friends.map((friend, index) =>

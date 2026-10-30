@@ -39,21 +39,9 @@ async function fixture(overrides: Partial<ReferralsOptions> = {}) {
   const service = new Referrals({ db, credits, mode: "on", team: [], monthlyUsd: 100000, now: () => now, onReward: event => events.push(event), ...overrides });
   const referrer = await person(100, { live: true });
   const code = (await service.codeFor(referrer))!;
-  const claim = async (friend: string, changes: Partial<ReferralClaim> = {}) => service.claim({ friend, code, isNew: true, visitor: null, email: `${friend}@example.org`, verifiedEmail: true, ...changes });
+  const claim = async (friend: string, changes: Partial<ReferralClaim> = {}) => service.claim({ friend, code, isNew: true, email: `${friend}@example.org`, verifiedEmail: true, ...changes });
   return { service, referrer, code, claim, events, time: (value: Date) => { now = value; } };
 }
-async function reach(friend: string, people: string[], at = new Date(START.getTime() + 1000)) {
-  const bot = await live(friend);
-  const day = at.toISOString().slice(0, 10);
-  await db.query("insert into ops_event_days(day,through) values($1,$2) on conflict do nothing", [day, at]);
-  for (const user of people) await db.query("insert into ops_event_people(day,bot,user_id,last_at) values($1,$2,$3,$4)", [day, bot, user, at]);
-}
-async function qualify(friend: string) { await db.query("update referrals set state='qualified',qualified_at=$2,qualified_by='reach' where friend=$1", [friend, START]); }
-async function purchase(friend: string, extra = "", at = new Date(START.getTime() + 1000)) {
-  await db.query(`insert into credit_purchases(entitlement,owner,sku,product,type,starts_at,received_at${extra ? ',' + extra.split('=')[0] : ''})
-    values($1,$2,'test','pack500',1,$3,$3${extra ? ',' + extra.split('=')[1] : ''})`, [randomUUID(), friend, at]);
-}
-
 test("codes are idempotent, case insensitive and require a live referrer at claim time", async () => {
   const f = await fixture();
   assert.equal(await f.service.codeFor(f.referrer), f.code);
@@ -67,7 +55,7 @@ test("codes are idempotent, case insensitive and require a live referrer at clai
   assert.equal(await row(nobody), undefined);
 });
 
-test("self, unknown, disabled, normalised email and shared visitor claims are refused", async () => {
+test("self, unknown, disabled and normalised-email claims are refused", async () => {
   const f = await fixture();
   await f.claim(f.referrer);
   assert.equal(await row(f.referrer), undefined);
@@ -82,18 +70,9 @@ test("self, unknown, disabled, normalised email and shared visitor claims are re
   await db.query("update users set contact_email='someone+owner@example.org', contact_email_verified_at=now() where id=$1", [f.referrer]);
   await f.claim(friend, { email: "Someone+friend@example.org" });
   assert.equal(await row(friend), undefined);
-  for (const source of ["visitor_id", "active_visitor_id", "event"]) {
-    const visitor = randomUUID();
-    await db.query("insert into bot_journey_visitors(visitor_id,analytics_consent,ads_consent) values($1,'unknown','unknown')", [visitor]);
-    if (source === "event") await db.query("insert into bot_journey_events(event_id,user_id,visitor_id,name,payload) values($1,$2,$3,'bot_created','{}')", [randomUUID(), f.referrer, visitor]);
-    else await db.query(`insert into bot_journey_accounts(user_id,account_ref,${source},signup_at,analytics_consent,ads_consent)
-      values($1,$2,$3,$4,'unknown','unknown') on conflict(user_id) do update set ${source}=$3`, [f.referrer, randomUUID(), visitor, START]);
-    await f.claim(friend, { visitor });
-    assert.equal(await row(friend), undefined);
-  }
   const reasons = (await db.query("select detail->>'reason' as reason from ops_events where kind='referral_refused'")).rows.map(r => r.reason);
-  for (const reason of ["self", "unknown_code", "same_email", "same_visitor"]) assert.ok(reasons.includes(reason));
-  const attributed = await db.query("select detail from ops_events where kind='referral_refused' and detail->>'reason' in ('same_email','same_visitor')");
+  for (const reason of ["self", "unknown_code", "same_email"]) assert.ok(reasons.includes(reason));
+  const attributed = await db.query("select detail from ops_events where kind='referral_refused' and detail->>'reason' = 'same_email'");
   assert.ok(attributed.rows.length >= 2);
   assert.ok(attributed.rows.every(r => r.detail.referrer === f.referrer), "refusals keep attribution without a successful claim");
 });
@@ -109,32 +88,25 @@ test("only new accounts or Discord-made accounts under 24 hours with no prior se
   }
 });
 
-test("young accounts and unverified emails wait; ordinary friends get exactly one grant", async () => {
+test("a new friend's claim pays both sides once, with their keys; a second claim and a round post nothing more", async () => {
   const f = await fixture();
-  for (const [age, verifiedEmail] of [[10, true], [100, false]] as const) {
-    const friend = await person(age);
-    await f.claim(friend, { verifiedEmail });
-    assert.equal((await row(friend)).friend_deferred, true);
-    assert.equal(balance(friend), 0);
-    await qualify(friend); await f.service.round();
-    assert.equal(balance(friend), 500);
-  }
-  const friend = await person();
-  await f.claim(friend, { code: f.code.toLowerCase() });
-  assert.equal(balance(friend), 500);
+  const friend = await person(1);
+  await f.claim(friend, { code: f.code.toLowerCase(), verifiedEmail: false, email: null });
+  assert.equal(balance(friend), 500); assert.equal(balance(f.referrer), 500);
+  assert.equal((await row(friend)).state, "granted");
   await f.claim(friend);
   await db.query("update referrals set friend_granted_at=null where friend=$1", [friend]);
   await f.service.round();
-  assert.equal(grants(friend).length, 1);
+  assert.equal(grants(friend).length, 1); assert.equal(grants(f.referrer).length, 1);
   assert.equal(grants(friend)[0].key, `referral:${friend}:friend`);
+  assert.equal(grants(f.referrer)[0].key, `referral:${friend}:referrer`);
+  assert.deepEqual(f.events.map(e => [e.monthCount, e.capped]), [[1, false]]);
 });
 
-test("off records and qualifies; turning on pays, and team covers the referrer only", async () => {
+test("off records claims and pays nothing; team covers the referrer only; turning it on pays what waited", async () => {
   const f = await fixture({ mode: "off" });
   const friend = await person();
   await f.claim(friend);
-  await reach(friend, ["one", "two", "three"]);
-  f.time(new Date(START.getTime() + DAY));
   await f.service.round();
   assert.equal((await row(friend)).state, "qualified");
   assert.equal(balance(friend), 0);
@@ -148,62 +120,11 @@ test("off records and qualifies; turning on pays, and team covers the referrer o
   assert.equal(f.service.covered("outsider"), true);
 });
 
-test("reach needs three distinct others in the claim window and records their ids", async () => {
-  const f = await fixture({ mode: "off" });
-  const friend = await person(); await f.claim(friend);
-  await reach(friend, [friend, f.referrer, "one", "two"]);
-  await reach(friend, ["old"], new Date(START.getTime() - 1000));
-  f.time(new Date(START.getTime() + DAY));
-  await f.service.round(); assert.equal((await row(friend)).state, "pending");
-  await reach(friend, ["one", "three"]);
-  await f.service.round();
-  assert.equal((await row(friend)).qualified_by, "reach");
-  assert.deepEqual((await row(friend)).signals.others, ["one", "three", "two"]);
-});
-
-test("a real post-claim purchase qualifies; test, refunded, team and old purchases do not; purchase wins", async () => {
-  const f = await fixture({ mode: "off" });
-  for (const kind of ["real", "test", "deleted", "team", "old", "pw", "both"]) {
-    const friend = await person(100, kind === "pw" ? { id: `pw_${randomUUID()}` } : {});
-    await f.claim(friend);
-    if (kind === "team") f.service.options.team.push(friend);
-    await purchase(friend, kind === "test" ? "test=true" : kind === "deleted" ? "deleted=true" : "", kind === "old" ? new Date(START.getTime() - 1000) : undefined);
-    if (kind === "both") await reach(friend, ["one", "two", "three"]);
-    f.time(new Date(START.getTime() + DAY));
-    await f.service.round();
-    assert.equal((await row(friend)).qualified_by, ["real", "both"].includes(kind) ? "purchase" : null, kind);
-    f.time(START);
-  }
-});
-
-test("pack qualification uses Discord creation time rather than when reconciliation received it", async () => {
-  const f = await fixture({ mode: "off" });
-  for (const offset of [-DAY, 0, 1000]) {
-    const friend = await person(); await f.claim(friend);
-    const entitlement = String((BigInt(START.getTime() + offset) - 1420070400000n) << 22n | BigInt(++sequence));
-    await db.query("insert into credit_purchases(entitlement,owner,sku,product,type,received_at) values($1,$2,'test','pack500',1,$3)",
-      [entitlement, friend, new Date(START.getTime() + DAY)]);
-    f.time(new Date(START.getTime() + 2 * DAY)); await f.service.round();
-    assert.equal((await row(friend)).qualified_by, offset > 0 ? "purchase" : null);
-    f.time(START);
-  }
-});
-
-test("day 14 expires a pending referral without paying a deferred friend; late rounds still check the window", async () => {
-  const f = await fixture();
-  const expired = await person(10); await f.claim(expired);
-  const active = await person(10); await f.claim(active); await reach(active, ["one", "two", "three"]);
-  const late = await person(10); await f.claim(late); await reach(late, ["one", "two", "three"], new Date(START.getTime() + 14 * DAY));
-  f.time(new Date(START.getTime() + 14 * DAY)); await f.service.round();
-  assert.equal((await row(expired)).state, "expired"); assert.equal(balance(expired), 0);
-  assert.equal((await row(active)).state, "granted");
-  assert.equal((await row(late)).state, "expired");
-});
-
 test("two nodes reserve exactly ten rewards and cap the rest permanently, without blocking friend grants", async () => {
-  const f = await fixture();
+  const f = await fixture({ mode: "off" });
   const friends: string[] = [];
-  for (let i = 0; i < 12; i++) { const friend = await person(); friends.push(friend); await f.claim(friend); await qualify(friend); }
+  for (let i = 0; i < 12; i++) { const friend = await person(); friends.push(friend); await f.claim(friend); }
+  f.service.options.mode = "on";
   const other = new Referrals({ ...f.service.options, db: pool() });
   await Promise.all([f.service.round(), other.round()]);
   const rows = (await db.query("select * from referrals where referrer=$1", [f.referrer])).rows;
@@ -225,15 +146,14 @@ test("budget counts both reservations; waiting grants move to next month oldest 
     const friend = await person(); friends.push(friend); await f.claim(friend);
     await db.query("update referrals set claimed_at=$2 where friend=$1", [friend, new Date(`2027-01-02T12:0${i}:00Z`)]);
   }
-  assert.deepEqual(friends.map(balance), [500, 500, 0, 0]);
-  f.time(new Date("2027-02-01T00:00:00Z"));
-  // Qualified referrals retain both sides' due grants when budget delays them past day 14.
-  for (const friend of friends.slice(2)) await qualify(friend);
-  await f.service.round();
-  assert.equal(balance(friends[2]), 500);
-  assert.equal((await row(friends[2])).state, "granted");
-  assert.equal(balance(friends[3]), 0);
+  // $10 is two grants: the first friend's and their referrer's; the rest wait.
+  assert.deepEqual(friends.map(balance), [500, 0, 0, 0]);
   assert.equal(balance(f.referrer), 500);
+  f.time(new Date("2027-02-01T00:00:00Z"));
+  await f.service.round();
+  assert.deepEqual(friends.map(balance), [500, 500, 0, 0]);
+  assert.equal((await row(friends[1])).state, "granted");
+  assert.equal(balance(f.referrer), 1000);
 });
 
 test("a failed grant keeps its budget reservation and retries the same key once", async () => {
@@ -250,7 +170,7 @@ test("a failed grant keeps its budget reservation and retries the same key once"
 
 test("void refunds both sides once, limits recovery to the balance, and no round revives it", async () => {
   const f = await fixture(); const friend = await person();
-  await f.claim(friend); await qualify(friend); await f.service.round();
+  await f.claim(friend); await f.service.round();
   // Real use would spend this balance; setting the fake's balance models it without a negative adjustment call.
   camelRun.endUser(friend).balance = microOfCredits(125);
   await f.service.void(friend, "abuse");
@@ -278,7 +198,7 @@ test("void replays a reserved grant after a crash and never takes a later purcha
 test("two nodes cannot reserve more than the global budget", async () => {
   const f = await fixture({ monthlyUsd: 10, mode: "off" });
   const friends: string[] = [];
-  for (let i = 0; i < 4; i++) { const friend = await person(); friends.push(friend); await f.claim(friend); await qualify(friend); }
+  for (let i = 0; i < 4; i++) { const friend = await person(); friends.push(friend); await f.claim(friend); }
   f.service.options.mode = "on";
   const other = new Referrals({ ...f.service.options, db: pool() });
   await Promise.all([f.service.round(), other.round()]);
@@ -307,7 +227,7 @@ test("a posted grant with a lost answer is replayed without another credit entry
 
 test("a new month's claim leaves budget for older waiting rewards", async () => {
   const f = await fixture({ monthlyUsd: 10, mode: "off" });
-  const older = await person(); await f.claim(older); await qualify(older);
+  const older = await person(); await f.claim(older);
   f.time(new Date("2027-03-01T00:00:00Z")); f.service.options.mode = "on";
   const newer = await person(); await f.claim(newer);
   assert.equal(balance(newer), 0);
@@ -319,7 +239,7 @@ test("a new month's claim leaves budget for older waiting rewards", async () => 
 
 test("the ops void route requires the operator token and refunds both full grants", async () => {
   const f = await fixture(); const friend = await person();
-  await f.claim(friend); await qualify(friend); await f.service.round();
+  await f.claim(friend); await f.service.round();
   const handler = opsHandler({ db, token: "test-operator", referrals: f.service });
   const request = (authorized: boolean) => new Request("https://bots.example/ops/referral/void", { method: "POST",
     headers: { "content-type": "application/json", ...(authorized ? { authorization: "Bearer test-operator" } : {}) },
@@ -329,22 +249,6 @@ test("the ops void route requires the operator token and refunds both full grant
   assert.equal((await handler(request(true)))?.status, 200);
   assert.equal(balance(friend), 0); assert.equal(balance(f.referrer), 0);
   assert.equal(Number((await row(friend)).friend_refund_amount), microOfCredits(500));
-});
-
-test("a friend promised credits at sign-up is paid once covered even after the referral expired; the referrer isn't", async () => {
-  const f = await fixture({ mode: "off" });
-  const friend = await person();
-  await f.claim(friend);
-  f.time(new Date(START.getTime() + 15 * DAY));
-  await f.service.round();
-  assert.equal((await row(friend)).state, "expired");
-  f.service.options.mode = "on";
-  await f.service.round();
-  await f.service.round();
-  assert.equal(balance(friend), 500);
-  assert.equal(grants(friend).length, 1);
-  assert.equal(balance(f.referrer), 0);
-  assert.equal((await row(friend)).state, "expired");
 });
 
 function noticeFixture() {
@@ -362,7 +266,7 @@ test("reward notices claim once across rounds and two instances, with the effect
   const f = await fixture({ notices: sent.notices });
   await db.query("update users set email='discord@example.com',contact_email='added@example.com',contact_email_verified_at=now() where id=$1", [f.referrer]);
   const friend = await person();
-  await f.claim(friend); await qualify(friend);
+  await f.claim(friend);
   const other = new Referrals(f.service.options);
   await Promise.all([f.service.round(), other.round()]);
   await f.service.round();
@@ -377,7 +281,7 @@ test("reward notices claim once across rounds and two instances, with the effect
 test("opt-out is marked without sending; missing transports mark nothing", async () => {
   const sent = noticeFixture();
   const f = await fixture();
-  const friend = await person(); await f.claim(friend); await qualify(friend); await f.service.round();
+  const friend = await person(); await f.claim(friend); await f.service.round();
   assert.equal((await row(friend)).referrer_notified_at, null);
   await db.query("update users set notify_referrals=false where id=$1", [f.referrer]);
   f.service.options.notices = sent.notices;
@@ -392,10 +296,10 @@ test("opt-out is marked without sending; missing transports mark nothing", async
 test("no email means DM only; a failed notice is not retried and does not prevent the other channel", async () => {
   const sent = noticeFixture();
   const f = await fixture({ notices: sent.notices });
-  const friend = await person(); await f.claim(friend); await qualify(friend); await f.service.round();
+  const friend = await person(); await f.claim(friend); await f.service.round();
   assert.equal(sent.dms.length, 1); assert.equal(sent.emails.length, 0);
   await db.query("update users set email='friend@example.com' where id=$1", [f.referrer]);
-  const second = await person(); await f.claim(second); await qualify(second);
+  const second = await person(); await f.claim(second);
   let attempts = 0;
   sent.notices.dm = async () => { attempts++; throw new Error("DM unavailable"); };
   await f.service.round(); await f.service.round();
@@ -407,7 +311,7 @@ test("the tenth notice names next month; capped and uncovered referrals send not
   const f = await fixture({ notices: sent.notices });
   const friends: string[] = [];
   for (let i = 0; i < 11; i++) {
-    const friend = await person(); friends.push(friend); await f.claim(friend); await qualify(friend);
+    const friend = await person(); friends.push(friend); await f.claim(friend);
   }
   await f.service.round();
   assert.equal(sent.dms.length, 10);
@@ -428,7 +332,7 @@ test("the tenth notice names next month; capped and uncovered referrals send not
 test("a budget-delayed reward carries the last-month suffix", async () => {
   const sent = noticeFixture();
   const f = await fixture({ notices: sent.notices, monthlyUsd: 0 });
-  const friend = await person(); await f.claim(friend); await qualify(friend); await f.service.round();
+  const friend = await person(); await f.claim(friend); await f.service.round();
   assert.equal(sent.dms.length, 0);
   f.time(new Date("2026-11-01T12:00:00Z")); f.service.options.monthlyUsd = 100;
   await f.service.round();
@@ -439,8 +343,7 @@ test("summary counts reservations, limits newest names, hides void, and gates fr
   const f = await fixture();
   const friend = await person(1); await f.claim(friend);
   const first = await f.service.summary(friend, "https://bots.example");
-  assert.deepEqual(first.invitedBy, { name: f.referrer, credits: "deferred" });
-  await qualify(friend); await f.service.round();
+  assert.deepEqual(first.invitedBy, { name: f.referrer, credits: "granted" });
   const summary = await f.service.summary(f.referrer, "https://bots.example");
   assert.equal(summary.thisMonth, 1); assert.equal(summary.totalCredits, 500);
   assert.deepEqual(summary.friends, [{ name: friend, status: "granted" }]);
@@ -483,7 +386,7 @@ test("summary shows the newest 50 names, keeps monthly reservations, and separat
 
 test("a prior-month reservation paid later still gets the last-month suffix", async () => {
   const f = await fixture();
-  const friend = await person(); await f.claim(friend); await qualify(friend); await f.service.round();
+  const friend = await person(); await f.claim(friend); await f.service.round();
   await db.query("update referrals set referrer_granted_at='2026-11-01T12:00:00Z' where friend=$1", [friend]);
   const sent = noticeFixture();
   f.service.options.notices = sent.notices;

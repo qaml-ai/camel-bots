@@ -21,67 +21,66 @@ async function referral(db: Db, friend: string, referrer = "owner", fields: Reco
   await db.query(`insert into referrals(${Object.keys(values).join(",")}) values(${Object.keys(values).map((_, i) => `$${i + 1}`).join(",")})`, Object.values(values));
 }
 
-test("UTC buckets count lifecycle dates, deferred grants, refusals and completed refunds; team pairs stay apart", async () => {
+test("UTC buckets count grants, capped, void, refusals and completed refunds; team pairs stay apart", async () => {
   const db = await world();
-  await referral(db, "paid", "owner", { state: "granted", friend_granted_at: "2026-10-27T23:59:00-01:00", qualified_at: "2026-10-28T13:00Z", qualified_by: "reach", referrer_granted_at: "2026-10-29T10:00Z", friend_month: "2026-10-01", referrer_month: "2026-10-01" });
-  await referral(db, "deferred", "owner", { state: "qualified", friend_deferred: true, qualified_at: "2026-10-29T09:00Z", qualified_by: "purchase", friend_granted_at: "2026-10-29T09:00Z", friend_month: "2026-10-01" });
-  await referral(db, "capped", "owner", { state: "capped", qualified_at: "2026-10-28T10:00Z", qualified_by: "reach" });
-  await referral(db, "expired", "owner", { state: "expired", claimed_at: "2026-10-14T12:00Z", friend_deferred: true });
+  await referral(db, "paid", "owner", { state: "granted", friend_granted_at: "2026-10-27T23:59:00-01:00", referrer_granted_at: "2026-10-29T10:00Z", friend_month: "2026-10-01", referrer_month: "2026-10-01" });
+  await referral(db, "capped", "owner", { state: "capped", claimed_at: "2026-10-28T10:00Z", friend_granted_at: "2026-10-28T10:00Z", friend_month: "2026-10-01" });
   await referral(db, "void", "owner", { state: "void", friend_granted_at: "2026-10-27T12:00Z", friend_month: "2026-10-01", voided_at: "2026-10-29T10:00Z", friend_refunded_at: "2026-10-29T10:00Z", friend_refund_amount: 2_501_000, referrer_refund_amount: 5_000_000 });
   await referral(db, "teamfriend", "teammate", { friend_granted_at: "2026-10-29T10:00Z", friend_month: "2026-10-01" });
-  await referral(db, "pw_friend", "owner", { friend_granted_at: "2026-10-29T10:00Z", friend_month: "2026-10-01" });
   await db.query("insert into referral_codes(user_id,code,created_at) values('owner','CODE2345','2026-10-27T00:00Z'),('teammate','TEAM2345','2026-10-28T10:00Z')");
   await db.query(`insert into ops_events(kind,subject,detail,at) values
     ('referral_refused','paid','{"reason":"same_email","referrer":"owner"}','2026-10-28T10:00Z'),
-    ('referral_refused','paid','{"reason":"same_visitor","referrer":"teammate"}','2026-10-28T10:00Z'),
+    ('referral_refused','paid','{"reason":"self","referrer":"teammate"}','2026-10-28T10:00Z'),
     ('referral_refused','paid','{"reason":"self","referrer":"owner"}','2026-10-26T23:59Z')`);
   const report = await referralsReport(db, ["teammate"], 3, SETTINGS, undefined, NOW);
   assert.deepEqual(report.rows.map(row => row.day), ["2026-10-27", "2026-10-28", "2026-10-29"]);
   const [a, b, c] = report.rows;
-  assert.equal(a.codes, 1); assert.equal(a.claims, 4); assert.equal(a.friend_grants, 1); assert.equal(a.friend_deferred, 1);
-  assert.equal(b.friend_grants, 1); assert.equal(b.qualified_reach, 2); assert.equal(b.capped, 1); assert.equal(b.expired, 1);
-  assert.deepEqual(b.refused_by_reason, { same_email: 1 }); assert.deepEqual(b.team.refused_by_reason, { same_visitor: 1 });
-  assert.equal(c.deferred_grants, 1); assert.equal(c.qualified_purchase, 1); assert.equal(c.referrer_grants, 1); assert.equal(c.void, 1);
+  assert.equal(a.codes, 1); assert.equal(a.claims, 2); assert.equal(a.friend_grants, 1);
+  assert.equal(b.claims, 1); assert.equal(b.friend_grants, 2, "the -01:00 grant is the 28th in UTC"); assert.equal(b.capped, 1);
+  assert.deepEqual(b.refused_by_reason, { same_email: 1 }); assert.deepEqual(b.team.refused_by_reason, { self: 1 });
+  assert.equal(c.referrer_grants, 1); assert.equal(c.void, 1);
   assert.equal(report.summary.credits_granted, 2000); assert.equal(report.summary.credits_refunded, 250);
-  assert.equal(report.summary.team.claims, 2); assert.equal(report.summary.team.credits_granted, 1000);
-  assert.equal(report.month.reserved_credits, 3000, "includes team and void reservations");
+  assert.equal(report.summary.team.claims, 1); assert.equal(report.summary.team.credits_granted, 500);
+  assert.equal(report.month.reserved_credits, 2500, "includes team and void reservations");
   assert.equal(report.month.budget_credits, 10000);
 });
 
-test("top referrers flag five friends without bots, shared others across friends, same-person refusals and team", async () => {
+test("referred accounts that never messaged camel-builder or published show as shares, and flag a referrer's idle friends", async () => {
   const db = await world();
-  for (let i = 0; i < 5; i++) await referral(db, `friend${i}`, "owner", { signals: { others: i < 2 ? ["shared"] : [] } });
-  await referral(db, "one", "solo", { signals: { others: ["duplicate", "duplicate"] } });
+  for (let i = 0; i < 5; i++) await referral(db, `friend${i}`, "owner");
+  await referral(db, "one", "solo");
   await referral(db, "teamfriend", "pw_owner");
-  await db.query(`insert into ops_events(kind,subject,detail,at) values
-    ('referral_refused','never_claimed','{"reason":"same_visitor","referrer":"owner"}','2026-10-28T10:00Z')`);
+  await referral(db, "gone", "owner", { state: "void" });
+  await db.query("insert into builder_daily(owner,day,source,messages) values('friend0','2026-10-28','web',3)");
+  await db.query("insert into app_bots(bot,owner) values('b000000000000001','friend1')");
+  await db.query("insert into bot_versions(bot,version,script,manifest) values('b000000000000001',1,'','{}')");
   let report = await referralsReport(db, [], 3, SETTINGS, undefined, NOW);
-  assert.deepEqual(report.top_referrers.find(r => r.id === "owner")?.flags, ["no_bot_friends", "shared_others", "refused_same"]);
+  assert.deepEqual(report.referred, { accounts: 7, never_messaged: 6, never_published: 6, never_messaged_pct: 85.7, never_published_pct: 85.7 });
+  const owner = report.top_referrers.find(r => r.id === "owner")!;
+  assert.equal(owner.friends_all_time, 5); assert.equal(owner.friends_never_messaged, 4); assert.equal(owner.friends_never_published, 4);
+  assert.deepEqual(owner.flags, ["idle_friends"]);
   assert.deepEqual(report.top_referrers.find(r => r.id === "solo")?.flags, []);
   assert.deepEqual(report.top_referrers.find(r => r.id === "pw_owner")?.flags, ["team"]);
-  await db.query("insert into app_bots(bot,owner) values('b000000000000001','friend0')");
-  report = await referralsReport(db, [], 3, SETTINGS, undefined, NOW);
-  assert.ok(!report.top_referrers.find(r => r.id === "owner")?.flags.includes("no_bot_friends"));
   for (let i = 0; i < 21; i++) await referral(db, `newfriend${i}`, `newowner${i}`);
-  assert.equal((await referralsReport(db, [], 3, SETTINGS, undefined, NOW)).top_referrers.length, 20);
+  report = await referralsReport(db, [], 3, SETTINGS, undefined, NOW);
+  assert.equal(report.top_referrers.length, 20);
 });
 
-test("user view includes both roles outside the day window, dates, others count and refund amounts", async () => {
+test("user view includes both roles outside the day window, dates and refund amounts", async () => {
   const db = await world();
-  await referral(db, "owner", "upstream", { state: "void", claimed_at: "2026-08-01T12:00Z", voided_at: "2026-08-03T12:00Z", friend_refund_amount: 1_500_000, friend_refunded_at: "2026-08-03T12:00Z", signals: { others: ["a", "b", "c"] } });
-  await referral(db, "friend", "owner", { qualified_at: "2026-10-28T12:00Z", qualified_by: "reach", state: "qualified" });
+  await referral(db, "owner", "upstream", { state: "void", claimed_at: "2026-08-01T12:00Z", voided_at: "2026-08-03T12:00Z", friend_refund_amount: 1_500_000, friend_refunded_at: "2026-08-03T12:00Z" });
+  await referral(db, "friend", "owner", { state: "granted" });
   const report = await referralsReport(db, [], 1, SETTINGS, "owner", NOW);
   assert.equal(report.user?.as_friend.length, 1); assert.equal(report.user?.as_referrer.length, 1);
   const row = report.user!.as_friend[0];
-  assert.equal(row.state, "void"); assert.equal(row.others_count, 3); assert.equal(row.friend_refund_credits, 150);
+  assert.equal(row.state, "void"); assert.equal(row.friend_refund_credits, 150);
   assert.equal(row.claimed_at.toISOString(), "2026-08-01T12:00:00.000Z");
-  assert.equal(report.user!.as_referrer[0].qualified_by, "reach");
+  assert.equal(report.user!.as_referrer[0].state, "granted");
 });
 
-test("waiting counts only eligible unreserved work, not deferred pending friends, reserved retries, capped or void", async () => {
+test("waiting counts only eligible unreserved work, not reserved retries, capped or void", async () => {
   const db = await world();
   await referral(db, "waiting");
-  await referral(db, "deferred", "owner", { friend_deferred: true });
   await referral(db, "retry", "owner", { friend_month: "2026-10-01" });
   await referral(db, "qualified", "owner", { state: "qualified", friend_month: "2026-10-01", friend_granted_at: NOW });
   await referral(db, "void", "owner", { state: "void" });

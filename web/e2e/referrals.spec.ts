@@ -14,7 +14,7 @@ test("referral menu, page and notification switch are gated", async ({ page }) =
   await page.getByRole("menuitem", { name: "Invite friends, get $5" }).click();
   await expect(page.getByRole("heading", { name: "Invite friends" })).toBeVisible();
   await expect(page.getByLabel("Your link")).toHaveValue(/\/r\/MOCK2345$/);
-  await expect(page.getByText("Waiting: 1")).toBeVisible();
+  await expect(page.getByText("Earned this month: 0 of 10")).toBeVisible();
 });
 
 test("invite landing signs in with attribution and shows one welcome toast", async ({ page }) => {

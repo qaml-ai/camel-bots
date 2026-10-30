@@ -1200,7 +1200,7 @@ The updated digest schedule needs the operator to run `scripts/triage-agent.ts -
 
 ## Referral report
 
-`scripts/ops.ts referrals [--days 30] [--user <id|name>]` reads codes, claims, refusals, qualification, grants,
-refunds and review flags. `/ops/referrals?days=30&user=<id>` uses the operator token; the ops MCP and team dashboard
+`scripts/ops.ts referrals [--days 30] [--user <id|name>]` reads codes, claims, refusals, grants, refunds, the
+budget used, how many referred accounts never messaged camel-builder or published a bot, and the top referrers. `/ops/referrals?days=30&user=<id>` uses the operator token; the ops MCP and team dashboard
 have the same `referrals` tool. It is excluded from read tokens like `money`. Team pairs are counted apart.
 See [referrals](../referrals.md#operations) for the fields, retained history and budget semantics.

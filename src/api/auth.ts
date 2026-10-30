@@ -418,7 +418,7 @@ export class Auth {
     if (begun.referral_code && this.config.referrals) {
       try {
         await this.config.referrals.claim({ friend: user.id, code: begun.referral_code, isNew: saved.inserted,
-          visitor: begun.journey_visitor_id, email, verifiedEmail: me.verified === true && !!email });
+          email, verifiedEmail: me.verified === true && !!email });
       } catch { console.error(JSON.stringify({ type: "referral_claim_failed", friend: user.id })); }
     }
     if (this.config.journey) await this.config.journey.safely(() => this.config.journey!.signedIn(user.id, begun.journey_visitor_id ?? null, saved.inserted));

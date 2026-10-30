@@ -1,5 +1,12 @@
-/** Referral credits: attribution at sign-in, qualification for 14 days, and reservations before every grant.
- * camelRun keeps the balance and idempotency keys. Postgres keeps the budget, cap and work left to retry.
+/**
+ * Referral credits (docs/referrals.md): when someone makes a new account through a person's link, both get 500
+ * credits. One referral per new account, never one's own; a referrer is paid for 10 a UTC month at most (past that,
+ * never); and the program for REFERRALS_MONTHLY_USD a month (past that, the next month, oldest first). Each side is
+ * reserved before its grant, so a retry never spends the cap or the budget twice. camelRun keeps the balance and the
+ * idempotency keys; Postgres the budget, the cap and the work left to retry.
+ *
+ * The referrals rows' columns from the first design (friend_deferred, qualified_by, the pending and expired states)
+ * stay unused: a claim is `qualified` at once, and nothing defers or expires.
  */
 import { REFERRAL_COPY as copy, referralDate } from "../shared/referral-copy.ts";
 import { escapeMarkdown } from "../discord/index.ts";
@@ -18,7 +25,7 @@ import { microOfCredits } from "./credit-skus.ts";
 
 export type ReferralMode = "off" | "team" | "on";
 export interface ReferralClaim {
-  friend: string; code: string; isNew: boolean; visitor: string | null; email: string | null | undefined; verifiedEmail: boolean;
+  friend: string; code: string; isNew: boolean; email: string | null | undefined; verifiedEmail: boolean;
 }
 export interface ReferralReward { referrer: string; friend: string; monthCount: number; cap: 10; capped: boolean }
 export interface ReferralsOptions {
@@ -44,12 +51,12 @@ const monthOf = (date: Date) => date.toISOString().slice(0, 7) + "-01";
 const rowsSql = `select r.*, r.friend_month::text as friend_month, r.referrer_month::text as referrer_month, f.name as friend_name, u.name as referrer_name from referrals r
   join users f on f.id = r.friend join users u on u.id = r.referrer`;
 /**
- * Whether a side of referral `r` is due to be reserved (budget and cap aside): the friend's when it isn't deferred
- * (whatever came of the referral since, but void: they were promised it at sign-up), or once it qualified; the
- * referrer's once qualified. The round, a claim's place in the queue (reserve) and reserve itself read this one rule.
+ * Whether a side of referral `r` is due to be reserved (budget and cap aside): the friend's until reserved, whatever
+ * came of the referrer's (capped too), but void; the referrer's while `qualified` (not yet reserved, capped or void).
+ * The round, a claim's place in the queue (reserve) and reserve itself read this one rule.
  */
 export const DUE_SQL = (side: string) => `(r.state <> 'void' and case ${side}
-  when 'friend' then r.friend_month is null and (not r.friend_deferred or r.state in ('qualified','granted','capped'))
+  when 'friend' then r.friend_month is null
   else r.state = 'qualified' and r.referrer_month is null end)`;
 
 /** Plus tags for every domain; Gmail's dots and googlemail alias as well. */
@@ -141,21 +148,13 @@ export class Referrals {
     if (!await this.eligible(referrer.id)) return refuse("referrer_not_live");
     const email = input.verifiedEmail ? referralEmail(input.email) : null;
     if (email && [referrer.email, referrer.contact_email].some(value => referralEmail(value) === email)) return refuse("same_email");
-    if (input.visitor) {
-      // Events retain earlier visitor ids after active_visitor_id changes; OAuth states belong to no user yet.
-      const { rows } = await db.query(`select 1 from bot_journey_accounts where user_id = $1 and (visitor_id = $2::uuid or active_visitor_id = $2::uuid)
-        union all select 1 from bot_journey_events where user_id = $1 and visitor_id = $2::uuid limit 1`, [referrer.id, input.visitor]);
-      if (rows.length) return refuse("same_visitor");
-    }
-    let accountAgeDays = 0;
-    try { accountAgeDays = (this.now().getTime() - Number((BigInt(input.friend) >> 22n) + 1420070400000n)) / DAY; }
-    catch { /* Operator accounts have no Discord snowflake and wait for qualification. */ }
-    const deferredBecause = [accountAgeDays < 30 ? "young_account" : null, !email ? "unverified_email" : null].filter(Boolean);
-    const inserted = await db.query(`insert into referrals(friend, referrer, code, claimed_at, friend_deferred, signals)
-      values ($1,$2,$3,$4,$5,$6) on conflict(friend) do nothing returning friend`,
-    [input.friend, referrer.id, code, this.now(), deferredBecause.length > 0, { accountAgeDays, verifiedEmail: !!email, deferredBecause }]);
+    const inserted = await db.query(`insert into referrals(friend, referrer, code, claimed_at, state, qualified_at, friend_deferred)
+      values ($1, $2, $3, $4, 'qualified', $4, false) on conflict (friend) do nothing returning friend`, [input.friend, referrer.id, code, this.now()]);
     if (!inserted.rowCount) return refuse("existing_account");
-    if (this.covered(referrer.id) && !deferredBecause.length) await this.pay(input.friend, "friend");
+    // Both sides now, the friend's first; what the cap or the budget holds back, the round pays (or caps) later.
+    if (!this.covered(referrer.id)) return;
+    await this.pay(input.friend, "friend");
+    await this.pay(input.friend, "referrer");
   }
 
   private async row(sql: Sql | Db, friend: string) {
@@ -163,7 +162,7 @@ export class Referrals {
   }
   private grant(row: Row, side: Side) {
     return this.options.credits.grant(row[side], { amount: AMOUNT, key: `referral:${row.friend}:${side}`,
-      reference: side === "friend" ? `Welcome credits: referred by ${row.referrer_name}` : `Referral reward: ${row.friend_name} got started`,
+      reference: side === "friend" ? `Welcome credits: referred by ${row.referrer_name}` : `Referral reward: ${row.friend_name} signed up`,
       metadata: { referral: row.friend, side } });
   }
   private notify(row: Row, monthCount: number, capped: boolean) {
@@ -240,32 +239,8 @@ export class Referrals {
     for (const row of reserved.rows) for (const side of ["friend", "referrer"] as const) {
       if (row[`${side}_month`] && !row[`${side}_granted_at`]) await attempt(row.friend, side);
     }
-    // Check the whole window before expiry, including a round delayed until after day 14. The rollup has only
-    // usage='used': visible actions plus commands/components even when they did not produce a visible reply.
-    // A refunded purchase stops qualifying before this update; refunds after qualification change nothing.
-    const pending = await db.query(`select friend from referrals where state = 'pending' order by claimed_at, friend`);
-    for (const { friend } of pending.rows) {
-      await transaction(db, async sql => {
-        const { rows: [row] } = await sql.query("select * from referrals where friend = $1 and state = 'pending' for update", [friend]);
-        if (!row) return;
-        const until = new Date(Math.min(this.now().getTime(), row.claimed_at.getTime() + 14 * DAY));
-        const { rows: others } = await sql.query(`select distinct p.user_id from ops_event_people p join app_bots b on b.bot = p.bot
-          where b.owner = $1 and p.user_id not in ($1,$2) and p.last_at >= $3 and p.last_at < $4 order by p.user_id limit 10`, [friend, row.referrer, row.claimed_at, until]);
-        // Packs can be reconciled long after purchase. Without starts_at use the entitlement's Discord creation
-        // time, never received_at: an old pack first seen after the claim must not qualify.
-        const { rows: purchases } = await sql.query(`select 1 from credit_purchases p where not ${TEAM_SQL("p.owner")}
-          and p.owner = $2 and not p.test and not p.deleted
-          and coalesce(p.starts_at, case when p.entitlement ~ '^[0-9]{17,20}$' then
-            to_timestamp((floor(p.entitlement::numeric / 4194304) + 1420070400000) / 1000) end) > $3
-          and coalesce(p.starts_at, case when p.entitlement ~ '^[0-9]{17,20}$' then
-            to_timestamp((floor(p.entitlement::numeric / 4194304) + 1420070400000) / 1000) end) < $4 limit 1`, [this.options.team, friend, row.claimed_at, until]);
-        if (purchases.length || others.length >= 3) await sql.query(`update referrals set state = 'qualified', qualified_at = $2,
-          qualified_by = $3, signals = signals || $4::jsonb where friend = $1`, [friend, this.now(), purchases.length ? "purchase" : "reach", { others: others.map(o => o.user_id) }]);
-        else if (this.now().getTime() >= row.claimed_at.getTime() + 14 * DAY) await sql.query("update referrals set state = 'expired' where friend = $1", [friend]);
-      });
-    }
     const due = await db.query(`select friend from referrals r where ${DUE_SQL("'friend'")} or ${DUE_SQL("'referrer'")}
-      order by qualified_at nulls last, claimed_at, friend`);
+      order by claimed_at, friend`);
     for (const { friend } of due.rows) { await attempt(friend, "friend"); await attempt(friend, "referrer"); }
     await this.sendNotices();
   }
