@@ -339,7 +339,8 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
           <Empty>Nobody ran out of free AI in the last {s?.funnel.days ?? 14} days.</Empty>
         )}
         <Hint>
-          Discord tells us only about purchases. These events are kept 14 days.
+          Discord tells us only about purchases, so we can't see who opens the store or presses a buy button outside the paywall. camel-builder's refusals don't record whether
+          they went to Discord with the buy buttons or to the website. These events are kept 14 days.
         </Hint>
       </Card>
 
