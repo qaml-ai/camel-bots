@@ -95,14 +95,14 @@ async function punishRaiders(ctx: Ctx, core: ModCore, server: Server, settings: 
     raiders.add(sender.user_id);
     messages.push(...(await messagesOf(ctx, guild, sender.user_id, Date.now() - RAID.cleanMs)));
   }
-  const { deleted, refusal } = await deleteMessages(ctx, server, byChannel(messages), auditReason("Raid", null), "raid");
+  const { deleted, done, refusals } = await deleteMessages(ctx, server, byChannel(messages), auditReason("Raid", null), "raid");
   counts.deleted += deleted;
-  if (refusal?.why === "held") counts.left = true;
+  if ([...refusals.values()].some(refusal => refusal.why === "held")) counts.left = true;
   await core.queue.add(guild, "timeout", fresh.map(sender => ({ user: sender.user_id, ms: RAID.timeoutMs, reason: "Raid: sent the raid's message" })), "moderation");
   counts.timedOut += fresh.length;
   await ctx.sql.exec("update moderation_raids set raiders = ?, counts = ? where guild_id = ? and raid_id = ?", JSON.stringify([...raiders]), JSON.stringify(counts), guild, row.raid_id);
   await editSoon(core, guild, row.raid_id);
-  return messages.some(found => found.message_id === message.id) && !refusal;
+  return done.has(message.id);
 }
 
 /**

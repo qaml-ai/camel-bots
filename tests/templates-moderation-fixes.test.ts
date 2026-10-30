@@ -3,6 +3,7 @@
 // third should-fix group, N the nice-to-haves). The rig is the acceptance tests' (templates-moderation-rig.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { assembleTemplate } from "../src/templates/assemble.ts";
 import type { BotHost, DecisionItem } from "../src/types.ts";
 import { components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
@@ -373,6 +374,84 @@ test("S2: an admin or moderator by Discord permission presses the cards' buttons
     const undone = await rig.click(`moderation:undo:${strike.case_id}`, { messageId: strike.card_id, user: mod });
     assert.match(replyText(undone), /^Undone by you/);
     assert.equal(cases(rig, IDS.cy)[0]!.status, "undone");
+  } finally { rig.close(); }
+});
+
+// ── Should fix: deletes, and the batch ──
+
+const NO_DELETE = "Discord won't let the bot delete messages here: it lacks the Manage Messages permission";
+const removedRows = (rig: TemplateRig) => rig.query<{ message_id: string; removed: number }>("select message_id, removed from moderation_messages order by at");
+
+test("S3: a message is marked removed only when its delete went; Delete only and the held minors delete say when Discord refused, and don't mark a card deleted", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, { respect: 0.8 });
+    rig.refusals.set("deleteMessage", NO_DELETE);
+    const invite = await message(rig, "come to https://discord.gg/abcdefg", { user: CY });
+    ok(invite);
+    assert.deepEqual(removedRows(rig).map(row => row.removed), [0], "the delete was refused: it is still there");
+    rig.refusals.delete("deleteMessage");
+    await message(rig, "come to https://discord.gg/hijklmn", { user: newAccount(300, "Dee") });
+    assert.deepEqual(removedRows(rig).map(row => row.removed), [0, 1]);
+
+    // An Unsure card's Delete only, refused: told why, the card stays open, nothing marked deleted.
+    await message(rig, "you are such a dumb person honestly", { user: BO, channel: B });
+    const unsure = cases(rig, IDS.bo).find(c => c.kind === "unsure")!;
+    rig.refusals.set("deleteMessage", NO_DELETE);
+    const refused = await rig.click(`moderation:del:${unsure.case_id}`, { messageId: unsure.card_id, user: ADA });
+    assert.match(replyText(refused), /^Couldn't delete it\. The bot needs Manage Messages in <#\d+>\.$/);
+    assert.deepEqual(edits(refused).filter(sent => /^Deleted/.test(sent.embeds?.[0]?.title ?? "")), []);
+    assert.equal(cases(rig, IDS.bo).find(c => c.kind === "unsure")!.status, "open");
+    rig.refusals.delete("deleteMessage");
+    const deleted = await rig.click(`moderation:del:${unsure.case_id}`, { messageId: unsure.card_id, user: ADA });
+    assert.equal(replyText(deleted), "Deleted.");
+    assert.equal(cases(rig, IDS.bo).find(c => c.kind === "unsure")!.status, "right");
+  } finally { rig.close(); }
+});
+
+test("S3: the held Protect minors delete that Discord refuses is noted on the card and left open; camel's rate makes it try again", { skip, timeout: 60_000 }, async () => {
+  const { files } = await assembleTemplate(["moderation"]);
+  const config = files["lib/moderation/config.ts"]!.replace("export const MINORS_DELETE_AT_ONCE = true;", "export const MINORS_DELETE_AT_ONCE = false;");
+  const rig = await rigWith({ ...files, "lib/moderation/config.ts": config });
+  try {
+    decideWith(rig, { minors: 0.97 });
+    await message(rig, "something about a kid that's really wrong", { user: CY });
+    const held = cases(rig, IDS.cy)[0]!;
+    rig.refusals.set("deleteMessage", "slow down: Discord asked the bot to wait");
+    all(await fireTimers(rig, "minors"));
+    assert.equal(rig.query("select * from core_timers where kind = 'minors'").length, 1, "tried again soon");
+    assert.equal(cases(rig, IDS.cy)[0]!.status, "open");
+    rig.refusals.set("deleteMessage", NO_DELETE);
+    const refused = all(await fireTimers(rig, "minors"));
+    assert.match(field(edits(refused).at(-1), "Done"), /Couldn't delete it\. The bot needs Manage Messages in <#\d+>\./);
+    assert.equal(cases(rig, IDS.cy)[0]!.status, "open", "still open for staff");
+    rig.refusals.delete("deleteMessage");
+    assert.ok(held.card_id);
+  } finally { rig.close(); }
+});
+
+test("S3: the batch keeps a refusal to its channel, acts on at most 30 hits an event and leaves the rest waiting, and never deletes a message it has no case for", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const users = Array.from({ length: 35 }, (_, i) => newAccount(400, `U${i}`));
+    for (const [i, user] of users.entries()) await message(rig, `come to https://discord.gg/abc${i}x`, { user, channel: i % 2 ? A : B, at: Date.now() - 3_000 });
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from moderation_messages where ai = 'wait'")[0]!.n, 35);
+    rig.refusals.set(`deleteMessages:${A}`, NO_DELETE);
+    const first = all(await fireTimers(rig, "ai:batch"));
+    ok(first);
+    const byKind = (kind: string) => cases(rig).filter(c => c.kind === kind).length;
+    assert.equal(byKind("remove") + byKind("unsure"), 30, "30 hits acted on; each has its case");
+    assert.equal(byKind("remove"), 15, "channel B's went");
+    assert.equal(byKind("unsure"), 15, "channel A's refusal stayed with channel A: Unsure cards, not removals");
+    const waiting = rig.query<{ n: number }>("select count(*) as n from moderation_messages where ai = 'wait'")[0]!.n;
+    assert.equal(waiting, 5, "the rest wait");
+    const gone = removedRows(rig).filter(row => row.removed === 1).map(row => row.message_id);
+    const carded = new Set(cases(rig).map(c => (rig.query<{ message_id: string }>("select message_id from moderation_cases where case_id = ?", c.case_id)[0]!).message_id));
+    assert.ok(gone.every(id => carded.has(id)), "no deleted message without a case");
+    rig.refusals.delete(`deleteMessages:${A}`);
+    all(await fireTimers(rig, "ai:batch"));
+    assert.equal(byKind("remove") + byKind("unsure"), 35, "the next batch takes the rest");
   } finally { rig.close(); }
 });
 

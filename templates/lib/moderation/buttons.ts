@@ -9,10 +9,10 @@ import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
 import { auditReason, deleteMessages, timeoutMember } from "./act.ts";
-import { cardCases, getCase, handle, markCard, serverFacts, slash, type Case } from "./cases.ts";
+import { cardCases, getCase, handle, markCard, noteOnCard, serverFacts, slash, type Case } from "./cases.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
 import { mayDo, mayPress } from "./exempt.ts";
-import { respond } from "./respond.ts";
+import { refusalWords, respond } from "./respond.ts";
 import { addNote, historyCard, removeStrike, staffAct, undoStaff, type StaffAction } from "./commands.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
@@ -138,26 +138,36 @@ async function caseButton(event: InteractionEvent, ctx: Ctx, core: ModCore, serv
     return { ...privately(text), ...(allow ? { components: [{ type: "row" as const, components: [{ type: "button" as const, customId: `moderation:allow:${c.case_id}`, label: allow, style: "secondary" as const }] }] } : {}) };
   }
   // Remove it and Delete only (an Unsure card, or a held urgent one): a right call, then the rule's response or the delete.
+  // Claimed first, so a second press finds it handled. If Discord then refuses the delete, the card is open again and
+  // the presser is told why: nothing is marked deleted that wasn't.
   if (!(await handle(ctx, server.guild, [c.case_id], ["open"], "right", by.id))) return already;
-  if (c.kind === "unsure") await learn(ctx, server, rule, LEARN.right);
+  const reopen = async (why: string) => { await handle(ctx, server.guild, [c.case_id], ["right"], "open", ""); return privately(why); };
   if (action === "del" || !rule) {
-    await deleteMessages(ctx, server, new Map([[c.channel_id, [c.message_id]]]), auditReason("Deleted by staff", by.name, c.case_id), c.rule_id === "minors" ? "scam" : "normal");
+    const sent = await deleteMessages(ctx, server, new Map([[c.channel_id, [c.message_id]]]), auditReason("Deleted by staff", by.name, c.case_id), c.rule_id === "minors" ? "scam" : "normal");
+    if (!sent.done.has(c.message_id) && sent.refusal) return reopen(refusalWords(sent.refusal, c.channel_id));
+    if (c.kind === "unsure") await learn(ctx, server, rule, LEARN.right);
     await markCard(ctx, c, CARD.handled.deleted, handled);
     return privately("Deleted.");
   }
   const message = { id: c.message_id, channel: c.channel_id, user: { id: c.user_id, name: c.user_name, ...(c.user_avatar ? { avatar: c.user_avatar } : {}) }, text: c.text, files: c.files ? JSON.parse(c.files) as string[] : [], replyTo: c.reply_to, at: c.at, young: false, first: false };
   const forced = { ...rule, response: rule.response === "watch" ? "strike" as const : rule.response, firstFree: false };
   const done = await respond(ctx, core, server, settings, { rule: forced, message, verdict: { rule: forced, sure: c.score, act: true, before: 0 } }, null, undefined, { noCard: true });
+  if (!done.deleted) return reopen(done.done.join(" ") || "Couldn't remove it.");
+  if (c.kind === "unsure") await learn(ctx, server, rule, LEARN.right);
   await markCard(ctx, c, CARD.handled.removed, `${handled} ${done.done.join(" ")}`);
   return privately(done.done.join(" ") || "Removed.");
 }
 
 /** A Protect minors message left up for staff to report (MINORS_DELETE_AT_ONCE off): deleted 10 minutes later, unless staff did. */
-export async function deleteHeld(ctx: Ctx, server: Server, caseId: number): Promise<void> {
+export async function deleteHeld(ctx: Ctx, core: ModCore, server: Server, caseId: number): Promise<void> {
   const c = await getCase(ctx, server.guild, caseId);
   if (!c || c.status !== "open") return;
-  await deleteMessages(ctx, server, new Map([[c.channel_id, [c.message_id]]]), auditReason("Protect minors", null, c.case_id), "scam");
-  await markCard(ctx, c, CARD.handled.deleted, CARD.handledBy("the bot", Date.now()), "right");
+  const sent = await deleteMessages(ctx, server, new Map([[c.channel_id, [c.message_id]]]), auditReason("Protect minors", null, c.case_id), "scam");
+  const refusal = sent.done.has(c.message_id) ? null : sent.refusal;
+  if (!refusal) return markCard(ctx, c, CARD.handled.deleted, CARD.handledBy("the bot", Date.now()), "right");
+  // Camel's rate or limit: tried again soon. Anything else (no permission): staff are told on the card, and it stays open.
+  if (["rate", "busy", "held"].includes(refusal.why)) return core.timers.set({ guild: server.guild, kind: "minors", key: String(caseId), when: refusal.why === "held" ? 5 * 60_000 : 60_000 });
+  await noteOnCard(ctx, server.guild, caseId, refusalWords(refusal, c.channel_id));
 }
 
 /** Send them support (a safety card): one kind DM, never naming who asked; a second press says who did. */

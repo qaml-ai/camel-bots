@@ -49,6 +49,11 @@ export const AI_MIN_LETTERS = 4;
 export const CONTEXT = { messages: 4, ms: 10 * 60_000 } as const;
 /** Waiting messages one batch judges (ctx.decide's most). */
 export const BATCH = 100;
+/**
+ * What one batch event acts on: hits in all (each is a few Discord calls, and camel gives an event about 200), answered
+ * in groups of this many; it stops starting a group with less than `minTimeMs` left. The rest wait for the next batch.
+ */
+export const BATCH_ACT = { hits: 30, group: 10, minTimeMs: 8_000 } as const;
 /** AI rules a server may have: one ctx.decide asks them all. */
 export const MAX_AI_RULES = 12;
 /** One server's AI a day, in USD (0: no cap). For a public bot in many servers. */

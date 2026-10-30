@@ -41,6 +41,7 @@ export function refusalOf(error: unknown, action: string, who: string): Refusal 
   if (/won't let the bot|lacks the .{1,60} permission|Missing Permissions|\(50013\)/i.test(said)) {
     return action === "delete" ? { why: "permission", text: said } : { why: "role", text: REPLY.botRefused(verb, who, permission) };
   }
+  if (action === "delete" && /Unknown Message|\(10008\)/i.test(said)) return { why: "gone", text: "" };
   if (/isn't a member|Unknown Member|\(10007\)/i.test(said)) return { why: "gone", text: REPLY.notIn(who) };
   if (/isn't banned|Unknown Ban|\(10026\)/i.test(said)) return { why: "gone", text: REPLY.notBanned(who) };
   return { why: "other", text: `Discord refused to ${verb} ${who}. ${fitText(said, 200)}` };
@@ -49,39 +50,46 @@ export function refusalOf(error: unknown, action: string, who: string): Refusal 
 const BULK_AGE_MS = 14 * 86_400_000 - 60_000;
 const messageAge = (id: string) => { try { return Date.now() - (Number(BigInt(id) >> 22n) + 1_420_070_400_000); } catch { return Infinity; } };
 
+/** What deleteMessages did: how many went, which (`done`), and the refusal per channel for those that didn't (`refusals`; `refusal` is the last of them). */
+export interface Deleted { deleted: number; done: ReadonlySet<string>; refusals: ReadonlyMap<string, Refusal>; refusal: Refusal | null }
+
 /**
  * Delete messages, bundled per channel (one deleteMessages for two or more under 14 days old), counted against the
  * breaker first. `kind`: a scam's are deleted up to the last margin; a raid's stop at the raid margin (left to Ban).
- * How many went, and why the rest didn't.
+ * Only the messages that went are marked removed. One already deleted (Discord's Unknown Message) counts as gone.
  */
-export async function deleteMessages(ctx: Ctx, server: Server, byChannel: ReadonlyMap<string, readonly string[]>, reason: string, kind: "normal" | "scam" | "raid" = "normal"): Promise<{ deleted: number; refusal: Refusal | null }> {
-  let deleted = 0;
-  let refusal: Refusal | null = null;
+export async function deleteMessages(ctx: Ctx, server: Server, byChannel: ReadonlyMap<string, readonly string[]>, reason: string, kind: "normal" | "scam" | "raid" = "normal"): Promise<Deleted> {
+  const done = new Set<string>();
+  const refusals = new Map<string, Refusal>();
   for (const [channel, ids] of byChannel) {
     const count = deletesNow(server);
     const room = kind === "raid" ? BREAKER.raidDeletes - count : kind === "scam" ? BREAKER.stopDeletes - count : BREAKER.holdDeletes - count;
-    if (room <= 0) { refusal ??= { why: "held", text: "" }; continue; }
-    const take = ids.slice(0, room);
+    const take = ids.slice(0, Math.max(0, room));
+    if (take.length < ids.length) refusals.set(channel, { why: "held", text: "" });
+    if (!take.length) continue;
     const fresh = take.filter(id => messageAge(id) < BULK_AGE_MS);
     const batches = fresh.length >= 2 ? chunks(fresh, 100) : [];
     const singles = take.filter(id => !batches.flat().includes(id));
     await addToWindow(ctx, server, "deletes", take.length, CAMEL.windowMs);
+    const gone: string[] = [];
     try {
       for (const batch of batches) {
         await ctx.discord.deleteMessages(batch, channel, { reason: fitText(reason, 400) });
-        deleted += batch.length;
+        gone.push(...batch);
       }
       for (const id of singles) {
-        await ctx.discord.deleteMessage(id, channel, { reason: fitText(reason, 400) });
-        deleted++;
+        try { await ctx.discord.deleteMessage(id, channel, { reason: fitText(reason, 400) }); } catch (error) { if (refusalOf(error, "delete", "").why !== "gone") throw error; }
+        gone.push(id);
       }
     } catch (error) {
-      refusal = refusalOf(error, "delete", "");
+      const refusal = refusalOf(error, "delete", "");
       if (refusal.why === "permission") refusal.text = channel;
+      refusals.set(channel, refusal);
     }
-    await markRemoved(ctx, server.guild, take);
+    for (const id of gone) done.add(id);
+    if (gone.length) await markRemoved(ctx, server.guild, gone);
   }
-  return { deleted, refusal };
+  return { deleted: done.size, done, refusals, refusal: [...refusals.values()].at(-1) ?? null };
 }
 
 const chunks = <T>(items: readonly T[], size: number): T[][] => Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));

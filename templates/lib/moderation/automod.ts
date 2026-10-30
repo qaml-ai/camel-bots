@@ -6,8 +6,8 @@
 // 100 waiting messages in one ctx.decide, with deletes bundled per channel. Edits go through the checks again when
 // the text changed.
 import type { Ctx, MessageDeletedEvent, MessageEditedEvent, MessageEvent } from "camel-bots";
-import { STOP, type Stop } from "../core/index.ts";
-import { AI_MIN_LETTERS, BATCH, JUDGE_NOW_LAG_MS, MINORS_DELETE_AT_ONCE, YOUNG_MS } from "./config.ts";
+import { STOP, type Raid, type Stop } from "../core/index.ts";
+import { AI_MIN_LETTERS, BATCH, BATCH_ACT, JUDGE_NOW_LAG_MS, MINORS_DELETE_AT_ONCE, YOUNG_MS } from "./config.ts";
 import { brandNew, hasLinkOrMention, letterCount, runCheck, textKey, youngerThan, type Facts } from "./checks.ts";
 import { aiAnswered, aiFailed, aiPaused, judge, stateOf, type Judged, type Judging } from "./ai.ts";
 import { readServer, rowOf, saveRow, type Rule, type Server } from "./server.ts";
@@ -164,9 +164,10 @@ export async function runBatch(ctx: Ctx, core: ModCore): Promise<void> {
   const rows = await ctx.sql.query<Cached & { guild_id: string }>(
     "select * from moderation_messages where ai = 'wait' order by at limit ?", BATCH);
   const guilds = [...new Set(rows.map(row => row.guild_id))];
+  const budget = { hits: BATCH_ACT.hits };
   for (const guild of guilds) {
-    if (core.timeLeft() < 3_000) break;
-    await batchServer(ctx, core, guild, rows.filter(row => row.guild_id === guild));
+    if (core.timeLeft() < BATCH_ACT.minTimeMs) break;
+    await batchServer(ctx, core, guild, rows.filter(row => row.guild_id === guild), budget);
   }
   const [more] = await ctx.sql.query<{ n: number }>("select count(*) as n from moderation_messages where ai = 'wait'");
   if (more?.n) await core.timers.set({ guild: "", kind: "ai:batch", key: "batch", when: 1_000, sooner: true });
@@ -188,7 +189,7 @@ async function askAi(ctx: Ctx, core: ModCore, server: Server, settings: ModSetti
   }
 }
 
-async function batchServer(ctx: Ctx, core: ModCore, guild: string, rows: Array<Cached & { guild_id: string }>): Promise<void> {
+async function batchServer(ctx: Ctx, core: ModCore, guild: string, rows: Array<Cached & { guild_id: string }>, budget: { hits: number }): Promise<void> {
   const settings = await core.settings(guild);
   const server = await readServer(ctx, guild);
   const raid = settings.raid === "act" ? await core.raid.get(guild) : null;
@@ -210,16 +211,30 @@ async function batchServer(ctx: Ctx, core: ModCore, guild: string, rows: Array<C
     if (one?.verdict) hits.push({ rule: one.verdict.rule, verdict: one.verdict, message: messages.get(row.message_id)! });
     await ctx.sql.exec("update moderation_messages set ai = ?, cost = cost + ? where guild_id = ? and message_id = ?", row.hit ? "hit" : stateOf(one), one?.cost ?? 0, guild, row.message_id);
   }
-  // Who is let be, then what will be deleted, bundled per channel; then each response.
+  // As many as one event's Discord calls and time allow (the budget, shared by the servers of this batch): who is let
+  // be, then groups answered at once, each group's deletes bundled per channel, so no deleted message is left without
+  // its case. Hits past that wait for the next batch (the AI judges them again, since only code hits are kept).
+  const waiting = hits.slice(budget.hits);
+  const examined = hits.slice(0, budget.hits);
+  budget.hits -= examined.length;
   const acting: Hit[] = [];
-  for (const hit of hits) if (!(await letBe(ctx, core, server, settings, hit, raid))) acting.push(hit);
-  const deletes = acting.filter(hit => hit.rule.response !== "watch" && hit.rule.id !== "selfharm" && (!hit.verdict || hit.verdict.act) && (hit.rule.id !== "minors" || MINORS_DELETE_AT_ONCE));
+  for (const hit of examined) if (!(await letBe(ctx, core, server, settings, hit, raid))) acting.push(hit);
+  for (let at = 0; at < acting.length; at += BATCH_ACT.group) {
+    if (core.timeLeft() < BATCH_ACT.minTimeMs) { waiting.push(...acting.slice(at)); break; }
+    await actOn(ctx, core, server, settings, acting.slice(at, at + BATCH_ACT.group), raid);
+  }
+  if (waiting.length) await ctx.sql.exec("update moderation_messages set ai = 'wait' where guild_id = ? and message_id in (select value from json_each(?))", guild, JSON.stringify(waiting.map(hit => hit.message.id)));
+}
+
+/** A group of hits: the deletes of those that delete, bundled per channel (each hit gets its own channel's refusal), then each one's response. */
+async function actOn(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, group: readonly Hit[], raid: Raid | null): Promise<void> {
+  const deletes = group.filter(hit => hit.rule.response !== "watch" && hit.rule.id !== "selfharm" && (!hit.verdict || hit.verdict.act) && (hit.rule.id !== "minors" || MINORS_DELETE_AT_ONCE));
   const channels = new Map<string, string[]>();
   for (const hit of deletes) channels.set(hit.message.channel, [...(channels.get(hit.message.channel) ?? []), hit.message.id]);
-  const done = channels.size ? await deleteMessages(ctx, server, channels, "Broke this server's rules", raid ? "raid" : "normal") : { refusal: null };
-  for (const hit of acting) {
-    if (core.timeLeft() < 3_000) break;
-    await respond(ctx, core, server, settings, hit, raid, deletes.includes(hit) ? { refusal: done.refusal } : undefined);
+  const sent = channels.size ? await deleteMessages(ctx, server, channels, "Broke this server's rules", raid ? "raid" : "normal") : null;
+  for (const hit of group) {
+    const gone = sent?.done.has(hit.message.id);
+    await respond(ctx, core, server, settings, hit, raid, deletes.includes(hit) ? { refusal: gone ? null : (sent?.refusals.get(hit.message.channel) ?? null) } : undefined);
   }
 }
 

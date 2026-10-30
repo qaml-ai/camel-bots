@@ -26,6 +26,10 @@ export interface Caught {
 }
 export interface Hit { rule: Rule; found?: Found; verdict?: Verdict; message: Caught }
 
+/** A delete's refusal in words for staff. */
+export const refusalWords = (refusal: Refusal, channel: string) =>
+  refusal.why === "permission" ? DONE.noDelete(channelMention(channel)) : refusal.why === "held" ? DONE.heldBack : refusal.text;
+
 /** What a response comes to now. */
 type Plan = { delete: boolean; strikes: number; timeoutMs: number; warned: boolean; card: CardKind | null; unsure: boolean };
 
@@ -72,12 +76,12 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     const kind = rule.id === "scam" ? "scam" : raid ? "raid" : "normal";
     refusal = (await deleteMessages(ctx, server, new Map([[message.channel, [message.id]]]), auditReason(fitText(reasonFor(rule), 300), null), kind)).refusal;
   }
-  if (plan.delete && refusal && refusal.why !== "busy" && refusal.why !== "rate") {
+  if (plan.delete && refusal && refusal.why !== "busy" && refusal.why !== "rate" && refusal.why !== "gone") {
     // Not deleted: no strike or timeout; staff are asked instead, with why.
-    done.push(refusal.why === "permission" ? DONE.noDelete(channelMention(message.channel)) : refusal.why === "held" ? DONE.heldBack : refusal.text);
+    done.push(refusalWords(refusal, message.channel));
     if (refusal.why === "permission") await core.problem(guild, "delete", `Couldn't delete a message in ${channelMention(message.channel)}. The bot needs Manage Messages there.`);
     Object.assign(plan, { delete: false, strikes: 0, timeoutMs: 0, warned: false, card: "unsure", unsure: true });
-  } else if (refusal) {
+  } else if (refusal && refusal.why !== "gone") {
     // camel's rate (or a backlog): it is tried again from the queue, and the card says so (the rate, with where to raise it).
     await core.queue.add(guild, "delete", [{ channel: message.channel, ids: [message.id], reason: reasonFor(rule) }], "delete");
     if (refusal.why === "rate") done.push(refusal.text);
@@ -88,7 +92,7 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     files: message.files.length ? JSON.stringify(message.files) : "", score: hit.verdict?.sure ?? 0, status: "open", at: message.at,
     reason: reasonFor(rule),
   });
-  if (plan.delete) done.unshift(deleted?.refusal?.why === "gone" ? DONE.theyDeleted : DONE.deleted);
+  if (plan.delete) done.unshift(refusal?.why === "gone" ? DONE.theyDeleted : DONE.deleted);
   if (rule.id === "scam" && plan.delete) {
     const others = (await messagesOf(ctx, guild, message.user.id, Date.now() - RAID.cleanMs)).filter(row => row.message_id !== message.id);
     if (others.length) done.push(DONE.alsoDeleted((await deleteMessages(ctx, server, byChannel(others), auditReason("Scam link", null, caseId), "scam")).deleted));

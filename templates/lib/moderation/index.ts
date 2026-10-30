@@ -105,7 +105,7 @@ export default defineModule({
     else if (timer.kind === "ai:batch") await runBatch(ctx, core);
     else if (timer.kind === "summary") await postSummary(ctx, core, await readServer(ctx, timer.guild), await core.settings(timer.guild), timer.due);
     else if (timer.kind === "raidcard") await editCard(ctx, core, timer.guild, Number(timer.key));
-    else if (timer.kind === "minors") await deleteHeld(ctx, await readServer(ctx, timer.guild), Number(timer.key));
+    else if (timer.kind === "minors") await deleteHeld(ctx, core, await readServer(ctx, timer.guild), Number(timer.key));
     else if (timer.kind === "step") await queueStepAgain(core, timer.guild, timer.data);
     else if (timer.kind === "raid:renew") await renewHolds(ctx, core, timer.guild);
     else if (timer.kind === "unban") await removeMember(ctx, await readServer(ctx, timer.guild), "unban", { id: timer.key, name: data.name ?? "them" }, auditReason("The ban's time is up", null));
