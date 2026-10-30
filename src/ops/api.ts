@@ -4,6 +4,8 @@ import type { DefinitionsSweep } from "../app/agents.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { botBucket, bucketSpent, type EndUserCredits } from "../app/credits.ts";
 import { DM_KINDS } from "../discord/dm-counts.ts";
+import { ApiError } from "../api/http.ts";
+import { readBotCode, type BotFiles } from "./bot-code.ts";
 import { clip, opsEvent } from "./events.ts";
 import { fetchHosts } from "./fetch-hosts.ts";
 import { healAttempt, healAttempts, healCandidates } from "./heal.ts";
@@ -18,7 +20,8 @@ import type { Triage } from "./triage.ts";
  * The operator API (docs/operations/observability.md): JSON under /ops/, for scripts/ops.ts. Every request carries
  * `Authorization: Bearer <OPS_TOKEN>`; without OPS_TOKEN configured, /ops/ is not served at all (404). What it
  * answers is metadata: never tokens, client secrets, sessions or people's messages, except the builder's messages with
- * `content=1`, and every such read is recorded (ops_events `ops_content_read`). It reads only, except `POST
+ * `content=1`, and every such read is recorded (ops_events `ops_content_read`), and a bot's files with `code`, recorded
+ * too (`ops_code_read`, src/ops/bot-code.ts). It reads only, except `POST
  * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent;
  * and `POST /ops/budget`, which sets a person's own daily AI budget for their bots (users.ai_daily_usd); and `POST
  * /ops/definitions`, which deletes the camelRun definitions nothing uses (GET lists them).
@@ -47,6 +50,8 @@ export interface OpsApiConfig {
   referrals?: import("../app/referrals.ts").Referrals;
   /** For `definitions`: the camelRun definitions sweep (src/app/agents.ts sweepDefinitions). */
   definitions?: (apply: boolean) => Promise<DefinitionsSweep>;
+  /** For `code`: a bot's files as the owner's API reads them (src/ops/bot-code.ts). */
+  code?: BotFiles;
 }
 
 /** The most a person's own daily AI budget may be, per bot: a guard against a typo ($200 for $20), not a policy. */
@@ -120,6 +125,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "findings": return json({ findings: await Q.findings(db, Math.min(Number(query.get("days")) || 7, 30), undefined, query.get("include_waiting") === "true") });
         case "builder": return await builder(arg, query);
         case "budget": return await budget(arg);
+        case "code": return await code(arg, query);
         case "reports": return json({ reports: await recentReports(db, Q.sinceSeconds(query.get("since"), "7d")) });
         case "triage": return config.triage ? json(await config.triage.written(Q.sinceSeconds(query.get("since"), "24h"))) : json({ error: "the triage tool server is off on this node" }, 404);
         case "heal": {
@@ -144,7 +150,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
-        default: return json({ error: "unknown command", commands: ["referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "voice", "dms", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
@@ -282,6 +288,26 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (!found.length) return json({ error: `no user ${user}` }, 404);
     if (found.length > 1) return json({ error: `${found.length} users are named ${user}: ask by id`, matches: found }, 409);
     return found[0];
+  }
+
+  /**
+   * GET /ops/code/<bot id or name>: its live version's files, as paths and sizes; `version=N` a released one's, `saved=1`
+   * the saved code's; `path=` one file's content. `by=` is who's reading, on a token the team shares. Recorded.
+   */
+  async function code(bot: string, query: URLSearchParams): Promise<Response> {
+    if (!bot) return json({ error: "which bot: /ops/code/<id or name>" }, 400);
+    if (!config.code) return json({ error: "the web API is off on this node" }, 404);
+    const version = query.get("version");
+    if (version !== null && !/^[1-9]\d{0,8}$/.test(version)) return json({ error: "version must be a version's number" }, 400);
+    try {
+      return json(await readBotCode(db, config.code, {
+        bot, saved: query.get("saved") === "1", ...(version !== null ? { version: Number(version) } : {}), ...(query.has("path") ? { path: query.get("path")! } : {}),
+        by: (query.get("by") ?? "").slice(0, 100) || "operator", via: "operator", node: config.node ?? null,
+      }));
+    } catch (error) {
+      if (error instanceof ApiError) return json({ error: error.message, code: error.code }, error.status);
+      throw error;
+    }
   }
 
   async function builder(user: string, query: URLSearchParams): Promise<Response> {

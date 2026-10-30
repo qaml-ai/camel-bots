@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createApi, WALLET_WAIT_MS, type ApiConfig } from "../src/api/api.ts";
-import { builderDayUsed, builderFreeUsed, creditsNote, dailyBuilderLimit } from "../src/api/builder.ts";
+import { builderDayUsed, builderFreeLow, builderFreeUsed, creditsNote, dailyBuilderLimit } from "../src/api/builder.ts";
 import { BuilderDm } from "../src/app/builder-dm.ts";
 import { parseCreditSkus, storeUrl, type PaidCredits, type Wallet } from "../src/app/credit-skus.ts";
 import { freeAiNotice } from "../src/ops/owner-notices.ts";
@@ -21,6 +21,10 @@ test("camel-builder's free AI used up: buy credits or wait for midnight; the dai
   const on = paid(async () => ({ credits: 0, plan: null }));
   assert.equal(builderDayUsed(on, 50, at19), builderFreeUsed(at19));
   assert.equal(builderDayUsed(undefined, 50, at19), dailyBuilderLimit(50, at19));
+});
+
+test("camel-builder's free AI nearly used up: about how much is left, when it comes back, and buying credits", () => {
+  assert.equal(builderFreeLow(at19), "About 4 messages of today's free AI left. It comes back at midnight UTC (in 5 hours), or buy credits to keep going.");
 });
 
 test("camel-builder is told the free amounts as configured, where credits are bought, and never to promise free AI", () => {

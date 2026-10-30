@@ -6,6 +6,8 @@
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
 //   scripts/ops.ts users                       every user: signup, ref, last seen, builder turns, bots, events, failures, apps
 //   scripts/ops.ts bot <id|name>               one bot: manifest, bindings, app and gateway, recent events and versions
+//   scripts/ops.ts code <id|name> [--version N|--saved] [path]   a bot's code, for debugging and safety: its live version's
+//                                              files with sizes, or one file; every read is recorded with who (--as, else git user.name)
 //   scripts/ops.ts errors [--since 1h]         failures by bot and kind, builder tool errors and failed turns, 5xx, gateway
 //   scripts/ops.ts apps                        own Discord apps: status, gateway state, last gateway event
 //   scripts/ops.ts signups [--since 24h]       the funnel: ideas by ref, signups, builder, publish, install
@@ -71,6 +73,8 @@ const user = flag("user");
 const attempts = flag("attempts") !== undefined;
 const show = flag("show");
 const bot = flag("bot");
+const version = flag("version");
+const saved = flag("saved") !== undefined;
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -151,6 +155,21 @@ const commands: Record<string, () => Promise<void> | void> = {
       "live/draft": `${user.live}/${user.drafts}`, "used 24h": user.used24h, quietly: user.quiet24h, failed: user.failed24h, "heard 24h": user.heard24h,
       apps: user.apps.map((app: any) => `${app.name}:${app.status}${app.gateway && app.gateway !== "connected" ? `/${app.gateway}` : ""}`).join(", "),
     })), 40);
+  },
+  async code() {
+    const [bot, path] = rest;
+    if (!bot || version === "" || rest.length > 2) die("usage: scripts/ops.ts code <id|name> [--version N|--saved] [path]");
+    const query = new URLSearchParams({ by: author(), ...(version ? { version } : {}), ...(saved ? { saved: "1" } : {}), ...(path ? { path } : {}) });
+    const body = await get(`code/${encodeURIComponent(bot)}?${query}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    const which = body.saved ? "saved code" : `v${body.version}`;
+    if (path) {
+      // Told apart from the file, so it can be piped.
+      if (body.truncated) console.error(`Cut: ${path} is ${body.size} bytes.`);
+      if (body.hidden.length) console.error(`Hidden in ${path}: ${body.hidden.join(", ")}.`);
+      return void process.stdout.write(body.content);
+    }
+    table(`${body.name} (${body.bot}), ${which}: ${body.files.length} files`, body.files, 120);
   },
   async bot() {
     if (!rest[0]) die("usage: scripts/ops.ts bot <id|name>");

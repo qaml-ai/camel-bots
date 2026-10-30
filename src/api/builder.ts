@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type DefinitionInput, type Mount, type Tool, type ToolContext } from "@camelai/run";
+import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type DefinitionInput, type EndUser, type Mount, type Tool, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -36,7 +36,7 @@ import { discordLocale, localeLanguage } from "./signup-context.ts";
 import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
-import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, type CreditsOptions, type EndUserCredits } from "../app/credits.ts";
+import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, freeRunningLow, type CreditsOptions, type EndUserCredits } from "../app/credits.ts";
 import { PRODUCT_CREDITS, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, MADE_WITH_PLAN_BOTS } from "../app/credit-skus.ts";
@@ -210,12 +210,17 @@ export const dailyBuilderLimit = (usd: number, now = Date.now()) => `camel-build
 /** camel-builder's free AI used up while paid credits are on: when it comes back, and buying credits keeps it going. */
 export const builderFreeUsed = (now = Date.now()) => `camel-builder's free AI for today is used up. It comes back at midnight UTC (${resetsIn(now)}), or buy credits to keep going.`;
 
+/** camel-builder's free AI nearly used up (FREE_LOW_USD left, no credits): when it comes back, and buying credits keeps it going. */
+export const builderFreeLow = (now = Date.now()) => `About 4 messages of today's free AI left. It comes back at midnight UTC (${resetsIn(now)}), or buy credits to keep going.`;
+
 /** What a person hears when their camel-builder day is used up: the free AI's words while paid credits are on, else the daily limit's. */
 export const builderDayUsed = (paidCredits: PaidCredits | undefined, dailyUsd: number, now = Date.now()) =>
   paidCredits ? builderFreeUsed(now) : dailyBuilderLimit(dailyUsd, now);
 
 /** About what a camel-builder message costs, in USD (docs/paid-credits.md: 4.6¢), for the messages a free day holds. */
 const BUILDER_MESSAGE_USD = 0.05;
+/** Under this much of the day's free AI left, the person is told once (Builder.freeLow): about 4 messages. */
+const FREE_LOW_USD = 4 * BUILDER_MESSAGE_USD;
 const dollars = (usd: number) => Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
 
 /**
@@ -1294,11 +1299,30 @@ export class Builder {
   }
 
   /**
+   * What to tell the person, once a UTC day (builder_agents.free_low_day, whichever of the web and a DM gets there
+   * first), when their free AI is nearly used up and they have no credits: only a message, for them and never the model.
+   * With paid credits off, or what can't be read or written just now, nothing. `known`: their credit, already read.
+   */
+  async freeLow(owner: string, known?: EndUser): Promise<string | null> {
+    if (!this.config.paidCredits) return null;
+    try {
+      const user = known ?? await this.config.credits.today(owner, [BUILDER_BUCKET], AbortSignal.timeout(INPUTS_CALL_MS));
+      if (!freeRunningLow(user, BUILDER_BUCKET, FREE_LOW_USD)) return null;
+      const today = "(now() at time zone 'utc')::date";
+      const { rowCount } = await this.config.db.query(`update builder_agents set free_low_day = ${today} where owner = $1 and free_low_day is distinct from ${today}`, [owner]);
+      return rowCount ? builderFreeLow() : null;
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_free_low_failed", owner, error: clipError(error, 200) }));
+      return null;
+    }
+  }
+
+  /**
    * GET /api/builder/budget: the owner's camel-builder budget today, and what their builder and previews spent of it:
    * their "builder" bucket, as camelRun counts it (previews' part from our rows). camelRun busy after its retries is a
-   * 503 to try again, not a server error.
+   * 503 to try again, not a server error. `tell`: the web chat's read, which takes today's freeLow if it's due.
    */
-  async budget(owner: string): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number }> {
+  async budget(owner: string, tell = false): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number; freeLow?: string }> {
     const [user, previews, drawings] = await Promise.all([
       this.config.credits.today(owner, [BUILDER_BUCKET]).catch(error => {
         const status = (error as { status?: number }).status;
@@ -1308,8 +1332,9 @@ export class Builder {
       previewSpent(this.config.db, owner),
       this.drawingsToday(owner),
     ]);
+    const freeLow = tell ? await this.freeLow(owner, user) : null;
     // Previews' own: today's drawings are on the same row (draw_picture records them there), and are camel-builder's work.
-    return { dailyUsd: bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd, spentUsd: bucketSpent(user, BUILDER_BUCKET), previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6 };
+    return { dailyUsd: bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd, spentUsd: bucketSpent(user, BUILDER_BUCKET), previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6, ...(freeLow ? { freeLow } : {}) };
   }
 
   /** builder_sends kept a day, deleted now and then. */
@@ -2656,18 +2681,18 @@ export class Builder {
         description: "Run one event: message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Read drafts guide for test-server names and more examples. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app).",
         input: schema.Object({
           bot,
-          kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("webhook"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
-            schema.Literal("messageEdited"), schema.Literal("messageDeleted"), schema.Literal("voice"), schema.Literal("boost"), schema.Literal("audit"), schema.Literal("speech"), schema.Literal("authorized"), schema.Literal("presence"), schema.Literal("twitch"), schema.Literal("erlc"), schema.Literal("feed")], { description: "The event to run; send only its fields. message: content or attachments; command: command and options; interaction: customId and form values or messageId. Omit fields, selected and checked when clicking a button, rather than submitting a form." }),
+          kind: schema.Optional(schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("webhook"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
+            schema.Literal("messageEdited"), schema.Literal("messageDeleted"), schema.Literal("voice"), schema.Literal("boost"), schema.Literal("audit"), schema.Literal("speech"), schema.Literal("authorized"), schema.Literal("presence"), schema.Literal("twitch"), schema.Literal("erlc"), schema.Literal("feed")], { description: "The event to run; send only its fields. message: content or attachments; command: command and options; interaction: customId and form values or messageId. Omit fields, selected and checked when clicking a button, rather than submitting a form." })),
           emoji: schema.Optional(schema.String({ description: "reaction: the emoji (\"✅\", or <:name:id>); messageId: the message reacted to (an action's id)" })),
           action: schema.Optional(schema.Union([schema.Literal("add"), schema.Literal("remove"), schema.Literal("join"), schema.Literal("leave"), schema.Literal("move"), schema.Literal("online"), schema.Literal("offline")], { description: "reaction: add (default) or remove; member: join (default) or leave; voice: join (default), leave or move (as: who); presence: join (default: came online, or changed status) or leave (went offline); twitch: online (default: went live) or offline; erlc: join (default) or leave the ER:LC server" })),
           auditAction: schema.Optional(schema.String({ description: "audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…; as: who did it)" })),
           webhook: schema.Optional(schema.String({ description: "webhook: the hook name for a fake inbound POST; content is its raw text" })),
           headers: schema.Optional(schema.Record(schema.String(), schema.String())),
           feed: schema.Optional(schema.String({ description: "feed: public HTTPS feed URL; fires its latest item as a fake event" })),
-          schedule: schema.Optional(schema.String({ description: "schedule: which schedule or alarm to fire now: one the bot set in the preview (preview_transcript lists them), or its manifest's" })),
+          schedule: schema.Optional(schema.String({ description: "schedule: which schedule or alarm to fire now: one the bot set in the preview (preview_transcript lists them), or its manifest's. An alarm due soon goes off by itself and is then gone: copy the name from preview_transcript's schedules, never guess it" })),
           content: schema.Optional(schema.String({ description: "message: required nonblank text unless attaching a file (to test ignoring a message, send ordinary text like hello, not an empty message); messageEdited: the message's new text; speech: what someone said in voice channel Lounge (as: who), as the bot would get it transcribed (a test channel hears no real voice); authorized: the authorize link's data (as: who allowed it); presence: their new custom status (as: who; empty: came online with none); twitch: the channel's login (default: the manifest's first); erlc: a command they ran in the ER:LC server (\":h hi\")" })),
           command: schema.Optional(schema.String({ description: "command: the command's name; a grouped one's group and name (\"giveaway create\")" })),
-          options: schema.Optional(schema.Record(schema.String(), schema.Union([schema.String(), schema.Number(), schema.Boolean()]), { description: "command: its options; people: you, alex, sam; roles: Moderator, Member or a role the bot made; channels: try, general (names or Discord ids)" })),
+          options: schema.Optional(schema.Record(schema.String(), schema.Union([schema.String(), schema.Number(), schema.Boolean()]), { description: "command: its options; people: you, alex, sam; roles: Moderator, Member or a role the bot made; channels: try, general (names or Discord ids); a category or forum option: any 17–20 digit id" })),
           customId: schema.Optional(schema.String({ description: "interaction: required, copy the button/select customId from previous preview actions; a command form uses the command name" })),
           values: schema.Optional(schema.Array(schema.String(), { description: "interaction: a select's values (a member, role or channel select's: you, alex, sam, a role's or channel's name, or an id); a form a select opened (modal): what was chosen" })),
           messageId: schema.Optional(schema.String({ description: "interaction: the id of the message the component is on (an action's id); messageEdited, messageDeleted: the message edited or deleted" })),
@@ -2676,7 +2701,7 @@ export class Builder {
           checked: schema.Optional(schema.Record(schema.String(), schema.Boolean(), { description: "interaction: a form's checkboxes by field id" })),
           modal: schema.Optional(schema.String({ description: "interaction: the manifest modal (by name) a button opened, to submit it" })),
           replyTo: schema.Optional(schema.String({ description: "message: the id of the bot's message it replies to (a reply addresses the bot)" })),
-          as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam"), schema.Literal("pip")], { description: "Omit for the owner (default). alex/sam: ordinary members; pip: another BOT, message ONLY, never a command, interaction or member event. Say it as someone else in the server (Alex or Sam), not the person. They have no permissions, and only the roles the bot gave them: a command with `requires` is refused them before the bot's code runs, as on Discord (outcome reason refused: expected, not a bug). Use it only to check that refusal, or what members see; run a gated command's handler as yourself (no as: the server's owner). pip: another camel bot (kind message only), to try a bot with hearBots; outcome reason not_delivered when live routing wouldn't deliver it (no hearBots, depth, the loop breaker)" })),
+          as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam"), schema.Literal("pip")], { description: "Omit for the owner (default). alex/sam: ordinary members; pip: another BOT, message ONLY, never a command, interaction or member event. Say it as someone else in the server (Alex or Sam), not the person. They have no permissions, and only the roles the bot gave them: a command with `requires` is refused them before the bot's code runs, as on Discord (outcome reason refused: expected, not a bug). Use it only to check that refusal, or what members see; run a gated command's handler as yourself (no as: the server's owner). pip tries a bot with hearBots; outcome reason not_delivered when live routing wouldn't deliver it (no hearBots, depth, the loop breaker)" })),
           depth: schema.Optional(schema.Number({ description: "A message as pip: how far down a chain of bots answering bots it is (1 by default; 3 or more is never delivered)" })),
           userInstall: schema.Optional(schema.Boolean({ description: "command, interaction: as from someone's own install (\"Add to my apps\") where the app isn't: event.context \"user\", only answering works (an own-app bot's userInstall commands)" })),
           channel: schema.Optional(schema.Union([schema.Literal("try"), schema.Literal("general")], { description: "In the test channel's other channel (#general), not its own (try)" })),
@@ -2708,8 +2733,8 @@ export class Builder {
             ...(defaulted.length ? { defaulted: `${defaulted.join("; ")}. Say so if you tell the person what ran` } : {}),
             // #216: a fire by hand shows what the handler does, not that the alarm goes off by itself at its time.
             // #276: a kind its fields contradicted (an interaction named by command alone…) ran as they meant.
-            ...(run.request && run.request.kind !== event.kind ? { ranAs: `kind ${run.request.kind}, as its fields say (not ${event.kind})` } : {}),
-            ...(event.kind === "schedule" ? { firedByHand: "now, not at its time: it shows what the handler does, not that it goes off by itself. Say you fired it by hand" } : {}),
+            ...(event.kind && run.request && run.request.kind !== event.kind ? { ranAs: `kind ${run.request.kind}, as its fields say (not ${event.kind})` } : {}),
+            ...(input.kind === "schedule" ? { firedByHand: "now, not at its time: it shows what the handler does, not that it goes off by itself. Say you fired it by hand" } : {}),
             // #227: builders told people previews can't check a command's permissions; they can, as Alex or Sam.
             ...(run.requires && !event.as ? { permissions: `/${input.command} needs ${run.requires.join(" and ")} (its requires). You ran it as the server's owner, who has every permission; Alex and Sam have none, so preview it as alex to check members without it are refused (previews check this as Discord does live)` } : {}),
           };

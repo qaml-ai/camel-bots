@@ -1683,11 +1683,13 @@ export class BuilderDm {
       : { text, note: "" };
     // An answer may be the image it presented alone.
     const written = shown.text.trim() || (shown.note || stream.hasFiles || used ? "" : NO_ANSWER_MESSAGE);
-    await stream.finish(written, shown.note);
+    // Its free AI nearly used up: a footnote on an answer that finished, once a day. For the person, never the model.
+    const note = shown.note || (used ? "" : await this.options.builder.freeLow(turn.owner) ?? "");
+    await stream.finish(written, note);
     // Discord took none of it (the stream's edits failed): the answer as a message of its own, so a turn never ends
     // without a word.
-    if (!stream.messages.length && !stream.hasFiles && (written || shown.note)) {
-      await this.say(turn.channel, clipText([written, shown.note ? `-# ${shown.note}` : ""].filter(Boolean).join("\n\n"), 1_900))
+    if (!stream.messages.length && !stream.hasFiles && (written || note)) {
+      await this.say(turn.channel, clipText([written, note ? `-# ${note}` : ""].filter(Boolean).join("\n\n"), 1_900))
         .catch(error => console.error(JSON.stringify({ type: "builder_dm_answer_failed", turn: turn.id, error: (error as Error).message })));
     }
     if (used) {
