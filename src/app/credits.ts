@@ -13,8 +13,8 @@
  *
  * Paid credits (docs/paid-credits.md), with CREDIT_SKUS set (`paid`): a person's balance is credits they bought in
  * Discord (src/app/purchases.ts grants them), spent once a free amount is used up, charged at cost +75%
- * (CREDIT_MARKUP_BPS), at most 500 credits a UTC day (CREDIT_DAILY_LIMIT), and only by camel-builder and bots: every
- * other bucket's paid limit is 0. Without CREDIT_SKUS nobody has a balance, and the settings are sent as before.
+ * (CREDIT_MARKUP_BPS), as soon as they are bought, until they run out. Only camel-builder and bots may spend them:
+ * every other bucket's paid limit is 0. Without CREDIT_SKUS nobody has a balance, and the settings are sent as before.
  *
  * Each agent's bucket is set as it is made (and on its update), never only per message: camelRun starts runs of its own
  * (a queued run, a sub-agent's or worker's result, an answered card), which spend from the agent's bucket.
@@ -30,10 +30,13 @@ import { AgentError, Agents, endUserCredit, type EndUser, type EndUserEntryInput
 import { CamelRun, type CamelRunConfig } from "./camelrun.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 import { HEAL_BUCKET, HEAL_LIMITS } from "../ops/heal-verdict.ts";
-import { CREDIT_DAILY_LIMIT, CREDIT_MARKUP_BPS, microOfCredits } from "./credit-skus.ts";
+import { CREDIT_MARKUP_BPS } from "./credit-skus.ts";
 
 export const BUILDER_BUCKET = "builder";
 export const botBucket = (bot: string) => `bot:${bot}`;
+
+// The highest limit camelRun takes ($1,000,000 charged), in effect none; each bucket needs its own or `*`'s 0 applies.
+const NO_PAID_LIMIT = 1_000_000_000_000;
 
 export const microUsd = (usd: number) => Math.round(usd * 1e6);
 const usdOf = (micro: number) => Math.round(micro) / 1e6;
@@ -96,12 +99,11 @@ export class EndUserCredits {
   }
 
   /**
-   * Paid credits' settings (docs/paid-credits.md): paid spend at cost +75%, at most the day's cap of it a person, and
-   * only camel-builder's and bots' buckets may spend it (each up to the day's cap; every other bucket 0).
+   * Paid credits' settings (docs/paid-credits.md): paid spend at cost +75%, with no daily limit, only for camel-builder
+   * and bots (every other bucket 0). Send dailyLimit null to clear the old 500-credit limit when nodes start.
    */
   paidSettings() {
-    const dailyLimit = microOfCredits(CREDIT_DAILY_LIMIT);
-    return { markupBps: CREDIT_MARKUP_BPS, dailyLimit, bucketLimits: { "*": 0, [BUILDER_BUCKET]: dailyLimit, "bot:*": dailyLimit } };
+    return { markupBps: CREDIT_MARKUP_BPS, dailyLimit: null, bucketLimits: { "*": 0, [BUILDER_BUCKET]: NO_PAID_LIMIT, "bot:*": NO_PAID_LIMIT } };
   }
 
   /**

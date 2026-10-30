@@ -32,9 +32,8 @@ describe("Buy credits on a message turned away", () => {
     }
   });
 
-  it("none for the day's cap, the rate, other errors, or with paid credits off", () => {
+  it("none for the rate, other errors, or with paid credits off", () => {
     const credits = { balance: 0, plan: null, store };
-    expect(buyCreditsAction({ code: "credit_day_limit", message: "x" }, credits)).toBeUndefined();
     expect(buyCreditsAction({ code: "builder_limit", message: "x" }, credits)).toBeUndefined();
     expect(buyCreditsAction(new Error("x"), credits)).toBeUndefined();
     expect(buyCreditsAction({ code: "free_ai_used", message: "x" }, null)).toBeUndefined();
