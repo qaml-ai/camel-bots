@@ -474,6 +474,24 @@ test("a timer whose handler throws runs again (its writes undone each time), lat
 /** A template file's exports, run in Node (template code imports only types from camel-bots). */
 const lib = (path: string) => import(new URL(`../templates/lib/${path}`, import.meta.url).href);
 
+test("busy: Discord's and camel's waits, the AI service's 429, an event's caps for posts, and not a refusal", async () => {
+  const { isBusy } = await lib("core/guard.ts");
+  for (const text of ["You are being rate limited.", "slow down: camel allows 200 a minute", "the bot's backlog is full; try it again later",
+    "The AI service is busy; try again in a moment", "Discord is limiting how fast the app opens DMs: try again in a while", "Discord request failed: 503", "timed out", "fetch failed"]) {
+    assert.equal(isBusy(new Error(text)), true, text);
+  }
+  for (const text of ["Missing Permissions", "Unknown Member", "You've used today's AI budget", "the turn's budget is spent"]) {
+    assert.equal(isBusy(new Error(text)), false, text);
+  }
+  // A post over an event's 200 Discord actions waits for a later event; it never counts toward stopping a channel.
+  const { classifyRefusal } = await lib("core/post.ts");
+  assert.equal(classifyRefusal("HostError: a handler can make at most 200 Discord actions per event"), "busy");
+  assert.equal(classifyRefusal("RangeError: an event has 32 files at most"), "busy");
+  assert.equal(classifyRefusal("RangeError: an event's files are 48 MiB at most"), "busy");
+  assert.equal(classifyRefusal("RangeError: a file is 24 MiB at most"), "other");
+  assert.equal(classifyRefusal("Missing Permissions (50013)"), "no_permission");
+});
+
 test("times in a zone: skipped and doubled local times, repeats by day, week, other week, month and hours, and zones typed or by city", async () => {
   const { canonicalZone, localDate, nextRepeat, zonedParts, zonedTime } = await lib("core/time.ts");
   const ny = "America/New_York";
@@ -565,4 +583,229 @@ test("the platform's newer parts compose: flags like mentionRoles kept, webhooks
     // Alone in its bot, its commands have no group, and core.command names them so.
     assert.equal(textOf(lastMessage(await following.command("hooks where"))), "Use /where");
   } finally { following.close(); }
+});
+
+// A run's platform calls (scope.ts): camel-bots stops an event at 1,000 calls and undoes every write, so core counts the
+// calls it hands out and an alarm run starts no more timers, jobs or sweep steps past 600.
+const BURST = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "burst", title: "Burst",
+  migrations: ["create table if not exists burst_log (n integer primary key, what text not null)"],
+  manifest: { commands: [
+    { name: "timers", group: "burst", description: "Set timers", options: [{ name: "count", description: "how many", type: "integer", required: true }] },
+    { name: "jobs", group: "burst", description: "Queue jobs", options: [{ name: "count", description: "how many", type: "integer", required: true }] },
+    { name: "failjob", group: "burst", description: "Queue a job that throws" },
+    { name: "left", group: "burst", description: "Count calls down" },
+    { name: "burn", group: "burst", description: "Use every call, then emit" },
+  ] },
+  async command(event, ctx, core) {
+    const guild = event.guild ?? "";
+    if (event.name === "timers") {
+      for (let n = 0; n < Number(event.options.count); n++) await core.timers.set({ guild, kind: "work", key: "t" + String(n).padStart(3, "0"), when: 1 + n });
+      await core.timers.set({ guild, kind: "work", key: "zlate", when: 5_000 });
+      return ctx.reply({ content: "set", ephemeral: true });
+    }
+    if (event.name === "jobs") {
+      await core.queue.add(guild, "work", Array.from({ length: Number(event.options.count) }, (_, n) => ({ n })), "other");
+      return ctx.reply({ content: "queued", ephemeral: true });
+    }
+    if (event.name === "failjob") {
+      await core.queue.add(guild, "work", [{ fail: true }], "other");
+      return ctx.reply({ content: "queued", ephemeral: true });
+    }
+    if (event.name === "left") {
+      const at = [core.callsLeft()];
+      await ctx.sql.query("select 1");
+      await ctx.sql.query("select 2");
+      await ctx.sql.exec("insert into burst_log (what) values ('left')");
+      at.push(core.callsLeft());
+      await ctx.sql.transaction(async sql => { await sql.query("select 3"); await ctx.sql.query("select 4"); });
+      at.push(core.callsLeft());
+      ctx.log("not a platform call");
+      await ctx.discord.send("${IDS.general}", "hi");
+      at.push(core.callsLeft());
+      return ctx.reply({ content: JSON.stringify(at), ephemeral: true });
+    }
+    // Every call but the last hundred, which are core's; then an event for the other modules.
+    while (core.callsLeft() > 0) await ctx.sql.query("select 1");
+    await core.emit("trivia:points", { guild, user: event.user.id, name: event.user.name, points: 5, reason: "round", players: 2, rank: 1 });
+    await ctx.reply({ content: "burned", ephemeral: true });
+  },
+  async timer(timer, ctx, core) {
+    if (timer.key.startsWith("bad")) throw new Error("bad on purpose");
+    for (let i = 0; i < 12; i++) await ctx.sql.query("select 1");
+    await ctx.sql.exec("insert into burst_log (what) values (?)", "timer " + timer.key);
+    core.log("left", core.callsLeft());
+  },
+  async job(job, ctx, core) {
+    const data = job.data as { n?: number; fail?: boolean };
+    if (data.fail) throw new Error("job broke on purpose");
+    for (let i = 0; i < 20; i++) await ctx.sql.query("select 1");
+    await ctx.sql.exec("insert into burst_log (what) values (?)", "job " + data.n);
+    core.log("left", core.callsLeft());
+  },
+});`;
+
+/** A module whose hourly sweep makes 340 calls. */
+const sweeper = (id: string) => `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "${id}", title: "${id}",
+  async sweep(sweep, ctx, core) { for (let i = 0; i < 340; i++) await ctx.sql.query("select 1"); core.log("swept ${id}"); },
+});`;
+
+/** Every timer waiting is due now (a test moving time on): the alarm's own wait is a second at the soonest. */
+const dueNow = (rig: TemplateRig) => rig.exec("update core_timers set due = ? where due > ?", Date.now() - 1, Date.now() - 1);
+const burstLog = (rig: TemplateRig) => rig.query<{ what: string }>("select what from burst_log order by n").map(row => row.what);
+/** The platform calls a module saw left, from the "left N" lines it logged. */
+const leftIn = (run: Run) => logged(run, /^info: \[burst\] left \d+$/).map(line => Number(line.split(" ").at(-1)));
+
+/** Make the rig's database refuse statements that match (a write that fails); the function that puts it right. */
+function refuseWrites(rig: TemplateRig, pattern: RegExp): () => void {
+  const db = (rig as unknown as { db: Record<"exec" | "query", (statement: string, params: unknown[]) => unknown> }).db;
+  const kept = { exec: db.exec, query: db.query };
+  for (const name of ["exec", "query"] as const) {
+    db[name] = (statement, params) => {
+      if (pattern.test(statement)) throw new Error("the database refused that write, on purpose");
+      return kept[name].call(db, statement, params);
+    };
+  }
+  return () => { db.exec = kept.exec; db.query = kept.query; };
+}
+
+test("core.callsLeft() counts down as a module makes platform calls: a query or Discord call 1, a transaction 2, log none", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { burst: BURST }), pool);
+  try {
+    ok(await rig.command("burst left"));
+    const run = await rig.command("burst left");
+    ok(run);
+    const [start, queried, transacted, sent] = JSON.parse(textOf(lastMessage(run))) as number[];
+    // 1,000 less the 100 core keeps, and what core made to begin the event.
+    assert.ok(start! <= 900 && start! > 850, `${start} calls left at the start`);
+    assert.equal(start! - queried!, 3, "two queries and an insert");
+    assert.equal(queried! - transacted!, 4, "a transaction (begin and commit) and two queries in it, one through the callback's own sql");
+    assert.equal(transacted! - sent!, 1, "ctx.log is free, a send is one call");
+  } finally { rig.close(); }
+});
+
+test("84 due timers that make 12 calls each: all run, once each, over successive alarms that each stay under 1,000 calls; a timer due after them runs too", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { burst: BURST }), pool);
+  try {
+    ok(await rig.command("burst timers", { count: 84 }));
+    dueNow(rig);
+    const lefts: number[] = [];
+    const ran: number[] = [];
+    for (let alarm = await rig.alarm(); alarm; alarm = await rig.alarm()) {
+      ok(alarm);
+      lefts.push(...leftIn(alarm));
+      ran.push(burstLog(rig).length - ran.reduce((all, n) => all + n, 0));
+      dueNow(rig);
+      assert.ok(ran.length < 8, "it should take a few alarms, not forever");
+    }
+    const log = burstLog(rig);
+    assert.equal(log.length, 85);
+    assert.equal(new Set(log).size, 85, "each exactly once");
+    assert.equal(log.at(-1), "timer zlate", "the late timer runs after the 84, in the same order they were due");
+    assert.ok(ran.length >= 2 && ran.length <= 4, `${ran.length} alarms`);
+    // Each alarm stopped starting timers near 600 calls (about 15 a timer): about 40 timers, never one near 1,000.
+    assert.ok(ran[0]! >= 35 && ran[0]! <= 45, `the first alarm ran ${ran[0]} timers`);
+    assert.ok(Math.min(...lefts) > 200, `a timer saw only ${Math.min(...lefts)} calls left`);
+    assert.deepEqual(rig.query("select kind from core_timers"), []);
+  } finally { rig.close(); }
+});
+
+test("a failed timer whose retry write (or problem write) fails doesn't fail the run: logged, dropped, and the timers after it run", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { burst: BURST }), pool);
+  try {
+    ok(await rig.command("burst timers", { count: 0 }));
+    // bad1 fails for the first time (it would run again), bad5 for the fifth (it would show a problem).
+    rig.exec("insert into core_timers (module, guild, kind, key, due, data, tries) values ('burst', ?, 'work', 'bad1', ?, null, 0), ('burst', ?, 'work', 'bad5', ?, null, 4)", IDS.guildA, 1, IDS.guildA, 2);
+    dueNow(rig);
+    const allow = refuseWrites(rig, /insert into core_timers|insert into core_problems/);
+    let run;
+    try { run = await rig.alarm(); } finally { allow(); }
+    ok(run!);
+    assert.equal(logged(run!, /timer work:bad1: running it again couldn't be saved, so it is dropped/).length, 1);
+    assert.equal(logged(run!, /timer work:bad5: its problem couldn't be saved, so it is dropped/).length, 1);
+    assert.deepEqual(burstLog(rig), ["timer zlate"], "the timer after them ran");
+    assert.deepEqual(rig.query("select key from core_timers where module = 'burst'"), [], "the two are dropped");
+    assert.deepEqual(rig.query("select purpose from core_problems"), []);
+  } finally { rig.close(); }
+});
+
+test("a failed timer whose write works still runs again and shows its problem", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { burst: BURST }), pool);
+  try {
+    ok(await rig.command("burst timers", { count: 0 }));
+    rig.exec("insert into core_timers (module, guild, kind, key, due, data, tries) values ('burst', ?, 'work', 'bad1', ?, null, 0), ('burst', ?, 'work', 'bad5', ?, null, 4)", IDS.guildA, 1, IDS.guildA, 2);
+    dueNow(rig);
+    ok((await rig.alarm())!);
+    assert.deepEqual(rig.query("select key, tries from core_timers where kind = 'work' and key like 'bad%'"), [{ key: "bad1", tries: 1 }]);
+    assert.deepEqual(rig.query("select purpose from core_problems"), [{ purpose: "timer:work" }]);
+  } finally { rig.close(); }
+});
+
+test("60 queued jobs that make 20 calls each: all run, once each, over successive drains that each stay under 1,000 calls", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { burst: BURST }), pool);
+  try {
+    ok(await rig.command("burst jobs", { count: 60 }));
+    const lefts: number[] = [];
+    const sizes: number[] = [];
+    dueNow(rig);
+    for (let drain = await rig.alarm(); drain; drain = await rig.alarm()) {
+      ok(drain);
+      lefts.push(...leftIn(drain));
+      sizes.push(burstLog(rig).length - sizes.reduce((all, n) => all + n, 0));
+      dueNow(rig);
+      assert.ok(sizes.length < 8, "it should take a few drains, not forever");
+    }
+    const log = burstLog(rig);
+    assert.equal(log.length, 60);
+    assert.deepEqual([...log].sort(), Array.from({ length: 60 }, (_, n) => "job " + n).sort(), "each exactly once");
+    assert.ok(sizes.length >= 2 && sizes.length <= 4, `${sizes.length} drains`);
+    assert.ok(sizes[0]! >= 20 && sizes[0]! <= 30, `the first drain ran ${sizes[0]} jobs`);
+    assert.ok(Math.min(...lefts) > 200, `a job saw only ${Math.min(...lefts)} calls left`);
+    assert.deepEqual(rig.query("select id from core_queue"), []);
+  } finally { rig.close(); }
+});
+
+test("a job that throws while the failure count can't be written doesn't fail the drain: it is tried again", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { burst: BURST }), pool);
+  try {
+    ok(await rig.command("burst failjob"));
+    dueNow(rig);
+    const allow = refuseWrites(rig, /core_failures/);
+    let run;
+    try { run = await rig.alarm(); } finally { allow(); }
+    ok(run!);
+    assert.equal(logged(run!, /job broke on purpose/).length >= 1, true);
+    assert.deepEqual(rig.query("select tries from core_queue"), [{ tries: 1 }]);
+  } finally { rig.close(); }
+});
+
+test("the sweep starts no module's sweep past 600 calls: 3 that make 340 each run 2 now and the 3rd from a timer", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { sw1: sweeper("sw1"), sw2: sweeper("sw2"), sw3: sweeper("sw3") }), pool);
+  try {
+    const first = await rig.schedule("core:sweep");
+    ok(first);
+    assert.deepEqual(logged(first, /swept/), ["info: [sw1] swept sw1", "info: [sw2] swept sw2"]);
+    dueNow(rig);
+    const rest = await rig.alarm();
+    ok(rest!);
+    assert.deepEqual(logged(rest!, /swept/), ["info: [sw3] swept sw3"]);
+    assert.equal(await rig.alarm(), undefined, "nothing is left to run");
+  } finally { rig.close(); }
+});
+
+test("the bus delivers nothing once a run has used its calls: the emitter keeps what it did, and the next event is delivered", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { alpha: ALPHA, beta: BETA, burst: BURST }), pool);
+  try {
+    const burned = await rig.command("burst burn");
+    ok(burned);
+    assert.match(textOf(lastMessage(burned)), /burned/);
+    assert.equal(logged(burned, /\[burst\] trivia:points: not delivered to alpha or the listeners after it, as this run has used its platform calls/).length, 1);
+    assert.deepEqual(rig.query("select what from alpha_log"), []);
+    const points = await rig.command("alpha points");
+    ok(points);
+    assert.deepEqual(rig.query("select what from alpha_log").map(row => row.what), ["alpha 5"]);
+  } finally { rig.close(); }
 });

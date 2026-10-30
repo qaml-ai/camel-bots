@@ -1,8 +1,9 @@
 // Timers: as many as modules like, across every server, on one alarm. A bot has 200 pending alarms and 25 schedules in
 // all, so modules never call ctx.schedule themselves: a timer is a row in core_timers, and one alarm (TIMER_ALARM) is
 // kept set for the soonest. When it fires, due timers run oldest first for a few seconds (RUN_MS, so a burst never
-// holds the bot's other events up), each in its module's `timer` handler, and the alarm is set again: a second later
-// while some are still due, else for the next one.
+// holds the bot's other events up) and until the run has made STOP_CALLS platform calls (an event may make 1,000, and
+// its failure undoes every timer that ran), each in its module's `timer` handler, and the alarm is set again: a second
+// later while some are still due, else for the next one.
 import type { Json, ScheduleEvent } from "camel-bots";
 import type { Scope } from "./scope.ts";
 import { moduleById, runOver } from "./scope.ts";
@@ -82,6 +83,7 @@ export async function runTimers(scope: Scope, event: ScheduleEvent, run: (module
   const due = await sql.query<Row>("select module, guild, kind, key, due, data, tries from core_timers where due <= ? order by due, module, guild, kind, key limit ?", now, BATCH);
   let ran = 0;
   for (const row of due) {
+    // Out of time or calls: the rest are due still, and the alarm is set for them below.
     if (runOver(scope, ROOM_MS)) break;
     // Gone first: a handler that sets the same timer again sets a new one.
     await sql.exec("delete from core_timers where module = ? and guild = ? and kind = ? and key = ?", row.module, row.guild, row.kind, row.key);

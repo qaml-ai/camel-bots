@@ -1,0 +1,110 @@
+TAP version 13
+# SEE welcome alone: mentionRoles=true; tickets+welcome: mentionRoles=true
+# FINDING PING_ROLE = true: every bot with welcome gets mentionRoles, so every module's role mention in a post can ping (rule: ROLE_PINGS = false)
+# Subtest: 1. Ping a role is on in code, so the manifest asks for mentionRoles for the whole bot
+ok 1 - 1. Ping a role is on in code, so the manifest asks for mentionRoles for the whole bot
+  ---
+  duration_ms: 2379.251417
+  type: 'test'
+  ...
+# SEE decide asked 1; card: \#\# Welcome, Rude Name!
+# FINDING names.ts:38 catch-all: a busy ctx.decide posts the name unchecked, with a ping; it should wait (flush again in 30 s) and only a budget error falls back to the pattern
+# Subtest: 2. ctx.decide busy (camelRun's 429) is treated as 'no answer': the name goes out unchecked
+ok 2 - 2. ctx.decide busy (camelRun's 429) is treated as 'no answer': the name goes out unchecked
+  ---
+  duration_ms: 67.352917
+  type: 'test'
+  ...
+# SEE joins=no; checklist starts: ⚠️ Discord isn't telling me when people join right now, so I can't welcome them as they arrive. Until it does, I welcome people when they press I agree on the rules. Post the Start here card where new people land, and pin it.
+# FINDING setup.ts:26: any listMembers error (a busy one too) sets joins 'no' for a day: the checklist and /settings show the no-joins warning, and I agree starts welcoming
+# Subtest: 3. a busy listMembers in setup's probe says joins don't arrive, for a day
+ok 3 - 3. a busy listMembers in setup's probe says joins don't arrive, for a day
+  ---
+  duration_ms: 53.691
+  type: 'test'
+  ...
+# SEE reply: You said hi to Cy. 👋; hi timers: []
+# FINDING hi.ts:46: a busy edit is only logged, and edited/hiDue are already saved, so 'Bo said hi' never reaches the card (no retry)
+# Subtest: 4. a busy Say hi edit is dropped: no hi timer, the greeter never shows
+ok 4 - 4. a busy Say hi edit is dropped: no hi timer, the greeter never shows
+  ---
+  duration_ms: 70.14125
+  type: 'test'
+  ...
+# SEE leave ok=true; card row kept=0; timers: []
+# FINDING batch.ts:120-121: the card row is deleted before a busy delete, which is only logged: a join-and-leave spammer's card (name, ping, avatar) stays in \#welcome for good
+# Subtest: 5. a quick leaver's card delete that is busy: the card stays for good
+ok 5 - 5. a quick leaver's card delete that is busy: the card stays for good
+  ---
+  duration_ms: 72.059708
+  type: 'test'
+  ...
+# SEE outcome ok=true error=; roles given=1; join row=null; flush timers=[]; logs: "warn: [welcome] member: Discord or camel asked to wait (tried again later where it can): rate limited by Discord for 2000 ms (try it again later)"
+# FINDING batch.ts:57 (flush from welcome()): getServer throws busy inside the member event: core undoes the module's writes and member events never re-run, so Cy has the role but no row, no card, no log line
+# Subtest: 6. a busy getServer at a quiet-spell join undoes the whole join (roles already given)
+ok 6 - 6. a busy getServer at a quiet-spell join undoes the whole join (roles already given)
+  ---
+  duration_ms: 46.284167
+  type: 'test'
+  ...
+# SEE waiting: [{"state":"waiting"}]; flush due in 14 min
+# SEE goodbye: ["**Buy followers cheap** left. We're 20,000 now."]
+# FINDING join.ts:94: a goodbye goes out for someone still waiting (or 'quiet', waiting for rules or verification), whose name was never checked: a big server's 15-minute batch makes that common
+# Subtest: 7. a goodbye for someone never welcomed: their name was never checked
+ok 7 - 7. a goodbye for someone never welcomed: their name was never checked
+  ---
+  duration_ms: 67.505958
+  type: 'test'
+  ...
+# SEE deleted: ["1565545903074865598"] (the 2-day-old card was 1565545903074865598)
+# FINDING join.ts:83-85: 'quick' is measured from the rejoin, so the 2-day-old card (with its Say hi greeters) is deleted; only take someone off a card posted in this stay (welcomed_at >= joined_at)
+# Subtest: 8. a rejoiner who leaves within 10 minutes takes down the card from their first stay
+ok 8 - 8. a rejoiner who leaves within 10 minutes takes down the card from their first stay
+  ---
+  duration_ms: 104.66525
+  type: 'test'
+  ...
+# SEE sweep ok=true; welcome failures: [{"what":"sweep","detail":"Tool result exceeds JSON size limit"}]; a 30-day-old join row kept=1
+# FINDING store.ts:144 allStates selects every state's whole JSON (rules and notes included); past 1 MB the sweep throws, so sweepOld never runs and names and avatars outlive their 7 days. Select guild_id with json_extract of batchDue and logDue, where either is overdue
+# Subtest: 9. the hourly sweep reads every server's whole state: 500 servers with 15 long rules pass the 1 MB result
+ok 9 - 9. the hourly sweep reads every server's whole state: 500 servers with 15 long rules pass the 1 MB result
+  ---
+  duration_ms: 89.329542
+  type: 'test'
+  ...
+# SEE test card 1565545903950864096: \#\# Welcome, Ada! / Hi <@300000000000000001>, make yourself at home in **Server A**. We're glad you're here! / -\# A test from the welcome setup.
+# SEE timer run ok=true; test timers left=0
+# FINDING index.ts:121: the test timer's delete swallows busy, so the test card stays in \#welcome; let isBusy throw (core re-runs a busy timer 30 s later)
+# Subtest: 10. setup's test card: a busy delete is swallowed, the test card stays
+ok 10 - 10. setup's test card: a busy delete is swallowed, the test card stays
+  ---
+  duration_ms: 78.314916
+  type: 'test'
+  ...
+# SEE timers after: []; edits later=0
+# FINDING start.ts:35 and picker.ts:143: a busy edit of the Start here card or a posted menu is only logged; the card shows no Rules button until some other change (set a retry timer)
+# Subtest: 11. the Start here card: a busy edit after a rule change is never retried
+ok 11 - 11. the Start here card: a busy edit after a rule change is never retried
+  ---
+  duration_ms: 89.012167
+  type: 'test'
+  ...
+# SEE queries: quiet join 22, batch join 12 / 9, leave 7
+# SEE quiet join SQL: select module, count, checksum from core_migrations | select module, value from core_settings where guild = ? | select user_id, joined_at, name, avatar, state, roles, card_ | select (select data from welcome_state where guild_id = ?) a | insert into welcome_state (guild_id, data) values (?, ?) on  | insert into welcome_joins (guild_id, user_id, joined_at, nam | select (select data from welcome_state where guild_id = ?) a | insert into welcome_joins (guild_id, user_id, joined_at, nam | select menu_id, data from welcome_menus where guild_id = ? o | select user_id, joined_at, name, avatar, state, roles, card_ | update welcome_joins set state = 'welcomed', welcomed_at = ? | select module, purpose, channel_id, failures, kind, detail,  | insert into welcome_state (guild_id, data) values (?, ?) on  | update welcome_joins set card_id = ? where guild_id = ? and  | insert into welcome_cards (guild_id, message_id, posted_at,  | insert into welcome_log (guild_id, at, user_id, kind, line)  | select (select data from welcome_state where guild_id = ?) a | select (select data from welcome_state where guild_id = ?) a | insert into welcome_state (guild_id, data) values (?, ?) on  | insert into core_timers (module, guild, kind, key, due, data | select value from core_state where name = 'timer_due' | insert into core_state (name, value) values ('timer_due', ?)
+# SEE a message event: 0 queries, Discord calls 0
+# SEE a menu press: 4 queries (2 reads of welcome_menus), Discord calls fetchMember, addRole, reply
+# Subtest: 12. queries: a quiet-spell join, a join while a batch waits, a menu press
+ok 12 - 12. queries: a quiet-spell join, a join while a batch waits, a menu press
+  ---
+  duration_ms: 156.136542
+  type: 'test'
+  ...
+1..12
+# tests 12
+# suites 0
+# pass 12
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3700.562292

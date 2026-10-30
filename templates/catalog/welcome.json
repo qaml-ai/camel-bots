@@ -1,7 +1,7 @@
 {
   "id": "welcome",
   "title": "Welcome",
-  "summary": "Welcome cards for new members ({user}, {server}, {count}), roles on joining, an optional DM, goodbyes, self-role pickers (buttons or a select, one or many) and a preview command.",
+  "summary": "Welcome cards (one per person, shared when busy, no names or pings in a wave or raid, names checked first), a Say hi button, roles on joining, goodbyes, a join log, a Start here card with a channel guide and the rules (with I agree when nothing else lets people in), and role menus staff build in Discord (any, one, one for good, up to N; private pickers that show what you have).",
   "needs": [],
   "kind": "module",
   "order": 30

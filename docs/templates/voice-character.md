@@ -272,6 +272,14 @@ message in that window gets no answer.
 - `send` throws "turns running" (camel's 4 turns a bot): “I'm busy right now. Try me again in a moment.”
 - A turn cut short partway: camel's own line. The module adds nothing.
 
+**The helpline comes first, whatever else is off or busy.** Before the 3-second cooldown, a raid, "Answers when typed to"
+being off, or a DM to the bot's own app, a message with words that may mean danger (`mayBeCrisis`, `safety.ts`) is asked
+about once with `ctx.decide`; when that can't answer (the budget used, camel busy) the words decide (`crisisWords`). If it
+is a crisis, and the person hasn't had the line this hour (`core.cooldown`), the module replies with the helpline line
+(“Lines it posts in the call's chat”) and the agent answers as usual after it. The rest and busy lines above are left out when the helpline went, and
+so is any other error from `send`: they have been helped. When Discord says wait, a `crisis` timer sends the line again
+15 seconds later, and core runs it again while Discord still refuses.
+
 With ai-character or ai-helpdesk in the bot, they answer text, so `TEXT_REPLIES = false` (section 9).
 
 ### Its tools (what the voice can ask its agent to do)
@@ -493,9 +501,12 @@ outbox is read.
 - **The `speech` handler** (`speech.ts`): who spoke (for who asked and `voice notes`), call starts (ignore list, lines,
   cleanup), the outbox, leaving a quiet call, notes lines, the crisis check. camel's voice model has already answered:
   this handler only keeps and acts in text.
-- **`ctx.decide`**: the crisis check only. An addressed transcript that matches `CRISIS_WORDS` (`safety.ts`, a word list
-  of voice's own, since a decide on every call line would cost too much) gets one call with a `crisis` question
-  worded as ai-character's; above 0.6 the crisis line is posted.
+- **`ctx.decide`**: the crisis check only. An addressed transcript, or a message typed to it, that matches the words that
+  may mean danger (`safety.ts` and `words.ts`, a word list of voice's own, since a decide on every call line would cost
+  too much) gets one call with a `crisis` question worded as ai-character's; above 0.6 the crisis line is posted. When the
+  question can't be answered (the budget used, camel busy) the words that are a crisis on their own decide, so someone in
+  danger always gets the line. Words said without being addressed to it, and words that may mean danger, are never kept
+  for call notes.
   About $0.00002 a check, and rare.
 - **`ctx.ai`**: one notes summary per call (the newest 12,000 characters of its lines; a longer call says “the last
   40 minutes”).
@@ -574,10 +585,11 @@ against $0.05), see what's left of the budget, or split the budget per server.
 - **Joining by itself**: camel's tries fail quietly (in the bot's logs), once every 10 minutes, until midnight UTC.
 - **`voice join`**: the persona's `restText`, with the time as `<t:…:R>`, so Discord shows it in each person's own time
   (“I'll be back in 5 hours”).
-- **Text replies**: the same `restText`, once a channel a day, then nothing.
+- **Text replies**: the same `restText`, once a channel a day, then nothing. Not for someone who just got the helpline.
 - **Notes**: the after-call summary waits (its timer is set for 00:05 UTC), and `voice notes` says when it can.
-- **The crisis check**: a refused `ctx.decide` is skipped, so the crisis line isn't posted until midnight. The spoken
-  rule in the instructions still applies while the call runs.
+- **The crisis check**: a refused `ctx.decide` falls back to the words: those that are a crisis on their own still get
+  the helpline (a call's chat or the typed channel), and those that only may be one (“I cut myself”) wait for the check,
+  so they get none until midnight. The spoken rule in the instructions still applies while the call runs.
 
 ## 9. Changes people will ask for
 

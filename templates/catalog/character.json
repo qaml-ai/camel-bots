@@ -1,0 +1,8 @@
+{
+  "id": "character",
+  "title": "AI character",
+  "summary": "An AI character with a persona file: answers when talked to (its name anywhere, @, a reply, follow-ups), chat channels where it answers everyone and starts conversations, rare join-ins anyone can hush, notes about people they can see and clear, DMs, pictures, safety and daily limits.",
+  "needs": [],
+  "kind": "module",
+  "order": 80
+}
