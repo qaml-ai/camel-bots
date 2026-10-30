@@ -972,7 +972,7 @@ test("68-70: the retention sweep; a message outside a ticket costs one query and
     rig.exec("insert into tickets_tickets (guild_id, number, type, opener_id, status, closed_at, answers, notes, close_reason, rating_note, summary, extra) values (?, 1, 'support', ?, 'closed', ?, '[{\"label\":\"a\",\"value\":\"b\"}]', '[{\"text\":\"n\"}]', 'why', 'nice', 'sum', '{\"lines\":[\"x\"],\"heading\":\"H\"}')",
       IDS.guildA, IDS.bo, Date.now() - 91 * 86_400_000);
     ok(await rig.schedule("core:sweep"));
-    assert.deepEqual(rig.query("select answers, notes, close_reason, rating_note, summary, extra from tickets_tickets"), [{ answers: "[]", notes: "[]", close_reason: "", rating_note: "", summary: "", extra: "{\"heading\":\"H\"}" }]);
+    assert.deepEqual(rig.query("select answers, notes, close_reason, rating_note, summary, extra from tickets_tickets"), [{ answers: "[]", notes: "[]", close_reason: "", rating_note: "", summary: "", extra: "{}" }]);
     rig.exec("update tickets_tickets set closed_at = ?", Date.now() - 401 * 86_400_000);
     rig.exec("delete from core_state where name = 'sweep_day'");
     ok(await rig.schedule("core:sweep"));

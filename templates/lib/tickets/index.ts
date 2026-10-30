@@ -143,7 +143,7 @@ export default defineModule({
   settingsChanged,
   panelText,
   // The FAQ channel isn't used when the help desk is in the bot (its notes are the FAQ), and Ping a role is off (ROLE_PINGS).
-  hidden: (guild, ctx, core) => [...(core.module("helpdesk") ? ["faqChannel"] : []), ...(ROLE_PINGS ? [] : ["pingRole"])],
+  hidden: (guild, ctx, core) => [...(core.module("helpdesk") ? (["faqChannel"] as const) : []), ...(ROLE_PINGS ? [] : (["pingRole"] as const))],
   on: LISTENERS,
   api: ticketsApi,
 });

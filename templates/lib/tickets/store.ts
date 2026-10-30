@@ -285,9 +285,12 @@ export async function saveFaq(ctx: Ctx, guild: string, faq: Faq): Promise<void> 
 
 /** The retention sweep, across every server: words wiped `words` after closing, rows deleted after `rows`. */
 export async function forgetOld(ctx: Ctx, now: number, retention: { words: number; rows: number }): Promise<void> {
+  // Everything in `extra` goes (other modules' heading and lines, file names, the AI's answers) but the module's own buttons.
   await ctx.sql.exec(
-    `update tickets_tickets set answers = '[]', notes = '[]', close_reason = '', rating_note = '', summary = '', extra = json_remove(extra, '$.lines')
-     where status = 'closed' and closed_at < ? and (answers <> '[]' or notes <> '[]' or close_reason <> '' or rating_note <> '' or summary <> '' or json_extract(extra, '$.lines') is not null)`,
+    `update tickets_tickets set answers = '[]', notes = '[]', close_reason = '', rating_note = '', summary = '',
+       extra = case when json_type(extra, '$.rows') is null then '{}' else json_object('rows', json_extract(extra, '$.rows')) end
+     where status = 'closed' and closed_at < ? and (answers <> '[]' or notes <> '[]' or close_reason <> '' or rating_note <> '' or summary <> ''
+       or exists (select 1 from json_each(tickets_tickets.extra) where key <> 'rows'))`,
     now - retention.words);
   await ctx.sql.exec("delete from tickets_tickets where status = 'closed' and closed_at < ?", now - retention.rows);
 }

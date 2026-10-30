@@ -398,6 +398,40 @@ test("the daily sweep rotates through quiet tickets, and a ticket whose thread w
   } finally { gone.close(); }
 });
 
+test("the welcome card stops saying the FAQ is being checked once the AI has answered", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    faq(rig);
+    decides(rig, 1, 0.95);
+    rig.ai = async () => ({ text: "", json: { answer: "Press Verify in #welcome.", handOff: false } });
+    const opened = await openSupport(rig, panelId, bo, "How do I get verified?");
+    const thread = madeIn(opened);
+    assert.match(textOf(sends(opened, thread)[0]), /Checking our FAQ/);
+    const [answered] = await drain(rig);
+    const welcome = edits(answered!).find(edit => edit.messageId === sentId(opened, thread))!;
+    assert.ok(welcome, "the card is drawn again");
+    assert.doesNotMatch(textOf(welcome.message), /Checking our FAQ|Waiting for the staff/);
+  } finally { rig.close(); }
+});
+
+test("the retention sweep wipes all of `extra` but another module's buttons", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    await rig.message("warm up");
+    const old = Date.now() - 91 * DAY;
+    const extra = JSON.stringify({ heading: "H", lines: ["x"], files: ["a.png"], tooBig: ["b.zip"], timedOut: true, closedHere: true, gone: true, ai: { 1: "an answer" }, rows: [{ type: "row", components: [{ type: "button", customId: "probe:acc:1", label: "Accept" }] }] });
+    rig.exec("insert into tickets_tickets (guild_id, number, type, opener_id, status, closed_at, extra) values (?, 1, 'support', ?, 'closed', ?, ?)", IDS.guildA, IDS.bo, old, extra);
+    rig.exec("insert into tickets_tickets (guild_id, number, type, opener_id, status, closed_at, extra) values (?, 2, 'support', ?, 'closed', ?, ?)", IDS.guildA, IDS.bo, old, JSON.stringify({ ai: { 1: "an answer" } }));
+    rig.exec("insert into tickets_tickets (guild_id, number, type, opener_id, status, closed_at, extra) values (?, 3, 'support', ?, 'closed', ?, ?)", IDS.guildA, IDS.bo, Date.now(), extra);
+    ok(await rig.schedule("core:sweep"));
+    const rows = rig.query<{ number: number; extra: string }>("select number, extra from tickets_tickets order by number");
+    assert.deepEqual(JSON.parse(rows[0]!.extra), { rows: JSON.parse(extra).rows });
+    assert.equal(rows[1]!.extra, "{}");
+    assert.equal(rows[2]!.extra, extra, "a recently closed ticket keeps its words");
+  } finally { rig.close(); }
+});
+
 test("no prototype-compatibility migrations: one create table for each table, and numbering starts at 1", { skip, timeout: 60_000 }, async () => {
   const { files } = await assembleTemplate(["tickets"]);
   const store = files["lib/tickets/store.ts"]!;

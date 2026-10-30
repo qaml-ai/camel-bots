@@ -289,7 +289,6 @@ export const TEXT = {
   takeOver: "Take it over",
   tookOver: "↪️ {old}, {staff} took over {type} #{number}.",
   yours: "Done. It's yours now.",
-  claimed: "Claimed. Go to {channel}.",
   unclaimed: "Unclaimed. It's back with the whole team.",
   noteSaved: "Note saved. Only staff see it.",
   moveTitle: "Move #{number}",

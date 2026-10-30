@@ -4,12 +4,12 @@
 // timer, and `tickets:opened`. A ticket that can't open says why, honestly, and staff are told how to fix it.
 import type { Attachment, BotFile, CommandEvent, Ctx, InteractionEvent, Row } from "camel-bots";
 import { card, channelMention, classifyRefusal, errorText, fitText, hasAnyRole, isBusy, joinList, timestamp, userMention, type Answers } from "../core/index.ts";
-import { BURST, BURST_MS, COOLDOWN_MS, FILE_MAX, FILE_TYPES, FILES_MAX, NAME_FORMAT, PANELS, TEXT, type TicketType } from "./config.ts";
+import { BURST, COOLDOWN_MS, FILE_MAX, FILE_TYPES, FILES_MAX, NAME_FORMAT, PANELS, TEXT, type TicketType } from "./config.ts";
 import type { TicketSettings, TicketsCore } from "./settings.ts";
 import { cooldownLeft, getState, getTicket, info, insertTicket, listPanels, openOf, save, saveState, savePanel, type Answer, type State, type Ticket } from "./store.ts";
 import { answerBlocks, fill, fillInCard, isIn, mentions, noPings, orNull, panelMessage, panelRows, panelVersion, sendIn, staffCard, tell, today, typeOf, welcomeCard } from "./cards.ts";
 import { addToTicket, handlersOf, notify, pingedFor, rolePing } from "./staff.ts";
-import { hasFaq } from "./ai.ts";
+import { hasFaq, recentOpens } from "./ai.ts";
 import { setCheck } from "./timers.ts";
 
 export interface OpenRequest {
@@ -97,10 +97,10 @@ async function keepFiles(ctx: Ctx, files: readonly Attachment[] = []): Promise<{
 }
 
 /** Why someone can't open this ticket now, or "" (the checks, cheapest first; the cooldown last). */
-async function refuseOpen(ctx: Ctx, core: TicketsCore, req: OpenRequest, type: TicketType, s: TicketSettings, state: State): Promise<{ text: string; back?: boolean; timedOut?: boolean }> {
+async function refuseOpen(ctx: Ctx, core: TicketsCore, req: OpenRequest, type: TicketType, s: TicketSettings, raided: boolean): Promise<{ text: string; back?: boolean; timedOut?: boolean }> {
   const open = await openOf(ctx, req.guild, req.user.id, type.id);
   if (open.length >= s.maxOpen) return { text: fill(TEXT.hasOpen, { type: type.name, where: joinList(open.map(t => channelMention(t.channel_id)), "or") }), back: true };
-  if (state.burst.filter(at => at > Date.now() - BURST_MS).length >= BURST) {
+  if (raided) {
     await core.problem(req.guild, "burst", TEXT.burstProblem);
     return { text: TEXT.burst };
   }
@@ -132,7 +132,8 @@ export async function openTicket(ctx: Ctx, core: TicketsCore, req: OpenRequest):
   if (!type) return refuse(TEXT.typeGone);
   const parent = s.where === "thread" ? await parentFor(ctx, guild, type.id, req.channel) : s.category ?? "";
   if (!parent && s.where === "thread") return refuse(TEXT.notSetUp);
-  const refused = await refuseOpen(ctx, core, req, type, s, state);
+  const recent = recentOpens(state);
+  const refused = await refuseOpen(ctx, core, req, type, s, recent.length >= BURST);
   if (refused.text) return refuse(refused.text, refused.back);
 
   const number = state.next_number;
@@ -158,7 +159,6 @@ export async function openTicket(ctx: Ctx, core: TicketsCore, req: OpenRequest):
   // Stored first (Discord's actions aren't undone), then the files fetched and everything shown.
   const question =req.question ?? req.answers.map(found => `${found.label}: ${found.value}`).join("\n");
   const aiOff = state.ai_off_day === today() || s.ai === "off";
-  const recent = state.burst.filter(at => at > now - BURST_MS);
   const mayAnswer = !!question && !aiOff && !req.question && !req.from && type.ai !== false && s.ai === "answer" && recent.length + 1 < BURST && (await hasFaq(ctx, core, guild, s));
   await insertTicket(ctx, guild, number, {
     type: type.id, type_name: type.name, opener_id: req.user.id, opener_name: req.user.name, kind: s.where, channel_id: place.id, parent_id: place.parent,

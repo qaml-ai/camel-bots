@@ -26,8 +26,10 @@ export const TRIAGE = {
   },
 } satisfies Questions;
 
+/** When this server's tickets opened in the last BURST_MS. */
+export const recentOpens = (state: State) => state.burst.filter(at => at > Date.now() - BURST_MS);
 /** Whether BURST tickets opened in the last BURST_MS (a raid): no AI answers or summaries meanwhile. */
-export const burstOn = (state: State) => state.burst.filter(at => at > Date.now() - BURST_MS).length >= BURST;
+export const burstOn = (state: State) => recentOpens(state).length >= BURST;
 
 /** Whether this server has a FAQ the AI could answer from (the help desk's notes, when it is in the bot). */
 export async function hasFaq(ctx: Ctx, core: TicketsCore, guild: string, s: TicketSettings): Promise<boolean> {
@@ -101,6 +103,8 @@ async function answer(ctx: Ctx, core: TicketsCore, t: Ticket, faq: string, quest
   const id = await sendIn(ctx, core, t, aiCard(t.number, text));
   if (id) await save(ctx, t, { extra: { ...t.extra, ai: { ...t.extra.ai, [id]: text } } });
   await setCheck(ctx, core, t);
+  // The welcome card stops saying the FAQ is being checked.
+  await refreshCards(ctx, core, t);
 }
 
 /** The opener's words for the AI: the form's answers, then what they wrote. */

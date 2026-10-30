@@ -107,8 +107,10 @@ const aiAnswering = (t: Ticket) => t.ai_state === "waiting" || t.ai_state === "a
 function memberStatus(t: Ticket, s: TicketSettings): string {
   if (t.status === "closed") return fill(TEXT.closedAt, { when: timestamp(t.closed_at) });
   if (t.close_asked_at) return fill(TEXT.closesUnless, { when: timestamp(closesAt(t, s)) });
-  if (aiAnswering(t)) return TEXT.checkingFaq;
+  if (t.ai_state === "waiting") return TEXT.checkingFaq;
   if (t.claimed_by) return fill(TEXT.helping, { staff: userMention(t.claimed_by) });
+  // Answered from the FAQ: staff haven't been asked, so there is nothing to wait for yet.
+  if (t.ai_state === "answering") return "";
   return fill(TEXT.waitingSince, { since: timestamp(Math.max(t.asked_at, t.last_at) || t.opened_at) });
 }
 
