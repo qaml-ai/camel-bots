@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
-import { assembleTemplate } from "../src/templates/assemble.ts";
+import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { crisisWords } from "../templates/lib/helpdesk/crisis.ts";
 import { CRISIS_FILLER, CRISIS_WORDS } from "../templates/lib/helpdesk/config.ts";
@@ -481,3 +481,48 @@ for (const first of ["dismiss", "teach"] as const) {
     } finally { rig.close(); }
   });
 }
+
+// ---- B3: a file imported again at the 250-note cap keeps the notes it made before.
+
+/** The rig's ctx.fetch reads nothing back, so a probe module runs the file merge on the text it is given. */
+const MERGE_PROBE = `import { defineModule } from "../core/index.ts";
+import { mergeFile } from "../helpdesk/importer.ts";
+export default defineModule({
+  id: "probe", title: "Probe",
+  manifest: { commands: [{ name: "merge", description: "mergeFile", options: [{ name: "text", description: "The file", type: "string", required: true }] }] },
+  async command(event, ctx, core) {
+    const out = await mergeFile(ctx, core as never, event.guild!, String(event.options.text), "faq.md", event.user);
+    await ctx.reply({ content: JSON.stringify(out), ephemeral: true });
+  },
+});`;
+
+test("B3. a file imported again at the notes cap keeps the notes it made before, pairs the rest, and says the cap's words", { skip, timeout: 60_000 }, async () => {
+  const { files, modules } = await assembleTemplate(["helpdesk"]);
+  files["lib/probe/index.ts"] = MERGE_PROBE;
+  files["bot.ts"] = botTs([...modules, "probe"]);
+  const rig = await TemplateRig.start(files, pool);
+  try {
+    ok(await rig.command("help"));
+    ok(await rig.command("faq notes"));
+    const section = (n: number, answer = `Answer number ${n}.`) => `## Topic ${n}\n${answer}`;
+    const sections = Array.from({ length: 10 }, (_, i) => section(i + 1)).join("\n\n");
+    ok(await rig.command("merge", { text: sections }));
+    // The rest of the server's 250 notes, added by staff.
+    for (let i = 11; i <= 250; i++) rig.exec("insert into helpdesk_notes (guild_id, id, title, body, source, created_at, updated_at) values (?, ?, ?, 'x', 'staff', 0, 0)", IDS.guildA, 1000 + i, `Hand note ${i}`);
+    rig.exec("update helpdesk_state set notes = 250 where guild_id = ?", IDS.guildA);
+    // One new section before the others, and one of the others changed: the new one is skipped, the change is made.
+    const run = await rig.command("merge", { text: `${section(0)}\n\n${section(1, "A better answer.")}\n\n${Array.from({ length: 9 }, (_, i) => section(i + 2)).join("\n\n")}` });
+    ok(run);
+    const said = JSON.parse(text(replies(run)[0])).said as string;
+    const filed = rig.query<{ title: string; body: string }>("select title, body from helpdesk_notes where source_file = 'faq.md' order by id");
+    assert.equal(filed.length, 10, `faq.md's notes left. It said: ${said}`);
+    assert.equal(filed[0]!.body, "A better answer.");
+    assert.ok(!filed.some(row => row.title === "Topic 0"), "the new section was skipped at the cap");
+    assert.match(said, /Updated 1, added 0 and removed 0 notes/);
+    assert.match(said, /This server has 250 notes, the most I keep\./);
+    // A file with a section fewer still removes that note, as before (the cap changes nothing else).
+    const fewer = await rig.command("merge", { text: Array.from({ length: 9 }, (_, i) => section(i + 1, i === 0 ? "A better answer." : undefined)).join("\n\n") });
+    assert.match(JSON.parse(text(replies(fewer)[0])).said, /removed 1 /);
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from helpdesk_notes where source_file = 'faq.md'")[0]!.n, 9);
+  } finally { rig.close(); }
+});

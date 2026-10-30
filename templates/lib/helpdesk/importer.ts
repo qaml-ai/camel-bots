@@ -203,8 +203,11 @@ export async function mergeFile(ctx: Ctx, core: Pick<HelpdeskCore, "callsLeft" |
     if (same) {
       paired.add(same.id);
       if (same.body !== piece.body || same.also !== piece.also) { await changeNote(ctx, guild, same.id, piece, same.source === "import"); counts.u++; }
-    } else if ((await saveNote(ctx, guild, { ...piece, source: "file", file: fileName, author: by })) === null) { counts.full = true; break; }
-    else counts.a++;
+    } else if (!counts.full) {
+      // At the cap a new piece is skipped, and the rest are still paired, so the notes this file made before stay.
+      if ((await saveNote(ctx, guild, { ...piece, source: "file", file: fileName, author: by })) === null) counts.full = true;
+      else counts.a++;
+    }
   }
   if (!more) {
     const gone = notes.filter(note => note.source === "file" && note.source_file === fileName && !paired.has(note.id)).map(note => note.id);
