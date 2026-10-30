@@ -210,6 +210,25 @@ test("S3: resting, a plain message from someone whose helpline went in the last 
   } finally { rig.close(); }
 });
 
+// ---- Nice to have: the helpline of a message that waits for room is normal text, not small grey text.
+
+test("the helpline for a message that waits for room is normal text; the turn's end then adds none", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /kill myself/);
+    rig.refusals.set("agent.send", "The AI service is busy; try again in a moment");
+    const waits = await rig.message("mochi i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(waits), { replies: [HELPLINE], posts: [], reactions: [], sends: 0 });
+    assert.equal(pendingRows(rig), 1, "the message waits");
+    rig.refusals.delete("agent.send");
+    const later = await rig.alarm();
+    assert.equal(later?.agentSends.length, 1, "and goes when there is room");
+    const ended = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "I'm here, Alex." });
+    assert.deepEqual(posts(ended, TRY), [], "they had the helpline already, so none follows the answer");
+  } finally { rig.close(); }
+});
+
 // ---- S1 and S2: the words (CRISIS_WORDS). More ways to say it, and none of the new ones match gaming chat.
 // The round-3 lists (31 phrasings, 8 everyday lines) stay in tests/templates-character-round3.test.ts, and run with it.
 

@@ -249,8 +249,9 @@ async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Tur
   const { guild, convo } = place;
   const chime = turn.kind === "chime";
   if (why === "later" && mayWait(place, turn, now)) {
-    // Someone who may be in crisis doesn't wait for the answer to have the helpline (it goes once an hour).
-    await crisisLine(ctx, core, convo, crisis, place.helpline, AFTER_ANSWER);
+    // Someone who may be in crisis doesn't wait for the answer to have the helpline (normal text, since the answer may be
+    // minutes away; once an hour, so none follows the answer).
+    await crisisLine(ctx, core, convo, crisis, place.helpline, BEFORE_ANSWER);
     return waitForRoom(ctx, core, place, turn);
   }
   if (turn.waiting.length) await dropPending(ctx, guild, convo.key, turn.waiting[turn.waiting.length - 1]!.id);
@@ -467,6 +468,8 @@ const CRISIS_GIVE_UP_MS = 10 * MINUTE;
 export interface Helpline { text: string; again: number }
 /** After the character's own answer: small grey text, once an hour. */
 const AFTER_ANSWER: Helpline = { text: SAY.crisisAfter, again: HOUR };
+/** While the person's message waits for room (the answer may be minutes away): normal text, once an hour. */
+const BEFORE_ANSWER: Helpline = { text: SAY.crisis, again: HOUR };
 /**
  * When no answer can come (resting, a turn that fails or never starts) the line is the whole answer: normal text, and
  * a person who writes again gets it again after 10 minutes, never just the rest line or a 💤.

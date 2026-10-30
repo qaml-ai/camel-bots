@@ -378,7 +378,7 @@ test("lead's call: right after a helpline, no 'I lost track' (a channel past 2 m
     assert.deepEqual(replies(plainDm), ["I'm talking with a lot of people right now. Send that again in a minute?"]);
     // A channel: the helpline at once, the message waits; after 2 minutes of waiting nothing more is said to the person.
     const waits = await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
-    assert.deepEqual(did(waits), { replies: [SMALL], posts: [], reactions: [], sends: 0 });
+    assert.deepEqual(did(waits), { replies: [HELPLINE], posts: [], reactions: [], sends: 0 }, "normal text: the answer may be minutes away");
     rig.exec("update character_pending set at = at - ?", 3 * MINUTE);
     rig.exec("update character_people set crisis_at = ? where user_id = ?", Date.now() - 30 * MINUTE, alex.id);
     const late = await rig.alarm();
@@ -489,7 +489,7 @@ test("the AI service's own 429 (core's isBusy): a channel's message waits and go
     assert.deepEqual(timers(rig).map(timer => timer.kind), ["drain"]);
     assert.deepEqual(replies(await dm(rig, "hello", sam)), ["I'm talking with a lot of people right now. Send that again in a minute?"]);
     const crisis = await rig.message("mochi i want to kill myself", { user: jo, channel: TRY, mentionsBot: true });
-    assert.deepEqual(replies(crisis), [SMALL], "the helpline at once, small grey since an answer will follow");
+    assert.deepEqual(replies(crisis), [HELPLINE], "the helpline at once, as normal text: the answer may be minutes away");
     rig.refusals.delete("agent.send");
     const later = await rig.alarm();
     assert.ok(later);

@@ -14,7 +14,7 @@ export const SAY = {
   cantThink: "I can't think straight right now. Try me again in a few minutes.",
   lostTrack: "Sorry, I lost track of what was said while I was busy. Could you say it again?",
   dmBusy: "I'm talking with a lot of people right now. Send that again in a minute?",
-  /** The whole answer, when no answer can come: normal text. After the character's own answer: small grey text. */
+  /** The whole answer, when no answer can come, or while a message waits for room: normal text. After the character's own answer: small grey text. */
   crisis: HELPLINE,
   crisisAfter: `-# ${HELPLINE}`,
 

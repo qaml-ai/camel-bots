@@ -27,7 +27,8 @@ moment): a lost or crashed agent event doesn't strand it. A DM's doesn't (a time
 
 Every answered message is checked for a **crisis** (any language), a **picture** ask and **hush** in the same decision.
 A crisis turn tells the character to step out of character, and the helpline line follows the answer, in small grey
-text (once per person an hour, where they wrote). A message that may be a crisis is never stopped: it is answered
+text (once per person an hour, where they wrote). When the message has to wait for room, the line goes at once as normal
+text instead (the answer may be minutes away). A message that may be a crisis is never stopped: it is answered
 whoever it was said to, past every limit (a message a limit would stop is asked the crisis check alone first), and when
 no answer can come (resting, a turn that fails or never starts) the helpline line goes anyway, as normal text because
 it is then the whole answer, and again after 10 minutes for a person who writes again (never the rest line or a 💤, and
