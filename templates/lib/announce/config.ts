@@ -60,6 +60,7 @@ export const TEXT = {
   copied: "Here's the text. Copy it, change it, then press Change and paste it in.",
   unclear: "I couldn't tell when that is. Try something like “in 2 hours”, “fri 6pm” or “every monday 9am”.",
   past: "That time has already passed. Did you mean {when}?", yesThat: "Yes, that",
+  pastType: "That time has already passed. Did you mean {when}? Type it that way to use it.",
   month: "Write the month as a word, like “Nov 12”, so the day and month don't get mixed up.",
   farPost: "Posts can be scheduled up to a year ahead.",
   oftenPost: "A repeating post can go out once an hour at most.",

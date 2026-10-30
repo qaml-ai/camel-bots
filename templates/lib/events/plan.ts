@@ -25,7 +25,7 @@ export function readEventTime(typed: string, zone: string, ampm: "am" | "pm" = "
   const read = parseWhen(typed, Date.now(), zone, { ampm, time: DEFAULT_TIME });
   if (!("error" in read)) return read.repeat && read.repeat.kind !== "weekly" ? { error: TEXT.weeklyOnly } : { when: read };
   const words: Record<string, string> = { unknown: TEXT.unclear, month: TEXT.month, far: TEXT.far, often: TEXT.weeklyOnly };
-  return { error: read.suggest ? say(TEXT.past, { when: timestamp(read.suggest, "F") }) + " Type it that way to use it." : words[read.error] ?? read.text };
+  return { error: read.suggest ? say(TEXT.past, { when: timestamp(read.suggest, "F") }) : words[read.error] ?? read.text };
 }
 
 /** plan's form submitted: a new draft (replacing an older one), and its preview. */

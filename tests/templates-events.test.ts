@@ -536,8 +536,8 @@ test("Review N6-N8. Nearest upcoming events lead manage; previews show spots wit
     assert.match(textOf(sends(posted)[0]!.message), /Hosted by Ada.*Event #1/);
     assert.match(textOf(sends(posted)[0]!.message), /Spots 20/); assert.deepEqual(mentions(textOf(sends(posted)[0]!.message)), []);
     rig.exec("update events_events set host_name = '' where id = 1");
-    const next = await end(rig, 1); assert.match(textOf(sends(next)[0]!.message), new RegExp(`Hosted by user ${IDS.ada}`));
-    assert.deepEqual(mentions(textOf(sends(next)[0]!.message)), []); assert.equal(event(rig)!.host_name, `user ${IDS.ada}`);
+    const next = await end(rig, 1); assert.match(textOf(sends(next)[0]!.message), /Hosted by the host/);
+    assert.deepEqual(mentions(textOf(sends(next)[0]!.message)), []); assert.equal(event(rig)!.host_name, "");
     const at = Date.now() + 3_600_000;
     rig.exec("with recursive n(i) as (values(1) union all select i+1 from n where i<30) insert into events_events (guild_id, channel_id, home_channel_id, host_id, host_name, title, starts_at, ends_at, zone, remind, series_id, state, created_at, updated_at) select ?, ?, ?, ?, 'Ada', 'Upcoming '||i, ?+i*3600000, ?+i*3600000+3600000, 'UTC', 'none', i, 'scheduled', ?, ? from n", G, HERE, HERE, IDS.ada, at, at, at, at);
     const manage = await rig.command("manage"); ok(manage);

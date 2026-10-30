@@ -29,7 +29,7 @@ export const TEXT = {
   needName: "Give the event a name.", needWhen: "Say when it is, like “fri 8pm”.", tryAgain: "Try again",
   weeklyOnly: "Events can repeat weekly. For other repeats, plan each one or use a repeating post.",
   unclear: "I couldn't tell when that is. Try something like “in 2 hours”, “fri 6pm” or “every monday 9am”.",
-  past: "That time has already passed. Did you mean {when}?",
+  past: "That time has already passed. Did you mean {when}? Type it that way to use it.",
   month: "Write the month as a word, like “Nov 12”, so the day and month don't get mixed up.",
   far: "Events can be planned up to a year ahead.",
   tooMany: "This server has 50 events coming up already. Cancel one with `{manage}` first.",

@@ -134,7 +134,7 @@ export function parseWhen(typed: string, now: number, zone: string, options: Whe
   // The time: noon, midnight, 9pm, 21:00, at 9, or a range (2-5pm, 8pm until 11pm) that also gives the length. "9h",
   // "20h30" and "8.30" are written as 09:00, 20:30 and 8:30 first ("h" is a 24-hour clock, so 9h is 9 AM).
   s = s.replace(/\b(\d{1,2})h(\d{2})?\b/g, (_, hour: string, minute?: string) => `${hour.padStart(2, "0")}:${minute ?? "00"}`).replace(/\b(\d{1,2})\.(\d{2})(?!\d)/g, "$1:$2");
-  const evening = near === "tonight" || !!take("\\b(?:night|nightly)\\b") || /\b(?:every|each) night\b|\bnightly\b/.test(typed.toLowerCase());
+  const evening = near === "tonight" || !!take("\\bnight(?:ly)?\\b") || /\bnight/i.test(typed);
   let clock: Clock | null | undefined;
   let end: Clock | null | undefined;
   const range = take(`\\b${CLOCK} ?(?:-|–|to|until|till) ?${CLOCK}`);

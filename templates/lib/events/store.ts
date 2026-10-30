@@ -31,10 +31,6 @@ export const ruleOf = (row: { rule: string | null }): Repeat | null => (row.rule
 
 export async function getEvent(ctx: Ctx, guild: string, id: number): Promise<EventRow | null> {
   const [row] = await ctx.sql.query<EventRow>("select * from events_events where guild_id = ? and id = ?", guild, id);
-  if (row && !row.host_name) {
-    row.host_name = (await ctx.discord.fetchMember(guild, row.host_id))?.name || "the host";
-    await patchEvent(ctx, guild, id, { host_name: row.host_name });
-  }
   return row ?? null;
 }
 

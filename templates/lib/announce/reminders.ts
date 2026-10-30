@@ -34,7 +34,7 @@ export async function remindCommand(event: CommandEvent, ctx: Ctx, core: Announc
   }
   if ("error" in read) {
     const words: Record<string, string> = { unknown: TEXT.unclearRemind, month: TEXT.month, far: TEXT.farRemind, often: TEXT.oftenRemind };
-    return void (await answer(read.error === "past" && read.suggest ? say(TEXT.past, { when: timestamp(read.suggest, "F") }) + " Type it that way to use it." : words[read.error] ?? read.text));
+    return void (await answer(read.error === "past" && read.suggest ? say(TEXT.pastType, { when: timestamp(read.suggest, "F") }) : words[read.error] ?? read.text));
   }
   if (read.ambiguous) read = await settleHalf(ctx, typed, what, zone, read);
   // Where it can arrive: here, else the reminders channel, else nowhere (a DM needs DMS).
