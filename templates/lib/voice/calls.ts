@@ -34,25 +34,30 @@ export async function whyNotInCall(ctx: Ctx, guild: string, call: ToolCall): Pro
 /**
  * Tune out everyone on the server's list in the call it's in now (`live`; none: nothing, so it never joins a call it
  * left): a join to its own channel, which adds them to the call's ignore list (camel never takes anyone off). With
- * `whenListed`, only if that person is on the list (not waiting for room). A refusal is logged: the next call starts
- * with the list anyway.
+ * `whenListed`, only if that person is on the list (not waiting for room). A refusal is logged and answered false: the
+ * next call starts with the list anyway.
  */
-export async function applyIgnore(ctx: Ctx, core: VoiceCore, live: VoiceCall | null, whenListed?: string): Promise<void> {
-  if (!live) return;
+export async function applyIgnore(ctx: Ctx, core: VoiceCore, live: VoiceCall | null, whenListed?: string): Promise<boolean> {
+  if (!live) return true;
   const ignore = await ignoreList(ctx, live.guild);
-  if (!ignore.length || (whenListed && !ignore.includes(whenListed))) return;
-  await ctx.voice.join(live.channel, { ignore }).catch(error => core.log("the call didn't take the ignore list:", errorText(error)));
+  if (!ignore.length || (whenListed && !ignore.includes(whenListed))) return true;
+  return ctx.voice.join(live.channel, { ignore }).then(() => true, error => {
+    core.log("the call didn't take the ignore list:", errorText(error));
+    return false;
+  });
 }
 
 /**
  * Post in a call's chat from a tool, which has no channel of its own: straight there when the voice channel is one of
- * the bot's channels, else it waits for the call's next speech event (whose channel it is). true, or "soon".
+ * the bot's channels, else it waits for the call's next speech event (whose channel it is). true, or "soon". `waits`
+ * false (a text channel, which no speech event comes from): a refused post is false, and the voice says it itself.
  */
-export async function postInCall(ctx: Ctx, guild: string, channel: string, message: Message): Promise<true | "soon"> {
+export async function postInCall(ctx: Ctx, guild: string, channel: string, message: Message, waits = true): Promise<boolean | "soon"> {
   try {
     await ctx.discord.send(channel, message);
     return true;
   } catch {
+    if (!waits) return false;
     await queuePost(ctx, guild, channel, message, Date.now());
     return "soon";
   }

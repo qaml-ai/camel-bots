@@ -32,8 +32,9 @@ export async function ignoreMeCommand(event: CommandEvent, ctx: Ctx, core: Voice
   // Tuned out: what they said before, kept for call notes, goes too.
   const lines = await dropLinesOf(ctx, guild, id);
   const listed = (await ignoreList(ctx, guild)).includes(id);
-  if (listed) await applyIgnore(ctx, core, here);
-  return ctx.reply(privately([IGNORE.on(commandWords(core)), IGNORE.firstWords, lines ? IGNORE.linesGone(lines) : "", listed ? "" : `-# ${IGNORE.full("yours")}`].filter(Boolean).join("\n")));
+  // The call it is in may not take the list just now (camel said wait): then it starts with the next call.
+  const applied = !listed || await applyIgnore(ctx, core, here);
+  return ctx.reply(privately([IGNORE.on(commandWords(core)), IGNORE.firstWords, lines ? IGNORE.linesGone(lines) : "", applied ? "" : IGNORE.nextCall, listed ? "" : `-# ${IGNORE.full("yours")}`].filter(Boolean).join("\n")));
 }
 
 export async function ignoreMemberCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore, guild: string): Promise<unknown> {
@@ -46,6 +47,6 @@ export async function ignoreMemberCommand(event: CommandEvent, ctx: Ctx, core: V
   await setIgnored(ctx, guild, target, resolved?.name ?? "", was === MODERATOR ? 0 : MODERATOR);
   if (was === MODERATOR) return ctx.reply(privately(IGNORE.memberOff(name)));
   const listed = (await ignoreList(ctx, guild)).includes(target);
-  if (listed) await applyIgnore(ctx, core, await callIn(ctx, guild));
-  return ctx.reply(privately([IGNORE.member(name), listed ? "" : `-# ${IGNORE.full("theirs")}`].filter(Boolean).join("\n")));
+  const applied = !listed || await applyIgnore(ctx, core, await callIn(ctx, guild));
+  return ctx.reply(privately([IGNORE.member(name), applied ? "" : IGNORE.nextCall, listed ? "" : `-# ${IGNORE.full("theirs")}`].filter(Boolean).join("\n")));
 }

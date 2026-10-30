@@ -79,13 +79,17 @@ async function summaryOf(ctx: Ctx, guild: string, started: number): Promise<Summ
   return summary;
 }
 
+/** A zero-width space after each @, so a mention is shown as written. */
+const unpinged = (text: string) => text.replace(/@/g, "@\u200b");
+
 /** The model's answer under the headings that have something; its text when it wrote no JSON. */
 function sectionsOf(answer: { text: string; json?: unknown }): string[] {
   const json = (answer.json ?? {}) as Record<string, unknown>;
-  const items = (value: unknown) => (Array.isArray(value) ? value.filter(item => typeof item === "string" && item.trim()).slice(0, 10) : []);
+  // Mentions shown as written, never pinging anyone (another module may turn role pings on for the bot).
+  const items = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && !!item.trim()).slice(0, 10).map(unpinged) : []);
   const section = (title: string, list: unknown[]) => (list.length ? `**${title}**\n${list.map(item => `- ${item}`).join("\n")}` : "");
   const sections = [section(NOTES.cameUp, items(json.cameUp)), section(NOTES.decided, items(json.decided)), section(NOTES.toDo, items(json.toDo))].filter(Boolean);
-  return sections.length ? sections : [fitText(answer.text.trim(), 1_000) || NOTES.nothing];
+  return sections.length ? sections : [unpinged(fitText(answer.text.trim(), 1_000)) || NOTES.nothing];
 }
 
 function notesCard(summary: Summary, started: number, ephemeral: boolean): LayoutMessage {
