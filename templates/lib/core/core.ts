@@ -1,7 +1,7 @@
 // The `core` argument each handler gets: the helpers of settings.ts, post.ts, timers.ts, queue.ts, people.ts, bus.ts
 // and raid.ts, bound to its module and this event. Made once per module per event.
 import type { Scope } from "./scope.ts";
-import { timeLeft } from "./scope.ts";
+import { callsLeft, timeLeft } from "./scope.ts";
 import type { AnyModule, Core } from "./module.ts";
 import { readSettings, writeSetting } from "./settings.ts";
 import { clearProblem, post, saveProblem } from "./post.ts";
@@ -36,12 +36,14 @@ export function coreFor(scope: Scope, module: AnyModule): Core<any> {
     },
     emit: (name, data) => emit(scope, id, name, data) as Promise<never[]>,
     module: (other: string) => api(scope, other) as never,
+    has: other => scope.modules.some(found => found.id === other) && !scope.broken.has(other),
     raid: {
       get: guild => getRaid(scope, guild),
       start: (guild, options) => startRaid(scope, id, guild, options),
       end: (guild, by) => endRaid(scope, id, guild, by),
     },
     timeLeft: () => timeLeft(scope),
+    callsLeft: () => callsLeft(scope),
     isStaff: (guild, user, roles) => isStaff(scope, guild, user, roles),
     cooldown: (guild, user, name, ms) => cooldown(scope, id, guild, user, name, ms),
     member: (guild, user, options) => member(scope, guild, user, options?.fresh === true),
