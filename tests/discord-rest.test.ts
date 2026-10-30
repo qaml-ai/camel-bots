@@ -1,6 +1,6 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { DiscordApiError, DiscordRest, QueueFullError, RateLimitedError, globalAllowance, routeOf } from "../src/discord/rest.ts";
+import { DiscordApiError, DiscordRest, QueueFullError, RateLimitedError, globalAllowance, routeOf, type RequestOptions } from "../src/discord/rest.ts";
 import { FakeRest } from "./discord/fakes.ts";
 
 const fake = await new FakeRest().start();
@@ -13,6 +13,7 @@ beforeEach(() => {
 const rest = (options: Partial<ConstructorParameters<typeof DiscordRest>[0]> = {}) => new DiscordRest({ token: "test-token", baseUrl: fake.url, ...options });
 const C1 = "200000000000000001";
 const C2 = "200000000000000002";
+type ObservedCall = Parameters<NonNullable<RequestOptions["observe"]>>[0];
 
 test("routes keep the major parameter and collapse other ids and reaction emoji", () => {
   assert.deepEqual(routeOf("POST", `/channels/${C1}/messages`), { route: `POST /channels/${C1}/messages`, major: C1, interaction: false });
@@ -33,14 +34,67 @@ test("sends the bot token, JSON and a user agent; returns the parsed body", asyn
   assert.deepEqual(req!.body, { content: "hi" });
 });
 
+test("a request is observed once on success or failure, with its route and time spent being sent", async () => {
+  const calls: ObservedCall[] = [];
+  const observe = (call: ObservedCall) => { calls.push(call); };
+  const client = rest();
+  fake.handler = () => ({ delayMs: 40, body: { id: "1" } });
+  assert.deepEqual(await client.post(`/channels/${C1}/messages`, { body: {}, observe }), { id: "1" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.route, `POST /channels/${C1}/messages`);
+  assert.ok(calls[0]!.sentMs >= 35);
+  assert.ok(calls[0]!.ms >= calls[0]!.sentMs);
+
+  fake.handler = () => ({ status: 403, body: { code: 50013, message: "Missing Permissions" } });
+  await assert.rejects(client.get(`/channels/${C1}`, { observe }), DiscordApiError);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1]!.route, `GET /channels/${C1}`);
+  assert.ok(calls[1]!.sentMs > 0);
+  assert.ok(calls[1]!.ms >= calls[1]!.sentMs);
+});
+
+test("within applies an observer and webhook routes hide their token, query and body", async () => {
+  const calls: ObservedCall[] = [];
+  const client = rest().within({ observe: call => { calls.push(call); } });
+  await client.post("/webhooks/1234/private-token", { auth: false, query: { wait: true }, body: { content: "private content" } });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.route, "POST /webhooks/1234/:token");
+  assert.doesNotMatch(JSON.stringify(calls), /private-token|private content|wait=true/);
+});
+
+test("a throwing observer changes neither the answer nor the failure", async () => {
+  let observed = 0;
+  const client = rest().within({ observe: () => { observed++; throw new Error("observer"); } });
+  fake.handler = () => ({ body: { id: "1" } });
+  assert.deepEqual(await client.get(`/channels/${C1}`), { id: "1" });
+  fake.handler = () => ({ status: 403, body: {} });
+  await assert.rejects(client.get(`/channels/${C1}`), DiscordApiError);
+  assert.equal(observed, 2);
+  assert.equal(client.pending, 0);
+});
+
 test("a per-route 429 waits retry_after, then retries", async () => {
   let n = 0;
-  fake.handler = () => (n++ === 0 ? { status: 429, headers: { "x-ratelimit-bucket": "b1", "x-ratelimit-scope": "user" }, body: { message: "slow", retry_after: 0.25, global: false } } : undefined);
+  const calls: ObservedCall[] = [];
+  fake.handler = () => (n++ === 0 ? { delayMs: 30, status: 429, headers: { "x-ratelimit-bucket": "b1", "x-ratelimit-scope": "user" }, body: { message: "slow", retry_after: 0.25, global: false } } : { delayMs: 30 });
   const started = Date.now();
-  await rest().post(`/channels/${C1}/messages`, { body: {} });
+  await rest().post(`/channels/${C1}/messages`, { body: {}, observe: call => { calls.push(call); } });
   assert.equal(fake.requests.length, 2);
   assert.ok(fake.requests[1]!.at - fake.requests[0]!.at >= 240, "waited for retry_after");
   assert.ok(Date.now() - started < 2000);
+  assert.equal(calls.length, 1, "one observation for both attempts");
+  assert.ok(calls[0]!.sentMs >= 55, "both attempts counted");
+  assert.ok(calls[0]!.ms - calls[0]!.sentMs >= 240, "the retry wait wasn't time being sent");
+});
+
+test("an observed request's time apart from being sent includes its exhausted bucket's wait", async () => {
+  fake.handler = () => ({ headers: { "x-ratelimit-bucket": "msg", "x-ratelimit-remaining": "0", "x-ratelimit-reset-after": "0.3" }, body: { id: "1" } });
+  const client = rest();
+  const calls: ObservedCall[] = [];
+  await client.post(`/channels/${C1}/messages`, { body: {} });
+  await client.post(`/channels/${C1}/messages`, { body: {}, observe: call => { calls.push(call); } });
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0]!.ms - calls[0]!.sentMs >= 250, "the bucket's wait counted");
 });
 
 test("an exhausted bucket delays the next request in that route only", async () => {
@@ -168,19 +222,26 @@ test("a rate limit says whether it is Discord's global one (every request of the
 
 test("times out a request Discord never answers", async () => {
   fake.handler = () => ({ hang: true });
+  const calls: ObservedCall[] = [];
   const t0 = Date.now();
-  await assert.rejects(rest({ timeoutMs: 200 }).get(`/channels/${C1}`), /timed out after 200 ms/);
+  await assert.rejects(rest({ timeoutMs: 200 }).get(`/channels/${C1}`, { observe: call => { calls.push(call); } }), /timed out after 200 ms/);
   assert.ok(Date.now() - t0 < 1000);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.route, `GET /channels/${C1}`);
+  assert.ok(calls[0]!.sentMs >= 180, "the timed-out attempt counted");
 });
 
 test("the queue is bounded", async () => {
   fake.handler = () => ({ delayMs: 100 });
-  const client = rest({ maxQueue: 2 });
+  const calls: ObservedCall[] = [];
+  const client = rest({ maxQueue: 2 }).within({ observe: call => { calls.push(call); } });
   const a = client.get(`/channels/${C1}`);
   const b = client.get(`/channels/${C2}`);
   await assert.rejects(client.get(`/channels/${C1}`), QueueFullError);
+  assert.equal(calls.length, 0, "a request refused at the queue isn't observed");
   assert.equal(client.pending, 2);
   await Promise.all([a, b]);
+  assert.equal(calls.length, 2);
   assert.equal(client.pending, 0);
   await client.get(`/channels/${C1}`);
 });
