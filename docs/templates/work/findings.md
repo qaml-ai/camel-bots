@@ -256,3 +256,34 @@ Then it gets critic round 1.
   under 600.
 
 Round 2 checks each fix against round 1's repro tests (`critic/giveaways/`, `critic/voice/`), then makes a fresh pass.
+
+## giveaways: round 2 (Sonnet check, 2026-10-29): ship after S1-S4
+Branch `worktree-agent-a2c125bb371661b22`. All ten round-1 fixes verified. Repros and outputs: `critic/giveaways-r2/`
+(`busy2`, `probes`, `probes2`, `probes3`, `off`, `size`, `big`, `dates2`). 23/23 tests, checkBot clean, 68 KB.
+
+**Should fix**
+- **S1. `ROLE_PINGS` ships `true`** (config.ts:17). Set it `false`, the rule for every module. With it off, start.ts:78
+  shows the spec's line: "This bot can't ping roles. To tell a role about it, mention the role yourself in
+  <#channel>." Flip tests 4, 15, 16, 18 and 23 and the README rows. (Lead's call: follow the rule, no exception.)
+- **S2. A busy edit of the ended post is never retried** (finish.ts:47-55, `editPost` at :184). The post keeps Join and
+  "Ends…" for good, and Results never appears. `editPost` returns `"busy"` on `isBusy`, and the post step does
+  `return later(core, g, BUSY_RETRY_MS)`. enter.ts:78-83 treats `"busy"` like `"failed"`.
+- **S3. The host's claim notice is dropped on a busy send** (claim.ts:32). The `core.post` result is ignored. Queue it as
+  a job and rethrow `isBusy`, as `dmJob` does.
+- **S4. The 50-skip cap counts every skip, not skips in a row** (finish.ts:122, config.ts:43). 1,000 entrants, 4% eligible,
+  3 winners: four trials ended with 1, 0, 2 and 1 winners, and the post said "Nobody who entered could win". Count skips
+  in a row with a cap near 200. When the cap ends a draw, say so in the staff log, never "nobody could win", and let
+  `/reroll` redraw a giveaway with no winner.
+- **N3, promoted (lead): the Cancel buttons have no staff check** (finish.ts:279-290). Add `core.isStaff`, per the brief.
+
+**Nice to have**
+- N1. rules.ts:27 `needsMember =(g` (missing space); r1's per-role recipe repro fails only on it.
+- N2. `toLocaleString` at views.ts:14 (every post build), start.ts:36 and :40, config.ts:226: use core's `formatNumber`
+  (merge the templates branch first).
+- N4. A busy start shows the raw "slow down: camel allows 200…" text (start.ts:71). Say it in plain words.
+- N5. A blank prize posts "## 🎁 " (start.ts:35). Refuse it.
+- N6. A staff-replaced winner pressing Claim hears "time ran out" (claim.ts:23).
+- N7. An endless busy loop shows nothing in /settings.
+- N8. The daily sweep keeps the newest old giveaway's row but deletes its winners.
+- N9. A restored winner keeps `out_round`: harmless, comment it.
+- N10. Redraw announcements name the replaced winners twice.
