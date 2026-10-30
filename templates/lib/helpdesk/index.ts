@@ -108,7 +108,7 @@ export default defineModule({
     : timer.kind === "import" ? importTimer(timer, ctx, core) : agentTimer(timer, ctx, core)),
 
   // A ticket opened from Ask the staff's button: the question it carries is with the staff now.
-  on: { "tickets:opened": (data, ctx) => ticketOpened(data.guild, data.ticket.opener, ctx) },
+  on: { "tickets:opened": (data, ctx, core) => ticketOpened(data.guild, data.ticket.opener, ctx, core) },
 
   messageEdited: (event, ctx, core) => syncEdited(event, ctx, core),
 

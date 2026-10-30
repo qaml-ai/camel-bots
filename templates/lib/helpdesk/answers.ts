@@ -106,13 +106,21 @@ export async function answerClick(event: InteractionEvent, ctx: Ctx, core: Helpd
 /** A question waiting for its ticket to open (Ask the staff with tickets), by person: tickets reads it through handoffFor. */
 export const handoffKey = (guild: string, user: string) => `helpdesk:handoff:${guild}:${user}`;
 
-/** A ticket opened: the question its opener passed on in the last 15 minutes is handed to the staff now. */
-export async function ticketOpened(guild: string, opener: string, ctx: Ctx): Promise<void> {
+/**
+ * A ticket opened: the question its opener passed on in the last 15 minutes is handed to the staff now, and its answer
+ * says so. (Only then: pressing Ask the staff and never opening the ticket hands nothing over.)
+ */
+export async function ticketOpened(guild: string, opener: string, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   const pending = await ctx.kv.get<{ q: number; at: number }>(handoffKey(guild, opener));
-  if (!pending || Date.now() - pending.at > LIMITS.handoffMs) return;
+  if (!pending) return;
   await ctx.kv.delete(handoffKey(guild, opener));
-  await updateQuestion(ctx, guild, pending.q, { status: "handed", handed_at: Date.now() });
+  if (Date.now() - pending.at > LIMITS.handoffMs) return;
+  const row = await getQuestion(ctx, guild, pending.q);
+  if (!row || row.handed_at) return;
+  await updateQuestion(ctx, guild, row.id, { status: "handed", handed_at: Date.now() });
   await bumpDay(ctx, guild, { handed: 1 });
+  // The answer's own note, best effort: the question is handed over whatever Discord says to the edit.
+  await refreshAnswer(ctx, guild, { ...row, handed_at: Date.now() }, staffWay(core, await core.settings(guild), await readState(ctx, guild))).catch(() => undefined);
 }
 
 /**

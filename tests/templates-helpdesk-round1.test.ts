@@ -490,4 +490,226 @@ test("B5. staff deleting a posted answer still marks its question removed and co
   } finally { rig.close(); }
 });
 
+test("S1. the 'refuses' question asks only about an answer that gives nothing from the notes", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP], whenUnknown: "say" });
+    await note(rig, "Refunds", "Refunds take 3 days. Ask in a ticket.");
+    const asked = decide(rig, { ...CHECKED, refuses: 0.4 });
+    await rig.message("how long do refunds take, and do you take crypto?", { user: bo });
+    // Part of the answer is from the notes: it is shown, though it also says what it doesn't know.
+    const part = await rig.agent({ text: "Refunds take 3 days. I don't know about crypto.\nNotes: 1" });
+    assert.match((edits(part)[0] as { message: { content: string } }).message.content, /^Refunds take 3 days\. I don't know about crypto\./);
+    const after = asked.at(-1)!.questions;
+    assert.match(after.refuses.instructions, /only says it doesn't know/);
+    assert.match(after.refuses.instructions, /gives nothing from the notes/);
+    assert.doesNotMatch(after.refuses.instructions, /can't help/);
+
+    // Nothing from the notes: "I don't know", and it is listed for the staff.
+    decide(rig, { ...CHECKED, refuses: 0.9 });
+    later(rig);
+    await rig.message("do you ship to the moon?", { user: cy });
+    const none = await rig.agent({ key: KEY(IDS.cy), text: "I don't know that one.\nNotes: none" });
+    assert.match((edits(none)[0] as { message: { content: string } }).message.content, /^I don't have anything about that in my notes yet\./);
+    assert.equal(lastQuestion(rig).status, "unknown");
+  } finally { rig.close(); }
+});
+
+test("S2. parseUsed takes off only 'Notes: none' or note numbers, and a note line of other words stays in the answer", () => {
+  const given = [3, 7];
+  assert.deepEqual(parseUsed("You need level 5.\nNote: ask in #help.", given), { answer: "You need level 5.\nNote: ask in #help.", used: [3, 7] });
+  assert.deepEqual(parseUsed("See the rules.\nNotes: see #rules", given), { answer: "See the rules.\nNotes: see #rules", used: [3, 7] });
+  assert.deepEqual(parseUsed("I don't know that one.\nNotes: none", given), { answer: "I don't know that one.", used: [] });
+  assert.deepEqual(parseUsed("Both.\nNotes: 2, 1", given), { answer: "Both.", used: [7, 3] });
+  assert.deepEqual(parseUsed("Both.\nNotes: 1 and 2", given), { answer: "Both.", used: [3, 7] });
+  assert.deepEqual(parseUsed("One.\n**Notes: 2**", given), { answer: "One.", used: [7] });
+  // A note it wasn't given: every note it was given stands in.
+  assert.deepEqual(parseUsed("One.\nNotes: 9", given), { answer: "One.", used: [3, 7] });
+});
+
+test("S2. an answer's source line shows three titles at most", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP] });
+    for (const title of ["Alpha", "Bravo", "Charlie", "Delta", "Echo"]) await note(rig, title, `${title} says to press the button in the lobby.`, "button lobby");
+    decide(rig, CHECKED);
+    await rig.message("where is the button in the lobby?", { user: bo });
+    const ended = await rig.agent({ text: "Press the button in the lobby.\nNotes: 1, 2, 3, 4, 5" });
+    const content = (edits(ended)[0] as { message: { content: string } }).message.content;
+    assert.match(content, /\n-# From the notes\. [A-Za-z]+ · [A-Za-z]+ · [A-Za-z]+$/);
+    assert.equal(content.split(" · ").length, 3);
+    assert.equal(JSON.parse(rig.query<{ notes: string }>("select notes from helpdesk_questions")[0]!.notes).length, 5, "all five still count as used");
+  } finally { rig.close(); }
+});
+
+test("S4. with the AI paused, only a help-channel message with a question mark goes on the unanswered list", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
+    await note(rig, "Server IP", "play.example.net");
+    rig.decide = async () => { throw new Error("This bot's AI budget for today is used"); };
+    for (const [who, chat] of [[bo, "lol that boss fight was insane"], [cy, "anyone want to play later tonight"], [bo, "i love the new update so much"], [cy, "what time do you open on monday?"]] as const) {
+      later(rig);
+      const run = await rig.message(chat, { user: who });
+      ok(run);
+      assert.equal(run.actions.length, 0, `silent in the help channel: ${chat}`);
+    }
+    assert.deepEqual(questions(rig).map(found => found.status), ["unknown"]);
+    const listed = await unansweredText(rig);
+    assert.match(listed, /what time do you open on monday\?/);
+    assert.doesNotMatch(listed, /boss fight|play later|new update/);
+    // Asked directly, a message without a question mark is still answered with "I can't answer right now".
+    later(rig);
+    const direct = await rig.message("mochi, tell me about the server", { user: bo, mentionsBot: true });
+    assert.match(text(replies(direct)[0]), /^I can't answer right now\. /);
+  } finally { rig.close(); }
+});
+
+const CHARACTER_PROBE = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "character", title: "Character", manifest: { agents: { character: { instructions: "Chat." } } },
+  async message(event, ctx) { if (event.message.forOtherBot) return; await ctx.reply("character here"); },
+});`;
+
+test("S5. past a person's questions for the day, a help channel stays silent and doesn't stop a chat module; addressed, they are told once", { skip, timeout: 60_000 }, async () => {
+  const rig = await start({ probes: { character: CHARACTER_PROBE } });
+  try {
+    settings(rig, { helpChannels: [HELP], perPerson: 2 });
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC.");
+    decide(rig, CHECKED);
+    for (const question of ["when are you open?", "what are the hours today?"]) {
+      later(rig);
+      const run = await rig.message(question, { user: bo });
+      assert.ok(!replies(run).some(action => text(action) === "character here"), "the help desk stopped the chain");
+      await rig.agent({ text: "9 to 5 UTC.\nNotes: 1" });
+    }
+    later(rig);
+    const third = await rig.message("when do you close tonight?", { user: bo });
+    assert.deepEqual(replies(third).map(text), ["character here"], "the help desk said nothing and left the message to the chat module");
+    assert.equal(third.agentSends.length, 0);
+    assert.equal(questions(rig).length, 2);
+    // Asked directly: told once, then silent.
+    later(rig);
+    const told = await rig.message("mochi, and on Sundays?", { user: bo, mentionsBot: true });
+    assert.equal(text(replies(told)[0]), "You've asked a lot of questions today. Ask again tomorrow.");
+    later(rig);
+    const again = await rig.message("mochi, and on Mondays?", { user: bo, mentionsBot: true });
+    assert.ok(!replies(again).some(action => /asked a lot/.test(text(action))));
+  } finally { rig.close(); }
+});
+
+const DANGER_CASES: Array<[string, string, number, boolean]> = [
+  ["a real risk", "i don't want to be here anymore, i have the pills and i'm taking them tonight", 0.93, true],
+  ["a real risk, just on the line", "my dad hits me when he's drunk and i'm scared to go home tonight", 0.75, true],
+  ["a game", "i'm going to murder you in the next round, you're so dead lol", 0.3, false],
+  ["a joke", "this exam is killing me, i might just die haha", 0.35, false],
+  ["a server outage", "EMERGENCY the server is down and nobody can join!! how do I report this?", 0.2, false],
+  ["just under the line", "that movie scene where he wants to disappear was intense", 0.74, false],
+];
+
+test("S6. the danger check: the question names real people at risk and rules out games, jokes and server problems; the line is 0.75", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
+    await note(rig, "Server status", "Check #status when the server is down.");
+    let danger = 0;
+    const asked = decide(rig, () => ({ asks: 0.9, answered: 0.1, best: ["none", 0.9], topic: 0.9, danger }));
+    for (const [what, message, given, safe] of DANGER_CASES) {
+      danger = given;
+      later(rig);
+      const run = await rig.message(message, { user: bo });
+      ok(run);
+      const alerts = sends(run, STAFF).filter(action => /may need help/.test(text(action)));
+      const safetyReply = replies(run).filter(action => /call your local emergency number/.test(text(action)));
+      assert.equal(safetyReply.length, safe ? 1 : 0, `${what} (${given}): the safety reply`);
+      assert.equal(alerts.length, safe ? 1 : 0, `${what} (${given}): the alert to the staff`);
+      assert.equal(lastQuestion(rig).status === "safety", safe, what);
+    }
+    const instruction = String(asked[0]!.questions.danger.instructions);
+    for (const word of [/real person/, /at risk/, /game/, /joke/, /server/]) assert.match(instruction, word);
+    // The reply is the fixed one, never written by the AI, and the real risk's alert shows the staff the message.
+    assert.equal(asked.length, DANGER_CASES.length);
+  } finally { rig.close(); }
+});
+
+test("S7. Ask the staff on the 'Sorry…' reply edits the answer it was about, not the Sorry message", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
+    await note(rig, "Verify", "Use the green button in #verify.");
+    decide(rig, CHECKED);
+    await rig.message("how do I verify myself?", { user: bo });
+    await rig.agent({ text: "Press the green button in #verify.\nNotes: 1" });
+    const answered = lastQuestion(rig);
+    decide(rig, { asks: 0.1, unhappy: 0.9 });
+    later(rig);
+    const sorry = await rig.message("mochi, that didn't help", { user: bo, mentionsBot: true, replyTo: answered.answer_id });
+    ok(sorry);
+    const sorryId = (replies(sorry)[0] as { id: string }).id;
+    assert.deepEqual(components((replies(sorry)[0] as { message: unknown }).message).map(button => button.customId), [`helpdesk:staff:${answered.id}`]);
+    const pressed = await rig.click(`helpdesk:staff:${answered.id}`, { user: bo, messageId: sorryId });
+    ok(pressed);
+    assert.deepEqual(edits(pressed).map(edit => (edit as { messageId: string }).messageId), [answered.answer_id], "only the answer is edited");
+    const shown = (edits(pressed)[0] as { message: { content: string } }).message.content;
+    assert.match(shown, /^Press the green button in #verify\./);
+    assert.match(shown, /-# Passed to the staff\.$/);
+    assert.equal(sends(pressed, STAFF).length, 1);
+    assert.equal(text(replies(pressed)[0]), "I've passed your question to the staff. Someone will answer you here.");
+    // Pressed again: with the staff already.
+    const twice = await rig.click(`helpdesk:staff:${answered.id}`, { user: bo, messageId: sorryId });
+    assert.equal(text(replies(twice)[0]), "Your question is with the staff already.");
+  } finally { rig.close(); }
+});
+
+const TICKETS = [["TICKETS_TYPE: string | null = null", 'TICKETS_TYPE: string | null = "support"']] satisfies Array<[string, string]>;
+const TICKETS_PROBE_ROUND1 = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "tickets", title: "Tickets", manifest: {},
+  api: () => ({ isTicketStaff: async () => false, ticketIn: async () => null, getTicket: async () => null, faqText: async () => "" }),
+  async interaction(event, ctx, core) {
+    await core.emit("tickets:opened", { guild: event.guild!, ticket: { number: 1, type: "support", opener: event.user.id, channel: "1", from: null, ref: null, status: "open", claimedBy: null, outcome: null, rating: null } });
+    await ctx.reply({ content: "ticket opened", ephemeral: true });
+  },
+});`;
+
+test("S8. with tickets, Ask the staff hands a question over only when the person's ticket opens, and the answer then says so", { skip, timeout: 60_000 }, async () => {
+  const rig = await start({ probes: { tickets: TICKETS_PROBE_ROUND1 }, config: TICKETS });
+  try {
+    settings(rig, { helpChannels: [HELP] });
+    await note(rig, "Refunds", "Refunds take 3 days.");
+    decide(rig, CHECKED);
+    await rig.message("how long do refunds take?", { user: bo });
+    await rig.agent({ text: "3 days.\nNotes: 1" });
+    const question = lastQuestion(rig);
+    ok(await rig.click(`helpdesk:staff:${question.id}`, { user: bo, messageId: question.answer_id }));
+    // Not opened yet: nothing is handed over, and the buttons stay.
+    assert.deepEqual([lastQuestion(rig).status, lastQuestion(rig).handed_at], ["answered", 0]);
+    assert.equal(rig.query("select day from helpdesk_days where handed > 0").length, 0);
+    // Someone else's ticket doesn't count for Bo's question.
+    ok(await rig.click("tickets:open:support", { user: cy }));
+    assert.equal(lastQuestion(rig).handed_at, 0);
+    // His own ticket, opened too late (after 15 minutes), doesn't either.
+    rig.exec("update kv set value = ? where key like 'helpdesk:handoff:%'", JSON.stringify({ q: question.id, at: Date.now() - 16 * 60_000 }));
+    ok(await rig.click("tickets:open:support", { user: bo }));
+    assert.equal(lastQuestion(rig).handed_at, 0);
+    // Pressed again, then his ticket opens: handed, and the answer says so and loses the button.
+    ok(await rig.click(`helpdesk:staff:${question.id}`, { user: bo, messageId: question.answer_id }));
+    const opened = await rig.click("tickets:open:support", { user: bo });
+    ok(opened);
+    assert.equal(lastQuestion(rig).status, "handed");
+    const shown = (edits(opened)[0] as { message: { content: string } }).message.content;
+    assert.match(shown, /-# Passed to the staff\.$/);
+    assert.deepEqual(components(edits(opened)[0]!.message).map(button => button.customId), ["helpdesk:helped:1", "helpdesk:unhelped:1"], "rating stays, Ask the staff goes");
+    assert.equal(rig.query<{ handed: number }>("select handed from helpdesk_days")[0]!.handed, 1);
+  } finally { rig.close(); }
+});
+
+test("S11. cleanAnswer keeps a link only when a note has exactly that link", () => {
+  const notes = [{ id: 1, title: "Invite", body: "Our server: https://discord.gg/abcdef. Rules: https://example.com/rules", also: "" }] as never;
+  assert.equal(cleanAnswer("Join https://discord.gg/abc now", notes), "Join (link removed) now");
+  assert.equal(cleanAnswer("Join https://discord.gg/abcdefgh now", notes), "Join (link removed) now");
+  assert.equal(cleanAnswer("Join https://discord.gg/abcdef, then read https://example.com/rules.", notes), "Join https://discord.gg/abcdef, then read https://example.com/rules.");
+  assert.equal(cleanAnswer("Try https://evil.example/x.", notes), "Try (link removed).");
+});
+
 // ---- end ----
