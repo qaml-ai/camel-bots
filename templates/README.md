@@ -49,6 +49,40 @@ help desk's crisis line (6b6e5168), the character's /memories in DMs (7b88b841) 
 Bots' copies are recorded in `bot_template_files`: each copied file's original hash and templates version.
 Source lives in camelRun, so a table keeps the record outside the files the builder can see and edit.
 
+### Updating live bots
+
+`src/templates/update.ts` plans from the live version's pinned sources. It changes only current template paths in
+core and installed catalog modules, including unoffered modules. A recorded original hash must match; without a
+record, the exact content must match a released hash. One edited or deleted file in the move blocks the whole move.
+The target is the current tree. `bot.ts`, `NOTES.md`, and files outside that tree stay as released.
+
+`TemplateUpdates({ db, bots, drafts, versions, workers, notify, dir })` provides `plan`, `preview`, `apply`, `undo`,
+`sweep`, and `dryRun`. Pass `workers: builder.workers` so it can use `BotWorkers.holds`; without it, a bot with a
+known worker waits. `dir`, `changelog`, and `released` can be supplied for tests. `notify` defaults to doing nothing.
+The event carries the recorded row, bot, owner, and fix summaries. No timer, route, or owner message is wired yet.
+
+`sweep({ limit: 20 })` is for the lease holder. It does nothing unless `autoUpdatesFromEnv(env)` reads exactly
+`TEMPLATE_AUTO_UPDATES=on`. It applies only safety fixes with no data changes. A normal fix holds the whole move
+for `apply(bot, { mode: "request", user })`; a data fix is refused in either mode. `apply` returns a status, reason
+code, plain reason, and any new decision row. A refusal does not release anything. `dryRun({ concurrency: 4 })`
+reads every released bot, including unreadable ones, without writing decisions, taking locks, or writing camelRun.
+
+A draft waits while it is unsaved, saved differently from live (notes included), open in the builder, or held by a
+worker. Publishing or discarding alone does not close a bot that is still open in the builder. Waits are recorded
+once but retried; applied, failed, blocked, held, and undone targets are never tried automatically again. Undo uses
+normal rollback and also refuses a dirty draft. It restores the old original hashes for future template versions.
+
+Checks share the normal release's bundle and typecheck. They also check all files against `BUNDLE_LIMITS`: 200 files,
+256 KB each, 2 MB of sources, and a 1 MB bundle. Lint warnings do not prevent a release. A per-bot advisory lock
+serializes updates and undo; the publisher also compares the live version before replacing it.
+
+Two existing APIs limit the guarantees. camelRun's restore has no expected-sequence condition, so an edit between
+the final sequence check and restore can still be overwritten. The node's publisher moves the live pointer before
+finishing Discord and agent synchronization. If that synchronization fails with the new version live, the update is
+recorded as applied with `detail.publishWarning`, keeping it undoable. It is not an untouched-live failure. A process
+or database failure between publishing and recording the decision can also leave a live release without its update
+row. These need changes to the restore and publish APIs before atomicity across those services can be guaranteed.
+
 ## Adding a module: the checklist
 
 1. **A folder** `lib/<id>/`, the id 1-16 lowercase letters, digits and `-`. `index.ts`:
