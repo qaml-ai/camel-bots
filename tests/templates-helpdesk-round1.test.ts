@@ -860,4 +860,80 @@ test("E2. a server name Discord was too busy to give is read again in 5 minutes,
   } finally { rig.close(); }
 });
 
+test("N1. the weekly summary is armed for the next Monday at 10:00 in the server's time zone", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    rig.exec("insert into core_settings (guild, module, value) values (?, 'core', ?) on conflict (guild, module) do update set value = excluded.value", IDS.guildA, JSON.stringify({ timezone: "Asia/Tokyo" }));
+    ok(await rig.command("faq notes"));
+    const [timer] = rig.query<{ due: number }>("select due from core_timers where module = 'helpdesk' and kind = 'weekly' and guild = ?", IDS.guildA);
+    const tokyo = new Date(timer!.due + 9 * 3_600_000);
+    assert.deepEqual([tokyo.getUTCDay(), tokyo.getUTCHours(), tokyo.getUTCMinutes()], [1, 10, 0]);
+    assert.ok(timer!.due > Date.now() && timer!.due <= Date.now() + 7 * 86_400_000);
+  } finally { rig.close(); }
+});
+
+test("N2. ask_staff makes the question, posts it through the same path as the button, and keeps its card", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { staffChannel: STAFF });
+    const passed = await rig.tool("ask_staff", { question: "Can a person help me with my order?" }, { user: bo });
+    assert.deepEqual(passed.outcome.result, { ok: true, say: "I've passed it to the staff." });
+    const row = lastQuestion(rig);
+    assert.deepEqual([row.id, row.status, row.user_id, row.mode], [1, "handed", IDS.bo, "agent"]);
+    assert.equal(row.card_id, (sends(passed, STAFF)[0] as { id: string }).id);
+    assert.ok(row.handed_at > 0);
+    assert.equal(rig.query<{ handed: number }>("select handed from helpdesk_days")[0]!.handed, 1);
+    const next = await rig.tool("ask_staff", { question: "And my refund?" }, { user: bo });
+    assert.equal(lastQuestion(rig).id, 2);
+    assert.ok(next.outcome.ok);
+  } finally { rig.close(); }
+});
+
+test("N3. a count of one says 'time', not 'times', in the notes list, a note and the unanswered list", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP] });
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC.");
+    rig.exec("update helpdesk_notes set uses = 1");
+    assert.match(textOf(lastMessage(await rig.command("faq notes"))), /Used 1 time · 👍 0 · 👎 0/);
+    assert.match(text(replies(await rig.click("helpdesk:pick", { values: ["1"] }))[0]), /Used 1 time\./);
+    rig.exec("update helpdesk_notes set uses = 2");
+    assert.match(textOf(lastMessage(await rig.command("faq notes"))), /Used 2 times · /);
+    decide(rig, { asks: 0.9, answered: 0.1, best: ["none", 0.9], topic: 0.9 });
+    await rig.message("can I bring my dog?", { user: bo });
+    assert.match(await unansweredText(rig), /asked 1 time\n?/);
+    later(rig);
+    await rig.message("can I bring my dog?", { user: cy });
+    assert.match(await unansweredText(rig), /asked 2 times/);
+  } finally { rig.close(); }
+});
+
+test("N4. the name in front of a question is not stored with it", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    decide(rig, { asks: 0.9 });
+    const texts: string[] = [];
+    for (const message of ["mochi, can I bring my dog?", `<@${IDS.ada}> can I bring my cat?`, "Mochi: can I bring my bird?", "can I bring my fish, mochi?"]) {
+      later(rig);
+      ok(await rig.message(message, { user: bo, mentionsBot: true }));
+      texts.push(lastQuestion(rig).text);
+    }
+    assert.deepEqual(texts, ["can I bring my dog?", "can I bring my cat?", "can I bring my bird?", "can I bring my fish, mochi?"]);
+  } finally { rig.close(); }
+});
+
+test("N5. at the notes cap an import says so in one sentence, and does not say it made 0 notes", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    await note(rig, "Seed", "A note to make the state.");
+    rig.exec("update helpdesk_state set notes = 250");
+    rig.addHistory(RULES, "**No spam**\nDon't post ads.", { user: ada });
+    const run = await rig.command("faq import-notes", { channel: RULES });
+    ok(run);
+    const said = text(replies(run)[0]);
+    assert.doesNotMatch(said, /Made \*\*0\*\*/);
+    assert.match(said, /^This server has 250 notes, the most I keep\. Remove some with `\/notes` first\./);
+  } finally { rig.close(); }
+});
+
 // ---- end ----
