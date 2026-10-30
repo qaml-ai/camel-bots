@@ -1,9 +1,11 @@
 // Sending turns, one at a time per conversation. While a turn runs (`busy_turn`), what comes for it waits in
 // character_pending; when the turn's `agent` event comes, everything that waited goes in one turn (the newest 20),
-// answered together. When all 4 of the bot's turns are busy, a channel's message waits too (a `drain` timer, and the
-// next turn that ends, try again; after 2 minutes it's dropped with a line), and a DM is asked to send again. Before a
-// send, a conversation over FRESH_DAYS old, past FRESH_START_TURNS turns, or with a changed persona starts over; at 900
-// agents the least recently used one is reset. Whatever goes wrong, a message that may be a crisis gets the helpline.
+// answered together (a channel's has a `drain` timer too, for a turn whose end never comes). When all 4 of the bot's
+// turns are busy, a channel's message waits too (the `drain` timer, and the next turn that ends, try again; after 2
+// minutes it's dropped with a line), and a DM is asked to send again. Before a send, a conversation over FRESH_DAYS old,
+// past FRESH_START_TURNS turns, or with a changed persona starts over; at 900 agents the least recently used one is
+// reset. Whatever goes wrong, a message that may be a crisis gets the helpline (crisisLine: counted only once it went;
+// a channel's is sent again by the `crisis` timer when Discord or camel said wait).
 import type { AgentEvent, AgentSendOptions, Ctx, DecisionState, NoulQuestion } from "camel-bots";
 import { errorText, fillTemplate, fitText, isBusy, timestamp, type Timer } from "../core/index.ts";
 import { DECIDE, FRESH_DAYS, FRESH_START_TURNS, JOIN_IN, PICTURE_CAPS, PICTURES } from "./config.ts";

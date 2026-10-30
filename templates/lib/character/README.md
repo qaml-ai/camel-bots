@@ -22,25 +22,37 @@ no AI, no Discord call. An answered message costs about ten statements, one `ctx
 While a turn runs in a conversation, what comes for it waits (`character_pending`) and goes in one turn when that turn
 ends, answered together by name. When all 4 of the bot's turns are busy, a channel's message waits too (a 15-second
 `drain` timer and the next turn's end try again; after 2 minutes: "Sorry, I lost track…"); a DM is asked to send again.
+A message queued behind a running turn also has a `drain` timer, for when that turn counts as gone (3 minutes and a
+moment): a lost or crashed agent event doesn't strand it. A DM's doesn't (a timer can't post into a DM).
 
 Every answered message is checked for a **crisis** (any language), a **picture** ask and **hush** in the same decision.
-A crisis turn tells the character to step out of character, and the helpline line follows the answer (once per person
-an hour, where they wrote). A message that may be a crisis is never stopped: it is answered whoever it was said to,
-past every limit (a message a limit would stop is asked the crisis check alone first), and when no answer can come
-(resting, a turn that fails or never starts) the helpline line goes anyway. "mochi, stop butting in" (or "mochi talks
-too much" said to others) hushes the channel for a day: no join-ins or starters there. A chat channel still answers
-everyone.
+A crisis turn tells the character to step out of character, and the helpline line follows the answer, in small grey
+text (once per person an hour, where they wrote). A message that may be a crisis is never stopped: it is answered
+whoever it was said to, past every limit (a message a limit would stop is asked the crisis check alone first), and when
+no answer can come (resting, a turn that fails or never starts) the helpline line goes anyway, as normal text because
+it is then the whole answer, and again after 10 minutes for a person who writes again (never the rest line or a 💤, and
+no "I lost track" after it). "mochi, stop butting in" (or "mochi talks too much" said to others) hushes the channel for
+a day: no join-ins or starters there. A chat channel still answers everyone.
+
+**The helpline is counted only when it was sent.** The person's hour starts (`character_people.crisis_at`) and
+"crisis line sent" is logged after the line went out, never before. When Discord or camel says wait (`isBusy`), a
+reply that fails gives false instead of an error, and a channel's line is sent again by a `crisis` timer in the channel
+(every 30 seconds, for about 10 minutes); the person writing again gets it at once. In a DM nothing can be timed: their
+next message gets it.
 
 **The AI budget.** The agent and `ctx.decide` are billed to the same daily budget of the bot's owner, and `ctx.decide`
 has no allowance of its own yet. So on the day the budget runs out, the crisis check can't ask the model either, and it
 reads the message by words instead (`crisis.ts`, with `CRISIS_WORDS` and `CRISIS_NOT` in `config.ts`): plain and indirect
-phrasings in English, Spanish, Portuguese, French and German, whole words, accents and apostrophes ignored. The words
-are used wherever `ctx.decide` fails (the checks of a turn, the crisis check for a message a limit would stop, a name
-or follow-up it can't judge) and while resting. A match gets the helpline and never just a 💤.
+phrasings in English, Spanish, Portuguese, French and German, whole words or stems, accents and apostrophes ignored, a
+stretched letter counted once. The words are used wherever `ctx.decide` fails (the checks of a turn, the crisis check for
+a message a limit would stop, a name or follow-up it can't judge) and while resting. A match gets the helpline and never
+just a 💤.
 
-When a send fails with the day's budget ("today's AI budget" in camel's words) it rests until the next midnight UTC, and
-tries again quietly every hour: its line ("I've used up my energy for today…") goes once per conversation a day, then
-💤 for the person who talked to it. A turn's own 10-cent stop is also code `budget`, but it rests nothing. A failing
+When a send fails with the day's budget ("today's AI budget" in camel's words, or a preview's "camel-builder's own daily
+limit … is used up") it rests until the next midnight UTC, and tries again quietly every hour: its line ("I've used up
+my energy for today…") goes once per conversation a day, then 💤 for the person who talked to it. The settings page says
+when it is resting. What waited when it went to rest is dropped: the rest line follows only for a person who waited and
+nobody in crisis. A turn's own 10-cent stop is also code `budget`, but it rests nothing. A failing
 `ctx.decide` never rests it by itself: it answers without the picture and hush checks, or stays out of a name or
 follow-up it couldn't judge. When camel says to wait instead (`isBusy`: a rate limit, a backlog), a turn that asks
 the checks waits for them in `character_pending` and the 15-second `drain` timer asks again, for 2 minutes (then it goes
@@ -92,8 +104,8 @@ notes about. Turning Memory off stops saving and using notes at once; the notes 
 | "Several characters" | One bot per character (its own name and picture), with `HEAR_BOTS = true`. |
 | "Remember more" | `NOTE_LIMITS` (25 is the card's most). Days talked are already in its About line. |
 | "Post good morning every day" | The starter does this in its chat channel; or a daily `core.timers` timer in `index.ts` calling `say()`. |
-| "Speak only Spanish" | `persona.ts`: `language: "Spanish"`. |
-| "Catch more crisis phrasings" or "another language" | `config.ts`: `CRISIS_WORDS` (lowercase, accents and apostrophes don't matter) and `CRISIS_NOT` for jokes to leave out. Keep the matcher test in `tests/templates-character-round2.test.ts` passing. |
+| "Speak only Spanish" | `persona.ts`: `language: "Spanish"`. That changes what the character says, not the bot's fixed lines: translate `SAY` in `copy.ts` too (the limit lines, the cards, the helpline), and keep the helpline's two numbers, 988 for the US and Canada and findahelpline.com for everywhere else, whatever the language. |
+| "Catch more crisis phrasings" or "another language" | `config.ts`: `CRISIS_WORDS` (lowercase, accents and apostrophes don't matter, a letter said twice counts once, a phrase ending in `*` is a stem like `suicid*`) and `CRISIS_NOT` for jokes to leave out. A phrase everyday chat can say ("off myself", "alles beenden") needs its want-to in front. Keep the matcher tests in `tests/templates-character-round2.test.ts` and `tests/templates-character-round3.test.ts` passing. |
 | "Know our rules and FAQ" | A few lines: What it should know. A lot: the help desk, with its tools in `EXTRA_TOOLS` and its line in `EXTRA_INSTRUCTIONS`. |
 | "NSFW / 18+" or "be my girlfriend" | Refuse, in two lines: it keeps content suitable for teens and doesn't romance the people it talks with. Offer a warmer persona. |
 
@@ -115,9 +127,9 @@ switch those off in code; the memories and intro cards, `cards.ts`; the decision
 
 `character_convos` (a conversation: `c:<channel>` or `d:<user>`, its agent's state, last lines, follow-ups, join-ins,
 quiet and hush), `character_pending` (what waits for a turn), `character_people` (a person per place: days talked,
-memory off, today's counts), `character_notes`, `character_servers` (a server's day: replies, pictures, join-ins; the
-starter; Memory turned off), `character_turns` (who spoke in a turn, for the tools). Add a column with a new migration
-at the end of `MIGRATIONS`.
+memory off, today's counts, `crisis_at`: when the helpline line last went to them), `character_notes`,
+`character_servers` (a server's day: replies, pictures, join-ins; the starter; Memory turned off), `character_turns`
+(who spoke in a turn, for the tools). Add a column with a new migration at the end of `MIGRATIONS`.
 
 **What it keeps, and for how long** (the hourly and daily sweep): a channel's last 6 lines for 15 minutes; waiting
 messages an hour; who spoke in a turn until it ends (a day at most); its last answer a day; notes until the person
@@ -148,14 +160,22 @@ It reads every message (`messageEvents` stays "all"): chat channels, its name an
   conversation also starts fresh after `FRESH_START_TURNS` (300) turns. Ask: `limits.contextTokens` on `AgentConfig`.
 - **The day's budget has no code of its own.** An agent turn's error code `budget` means the day's AI budget used up
   and also one turn's own 10-cent limit (`TURN_LIMITS.maxUsd`). Only camel's words tell them apart ("today's AI
-  budget", `DAY_BUDGET` in `converse.ts`). Ask: a separate code (`daily_budget`) on the agent event's `error`, and the
-  same on `ctx.agent().send` and `ctx.decide` errors.
+  budget", or a preview's "own daily limit … is used up"; `DAY_BUDGET` in `converse.ts`). Ask: a separate code
+  (`daily_budget`) on the agent event's `error`, and the same on `ctx.agent().send` and `ctx.decide` errors.
 - **`ctx.decide` has no allowance of its own** (founder decision 14 isn't built), so a safety check shares the budget the
   agent spends and fails with it. The crisis check falls back to words (`crisis.ts`). Ask: a small separate decide
   allowance, so the crisis check runs on a day the agent's budget is out.
 - **Send errors have no code**: `converse.ts`'s `sendError` reads camel's words (budget, turns running, refused).
 - **Pictures can't be counted or limited per person**: the day's caps count *asks* (the `picture` check above 0.7).
 - **A DM isn't a stream target from another event**, so DMs never wait for room; they're asked to send again.
+- **A timer can't post into a DM.** A helpline line that Discord or camel told to wait on is sent again by a timer in a
+  channel, but in a DM there is nothing to post with, so the person's next message gets it. Ask: a timer (or
+  `ctx.discord.dm`) that can post into a DM channel from a timer's event.
+- **A voice message's words never reach the crisis check.** The agent hears the audio (the turn's `audio`), but the
+  checks (`ctx.decide`, `CRISIS_WORDS`) read only the message's text, so a crisis said in a voice message gets no
+  safety line and no helpline from the module. `ctx.transcribe` would give the words, but it is billed to the same
+  daily AI budget (the day the budget is out there is nothing to read) and costs a call on every voice message. Ask:
+  a transcript on the message event's attachment, free of the AI budget.
 - **`stream: true` into a camel-app DM from the DM's own agent event** is untested live (scenario 31).
 - **No help channels in the help desk's api**: a channel picked as both a help channel and a chat channel is answered
   as a chat channel for what the help desk doesn't STOP. The Chat channels help says to keep them apart.
@@ -169,7 +189,7 @@ It reads every message (`messageEvents` stays "all"): chat channels, its name an
   sincerely asked; a crisis check on every answered message steps it out of character and adds the 988 /
   findahelpline.com line; no romance with or flirting with people, nothing sexual; it never nudges people to come back
   (no proactive DMs); notes never hold ages, schools, addresses or full names; each crisis line is logged without its
-  content ("crisis line sent") so the platform can count them. Not settled: who the "operator" is (the bot's owner or
+  content ("crisis line sent", only after it was sent) so the platform can count them. Not settled: who the "operator" is (the bot's owner or
   camelBots), where the crisis protocol is published, the yearly counts from July 2027, and the "may not suit minors"
   notice. Those are the platform's, not this module's.
 - Teen allows romance only between story characters (founder question 6 in the spec's review, still open).

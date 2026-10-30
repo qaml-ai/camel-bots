@@ -259,7 +259,7 @@ test("blocker 1, the same say() turn with the post told to wait: nothing is logg
     const said = await rig.command("chat say", { what: "movie night at 8" }, { channel: TRY });
     assert.deepEqual([posts(said, TRY), crisisLogs(said)], [[], []]);
     assert.equal(crisisAt(rig, alex.id), null);
-    assert.deepEqual(timers(rig).map(timer => [timer.kind, timer.key]), [["crisis", TRY]]);
+    assert.deepEqual(timers(rig).filter(timer => timer.kind === "crisis").map(timer => [timer.kind, timer.key]), [["crisis", TRY]]);
     rig.refusals.delete("send");
     const due = await rig.alarm();
     assert.ok(due);
