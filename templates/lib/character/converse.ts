@@ -118,11 +118,12 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
   const recent = all.slice(-BATCH_MAX), older = all.slice(0, -BATCH_MAX);
   // ctx.decide told to wait (and nobody may be in crisis): a channel's messages wait for the checks, a DM is asked again.
   // The newest are asked first, so a wait doesn't ask the overflow again each time; but a crisis by words among the
-  // overflow doesn't wait for them.
+  // overflow doesn't wait for them, and neither does one the AI found in the newest: that turn goes, and the overflow's
+  // unchecked rows are read by words (a wait would lose the AI's answer, which isn't kept).
   const waitable = mayWait(place, turn, now);
   const mayDefer = waitable || guild === "";
   const wordsCrisis = older.some(heard => heard.user && !heard.flags && crisisWords(heard.text));
-  if ((await decideFlags(ctx, guild, settings, recent, mayDefer && !wordsCrisis)) || (await crisisChecks(ctx, older, mayDefer))) {
+  if ((await decideFlags(ctx, guild, settings, recent, mayDefer && !wordsCrisis)) || (await crisisChecks(ctx, older, mayDefer && !crisisIn(all).length))) {
     return waitable ? waitForRoom(ctx, core, place, turn) : sendFailed(ctx, core, place, turn, [], "later", null, now);
   }
   const said = [...older.filter(heard => (heard.flags?.crisis ?? 0) > DECIDE.crisis), ...recent];

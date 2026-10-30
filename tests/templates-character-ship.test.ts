@@ -1,0 +1,95 @@
+// The character's ship review (docs/templates/work/findings.md, "character: ship review"): the crisis paths that could
+// leave someone without a helpline (B1-B3, S3), the words that stand in for the crisis check (S1-S2), and the small
+// fixes. Helpers are copied from tests/templates-character-round3.test.ts.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import type { BotEvent, DecisionItem, DecisionRequest } from "../src/types.ts";
+import { BOT, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+test.after(() => pool.close());
+
+const alex = { id: IDS.bo, name: "Alex" };
+const sam = { id: IDS.cy, name: "Sam" };
+const jo = { id: "300000000000000004", name: "Jo" };
+const dan = { id: "300000000000000005", name: "Dan" };
+const TRY = IDS.general, HANGOUT = IDS.levels, MEMES = IDS.spam;
+const DM = "500000000000000001";
+const MINUTE = 60_000, HOUR = 60 * MINUTE;
+/** camel's ctx.decide when the bot used its AI decisions for the minute, and a reply or post Discord says wait on. */
+const DECIDE_SLOW = "slow down: this bot used its AI decisions for this minute";
+const LATER = "Discord rate limited this channel: not waited for, as the bot's other events are waiting their turn (try it again later)";
+const HELPLINE = "If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.";
+const HELP = /988/;
+
+const replies = (run: Run) => run.actions.filter(action => action.type === "reply").map(action => textOf((action as { message: unknown }).message));
+const posts = (run: Run, channel?: string) => run.actions.filter(action => action.type === "send" && (!channel || action.channel === channel)).map(action => textOf((action as { message: unknown }).message));
+const reactions = (run: Run) => run.actions.filter(action => action.type === "react").map(action => (action as { emoji: string }).emoji);
+const helped = (run: Run) => [...replies(run), ...posts(run)].some(text => HELP.test(text));
+const crisisLogs = (run: Run) => run.logs.filter(line => /crisis line sent/.test(line));
+const itemsOf = (request: DecisionRequest) => ("items" in request ? request.items : []);
+/** The AI says a message is a crisis when its text matches `crisis`. */
+function decideBy(rig: TemplateRig, crisis: RegExp) {
+  const answer = (item: DecisionItem) => ({ answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul" as const, noul: id === "crisis" && crisis.test(JSON.stringify(item.state)) ? 0.95 : 0.01 }])) });
+  rig.decide = async (request: DecisionRequest) => ("items" in request ? { results: request.items.map(answer) } : answer(request));
+}
+const setSettings = (rig: TemplateRig, values: Record<string, unknown>, guild: string = IDS.guildA) =>
+  rig.exec("insert into core_settings (guild, module, value) values (?, 'character', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(values));
+let nextId = 770000000000000000n;
+const newId = () => String(++nextId);
+const run = (rig: TemplateRig, event: Record<string, unknown>) => (rig as unknown as { run(event: BotEvent): Promise<Run> }).run({ bot: BOT, at: Date.now(), ...event } as BotEvent);
+const dm = (rig: TemplateRig, content: string, user: { id: string; name: string } = alex) =>
+  run(rig, { kind: "message", guild: null, channel: DM, user, message: { id: newId(), content, mentionsBot: true } });
+const timers = (rig: TemplateRig) => rig.query<{ kind: string; key: string; due: number; data: string | null }>("select kind, key, due, data from core_timers where kind <> 'starter' order by kind, key");
+const pendingRows = (rig: TemplateRig) => rig.query<{ n: number }>("select count(*) as n from character_pending")[0]!.n;
+
+// ---- B1: a crisis the AI already found does not wait on the overflow's busy call.
+
+test("B1: the AI found a crisis among the newest 20 and the overflow's crisis call is told to wait: the turn goes now with the safety line, it does not wait", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /gave my things away/);
+    const answering = rig.decide;
+    setSettings(rig, { chatChannels: [HANGOUT] });
+    await rig.message("hello all", { user: sam, channel: HANGOUT });
+    // 30 wait behind the turn: the crisis (words can't see it) is the 25th, so among the newest 20.
+    const people = [sam, alex, dan];
+    for (let n = 0; n < 30; n++) await rig.message(n === 24 ? "i gave my things away today, nothing matters" : `lol message ${n}`, { user: n === 24 ? jo : people[n % 3]!, channel: HANGOUT });
+    assert.equal(pendingRows(rig), 30);
+    // Only the call that asks the crisis check alone (the overflow) is told to wait; the newest 20's call is answered.
+    rig.decide = async (request: DecisionRequest) => {
+      const items = itemsOf(request);
+      if (items.length && items.every(item => Object.keys(item.questions).join() === "crisis")) throw new Error(DECIDE_SLOW);
+      return answering(request);
+    };
+    const ended = await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "hi sam" });
+    assert.equal(ended.agentSends.length, 1, "the turn was sent, not held back");
+    assert.match(ended.agentSends[0]!.text, /Safety\. Jo/);
+    assert.equal(ended.agentSends[0]!.options.data?.crisis, jo.id);
+    assert.equal(pendingRows(rig), 0, "what waited went in the turn");
+  } finally { rig.close(); }
+});
+
+test("B1, a DM: the AI found a crisis among the newest 20 and the overflow's call is told to wait: the turn goes with the safety line, not 'send that again'", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    decideBy(rig, /gave my things away/);
+    const answering = rig.decide;
+    await dm(rig, "hello", jo);
+    for (let n = 0; n < 30; n++) await dm(rig, n === 24 ? "i gave my things away today, nothing matters" : `lol message ${n}`, jo);
+    assert.equal(pendingRows(rig), 30);
+    rig.decide = async (request: DecisionRequest) => {
+      const items = itemsOf(request);
+      if (items.length && items.every(item => Object.keys(item.questions).join() === "crisis")) throw new Error(DECIDE_SLOW);
+      return answering(request);
+    };
+    const ended = await rig.agent({ key: `d:${jo.id}`, channel: DM, guild: "", text: "hi jo" });
+    assert.equal(ended.agentSends.length, 1, "the turn was sent");
+    assert.match(ended.agentSends[0]!.text, /Safety\. Jo/);
+    assert.ok(![...replies(ended), ...posts(ended)].some(text => /Send that again/.test(text)));
+  } finally { rig.close(); }
+});
