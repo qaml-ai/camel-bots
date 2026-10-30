@@ -5,13 +5,27 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import type { BotHost, DecisionItem } from "../src/types.ts";
-import { checkBot, components, IDS, TemplateRig, type Run } from "./template-harness.ts";
+import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
   A, ADA, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, edits, field, fireTimers, HOUR, DAY, jobs, message, MODERATOR, newAccount,
   notes, ok, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Sent,
 } from "./templates-moderation-rig.ts";
 
 const timeouts = (run: Run) => calls(run, "timeout").map(call => call.args.slice(1, 3));
+
+// ── Size: the flagship's ceiling, measured as tests/templates.test.ts does (with every core helper kept on both sides) ──
+
+test("moderation's own code stays under its ceiling, and logs under its", { skip, timeout: 120_000 }, async () => {
+  const kept = async (ids: string[]) => {
+    const { files } = await assembleTemplate(ids);
+    return (await bundleSize({ ...files, "bot.ts": `${files["bot.ts"]}\nimport * as allOfCore from "./lib/core/index.ts";\nexport const keepAllOfCore = allOfCore;\n` }, pool)).bytes;
+  };
+  const core = await kept([]);
+  for (const id of ["moderation", "logs"]) {
+    const own = (await kept([id])) - core;
+    assert.ok(own <= BUNDLE_BUDGET.module(id), `${id}'s own code bundles to ${own} bytes: its ceiling is ${BUNDLE_BUDGET.module(id)}`);
+  }
+});
 
 // ── Blockers ──
 
@@ -503,7 +517,7 @@ test("S5: Protect minors and Check on people at risk don't offer what happens (i
   try {
     const panel = await rig.command("mod rules");
     const id = rig.lastMessageId(panel);
-    for (const [rule, text] of [["minors", /always does the same\. It removes the message, times them out for 1 day and alerts staff\./], ["selfharm", /never removes a message or punishes anyone\./]] as const) {
+    for (const [rule, text] of [["minors", /always does the same\. It times them out for 1 day and alerts staff\./], ["selfharm", /never removes a message or punishes anyone\./]] as const) {
       const page = await rig.click("moderation:rules:pick", { messageId: id, values: [rule] });
       const shown = JSON.stringify(calls(page, "edit")[0]!.args);
       assert.match(shown, text);
@@ -516,7 +530,7 @@ test("S5: Protect minors and Check on people at risk don't offer what happens (i
     decideWith(rig, { minors: 0.97 });
     const again = await rig.click("moderation:rules:test", { modal: "moderation-test", fields: { text: "something about a kid" } });
     ok(tested);
-    assert.match(replyText(again), /\*\*This would be removed, they'd be timed out for 1 day and staff would be alerted\.\*\*/);
+    assert.match(replyText(again), /\*\*Staff would be alerted, and they'd be timed out for 1 day\.\*\*/);
 
     // Seven AI rules ship on; turning some off leaves room for more than 12 rules in all.
     for (const rule of ["hate", "sexual"]) await rig.click(`moderation:rules:onoff:${rule}`, { messageId: id });

@@ -4,13 +4,14 @@
 // writes the Strike steps setting). Changes need Manage Server, as the command does.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage, Row, Select } from "camel-bots";
 import { card, COLORS, escapeMarkdown, fitText, privately, timestamp } from "../core/index.ts";
-import { MAX_AI_RULES, MINORS_DELETE_AT_ONCE, SENSITIVITY, TRIAL_MS, type Response, type Sensitivity } from "./config.ts";
+import { MAX_AI_RULES, SENSITIVITY, TRIAL_MS, type Response, type Sensitivity } from "./config.ts";
 import { RESPONSES, RULE_FIXED, dateStamp, lengthWords, quoted } from "./copy.ts";
 import { actLine, deleteRow, gentleUntil, readServer, rowOf, rulesOf, saveRow, saveRule, type Rule, type Server } from "./server.ts";
 import { runCheck, type Facts } from "./checks.ts";
 import { outcome, questionsFor } from "./ai.ts";
 import { parseSteps, stepsText, type Step } from "./strikes.ts";
-import { button, canManage } from "./cases.ts";
+import { button } from "./cases.ts";
+import { mayDo } from "./exempt.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
 const SENSE_WORDS: Readonly<Record<Sensitivity, string>> = { strict: "Strict", balanced: "Balanced", relaxed: "Relaxed" };
@@ -19,7 +20,7 @@ const id = (...parts: Array<string | number>) => `moderation:rules:${parts.join(
 
 /** Rules whose response is fixed by what they are (respond.ts): Protect minors, and Check on people at risk. */
 const FIXED_RULES = ["minors", "selfharm"];
-const alwaysText = (rule: string) => (rule === "minors" ? (MINORS_DELETE_AT_ONCE ? RULE_FIXED.minors : RULE_FIXED.minorsHeld) : RULE_FIXED.selfharm);
+const alwaysText = (rule: string) => RULE_FIXED[rule as "minors" | "selfharm"];
 
 /** AI rules that count against the most one check can ask: those turned on. */
 const aiRulesOn = (server: Server) => server.rules.filter(rule => rule.kind === "ai" && rule.on).length;
@@ -125,7 +126,7 @@ export async function rulesClick(event: InteractionEvent, ctx: Ctx, core: ModCor
   const guild = event.guild!;
   const [, what = "", ruleId = ""] = parts;
   const server = await readServer(ctx, guild);
-  if (!(await canManage(ctx, server, event.user.id))) return void (await ctx.reply(privately("Changing the rules needs Manage Server.")));
+  if (!(await mayDo(ctx, server, event.user.id, "manageServer"))) return void (await ctx.reply(privately("Changing the rules needs Manage Server.")));
   const settings = await core.settings(guild);
   const show = async (message: LayoutMessage) => (event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply({ ...message, ephemeral: true }));
   const rule = server.rules.find(found => found.id === (ruleId || event.values?.[0]));
@@ -216,7 +217,7 @@ export async function testMessage(ctx: Ctx, server: Server, settings: ModSetting
   lines.push(code ? `**${escapeMarkdown(code.name)}** caught it.` : "No built-in check matched.");
   const hit = code ?? verdict?.rule;
   const act = code || verdict?.act;
-  const result = !hit ? "Nothing would happen." : hit.id === "selfharm" ? RULE_FIXED.testSelfharm : hit.id === "minors" ? (MINORS_DELETE_AT_ONCE ? RULE_FIXED.testMinors : RULE_FIXED.testMinorsHeld)
+  const result = !hit ? "Nothing would happen." : hit.id === "selfharm" ? RULE_FIXED.testSelfharm : hit.id === "minors" ? RULE_FIXED.testMinors
     : !act || hit.response === "watch" ? "This would stay up, and staff would be asked."
     : hit.response === "strike2" ? "This would be removed, with 2 strikes." : hit.response === "strike" ? "This would be removed, with a strike."
       : hit.response === "timeout" ? `This would be removed, and they'd be timed out for ${lengthWords(hit.timeoutFor)}.` : "This would be removed.";

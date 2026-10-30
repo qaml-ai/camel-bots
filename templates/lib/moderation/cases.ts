@@ -152,11 +152,6 @@ export type CardKind = "removal" | "unsure" | "safety" | "urgent" | "staff" | "r
 /** A button (a form's when `modal` is given). */
 export const button = (customId: string, label: string, style: Button["style"] = "secondary", modal?: string): Button => ({ type: "button", customId, label, style, ...(modal ? { modal } : {}) });
 
-/** Whether someone may change moderation (setup, the rules): the owner, or Manage Server in Discord. */
-export async function canManage(ctx: Ctx, server: Server, user: string): Promise<boolean> {
-  const permissions = await ctx.discord.memberPermissions(server.guild, user).catch(() => null);
-  return permissions?.some(found => found === "manageServer" || found === "administrator") === true || (await serverFacts(ctx, server)).owner === user;
-}
 const link = (url: string, label: string): Button => ({ type: "button", url, label, style: "link" });
 
 /** The second row every member card has: Time out, Kick, Ban (each opens its form). */

@@ -5,7 +5,8 @@ import { card, channelMention, COLORS, joinList, privately, roleMention, userMen
 import { GENTLE } from "./config.ts";
 import { INTRO, PINGS, STATUS } from "./copy.ts";
 import { gentleUntil, pingList, readServer, rowOf, saveRow, type Server } from "./server.ts";
-import { alertsChannel, button, canManage, pingRow, postIntro, serverFacts, slash } from "./cases.ts";
+import { alertsChannel, button, pingRow, postIntro, serverFacts, slash } from "./cases.ts";
+import { mayDo } from "./exempt.ts";
 import { todayNumbers } from "./status.ts";
 import { testMessage } from "./rules.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
@@ -99,7 +100,7 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: ModCor
   const guild = event.guild!;
   const [, what = "", arg = ""] = parts;
   const server = await readServer(ctx, guild);
-  if (!(await canManage(ctx, server, event.user.id))) return void (await ctx.reply(privately("Setting up moderation needs Manage Server.")));
+  if (!(await mayDo(ctx, server, event.user.id, "manageServer"))) return void (await ctx.reply(privately("Setting up moderation needs Manage Server.")));
   const settings = await core.settings(guild);
   const show = async (n: number, notice?: string) => {
     const message = await step(ctx, core, server, await core.settings(guild), n);

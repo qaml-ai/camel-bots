@@ -9,11 +9,8 @@ import { serverFacts } from "./cases.ts";
 import type { Hit } from "./respond.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
-/** Whether someone is staff to the rules: a Discord permission for moderating, whatever their roles (the bot reads them). */
-async function moderatesInDiscord(ctx: Ctx, guild: string, user: string): Promise<boolean> {
-  const permissions = await ctx.discord.memberPermissions(guild, user).catch(() => null);
-  return permissions?.some(permission => STAFF_PERMISSIONS.includes(permission)) === true;
-}
+/** A member's Discord permissions by name, whatever their roles (the bot reads them); none when Discord won't say. */
+const permissionsOf = async (ctx: Ctx, guild: string, user: string): Promise<readonly string[]> => (await ctx.discord.memberPermissions(guild, user).catch(() => null)) ?? [];
 
 /** Is this person let be by every rule: the owner, a bot, a trusted or skipped role, staff by role or by Discord permission? */
 export async function exempt(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, user: string, skipRoles: readonly string[] = []): Promise<boolean> {
@@ -23,18 +20,17 @@ export async function exempt(ctx: Ctx, core: ModCore, server: Server, settings: 
   if (member?.bot) return true;
   const roles = member?.roles ?? [];
   if (hasAnyRole(roles, settings.trustedRoles) || hasAnyRole(roles, skipRoles)) return true;
-  return (await core.isStaff(guild, user, roles)) || (await moderatesInDiscord(ctx, guild, user));
+  return (await core.isStaff(guild, user, roles)) || (await permissionsOf(ctx, guild, user)).some(permission => STAFF_PERMISSIONS.includes(permission));
 }
 
 /** May this person press the cards' buttons: staff by role, the owner, or a moderator by Discord permission. */
 export async function mayPress(ctx: Ctx, core: ModCore, guild: string, user: string): Promise<boolean> {
-  return (await core.isStaff(guild, user)) || (await moderatesInDiscord(ctx, guild, user));
+  return (await core.isStaff(guild, user)) || (await permissionsOf(ctx, guild, user)).some(permission => STAFF_PERMISSIONS.includes(permission));
 }
 
 /** Whether someone has a Discord permission (Administrator is every one), or owns the server: for the buttons that act on members. */
 export async function mayDo(ctx: Ctx, server: Server, user: string, permission: string): Promise<boolean> {
-  const permissions = await ctx.discord.memberPermissions(server.guild, user).catch(() => null);
-  return permissions?.some(found => found === permission || found === "administrator") === true || (await serverFacts(ctx, server)).owner === user;
+  return (await permissionsOf(ctx, server.guild, user)).some(found => found === permission || found === "administrator") || (await serverFacts(ctx, server)).owner === user;
 }
 
 /** Is the author of a hit let be: `exempt`, or the rule skips age-restricted channels and this is one. */

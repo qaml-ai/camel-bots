@@ -175,8 +175,14 @@ async function notice(ctx: Ctx, core: ModCore, guild: string, hit: Hit, plan: Pl
   }
 }
 
-/** The Appeal button a DM carries (it works after a ban: answering a press needs no shared server). */
-export const appealRow = (guild: string, caseId: number): Row => ({ type: "row", components: [{ type: "button", customId: `moderation:appeal:${guild}:${caseId}`, label: APPEAL.button, style: "primary", modal: "moderation-appeal" }] });
+/** The Appeal button a DM carries (it works after a ban: answering a press needs no shared server), by the Appeals setting: for all, all but bans, or none. */
+export function appealFor(settings: ModSettings, guild: string, caseId: number, ban = false): Row | null {
+  return (ban ? settings.appeals === "on" : settings.appeals !== "off")
+    ? { type: "row", components: [{ type: "button", customId: `moderation:appeal:${guild}:${caseId}`, label: APPEAL.button, style: "primary", modal: "moderation-appeal" }] } : null;
+}
+
+/** Every DM this module sends: an embed in the bad colour, with Appeal when given. */
+export const dmCard = (embed: Embed, appeal: Row | null = null): { embeds: Embed[]; components?: Row[] } => ({ embeds: [{ ...embed, color: COLORS.bad }], ...(appeal ? { components: [appeal] } : {}) });
 
 /** Queue the member's DM: what happened, their strikes and what comes next, with Appeal. */
 async function queueDm(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, caseId: number, hit: Hit, facts: { strikes: number; step: Step | null; timedOutUntil: number; steps: Step[] }): Promise<void> {
@@ -192,8 +198,7 @@ async function queueDm(ctx: Ctx, core: ModCore, server: Server, settings: ModSet
   } else {
     embed = { title: DM.removedTitle(name), description: [rule.kind === "ai" ? `${reason} ${rule.meaning}` : reason, quoted(fitText(message.text, 500)), DM.strikes(facts.strikes, settings.strikesLast), nextStepSentence(nextStep(facts.strikes, facts.steps)), settings.appeals !== "off" ? DM.appealLine : ""].filter(Boolean).join("\n") };
   }
-  const dm = { embeds: [{ ...embed, color: COLORS.bad }], ...(settings.appeals !== "off" ? { components: [appealRow(server.guild, caseId)] } : {}) };
-  await core.queue.add(server.guild, "dm", [{ user: message.user.id, message: dm, at: Date.now(), case: caseId }], "dm");
+  await core.queue.add(server.guild, "dm", [{ user: message.user.id, message: dmCard(embed, appealFor(settings, server.guild, caseId)), at: Date.now(), case: caseId }], "dm");
 }
 
 /** A removal, Unsure, safety or urgent card's embed, and what it keeps to be drawn again. */
@@ -235,11 +240,11 @@ async function cardFor(ctx: Ctx, server: Server, hit: Hit, c: Case, kind: CardKi
 // ── Kicks and bans: the DM, and what is kept ──
 
 /** The DM for a kick or a ban, sent before it (once they're out they share no server with the bot). `by`: staff's words, or the bot's strike step. */
-export function removalDm(server: string, action: "kick" | "ban", options: { reason: string; by: "staff" | "bot"; length?: string | null; appeal?: Row | null }): { embeds: Embed[]; components?: Row[] } {
+export function removalDm(server: string, action: "kick" | "ban", options: { reason: string; by: "staff" | "bot"; length?: string | null; appeal: Row | null }): { embeds: Embed[]; components?: Row[] } {
   const ban = action === "ban";
   const why = options.by === "bot" ? [options.reason] : options.reason ? [DM.staffReason, quoted(options.reason)] : [DM.noReason];
   const description = [ban ? "" : DM.kickAgain, ...why, options.appeal ? DM.banAppeal : ""].filter(Boolean).join("\n");
-  return { embeds: [{ title: ban ? DM.banTitle(server, options.length || null) : DM.kickTitle(server), description, color: COLORS.bad }], ...(options.appeal ? { components: [options.appeal] } : {}) };
+  return dmCard({ title: ban ? DM.banTitle(server, options.length || null) : DM.kickTitle(server), description }, options.appeal);
 }
 
 /**
@@ -271,7 +276,7 @@ async function stepRemoval(ctx: Ctx, core: ModCore, server: Server, data: StepJo
   let own = data.own ?? 0;
   if (!own) {
     own = await newCase(ctx, guild, { user_id: data.user, user_name: data.name, kind: data.action, rule_id: strike?.rule_id ?? "", reason: data.reason, status: "right" });
-    const appeal = ban && (await core.settings(guild)).appeals === "on" ? appealRow(guild, own) : null;
+    const appeal = ban ? appealFor(await core.settings(guild), guild, own, true) : null;
     await tell(ctx, data.user, removalDm((await serverFacts(ctx, server)).name, data.action, { reason: data.reason, by: "bot", appeal }));
   }
   const refused = await removeMember(ctx, server, data.action, { id: data.user, name: data.name }, auditReason(data.reason, null, own), { limit: BREAKER.queuedRemovals });

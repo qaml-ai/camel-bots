@@ -55,6 +55,12 @@ export async function raidSigns(ctx: Ctx, core: ModCore, server: Server, setting
   return sameText && settings.raid === "act" ? punishRaiders(ctx, core, server, settings, now.key, message) : false;
 }
 
+/** Save a raid's counts and raiders and have its card drawn again soon. */
+async function saveRaid(ctx: Ctx, core: ModCore, guild: string, id: number, counts: Counts, raiders: readonly string[]): Promise<void> {
+  await ctx.sql.exec("update moderation_raids set counts = ?, raiders = ? where guild_id = ? and raid_id = ?", JSON.stringify(counts), JSON.stringify(raiders), guild, id);
+  await editSoon(core, guild, id);
+}
+
 /** A sign: raid mode starts (or stays on 15 minutes more); twice the line starts it even within the hour after staff ended one. */
 async function sign(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, text: string, times: number): Promise<void> {
   const guild = server.guild;
@@ -100,8 +106,7 @@ async function punishRaiders(ctx: Ctx, core: ModCore, server: Server, settings: 
   if ([...refusals.values()].some(refusal => refusal.why === "held")) counts.left = true;
   await core.queue.add(guild, "timeout", fresh.map(sender => ({ user: sender.user_id, ms: RAID.timeoutMs, reason: "Raid: sent the raid's message" })), "moderation");
   counts.timedOut += fresh.length;
-  await ctx.sql.exec("update moderation_raids set raiders = ?, counts = ? where guild_id = ? and raid_id = ?", JSON.stringify([...raiders]), JSON.stringify(counts), guild, row.raid_id);
-  await editSoon(core, guild, row.raid_id);
+  await saveRaid(ctx, core, guild, row.raid_id, counts, [...raiders]);
   return done.has(message.id);
 }
 
@@ -117,8 +122,7 @@ export async function noteRaider(ctx: Ctx, core: ModCore, guild: string, user: s
   const counts = JSON.parse(row.counts) as Counts;
   if (!known) { raiders.push(user); counts.timedOut++; }
   if (deleted) counts.deleted++;
-  await ctx.sql.exec("update moderation_raids set raiders = ?, counts = ? where guild_id = ? and raid_id = ?", JSON.stringify(raiders), JSON.stringify(counts), guild, row.raid_id);
-  await editSoon(core, guild, row.raid_id);
+  await saveRaid(ctx, core, guild, row.raid_id, counts, raiders);
   return known;
 }
 
@@ -255,9 +259,8 @@ export async function raidButton(event: InteractionEvent, ctx: Ctx, core: ModCor
   }
   if (action === "banyes") {
     counts.ban = raiders.length;
-    await ctx.sql.exec("update moderation_raids set counts = ? where guild_id = ? and raid_id = ?", JSON.stringify(counts), guild, id);
+    await saveRaid(ctx, core, guild, id, counts, raiders);
     await core.queue.add(guild, "raidban", left.map(user => ({ user, raid: id, by: event.user.name })), "moderation");
-    await editSoon(core, guild, id);
     await ctx.reply(privately(`Banning ${left.length}. The raid card counts them as they go.`));
   }
 }
@@ -267,10 +270,9 @@ export async function raidBanJob(ctx: Ctx, core: ModCore, server: Server, data: 
   const refused = await removeMember(ctx, server, "ban", { id: data.user, name: "a raider" }, auditReason("Raid spam account", data.by), { deleteSeconds: 86_400, limit: BREAKER.queuedRemovals });
   if (refused?.why === "held" || refused?.why === "rate" || refused?.why === "busy") throw new Error(`slow down: ${refused.text}`);
   if (!refused) {
-    const [row] = await ctx.sql.query<{ counts: string }>("select counts from moderation_raids where guild_id = ? and raid_id = ?", server.guild, data.raid);
+    const [row] = await ctx.sql.query<{ counts: string; raiders: string }>("select counts, raiders from moderation_raids where guild_id = ? and raid_id = ?", server.guild, data.raid);
     const counts = { ...(JSON.parse(row?.counts ?? "{}") as Counts) };
     counts.banned = (counts.banned ?? 0) + 1;
-    await ctx.sql.exec("update moderation_raids set counts = ? where guild_id = ? and raid_id = ?", JSON.stringify(counts), server.guild, data.raid);
-    await editSoon(core, server.guild, data.raid);
+    await saveRaid(ctx, core, server.guild, data.raid, counts, JSON.parse(row?.raiders ?? "[]") as string[]);
   }
 }

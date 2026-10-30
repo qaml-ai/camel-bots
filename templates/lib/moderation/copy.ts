@@ -146,15 +146,10 @@ export const CARD = {
   whyUnsure: (sure: number, line: number) => `The AI was ${sure}% sure. It acts from ${line}%.`,
   whyScam: (site: string, brand?: string) => (brand ? `Found ${site}, which looks like ${brand} but isn't.` : `Found ${site} with a free-gift line.`),
   /** Why a built-in check caught it, from what it found: a word, a count, a site. */
-  whyCode: (id: string, rule: string, found: string) => {
-    const reasons: Record<string, string> = {
-      words: `It has the word '${found}'.`, files: `It has the file ${found}.`, invites: `It has an invite to ${found}.`, links: `It has a link to ${found}.`,
-      newlinks: `It has a link to ${found}, from an account made less than 3 days ago, in one of its first messages here.`,
-      mentions: /^@/.test(found) ? `It uses ${found}.` : `It mentions ${found} people.`,
-      flood: `They sent ${found} messages in 8 seconds.`, repeats: `They sent the same message ${found} times in 60 seconds.`, caps: `${found} of its letters are capitals.`,
-    };
-    return found && reasons[id] ? reasons[id]! : `${rule} caught it.`;
-  },
+  whyCode: (id: string, rule: string, found: string) => (({
+    words: `It has the word '${found}'.`, mentions: found.startsWith("@") ? `It uses ${found}.` : `It mentions ${found} people.`,
+    flood: `They sent ${found} messages in 8 seconds.`, repeats: `They sent the same message ${found} times in 60 seconds.`, caps: `${found} of its letters are capitals.`,
+  }) as Record<string, string>)[id] ?? (found ? `Found ${found}.` : `${rule} caught it.`),
   footer: (n: number, user: string) => `Case ${n} · User ID ${user} · Only staff can press these`,
   unsureDone: (response: string) => `Nothing yet. The message is still up. Remove it ${response}, as the rule says.`,
   safety: (mention: string) => `${mention} may be thinking about hurting themselves. The message is still up, and they weren't told or punished. Someone they trust could reach out in a DM. If they may be in danger right now, their local emergency number is the fastest help.`,
@@ -192,12 +187,9 @@ export const RESPONSES: Readonly<Record<string, string>> = {
 };
 /** What the rules that always do the same say on their page, in place of the choice of what happens. */
 export const RULE_FIXED = {
-  minors: "This rule always does the same. It removes the message, times them out for 1 day and alerts staff.",
-  minorsHeld: "This rule always does the same. It times them out for 1 day and alerts staff. The message stays up for 10 minutes so staff can report it, then it's deleted.",
+  minors: "This rule always does the same. It times them out for 1 day and alerts staff.",
   selfharm: "This rule never removes a message or punishes anyone. It alerts staff, and the message stays up.",
-  testMinors: "This would be removed, they'd be timed out for 1 day and staff would be alerted.",
-  testMinorsHeld: "This would stay up for 10 minutes. They'd be timed out for 1 day and staff would be alerted.",
-  testSelfharm: "This would stay up, and staff would be alerted.",
+  testMinors: "Staff would be alerted, and they'd be timed out for 1 day.", testSelfharm: "This would stay up, and staff would be alerted.",
 };
 
 /** "deletes it and gives a strike" (an Unsure card's Remove it). */

@@ -12,7 +12,7 @@ import { auditReason, deleteMessages, deletesNow, removalsNow, removeMember, tel
 import { activeStrikes, nextStep, parseSteps, stepFor } from "./strikes.ts";
 import { actRow, dropCase, getCase, handle, markCard, newCase, postCard, ruleNameOf, serverFacts, type Case } from "./cases.ts";
 import { accountMadeAt } from "./checks.ts";
-import { appealRow, removalDm, takeBackRemoval } from "./respond.ts";
+import { appealFor, dmCard, removalDm, takeBackRemoval } from "./respond.ts";
 import { setupCommand } from "./setup.ts";
 import { rulesCommand } from "./rules.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
@@ -84,7 +84,7 @@ export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings
   if ((what.action === "kick" || what.action === "ban") && removalsNow(server) >= BREAKER.buttonRemovals) return REPLY.removalLimit;
   const caseId = await newCase(ctx, guild, { user_id: target.id, user_name: target.name, user_avatar: target.avatar ?? "", kind: lifting ? "untimeout" : what.action, by_id: actor.id, by_name: actor.name, reason: what.reason, strikes: what.action === "warn" ? 1 : 0, status: "right" });
   const audit = auditReason(what.reason || "No reason given", actor.name, caseId);
-  const told = (embed: Embed, appeal = false) => (settings.dm ? tell(ctx, target.id, { embeds: [{ ...embed, color: COLORS.bad }], ...(appeal && settings.appeals !== "off" ? { components: [appealRow(guild, caseId)] } : {}) }) : Promise.resolve(false));
+  const told = (embed: Embed, appeal = false) => (settings.dm ? tell(ctx, target.id, dmCard(embed, appeal ? appealFor(settings, guild, caseId) : null)) : Promise.resolve(false));
   const given = what.reason ? `\n${DM.staffReason}\n${quoted(what.reason)}` : "";
   // Discord refused: the case goes, so History never lists what didn't happen.
   const failed = async (text: string) => { await dropCase(ctx, guild, caseId); return text; };
@@ -126,7 +126,7 @@ export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings
     length = ban && what.banFor ? lengthWords(what.banFor) : "";
     // Told first: once they're out they share no server with the bot, and its DM can't reach them. If Discord then
     // refuses (the bot's role is below theirs), the case goes and they're told it didn't happen.
-    const sent = settings.dm && (await tell(ctx, target.id, removalDm(facts.name, what.action, { reason: what.reason, by: "staff", length, appeal: ban && settings.appeals === "on" ? appealRow(guild, caseId) : null })));
+    const sent = settings.dm && (await tell(ctx, target.id, removalDm(facts.name, what.action, { reason: what.reason, by: "staff", length, appeal: ban ? appealFor(settings, guild, caseId, true) : null })));
     const refused = await removeMember(ctx, server, what.action, target, audit, { deleteSeconds: what.deleteSeconds ?? 0 });
     if (refused) {
       await takeBackRemoval(ctx, server, caseId, target.id, ban, sent);
