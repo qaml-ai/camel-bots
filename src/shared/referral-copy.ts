@@ -22,6 +22,7 @@ export const REFERRAL_COPY = {
   footer: "Referral credits have no cash value.", terms: "Referral terms",
   heading: (name: string) => `${name} invited you to camelBot`,
   body: "Describe a Discord bot and camel-builder makes it. Sign in with Discord and get $5 of credits (500) for camel-builder and your bots.",
+  preview: "Sign up and get 500 free credits to make a Discord bot. Just describe what it should do.",
   invalid: "This invite link doesn't work any more. You can still sign up, free.",
   existing: "You already have a camelBot account, so this invite can't add credits. Invites are for new accounts.",
   open: "Open camelBot", signIn: "Sign in with Discord",
