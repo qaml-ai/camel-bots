@@ -1,7 +1,8 @@
 // The character's final crisis review (docs/templates/work/findings.md, "character: final crisis review"): B1 (a message
 // that waits behind a turn is checked by the AI, not by words alone), B2 (a DM's helpline that was told to wait is owed
 // to the person), S1 (a raid's crisis messages get one combined line), S2 (a helpline reply that fails for any reason is
-// not sent, and the timer posts it), S3 (the words), S4 (one helpline post), and the three small fixes. Helpers are copied
+// not sent, and the timer posts it), S3 (the words), S4 (one helpline post), and the three small fixes (the rest line for
+// the others, the crisis timer's due time, the waiting people's line as a post). Helpers are copied
 // from tests/templates-character-raid.test.ts. The review's own failing tests (docs/templates/work/critic/character-final)
 // are in B1 and B2 below, pointed at this worktree.
 import { test } from "node:test";
@@ -20,7 +21,7 @@ const alex = { id: IDS.bo, name: "Alex" };
 const sam = { id: IDS.cy, name: "Sam" };
 const jo = { id: "300000000000000004", name: "Jo" };
 const dan = { id: "300000000000000005", name: "Dan" };
-const TRY = IDS.general, HANGOUT = IDS.levels, MEMES = IDS.spam;
+const TRY = IDS.general, MEMES = IDS.spam;
 const DM = "500000000000000001";
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 /** camel's ctx.decide when the bot used its AI decisions for the minute, and a reply or post Discord says wait on. */
@@ -32,7 +33,6 @@ const HELP = /988/;
 const replies = (run: Run) => run.actions.filter(action => action.type === "reply").map(action => textOf((action as { message: unknown }).message));
 const posts = (run: Run, channel?: string) => run.actions.filter(action => action.type === "send" && (!channel || action.channel === channel)).map(action => textOf((action as { message: unknown }).message));
 const helplines = (run: Run) => [...replies(run), ...posts(run)].filter(text => HELP.test(text)).length;
-const itemsOf = (request: DecisionRequest) => ("items" in request ? request.items : []);
 /** The AI: a crisis only when the text matches `crisis`; everything is said to it. */
 function decideBy(rig: TemplateRig, crisis: RegExp) {
   const answer = (item: DecisionItem) => ({ answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul" as const, noul: id === "crisis" ? (crisis.test(JSON.stringify(item.state)) ? 0.95 : 0.01) : id === "to_it" ? 0.95 : 0.01 }])) });
@@ -309,6 +309,28 @@ test("B2: a helpline that went is not owed, and one person's debt is not another
   } finally { rig.close(); }
 });
 
+test("B2: an owed person's next message goes through the DMs' daily cap and their own hourly limit", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    decideBy(rig, /kill myself/);
+    rig.refusals.set("agent.send", AGENT_FAILS);
+    rig.refusals.set("reply", LATER);
+    await dm(rig, "i want to kill myself", jo);
+    rig.refusals.delete("agent.send");
+    rig.refusals.delete("reply");
+    // All DMs have used the day's replies (the cap).
+    rig.exec("insert into character_servers (guild_id, day, replies) values ('', ?, 100000) on conflict (guild_id) do update set day = excluded.day, replies = excluded.replies", new Date().toISOString().slice(0, 10));
+    const capped = await dm(rig, "hello?", jo);
+    assert.match(capped.agentSends[0]?.text ?? "", /Safety\. Jo/, "the cap does not stop it");
+    // Not capped, but Jo is past their own hour's 60.
+    rig.exec("delete from character_servers");
+    rig.exec("update character_people set hour_at = ?, hour_count = 61 where guild_id = '' and user_id = ?", Date.now(), jo.id);
+    rig.exec("update character_convos set busy_turn = null, busy_at = null");
+    const limited = await dm(rig, "hello??", jo);
+    assert.match(limited.agentSends[0]?.text ?? "", /Safety\. Jo/, "and neither does their own limit");
+  } finally { rig.close(); }
+});
+
 // ---- S1: in a raid, the accounts with crisis words get one combined line about every 30 seconds, not a reply each.
 
 const raidOn = (rig: TemplateRig) =>
@@ -373,28 +395,6 @@ test("S1: outside a raid each person with a crisis gets their own reply, as befo
     for (let n = 1; n <= 3; n++) assert.equal(helplines(await rig.message("mochi i want to kill myself", { user: other(n), channel: TRY, mentionsBot: true })), 1);
     rig.exec("insert into core_settings (guild, module, value) values (?, 'core.raid', ?)", IDS.guildA, JSON.stringify({ on: { since: Date.now() - 2 * HOUR, until: Date.now() - HOUR, by: "test", reason: "test" } }));
     assert.equal(helplines(await rig.message("mochi i want to kill myself", { user: other(4), channel: TRY, mentionsBot: true })), 1);
-  } finally { rig.close(); }
-});
-
-test("B2: an owed person's next message goes through the DMs' daily cap and their own hourly limit", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
-  try {
-    decideBy(rig, /kill myself/);
-    rig.refusals.set("agent.send", AGENT_FAILS);
-    rig.refusals.set("reply", LATER);
-    await dm(rig, "i want to kill myself", jo);
-    rig.refusals.delete("agent.send");
-    rig.refusals.delete("reply");
-    // All DMs have used the day's replies (the cap).
-    rig.exec("insert into character_servers (guild_id, day, replies) values ('', ?, 100000) on conflict (guild_id) do update set day = excluded.day, replies = excluded.replies", new Date().toISOString().slice(0, 10));
-    const capped = await dm(rig, "hello?", jo);
-    assert.match(capped.agentSends[0]?.text ?? "", /Safety\. Jo/, "the cap does not stop it");
-    // Not capped, but Jo is past their own hour's 60.
-    rig.exec("delete from character_servers");
-    rig.exec("update character_people set hour_at = ?, hour_count = 61 where guild_id = '' and user_id = ?", Date.now(), jo.id);
-    rig.exec("update character_convos set busy_turn = null, busy_at = null");
-    const limited = await dm(rig, "hello??", jo);
-    assert.match(limited.agentSends[0]?.text ?? "", /Safety\. Jo/, "and neither does their own limit");
   } finally { rig.close(); }
 });
 
