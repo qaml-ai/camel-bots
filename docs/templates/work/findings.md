@@ -618,3 +618,140 @@ probes are untracked in `.claude/worktrees/agent-af5e4275679fe6618/tests/zz-*` (
 
 **Nice to have**
 - In a backlog the crisis timer waits behind older due timers (about a minute per 50). Make it due as soon as core allows.
+
+## moderation + logs: ship review (Opus, 2026-10-29): ship after B1 and S1-S4
+Branch `worktree-agent-a4ba5b4583cd5eb8c`. Round 2's W-scenarios verified; a big server's ordinary afternoon (P7) removed
+nothing. Probes: `critic/moderation-ship/ship.test.ts` (P1-P9), output `ship.out`. After the fixes, re-run P1-P4 and P9;
+no new round. Fixes come to about +500 B against 3,030 spare.
+
+**Blocker**
+1. **A busy batch passes a run's 1,000 platform calls, then repeats** (automod.ts:222, :227-239; config.ts:56). P9: 100
+   hacked members each post a scam link after posting in 5 channels; the batch fails ("Codemode tool call limit
+   exceeded"), its writes are undone (0 cases, 100 still waiting), but 139 deletes, 23 timeouts and 42 cards went out, and
+   every alarm repeats it. Sweeps in 3 channels make 979 calls; plain AI hits 839 (P4). Fix: write the per-row states
+   (:222) and the waiting rows (:236) as one `json_each` statement each (saves up to about 175 calls), and stop starting a
+   hit when `core.callsLeft()` is under about 250 (core's counter is on the templates branch now).
+
+**Should fix**
+- **S1. A helper with only Manage Messages can unban** (cases.ts:57, from buttons.ts:51, commands.ts:173, appeals.ts:126):
+  Undo on the strike card, or Accept on that strike's appeal, unbans (P1); a banned member can appeal from the strike DM to
+  get around S5's Ban Members check. Lead's call: in `liftStepBan`, if `!mayDo(…, "ban")`, keep the ban; the strike still
+  goes; reply "They're still banned. Unbanning needs Ban Members."
+- **S2. A refused or busy unban is recorded as done** (cases.ts:59-61, commands.ts:167-175, appeals.ts:124). P3: "…the bot
+  will try again in a moment", and nothing does; the case says "undone"; a second press says "Already handled".
+  `undoStaff` the same; `answerAppeal` ignores the unban's result and DMs "accepted". On any refusal put the case back to
+  "right" and tell staff to try again or use `/` + `core.command("unban")`.
+- **S3. Undo of a staff warn leaves the step's timeout on** (commands.ts:170; P2). Lift the bot's own timeout, as undo() does.
+- **S4. Ordinary chants still start a raid** (raid.ts:42/49, automod.ts:96; P5): five send "welcome @Sam" or "happy birthday
+  @Sam" within a minute, three on 10-25-day-old accounts. Lead's call: the same-text sign counts only new accounts
+  (`young = 1`, the 7-day setting).
+
+**Nice to have**
+- copy.ts:214 "That's 1 strikes": plural.
+- appeals.ts:126/132: Accept on a strike appeal sends two DMs, and "Good news" doesn't mention the unban: skip the apology
+  when `to === "accepted"`.
+- buttons.ts:61: give the apology DM job its case, so the card says "Couldn't DM them" when it fails.
+- cases.ts:60: Undo while a step ban waits on camel's rate says "Cy isn't banned here": treat "gone" as lifted.
+- commands.ts:175: "The ban its step made is lifted too." becomes "They're unbanned too."
+- docs/templates/moderation.md: §5.10, setup step 3 and scenario 45 describe the cut rules import; mark them cut. The
+  mentions table row (~379) still says @everyone alone is a hit.
+
+## welcome: round 1 (Opus, 2026-10-29): 3 blockers, then a focused round 2 on the busy paths
+Branch `worktree-agent-a76e09a9d16b4d312` (HEAD 8f67ac13). Repros: `critic/welcome/probes.test.ts` (12 probes; 11 print
+FINDING), `dayone.test.ts`, `changes.test.ts`, with `.out` files. Solid: all 59 acceptance scenarios tested, one
+`create table` per table (prototype `welcome_panels` gone), `core.command` in copy, layouts fit, day one reads plainly.
+
+**Blockers**
+1. **Role pings on by default** (config.ts:23 `PING_ROLE = true`, so index.ts:67 gives the whole bot `mentionRoles`;
+   probe 1). The spec has no Ping a role (principle 5: only the newcomer is pinged; §9 answers "ping @Greeters" with the
+   join log). Rename it `ROLE_PINGS = false`; with it off build none of it (`pingLine` cards.ts:124, `pingProblem`
+   setup.ts:44-48, panelText's `listRoles` index.ts:150); a README recipe to turn it on.
+2. **A busy name check posts the name unchecked** (names.ts:38 catches everything, so camelRun's 429 means "not hidden";
+   an item with its own `error` and no `answers` is skipped as fine, names.ts:36; probe 2: "Welcome, Rude Name!" with a
+   ping). On `isBusy` or an item error `hiddenNames` returns "busy"; flush keeps them waiting and sets flush 30 s on; only
+   the budget error falls back to the pattern, and so does anything busy for about 10 minutes.
+3. **A busy getServer loses the join** (batch.ts:57: `welcome()` flushes in a quiet spell, batch.ts:36; core undoes the
+   writes and member events never re-run; probe 6: the role given, no row, card or log line). The same at I agree
+   (rules.ts:61: role given, "Something went wrong", then "already agreed" and never a card), the goodbye's getServer
+   (join.ts:95: `markLeft` undone, so a leaver still gets welcomed), and `takeOffCard` (batch.ts:124). In member events
+   and I agree nothing throws busy after the first write: flush catches `isBusy` on getServer and puts people back in the
+   batch (batchDue now+30 s, plus the flush timer); the goodbye and the card redraw go to a timer when busy.
+
+**Should fix**
+- **S1. "Joins reach me" never goes back to no** (setup.ts:24): re-check once a day (keep `lastJoinAt`), and `agree()` runs
+  the probe when the answer is old.
+- **S2. A busy probe counts as "no"** (setup.ts:26; probe 3): on `isBusy` keep the old answer and check time.
+- **S3. Busy edits and deletes are dropped.** hi.ts:44-46 (probe 4: "Bo said hi" never reaches the card; edited and hiDue
+  saved first); batch.ts:120-121 (probe 5: the row deleted, the busy delete only logged, a join-and-leave spammer's card
+  stays) and :128; index.ts:121 (probe 10: the test card stays); start.ts:35 and picker.ts:143 (probe 11: a stale Start
+  here card or menu); start.ts:22 and menus.ts:127/199 (two Start here cards). Retry timers: Say hi sets hiDue; a `card`
+  timer for the delete or redraw; the test timer throws so core retries; a refresh timer for Start here and menus.
+- **S4. Goodbyes post unchecked names** (join.ts:94; probe 7): people waiting in a batch, "quiet" people, wave and raid
+  joiners ("**Buy followers cheap** left."), and one public line per raider ban. Say goodbye only to people named on a
+  checked card (card_id set, not hidden), or old members whose name passes `looksLikeAd`. A busy goodbye post (join.ts:97)
+  is dropped too: retry it.
+- **S5. A rejoiner's quick leave deletes their old card** (join.ts:82-85; store.ts:43 keeps card_id; probe 8). A leave is
+  quick only when `welcomed_at >= joined_at`.
+- **S6. The hourly sweep reads every server's whole state** (store.ts:144, rules and notes included, limit 2,000, no
+  paging; probe 9: 500 servers with 15 long rules pass the 1 MB result limit, so the sweep fails every hour and
+  `sweepOld` never runs). Select only overdue rows with `json_extract` on batchDue and logDue, and check
+  `core.callsLeft()` in the loop (index.ts:179).
+- **S7. Menu roles are checked only when added** (picker.ts:79-90): a role that later becomes the agreeing role,
+  Verified, a staff role or a level reward stays self-assignable. Re-check on each press (settings and registry, no
+  Discord call), take it out of the menu, and raise a role-menu problem.
+- **S8. I agree during a raid** (rules.ts:57, 70-76) gives raiders the role at once, spending the 30 role changes a minute
+  moderation's raid timeouts need. Hold it, as join roles are held.
+- **S9. The member number** (batch.ts:63): day one in a 20-member server says "You're member #21". Use
+  `max(members, count + n)` so it's right whether or not Discord's estimate includes the joiner, and never repeats.
+  "Welcome them by name" counts the person again (log.ts:91), and join.ts:89 takes one off for people welcomed without a
+  card. (A live check in real Discord comes later.)
+- **S10. Size and README.** 99.5 KB of its own (101,901 B), over the 90 KB tier: removing Ping a role helps. The README
+  states the size and which tests each §9 change breaks (WELCOME_TEXT :226, :326, :440, :947; WELCOME_DM :196).
+- **After merging the templates branch:** `isBusy` in place of roles.ts:18's `BUSY` regex (it misses the 429, 5xx, "timed
+  out", "fetch failed") in roles.ts, start.ts, picker.ts and join.ts:117; `classifyRefusal` at roles.ts:28-29;
+  `core.has("verification")` at join.ts:35, rules.ts:21/36/52/96, setup.ts:56, index.ts:71; drop the ephemeral strip in
+  `answer()` (cards.ts:36).
+
+**Nice to have**
+- N1. `takeLogLines` reads 2,000 lines but deletes them all (store.ts:221-223): delete only what was read.
+- N2. 15 queries a join (22 with a join log) against the spec's ~6: the state is read 4 times; pass it along.
+- N3. Rules first on the Start here card (cards.ts:108-112).
+- N4. Menu ids are reused after a delete (menus.ts:107).
+- N5. "Welcome them by name": also accept Manage Server.
+- N6. A posted menu's edit isn't fitted (picker.ts:139): over 4,000 characters it's marked "deleted".
+
+## character: final crisis review (Opus, 2026-10-29): ship after B1-B2, with S1-S4; no new round
+Branch `worktree-agent-aa832c317a0217d4c`. The focused check's five items verified. Every path gets a helpline except the
+two below. Helpline text right (988, findahelpline.com); the same person at most every 10 minutes. Failing-on-purpose
+tests: `critic/character-final/queued-joke.test.ts` (5) and `dm-wait.test.ts` (2), run from the module's worktree.
+
+**Blockers**
+1. **A queued message is checked by words alone** (converse.ts:98). Jokes waiting behind a turn get the helpline ("lol i
+   want to die this boss is impossible", "gonna kms if this patch breaks again", "i deserve to die for that throw", "end
+   it all with a pentakill": 4/4), and a crisis the AI flagged (name-anywhere or limit path) that the words miss gets
+   nothing on arrival, then is dropped unread past 150. Before `addPending`: `if (heard.user && (heard.flags ||
+   crisisWords(heard.text)) && (await crisisCheck(ctx, heard)) > DECIDE.crisis)`: the AI only for word matches, words
+   when it's told to wait or refused; the pending row keeps the flags.
+2. **In a DM, a helpline told to wait is lost unless the next message is a crisis** (converse.ts:540; listen.ts:140, :148;
+   README:56 says "their next message gets it"). Resting, "hello?" gets the rest line; after a failed turn, a normal turn
+   with no safety line. Add `crisis_owed` to the `character_people` create (store.ts:21), set it on a DM failure, clear it
+   in `markCrisis`; in `reply()` (countPerson returns it) and the resting branch, an owed person gets the helpline and
+   their turn the crisis flag.
+
+**Should fix**
+- **S1. Raid flooding** (converse.ts:98): every raid account with crisis words gets its own reply. In raid mode
+  (`core.raid.get`), add them to the channel's crisis timer for one combined line about every 30 seconds.
+- **S2. A helpline reply that fails for a reason other than "wait" undoes the event** (listen.ts:60), losing the queued
+  row (a deleted message is one cause). Treat any error as not sent, so the channel timer posts it.
+- **S3. Words.** config.ts:96 "gonna/going to jump off the bridge" matches "we're gonna jump off the bridge to skip the
+  boss": use the "im"/"i am" forms. crisis.ts:32: a filler gets past `CRISIS_NOT` ("tired of literally living with my
+  parents"): strip fillers before `NOT`. config.ts:163: the Portuguese cut misses "quero tirar minha vida do jeito mais
+  rapido". crisis.ts:27: the "this world" exception misses "tired of living in this cruel world", "sick of living on
+  earth".
+- **S4. Two helpline posts back to back** (converse.ts:269 and :277) when both lists are due: one call, as `sendWaiting` does.
+
+**Nice to have**
+- converse.ts:278 and :457: one speaker helped in the last hour silences the rest line for everyone else in the turn.
+- converse.ts:546: every failed send pulls the crisis timer back to due now, defeating core's 30-second retry: keep the
+  due time when the row exists.
+- converse.ts:269 and :277: the helpline for people from waiting rows replies to the current writer: post it in the channel.

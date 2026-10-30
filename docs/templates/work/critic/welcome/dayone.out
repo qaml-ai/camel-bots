@@ -1,0 +1,408 @@
+TAP version 13
+# SEE 1. Cy joins, nothing set up (system channel):
+# \#\# Welcome, Cy!
+# Hi <@300000000000000003>, make yourself at home in **Cozy Corner**. We're glad you're here!
+# Say hi
+# -\# You're member \#21.
+#   buttons: ["👋Say hi"]
+# SEE 2. /welcome setup, the preview:
+# -\# Preview. New members get this in <\#200000000000000041>.
+# \#\# Welcome, Ada!
+# Hi <@300000000000000001>, make yourself at home in **Cozy Corner**. We're glad you're here!
+# Say hi
+# -\# You're member \#22.
+#   buttons: ["👋Say hi (off)"]
+# SEE 2. /welcome setup, the checklist:
+# \#\# 👋 Welcome setup
+# ✅ Joins reach me.
+# ✅ Welcomes go to <\#200000000000000041>.
+# ℹ️ If Discord also posts its own join message in <\#200000000000000041>, people get two welcomes. Turn off "Send a random welcome message" in Server Settings > Engagement. Keep the system channel itself, so boost messages still come.
+# ℹ️ New members don't get a role.
+# ℹ️ No rules yet.
+# ℹ️ No role menus yet.
+# Where welcomes go
+# Channels to point new members to
+# Roles everyone gets on joining
+# ✏️ Message
+# 📝 Channel notes
+# 📜 Rules
+# 🎭 Role menus
+# 📌 Post Start here card
+# 📨 Send a test
+# ⚙️ More settings
+#   buttons: ["Where welcomes go","Channels to point new members to","Roles everyone gets on joining","✏️ Message","📝 Channel notes","📜 Rules","🎭 Role menus","📌 Post Start here card","📨 Send a test","⚙️ More settings"]
+# SEE 3. guide picked:
+# -\# Preview. New members get this in <\#200000000000000041>.
+# \#\# Welcome, Ada!
+# Hi <@300000000000000001>, make yourself at home in **Cozy Corner**. We're glad you're here!
+# **Start here**
+# <\#200000000000000044> Read these first.
+# <\#200000000000000001> Say hi and chat.
+# <\#200000000000000042> Pick your roles.
+# Say hi
+# -\# You're member \#22.
+#   buttons: ["👋Say hi (off)"]
+# SEE 4. Start from common rules:
+# \#\# 📜 Rules
+# -\# Members see these when they press Rules. 15 at most.
+# > Added 7 common rules. Change any of them below.
+# 1. Be kind. No insults, hate or harassment.
+# 2. Keep it safe for work. No NSFW pictures, links or names.
+# 3. No spam. No ads or invites to other servers unless the staff say yes.
+# 4. Use the right channel, and keep chats on topic.
+# 5. Don't share anyone's personal information.
+# 6. Follow Discord's Terms of Service and Community Guidelines.
+# 7. Listen to the staff. If you disagree, talk to them privately.
+# **Agreeing gives** nothing. People are just thanked.
+# Role for agreeing (optional)
+# Welcome them: Automatic (recommended) (change)
+# Automatic (recommended)
+# auto
+# As soon as they join
+# join
+# Once they agree to the rules
+# rules
+# ➕ Add a rule
+# ◀ Back
+# Change a rule
+# 1. Be kind. No insults, hate or harassment.
+# 1
+# 2. Keep it safe for work. No NSFW pictures, links or names.
+# 2
+# 3. No spam. No ads or invites to other servers unless the staff say yes.
+# 3
+# 4. Use the right channel, and keep chats on topic.
+# 4
+# 5. Don't share anyone's personal information.
+# 5
+# 6. Follow Discord's Terms of Service and Community Guidelines.
+# 6
+# 7. Listen to the staff. If you disagree, talk to them privately.
+# 7
+# Remove a rule
+# 1. Be kind. No insults, hate or harassment.
+# 1
+# 2. Keep it safe for work. No NSFW pictures, links or names.
+# 2
+# 3. No spam. No ads or invites to other servers unless the staff say yes.
+# 3
+# 4. Use the right channel, and keep chats on topic.
+# 4
+# 5. Don't share anyone's personal information.
+# 5
+# 6. Follow Discord's Terms of Service and Community Guidelines.
+# 6
+# 7. Listen to the staff. If you disagree, talk to them privately.
+# 7
+#   buttons: ["Role for agreeing (optional)","Welcome them: Automatic (recommended) (change)","➕ Add a rule","◀ Back","Change a rule","Remove a rule"]
+# SEE 5. New menu from Colors:
+# -\# Preview
+# \#\# 🎨 Pick a color
+# Your name's color in the chat.
+# 🔴 Red, 🟠 Orange, 🟡 Yellow, 🟢 Green, 🔵 Blue, 🟣 Purple, 🩷 Pink
+# -\# Pick one. Picking another swaps it.
+# \#\# Role menu
+# > Made <@&1565543522614019372>, <@&1565543522612853101> and 5 more. Rename or recolor them in Server Settings > Roles.
+# **Roles** 🔴 Red, 🟠 Orange, 🟡 Yellow, 🟢 Green, 🔵 Blue, 🟣 Purple, 🩷 Pink
+# **How many** Just one (picking another swaps it)
+# **Looks** A button per role
+# **Only for** Everyone
+# Not posted. It's still in Pick your roles.
+# Roles in this menu
+# Just one (picking another swaps it) (change how many)
+# Any number
+# any
+# Just one (picking another swaps it)
+# one
+# Just one, for good
+# forever
+# Up to 2
+# up2
+# Up to 3
+# up3
+# Up to 5
+# up5
+# A button per role (change the look)
+# A button per role
+# buttons
+# One Choose roles button
+# open
+# Only for members with… (optional)
+# Give a role an emoji or a note…
+# 🔴 Red
+# 1565543522614019372
+# 🟠 Orange
+# 1565543522612853101
+# 🟡 Yellow
+# 1565543522619387842
+# 🟢 Green
+# 1565543522621182724
+# 🔵 Blue
+# 1565543522620085378
+# 🟣 Purple
+# 1565543522617516171
+# 🩷 Pink
+# 1565543522619825058
+# ✏️ Words
+# 📌 Post here
+# 🗑️ Delete
+# ◀ Menus
+#   buttons: ["Roles in this menu","Just one (picking another swaps it) (change how many)","A button per role (change the look)","Only for members with… (optional)","Give a role an emoji or a note…","✏️ Words","📌 Post here","🗑️ Delete","◀ Menus"]
+# SEE 6. the posted Colors menu in \#roles:
+# \#\# 🎨 Pick a color
+# Your name's color in the chat.
+# Red
+# Orange
+# Yellow
+# Green
+# Blue
+# Purple
+# Pink
+# -\# Pick one. Picking another swaps it.
+#   buttons: ["🔴Red","🟠Orange","🟡Yellow","🟢Green","🔵Blue","🟣Purple","🩷Pink"]
+# SEE 7. the Start here card:
+# \#\# 👋 Start here
+# Welcome to **Cozy Corner**! Here's where to begin.
+# <\#200000000000000044> Read these first.
+# <\#200000000000000001> Say hi and chat.
+# <\#200000000000000042> Pick your roles.
+# Pick your roles
+# Rules
+# -\# New here? Press Rules first.
+#   buttons: ["🎭Pick your roles","📜Rules"]
+# SEE 7. its notice:
+# -\# Preview. New members get this in <\#200000000000000041>.
+# \#\# Welcome, Ada!
+# Hi <@300000000000000001>, make yourself at home in **Cozy Corner**. We're glad you're here!
+# **Start here**
+# <\#200000000000000044> Read these first.
+# <\#200000000000000001> Say hi and chat.
+# <\#200000000000000042> Pick your roles.
+# Say hi
+# Pick your roles
+# Rules
+# -\# You're member \#22.
+# \#\# 👋 Welcome setup
+# > Posted.
+# ✅ Joins reach me.
+# ✅ Welcomes go to <\#200000000000000041>.
+# ℹ️ If Discord also posts its own join message in <\#200000000000000041>, people get two welcomes. Turn off "Send a random welcome message" in Server Settings > Engagement. Keep the system channel itself, so boost messages still come.
+# ℹ️ New members don't get a role.
+# ✅ 7 rules.
+# ✅ 1 role menu.
+# **Channel notes**
+# 1. <\#200000000000000044> Read these first.
+# 2. <\#200000000000000001> Say hi and chat.
+# 3. <\#200000000000000042> Pick your roles.
+# Where welcomes go
+# Channels to point new members to
+# Roles everyone gets on joining
+# ✏️ Message
+# 📝 Channel notes
+# 📜 Rules
+# 🎭 Role menus
+# 📌 Post Start here card
+# 📨 Send a test
+# ⚙️ More settings
+#   buttons: ["👋Say hi (off)","🎭Pick your roles (off)","📜Rules (off)","Where welcomes go","Channels to point new members to","Roles everyone gets on joining","✏️ Message","📝 Channel notes","📜 Rules","🎭 Role menus","📌 Post Start here card","📨 Send a test","⚙️ More settings"]
+# SEE 8. Send a test:
+# \#\# Welcome, Ada!
+# Hi <@300000000000000001>, make yourself at home in **Cozy Corner**. We're glad you're here!
+# **Start here**
+# <\#200000000000000044> Read these first.
+# <\#200000000000000001> Say hi and chat.
+# <\#200000000000000042> Pick your roles.
+# Pick your roles
+# Rules
+# -\# A test from the welcome setup.
+#   buttons: ["🎭Pick your roles","📜Rules"]
+# SEE 9. Dee joins after setup:
+# \#\# Welcome, Dee 🌸!
+# Hi <@300000000000000304>, make yourself at home in **Cozy Corner**. We're glad you're here!
+# **Start here**
+# <\#200000000000000044> Read these first.
+# <\#200000000000000001> Say hi and chat.
+# <\#200000000000000042> Pick your roles.
+# Say hi
+# Pick your roles
+# Rules
+# -\# You're member \#22.
+#   buttons: ["👋Say hi","🎭Pick your roles","📜Rules"]
+# SEE 10. Bo presses Say hi (private reply):
+# You said hi to Dee 🌸. 👋
+#   buttons: []
+# SEE 10. the card's foot after:
+# \#\# Welcome, Dee 🌸!
+# Hi <@300000000000000304>, make yourself at home in **Cozy Corner**. We're glad you're here!
+# **Start here**
+# <\#200000000000000044> Read these first.
+# <\#200000000000000001> Say hi and chat.
+# <\#200000000000000042> Pick your roles.
+# Say hi
+# Pick your roles
+# Rules
+# -\# You're member \#22. 👋 Bo said hi.
+#   buttons: ["👋Say hi","🎭Pick your roles","📜Rules"]
+# SEE 11. Dee presses Pick your roles:
+# \#\# 🎨 Pick a color
+# Your name's color in the chat.
+# -\# Step 1 of 1
+# Red
+# Orange
+# Yellow
+# Green
+# Blue
+# Purple
+# Pink
+# -\# Pick one. Picking another swaps it.
+# ◀ Back
+# Done
+#   buttons: ["🔴Red","🟠Orange","🟡Yellow","🟢Green","🔵Blue","🟣Purple","🩷Pink","◀ Back (off)","✅Done"]
+# SEE 11. Dee picks Red:
+# \#\# 🎨 Pick a color
+# Your name's color in the chat.
+# -\# Step 1 of 1
+# > Added 🔴 **Red**.
+# ✓ Red
+# Orange
+# Yellow
+# Green
+# Blue
+# Purple
+# Pink
+# -\# Pick one. Picking another swaps it.
+# ◀ Back
+# Done
+#   buttons: ["🔴✓ Red","🟠Orange","🟡Yellow","🟢Green","🔵Blue","🟣Purple","🩷Pink","◀ Back (off)","✅Done"]
+# SEE 12. Dee presses Rules:
+# \#\# 📜 Rules of Cozy Corner
+# 1. Be kind. No insults, hate or harassment.
+# 2. Keep it safe for work. No NSFW pictures, links or names.
+# 3. No spam. No ads or invites to other servers unless the staff say yes.
+# 4. Use the right channel, and keep chats on topic.
+# 5. Don't share anyone's personal information.
+# 6. Follow Discord's Terms of Service and Community Guidelines.
+# 7. Listen to the staff. If you disagree, talk to them privately.
+#   buttons: []
+# SEE 13. /settings, Welcome page:
+# \#\# ⚙️ Welcome
+# -\# Welcome cards, roles on joining, the rules, a Start here card and role menus.
+# -\# Page 1 of 2
+# 1 role menu · 7 rules · Start here card in <\#200000000000000047>
+# **Welcome channel**: The server's system channel
+# -\# Where welcome cards go. The bot must be added there.
+# Welcome channel
+# **Welcome message**: “Hi {user}, make yourself at home in **{server}**. We're glad you're here!”
+# -\# {user} pings them. {name}, {server}, {count} and {nth} fill in. Type text, 1000 characters at most.
+# ✏️ Welcome message
+# **Channels to point to**: <\#200000000000000044>, <\#200000000000000001>, <\#200000000000000042>
+# -\# Listed on the cards as where to start. Change their notes with Channel notes in welcome's setup.
+# Channels to point to
+# **Start here text**: “Welcome to **{server}**! Here's where to begin.”
+# -\# On the Start here card. {server} fills in. Type text, 500 characters at most.
+# **Picture or GIF**: (empty)
+# -\# A link ending in .png, .jpg, .gif or .webp, shown under the welcome. Type text, 300 characters at most.
+# ✏️ Start here text
+# ✏️ Picture or GIF
+# **Welcome them**: Automatic. As soon as they join, or once verification lets them in when this bot verifies people.
+# Welcome them
+# Automatic. As soon as they join, or once verification lets them in when this bot verifies people.
+# auto
+# As soon as they join
+# join
+# Once they agree to the rules
+# rules
+# Once verification lets them in
+# verified
+# **Roles for everyone who joins**: None
+# -\# Bots don't get them. Never pick a role that opens the server when it verifies people.
+# Roles for everyone who joins
+# **Wait before giving them**: 0s
+# -\# Using Discord's rules screening? Wait 10m, so people read the rules first. Type a time like 30s, 5m, 2h or 1d (0s to 1w).
+# Wait before giving them: 0s
+# **Role for agreeing to the rules**: None. Agreeing just says thanks.
+# -\# Given when someone presses I agree on the rules.
+# Role for agreeing to the rules
+# **Roles for bots that join**: None
+# -\# Apps that join get these, and no welcome.
+# Roles for bots that join
+# **Say hi button**: On
+# -\# Members press it to greet a newcomer. It adds their name to the card, with no ping.
+# **Check names first**: On
+# -\# Leave rude names and ads out of welcomes. An AI check, about $1 for 100,000 joins.
+# Say hi button: On
+# Check names first: On
+# Other settings
+# Settings for the whole bot.
+# General
+# core
+# Welcome cards, roles on joining, the rules, a Start here card and role menus.
+# Welcome
+# welcome
+# ◀ Back
+# More ▶
+#   buttons: ["Welcome channel","✏️ Welcome message","Channels to point to","✏️ Start here text","✏️ Picture or GIF","Welcome them","Roles for everyone who joins","Wait before giving them: 0s","Role for agreeing to the rules","Roles for bots that join","Say hi button: On","Check names first: On","Other settings","◀ Back (off)","More ▶"]
+# SEE 14. Bo (here before the bot) leaves: sends=0
+# Subtest: a 20-member friend server: nothing set up, then two minutes of setup
+ok 1 - a 20-member friend server: nothing set up, then two minutes of setup
+  ---
+  duration_ms: 313.548708
+  type: 'test'
+  ...
+# SEE 30 joins: 1 card(s) at once, most queries in one join 23, flush due in 15 min, roles queued 28
+# SEE the flush's card:
+# \#\# Welcome, everyone!
+# 29 people just joined. Welcome to **Cozy Corner**, all of you!
+# -\# We're 50,030 now.
+#   buttons: []
+# SEE the join log post:
+# 🌊 29 people joined since the last welcome. I welcomed them in one message, without names or pings.
+# 📥 <@300000000000000300> joined. Their account is 9 years old. Member \#50,001.
+# 📥 <@300000000000000301> joined. Their account is 9 years old. Member \#50,002.
+# 📥 <@300000000000000302> joined. Their account is 9 years old. Member \#50,003.
+# 📥 <@300000000000000303> joined. Their account is 9 years old. Member \#50,004.
+# 📥 <@300000000000000304> joined. Their account is 9 years old. Member \#50,005.
+# 📥 <@300000000000000305> joined. Their account is 9 years old. Member \#50,006.
+# 📥 <@300000000000000306> joined. Their account is 9 years old. Member \#50,007.
+# 📥 <@300000000000000307> joined. Their account is 9 years old. Member \#50,008.
+# 📥 <@300000000000000308> joined. Their account is 9 years old. Member \#50,009.
+# 🌊 And 21 more.
+#   buttons: []
+# SEE the raid's card:
+# \#\# Welcome, everyone!
+# 200 people just joined. Welcome to **Cozy Corner**, all of you!
+# -\# We're 50,230 now.
+#   buttons: []
+# SEE raid: 0 posts during the joins, Discord calls 0, most queries 16, flush Discord calls 27 sql 45, decisions 1
+# SEE the raid's join log:
+# 🌊 A raid is on, so I welcomed 200 people without names or pings. Their roles wait until it's over.
+# 📥 <@300000000000010000> joined. Their account is 9 years old. Member \#50,031.
+# 📥 <@300000000000010001> joined. Their account is 9 years old. Member \#50,032.
+# 📥 <@300000000000010002> joined. Their account is 9 years old. Member \#50,033.
+# 📥 <@300000000000010003> joined. Their account is 9 years old. Member \#50,034.
+# 📥 <@300000000000010004> joined. Their account is 9 years old. Member \#50,035.
+# 📥 <@300000000000010005> joined. Their account is 9 years old. Member \#50,036.
+# 📥 <@300000000000010006> joined. Their account is 9 years old. Member \#50,037.
+# 📥 <@300000000000010007> joined. Their account is 9 years old. Member \#50,038.
+# 📥 <@300000000000010008> joined. Their account is 9 years old. Member \#50,039.
+# 🌊 And 191 more.
+#   buttons: []
+# SEE raid over: role jobs queued 203, sql 15
+# SEE the end-of-raid log:
+# 🌊 The raid is over. I'm giving join roles to the 200 people who waited.
+#   buttons: []
+# Subtest: a 50,000-member server: 30 joins at a peak, then a raid of 200
+ok 2 - a 50,000-member server: 30 joins at a peak, then a raid of 200
+  ---
+  duration_ms: 3967.08825
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 4708.405333
