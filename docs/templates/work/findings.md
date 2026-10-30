@@ -1062,3 +1062,45 @@ question", own questions with no difficulty words); :255, :1118 (stop includes s
 busy retries); :983-986 (stickers count as text; counting reads 25 messages first); counting :516-551 (older numbers
 ignored, ❌ only at 0, an edit forgiven once, the cant-react problem); dice :572 (echoes cut to 40/100, mentions); §11
 (posts retried 12 × 10 s).
+
+## PR 1 code review (Opus, 2026-10-30): ready after B1, B2, S1-S3 and a full-suite run
+Verified: typecheck clean (repo and templates/); openapi in sync; no schema, web, migration or secret changes; the main
+merge kept all of main's lines; all 14 modules compose (64 commands), every pair too; events.ts matches seams.md; a template
+id can't leave `templates/`; an unknown id is refused before any write; the off flag removes what it should. Also in this PR
+for every bot: nested transactions (savepoints) and `fetchMember` without `roles`/`moderation` (both sound).
+
+**Blockers**
+1. **Unreviewed modules offered to every builder** (`templates/catalog/announce.json`, `events.json`, `leveling.json`).
+   Don't delete them (leveling is the rig for about 10 test files). Add `"offered": false` to the three, and filter on it
+   only where the builder sees templates: `templateToolDescription` and `templateList` (builder.ts:2482-2483), create_bot's
+   id check (about builder.ts:2773), planTemplate's asked ids (draft.ts:40-43). No entry `needs` them; others read leveling
+   only through the optional `core.module("leveling")`. Swap leveling out of the guide's example (docs/guides.md:409, 415).
+2. **Working files leave the PR:** `docs/templates/work/` and `docs/templates/STATUS.md` (the Dockerfile's `COPY docs`
+   would ship them). Reword the test headers that cite `work/findings.md`; keep the tests. (Lead does the removal last.)
+
+**Should fix**
+- **S1. A failed write leaves half a template** (src/api/drafts.ts:240-257, builder.ts:2016): on a non-412 error the other
+  writers keep going, so bot.ts and NOTES.md can land while a module file is missing; a retry runs in add mode and counts
+  the module present (its index.ts exists), and `addModules` never offers the missing file (assemble.ts:273); create_bot
+  says "The bot is made, from the starter" (builder.ts:2816). Stop taking files after the first failure; write bot.ts and
+  NOTES.md in a second pass once every other file is written; the error says what was written.
+- **S2. Nothing checks the 1 MB bundle before writing** (draft.ts:50-66, assemble.ts:290): the 6 all-in-one modules +
+  helpdesk + trivia bundle to 1,123,886 B, and +voice 1.20 MB, yet pass the size checks, so `check` fails after the write.
+  Bundle the planned files in `planTemplate` (about 1 s) and refuse with the total; import `BUNDLE_LIMITS` instead of the
+  copied `LIMITS` (assemble.ts:70).
+- **S3. The off switch leaves the builder worse than main** (docs/guides.md:88): the ai guide's ctx.decide moderation
+  example moved to `examples/` and a `use_template` line replaced it, which off mode strips, so off-mode has no moderation
+  guidance. Keep a short example or a pointer line without `use_template` that survives off mode.
+
+**Nice to have**
+- N1. The `Versions` cache (versions.ts:31, 64 MB UTF-16) holds about 41 copies of a 767 KB all-in-one bot; run.ts:73
+  stringifies the whole script per event. Raise the cache or watch it after launch.
+- N2. draft.ts:87-91: in new mode, a 412 on bot.ts gives `add` with empty imports and compose: fill every module's lines.
+- N3. create_bot (builder.ts:2762) writes up to about 160 files on the 60 s default: `timeoutMs: 120_000`, like use_template.
+- N4. draft-lint.ts:482: CHECKS_WHO accepts any `isStaff(`/`mayActOn(` and MODERATES any `return STOP`, in plain bots too;
+  lines 494/500/528 parse every file twice.
+- N5. local-db.ts:265: reject `commitTransaction` depth < 1.
+- N6. assemble.ts:170 imports template code into the server process: consider precomputing the facts into the catalog.
+- N7. sdk-version.ts:40-42 dates entries 10-28/10-29, but they deploy at merge.
+- N8. docs/builder-lean.md dropped #242's save_file rule (lean isn't used in production).
+- N9. moderation (213,905 of 215,040 B) and helpdesk (137,114 of 138,240 B) sit at their ceilings.
