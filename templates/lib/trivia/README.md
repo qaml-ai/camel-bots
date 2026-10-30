@@ -12,19 +12,22 @@ month and all time, weekly results, and staff tools for questions and points. Sp
   handles it late. One pick a person a question, private replies. From question 2, a question closes a second after
   everyone who answered the one before has answered (`CLOSE_EARLY`).
 - Typed questions: code judges first (`judge.ts`: case, accents, other right answers, and a typo only inside a word of 5
-  letters or more that keeps its first letter; numbers, Roman numerals and short words match exactly). A guess that says
+  letters or more that keeps its first letter; in a word under 9 letters the typo is an added, dropped or swapped letter,
+  never a changed one, so Monet is not Manet or Pluto Plato, `CHANGE_FROM`; numbers, Roman numerals and short words match
+  exactly; a leading "A" stays part of "A negative" and "A-ha"). A guess that says
   one of the question's wrong options, or is as near to one as to the right answer, is wrong without asking the AI. Then
   one `ctx.decide` call for what's left (`settle` in `rounds.ts`). The earliest right guess wins. A hint shows at half
   time, and half points start once the hint is on the card.
 - A busy AI (slow down, briefly out) is never a verdict: the guess waits and is asked again in 3 seconds; at the close it
-  is asked once more, then code decides and the reveal says the check was missed. Only the budget turns AI judging off
-  for the round. A busy daily answer records nothing. A busy post or edit (a question, a reveal, the end card, the daily
+  is asked once more, then code decides and the reveal says the check was missed. Decisions that are down (not set up, or a
+  request camel refused) are asked once at the close and not retried (`aiTrouble` in `ai.ts` tells budget, busy and
+  down apart). Only the budget turns AI judging off for the round. Guesses with the same text are one AI item. A busy daily answer records nothing. A busy post or edit (a question, a reveal, the end card, the daily
   question, the weekly results) is tried again by a timer (`POST_AGAIN_MS`, `POST_TRIES` in `config.ts`).
 - The reveal edits the card, gives points (`pointsFor` in `rounds.ts`), and asks the next question 5 s later. Three
   questions in a row with no answers end the round. The end card has Play again, the leaderboard and Report.
 - At a round's end, `trivia:points` goes out on the bus for each scorer (economy turns points into coins).
 - Every step is a core timer keyed by the channel (`ask`, `close`, `hint`, `settle`, `gen`, and the retries `show`, `end`,
-  `pay`), safe to run twice. The daily question has `daily`, `week`, `dpost` and `wpost`. A round the bot left stuck (a
+  `pay`, `lobby`), safe to run twice. The daily question has `daily`, `week`, `dpost`, `dclose` and `wpost`. A round the bot left stuck (a
   minute past its next step) is ended by the next play there or the hourly sweep, which stops when calls run short.
 
 ## Commands (group `trivia`; a bot of trivia alone has them without the group: `/play`)

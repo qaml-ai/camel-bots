@@ -5,11 +5,11 @@ unless the channel has a save (one every 100 numbers, 3 at most). The same numbe
 mistake. Before calling a mistake the bot reads the last 50 messages once (`lookBack` in `rules.ts`): numbers it missed
 count, a deleted last count is replaced, an edited one forgives one number that follows what it says now (and is then
 forgotten), and when it was far behind it takes the number as the count. A number no newer than the last count was
-seen already and is not judged again. A wrong number at 0 is a ❌ and nothing more. Spec: docs/templates/games.md 5.11.
+seen already and is not judged again (`guard_id` in the channel's row, kept even after an edited count is forgotten). A wrong number at 0 is a ❌ and nothing more. Spec: docs/templates/games.md 5.11.
 
 The count is written first. The reaction or reply comes after and is best effort (`softly` in `count.ts`): a refused one
-(the 200 actions cap, a 5xx, a deleted message) is logged and never undoes the count; no Add Reactions shows on the
-Counting page. A look-back that camel was too busy to read neither counts nor calls the number wrong.
+(the 200 actions cap, a 5xx, a deleted message) is logged and never undoes the count; no Add Reactions or no Send Messages shows on the
+Counting page, each as its own problem. A look-back that camel was too busy to read neither counts nor calls the number wrong.
 
 ## Commands (group `count`; a bot of counting alone has them without the group)
 
