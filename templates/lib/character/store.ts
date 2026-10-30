@@ -126,12 +126,12 @@ last_day = excluded.last_day, last_at = excluded.last_at returning *`,
 
 /** The helpline line went to these people at `now`. */
 export async function markCrisis(ctx: Ctx, guild: string, users: readonly string[], now: number): Promise<void> {
-  for (const user of users) {
-    await ctx.sql.exec(
-      "insert into character_people (guild_id, user_id, first_at, last_at, last_day, crisis_at) values (?, ?, ?, ?, ?, ?) on conflict (guild_id, user_id) do update set crisis_at = excluded.crisis_at",
-      guild, user, now, now, utcDay(now), now,
-    );
-  }
+  if (!users.length) return;
+  // One statement for everyone (`where true`: SQLite reads "select … on conflict" without a where as part of the select).
+  await ctx.sql.exec(
+    "insert into character_people (guild_id, user_id, first_at, last_at, last_day, crisis_at) select ?, value, ?, ?, ?, ? from json_each(?) where true on conflict (guild_id, user_id) do update set crisis_at = excluded.crisis_at",
+    guild, now, now, utcDay(now), now, JSON.stringify(users),
+  );
 }
 
 export async function peopleRows(ctx: Ctx, guild: string, users: readonly string[]): Promise<Person[]> {

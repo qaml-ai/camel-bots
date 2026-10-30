@@ -242,6 +242,26 @@ test("a preview's daily limit written with cents ($2.50) rests the character, li
   } finally { rig.close(); }
 });
 
+// ---- Nice to have: the helpline marks everyone it went to in one statement.
+
+test("a helpline that went to two people marks both in one statement", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /want to die/);
+    await rig.message("mochi hi", { user: jo, channel: TRY, mentionsBot: true });
+    await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+    await rig.message("mochi i want to die too", { user: sam, channel: TRY, mentionsBot: true });
+    const batch = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi Jo" });
+    assert.match(batch.agentSends[0]?.text ?? "", /Safety\. Alex[^]*Safety\. Sam/);
+    const ended = await rig.agent({ key: `c:${TRY}`, channel: TRY, error: { code: "service", message: "the model failed" } });
+    assert.deepEqual(posts(ended, TRY), [HELPLINE], "one line for both");
+    assert.equal(ended.sql.filter(statement => /insert into character_people/.test(statement) && /crisis_at/.test(statement)).length, 1);
+    const marked = rig.query<{ user_id: string }>("select user_id from character_people where crisis_at is not null order by user_id").map(row => row.user_id);
+    assert.deepEqual(marked, [alex.id, sam.id].sort());
+  } finally { rig.close(); }
+});
+
 // ---- S1 and S2: the words (CRISIS_WORDS). More ways to say it, and none of the new ones match gaming chat.
 // The round-3 lists (31 phrasings, 8 everyday lines) stay in tests/templates-character-round3.test.ts, and run with it.
 
