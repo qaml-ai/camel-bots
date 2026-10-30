@@ -72,14 +72,14 @@ as a commit starting "WIP (<module>)", which may not build.
   - trivia gets 90 KB of bank data on top;
   - the tier (90/60/45 KB) is the target critics use;
   - the commonest all-in-one must leave 64 KB of the 1 MB.
-- **Merged modules:** leveling (built and reference), giveaways and tickets (passed their ship reviews), plus announce,
-  events and core's `when.ts` (merged before their critic fixes).
+- **Merged modules:** leveling (built and reference), moderation + logs, tickets and giveaways (passed their ship
+  reviews), plus announce, events and core's `when.ts` (merged before their critic fixes).
 
 ## Modules
 
 | Module | Branch id | Size | Tests | Where it stands | Next step |
 |---|---|---|---|---|---|
-| moderation + logs | a4ba5b4583cd5eb8c (was adb149df2276f4729, ae7ddddc2d917711d) | 212,010 B of 215,040; logs 15.2 KB | 33 + 33 + 19, logs 11 | Ship review: ship after B1 (a busy batch passes 1,000 calls) and S1-S4 (unbans, timeouts, chants), about +500 B. **Last fixes running** (Sonnet) | Re-run P1-P4, P9; merge |
+| moderation + logs | a4c9bade3a9446dca (was a4ba5b4583cd5eb8c, adb149df2276f4729, ae7ddddc2d917711d) | 213,905 B of 215,040; logs 15.2 KB | 33 + 33 + 19 + 16, logs 11 | **Shipped: merged** (f0708f74), tests pass on the templates branch. Rules import cut; punycode not decoded | In PR 1 |
 | tickets | aad723ea6db141858 (was a41abe570d3d44585, a1d7a78dba5f34cc3, a3fb922212ee316df) | 132.0 KB | 18 + 20 + 23 + 10 | **Shipped: merged** (efaecb90), tests pass on the templates branch. N2 left: a busy retry asks the AI for the summary again | In PR 1 |
 | character | aa832c317a0217d4c (was af7ae885d615ccc06, afaa026c090aaf1ce, af6462742adf8bb4b, aa745ef6f24026dc7) | 101.5 KB | 19 + 23 + 26 + 14 + 32 | Raid-scale fixes done (8df75585): a queued crisis gets its helpline on arrival; reads by size. **Final crisis review running** (Opus) | Merge on ship |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
@@ -108,7 +108,7 @@ These are in the briefs.
   - logs: `moderation:deleted`, `moderation:edited`, `logs:use-channel`, `activeStrikes`, `joinLog`, `channel`, and catalog order 12;
   - announce and events: the rows from their builder's report.
 - Merge the `events.ts` lines from moderation, welcome, roblox and applications.
-- Remove `LOCKDOWN` from seams.md, welcome.md, verification.md and moderation.md (moderation dropped it in r1).
+- Remove `LOCKDOWN` from seams.md, welcome.md and verification.md (moderation dropped it in r1).
 - `tests/templates-welcome.test.ts` (around line 230) opens a support ticket without its form.
 - Add the "Voice bots" line in docs/guides.md (text in `work/agent-log.md`).
 - Later: one shared crisis-word list in core, not a copy in the character and voice (core has about 1.8 KB of its
