@@ -79,7 +79,10 @@ as a commit starting "WIP (<module>)", which may not build.
 ## Modules
 
 **2026-10-30 04:40 UTC:** every module in the founder's order is merged, and all 47 templates test files pass on the
-templates branch (794 tests). Next: merge `main`, a code-review agent, the founder's sign-off, one push.
+templates branch (794 tests). `main` is merged (bc49a15b); `npm run typecheck` is clean (99b160f9: the root tsconfig
+sees the bot SDK, and the templates tests are typed); the voice-bots guide fits its cap. Next: the full suite on the
+devbox (blocked: "Host key verification failed" for camel-devbox; a person accepts the key), a code-review agent, the
+founder's sign-off, one push.
 
 
 | Module | Branch id | Size | Tests | Where it stands | Next step |
@@ -117,8 +120,7 @@ These are in the briefs.
 - Not passed, but on the templates branch: leveling (never reviewed), announce and events (round-1 blockers open). PR 1
   keeps them out of the catalog unless they pass first.
 - Builder eval tasks for every template, then one eval session (and stop it after).
-- `main` has moved: merging it into the templates branch conflicts in src/api/bot-workers.ts, builder.ts, guides.ts
-  and tests/builder-guides.test.ts (seen 2026-10-29). Sync with `sync_with_base_branch` before the PR.
+- `main` merged 2026-10-30 (bc49a15b); merge it again only if it moves before the push.
 - One PR, a code-review agent, one push. Then the founder merges, which deploys.
 
 ## Open for the founder
