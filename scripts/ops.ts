@@ -47,6 +47,7 @@ import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "nod
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { healAttemptReport, healAttemptsReport, healReport } from "../src/ops/heal-report.ts";
+import { templateUpdatesReport } from "../src/ops/template-updates-report.ts";
 
 const TOKEN_FILE = join(homedir(), ".config", "camel-bots", "ops-token");
 const SECRET_ID = "camel-bots/OPS_TOKEN";
@@ -332,7 +333,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     })), 90);
   },
   async "template-updates"() {
-    const result = await get(`template-updates${bot ? `?bot=${encodeURIComponent(bot)}` : ""}`);
+    const result = await templateUpdatesReport(get, bot);
     if (asJson) return void console.log(JSON.stringify(result, null, 2));
     console.log(`Automatic template updates: ${result.enabled ? "ON" : "off"}. Templates version ${result.templatesVersion}. Showing what turning them on would do.`);
     const { apply = 0, notice = 0, nothing = 0 } = result.totals.byWouldDo;

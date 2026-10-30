@@ -396,7 +396,7 @@ export function freeAiNotice(bot: { id: string; name: string }, store: string, p
   };
 }
 
-export type TemplateUpdateNoticeKind = "applied" | "blocked" | "held" | "draft-waiting" | "failed";
+export type TemplateUpdateNoticeKind = "applied" | "blocked" | "held" | "manifest-changed" | "draft-waiting" | "failed";
 
 export function templateUpdateNotice(update: {
   kind: TemplateUpdateNoticeKind; bot: string; botName: string; fixes: ChangelogEntry[];
@@ -411,10 +411,10 @@ export function templateUpdateNotice(update: {
     ? `We updated your bot @${bot} with a safety fix. ${sum} We only changed parts of the bot you hadn't edited, checked the new version, and it is live now (version ${to}). If anything looks wrong, ask camel-builder to “undo the update on @${bot}” and it goes back to version ${from}.`
     : kind === "blocked"
       ? `There is a safety fix for your bot @${bot}. ${sum} We didn't apply it, because you've changed ${files}. We never overwrite your edits. Ask camel-builder to “update @${bot}” to see exactly what changes and merge it with your edits.`
-      : kind === "held"
-        ? `There is a safety fix for your bot @${bot}. ${sum} It comes with other updates, so we didn't apply it by ourselves. Ask camel-builder to “update @${bot}” to see everything that changes and say yes.`
+      : kind === "held" || kind === "manifest-changed"
+        ? `There is a safety fix for your bot @${bot}. ${sum} ${kind === "manifest-changed" ? "It changes what the bot is allowed to do, so we didn't apply it by ourselves." : "It comes with other updates, so we didn't apply it by ourselves."} Ask camel-builder to “update @${bot}” to see everything that changes and say yes.`
         : kind === "draft-waiting"
-          ? `There is a safety fix for your bot @${bot}. ${sum} You have changes that aren't published yet, so we haven't touched anything. Publish or discard them and we'll apply it, or ask camel-builder to “update @${bot}”.`
+          ? `There is a safety fix for your bot @${bot}. ${sum} Your bot has work in progress (changes you haven't published, or camel-builder has it open), so we haven't touched anything. Once that's done we'll apply it, or ask camel-builder to “update @${bot}”.`
           : `We tried to update your bot @${bot} with a safety fix, but the new version didn't pass our checks, so we left your bot exactly as it was. It keeps working as before. We've noted what went wrong and will look into it.`;
   return problemNotice(subject, words, bot, new URL(`/bots/${update.bot}`, publicUrl).toString(), "Open bot", publicUrl);
 }
@@ -1250,9 +1250,12 @@ export class OwnerNotices {
       const fixes = changelog.entries.filter(fix => row.fixes.includes(fix.version));
       let kind: TemplateUpdateNoticeKind | undefined;
       if (row.mode === "auto") {
-        if (row.status === "applied" || row.status === "blocked" || row.status === "failed") kind = row.status;
-        else if (row.status === "held" && ["normal_fix", "manual_data"].includes(String(row.detail.reasonCode)) && fixes.some(fix => fix.kind === "safety")) kind = "held";
-        else if (row.status === "skipped" && row.detail.reasonCode === "draft_in_progress" && row.first_wait) kind = "draft-waiting";
+        if (row.status === "applied" || row.status === "failed") kind = row.status;
+        else if (row.status === "blocked" && fixes.some(fix => fix.kind === "safety")) kind = "blocked";
+        else if (row.status === "held" && fixes.some(fix => fix.kind === "safety")) {
+          if (row.detail.reasonCode === "normal_fix") kind = "held";
+          else if (row.detail.reasonCode === "manifest_changed") kind = "manifest-changed";
+        } else if (row.status === "skipped" && row.detail.reasonCode === "draft_in_progress" && row.first_wait) kind = "draft-waiting";
       }
       if (!kind) {
         await db.query("update template_updates set notified_at = now() where id = $1 and notified_at is null", [row.id]);
@@ -1316,9 +1319,9 @@ export class OwnerNotices {
       due.optedOut = user.notify_offline === false;
       if ((kind === "schedule_paused" || kind === "not_added" || kind === FREE_AI_USED || kind === "template_update") && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
       if (kind === "schedule_paused" && !(await sql.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and date_trunc('milliseconds', paused_at) = $3 and resumed_at is null", [bot, due.schedule, due.firstAt])).rowCount) return [];
-      // A free-AI notice waits on any notice in the quiet hours; it never holds up a problem notice.
-      const recent = await sql.query("select 1 from permission_notices where user_id = $1 and at > now() - make_interval(hours => $2) and ($3 or kind <> $4) limit 1",
-        [owner, PERMISSION_LIMITS.quietHours, kind === FREE_AI_USED || kind === "template_update", FREE_AI_USED]);
+      // Free-AI and template-update notices wait on any notice; neither holds up a problem notice.
+      const recent = await sql.query("select 1 from permission_notices where user_id = $1 and at > now() - make_interval(hours => $2) and ($3 or kind not in ($4, $5)) limit 1",
+        [owner, PERMISSION_LIMITS.quietHours, kind === FREE_AI_USED || kind === "template_update", FREE_AI_USED, "template_update"]);
       if (recent.rowCount) return [];
       const claims: Array<{ id: number; via: Channel }> = [];
       skipped = due.optedOut ? "opted out" : due.skip ?? null;
@@ -1351,17 +1354,17 @@ export class OwnerNotices {
   }
 
   /**
-   * What permission_notices says of a bot: whether its owner heard about any bot in `quietHours` (`lately`; a free-AI
-   * notice counts only with `freeAi`: it never holds up a problem notice), and the channels named for this notice kind
+   * What permission_notices says of a bot: whether its owner heard about any bot in `quietHours` (`lately`; free-AI
+   * and template-update notices count only with `freeAi`), and the channels named for this notice kind
    * in `channelDays`.
    */
   private async toldOf(bot: string, kind = "missing_permissions", freeAi = false): Promise<{ lately: boolean; named: string[] }> {
     const { rows: [told] } = await this.options.db.query(`
       select exists (select 1 from permission_notices n join app_bots b on b.owner = n.user_id
-        where b.bot = $1 and n.at > now() - make_interval(hours => $2) and ($5 or n.kind <> $6)) as lately,
+        where b.bot = $1 and n.at > now() - make_interval(hours => $2) and ($5 or n.kind not in ($6, $7))) as lately,
         coalesce(array_agg(distinct c) filter (where c is not null and kind = $4), '{}') as named
       from permission_notices left join lateral unnest(channels) as c on true
-      where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays, kind, freeAi, FREE_AI_USED]);
+      where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays, kind, freeAi, FREE_AI_USED, "template_update"]);
     return { lately: !!told?.lately, named: told?.named ?? [] };
   }
 

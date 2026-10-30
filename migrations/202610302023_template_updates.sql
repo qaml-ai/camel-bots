@@ -19,8 +19,19 @@ create table template_updates (
   notice text
 );
 create unique index template_updates_auto_decision on template_updates (bot, to_templates)
-  where mode = 'auto' and status in ('applied', 'failed', 'blocked', 'held', 'undone');
+  where mode = 'auto' and status in ('applied', 'failed', 'blocked', 'held', 'undone')
+    and (status <> 'applied' or (coalesce(detail->>'draftStale', 'false') <> 'true'
+      and not (detail ? 'draftRestoreError') and coalesce(detail->>'draftLeftAlone', 'false') <> 'true'));
 -- A wait gets one notice, but does not prevent another sweep from applying the update.
-create unique index template_updates_auto_wait on template_updates (bot, to_templates, reason)
+create unique index template_updates_auto_wait on template_updates (bot, to_templates)
   where mode = 'auto' and status = 'skipped';
 create index template_updates_bot on template_updates (bot, id desc);
+
+-- Sweep progress survives restarts and lease moves. Waiting bots get another check after six hours.
+create table template_update_checks (
+  bot text not null references app_bots (bot) on delete cascade,
+  to_templates int not null,
+  state text not null,
+  checked_at timestamptz not null,
+  primary key (bot, to_templates)
+);

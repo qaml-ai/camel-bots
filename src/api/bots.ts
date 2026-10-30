@@ -273,6 +273,28 @@ export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 /** A draft's code: its files but its notes. */
 const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
 
+/** New manifest values, including entries added to lists and nested settings. Manifests are stored as JSON. */
+function manifestChanges(before: BotManifest, manifest: BotManifest) {
+  const after = JSON.parse(JSON.stringify(manifest)) as BotManifest;
+  function added(before: unknown, after: unknown): unknown {
+    if (isDeepStrictEqual(before, after)) return undefined;
+    if (Array.isArray(after)) {
+      const entries = after.filter(entry => !Array.isArray(before) || !before.some(old => isDeepStrictEqual(old, entry)));
+      return entries.length ? entries : undefined;
+    }
+    if (after && typeof after === "object") {
+      if (before === undefined) return after;
+      const entries = Object.entries(after).flatMap(([key, value]) => {
+        const change = added(before && typeof before === "object" ? (before as Record<string, unknown>)[key] : undefined, value);
+        return change === undefined ? [] : [[key, change]];
+      });
+      return entries.length ? Object.fromEntries(entries) : undefined;
+    }
+    return after;
+  }
+  return { changed: !isDeepStrictEqual(before, after), added: (added(before, after) ?? {}) as Record<string, unknown> };
+}
+
 /** What a member, role, mentionable or channel option or select picks from in the test server. */
 type PickKind = "user" | "role" | "mentionable" | "channel";
 const PICK_KINDS: Record<string, PickKind> = { user: "user", role: "role", mentionable: "mentionable", channel: "channel", userSelect: "user", roleSelect: "role", mentionableSelect: "mentionable", channelSelect: "channel" };
@@ -2145,7 +2167,10 @@ export class Bots {
   }
 
   /** The checks and pinned sources shared by a saved release and a template update. */
-  private async prepareRelease(bot: string, files: Record<string, string>, options: { user?: string; label?: string; snapshot?: string | null; sizes?: boolean }) {
+  private async prepareRelease(bot: string, files: Record<string, string>, options: {
+    user?: string; label?: string; snapshot?: string | null | { baseSnapshot: string }; sizes?: boolean;
+    beforePin?: (manifest: BotManifest) => void;
+  }) {
     const sources = codeOf(files);
     const sizes = options.sizes ? sizeProblems(files).map(message => ({ message })) : [];
     const bundled = sizes.length ? { ok: false as const, problems: sizes } : await this.bundle(bot, sources);
@@ -2153,6 +2178,7 @@ export class Bots {
     if (!bundled.ok || problems.length) {
       throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
     }
+    options.beforePin?.(bundled.manifest);
     const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
     const snapshot = await this.deps.drafts.pinRelease(bot, next, files, options.snapshot);
     const made = await labelled(options.label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, {
@@ -2162,14 +2188,33 @@ export class Bots {
     return { version: made.version, warnings: modelWarnings(bundled.manifest, sources) };
   }
 
+  /** Read-only preview of what explicit sources add to the live manifest. */
+  async sourceManifestChanges(bot: string, files: Record<string, string>, version: number) {
+    const bundled = await this.bundle(bot, codeOf(files));
+    if (!bundled.ok) return null;
+    const { rows: [live] } = await this.deps.db.query("select manifest from bot_versions where bot = $1 and version = $2", [bot, version]);
+    return live ? manifestChanges(live.manifest, bundled.manifest) : null;
+  }
+
   /**
    * Release explicit sources without saving them or touching the draft. The expected live version is checked again
    * after building, then fenced by publish's compare-and-set (also used by heals).
    */
   async releaseSources(bot: string, files: Record<string, string>, options: {
-    user?: string; expectedVersion: number; beforePublish?: () => Promise<void>;
+    user?: string; expectedVersion: number; beforePublish?: () => Promise<void>; unchangedManifest?: boolean;
   }) {
-    const made = await this.prepareRelease(bot, files, { ...options, sizes: true });
+    const { rows: [base] } = await this.deps.db.query("select snapshot, manifest from bot_versions where bot = $1 and version = $2", [bot, options.expectedVersion]);
+    if (!base?.snapshot) throw new ApiError(503, "source_unavailable", "The live version's source snapshot was not recorded.");
+    let changes!: ReturnType<typeof manifestChanges>;
+    const prepared = await this.prepareRelease(bot, files, { ...options, sizes: true, snapshot: { baseSnapshot: base.snapshot },
+      beforePin: manifest => {
+        changes = manifestChanges(base.manifest, manifest);
+        if (options.unchangedManifest && changes.changed) {
+          throw new ApiError(409, "manifest_changed", "The update changes the bot's manifest and needs the owner's request.");
+        }
+      },
+    });
+    const made = { ...prepared, manifestChanges: changes };
     await options.beforePublish?.();
     if ((await this.deps.versions.releasedMetadata(bot))?.version !== options.expectedVersion) {
       throw new ApiError(409, "changed_meanwhile", "The live version changed meanwhile; nothing was published.");

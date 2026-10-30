@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { Agents } from "@camelai/run";
 import { Bots, type BotsDeps } from "../src/api/bots.ts";
 import { Drafts } from "../src/api/drafts.ts";
+import { ApiError } from "../src/api/http.ts";
 import { Versions } from "../src/app/versions.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { builds, BUNDLE_LIMITS } from "../src/runtime/build.ts";
@@ -14,6 +15,7 @@ import { readChangelog, templatesVersion, type Changelog } from "../src/template
 import { latestOf, readReleased, type Released } from "../src/templates/released.ts";
 import { fileHash, readCopies, recordCopies } from "../src/templates/record.ts";
 import { TemplateUpdates, type TemplateUpdatesOptions } from "../src/templates/update.ts";
+import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { IDS, lastMessage, TemplateRig, textOf } from "./template-harness.ts";
@@ -208,6 +210,7 @@ test("a missing original is blocked; a file added since the base is recorded and
 
 test("a failed bundle is recorded once, and a request can retry it", options, async t => {
   const w = await rig(t);
+  const logged = t.mock.method(console, "error", () => {});
   const original = w.bots.bundle.bind(w.bots);
   let checked = 0;
   w.bots.bundle = async () => { checked++; return { ok: false, problems: [{ message: "Injected bundle failure" }] }; };
@@ -220,6 +223,9 @@ test("a failed bundle is recorded once, and a request can retry it", options, as
   await w.service.sweep();
   assert.equal(checked, 1);
   assert.equal((await w.rows()).length, 1);
+  assert.deepEqual(logged.mock.calls.map(call => JSON.parse(call.arguments[0])), [{
+    type: "template_update_failed", bot: BOT, kind: "failed", error: failed.reason,
+  }]);
   w.bots.bundle = original;
   assert.equal((await w.service.apply(BOT, { mode: "request", user: OWNER })).status, "applied");
 });
@@ -281,7 +287,7 @@ for (const kind of ["unsaved", "saved", "notes"] as const) test(`${kind} draft c
   for (let n = 0; n < 2; n++) assert.equal((await w.service.apply(BOT, { mode: "auto" })).reasonCode, "draft_in_progress");
   assert.equal((await w.rows()).length, 1);
   assert.equal((await w.rows())[0].notified_at, null);
-  const dry = (await w.service.dryRun())[0];
+  const dry = (await w.service.dryRun()).bots[0];
   assert.equal(dry.reasonCode, "draft_in_progress");
   assert.equal(dry.wouldDo, "nothing");
   assert.deepEqual((await w.drafts.read(BOT)).files, draft);
@@ -299,6 +305,7 @@ test("a builder with the bot open or a busy worker makes it wait", options, asyn
   await w.db.query("update builder_agents set open_bot = null");
   await w.db.query("insert into bot_workers (bot, owner, agent, started_at) values ($1, $2, 'worker', now())", [BOT, OWNER]);
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).reasonCode, "draft_in_progress");
+  assert.equal((await w.service.apply(BOT, { mode: "request", user: OWNER })).reasonCode, "draft_in_progress");
   busy = false;
   assert.equal((await w.service.sweep())[0].status, "applied");
 });
@@ -317,6 +324,7 @@ test("an edit that starts after publication leaves both the saved code and draft
   assert.deepEqual(await w.drafts.saved(BOT), saved);
   assert.equal((await w.drafts.read(BOT)).files["NOTES.md"], "Started editing during the release");
   assert.equal((await w.rows())[0].detail.draftLeftAlone, true);
+  assert.equal((await w.rows())[0].detail.draftStale, true);
 });
 
 test("data fixes cannot be applied automatically or on request", options, async t => {
@@ -380,7 +388,8 @@ test("dryRun lists every released bot, including unreadable sources, without wri
   const query = w.db.query.bind(w.db);
   const statements: string[] = [];
   w.db.query = ((...args: unknown[]) => { statements.push(String(args[0])); return (query as (...args: unknown[]) => unknown)(...args); }) as typeof w.db.query;
-  const dry = await w.service.dryRun({ concurrency: 4 });
+  const { bots: dry, next } = await w.service.dryRun({ concurrency: 4 });
+  assert.equal(next, null);
   w.db.query = query;
   assert.equal(dry.length, 6);
   assert.equal(dry.find(row => row.bot === "without-app-row")?.state, "no_source");
@@ -395,15 +404,51 @@ test("dryRun lists every released bot, including unreadable sources, without wri
   assert.ok(w.camel.calls.slice(calls).every(call => call.method === "GET"));
 
   w.env.TEMPLATE_AUTO_UPDATES = "off";
-  assert.equal((await w.service.dryRun()).find(row => row.bot === "unreadable")?.reasonCode, "unreadable");
+  assert.equal((await w.service.dryRun()).bots.find(row => row.bot === "unreadable")?.reasonCode, "unreadable");
   assert.deepEqual(await w.service.sweep(), []);
-  const off = (await w.service.dryRun({ bot: BOT }))[0];
+  const off = (await w.service.dryRun({ bot: BOT })).bots[0];
   assert.equal(off.reasonCode, "auto_off");
-  const assumed = await w.service.dryRun({ assumeEnabled: true, bot: BOT });
+  const { bots: assumed } = await w.service.dryRun({ assumeEnabled: true, bot: BOT });
   assert.equal(assumed.length, 1);
   assert.equal(assumed[0].wouldDo, "apply");
   assert.equal(w.service.enabled, false);
   assert.deepEqual(await w.counts(), counts);
+});
+
+test("dryRun and the ops route page three bots two at a time without writes or locks", options, async t => {
+  const w = await rig(t);
+  await w.add("a-page", (await assembleTemplate([])).files);
+  await w.add("z-page", { "bot.ts": "export const manifest = {}; export default { async message() {} };" });
+  const counts = await w.counts(), calls = w.camel.calls.length;
+  const query = w.db.query.bind(w.db), statements: string[] = [];
+  w.db.query = ((...args: unknown[]) => { statements.push(String(args[0])); return (query as (...args: unknown[]) => unknown)(...args); }) as typeof w.db.query;
+  t.after(() => { w.db.query = query; });
+  const plans = t.mock.method(w.service, "plan");
+  const handler = opsHandler({ db: w.db, token: "test-ops", templateUpdates: w.service });
+  const page = async (params: string) => {
+    const response = await handler(new Request(`https://bots.example/ops/template-updates?${params}`, { headers: { authorization: "Bearer test-ops" } }));
+    assert.equal(response!.status, 200);
+    return response!.json() as Promise<any>;
+  };
+  const first = await page("limit=2");
+  assert.deepEqual(first.bots.map((row: any) => row.bot), ["a-page", BOT]);
+  assert.equal(first.next, BOT);
+  assert.deepEqual(first.totals, { byWouldDo: { apply: 1, notice: 0, nothing: 1 }, byReason: { current: 1, ready: 1 } });
+  assert.deepEqual(plans.mock.calls.map(call => call.arguments[0]).sort(), ["a-page", BOT], "the lookahead bot's snapshots are not read");
+  const last = await page(`limit=2&after=${first.next}`);
+  assert.deepEqual(last.bots.map((row: any) => row.bot), ["z-page"]);
+  assert.equal(last.next, null);
+  assert.deepEqual(last.totals, { byWouldDo: { apply: 0, notice: 0, nothing: 1 }, byReason: { not_template_bot: 1 } });
+  const empty = await page("limit=2&after=z-page");
+  assert.deepEqual(empty.bots, []);
+  assert.equal(empty.next, null);
+  assert.deepEqual(empty.totals, { byWouldDo: { apply: 0, notice: 0, nothing: 0 }, byReason: {} });
+  const single = await w.service.dryRun({ bot: BOT, limit: 2 });
+  assert.deepEqual(single.bots.map(row => row.bot), [BOT]);
+  assert.equal(single.next, null);
+  assert.deepEqual(await w.counts(), counts);
+  assert.ok(statements.every(statement => !/\b(insert|update|delete|lock|pg_advisory)\b/i.test(statement)));
+  assert.ok(w.camel.calls.slice(calls).every(call => call.method === "GET"));
 });
 
 test("the real 1 MB bundled-script limit fails before a snapshot, version, or publish", options, async t => {
@@ -500,4 +545,231 @@ test("requests and undo enforce ownership", options, async t => {
   await w.service.apply(BOT, { mode: "auto" });
   await assert.rejects(w.service.undo(BOT, "another owner"), /No bot/);
   assert.equal(await w.live(), 2);
+});
+
+test("an automatic update preserves all live snapshot files, including scratch, binary and large files", options, async t => {
+  const w = await rig(t);
+  const extras = {
+    "scratch.txt": Buffer.from("Owner's scratch notes"),
+    "data/export.csv": Buffer.from("name,count\nAda,3\n"),
+    "images/avatar.png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff]),
+    "LARGE.md": Buffer.alloc(BUNDLE_LIMITS.fileBytes + 1, 0x61),
+    "binary.md": Buffer.from([0xff, 0x00, 0xfe]),
+    "NOTES.md": Buffer.from(`\uFEFF${w.files["NOTES.md"]}`),
+    ["__proto__"]: Buffer.from("A scratch file with an unusual name"),
+  };
+  for (const [path, content] of Object.entries(extras)) await w.volume.write(path, content);
+  const saved = await w.volume.snapshot({ name: "saved:with-extras" });
+  await w.bots.saveDraft(BOT, w.files, { id: saved.id, seq: saved.seq });
+  await w.bots.release(BOT, undefined, OWNER);
+  assert.equal(await w.live(), 2);
+  const result = await w.service.apply(BOT, { mode: "auto" });
+  assert.equal(result.status, "applied");
+  const { rows: [version] } = await w.db.query("select snapshot from bot_versions where bot = $1 and version = $2", [BOT, await w.live()]);
+  assert.notEqual(version.snapshot, saved.id);
+  assert.equal((await w.volume.snapshots()).find(snapshot => snapshot.id === version.snapshot)?.pinned, true);
+  const savedAfter = await w.drafts.saved(BOT);
+  assert.equal(savedAfter.snapshot, version.snapshot);
+  for (const snapshot of [version.snapshot, savedAfter.snapshot, undefined]) {
+    const read = await w.volume.readAll(snapshot ? { snapshot } : {});
+    const expected = { ...w.files, ...templateFiles("core"), ...extras };
+    assert.deepEqual(read.files.map(file => file.path.slice(1)).sort(), Object.keys(expected).sort());
+    for (const [path, content] of Object.entries(expected)) {
+      assert.deepEqual(Buffer.from((await w.volume.read(path, snapshot ? { snapshot } : {})).data), Buffer.from(content), path);
+    }
+  }
+  assert.equal(await w.drafts.unsaved(BOT), false);
+});
+
+for (const restore of ["false", "throw"] as const) test(`a restore returning ${restore} permits a second automatic update after the old draft is published`, options, async t => {
+  const w = await rig(t, { recorded: true });
+  const original = w.bots.restoreReleased.bind(w.bots);
+  w.bots.restoreReleased = async () => {
+    if (restore === "throw") throw new Error("Restore unavailable");
+    return false;
+  };
+  const applied = (await w.service.sweep())[0];
+  assert.equal(applied.status, "applied");
+  assert.equal(applied.row?.detail.draftStale, true);
+  assert.equal((await w.rows())[0].detail.draftStale, true);
+  assert.equal((await w.service.plan(BOT)).alreadyTried, false);
+  w.bots.restoreReleased = original;
+  // A check while live is current must keep watching the stale draft for a later regression.
+  await w.db.query("update template_update_checks set checked_at = now() - interval '7 hours'");
+  assert.equal((await w.service.sweep())[0].reasonCode, "current");
+  assert.equal((await w.db.query("select state from template_update_checks")).rows[0].state, "draft_stale");
+  await w.bots.release(BOT, undefined, OWNER);
+  assert.deepEqual(await w.liveFiles(), w.files);
+  await w.db.query("update template_update_checks set checked_at = now() - interval '7 hours'");
+  assert.equal((await w.makeService().sweep())[0].status, "applied");
+  assert.equal(await w.live(), 4);
+  assert.deepEqual((await w.rows()).map(row => row.status), ["applied", "applied"]);
+  assert.equal((await w.rows())[1].detail.draftStale, undefined);
+  assert.equal((await w.service.plan(BOT)).alreadyTried, true);
+});
+
+test("a non-stale applied decision blocks automatic reapplication after a versions-list rollback", options, async t => {
+  const w = await rig(t, { recorded: true });
+  await w.service.apply(BOT, { mode: "auto" });
+  await w.bots.rollback(BOT, 1, OWNER);
+  assert.equal((await w.service.plan(BOT)).state, "ready", "released matches remain untouched despite newer recorded hashes");
+  assert.equal((await w.service.apply(BOT, { mode: "auto" })).reasonCode, "already_tried");
+  assert.deepEqual(await w.service.sweep(), []);
+  assert.equal(await w.live(), 3);
+  assert.equal((await w.rows()).length, 1);
+});
+
+for (const flag of ["draftRestoreError", "draftLeftAlone"] as const) test(`older applied rows with ${flag} do not block a fresh automatic decision`, options, async t => {
+  const w = await rig(t);
+  await w.service.apply(BOT, { mode: "auto" });
+  await w.db.query("update template_updates set detail = $1::jsonb", [JSON.stringify({ [flag]: flag === "draftRestoreError" ? "Restore unavailable" : true })]);
+  await w.bots.rollback(BOT, 1, OWNER);
+  assert.equal((await w.service.plan(BOT)).alreadyTried, false);
+  assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
+  assert.equal((await w.rows()).length, 2);
+});
+
+test("infrastructure failures update one skipped row and retry after six hours, then apply", options, async t => {
+  const w = await rig(t);
+  const logged = t.mock.method(console, "error", () => {});
+  const release = w.bots.releaseSources.bind(w.bots);
+  const errors = [
+    new ApiError(503, "source_unavailable", "camelRun unavailable"),
+    new ApiError(503, "agent_limit", "Agent capacity unavailable"),
+    new Error("Network disconnected"),
+  ];
+  const seen: string[] = [];
+  let error = errors[0];
+  w.bots.releaseSources = async () => { seen.push(error.message); throw error; };
+  let rowId: string | undefined;
+  for (error of errors) {
+    if (rowId) await w.db.query("update template_update_checks set checked_at = now() - interval '7 hours'");
+    const result = (await w.makeService().sweep())[0];
+    assert.equal(result.status, "skipped");
+    assert.equal(result.reasonCode, "error");
+    assert.equal(result.reason, error.message);
+    rowId ??= result.row!.id;
+    assert.equal(result.row?.id, rowId);
+    assert.equal((await w.rows()).length, 1);
+    assert.equal((await w.rows())[0].reason, error.message);
+    assert.equal((await w.rows())[0].detail.reasonCode, "error");
+    assert.deepEqual(await w.service.sweep(), []);
+  }
+  assert.deepEqual(seen, errors.map(error => error.message));
+  assert.deepEqual(logged.mock.calls.map(call => JSON.parse(call.arguments[0])), errors.map(error => ({
+    type: "template_update_failed", bot: BOT, kind: "skipped", error: error.message,
+  })));
+  w.bots.releaseSources = release;
+  await w.db.query("update template_update_checks set checked_at = now() - interval '7 hours'");
+  assert.equal((await w.service.sweep())[0].status, "applied");
+  assert.equal(await w.live(), 2);
+});
+
+test("a request returns infrastructure error text without recording an automatic failure", options, async t => {
+  const w = await rig(t);
+  const logged = t.mock.method(console, "error", () => {});
+  w.bots.releaseSources = async () => { throw new ApiError(503, "source_unavailable", "camelRun unavailable"); };
+  const result = await w.service.apply(BOT, { mode: "request", user: OWNER });
+  assert.equal(result.reason, "camelRun unavailable");
+  assert.equal(result.reasonCode, "error");
+  assert.equal((await w.rows()).length, 0);
+  assert.equal(logged.mock.callCount(), 1);
+});
+
+test("a safety fix adding a manifest command is held before pinning in auto mode and explained on request", options, async t => {
+  const { files } = await assembleTemplate([]);
+  const path = "lib/core/compose.ts";
+  const command = { name: "safety-status", description: "Show safety status" };
+  const target = files[path].replace("own.push(HELP_COMMAND);", `own.push(HELP_COMMAND);\n  own.push(${JSON.stringify(command)});`);
+  assert.notEqual(target, files[path]);
+  const w = await rig(t, { files, config: synthetic({ [path]: target }) });
+  const snapshots = await w.volume.snapshots();
+  const calls = w.camel.calls.length;
+  const held = await w.service.apply(BOT, { mode: "auto" });
+  assert.equal(held.status, "held");
+  assert.equal(held.reasonCode, "manifest_changed");
+  assert.equal(await w.live(), 1);
+  assert.equal((await w.counts()).versions, "1");
+  assert.ok(w.camel.calls.slice(calls).every(call => call.method === "GET"));
+  assert.deepEqual(await w.volume.snapshots(), snapshots);
+  const preview = await w.service.preview(BOT);
+  assert.equal(preview.manifestChanges?.changed, true);
+  assert.deepEqual(preview.manifestChanges?.added.commands, [command]);
+  const applied = await w.service.apply(BOT, { mode: "request", user: OWNER });
+  assert.equal(applied.status, "applied");
+  assert.deepEqual(applied.manifestChanges?.added.commands, [command]);
+  assert.ok((await w.versions.get(BOT, 2))!.manifest.commands?.some(entry => entry.name === command.name));
+});
+
+test("an owner's request and preview ignore the builder's open-bot signal", options, async t => {
+  const w = await rig(t);
+  await w.db.query("insert into builder_agents (owner, agent, setup, open_bot) values ($1, 'builder', '', $2)", [OWNER, BOT]);
+  assert.equal((await w.service.apply(BOT, { mode: "auto" })).reasonCode, "draft_in_progress");
+  assert.equal((await w.service.preview(BOT)).draftInProgress, false);
+  assert.equal((await w.service.apply(BOT, { mode: "request", user: OWNER })).status, "applied");
+  assert.equal(await w.drafts.unsaved(BOT), false);
+  assert.deepEqual((await w.drafts.saved(BOT)).files, await w.liveFiles());
+  assert.equal((await w.db.query("select open_bot from builder_agents")).rows[0].open_bot, BOT);
+});
+
+test("saved scratch changes still block auto updates and requests with the bot open", options, async t => {
+  const w = await rig(t);
+  await w.volume.write("scratch.txt", "Saved work outside the code files");
+  const snapshot = await w.volume.snapshot({ name: "saved:scratch" });
+  await w.bots.saveDraft(BOT, w.files, { id: snapshot.id, seq: snapshot.seq });
+  for (const mode of ["auto", "request"] as const) {
+    if (mode === "request") await w.db.query("insert into builder_agents (owner, agent, setup, open_bot) values ($1, 'builder', '', $2)", [OWNER, BOT]);
+    assert.equal((await w.service.apply(BOT, { mode, user: OWNER })).reasonCode, "draft_in_progress");
+  }
+  assert.equal(await w.live(), 1);
+  assert.equal(Buffer.from((await w.volume.read("scratch.txt")).data).toString(), "Saved work outside the code files");
+});
+
+test("durable sweep checks cover five bots exactly once in three limited passes, across a restart", options, async t => {
+  const { files } = await assembleTemplate([]);
+  const w = await rig(t, { files });
+  await w.add("a-current", files);
+  await w.add("b-plain", { "bot.ts": "export const manifest = {}; export default { async message() {} };" });
+  await w.add("c-missing", files);
+  await w.db.query("update bot_versions set snapshot = null where bot = 'c-missing'");
+  const waiting = await w.add("d-waiting", await v1());
+  await waiting.write("NOTES.md", "Work in progress");
+  const version = w.drafts.version.bind(w.drafts);
+  const reads: string[] = [];
+  w.drafts.version = async (...args) => { reads.push(args[0]); return version(...args); };
+  assert.equal((await w.service.sweep({ limit: 2 })).length, 2);
+  const restarted = w.makeService();
+  assert.equal((await restarted.sweep({ limit: 2 })).length, 2);
+  assert.equal((await restarted.sweep({ limit: 2 })).length, 1);
+  assert.deepEqual(reads, ["a-current", "b-plain", "c-missing", "d-waiting", BOT]);
+  assert.deepEqual(await restarted.sweep({ limit: 2 }), []);
+  assert.equal((await w.db.query("select count(*) from template_update_checks")).rows[0].count, "5");
+  await w.db.query("update template_update_checks set checked_at = now() - interval '7 hours'");
+  await w.db.query("update template_update_checks set checked_at = now() - interval '8 hours' where bot = 'd-waiting'");
+  assert.equal((await w.makeService().sweep({ limit: 2 })).length, 2);
+  assert.deepEqual(reads.slice(5), ["d-waiting", "c-missing"], "oldest waits first; current and non-template bots are never re-read");
+});
+
+test("one throwing apply is logged and checked as an error without ending the sweep", options, async t => {
+  const w = await rig(t);
+  await w.add("a-throws", w.files);
+  const logged = t.mock.method(console, "error", () => {});
+  const apply = w.service.apply.bind(w.service);
+  w.service.apply = async (bot, options) => {
+    if (bot === "a-throws") throw new Error("Unexpected apply failure");
+    return apply(bot, options);
+  };
+  const results = await w.service.sweep({ limit: 2 });
+  assert.equal(results.length, 1);
+  assert.equal(results[0].status, "applied");
+  assert.equal(await w.live(), 2);
+  assert.deepEqual(logged.mock.calls.map(call => JSON.parse(call.arguments[0])), [{
+    type: "template_update_sweep_error", bot: "a-throws", error: "Unexpected apply failure",
+  }]);
+  assert.equal((await w.db.query("select state from template_update_checks where bot = 'a-throws'")).rows[0].state, "error");
+  assert.deepEqual(await w.makeService().sweep(), []);
+  await w.db.query("update template_update_checks set checked_at = now() - interval '7 hours'");
+  const retried = await w.makeService().sweep();
+  assert.equal(retried[0].plan.bot.id, "a-throws");
+  assert.equal(retried[0].status, "applied");
 });

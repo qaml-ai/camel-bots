@@ -133,13 +133,16 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
         case "template-updates": {
           if (!config.templateUpdates) return json({ error: "template updates are off on this node" }, 404);
-          const bots = await config.templateUpdates.dryRun({ assumeEnabled: true, ...(query.has("bot") ? { bot: query.get("bot")! } : {}) });
+          const limit = Number(query.get("limit") ?? 50);
+          if (!Number.isInteger(limit) || limit < 1) return json({ error: "limit must be a positive integer" }, 400);
+          const { bots, next } = await config.templateUpdates.dryRun({ assumeEnabled: true, limit: Math.min(limit, 200),
+            ...(query.has("bot") ? { bot: query.get("bot")! } : {}), ...(query.has("after") ? { after: query.get("after")! } : {}) });
           const totals = { byWouldDo: { apply: 0, notice: 0, nothing: 0 }, byReason: {} as Record<string, number> };
           for (const bot of bots) {
             totals.byWouldDo[bot.wouldDo]++;
             totals.byReason[bot.reasonCode] = (totals.byReason[bot.reasonCode] ?? 0) + 1;
           }
-          return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals });
+          return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
         default: return json({ error: "unknown command", commands: ["referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "voice", "dms", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
       }

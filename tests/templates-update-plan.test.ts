@@ -40,12 +40,34 @@ test("current, no source, and no core index are distinct", () => {
   assert.equal(planUpdate(input({ sources: { "bot.ts": "owner" } })).state, "not_template_bot");
 });
 
-test("a recorded original wins over historical recognition, and an unknown original uses its recorded version", () => {
+test("a released match is untouched even with a different record, and an unknown original uses its recorded version", () => {
   const records = [{ path: "lib/core/panel.ts", hash: fileHash("some other original"), version: 1 }];
-  assert.equal(planUpdate(input({ records })).state, "blocked", "even old template text can be an edit relative to the recorded copy");
+  assert.equal(planUpdate(input({ records })).state, "ready", "overwriting a released version loses no owner's edits");
   const plan = planUpdate(input({ sources: { ...old, "lib/core/panel.ts": "unlisted original" }, records: [{ ...records[0], hash: fileHash("unlisted original") }] }));
   assert.equal(plan.state, "ready");
   assert.equal(plan.files[0].baseVersion, 1);
+});
+
+test("a rollback to v4 remains untouched when the recorded original is v5", () => {
+  const given = input({ records: [{ path: "lib/core/panel.ts", hash: fileHash("new"), version: 5 }] });
+  given.released.versions = { 4: hashes(old), 5: hashes(latest) };
+  given.changelog = { baseline: 4, entries: [{ ...given.changelog.entries[0], version: 5 }] };
+  const plan = planUpdate(given);
+  assert.equal(plan.state, "ready");
+  assert.equal(plan.files[0].action, "update");
+  assert.equal(plan.files[0].baseVersion, 4);
+});
+
+test("a missing legacy file is a deletion when any existing template copy has an unknown base", () => {
+  const path = "lib/core/new.ts";
+  const given = input({ sources: { ...old, "lib/core/text.ts": "owner's unknown text" }, latest: { ...latest, [path]: "added" } });
+  given.released.versions[2] = hashes(given.latest);
+  given.changelog.entries[0].files.push(path);
+  const plan = planUpdate(given);
+  assert.equal(plan.state, "blocked");
+  assert.equal(plan.files.find(file => file.path === path)?.action, "deleted");
+  given.records = [{ path: "lib/core/text.ts", hash: fileHash("owner's unknown text"), version: 1 }];
+  assert.equal(planUpdate(given).files.find(file => file.path === path)?.action, "add", "a record establishes the unknown file's base");
 });
 
 test("greatest matching version is used, not the first historical match", () => {

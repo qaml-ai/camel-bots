@@ -2488,10 +2488,11 @@ export class Builder {
           const canApply = (plan.state === "ready" || plan.state === "held") && !plan.draftInProgress;
           return {
             bot: found, pending: plan.pending.map(({ version, kind, summary }) => ({ version, kind, summary })),
+            manifestChanges: plan.manifestChanges,
             files: plan.files.map(file => ({ path: file.path,
               whatHappens: file.action === "edited" ? "you edited it" : file.action === "deleted" ? "you deleted it" : "will change",
               ...(file.manualMerge ? { why: "This file needs a manual merge." } : {}), preview: file.preview })),
-            canApply, why: canApply ? null : plan.draftInProgress ? "The draft is in progress. Publish or discard it, and close it in the builder, before updating templates." : plan.reason,
+            canApply, why: canApply ? null : plan.draftInProgress ? "The draft is in progress. Publish or discard it and wait for its worker before updating templates." : plan.reason,
             lastUpdate: await updates.lastUpdate(found.id),
           };
         },
@@ -2509,6 +2510,7 @@ export class Builder {
           return this.once(context, caller, "update_templates", async () => {
             const result = await updates.apply(found.id, { mode: "request", user: caller.owner });
             return { bot: found, status: result.status, version: result.row?.to_version ?? null,
+              ...(result.manifestChanges ? { manifestChanges: result.manifestChanges } : {}),
               whatHappened: result.status === "applied" ? `The bot is live at version ${result.row!.to_version}.`
                 : result.status === "blocked" ? `These files need a manual merge: ${result.plan.files.filter(file => file.action === "edited" || file.action === "deleted").map(file => file.path).join(", ")}. Your edits were kept.`
                   : result.status === "failed" ? `The new version failed its checks. The bot was left as it was. ${result.reason}` : result.reason };

@@ -1,6 +1,5 @@
 import type { Db } from "../db.ts";
 import { transaction } from "../db.ts";
-import { isDeepStrictEqual } from "node:util";
 import type { Bots as BotsService } from "../api/bots.ts";
 import type { Drafts } from "../api/drafts.ts";
 import type { BotWorkers } from "../api/bot-workers.ts";
@@ -50,6 +49,8 @@ export function planUpdate(input: PlanInput): UpdatePlan {
   const belongs = (path: string) => path.startsWith("lib/") && modules.has(path.split("/")[1]);
   const records = new Map((input.records ?? []).map(record => [record.path, record]));
   const paths = Object.keys(latest).filter(belongs).sort();
+  const unknownBase = paths.some(path => Object.hasOwn(sources, path) && !records.has(path)
+    && !releasedMatch(released, path, sources[path]).versions.length);
   const bases = new Map<string, number>();
   for (const path of paths) {
     if (!Object.hasOwn(sources, path)) {
@@ -72,9 +73,9 @@ export function planUpdate(input: PlanInput): UpdatePlan {
     let action: UpdateFile["action"];
     if (before === undefined) {
       const existed = Object.hasOwn(released.versions[baseVersion] ?? {}, path);
-      action = record || existed ? "deleted" : "add";
+      action = record || existed || unknownBase ? "deleted" : "add";
     } else {
-      const untouched = record ? fileHash(before) === record.hash : releasedMatch(released, path, before).versions.length > 0;
+      const untouched = (record && fileHash(before) === record.hash) || releasedMatch(released, path, before).versions.length > 0;
       action = untouched ? "update" : "edited";
     }
     // An owner's edit to a file no fix has changed since the bot's base is theirs alone: it is not part of this move.
@@ -101,6 +102,10 @@ export const autoUpdatesBatchFromEnv = (env: Record<string, string | undefined>)
   return Number.isSafeInteger(limit) && limit > 0 ? limit : 20;
 };
 export type UpdateMode = "auto" | "request";
+// Older rows used only draftRestoreError/draftLeftAlone. They are stale too.
+const DECIDED = `status <> 'skipped' and (status <> 'applied' or (
+  coalesce(detail->>'draftStale', 'false') <> 'true' and not (detail ? 'draftRestoreError')
+  and coalesce(detail->>'draftLeftAlone', 'false') <> 'true'))`;
 export interface UpdateRow {
   id: string;
   bot: string;
@@ -136,16 +141,20 @@ export interface BotUpdatePlan extends UpdatePlan {
   liveVersion: number | null;
   draftInProgress: boolean;
   alreadyTried: boolean;
+  draftStale: boolean;
   draftWaitRecorded: boolean;
   reasonCode: string;
   reason: string;
 }
-interface LoadedPlan { plan: BotUpdatePlan; live: LiveBot; sources: Record<string, string> | null }
-export interface ApplyResult { plan: BotUpdatePlan; status: UpdateRow["status"] | "nothing"; reasonCode: string; reason: string; row?: UpdateRow }
+interface LoadedPlan { plan: BotUpdatePlan; live: LiveBot; sources: Record<string, string> | null; error?: unknown }
+export interface ApplyResult {
+  plan: BotUpdatePlan; status: UpdateRow["status"] | "nothing"; reasonCode: string; reason: string; row?: UpdateRow;
+  manifestChanges?: Awaited<ReturnType<BotsService["sourceManifestChanges"]>>;
+}
 export interface TemplateUpdatesOptions {
   db: Db;
-  bots: Pick<BotsService, "releaseSources" | "rollback" | "restoreReleased">;
-  drafts: Pick<Drafts, "version" | "saved" | "unsaved">;
+  bots: Pick<BotsService, "releaseSources" | "rollback" | "restoreReleased" | "sourceManifestChanges">;
+  drafts: Pick<Drafts, "version" | "savedMatchesVersion" | "unsaved">;
   versions: Pick<Versions, "releasedMetadata">;
   enabled?: () => boolean;
   dir?: string;
@@ -163,7 +172,6 @@ export class TemplateUpdates {
   private readonly catalog: CatalogEntry[];
   private readonly changelog: Changelog;
   private readonly released: Released;
-  private cursor = "";
   constructor(options: TemplateUpdatesOptions) {
     this.options = options;
     const dir = options.dir ?? TEMPLATES;
@@ -193,47 +201,53 @@ export class TemplateUpdates {
     return row;
   }
 
-  private async draftInProgress(live: LiveBot): Promise<boolean> {
+  private async draftInProgress(live: LiveBot, mode: UpdateMode): Promise<boolean> {
     if (!live.source_hash || live.saved_hash !== live.source_hash) return true;
     const { rows: [open] } = await this.options.db.query(`
       select exists(select 1 from builder_agents where open_bot = $1 and updated_at > now() - interval '30 minutes') as builder,
         exists(select 1 from bot_workers where bot = $1 and started_at is not null) as worker`, [live.bot]);
-    if (open.builder || (open.worker && (!this.options.workers || await this.options.workers.holds(live.bot)))) return true;
+    if ((mode === "auto" && open.builder) || (open.worker && (!this.options.workers || await this.options.workers.holds(live.bot)))) return true;
     return this.options.drafts.unsaved(live.bot);
   }
 
-  private async load(bot: string): Promise<LoadedPlan> {
+  private async load(bot: string, mode: UpdateMode): Promise<LoadedPlan> {
     const live = await this.live(bot);
     const records = await readCopies(this.options.db, bot);
     const { rows: [decisions] } = await this.options.db.query(`select
-      coalesce(bool_or(status <> 'skipped'), false) as tried,
+      coalesce(bool_or(${DECIDED}), false) as tried,
+      coalesce(bool_or(status = 'applied' and not (${DECIDED})), false) as stale,
       coalesce(bool_or(status = 'skipped' and mode = 'auto' and detail->>'reasonCode' = 'draft_in_progress'), false) as waiting
       from template_updates where bot = $1 and to_templates = $2`, [bot, Math.max(...Object.keys(this.released.versions).map(Number))]);
     const alreadyTried = decisions.tried as boolean;
     const draftWaitRecorded = decisions.waiting as boolean;
+    const draftStale = decisions.stale as boolean;
     let sources: Record<string, string> | null = null;
-    let unreadable: string | undefined;
+    let failure: { error: unknown; message: string } | undefined;
     let draftInProgress = false;
     try {
       sources = live.version === null ? null : await this.options.drafts.version(bot, live.version);
       if (sources) {
-        draftInProgress = await this.draftInProgress(live);
-        // sourceHash excludes notes. A saved notes edit still belongs to the owner.
-        if (!draftInProgress) draftInProgress = !isDeepStrictEqual((await this.options.drafts.saved(bot)).files, sources);
+        draftInProgress = await this.draftInProgress(live, mode);
+        // sourceHash excludes notes and scratch files. Their saved edits still belong to the owner.
+        if (!draftInProgress) draftInProgress = !await this.options.drafts.savedMatchesVersion(bot, live.version!);
       }
-    } catch (error) { unreadable = (error as Error).message; }
-    const planned = planUpdate({ sources: unreadable ? null : sources, latest: this.latest, catalog: this.catalog, changelog: this.changelog, released: this.released, records });
-    const reasonCode = unreadable ? "unreadable" : planned.state;
-    const reason = unreadable ?? planned.reasons[0] ?? "The live template files are current.";
-    return { live, sources, plan: { ...planned, bot: { id: bot, name: live.name }, owner: live.owner, liveVersion: live.version, draftInProgress, alreadyTried, draftWaitRecorded, reasonCode, reason } };
+    } catch (error) { failure = { error, message: error instanceof Error ? error.message : String(error) }; }
+    const planned = planUpdate({ sources: failure ? null : sources, latest: this.latest, catalog: this.catalog, changelog: this.changelog, released: this.released, records });
+    const reasonCode = failure ? "unreadable" : planned.state;
+    const reason = failure?.message ?? planned.reasons[0] ?? "The live template files are current.";
+    return { live, sources, ...(failure ? { error: failure.error } : {}), plan: { ...planned, bot: { id: bot, name: live.name }, owner: live.owner, liveVersion: live.version, draftInProgress, alreadyTried, draftStale, draftWaitRecorded, reasonCode, reason } };
   }
 
-  async plan(bot: string): Promise<BotUpdatePlan> { return (await this.load(bot)).plan; }
+  async plan(bot: string, mode: UpdateMode = "auto"): Promise<BotUpdatePlan> { return (await this.load(bot, mode)).plan; }
 
   async preview(bot: string) {
-    const plan = await this.plan(bot);
+    const { plan, sources } = await this.load(bot, "request");
+    const files = { ...sources };
+    for (const file of plan.files) files[file.path] = file.after;
+    const manifestChanges = ["ready", "held"].includes(plan.state) && plan.liveVersion !== null
+      ? await this.options.bots.sourceManifestChanges(bot, files, plan.liveVersion) : null;
     let remaining = 16_000;
-    return { ...plan, files: plan.files.map(({ before, after, ...file }) => {
+    return { ...plan, manifestChanges, files: plan.files.map(({ before, after, ...file }) => {
       const preview = shortDiff(file.path, before ?? "", after, Math.min(2_000, remaining));
       remaining -= preview.length;
       return { ...file, manualMerge: file.action === "edited" || file.action === "deleted", preview };
@@ -249,9 +263,13 @@ export class TemplateUpdates {
   }
 
   private async record(plan: BotUpdatePlan, mode: UpdateMode, status: UpdateRow["status"], reasonCode: string, reason: string, detail: Record<string, unknown> = {}, toVersion: number | null = null, sql: Pick<Db, "query"> = this.options.db): Promise<ApplyResult> {
+    const conflict = mode === "auto" && status === "skipped"
+      ? `on conflict (bot, to_templates) where mode = 'auto' and status = 'skipped'
+          do update set detail = excluded.detail, reason = excluded.reason`
+      : "on conflict do nothing";
     const { rows: [row] } = await sql.query<UpdateRow>(`
       insert into template_updates (bot, owner, mode, status, from_version, to_version, from_templates, to_templates, fixes, files, reason, detail)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict do nothing returning *`,
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ${conflict} returning *`,
       [plan.bot.id, plan.owner, mode, status, plan.liveVersion, toVersion, plan.fromTemplates, plan.toTemplates,
         plan.pending.map(fix => fix.version), plan.files.map(file => file.path), reason, JSON.stringify({ ...detail, reasonCode })]);
     return { plan, status, reasonCode, reason, ...(row ? { row } : {}) };
@@ -261,46 +279,62 @@ export class TemplateUpdates {
     console.error(JSON.stringify({ type, bot, error: error instanceof Error ? error.message : String(error) }));
   }
 
-  private async stillClean(before: LiveBot, expectedVersion: number): Promise<boolean> {
+  private async stillClean(before: LiveBot, expectedVersion: number, mode: UpdateMode): Promise<boolean> {
     const now = await this.live(before.bot);
     return now.version === expectedVersion && now.saved_hash === before.saved_hash && now.saved_seq === before.saved_seq
-      && now.saved_snapshot === before.saved_snapshot && !await this.draftInProgress({ ...now, source_hash: before.source_hash });
+      && now.saved_snapshot === before.saved_snapshot && !await this.draftInProgress({ ...now, source_hash: before.source_hash }, mode);
+  }
+
+  private async failed(plan: BotUpdatePlan, mode: UpdateMode, error: unknown): Promise<ApplyResult> {
+    const invalid = error instanceof ApiError && error.status === 422 && ["draft_invalid", "manifest_invalid", "agents_refused"].includes(error.code);
+    const status = invalid ? "failed" : "skipped";
+    const reasonCode = invalid ? "check_failed" : "error";
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(JSON.stringify({ type: "template_update_failed", bot: plan.bot.id, kind: status, error: reason }));
+    if (mode === "request") return { plan, status, reasonCode, reason };
+    return this.record(plan, mode, status, reasonCode, reason, { problems: error instanceof ApiError ? error.problems ?? null : null });
   }
 
   async apply(bot: string, options: { mode: UpdateMode; user?: string }): Promise<ApplyResult> {
     return this.locked(bot, async (): Promise<ApplyResult> => {
-      const { plan, live, sources } = await this.load(bot);
+      const loaded = await this.load(bot, options.mode);
+      const { plan, live, sources } = loaded;
       if (options.mode === "request" && options.user !== live.owner) throw notFound(`No bot ${bot}`);
       const nothing = (reasonCode: string, reason: string): ApplyResult => ({ plan, status: "nothing", reasonCode, reason });
       if (options.mode === "auto" && !this.enabled) return nothing("auto_off", "Automatic template updates are off.");
       if (options.mode === "auto" && plan.alreadyTried) return nothing("already_tried", "This templates version already has a decision. It will not be tried automatically again.");
+      if ("error" in loaded) return this.failed(plan, options.mode, loaded.error);
       if (["current", "not_template_bot", "no_source"].includes(plan.state)) return nothing(plan.reasonCode, plan.reason);
       if (plan.state === "blocked") return this.record(plan, options.mode, "blocked", "edited", plan.reason, { edited: plan.files.filter(file => file.action === "edited" || file.action === "deleted").map(file => file.path) });
       // A blocked plan can also contain a data fix: it is refused again once the edits are resolved.
       if (plan.state === "manual_data") return this.record(plan, options.mode, "held", "manual_data", plan.reason);
       if (plan.state === "held" && options.mode === "auto") return this.record(plan, options.mode, "held", "normal_fix", plan.reason);
-      const waiting = () => this.record(plan, options.mode, "skipped", "draft_in_progress", "The draft is in progress. Publish or discard it, and close it in the builder, before updating templates.");
+      const waiting = () => this.record(plan, options.mode, "skipped", "draft_in_progress", options.mode === "auto"
+        ? "The draft is in progress. Publish or discard it, and close it in the builder, before updating templates."
+        : "The draft is in progress. Publish or discard it and wait for its worker before updating templates.");
       if (plan.draftInProgress) return waiting();
       const files = { ...sources! };
       for (const file of plan.files) files[file.path] = file.after;
-      let released: { version: number; publishWarning?: string };
+      let released: Awaited<ReturnType<BotsService["releaseSources"]>> & { publishWarning?: string };
       try {
         released = await this.options.bots.releaseSources(bot, files, {
           ...(options.mode === "request" ? { user: options.user } : {}), expectedVersion: live.version!,
+          unchangedManifest: options.mode === "auto",
           beforePublish: async () => {
             if ((await this.options.versions.releasedMetadata(bot))?.version !== live.version) throw new ApiError(409, "changed_meanwhile", "The live version changed meanwhile; nothing was published.");
-            if (!await this.stillClean(live, live.version!)) throw new ApiError(409, "draft_in_progress", "The draft changed during the check. Publish or discard it first.");
+            if (!await this.stillClean(live, live.version!, options.mode)) throw new ApiError(409, "draft_in_progress", "The draft changed during the check. Publish or discard it first.");
           },
         });
       } catch (error) {
-        const code = (error as { code?: string }).code;
+        const code = (error as { code?: string } | null)?.code;
         if (code === "draft_in_progress") return waiting();
-        if (code === "changed_meanwhile" || (await this.options.versions.releasedMetadata(bot))?.version !== live.version) {
+        if (code === "manifest_changed") return this.record(plan, options.mode, "held", "manifest_changed", (error as Error).message);
+        if (code === "changed_meanwhile") {
           return this.record(plan, options.mode, "skipped", "changed_meanwhile", "The live version changed meanwhile; the template update was stopped.");
         }
-        return this.record(plan, options.mode, "failed", "check_failed", (error as Error).message, { problems: (error as ApiError).problems ?? null });
+        return this.failed(plan, options.mode, error);
       }
-      // Record the live result before restoring the draft. A restore failure must never invite another release.
+      // Record the live result first. A stale draft permits a fresh decision if a later publish regresses the fix.
       const applied = await transaction(this.options.db, async sql => {
         const result = await this.record(plan, options.mode, "applied", "applied", "The live bot was updated to the current templates.",
           released.publishWarning ? { publishWarning: released.publishWarning } : {}, released.version, sql);
@@ -308,22 +342,27 @@ export class TemplateUpdates {
         return result;
       });
       if (released.publishWarning) this.log("template_update_publish_sync_failed", bot, released.publishWarning);
+      const stale = async (detail: Record<string, unknown>) => {
+        if (!applied.row) return;
+        Object.assign(applied.row.detail, detail, { draftStale: true });
+        await this.options.db.query("update template_updates set detail = detail || $2::jsonb where id = $1", [applied.row.id, JSON.stringify(applied.row.detail)]);
+      };
       try {
-        const restored = await this.options.bots.restoreReleased(bot, released.version, () => this.stillClean(live, released.version));
+        const restored = await this.options.bots.restoreReleased(bot, released.version, () => this.stillClean(live, released.version, options.mode));
         if (!restored) {
           this.log("template_update_draft_left_alone", bot, "The draft changed meanwhile.");
-          if (applied.row) await this.options.db.query("update template_updates set detail = detail || $2::jsonb where id = $1", [applied.row.id, JSON.stringify({ draftLeftAlone: true })]);
+          await stale({ draftLeftAlone: true });
         }
       } catch (error) {
         this.log("template_update_draft_restore_failed", bot, error);
-        if (applied.row) await this.options.db.query("update template_updates set detail = detail || $2::jsonb where id = $1", [applied.row.id, JSON.stringify({ draftRestoreError: (error as Error).message })]);
+        await stale({ draftRestoreError: (error as Error).message });
       }
-      return applied;
+      return { ...applied, manifestChanges: released.manifestChanges };
     });
   }
 
   async lastUpdate(bot: string) {
-    const plan = await this.plan(bot);
+    const plan = await this.plan(bot, "request");
     const { rows: [row] } = await this.options.db.query<UpdateRow>("select * from template_updates where bot = $1 and status = 'applied' order by id desc limit 1", [bot]);
     return row ? { date: row.created_at, from: row.from_version, to: row.to_version,
       canUndo: row.to_version === plan.liveVersion && !plan.draftInProgress && plan.state !== "no_source" } : null;
@@ -338,18 +377,18 @@ export class TemplateUpdates {
       if (live.version !== row.to_version) throw new ApiError(409, "published_since", "You've published since; roll back from the versions list instead.");
       const clean = async () => {
         if ((await this.options.versions.releasedMetadata(bot))?.version !== row.to_version) throw new ApiError(409, "published_since", "You've published since; roll back from the versions list instead.");
-        if (!await this.stillClean(live, live.version!)) throw new ApiError(409, "draft_in_progress", "The draft is in progress. Publish or discard it first.");
+        if (!await this.stillClean(live, live.version!, "request")) throw new ApiError(409, "draft_in_progress", "The draft is in progress. Publish or discard it first.");
       };
       const sources = await this.options.drafts.version(bot, row.from_version!);
       if (!sources) throw new ApiError(409, "no_source", "The previous version's sources could not be read.");
       const current = await this.options.drafts.version(bot, row.to_version!);
       if (!current) throw new ApiError(409, "no_source", "The live version's sources could not be read.");
-      if (!isDeepStrictEqual((await this.options.drafts.saved(bot)).files, current)) {
+      if (!await this.options.drafts.savedMatchesVersion(bot, row.to_version!)) {
         throw new ApiError(409, "draft_in_progress", "The draft is in progress. Publish or discard it first.");
       }
       await clean();
       const rolledBack = await this.options.bots.rollback(bot, row.from_version!, user, {
-        expectedVersion: row.to_version!, beforePublish: clean, restoreIf: version => this.stillClean(live, version),
+        expectedVersion: row.to_version!, beforePublish: clean, restoreIf: version => this.stillClean(live, version, "request"),
       });
       // Recognition follows the restored originals, so a later target can be a new decision.
       await transaction(this.options.db, async sql => {
@@ -366,26 +405,42 @@ export class TemplateUpdates {
     });
   }
 
-  /** At most limit bots per pass. The cursor lets waits and already-current bots share time with later bots. */
+  /** Durable checks put unseen bots first and retry waiting bots after six hours, across lease moves and restarts. */
   async sweep({ limit = 20 }: { limit?: number } = {}): Promise<ApplyResult[]> {
     if (!this.enabled) return [];
     if (!Number.isInteger(limit) || limit < 1) throw new Error("limit must be a positive integer");
     const { rows } = await this.options.db.query<{ bot: string }>(`
       select b.bot from app_bots b join bot_releases r using (bot)
-      where not exists (select 1 from template_updates u where u.bot = b.bot and u.to_templates = $2 and u.status <> 'skipped')
-      order by (b.bot > $1) desc, b.bot limit $3`, [this.cursor, Math.max(...Object.keys(this.released.versions).map(Number)), limit]);
+      left join template_update_checks c on c.bot = b.bot and c.to_templates = $1
+      where not exists (select 1 from template_updates u where u.bot = b.bot and u.to_templates = $1 and (${DECIDED}))
+        and (c.bot is null or (c.state not in ('current', 'not_template_bot') and c.checked_at <= now() - interval '6 hours'))
+      order by c.checked_at asc nulls first, b.bot limit $2`, [this.templatesVersion, limit]);
     const results: ApplyResult[] = [];
     for (const row of rows) {
-      results.push(await this.apply(row.bot, { mode: "auto" }));
-      this.cursor = row.bot;
+      let state = "error";
+      try {
+        const result = await this.apply(row.bot, { mode: "auto" });
+        results.push(result);
+        // Keep watching a stale draft even while live is current: its next publish can regress the fix.
+        state = (result.plan.draftStale || result.row?.detail.draftStale) && result.reasonCode === "current"
+          ? "draft_stale" : result.reasonCode;
+      } catch (error) { this.log("template_update_sweep_error", row.bot, error); }
+      try {
+        await this.options.db.query(`insert into template_update_checks (bot, to_templates, state, checked_at)
+          values ($1, $2, $3, now()) on conflict (bot, to_templates)
+          do update set state = excluded.state, checked_at = excluded.checked_at`, [row.bot, this.templatesVersion, state]);
+      } catch (error) { this.log("template_update_sweep_error", row.bot, error); }
     }
     return results;
   }
 
-  /** Every released bot, with bounded read concurrency. No locks, decisions, snapshots, or draft writes. */
-  async dryRun({ concurrency = 4, assumeEnabled = false, bot }: { concurrency?: number; assumeEnabled?: boolean; bot?: string } = {}) {
+  /** One page of released bots, with bounded read concurrency. No locks, decisions, snapshots, or draft writes. */
+  async dryRun({ concurrency = 4, assumeEnabled = false, bot, limit = 50, after }: { concurrency?: number; assumeEnabled?: boolean; bot?: string; limit?: number; after?: string } = {}) {
     if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("concurrency must be a positive integer");
-    const { rows } = await this.options.db.query<{ bot: string; name: string }>("select r.bot, coalesce(d.name, r.bot) as name from bot_releases r left join discord_bots d using (bot) where ($1::text is null or r.bot = $1) order by r.bot", [bot ?? null]);
+    if (!Number.isInteger(limit) || limit < 1) throw new Error("limit must be a positive integer");
+    limit = Math.min(limit, 200);
+    const { rows: candidates } = await this.options.db.query<{ bot: string; name: string }>("select r.bot, coalesce(d.name, r.bot) as name from bot_releases r left join discord_bots d using (bot) where ($1::text is null or r.bot = $1) and ($2::text is null or r.bot > $2) order by r.bot limit $3", [bot ?? null, after ?? null, limit + 1]);
+    const rows = candidates.slice(0, limit);
     type Row = { bot: string; name: string; state: UpdateState; reasonCode: string; reason: string; pending: ChangelogEntry[]; files: Array<Omit<UpdateFile, "before" | "after">>; wouldDo: "apply" | "notice" | "nothing"; why: string };
     const results = new Array<Row>(rows.length);
     let next = 0;
@@ -398,9 +453,10 @@ export class TemplateUpdates {
           if (plan.state === "no_source") { /* Keep unreadable and its error even when automation is off. */ }
           else if (!assumeEnabled && !this.enabled) { reasonCode = "auto_off"; why = "Automatic template updates are off."; }
           else if (plan.alreadyTried) { reasonCode = "already_tried"; why = "This templates version already has a decision."; }
-          else if (plan.state === "blocked") { wouldDo = "notice"; reasonCode = "edited"; }
+          else if (plan.state === "blocked") { wouldDo = plan.pending.some(fix => fix.kind === "safety") ? "notice" : "nothing"; reasonCode = "edited"; }
           else if (plan.state === "held" || plan.state === "manual_data") {
-            wouldDo = plan.pending.some(fix => fix.kind === "safety") ? "notice" : "nothing";
+            // A data fix is never told to the owner: this path cannot apply it.
+            wouldDo = plan.state === "held" && plan.pending.some(fix => fix.kind === "safety") ? "notice" : "nothing";
             reasonCode = plan.state === "held" ? "normal_fix" : "manual_data";
           }
           else if (plan.state === "ready" && plan.draftInProgress) {
@@ -415,7 +471,7 @@ export class TemplateUpdates {
         }
       }
     }));
-    return results;
+    return { bots: results, next: candidates.length > limit ? rows.at(-1)!.bot : null };
   }
 }
 

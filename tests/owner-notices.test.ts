@@ -310,13 +310,14 @@ test("/ops/template-updates requires the token and shows turning on updates with
     assert.equal(body.enabled, false);
     assert.equal(body.templatesVersion, templatesVersion());
     assert.equal(body.bots.length, 1);
+    assert.equal(body.next, null);
     assert.equal(body.bots[0].bot, bot);
     assert.equal(body.bots[0].wouldDo, "apply");
     assert.equal(body.bots[0].reasonCode, "ready");
     assert.deepEqual(body.totals, { byWouldDo: { apply: 1, notice: 0, nothing: 0 }, byReason: { ready: 1 } });
     assert.deepEqual(await counts(), before);
     assert.ok(camelRun.calls.slice(calls).every(call => call.method === "GET"));
-    assert.equal((await node.templateUpdates!.dryRun({ bot }))[0].reasonCode, "auto_off");
+    assert.equal((await node.templateUpdates!.dryRun({ bot })).bots[0].reasonCode, "auto_off");
     assert.deepEqual(await node.templateUpdates!.sweep(), []);
     assert.deepEqual(await counts(), before);
     assert.equal((await fetch(`${node.url}/ops/template-updates`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}` } })).status, 405);

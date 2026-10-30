@@ -70,9 +70,11 @@ for `apply(bot, { mode: "request", user })`; a data fix is refused in either mod
 code, plain reason, and any new decision row. A refusal does not release anything. `dryRun({ concurrency: 4 })`
 reads every released bot, including unreadable ones, without writing decisions, taking locks, or writing camelRun.
 
-A draft waits while it is unsaved, saved differently from live (notes included), open in the builder, or held by a
-worker. Publishing or discarding alone does not close a bot that is still open in the builder. Waits are recorded
-once but retried; applied, failed, blocked, held, and undone targets are never tried automatically again. Undo uses
+A draft waits while it is unsaved, saved differently from live (notes and scratch files included), held by a worker, or
+(automatic updates only) opened in the builder in the last 30 minutes. A request ignores the builder signal. Waits are
+recorded once and checked again after six hours; applied, failed, blocked, held, and undone targets are never tried
+automatically again. The exceptions: an applied update whose draft could not be restored (`draftStale`) is decided
+again if a later publish brings the old files back, and a check that stopped on an infrastructure error is retried. Undo uses
 normal rollback and also refuses a dirty draft. It restores the old original hashes for future template versions.
 
 Checks share the normal release's bundle and typecheck. They also check all files against `BUNDLE_LIMITS`: 200 files,
