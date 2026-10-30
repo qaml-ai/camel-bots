@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
-import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { crisisWords } from "../templates/lib/helpdesk/crisis.ts";
 import { CRISIS_FILLER, CRISIS_WORDS } from "../templates/lib/helpdesk/config.ts";
 
@@ -440,3 +440,44 @@ test("B1. the critic's lines: a help desk's games, jokes and outages are quiet, 
   assert.deepEqual(quiet.filter(said => crisisWords(said)), [], "lines that trip it");
   assert.deepEqual(crisis.filter(said => !crisisWords(said)), [], "lines that miss");
 });
+
+// ---- B2: a help request card is not posted dead.
+
+const staffCy = (rig: TemplateRig) => {
+  rig.exec("insert into core_settings (guild, module, value) values (?, 'core', ?) on conflict (guild, module) do update set value = excluded.value", IDS.guildA, JSON.stringify({ staffRoles: [IDS.roleA] }));
+  rig.roles.set(IDS.cy, new Set([IDS.roleA]));
+};
+
+for (const first of ["dismiss", "teach"] as const) {
+  test(`B2. after staff ${first} the "I couldn't answer" card, Bo's help request still has its buttons and none of that card's lines`, { skip, timeout: 60_000 }, async () => {
+    const rig = await start();
+    try {
+      settings(rig, { helpChannels: [HELP], staffChannel: STAFF, unknownToStaff: "each", whenUnknown: "say" });
+      staffCy(rig);
+      await note(rig, "Opening hours", "We're open 9 to 5 UTC.");
+      decide(rig, { asks: 0.95, answered: 0.1, best: ["none", 0.9], topic: 0.9 });
+      const asked = await rig.message("can I bring my dog to the meetup?", { user: bo });
+      const card = sends(asked, STAFF).find(action => /couldn't answer/.test(text(action))) as { id: string };
+      const q = questions(rig).at(-1)!;
+      if (first === "dismiss") ok(await rig.click(`helpdesk:card:dismiss:${q.id}`, { user: cy, channel: STAFF, messageId: card.id }));
+      else ok(await rig.click(`helpdesk:card:teach:${q.id}`, { user: cy, channel: STAFF, messageId: card.id, modal: "helpdesk-teach", fields: { answer: "Dogs on leads are fine." } }));
+      const answerId = rig.query<{ answer_id: string }>("select answer_id from helpdesk_questions where id = ?", q.id)[0]!.answer_id;
+      const pressed = await rig.click(`helpdesk:staff:${q.id}`, { user: bo, messageId: answerId });
+      assert.match(text(replies(pressed)[0]), /Someone will answer you here/);
+      const request = sends(pressed, STAFF)[0]!;
+      assert.match(text(request), /Bo needs help/);
+      assert.deepEqual(components(request.message).map(part => part.label), ["I'll take it", "Answer", "Done", "Ping me"], "the help request has its buttons");
+      assert.doesNotMatch(text(request), /Dismissed by|Answered by|Saved as a note/, "and not the other card's lines");
+      // Its own buttons work: Take, then Done, each showing only its own lines.
+      const requestId = (request as { id: string }).id;
+      const took = await rig.click(`helpdesk:card:take:${q.id}`, { user: cy, channel: STAFF, messageId: requestId });
+      assert.match(text(took.actions.find(action => action.type === "edit")), /Cy is on it\./);
+      assert.doesNotMatch(text(took.actions.find(action => action.type === "edit")), /Dismissed by|Answered by/);
+      // An old click on the "I couldn't answer" card only points to the help request.
+      const old = await rig.click(`helpdesk:card:dismiss:${q.id}`, { user: cy, channel: STAFF, messageId: card.id });
+      assert.match(text(replies(old)[0]), /look for their help request/);
+      assert.equal(old.actions.filter(action => action.type === "edit").length, 0);
+      assert.notEqual(questions(rig).at(-1)?.status, "dismissed");
+    } finally { rig.close(); }
+  });
+}

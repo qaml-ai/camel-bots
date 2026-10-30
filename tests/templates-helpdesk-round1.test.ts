@@ -961,10 +961,11 @@ test("C1. Tell staff 'each one' and then Ask the staff: the first card is greyed
     const take = await rig.click(`helpdesk:card:take:${question.id}`, { user: cy, channel: STAFF, messageId: requestCard });
     assert.match(text(edits(take)[0]), /^## 🙋 Bo needs help/m);
     assert.match(text(edits(take)[0]), /Cy is on it\./);
-    // An old click on the first card still acts as an "I couldn't answer" card, not as a request.
+    // An old click on the first card (round 2, B2) only points to the help request, and changes nothing.
     const dismissed = await rig.click(`helpdesk:card:dismiss:${question.id}`, { user: cy, channel: STAFF, messageId: unansweredCard });
-    assert.match(text(edits(dismissed)[0]), /^## ❓ I couldn't answer Bo/m);
-    assert.equal(lastQuestion(rig).status, "dismissed");
+    assert.match(text(replies(dismissed)[0]), /They asked for a person too, so look for their help request\./);
+    assert.equal(edits(dismissed).length, 0);
+    assert.equal(lastQuestion(rig).status, "handed");
   } finally { rig.close(); }
 });
 

@@ -16,6 +16,8 @@ import { named, unansweredCard } from "./views.ts";
 export type CardKind = "request" | "unanswered" | "safety";
 /** A question's cards in the help requests channel, oldest first: each message's id and kind. */
 export const cardsOf = (row: Pick<Question, "cards">) => JSON.parse(row.cards || "[]") as Array<[string, CardKind]>;
+/** A card's state before staff did anything: not done, no lines. The row keeps its newest card's. */
+const CLEAN = { card_done: 0, card_lines: "[]" };
 /** Refusals that mean the channel won't work until staff fix it: answers stop offering it until then. */
 const DOWN: readonly string[] = ["stopped", "not_added", "no_permission", "no_access", "gone"];
 
@@ -65,10 +67,11 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
   // The one place a role is mentioned, where the ping is meant (mentionRoles makes role mentions ping bot-wide).
   const role = ROLE_PINGS && settings.pingRole ? [roleMention(settings.pingRole)] : [];
   const mentions = [...people.map(person => userMention(person.user_id)), ...role].join(" ");
-  const posted = await core.post({ guild, channel, purpose: kind }, cardMessage(core, guild, row, kind, mentions));
+  // A new card starts clean: the done state and lines on the row are the question's newest card's, not an older one's.
+  const posted = await core.post({ guild, channel, purpose: kind }, cardMessage(core, guild, { ...row, ...CLEAN }, kind, mentions));
   if (posted.ok) {
     const cards = cardsOf(row);
-    await updateQuestion(ctx, guild, id, { cards: JSON.stringify([...cards, [posted.id, kind]]) });
+    await updateQuestion(ctx, guild, id, { cards: JSON.stringify([...cards, [posted.id, kind]]), ...CLEAN });
     // A person asked for help: the "I couldn't answer" card for the same question has done its job, so its buttons go.
     if (kind !== "unanswered") for (const [message, before] of cards) if (before === "unanswered") await closeCard(ctx, core, guild, channel, message, row);
     return "posted";
@@ -83,7 +86,7 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
 
 /** An "I couldn't answer" card made moot by a help request: greyed, no buttons. Best effort, since it is only tidying. */
 async function closeCard(ctx: Ctx, core: HelpdeskCore, guild: string, channel: string, message: string, row: Question): Promise<void> {
-  const next = { ...row, card_done: 1, card_lines: JSON.stringify([...(JSON.parse(row.card_lines || "[]") as string[]), COPY.cardSuperseded]) };
+  const next = { ...row, card_done: 1, card_lines: JSON.stringify([...(JSON.parse(row.card_lines || "[]") as string[]), `-# ${COPY.cardSuperseded}`]) };
   await ctx.discord.edit(message, cardMessage(core, guild, next, "unanswered"), channel).catch(() => undefined);
 }
 
@@ -110,6 +113,8 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
   // The card must be one of this question's own (an old card never acts on another question).
   const kind = row ? cardsOf(row).find(([message]) => message === event.message?.id)?.[1] : undefined;
   if (!row || !kind) return void (await say(COPY.gone));
+  // An old "I couldn't answer" card (its edit failed) of a question that went on to the staff: its buttons do nothing now.
+  if (kind === "unanswered" && cardsOf(row).some(([, other]) => other !== "unanswered")) return void (await say(COPY.cardSuperseded));
   const staff = escapeMarkdown(event.user.name);
   const lines = JSON.parse(row.card_lines || "[]") as string[];
   /** The card with more lines (and changes), saved, then shown. */
