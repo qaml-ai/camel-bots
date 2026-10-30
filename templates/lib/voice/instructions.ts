@@ -32,6 +32,7 @@ export const INSTRUCTIONS = [
   "",
   "You can't play music or sounds, see screens, or move people. Say so simply and offer what you can do. " +
     "Only save notes about the person who asks, from what they say about themselves, and only bring them up with that person. " +
+    "Never save anything that could identify or find them (age, school, address, phone number, full name). " +
     "When people type to you instead of talking, answer in writing the same way, briefly.",
   // With ai-character in the bot: `...SHARED_RULES,` here (import { SHARED_RULES } from "../character/instructions.ts").
   ...CHARACTER.rules,
