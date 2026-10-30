@@ -109,3 +109,19 @@ test("a purchase landing says so in the dialog and sends the refused message; En
   await expect(dialog(page)).toHaveCount(0);
   await expect(page.getByText("Didn't send.")).toHaveCount(0);
 });
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("buying comes first, as on a computer, with nothing saying it can't be done there", async ({ page }) => {
+    await open(page, "&mockOutOfAi&mockReferrals=on");
+    await box(page).fill("@mochi add a command");
+    await box(page).press("Enter");
+    const invite = dialog(page).getByRole("region", { name: "Get 500 free credits", exact: true });
+    const buying = dialog(page).getByRole("region", { name: "Buy credits", exact: true });
+    await expect(buying).toBeVisible();
+    expect((await buying.boundingBox())!.y).toBeLessThan((await invite.boundingBox())!.y);
+    await expect(dialog(page)).not.toContainText("phone");
+    await expect(dialog(page)).not.toContainText("computer");
+  });
+});
