@@ -188,8 +188,8 @@ export function runCheck(id: string, facts: Facts, settings: ModSettings): Found
     case "newlinks": return facts.brandNew ? hit(linksIn(text)[0]?.host ?? findInvite(text, []) ?? null) : null;
     case "words": return hit(findWord(text, blockedWords(settings)));
     case "mentions": {
-      const count = countMentions(text);
-      return count > settings.mentionLimit || /@(everyone|here)\b/.test(text) ? { found: `${count}` } : null;
+      const count = countMentions(text), everyone = /@(everyone|here)\b/.exec(text)?.[0];
+      return count > settings.mentionLimit ? { found: `${count}` } : everyone ? { found: everyone } : null;
     }
     case "flood": return facts.recent > settings.floodLimit ? { found: `${facts.recent}` } : null;
     case "repeats": return facts.same >= settings.repeatLimit ? { found: `${facts.same}` } : null;

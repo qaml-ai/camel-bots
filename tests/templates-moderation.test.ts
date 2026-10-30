@@ -237,7 +237,7 @@ test("15: the gentle start (C, the founder's pick): removed with a warning, no s
     decideWith(rig, { respect: 0.95 }, { respect: 0.93 });
     const gentle = await message(rig, "you're so dumb, honestly");
     assert.equal(deletedIds(gentle).length, 1);
-    assert.match(notes(gentle)[0]!, /This time it's only a warning\. Next time it's a strike\.$/);
+    assert.match(notes(gentle)[0]!, /This time it's only a warning\.$/, "the gentle start: no promise of a strike next time");
     assert.deepEqual(cases(rig, IDS.bo).map(c => c.strikes), [0]);
     assert.equal(calls(gentle, "dm").length + jobs(rig, "dm").length, 0, "no DM about strikes");
     const setup = await rig.command("mod setup");
@@ -418,13 +418,13 @@ test("22, 23, 23a: only staff press Undo; Undo removes the strike and the bot's 
     assert.match(back.embeds?.[0]?.thumbnail?.url ?? "", /avatars/);
     assert.match(back.embeds?.[0]?.description ?? "", /you're so dumb nobody wants you here/);
     assert.match(back.embeds?.[0]?.footer?.text ?? "", /put back by staff after the bot removed it by mistake/i);
-    assert.match(jobs(rig, "dm").at(-1)!.data, /Sorry about that\. Your message in \*\*Test server\*\* was removed by mistake\. Staff put it back, and the strike is gone\./);
+    assert.match(jobs(rig, "dm").at(-1)!.data, /Sorry about that\. Your message in \*\*Test server\*\* was removed by mistake\. Staff put it back, the strike is gone, and your timeout is lifted\./);
     const learned = rowValue(rig, IDS.guildA, "rule:respect");
     assert.equal(learned.nudge, 0.02);
     assert.deepEqual(learned.examples.map((example: { text: string; by: string }) => [example.text, example.by]), [["you're so dumb nobody wants you here", IDS.ada]]);
     const card = edits(undo).find(sent => sent.embeds?.[0]?.title?.startsWith("Undone ·"))!;
     assert.equal(card.embeds?.[0]?.color, 0x99aab5);
-    assert.match(field(card, "Handled"), /Undone by <@300000000000000001>.*The message is back, the strike is gone, and the bot will be a little less strict about this rule\./);
+    assert.match(field(card, "Handled"), /Undone by <@300000000000000001>.*The message is back, the strike is gone, their timeout is lifted, and the bot will be a little less strict about this rule\./);
     assert.deepEqual(components(card).map(found => found.label), ["History"]);
     assert.match(replyText(await rig.click(`moderation:undo:${caseId}`, { user: ADA })), /Already handled by <@300000000000000001>/);
 

@@ -72,7 +72,7 @@ export async function logAudit(event: AuditEvent, ctx: Ctx, core: LogsCore): Pro
   const by = found.user ? userMention(found.user) : LOG.someone, target = found.target ?? "";
   const timeout = found.action === "memberUpdate" ? found.changes?.find(change => change.key === "communication_disabled_until") : undefined;
   const staff = STAFF_ACTIONS[found.action] ?? (timeout ? (timeout.new ? "Timed out" : "Timeout lifted") : null);
-  if (staff && target && settings.logRoles) return entry(ctx, core, guild, { title: LOG.roles, color: COLORS.muted, description: LOG.staffAction(staff, userMention(target), by, found.reason) });
+  if (staff && target && settings.logRoles) return entry(ctx, core, guild, { title: LOG.staffTitle(staff), color: COLORS.muted, description: LOG.staffAction(staff, userMention(target), by, found.reason) });
   if (found.action === "memberRoleUpdate" && settings.logRoles) {
     const lines = (found.changes ?? []).flatMap(change => (Array.isArray(change.new) ? (change.new as Array<{ name?: string }>) : [])
       .map(role => (change.key === "$add" ? LOG.gave(by, userMention(target), role.name ?? "a role") : LOG.took(by, userMention(target), role.name ?? "a role"))));

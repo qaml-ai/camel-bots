@@ -43,16 +43,20 @@ export const REASONS: Readonly<Record<string, string>> = {
   newlinks: "New accounts can't post links yet.",
   words: "It has a word that isn't allowed here.",
   mentions: "It mentions too many people.",
+  everyone: "It uses @everyone or @here.",
   flood: "You sent too many messages too fast.",
   repeats: "You sent the same message again and again.",
   caps: "It's mostly capital letters.",
 };
-export const reasonFor = (rule: { id: string; kind: string; name: string }) => (rule.kind === "ai" ? `It breaks the rule **${rule.name}**.` : REASONS[rule.id] ?? `It breaks the rule **${rule.name}**.`);
+export const reasonFor = (rule: { id: string; kind: string; name: string }, found?: string) =>
+  rule.kind === "ai" ? `It breaks the rule **${rule.name}**.` : rule.id === "mentions" && found?.startsWith("@") ? REASONS.everyone! : REASONS[rule.id] ?? `It breaks the rule **${rule.name}**.`;
 
+/** The first time is forgiven: next time is a strike. In the gentle start the AI's removals are warnings for a few days, so it doesn't say that. */
 export const WARNING_ONLY = "This time it's only a warning. Next time it's a strike.";
+export const WARNING_ONLY_GENTLE = "This time it's only a warning.";
 export const NOTE = {
   removed: (mention: string, reason: string) => `${mention}, I removed your message. ${reason}`,
-  warned: (mention: string, reason: string) => `${mention}, I removed your message. ${reason} ${WARNING_ONLY}`,
+  warned: (mention: string, reason: string, gentle = false) => `${mention}, I removed your message. ${reason} ${gentle ? WARNING_ONLY_GENTLE : WARNING_ONLY}`,
   timedOut: (mention: string, length: string, reason: string) => `${mention}, I removed your message and timed you out for ${length}. ${reason}`,
   scam: (mention: string) => `${mention}, I removed your message and timed you out for 1 day. It has a scam link, so your account may be hacked. Check your DMs.`,
 };
@@ -63,6 +67,16 @@ export function nextStepSentence(next: { at: number; kind: string; ms: number } 
   if (next.kind === "kick") return `At ${next.at} strikes you'll be removed from the server.`;
   if (next.kind === "ban") return `At ${next.at} strikes you'll be banned.`;
   return `At ${next.at} strikes you'll be timed out for ${lengthWords(next.ms)}.`;
+}
+
+/** What an Undo did, for the words that say so. */
+export interface Undone { back: boolean; struck: boolean; lifted: boolean }
+/** "Staff put it back, and the strike is gone." from what happened (empty when nothing did); the first part starts the sentence. */
+function undoneSentence(what: Undone, back: string, struck: string, lifted: string): string {
+  const items = [what.back && back, what.struck && struck, what.lifted && lifted].filter((item): item is string => Boolean(item));
+  if (!items.length) return "";
+  const text = items.length === 1 ? items[0]! : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
+  return `${text[0]!.toUpperCase()}${text.slice(1)}.`;
 }
 
 export const DM = {
@@ -85,8 +99,8 @@ export const DM = {
   /** The follow-up when a ban or kick the member was told of didn't go through. */
   notRemoved: (server: string, ban: boolean) => `Sorry. I told you that you were ${ban ? "banned from" : "removed from"} **${server}**, but it didn't happen. You're still in the server.`,
   strikeRemoved: (server: string, n: number) => `A strike in **${server}** was removed. You have ${n} now.`,
-  undoBack: (server: string) => `Sorry about that. Your message in **${server}** was removed by mistake. Staff put it back, and the strike is gone.`,
-  undoGone: (server: string) => `Sorry about that. Your message in **${server}** was removed by mistake. The strike is gone. You can post it again.`,
+  /** The apology after Undo: only what was true (a strike given, a timeout set by the bot), and whether the message went back. */
+  undone: (server: string, what: Undone) => [`Sorry about that. Your message in **${server}** was removed by mistake.`, undoneSentence(what, "Staff put it back", "the strike is gone", "your timeout is lifted"), what.back ? "" : "You can post it again."].filter(Boolean).join(" "),
   supportTitle: (server: string) => `Someone in ${server} wanted to check on you.`,
   support: ["If you're going through something hard, you don't have to handle it alone.", "You can talk to someone for free, any time. findahelpline.com lists a helpline in your country.", "If you might be in danger right now, call your local emergency number."],
 };
@@ -107,7 +121,7 @@ export const APPEAL = {
   undone: "This was already undone.",
   blocked: (server: string) => `${server} isn't taking appeals from you.`,
   accepted: (server: string) => `**Good news.** The staff of **${server}** accepted your appeal.`,
-  acceptedWhat: { strike: "The strike is gone.", timeout: "Your timeout is lifted.", ban: "You're unbanned. You can join again with an invite.", kick: "You can join again with an invite." },
+  acceptedWhat: { strike: "The strike is gone.", removal: "Your message shouldn't have been removed.", timeout: "Your timeout is lifted.", ban: "You're unbanned. You can join again with an invite.", kick: "You can join again with an invite." },
   kept: (server: string) => `The staff of **${server}** looked at your appeal and kept their decision.`,
   toldDm: "Told them by DM.", toldCheck: "They'll see it when they press Check my appeal.", toldNot: "Couldn't tell them. Their DMs are closed.",
 };
@@ -131,7 +145,16 @@ export const CARD = {
   whyAi: (sure: number, before: number) => `The AI was ${sure}% sure${before ? `, after reading the ${before === 1 ? "message" : `${before} messages`} before it` : ""}.`,
   whyUnsure: (sure: number, line: number) => `The AI was ${sure}% sure. It acts from ${line}%.`,
   whyScam: (site: string, brand?: string) => (brand ? `Found ${site}, which looks like ${brand} but isn't.` : `Found ${site} with a free-gift line.`),
-  whyCode: (rule: string, found: string) => `${rule} caught it (${found}).`,
+  /** Why a built-in check caught it, from what it found: a word, a count, a site. */
+  whyCode: (id: string, rule: string, found: string) => {
+    const reasons: Record<string, string> = {
+      words: `It has the word '${found}'.`, files: `It has the file ${found}.`, invites: `It has an invite to ${found}.`, links: `It has a link to ${found}.`,
+      newlinks: `It has a link to ${found}, from an account made less than 3 days ago, in one of its first messages here.`,
+      mentions: /^@/.test(found) ? `It uses ${found}.` : `It mentions ${found} people.`,
+      flood: `They sent ${found} messages in 8 seconds.`, repeats: `They sent the same message ${found} times in 60 seconds.`, caps: `${found} of its letters are capitals.`,
+    };
+    return found && reasons[id] ? reasons[id]! : `${rule} caught it.`;
+  },
   footer: (n: number, user: string) => `Case ${n} · User ID ${user} · Only staff can press these`,
   unsureDone: (response: string) => `Nothing yet. The message is still up. Remove it ${response}, as the rule says.`,
   safety: (mention: string) => `${mention} may be thinking about hurting themselves. The message is still up, and they weren't told or punished. Someone they trust could reach out in a DM. If they may be in danger right now, their local emergency number is the fastest help.`,
@@ -139,8 +162,12 @@ export const CARD = {
   pingLine: (mentions: string) => `${mentions}, this needs someone now.`,
   staffTitle: (what: string, by: string) => `${what} · by ${by}`,
   handled: { undone: "Undone ·", right: "Right call ·", dismissed: "Dismissed ·", removed: "Removed ·", deleted: "Deleted ·", onIt: "On it ·", accepted: "Accepted ·", kept: "Kept ·" },
-  undoneBy: (who: string, at: number, back: boolean, learns: boolean) =>
-    `Undone by ${who} ${timestamp(at)}. ${back ? "The message is back, the strike is gone" : "The strike is gone"}${learns ? ", and the bot will be a little less strict about this rule." : "."}`,
+  undoneBy: (who: string, at: number, what: Undone, learns: boolean) => {
+    const items = [what.back && "The message is back", what.struck && "the strike is gone", what.lifted && "their timeout is lifted"].filter((item): item is string => Boolean(item));
+    const list = items.join(", ");
+    const less = "the bot will be a little less strict about this rule";
+    return `Undone by ${who} ${timestamp(at)}.${list ? ` ${list}${learns ? `, and ${less}.` : "."}` : learns ? ` The${less.slice(3)}.` : ""}`;
+  },
   handledBy: (who: string, at: number) => `By ${who} ${timestamp(at)}.`,
   already: (who: string) => `Already handled by ${who}.`,
   alreadySent: (who: string) => `Already sent by ${who}.`,

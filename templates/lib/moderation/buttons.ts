@@ -31,23 +31,28 @@ export async function learn(ctx: Ctx, server: Server, rule: Rule | undefined, mo
  * the bot's timeouts gone, the message put back, an apology queued, and (`learns`) the rule taught. Null when someone
  * handled it first; `lost` lists the texts that couldn't go back, for staff.
  */
-export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string }): Promise<{ back: boolean; learned: boolean; lost: string[] } | null> {
+export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string }): Promise<{ back: boolean; struck: boolean; lifted: boolean; learned: boolean; lost: string[] } | null> {
   // A case merged onto a card: the card's own case and all of its cases, whichever of their buttons was pressed.
   const cases = options.merged ? await cardCases(ctx, server.guild, c.card_case || c.case_id) : [c];
   if (!(await handle(ctx, server.guild, cases.map(one => one.case_id), ["open", "right"], options.to ?? "undone", by.id))) return null;
   const { name } = await serverFacts(ctx, server);
-  const done = { back: false, learned: false, lost: [] as string[] };
+  const done = { back: false, struck: false, lifted: false, learned: false, lost: [] as string[] };
   for (const one of cases) {
+    // Only what was true is said: a strike given, a timeout the bot set, a message put back.
+    const was = { back: false, struck: one.strikes > 0 && !one.cleared, lifted: false };
     if (one.timed_out_until > Date.now()) {
       // Only the bot's own timeout: one staff changed since is theirs to keep.
       const now = (await core.member(server.guild, one.user_id).catch(() => null))?.timedOutUntil;
-      if (now === undefined || Math.abs(now - one.timed_out_until) < 60_000) await timeoutMember(ctx, server.guild, { id: one.user_id, name: one.user_name }, 0, auditReason("Undone", by.name, one.case_id));
+      if (now === undefined || Math.abs(now - one.timed_out_until) < 60_000) { await timeoutMember(ctx, server.guild, { id: one.user_id, name: one.user_name }, 0, auditReason("Undone", by.name, one.case_id)); was.lifted = true; }
     }
     const back = await putBack(ctx, one);
-    done.back ||= back === true;
+    was.back = back === true;
+    done.back ||= was.back;
+    done.struck ||= was.struck;
+    done.lifted ||= was.lifted;
     if (typeof back === "string") done.lost.push(back);
     if ((one.kind === "remove" || one.kind === "urgent") && settings.dm) {
-      await core.queue.add(server.guild, "dm", [{ user: one.user_id, message: back === true ? DM.undoBack(name) : DM.undoGone(name), at: Date.now() }], "dm");
+      await core.queue.add(server.guild, "dm", [{ user: one.user_id, message: DM.undone(name, was), at: Date.now() }], "dm");
     }
     if (options.learns && !one.by_id) done.learned = (await learn(ctx, server, server.rules.find(rule => rule.id === one.rule_id), LEARN.undo, { text: one.text, by: by.id, byName: by.name })) || done.learned;
   }
@@ -132,8 +137,8 @@ async function caseButton(event: InteractionEvent, ctx: Ctx, core: ModCore, serv
   if (action === "undo" || action === "back") {
     const done = await undo(ctx, core, server, settings, c, by, { learns: true, merged: action === "undo" });
     if (!done) return already;
-    await markCard(ctx, c, CARD.handled.undone, CARD.undoneBy(userMention(by.id), Date.now(), done.back, done.learned));
-    const text = [CARD.undoneBy("you", Date.now(), done.back, done.learned), ...done.lost, ...(c.kind === "remove" && !c.text ? [CARD.textGone] : [])].join("\n");
+    await markCard(ctx, c, CARD.handled.undone, CARD.undoneBy(userMention(by.id), Date.now(), done, done.learned));
+    const text = [CARD.undoneBy("you", Date.now(), done, done.learned), ...done.lost, ...(c.kind === "remove" && !c.text ? [CARD.textGone] : [])].join("\n");
     const allow = c.rule_id === "words" ? "Allow this word" : c.rule_id === "links" || c.rule_id === "invites" ? "Allow this site" : null;
     return { ...privately(text), ...(allow ? { components: [{ type: "row" as const, components: [{ type: "button" as const, customId: `moderation:allow:${c.case_id}`, label: allow, style: "secondary" as const }] }] } : {}) };
   }

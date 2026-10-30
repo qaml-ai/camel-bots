@@ -576,6 +576,49 @@ test("S6: ROLE_PINGS is off: no mention of roles in the manifest, no Ping a role
   } finally { on.close(); }
 });
 
+// ── Should fix: copy ──
+
+test("S7: Undo says the strike is gone only when there was one, and says what it did lift", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    for (let i = 1; i <= 7; i++) await message(rig, `quick msg ${i} here`, { channel: A });
+    const flood = cases(rig, IDS.bo)[0]!;
+    assert.equal(flood.strikes, 0, "flooding is a timeout, not a strike");
+    rig.exec("delete from core_queue");
+    const undone = await rig.click(`moderation:undo:${flood.case_id}`, { messageId: flood.card_id, user: ADA });
+    assert.match(replyText(undone), /^Undone by you <t:\d+:R>\. The message is back, their timeout is lifted\.$/);
+    assert.match(jobs(rig, "dm").map(job => JSON.parse(job.data).message as string).join("\n"), /Staff put it back, and your timeout is lifted\./);
+    assert.doesNotMatch(JSON.stringify(jobs(rig, "dm")), /strike is gone/);
+  } finally { rig.close(); }
+
+  const deleteOnly = await rigWith();
+  try {
+    decideWith(deleteOnly, {});
+    await message(deleteOnly, "great https://discord.gg/abcdefg", { user: CY });
+    const warned = cases(deleteOnly, IDS.cy)[0]!;
+    assert.equal(warned.strikes, 0, "the first invite is a warning");
+    deleteOnly.exec("delete from core_queue");
+    const run = await deleteOnly.click(`moderation:undo:${warned.case_id}`, { messageId: warned.card_id, user: ADA });
+    assert.doesNotMatch(replyText(run), /strike/);
+  } finally { deleteOnly.close(); }
+});
+
+test("S7: a built-in check's card says why from what it found, and a raw @here says it uses @here", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const words = await message(rig, "you absolute r3tard", { user: CY });
+    assert.equal(field(cards(words)[0], "Why"), "It has the word 'retard'.");
+    let last: Run | undefined;
+    for (let i = 1; i <= 7; i++) last = await message(rig, `quick msg ${i} here`, { channel: A });
+    assert.equal(field(cards(last!)[0], "Why"), "They sent 7 messages in 8 seconds.");
+    const here = await message(rig, "is anyone @here up for ranked?", { user: newAccount(400, "Eve"), channel: B });
+    assert.equal(notes(here)[0]?.replace(/^<@\d+>, /, ""), "I removed your message. It uses @everyone or @here. This time it's only a warning. Next time it's a strike.");
+    assert.equal(field(cards(here)[0], "Why"), "It uses @everyone or @here.".replace("@everyone or ", ""), "the card says what it found");
+  } finally { rig.close(); }
+});
+
 const RAID_LINE = "free robux for the first 100 members https://robux-free.example/join";
 const raidRows = (rig: TemplateRig) => rig.query<{ state: string; raiders: string }>("select state, raiders from moderation_raids");
 

@@ -118,7 +118,7 @@ for (const ids of [["logs"], ["moderation", "logs"]]) {
       await rig.member("join", { user: { id: snowflake(2 * DAY), name: "Newbie" } });
       await rig.member("join", { user: CY });
       const lines = embeds(await flushed(rig)).map(embed => `${embed.title}: ${embed.description}`);
-      assert.deepEqual(lines.slice(0, 2), [`Roles changed: <@${IDS.ada}> gave <@${IDS.bo}> **Helper**.`, `Roles changed: Banned in Discord. <@${IDS.cy}>, by <@${IDS.ada}>, who said 'spamming'.`]);
+      assert.deepEqual(lines.slice(0, 2), [`Roles changed: <@${IDS.ada}> gave <@${IDS.bo}> **Helper**.`, `Member banned: Banned in Discord. <@${IDS.cy}>, by <@${IDS.ada}>, who said 'spamming'.`]);
       assert.match(lines[2] ?? "", /^Joined: <@\d+> Newbie · account made 2 days ago$/);
       assert.equal(lines.length, 3, "an old account's join isn't logged by default");
       if (!alone) {

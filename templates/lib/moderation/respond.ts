@@ -31,7 +31,7 @@ export const refusalWords = (refusal: Refusal, channel: string) =>
   refusal.why === "permission" ? DONE.noDelete(channelMention(channel)) : refusal.why === "held" ? DONE.heldBack : refusal.text;
 
 /** What a response comes to now. */
-type Plan = { delete: boolean; strikes: number; timeoutMs: number; warned: boolean; card: CardKind | null; unsure: boolean };
+type Plan = { delete: boolean; strikes: number; timeoutMs: number; warned: boolean; card: CardKind | null; unsure: boolean; gentle?: boolean };
 
 async function planFor(ctx: Ctx, server: Server, hit: Hit, raid: Raid | null): Promise<Plan> {
   const { rule, verdict, message } = hit;
@@ -45,7 +45,7 @@ async function planFor(ctx: Ctx, server: Server, hit: Hit, raid: Raid | null): P
   if (rule.response === "timeout") return { ...plan, timeoutMs: rule.timeoutFor };
   plan.strikes = rule.response === "strike2" ? 2 : 1;
   const gentle = rule.kind === "ai" && !GENTLE.strikes && gentleUntil(server) > 0;
-  if (gentle || (rule.firstFree && !raid && !(await hadCase(ctx, server.guild, message.user.id, rule.id)))) return { ...plan, strikes: 0, warned: true };
+  if (gentle || (rule.firstFree && !raid && !(await hadCase(ctx, server.guild, message.user.id, rule.id)))) return { ...plan, strikes: 0, warned: true, gentle };
   return plan;
 }
 
@@ -74,7 +74,7 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
   let refusal: Refusal | null = deleted?.refusal ?? null;
   if (plan.delete && !deleted) {
     const kind = rule.id === "scam" ? "scam" : raid ? "raid" : "normal";
-    refusal = (await deleteMessages(ctx, server, new Map([[message.channel, [message.id]]]), auditReason(fitText(reasonFor(rule), 300), null), kind)).refusal;
+    refusal = (await deleteMessages(ctx, server, new Map([[message.channel, [message.id]]]), auditReason(fitText(reasonFor(rule, hit.found?.found), 300), null), kind)).refusal;
   }
   if (plan.delete && refusal && refusal.why !== "busy" && refusal.why !== "rate" && refusal.why !== "gone") {
     // Not deleted: no strike or timeout; staff are asked instead, with why.
@@ -83,14 +83,14 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     Object.assign(plan, { delete: false, strikes: 0, timeoutMs: 0, warned: false, card: "unsure", unsure: true });
   } else if (refusal && refusal.why !== "gone") {
     // camel's rate (or a backlog): it is tried again from the queue, and the card says so (the rate, with where to raise it).
-    await core.queue.add(guild, "delete", [{ channel: message.channel, ids: [message.id], reason: reasonFor(rule) }], "delete");
+    await core.queue.add(guild, "delete", [{ channel: message.channel, ids: [message.id], reason: reasonFor(rule, hit.found?.found) }], "delete");
     if (refusal.why === "rate") done.push(refusal.text);
   }
   const caseId = await newCase(ctx, guild, {
     user_id: message.user.id, user_name: message.user.name, user_avatar: message.user.avatar ?? "", kind: plan.card === "safety" ? "safety" : plan.unsure ? "unsure" : rule.id === "minors" ? "urgent" : "remove",
     rule_id: rule.id, strikes: plan.strikes, channel_id: message.channel, message_id: message.id, reply_to: message.replyTo, text: message.text,
     files: message.files.length ? JSON.stringify(message.files) : "", score: hit.verdict?.sure ?? 0, status: "open", at: message.at,
-    reason: reasonFor(rule),
+    reason: reasonFor(rule, hit.found?.found),
   });
   if (plan.delete) done.unshift(refusal?.why === "gone" ? DONE.theyDeleted : DONE.deleted);
   if (rule.id === "scam" && plan.delete) {
@@ -112,10 +112,10 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
   if (plan.timeoutMs) {
     const longer = (await core.member(guild, message.user.id).catch(() => null))?.timedOutUntil ?? 0;
     if (longer < Date.now() + plan.timeoutMs) {
-      const refused = await timeoutMember(ctx, guild, message.user, plan.timeoutMs, auditReason(reasonFor(rule), null, caseId));
+      const refused = await timeoutMember(ctx, guild, message.user, plan.timeoutMs, auditReason(reasonFor(rule, hit.found?.found), null, caseId));
       if (!refused) { timedOutUntil = Date.now() + plan.timeoutMs; done.push(step?.kind === "timeout" ? DONE.step(active, `timed out for ${lengthWords(step.ms)}`) : DONE.timedOut(lengthWords(plan.timeoutMs))); }
       else if (refused.why === "rate" || refused.why === "busy") {
-        await core.queue.add(guild, "timeout", [{ user: message.user.id, ms: plan.timeoutMs, reason: reasonFor(rule) }], "moderation");
+        await core.queue.add(guild, "timeout", [{ user: message.user.id, ms: plan.timeoutMs, reason: reasonFor(rule, hit.found?.found) }], "moderation");
         if (refused.why === "rate") done.push(refused.text);
       }
       else {
@@ -156,8 +156,8 @@ async function notice(ctx: Ctx, core: ModCore, guild: string, hit: Hit, plan: Pl
   const { rule, message } = hit;
   if (await core.cooldown(guild, message.user.id, "notice", NOTICE_COOLDOWN.member)) return false;
   if (await core.cooldown(guild, message.channel, "notice-channel", NOTICE_COOLDOWN.channel)) return false;
-  const mention = userMention(message.user.id), reason = reasonFor(rule);
-  const text = rule.id === "scam" && timedOutUntil ? NOTE.scam(mention) : plan.warned ? NOTE.warned(mention, reason)
+  const mention = userMention(message.user.id), reason = reasonFor(rule, hit.found?.found);
+  const text = rule.id === "scam" && timedOutUntil ? NOTE.scam(mention) : plan.warned ? NOTE.warned(mention, reason, plan.gentle === true)
     : timedOutUntil ? NOTE.timedOut(mention, lengthWords(plan.timeoutMs), reason) : NOTE.removed(mention, reason);
   try {
     const { id } = await ctx.discord.send(message.channel, text);
@@ -176,7 +176,7 @@ export const appealRow = (guild: string, caseId: number): Row => ({ type: "row",
 async function queueDm(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, caseId: number, hit: Hit, facts: { strikes: number; step: Step | null; timedOutUntil: number; steps: Step[] }): Promise<void> {
   const { rule, message } = hit;
   const { name } = await serverFacts(ctx, server);
-  const reason = reasonFor(rule);
+  const reason = reasonFor(rule, hit.found?.found);
   let embed: Embed;
   if (rule.id === "scam") embed = { title: DM.scamTitle(name), description: DM.scam.join("\n") };
   else if (facts.step?.kind === "timeout" && facts.timedOutUntil) {
@@ -201,7 +201,7 @@ async function cardFor(ctx: Ctx, server: Server, hit: Hit, c: Case, kind: CardKi
   const strikes = facts.strikes || (await activeStrikes(ctx, guild, message.user.id, 30 * 86_400_000));
   const sure = Math.round((verdict?.sure ?? 0) * 100);
   const why = verdict ? (verdict.act ? CARD.whyAi(sure, verdict.before) : CARD.whyUnsure(sure, Math.round(actLine(rule, server) * 100)))
-    : (rule.id === "scam" || rule.id === "scamline") && found ? CARD.whyScam(found.found, found.site) : CARD.whyCode(rule.name, found?.found ?? "");
+    : (rule.id === "scam" || rule.id === "scamline") && found ? CARD.whyScam(found.found, found.site) : CARD.whyCode(rule.id, rule.name, found?.found ?? "");
   const color = kind === "unsure" ? COLORS.warn : kind === "safety" ? 0x9b59b6 : kind === "urgent" || kind === "minorsHeld" ? 0x992d22 : COLORS.bad;
   const title = kind === "unsure" ? CARD.unsure(rule.name) : kind === "safety" ? CARD.checkOn(escapeMarkdown(message.user.name)) : kind === "urgent" || kind === "minorsHeld" ? CARD.urgent(rule.name)
     : facts.timedOutUntil ? CARD.removedTimedOut(rule.name) : CARD.removed(rule.name);

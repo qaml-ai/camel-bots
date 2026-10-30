@@ -15,7 +15,7 @@ export const LOG = {
   deleted: "Message deleted", edited: "Message edited", bulk: (n: number, channel: string) => `${n} messages deleted in ${channel}`,
   goTo: (link: string) => `[Go to it](${link})`,
   joined: "Joined", left: "Left", joinLine: (who: string, made: number) => `${who} · account made ${agoWords(Date.now() - made)}`,
-  roles: "Roles changed", gave: (by: string, to: string, role: string) => `${by} gave ${to} **${role}**.`, took: (by: string, from: string, role: string) => `${by} took **${role}** from ${from}.`,
+  roles: "Roles changed", staffTitle: (what: string) => `Member ${what.toLowerCase()}`, gave: (by: string, to: string, role: string) => `${by} gave ${to} **${role}**.`, took: (by: string, from: string, role: string) => `${by} took **${role}** from ${from}.`,
   staffAction: (what: string, who: string, by: string, reason: string | null) => `${what} in Discord. ${who}, by ${by}${reason ? `, who said '${reason}'` : ""}.`,
   server: (what: string, name: string, by: string) => `${what}. ${name}, by ${by}.`,
   someone: "someone",
