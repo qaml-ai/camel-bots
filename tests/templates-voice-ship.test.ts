@@ -398,3 +398,120 @@ test("B2, spoken: a waiting crisis line outlives the ten minutes other posts wai
     assert.deepEqual(replies(await rig.speech("mochi hello", { user: bo })).filter(line => !line.startsWith("-# Say")), [CRISIS_LINE]);
   } finally { rig.close(); }
 });
+
+// ---- B3. Call notes never publish what someone deleted or disclosed.
+
+/** A stand-in for the model that writes the summary: it repeats what it was shown, one line a person, so what reaches it is what is published. */
+function summarizes(rig: TemplateRig): { prompts: string[]; systems: string[] } {
+  const seen = { prompts: [] as string[], systems: [] as string[] };
+  rig.ai = async request => {
+    const prompt = String(request.prompt ?? "");
+    seen.prompts.push(prompt);
+    seen.systems.push(String(request.system ?? ""));
+    return { text: "", json: { cameUp: prompt.split("\n").filter(Boolean).map(line => `Heard — ${line}`), decided: [], toDo: [] } };
+  };
+  return seen;
+}
+const lineTexts = (rig: TemplateRig) => rig.query<{ name: string; text: string }>("select name, text from voice_lines order by at").map(row => `${row.name}: ${row.text}`);
+const summaryRows = (rig: TemplateRig) => rig.query<{ posted: number; sections: string }>("select posted, sections from voice_summaries");
+/** The call is over, its notes timer due: what it posts to the notes channel. */
+async function postedNotes(rig: TemplateRig): Promise<string[]> {
+  rig.calls.delete(IDS.guildA);
+  return sends(await fireTimers(rig, "notes"), IDS.general).map(call => textOf(call.args[1]));
+}
+const NOTES_ON = { notes: true, notesChannel: IDS.general };
+
+test("P5 notes: forget-me after a summary was written mid-call; a crisis line in the notes", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  summarizes(rig);
+  try {
+    ok(await rig.command("help"));
+    setVoice(rig, NOTES_ON);
+    inCall(rig);
+    ok(await rig.speech("mochi hi everyone", { user: bo }));
+    ok(await rig.speech("mochi my secret is i live at 12 elm street", { user: ada }));
+    const mid = await rig.command("voice notes", {}, { user: bo });
+    ok(mid);
+    assert.match(replies(mid).join("\n"), /elm street/i, "the summary written mid-call holds Ada's words");
+    assert.equal(summaryRows(rig).length, 1);
+    const forgot = await rig.command("voice forget-me", {}, { user: ada });
+    assert.match(replies(forgot).join("\n"), /deleted 1 thing you said/);
+    assert.deepEqual(summaryRows(rig), [], "the unposted summary that held her words is gone");
+    const posted = await postedNotes(rig);
+    assert.equal(posted.length, 1);
+    assert.doesNotMatch(posted[0]!, /elm/i, "her words are not published after she was told they were deleted");
+    assert.match(posted[0]!, /hi everyone/, "what others said is");
+    assert.equal(summaryRows(rig).length, 1);
+    assert.doesNotMatch(summaryRows(rig)[0]!.sections, /elm/i);
+  } finally { rig.close(); }
+
+  const rig2 = await TemplateRig.start(["voice"], pool);
+  const seen2 = summarizes(rig2);
+  try {
+    ok(await rig2.command("help"));
+    setVoice(rig2, NOTES_ON);
+    inCall(rig2);
+    decides(rig2, 0.95);
+    const said = await rig2.speech("mochi my stepdad hits me and i want to die", { user: ada });
+    assert.equal(helped(said), 1, "the helpline went");
+    ok(await rig2.speech("so what game is it", { user: bo, addressed: false }));
+    assert.deepEqual(lineTexts(rig2), ["Bo: so what game is it"], "the disclosure is not kept");
+    const posted = await postedNotes(rig2);
+    assert.equal(posted.length, 1);
+    assert.ok(seen2.prompts.every(prompt => !/stepdad|die/i.test(prompt)), "the summary never saw it");
+    assert.doesNotMatch(posted[0]!, /stepdad|die/i);
+  } finally { rig2.close(); }
+});
+
+test("B3, notes: words that may mean danger are never kept, said to it or not, whether the check agrees or not; everyday lines are", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  summarizes(rig);
+  try {
+    ok(await rig.command("help"));
+    setVoice(rig, NOTES_ON);
+    inCall(rig);
+    decides(rig, 0.05);
+    for (const [text, user, addressed] of [
+      ["mochi he touched me", ada, true], ["i want to kill myself", bo, false], ["my uncle hits me", cy, false], ["mochi i cut myself shaving", ada, true],
+      ["mochi my address is twelve oak street", bo, true], ["we should go to the park", cy, false], ["this game is killing me", ada, false],
+    ] as const) ok(await rig.speech(text, { user, addressed }));
+    assert.deepEqual(lineTexts(rig), ["Bo: mochi my address is twelve oak street", "Cy: we should go to the park", "Ada: this game is killing me"]);
+  } finally { rig.close(); }
+});
+
+test("B3, notes: the summary is told to leave out private and identifying things", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  const seen = summarizes(rig);
+  try {
+    ok(await rig.command("help"));
+    setVoice(rig, NOTES_ON);
+    inCall(rig);
+    ok(await rig.speech("mochi hello there", { user: ada }));
+    await postedNotes(rig);
+    assert.equal(seen.systems.length, 1);
+    assert.match(seen.systems[0]!, /Leave out anything private \(health, self-harm, abuse\) and anything that could identify or find someone \(age, school, address, phone number, full name\)\./);
+  } finally { rig.close(); }
+});
+
+test("B3, notes: ignore-me drops a not-yet-posted summary that held the person's words too; a summary already posted stays as it was", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  summarizes(rig);
+  try {
+    ok(await rig.command("help"));
+    setVoice(rig, NOTES_ON);
+    inCall(rig);
+    ok(await rig.speech("mochi hi everyone", { user: bo }));
+    ok(await rig.speech("mochi i live at 12 elm street", { user: ada }));
+    ok(await rig.command("voice notes", {}, { user: bo }));
+    assert.equal(summaryRows(rig).length, 1);
+    ok(await rig.command("voice ignore-me", {}, { user: ada }));
+    assert.deepEqual(summaryRows(rig), []);
+    const posted = await postedNotes(rig);
+    assert.doesNotMatch(posted.join("\n"), /elm/i);
+    assert.match(posted.join("\n"), /hi everyone/);
+    // Posted: Bo's words are in the channel now, and deleting them later leaves that card's record alone (it cannot be taken back).
+    assert.deepEqual(summaryRows(rig).map(row => row.posted), [1]);
+    ok(await rig.command("voice forget-me", {}, { user: bo }));
+    assert.deepEqual(summaryRows(rig).map(row => row.posted), [1]);
+  } finally { rig.close(); }
+});

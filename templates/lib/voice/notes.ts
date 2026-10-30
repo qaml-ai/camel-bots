@@ -17,7 +17,8 @@ export const NOTES_TIMER = "notes";
 const PROMPT = "You write short notes of a Discord voice call from its transcript, which is speech-to-text, so some words are wrong. " +
   'Answer with JSON: {"cameUp": [], "decided": [], "toDo": []}. cameUp: the main things talked about, one short line each, 6 at most. ' +
   'decided: what people agreed on. toDo: what someone said they would do, each with who ("Ana: book the room"). ' +
-  "Leave a list empty when nothing fits it. Only what was said: no guesses, no advice.";
+  "Leave a list empty when nothing fits it. Only what was said: no guesses, no advice. " +
+  "Leave out anything private (health, self-harm, abuse) and anything that could identify or find someone (age, school, address, phone number, full name).";
 
 /** A call record's summary as kept: its card's parts, and the last line it covers (a later line means it's written again). */
 interface Summary { channel_id: string; ended_at: number; people: number; minutes: number; sections: string; posted: number; written_at: number }
@@ -40,8 +41,14 @@ export async function dropLines(ctx: Ctx, guild: string): Promise<void> {
   await ctx.sql.exec("delete from voice_summaries where guild_id = ?", guild);
 }
 
-/** What one person said, kept for call notes (`voice forget-me`, `voice ignore-me`): how many lines went. */
+/**
+ * What one person said, kept for call notes (`voice forget-me`, `voice ignore-me`): how many lines went. A summary of a
+ * call they spoke in that is written but not posted yet (`voice notes` mid-call) holds what they said, so it goes
+ * too, and is written again from what is left when it is due.
+ */
 export async function dropLinesOf(ctx: Ctx, guild: string, user: string): Promise<number> {
+  await ctx.sql.exec(
+    "delete from voice_summaries where guild_id = ? and posted = 0 and started in (select started from voice_lines where guild_id = ? and user_id = ?)", guild, guild, user);
   return (await ctx.sql.exec("delete from voice_lines where guild_id = ? and user_id = ?", guild, user)).changes;
 }
 
