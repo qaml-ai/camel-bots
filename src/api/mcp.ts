@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { endUserCredit, type AgentInput } from "@camelai/run";
+import type { AgentInput } from "@camelai/run";
 import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { resumeId } from "../app/builder-dm.ts";
 import { REFUSAL_MESSAGE, providerRefusal } from "../app/refusal.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, capReached, led, type Builder } from "./builder.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, led, type Builder } from "./builder.ts";
 import { creditRefused, creditStopped, refusedAtStart } from "../app/credits.ts";
 import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
@@ -154,13 +154,10 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   const turnWaitMs = config.turnWaitMs ?? 40_000;
   const origin = new URL(publicUrl).origin;
 
-  /**
-   * camel-builder's day used up, as camelRun said why (`reason`): with paid credits on, and not at the day's cap (when
-   * buying doesn't help until midnight UTC), where credits are bought follows: the store, a link that opens anywhere.
-   */
-  const withStore = (text: string, reason: string | null | undefined) =>
-    paidCredits && !capReached(reason) ? `${text} Credits are bought in Discord, in camelBot's store: ${storeUrl(paidCredits.applicationId)}` : text;
-  const dayUsed = (reason: string | null | undefined) => withStore(builderDayUsed(paidCredits, reason, builder.limits.dailyUsd), reason);
+  /** camel-builder's day used up: with paid credits on, the store follows, a link that opens anywhere. */
+  const withStore = (text: string) =>
+    paidCredits ? `${text} Credits are bought in Discord, in camelBot's store: ${storeUrl(paidCredits.applicationId)}` : text;
+  const dayUsed = () => withStore(builderDayUsed(paidCredits, builder.limits.dailyUsd));
 
   /** The person's bot named `ref` (its id, or its name with or without @). */
   const botOf = async (owner: Owner, ref: string) => {
@@ -396,7 +393,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       // monthly cap) is not the person's day: it fails as before, with nothing to buy.
       const result = record.outcome?.result;
       if (paidCredits && (creditStopped(result) || refusedAtStart(record.outcome?.error) === "budget")) {
-        return { requestId, status: "done", reply: reply ?? "", ...await presentedFiles(agent, result), note: dayUsed(endUserCredit(result)?.reason) };
+        return { requestId, status: "done", reply: reply ?? "", ...await presentedFiles(agent, result), note: dayUsed() };
       }
       const failed = record.status === "failed" || record.outcome?.error || record.outcome?.result?.error;
       if (failed && providerRefusal(record.outcome?.result?.error)) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: REFUSAL_MESSAGE };
@@ -416,7 +413,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     let agent = await builder.ensureAgent(owner.id);
     const refused = await builder.admit(owner.id, agent, "mcp");
     // Builder.admit's two refusals: its rate ("That's N messages in M minutes"), else the day's credits.
-    if (refused) throw new ToolError(refused.credit ? withStore(refused.text, refused.credit) : refused.text, refused.credit ? "credits" : "rate");
+    if (refused) throw new ToolError(refused.credit ? withStore(refused.text) : refused.text, refused.credit ? "credits" : "rate");
     // Other keys are hidden, and the message goes on without them; the person is told (the conversation still has them).
     const masked = maskSecrets(raw, { discordTokens: false });
     const text = masked.text;
@@ -443,7 +440,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const status = (error as { status?: number }).status;
       console.error(JSON.stringify({ type: "mcp_builder_send_failed", owner: owner.id, status, error: (error as Error).message }));
       // camelRun's end-user credit (src/app/credits.ts): the person's camel-builder day is used.
-      if (creditRefused(error)) throw new ToolError(dayUsed(endUserCredit(error)?.reason), "credits");
+      if (creditRefused(error)) throw new ToolError(dayUsed(), "credits");
       throw new ToolError(status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
         : status === 429 ? "camel-builder is busy; try again in a moment." : "camel-builder couldn't be reached. Try again in a minute.", status === 402 ? "service_limit" : status === 429 ? "busy" : "unreachable");
     }

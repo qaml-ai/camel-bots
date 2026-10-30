@@ -276,9 +276,8 @@ export const DAILY_LIMIT_MESSAGE = "camel-builder's own daily limit (separate fr
 export type ChatCredits = { store: string } | null;
 
 /**
- * What the chat says then with paid credits on, with a link to buy credits (Discord's store, in a new tab). The chat's
- * history doesn't say why camelRun stopped it (free AI used up, or the day's cap of paid spend), and the balance now
- * can't tell: so words true of both.
+ * What the chat says when camelRun's end-user credit stopped it, with paid credits on and a link to buy credits
+ * (Discord's store, in a new tab).
  */
 export function freeAiUsedMessage(credits: NonNullable<ChatCredits>): string {
   return `camel-builder's AI for today is used up. It comes back at midnight UTC, or [buy credits](${credits.store}) to keep going.`;

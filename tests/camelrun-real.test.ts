@@ -20,6 +20,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { CamelRunAi } from "../src/app/ai.ts";
+import { EndUserCredits } from "../src/app/credits.ts";
 import { Agents } from "@camelai/run";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { runSmoke } from "../src/ops/smoke.ts";
@@ -212,6 +213,17 @@ test("a node runs a bot's agent turn, its tool and ctx.ai through camelRun's rea
     for (let i = 0; i < 600 && model.bodies.length === before; i++) await new Promise(resolve => setTimeout(resolve, 50));
     const offered = (model.bodies[before]?.tools ?? []).map((entry: any) => entry.function?.name as string);
     assert.ok(offered.some((name: string) => name.endsWith("lookup_order")), `a preview's first request offers its tool: ${JSON.stringify(offered)}\ncamelRun's log: ${camelRun.logs.slice(-30).join("\n")}`);
+
+    // Paid settings reach camelRun: no daily limit, and only camel-builder and bots may spend the balance.
+    const credits = new EndUserCredits({ db: node.db, camelRun: { url: camelRun.url, apiKey: TOKEN }, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 10 });
+    await endUsers.configure(credits.paidSettings());
+    await endUsers.grant("paid-settings", { amount: 25_000_000, key: "paid-settings-grant" });
+    const paid = await endUsers.get("paid-settings", { buckets: ["builder", "bot:x", "other"] });
+    assert.equal(paid.dailyLimit, null);
+    assert.equal(paid.balance, 25_000_000);
+    assert.equal(paid.available, paid.balance);
+    const paidLimit = (bucket: string) => paid.today.buckets.find(entry => entry.bucket === bucket)?.paidLimit;
+    assert.deepEqual(["builder", "bot:x", "other"].map(paidLimit), [1_000_000_000_000, 1_000_000_000_000, 0]);
   } catch (error) {
     console.error(camelRun.logs.slice(-40).join("\n"));
     throw error;
