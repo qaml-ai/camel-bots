@@ -11,7 +11,7 @@ import { actLine, gentleUntil, rowOf, saveRow, type Server, type Rule } from "./
 import type { Found } from "./checks.ts";
 import { accountMadeAt } from "./checks.ts";
 import type { Verdict } from "./ai.ts";
-import { auditReason, byChannel, deleteMessages, deletesNow, orNull, removeMember, removalsNow, tell, timeoutMember, type Refusal } from "./act.ts";
+import { auditReason, byChannel, deleteMessages, deletesNow, removeMember, removalsNow, tell, timeoutMember, type Refusal } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor, type Step } from "./strikes.ts";
 import { armSummary, describe, dropCase, flaggedCount, getCase, messageLink, newCase, noteOnCard, postCard, serverFacts, type Case, type CardKind, type CardNotes } from "./cases.ts";
 import { messagesOf } from "./store.ts";
@@ -116,7 +116,8 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
   const raider = raided && plan.card === null && plan.timeoutMs > 0;
   if (raider && (await noteRaider(ctx, core, guild, message.user.id, plan.delete))) plan.timeoutMs = 0;
   if (plan.timeoutMs) {
-    const longer = (await orNull(core.member(guild, message.user.id)))?.timedOutUntil ?? 0;
+    // A busy read goes on without too: the message is deleted already, so its case and strike must stand.
+    const longer = (await core.member(guild, message.user.id).catch(() => null))?.timedOutUntil ?? 0;
     if (longer < Date.now() + plan.timeoutMs) {
       const refused = await timeoutMember(ctx, guild, message.user, plan.timeoutMs, auditReason(reasonFor(rule, hit.found?.found), null, caseId));
       if (!refused) { timedOutUntil = Date.now() + plan.timeoutMs; done.push(step?.kind === "timeout" ? DONE.step(active, `timed out for ${lengthWords(step.ms)}`) : DONE.timedOut(lengthWords(plan.timeoutMs))); }

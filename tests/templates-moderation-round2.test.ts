@@ -10,6 +10,10 @@ import {
   notes, pastStrike, pool, replyText, rigWith, rowValue, send, setRow, skip,
 } from "./templates-moderation-rig.ts";
 
+const raidOn = (rig: TemplateRig) => rig.exec("insert into core_settings (guild, module, value) values (?, 'core.raid', ?) on conflict (guild, module) do update set value = excluded.value",
+  IDS.guildA, JSON.stringify({ on: { since: Date.now(), until: Date.now() + HOUR, by: "verification", reason: "x" } }));
+const BUSY = "Discord rate limited this request (try it again later)";
+
 // ── Blockers ──
 
 test("B1 (W1): a server's own words don't read across ordinary sentences; letters spelled out with a gap after each are still caught", { skip, timeout: 60_000 }, async () => {
@@ -71,3 +75,21 @@ test("B3 (W3b): a batch of 30 hits in 30 channels, from members with a strike ea
     assert.equal(calls(first, "timeout").length + calls(second, "timeout").length + jobs(rig, "timeout").length, 30);
   } finally { rig.close(); }
 });
+
+// ── Should fix ──
+
+test("S1 (W2): a busy member read after the delete leaves the case, the strike and the timeout standing", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    raidOn(rig);
+    const raider = newAccount(2, "Spammy");
+    rig.refusals.set(`fetchMember:${raider.id}`, BUSY);
+    const run = await message(rig, "you absolute retard", { user: raider });
+    assert.equal(deletedIds(run).length, 1);
+    const mine = cases(rig, raider.id);
+    assert.deepEqual(mine.map(c => c.rule_id), ["words"], "the case was written");
+    assert.equal(calls(run, "timeout").length + jobs(rig, "timeout").length, 1, "and the day's timeout was given or queued");
+  } finally { rig.close(); }
+});
+// END
