@@ -5,7 +5,7 @@
 // redone names the same winners. Also here: `end`, `reroll`, cancelling, a deleted post, and the purge.
 import type { CommandEvent, Ctx, InteractionEvent, Message } from "camel-bots";
 import { card, errorText, escapeMarkdown, isBusy, privately, userMention } from "../core/index.ts";
-import { BUSY_RETRY_MS, ENTRIES_KEPT_MS, GIVEAWAYS_DM, LOG, MAX_SKIPS, MAX_TRIES, RETRY_MS, SHORT_RETRY_MS, SHORT_RUN_MS, TEXT } from "./config.ts";
+import { BUSY_RETRY_MS, BUSY_WARN_MS, ENTRIES_KEPT_MS, GIVEAWAYS_DM, LOG, MAX_SKIPS, MAX_TRIES, RETRY_MS, SHORT_RETRY_MS, SHORT_RUN_MS, TEXT } from "./config.ts";
 import type { GiveawaySettings, GiveawaysCore } from "./settings.ts";
 import {
   dropEntriesAndDraws, getGiveaway, newest, pickEntry, poolTickets, purgeEntries, replaceWinner, restoreWinners, saveDrawn, setClaimBy, updateGiveaway, winnersOf,
@@ -39,7 +39,8 @@ export async function runRound(ctx: Ctx, core: GiveawaysCore, guild: string, num
   try {
     if (g.step === "draw") {
       const drawn = await drawStep(ctx, core, g, s);
-      if (drawn !== "drawn") return later(core, g, drawn === "busy" ? BUSY_RETRY_MS : SHORT_RETRY_MS);
+      if (drawn === "busy") return waiting(ctx, core, g, BUSY_RETRY_MS);
+      if (drawn !== "drawn") return later(core, g, SHORT_RETRY_MS);
       g = await setStep(ctx, g, "post");
     }
     if (g.step === "post") {
@@ -52,13 +53,13 @@ export async function runRound(ctx: Ctx, core: GiveawaysCore, guild: string, num
         return "stopped";
       }
       // Discord said wait: the post still shows Join, so the step stays and goes on later.
-      if (edited === "busy") return later(core, g, BUSY_RETRY_MS);
+      if (edited === "busy") return waiting(ctx, core, g, BUSY_RETRY_MS);
       g = await setStep(ctx, g, "commit");
     }
     if (g.step === "commit") g = await commitStep(ctx, core, g, s);
     if (g.step === "announce") {
       if (timeIsShort(core)) return later(core, g);
-      if ((await announceStep(ctx, core, g, s)) === "busy") return "later";
+      if ((await announceStep(ctx, core, g, s)) === "busy") return waiting(ctx, core, g, RETRY_MS);
       g = await setStep(ctx, g, "log");
     }
     if (timeIsShort(core)) return later(core, g);
@@ -66,8 +67,8 @@ export async function runRound(ctx: Ctx, core: GiveawaysCore, guild: string, num
     const file = g.round === 1 && s.logChannel ? await entriesFile(ctx, g) : undefined;
     const stop = (await stoppedAtCap(ctx, g, winners)) ? LOG.stopped(number, MAX_SKIPS, core.command("reroll")) : null;
     const logged = await staffLog(core, guild, s, roundLines(g, s, winners, Date.now(), stop), file);
-    if (logged && !logged.ok && logged.problem === "busy") return "later";
-    await updateGiveaway(ctx, g, { step: "", tries: 0 });
+    if (logged && !logged.ok && logged.problem === "busy") return waiting(ctx, core, g, RETRY_MS);
+    await updateGiveaway(ctx, g, { step: "", tries: 0, busy_since: 0 });
     await core.timers.cancel(endTimer(g));
     await core.problem(guild, `draw-${number}`, null);
     return "done";
@@ -94,6 +95,17 @@ async function setStep(ctx: Ctx, g: Giveaway, step: Step): Promise<Giveaway> {
 async function later(core: GiveawaysCore, g: Giveaway, after = SHORT_RETRY_MS): Promise<RoundEnd> {
   await core.timers.set({ ...endTimer(g), when: after });
   return "later";
+}
+
+/**
+ * Stopped because Discord said wait (a rate cap): nothing is a failure, and the round goes on `after` ms on. One that has
+ * waited BUSY_WARN_MS shows in /settings (the end of the round clears it), and goes on trying.
+ */
+async function waiting(ctx: Ctx, core: GiveawaysCore, g: Giveaway, after: number): Promise<RoundEnd> {
+  const now = Date.now();
+  if (!g.busy_since) await updateGiveaway(ctx, g, { busy_since: now });
+  else if (now - g.busy_since >= BUSY_WARN_MS) await core.problem(g.guild_id, `draw-${g.number}`, TEXT.problemBusy(g.number, core.command("end")));
+  return later(core, g, after);
 }
 
 /** A step threw: logged, counted, retried in 2 minutes (set already), and after MAX_TRIES shown in /settings. */
@@ -278,7 +290,7 @@ export async function endCommand(event: CommandEvent, ctx: Ctx, core: GiveawaysC
 export async function startRedraw(ctx: Ctx, core: GiveawaysCore, g: Giveaway, olds: readonly string[], why: "replaced" | "expired", by: string): Promise<RoundEnd> {
   const round = g.round + 1;
   for (const old of olds) await replaceWinner(ctx, g, old, why, round);
-  await updateGiveaway(ctx, g, { round, step: "draw", tries: 0, round_by: by, ...(why === "expired" ? { redraws: g.redraws + 1 } : {}) });
+  await updateGiveaway(ctx, g, { round, step: "draw", tries: 0, busy_since: 0, round_by: by, ...(why === "expired" ? { redraws: g.redraws + 1 } : {}) });
   return runRound(ctx, core, g.guild_id, g.number);
 }
 

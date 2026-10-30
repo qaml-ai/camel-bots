@@ -71,7 +71,7 @@ export async function startCommand(event: CommandEvent, ctx: Ctx, core: Giveaway
     guild_id: guild, number: count.next, channel_id: channel, message_id: "", host_id: event.user.id, host_name: event.user.name,
     prize: options.prize, about: options.about, winners: options.winners, role_id: options.role, level: options.level ?? 0, ping_role: ROLE_PINGS ? s.pingRole : null,
     status: "running", starts_at: now, ends_at: end.at, ended_at: null, ended_by: "", late_ms: 0, entries: 0, tickets: 0,
-    shown_entries: 0, shown_at: now, seed: newSeed(), round: 0, step: "", tries: 0, redraws: 0, round_by: "",
+    shown_entries: 0, shown_at: now, seed: newSeed(), round: 0, step: "", tries: 0, redraws: 0, round_by: "", busy_since: 0,
   };
   // The first send leaves out the rules' role mentions (it would ping them); an edit adds them.
   const sent = await core.post({ guild, channel, purpose: "giveaway" }, runningPost(g, s, false));

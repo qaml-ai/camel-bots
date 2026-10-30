@@ -38,6 +38,8 @@ export const RETRY_MS = 2 * MINUTE;
 export const SHORT_RETRY_MS = 2_000;
 /** After Discord or camel said wait (a rate cap) while reading someone drawn. */
 export const BUSY_RETRY_MS = 30_000;
+/** A draw that has waited this long on Discord (it keeps saying wait) shows in /settings, and keeps trying. */
+export const BUSY_WARN_MS = 10 * MINUTE;
 /** A draw stops and goes on later when the event has less than this left. */
 export const SHORT_RUN_MS = 10_000;
 /**
@@ -232,6 +234,7 @@ export const TEXT = {
   whoRuns: "The owner and the staff roles on the General page can run giveaways.",
   pingNotMentionable: (role: string) => `${role} can't be pinged yet. In Discord, open Server Settings, then Roles, and pick the role. Turn on "Allow anyone to @mention this role".`,
   pingUnknown: (role: string) => `Discord pings ${role} only if anyone may mention it. To check, open Server Settings, then Roles, and pick the role. "Allow anyone to @mention this role" must be on.`,
+  problemBusy: (n: number, end: string) => `Giveaway #${n} is waiting for Discord, which keeps asking the bot to slow down. The bot keeps trying. To try now, run /${end} giveaway:${n}.`,
   problemStuck: (n: number, end: string) => `Giveaway #${n} couldn't finish. The bot's logs say why. Run /${end} giveaway:${n} to try again.`,
 } as const;
 

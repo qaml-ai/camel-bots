@@ -16,9 +16,10 @@ docs/templates/giveaways.md.
 - **The end** (`finish.ts`, `runRound`): every draw is a round (1 is the end; a reroll or an unclaimed prize starts
   the next), run in saved steps: draw, post, commit, announce, log. Each run sets its retry first (the `end` timer, 2
   minutes on), stops early when the event is short of time (and goes on 2 s later) or Discord says wait while it reads
-  someone drawn (30 s later, nothing decided for them), and after 5 failed runs stops and shows `Giveaway #n couldn't
-  finish…` in /settings (`/end giveaway:n` tries again). The draw is seeded (`draw.ts`), so a run that has to be
-  redone names the same winners. Entries made after the end time never count; a late draw says so on the post.
+  someone drawn or edits the post (30 s later, nothing decided for them; after 10 minutes of waiting, /settings says
+  so, and it keeps trying), and after 5 failed runs stops and shows `Giveaway #n couldn't finish…` in /settings
+  (`/end giveaway:n` tries again). The draw is seeded (`draw.ts`), so a run that has to be redone names the same
+  winners. Entries made after the end time never count; a late draw says so on the post.
 - **The draw** is weighted by entries, nobody twice, and each person drawn is checked again (left the server, lost
   the role, now blocked, too new, below the level): skipped ones are kept, so they're never drawn again and Results
   counts them. After 200 skips in a row (`MAX_SKIPS`; a win starts the count again) it stops, as a deleted role would

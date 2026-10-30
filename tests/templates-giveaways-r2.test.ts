@@ -264,6 +264,36 @@ test("N10 a redraw's announcement names the winner it replaced once, whether sta
   } finally { rig.close(); }
 });
 
+test("N7 a draw Discord keeps slowing down shows in /settings after 10 minutes, goes on trying, and clears when it's done", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    const problems = () => rig.query<{ purpose: string; detail: string }>("select purpose, detail from core_problems where module = 'giveaways'");
+    const { post } = await start(rig, { duration: "1d" });
+    ok(await rig.click("giveaways:join:1", { messageId: post, user: bo }));
+    rig.refusals.set("fetchMember", BUSY);
+    const end = await rig.command("giveaway end");
+    assert.match(said(end), /is ending/);
+    // The first wait is noted, and says nothing yet.
+    assert.ok(Math.abs(Number(giveaway(rig).busy_since) - Date.now()) < 5_000);
+    assert.deepEqual(problems(), []);
+
+    // Ten minutes on and still slowed down: /settings says so, and the draw keeps its retry and its tries.
+    rig.exec("update giveaways_giveaways set busy_since = ?", Date.now() - 11 * 60_000);
+    ok((await rig.alarm())!);
+    assert.deepEqual(problems().map(p => p.purpose), ["draw-1"]);
+    assert.match(problems()[0]!.detail, /^Giveaway #1 is waiting for Discord, which keeps asking the bot to slow down\. The bot keeps trying\. To try now, run \/end giveaway:1\.$/);
+    assert.deepEqual([giveaway(rig).step, giveaway(rig).tries], ["draw", 0]);
+    assert.ok(Math.abs(timers(rig).find(t => t.kind === "end")!.due - (Date.now() + 30_000)) < 5_000);
+
+    // Discord answers: the draw finishes and the note goes.
+    rig.refusals.delete("fetchMember");
+    await fireUntil(rig, ended(rig));
+    assert.deepEqual(problems(), []);
+    assert.equal(giveaway(rig).busy_since, 0);
+    assert.equal(winners(rig).length, 1);
+  } finally { rig.close(); }
+});
+
 // The draw order of S4's entrants: one entry each, so the draw picks the person at index floor(random() × people left)
 // of those left (user id order), and a resumed or fresh run with the same key picks the same.
 const SEED = "89abcdef0123456789abcdef01234567";

@@ -4,7 +4,7 @@
 import type { Ctx } from "camel-bots";
 
 export const MIGRATIONS = [
-  "create table if not exists giveaways_giveaways (guild_id text not null, number integer not null, channel_id text not null, message_id text not null, host_id text not null, host_name text not null, prize text not null, about text not null, winners integer not null, role_id text, level integer not null, ping_role text, status text not null, starts_at integer not null, ends_at integer not null, ended_at integer, ended_by text not null default '', late_ms integer not null default 0, entries integer not null default 0, tickets integer not null default 0, shown_entries integer not null default 0, shown_at integer not null, seed text not null, round integer not null default 0, step text not null default '', tries integer not null default 0, redraws integer not null default 0, round_by text not null default '', primary key (guild_id, number))",
+  "create table if not exists giveaways_giveaways (guild_id text not null, number integer not null, channel_id text not null, message_id text not null, host_id text not null, host_name text not null, prize text not null, about text not null, winners integer not null, role_id text, level integer not null, ping_role text, status text not null, starts_at integer not null, ends_at integer not null, ended_at integer, ended_by text not null default '', late_ms integer not null default 0, entries integer not null default 0, tickets integer not null default 0, shown_entries integer not null default 0, shown_at integer not null, seed text not null, round integer not null default 0, step text not null default '', tries integer not null default 0, redraws integer not null default 0, round_by text not null default '', busy_since integer not null default 0, primary key (guild_id, number))",
   "create index if not exists giveaways_running on giveaways_giveaways (guild_id, status, ends_at)",
   "create table if not exists giveaways_entries (guild_id text not null, number integer not null, user_id text not null, name text not null, tickets integer not null, entered_at integer not null, primary key (guild_id, number, user_id))",
   "create table if not exists giveaways_winners (guild_id text not null, number integer not null, user_id text not null, name text not null, round integer not null, status text not null, reason text not null, replaces text, out_round integer, joined_at integer, drawn_at integer not null, claim_by integer, claimed_at integer, primary key (guild_id, number, user_id))",
@@ -13,19 +13,20 @@ export const MIGRATIONS = [
 /**
  * A giveaway. `status`: running, ended or cancelled. `round`: the latest draw (1 is the end, then one more for each
  * redraw). `step`: what the unfinished round has left ('' when nothing): draw, post, commit, announce, log.
+ * `busy_since`: when the unfinished round first had to wait for Discord (0: it isn't waiting).
  */
 export interface Giveaway {
   guild_id: string; number: number; channel_id: string; message_id: string; host_id: string; host_name: string;
   prize: string; about: string; winners: number; role_id: string | null; level: number; ping_role: string | null;
   status: "running" | "ended" | "cancelled"; starts_at: number; ends_at: number; ended_at: number | null; ended_by: string;
   late_ms: number; entries: number; tickets: number; shown_entries: number; shown_at: number;
-  seed: string; round: number; step: Step; tries: number; redraws: number; round_by: string;
+  seed: string; round: number; step: Step; tries: number; redraws: number; round_by: string; busy_since: number;
 }
 export type Step = "" | "draw" | "post" | "commit" | "announce" | "log";
 /** Which giveaway: its server and number. */
 export type Ref = Pick<Giveaway, "guild_id" | "number">;
 /** The columns updateGiveaway changes. */
-type Changes = Partial<Pick<Giveaway, "status" | "ends_at" | "ended_at" | "ended_by" | "late_ms" | "shown_entries" | "shown_at" | "round" | "step" | "tries" | "redraws" | "round_by">>;
+type Changes = Partial<Pick<Giveaway, "status" | "ends_at" | "ended_at" | "ended_by" | "late_ms" | "shown_entries" | "shown_at" | "round" | "step" | "tries" | "redraws" | "round_by" | "busy_since">>;
 
 /**
  * Everyone drawn: `won`, `claimed`, `replaced` (by staff's reroll), `expired` (didn't claim in time) or `skipped`
@@ -68,8 +69,8 @@ export async function insertGiveaway(ctx: Ctx, g: Giveaway): Promise<void> {
 
 /** Change some of a giveaway's columns (one statement: those left out keep their values). */
 export async function updateGiveaway(ctx: Ctx, g: Ref, c: Changes): Promise<void> {
-  await ctx.sql.exec("update giveaways_giveaways set status = coalesce(?, status), ends_at = coalesce(?, ends_at), ended_at = coalesce(?, ended_at), ended_by = coalesce(?, ended_by), late_ms = coalesce(?, late_ms), shown_entries = coalesce(?, shown_entries), shown_at = coalesce(?, shown_at), round = coalesce(?, round), step = coalesce(?, step), tries = coalesce(?, tries), redraws = coalesce(?, redraws), round_by = coalesce(?, round_by) where guild_id = ? and number = ?",
-    c.status ?? null, c.ends_at ?? null, c.ended_at ?? null, c.ended_by ?? null, c.late_ms ?? null, c.shown_entries ?? null, c.shown_at ?? null, c.round ?? null, c.step ?? null, c.tries ?? null, c.redraws ?? null, c.round_by ?? null, g.guild_id, g.number);
+  await ctx.sql.exec("update giveaways_giveaways set status = coalesce(?, status), ends_at = coalesce(?, ends_at), ended_at = coalesce(?, ended_at), ended_by = coalesce(?, ended_by), late_ms = coalesce(?, late_ms), shown_entries = coalesce(?, shown_entries), shown_at = coalesce(?, shown_at), round = coalesce(?, round), step = coalesce(?, step), tries = coalesce(?, tries), redraws = coalesce(?, redraws), round_by = coalesce(?, round_by), busy_since = coalesce(?, busy_since) where guild_id = ? and number = ?",
+    c.status ?? null, c.ends_at ?? null, c.ended_at ?? null, c.ended_by ?? null, c.late_ms ?? null, c.shown_entries ?? null, c.shown_at ?? null, c.round ?? null, c.step ?? null, c.tries ?? null, c.redraws ?? null, c.round_by ?? null, c.busy_since ?? null, g.guild_id, g.number);
 }
 
 /** Enter someone: false when they were in already (nothing written). */
