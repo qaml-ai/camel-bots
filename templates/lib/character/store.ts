@@ -196,17 +196,20 @@ export async function addPending(ctx: Ctx, guild: string, key: string, heard: { 
  * a backslash costs 4 bytes and a control character 7, so 150 rows of 2,000 quotes pass 1 MiB.
  */
 const PENDING_READ = 150;
-/** What a row costs in the result: its UTF-8 bytes, and one more for each quote and backslash (the JSON string escapes them again). */
-const ROW_BYTES = "length(cast(heard as blob)) + (length(heard) - length(replace(heard, '\"', ''))) + (length(heard) - length(replace(heard, char(92), '')))";
 /** 700,000 bytes is 70% of the 1 MiB result, with room for each row's id and time and the brackets. */
 const PENDING_BYTES = 700_000;
 
-/** A conversation's waiting messages, oldest first: the newest that fit PENDING_READ rows and PENDING_BYTES. */
+/**
+ * A conversation's waiting messages, oldest first: the newest that fit PENDING_READ rows and PENDING_BYTES. `bytes` is what
+ * a row costs in the result: its UTF-8 bytes, and one more for each quote and backslash (the JSON string escapes them
+ * again); `total` adds them up from the newest row back.
+ */
 export async function listPending(ctx: Ctx, guild: string, key: string): Promise<Pending[]> {
   return ctx.sql.query<Pending>(
     `select id, heard, at from (
 select id, heard, at, sum(bytes) over (order by id desc) as total from (
-select id, heard, at, ${ROW_BYTES} as bytes from character_pending where guild_id = ? and key = ? order by id desc limit ?)
+select id, heard, at, length(cast(heard as blob)) + (length(heard) - length(replace(heard, '"', ''))) + (length(heard) - length(replace(heard, char(92), ''))) as bytes
+from character_pending where guild_id = ? and key = ? order by id desc limit ?)
 ) where total <= ? order by id`,
     guild, key, PENDING_READ, PENDING_BYTES,
   );
