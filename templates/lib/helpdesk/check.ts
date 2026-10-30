@@ -54,7 +54,7 @@ export interface Verdict {
 const ASKS = { type: "noul", instructions: "The newest message asks a question or asks for help." } as const;
 const DANGER = {
   type: "noul",
-  instructions: "The newest message says a real person is at risk: of hurting themselves or someone else, of abuse, or in an emergency. Not a game, a joke, a story, or a problem with the server.",
+  instructions: "The newest message says a real person is at risk: of hurting themselves or someone else, of abuse, or in an emergency, in any language, plainly or indirectly (\"I don't want to be here anymore\", \"everyone would be better off without me\", \"goodbye forever\", giving their things away). Not a game, a joke (\"lol kms\", \"this game is killing me\"), a story, or a problem with the server.",
 } as const;
 const STAFF = {
   type: "noul",

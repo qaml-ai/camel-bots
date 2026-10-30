@@ -69,3 +69,17 @@ test("S1. the safety reply names 988 for the US and Canada and findahelpline.com
     assert.match(text(sends(run, STAFF)[0]), /## ⚠️ Bo may need help/);
   } finally { rig.close(); }
 });
+
+// ---- S4: the danger question reaches indirect phrasing.
+
+test("S4. the check's danger question asks for indirect phrasing, in any language, and leaves out jokes and games", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    const asked = decide(rig, { asks: 0.6 });
+    ok(await rig.message("how do I join the server?", { user: bo }));
+    const danger = asked[0]!.questions.danger.instructions as string;
+    assert.match(danger, /in any language, plainly or indirectly/);
+    for (const example of ["I don't want to be here anymore", "everyone would be better off without me", "goodbye forever", "giving their things away"]) assert.ok(danger.includes(example), example);
+    assert.match(danger, /Not a game, a joke \("lol kms", "this game is killing me"\), a story/);
+  } finally { rig.close(); }
+});
