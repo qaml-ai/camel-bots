@@ -4,9 +4,9 @@
 // what it found: a written answer (agent.ts), a note as written, or one of the fixed replies (COPY in config.ts).
 import type { Attachment, CommandEvent, ContentMessage, Ctx, MessageEvent } from "camel-bots";
 import { STOP, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, isBusy, userMention, type Stop, type Timer } from "../core/index.ts";
-import { ADDRESSED_ONLY, CHAT_MODULE, COPY, LIMITS } from "./config.ts";
+import { ADDRESSED_ONLY, CHAT_MODULE, COPY, CRISIS_EVERY_MS, LIMITS } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { addQuestion, askerToday, bumpDay, bumpNotes, countCheck, getNote, markTold, nextQuestionId, questionBy, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
+import { addQuestion, askerToday, bumpDay, bumpNotes, countCheck, getNote, markSafety, markTold, nextQuestionId, questionBy, safetyLately, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
 import { normalize, search, strongMatch } from "./words.ts";
 import { crisisWords } from "./crisis.ts";
 import { notesForCheck, runCheck, type Verdict } from "./check.ts";
@@ -102,6 +102,11 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
   }
   // Words of danger get past the limits and past others helping: the AI checks them if it can, else the words decide.
   const worried = crisisWords(q.text);
+  // The same person already got the safety reply lately: nothing new (no AI, no note), but `faq ask` is always answered.
+  if (worried && (await safetyLately(ctx, q.guild, q.user.id)).reply_at > Date.now() - CRISIS_EVERY_MS) {
+    if (q.private) await safety(ctx, core, q, settings);
+    return true;
+  }
   const now = Date.now();
   const today = await askerToday(ctx, q.guild, q.user.id, now - LIMITS.followUpMs);
   const checksUsed = today.checks >= LIMITS.checksPerPerson || (quiet && state.checked >= LIMITS.checksPerServer);
@@ -231,28 +236,40 @@ async function limitReached(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, t
   await record(ctx, core, q, way, { status: "limited", text: hasWay(way) ? `${COPY.limit} ${COPY.limitButton}` : COPY.limit });
 }
 
-/** Someone may be in danger: the fixed safety reply, never AI-written, and an alert to the staff. */
+/**
+ * Someone may be in danger: the fixed safety reply, never AI-written, and an alert to the staff. The same person gets
+ * each at most once in CRISIS_EVERY_MS (a repeat gets nothing, but `faq ask` its private reply, without a second alert).
+ * What went is written after it went, so a reply or alert Discord was too busy for leaves the next try free.
+ */
 async function safety(ctx: Ctx, core: HelpdeskCore, q: Asking, settings: HelpdeskSettings): Promise<void> {
-  let told = false;
-  if (settings.staffChannel) {
+  const since = Date.now() - CRISIS_EVERY_MS;
+  const lately = await safetyLately(ctx, q.guild, q.user.id);
+  if (lately.reply_at > since && !q.private) return;
+  let told = lately.alert_at > since;
+  if (settings.staffChannel && !told) {
     const { id } = await record(ctx, core, q, { tickets: false, channel: null }, { status: "safety", mode: q.private ? "private" : "" });
     // Discord busy: the alert goes in 30 s, so the staff are still told.
     told = (await postCard(ctx, core, q.guild, id, "safety", settings)) !== "refused";
+    if (told) await markSafety(ctx, q.guild, q.user.id, "alert_at");
   }
   const reply = told ? `${COPY.safety} ${COPY.safetyTold}` : COPY.safety;
   try {
     await say(ctx, core, q, reply);
+    await markSafety(ctx, q.guild, q.user.id, "reply_at");
   } catch (error) {
     // Discord too busy to reply: the alert and the row stand, and the same words go to them in the channel in 30 s.
     if (!isBusy(error) || q.private) throw error;
-    await core.timers.set({ guild: q.guild, kind: "safety", key: q.message, when: 30_000, data: { channel: q.channel, user: q.user.id, reply } });
+    await core.timers.set({ guild: q.guild, kind: "safety", key: q.message, when: 30_000, data: { channel: q.channel, user: q.user.id, reply, at: Date.now() } });
   }
 }
 
 /** The safety reply Discord was too busy for: sent to the channel now, naming them (busy again, core tries once more). */
 export async function safetyTimer(timer: Timer, ctx: Ctx): Promise<void> {
-  const { channel, user, reply } = timer.data as unknown as { channel: string; user: string; reply: string };
+  const { channel, user, reply, at } = timer.data as unknown as { channel: string; user: string; reply: string; at: number };
+  // A later message of theirs got the reply through meanwhile: nothing more to send.
+  if ((await safetyLately(ctx, timer.guild, user)).reply_at >= at) return;
   await ctx.discord.send(channel, { content: fitText(`${userMention(user)} ${reply}`, 2_000) });
+  await markSafety(ctx, timer.guild, user, "reply_at");
 }
 
 /** A follow-up that says thanks (✅, rated helped) or that the answer didn't help (rated, and the staff offered). */

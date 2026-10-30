@@ -40,6 +40,9 @@ export const MIGRATIONS = [
     asked integer not null default 0, written integer not null default 0, quoted integer not null default 0,
     unsure integer not null default 0, unknown integer not null default 0, handed integer not null default 0,
     helpful integer not null default 0, unhelpful integer not null default 0, primary key (guild_id, day))`,
+  // When a person last got the safety reply, and when the staff were last alerted about them (CRISIS_EVERY_MS).
+  "alter table helpdesk_people add column reply_at integer not null default 0",
+  "alter table helpdesk_people add column alert_at integer not null default 0",
 ];
 
 export interface Note {
@@ -179,6 +182,22 @@ export async function countCheck(ctx: Ctx, guild: string, user: string): Promise
 export async function markTold(ctx: Ctx, guild: string, user: string): Promise<void> {
   await ctx.sql.exec(
     "insert into helpdesk_people (guild_id, user_id, told) values (?, ?, ?) on conflict (guild_id, user_id) do update set told = excluded.told", guild, user, utcDay());
+}
+
+/** When they last got the safety reply and when the staff were last alerted (epoch ms; 0: never). */
+export async function safetyLately(ctx: Ctx, guild: string, user: string): Promise<{ reply_at: number; alert_at: number }> {
+  const [row] = await ctx.sql.query<{ reply_at: number; alert_at: number }>("select reply_at, alert_at from helpdesk_people where guild_id = ? and user_id = ?", guild, user);
+  return row ?? { reply_at: 0, alert_at: 0 };
+}
+
+const MARKS = {
+  reply_at: "insert into helpdesk_people (guild_id, user_id, reply_at) values (?, ?, ?) on conflict (guild_id, user_id) do update set reply_at = excluded.reply_at",
+  alert_at: "insert into helpdesk_people (guild_id, user_id, alert_at) values (?, ?, ?) on conflict (guild_id, user_id) do update set alert_at = excluded.alert_at",
+} as const;
+
+/** The safety reply went to them, or the staff were alerted, now. */
+export async function markSafety(ctx: Ctx, guild: string, user: string, column: keyof typeof MARKS): Promise<void> {
+  await ctx.sql.exec(MARKS[column], guild, user, Date.now());
 }
 
 export interface NewQuestion {

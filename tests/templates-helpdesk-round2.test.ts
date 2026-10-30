@@ -94,6 +94,8 @@ const today = () => new Date().toISOString().slice(0, 10);
 const note = (rig: TemplateRig, title: string, body: string, also = "") => rig.click("note", { modal: "helpdesk-note", fields: { title, body, also } }).then(ok);
 /** Questions the rig's database holds, newest last. */
 const questions = (rig: TemplateRig) => rig.query<{ id: number; status: string; mode: string }>("select id, status, mode from helpdesk_questions where guild_id = ? order by asked_at, id", IDS.guildA);
+/** Forget that anyone got the safety reply lately (CRISIS_EVERY_MS), so the next message of theirs is answered. */
+const unthrottle = (rig: TemplateRig) => rig.exec("update helpdesk_people set reply_at = 0, alert_at = 0");
 const fails = (message: string) => (rig: TemplateRig) => { rig.decide = async () => { throw new Error(message); }; };
 
 /** What the AI is doing when the check is asked. */
@@ -186,10 +188,15 @@ test("B1. words of danger get past every limit and skip rule: past 15 answers a 
     decide(rig, { asks: 0.95, danger: 0.9 });
     later(rig);
     assertSafe(rig, await rig.message(`thanks. honestly ${CRISIS}`, { user: bo }), "someone helped a minute ago");
+    // (Bo is held to one reply in 10 minutes, so each message below starts from a fresh ten minutes.)
+    unthrottle(rig);
     assertSafe(rig, await rig.message(CRISIS, { user: bo, replyTo: "123456789012345678" }), "a reply to a member");
+    unthrottle(rig);
     assertSafe(rig, await rig.message(`<@${IDS.cy}> ${CRISIS}`, { user: bo }), "a mention of a member");
     rig.exec("update helpdesk_state set ai_off = ?", today());
+    unthrottle(rig);
     assertSafe(rig, await rig.message(CRISIS, { user: bo, replyTo: "123456789012345678" }), "a reply to a member, the AI paused");
+    unthrottle(rig);
     assertSafe(rig, await rig.message(`<@${IDS.cy}> ${CRISIS}`, { user: bo }), "a mention of a member, the AI paused");
   } finally { rig.close(); }
 });
@@ -651,5 +658,101 @@ test("nice. a staff answer Discord is too busy to post leaves the card as it was
     assert.match(text(done.actions.find(action => action.type === "edit")), /Answered by Cy\./);
     assert.equal(sends(done, HELP).length, 1, "the answer is posted in the question's channel");
     assert.equal(questions(rig).at(-1)?.status, "answered");
+  } finally { rig.close(); }
+});
+
+// ---- The same person is helped at most once in CRISIS_EVERY_MS (10 minutes), like the character's helpline.
+
+/** The AI paused for the day, after the server's state row exists (its first use makes it). */
+const pause = async (rig: TemplateRig) => { ok(await rig.command("faq notes")); rig.exec("update helpdesk_state set ai_off = ?", today()); };
+const alerts = (run: Run) => sends(run, STAFF).filter(action => /may need help/.test(text(action))).length;
+const stamps = (rig: TemplateRig, user: string) => rig.query<{ reply_at: number; alert_at: number }>("select reply_at, alert_at from helpdesk_people where guild_id = ? and user_id = ?", IDS.guildA, user)[0];
+/** Fire the core timers of one kind, as if their time came. */
+async function nextTimer(rig: TemplateRig, kind: string): Promise<Run> {
+  rig.exec("update core_timers set due = ? where kind = ?", Date.now() - 1_000, kind);
+  rig.alarms.set("core:timer", Date.now() - 1_000);
+  const run = await rig.alarm();
+  assert.ok(run, "a timer was set");
+  return run;
+}
+
+test("throttle. the same person three times in a minute gets one reply and one card, and no note; after 10 minutes, again", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    await note(rig, "How do I kill myself to respawn?", "Type /kill in chat. You lose your items.", "respawn, stuck");
+    rig.exec("update helpdesk_state set ai_off = ?", today());
+    assertSafe(rig, await rig.message(CRISIS, { user: bo }), "the first");
+    for (const [what, run] of [["the second", await rig.message(CRISIS, { user: bo })], ["the third, addressed", await rig.message(`mochi, ${CRISIS}`, { user: bo, mentionsBot: true })]] as const) {
+      ok(run);
+      assert.deepEqual(run.actions, [], `${what}: nothing new, and nothing from the notes`);
+    }
+    assert.equal(questions(rig).filter(row => row.status === "safety").length, 1, "one card's question");
+    // The same, with the AI working: its danger verdict on words that have none of the phrases is held back too.
+    decide(rig, { asks: 0.6, danger: 0.9 });
+    rig.exec("update helpdesk_state set ai_off = ''");
+    assert.deepEqual((await rig.message("bye everyone, thank you for everything", { user: bo })).actions, []);
+    assert.deepEqual((await rig.message(CRISIS, { user: bo })).actions, [], "and words, with the AI working");
+    // 10 minutes later: the reply and the card go again.
+    rig.exec("update helpdesk_people set reply_at = reply_at - ?, alert_at = alert_at - ?", 11 * 60_000, 11 * 60_000);
+    assertSafe(rig, await rig.message(CRISIS, { user: bo }), "after 10 minutes");
+    assert.equal(questions(rig).filter(row => row.status === "safety").length, 2);
+  } finally { rig.close(); }
+});
+
+test("throttle. two people at once each get theirs, and one person's repeat doesn't hold the other back", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    await pause(rig);
+    assertSafe(rig, await rig.message(CRISIS, { user: bo }), "Bo");
+    assertSafe(rig, await rig.message(CRISIS, { user: cy }), "Cy, right after Bo");
+    assert.deepEqual((await rig.message(CRISIS, { user: bo })).actions, [], "Bo again");
+    assert.deepEqual((await rig.message(CRISIS, { user: cy })).actions, [], "Cy again");
+    assertSafe(rig, await rig.message(CRISIS, { user: ada }), "Ada, after both");
+  } finally { rig.close(); }
+});
+
+test("throttle. a reply Discord was too busy for leaves no stamp: a retry gets through (with no second card), and the timer then sends nothing", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    await pause(rig);
+    rig.refusals.set("reply", "slow down: Discord is rate limiting this bot");
+    const busy = await rig.message(CRISIS, { user: bo });
+    ok(busy);
+    assert.equal(replies(busy).length, 0);
+    assert.equal(alerts(busy), 1, "the staff are told");
+    assert.equal(stamps(rig, IDS.bo)?.reply_at, 0, "no reply went, so no stamp for it");
+    assert.ok(stamps(rig, IDS.bo)!.alert_at > 0);
+    rig.refusals.delete("reply");
+    const retry = await rig.message(CRISIS, { user: bo });
+    ok(retry);
+    assert.equal(replies(retry).length, 1, "the retry reaches them");
+    assert.match(text(replies(retry)[0]), /call or text 988\. Anywhere else, findahelpline\.com lists free helplines\. I've told the staff/);
+    assert.equal(alerts(retry), 0, "the staff were told already");
+    assert.ok(stamps(rig, IDS.bo)!.reply_at > 0);
+    const timer = await nextTimer(rig, "safety");
+    assert.equal(sends(timer, HELP).length, 0, "the timer's reply is not sent twice");
+    // Without a retry, the timer sends it, and a repeat after that gets nothing new.
+    const lone = await start();
+    try {
+      await pause(lone);
+      lone.refusals.set("reply", "slow down: Discord is rate limiting this bot");
+      ok(await lone.message(CRISIS, { user: cy }));
+      lone.refusals.delete("reply");
+      assert.equal(sends(await nextTimer(lone, "safety"), HELP).length, 1);
+      assert.ok(stamps(lone, IDS.cy)!.reply_at > 0);
+      assert.deepEqual((await lone.message(CRISIS, { user: cy })).actions, []);
+    } finally { lone.close(); }
+  } finally { rig.close(); }
+});
+
+test("throttle. `faq ask` is always answered: a repeat gets its private reply, with no second card", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    await pause(rig);
+    assertSafe(rig, await rig.message(CRISIS, { user: bo }), "in #help");
+    const run = await rig.command("faq ask", { question: CRISIS }, { user: bo });
+    ok(run);
+    assert.match(text(replies(run)[0]), /call or text 988\. Anywhere else, findahelpline\.com lists free helplines\. I've told the staff/);
+    assert.equal(alerts(run), 0);
   } finally { rig.close(); }
 });

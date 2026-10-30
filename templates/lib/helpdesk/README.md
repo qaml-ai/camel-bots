@@ -27,7 +27,11 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   myself" and the like, and a match gets the safety reply and the alert before any note is looked at. A match is never
   skipped as a reply, a mention of a member or a raid, and never stopped by a limit or by someone else helping; past
   the day's checks it skips the AI and the words decide. With the AI working, its check judges a match as usual. The
-  phrases are a copy of the AI character's (modules don't import each other): keep the two alike.
+  phrases are a copy of the AI character's (modules don't import each other): keep the two alike. The same person gets
+  the reply and the staff alert at most once in `CRISIS_EVERY_MS` (10 minutes, as the character's helpline): a repeat
+  gets nothing new and isn't answered from the notes (`faq ask` still gets its private reply, with no second alert),
+  and someone else is never held back by it. Each is noted after it went (`helpdesk_people.reply_at`, `alert_at`), so a
+  reply Discord was too busy for leaves the next try free.
 - **A person, one press away.** Ask the staff opens a ticket (with `TICKETS_TYPE` and the tickets module) or posts a
   help request in the Help requests channel. Staff take it, answer it back to the member (and save it as a note), or
   mark it done. Every button there checks `core.isStaff`. Ping me puts staff on the ping list; Ping a role (off until `ROLE_PINGS`) pings a role.
@@ -60,7 +64,7 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
 | Only verified members can ask | the start of `judge` in `ask.ts`: `if (!hasAnyRole((await core.member(q.guild, q.user.id))?.roles ?? [], [role])) return false;` with verification's `core.module("verification")?.verifiedRole(guild)` |
 | Answer in voice too | voice-character: add `search_notes` and `ask_staff` (tools.ts) to its agent's tools |
 | It answers too much or too little | the How sure setting; `THRESHOLDS` in `config.ts` |
-| Who counts as at risk (the safety reply) | `DANGER` in `check.ts`, and the line `THRESHOLDS.danger` in `config.ts`. For when the AI can't check: `CRISIS_WORDS` (add a phrase or language), `CRISIS_NOT` (game talk and jokes it must leave out) in `config.ts`. The words of the reply and its helplines: `COPY.safety` |
+| Who counts as at risk (the safety reply) | `DANGER` in `check.ts`, and the line `THRESHOLDS.danger` in `config.ts`. For when the AI can't check: `CRISIS_WORDS` (add a phrase or language), `CRISIS_NOT` (game talk and jokes it must leave out) in `config.ts`. The words of the reply and its helplines: `COPY.safety`. How long before the same person is answered again: `CRISIS_EVERY_MS` |
 | Facts that change (products, a schedule) | notes, or a tool of the owner's own module added to `AGENT` in `agent.ts` |
 | The agent's rules | `RULES` in `agent.ts`; the check's questions in `check.ts` |
 | Limits (notes, sizes, checks a day, timings) | `LIMITS` in `config.ts`; written answers a day: `DAILY_ANSWERS` |
@@ -79,7 +83,7 @@ sync), `views.ts` (private lists, the /settings lines), `tools.ts`, `api.ts`.
 `helpdesk_notes`, `helpdesk_state` (note count and size, starter notes added, question numbers, the day the AI
 allowance ran out), `helpdesk_terms` (the word index), `helpdesk_questions` (30 days, swept daily; `handoff_at` is Ask the
 staff pressed with tickets, `handed_at` is it handed over), `helpdesk_pings`, `helpdesk_people` (a person's checks today,
-and when they were told they had asked too much; swept daily), `helpdesk_days` (180 days). Question numbers (`next_question`)
+when they were told they had asked too much, and when they last got the safety reply and the staff an alert; swept daily), `helpdesk_days` (180 days). Question numbers (`next_question`)
 are never used twice, so an old card can't act on a newer question. kv: `helpdesk:sync:<guild>:<channel>` only (who is
 trusted in a synced channel). Timers: `forget` (a conversation idle 30 minutes), `late` (a turn that never ended),
 `recheck` (an answer the after-check was too busy to judge), `show` (an answer's last edit or delete Discord was too busy

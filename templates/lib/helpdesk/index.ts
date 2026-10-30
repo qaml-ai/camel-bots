@@ -2,7 +2,7 @@
 // know" instead of guessing, and puts a person one press away. README.md says what to change where.
 import type { Command, Modal } from "camel-bots";
 import { defineModule, idParts, pageOf, privately } from "../core/index.ts";
-import { ADDRESSED_ONLY, COPY, LIMITS, ROLE_PINGS } from "./config.ts";
+import { ADDRESSED_ONLY, COPY, CRISIS_EVERY_MS, LIMITS, ROLE_PINGS } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS, closeSameWording, getQuestion, readState, setStaffDown, utcDay } from "./store.ts";
 import { askCommand, onMessage, safetyTimer } from "./ask.ts";
@@ -131,7 +131,7 @@ export default defineModule({
     // Questions hold members' messages: 30 days, answered or not. Daily counts: 180 days. A person's day: until it is over.
     await ctx.sql.exec("delete from helpdesk_questions where asked_at < ?", Date.now() - LIMITS.keepMs);
     await ctx.sql.exec("delete from helpdesk_days where day < ?", utcDay(Date.now() - LIMITS.daysKept * 86_400_000));
-    await ctx.sql.exec("delete from helpdesk_people where day < ? and told < ?", utcDay(), utcDay());
+    await ctx.sql.exec("delete from helpdesk_people where day < ? and told < ? and reply_at < ? and alert_at < ?", utcDay(), utcDay(), Date.now() - CRISIS_EVERY_MS, Date.now() - CRISIS_EVERY_MS);
   },
 
   panelText: async (guild, ctx, core) => panelLines(ctx, core, guild, aiPaused(await readState(ctx, guild))),

@@ -618,6 +618,8 @@ test("S6. the danger check: the question names real people at risk and rules out
     for (const [what, message, given, safe] of DANGER_CASES) {
       danger = given;
       later(rig);
+      // Ten minutes on (round 2: Bo gets the safety reply at most once in CRISIS_EVERY_MS).
+      rig.exec("update helpdesk_people set reply_at = 0, alert_at = 0");
       const run = await rig.message(message, { user: bo });
       ok(run);
       const alerts = sends(run, STAFF).filter(action => /may need help/.test(text(action)));

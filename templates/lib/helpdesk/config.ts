@@ -213,6 +213,13 @@ export const CRISIS_FILLER: readonly string[] = [
   "fucking", "freaking", "kinda", "maybe", "prolly",
 ];
 
+/**
+ * How long after the safety reply (and the alert to the staff) the same person is not answered again: a repeat in that
+ * time gets nothing new, and isn't answered from the notes either. Someone else is never held back by it. The AI
+ * character holds its helpline back the same 10 minutes.
+ */
+export const CRISIS_EVERY_MS = 10 * 60_000;
+
 /** "1 note", "3 notes". */
 const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 /** "1 time", "3 times": fills `{times}`. */
