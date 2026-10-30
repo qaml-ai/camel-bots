@@ -7,7 +7,7 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import type { BotHost, DecisionItem } from "../src/types.ts";
 import { checkBot, components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
-  A, ADA, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, edits, field, fireTimers, HOUR, jobs, message, MODERATOR, newAccount,
+  A, ADA, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, edits, field, fireTimers, HOUR, DAY, jobs, message, MODERATOR, newAccount,
   notes, ok, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Sent,
 } from "./templates-moderation-rig.ts";
 
@@ -616,6 +616,23 @@ test("S7: a built-in check's card says why from what it found, and a raw @here s
     const here = await message(rig, "is anyone @here up for ranked?", { user: newAccount(400, "Eve"), channel: B });
     assert.equal(notes(here)[0]?.replace(/^<@\d+>, /, ""), "I removed your message. It uses @everyone or @here. This time it's only a warning. Next time it's a strike.");
     assert.equal(field(cards(here)[0], "Why"), "It uses @everyone or @here.".replace("@everyone or ", ""), "the card says what it found");
+  } finally { rig.close(); }
+});
+
+// ── Should fix: smaller items ──
+
+test("S8: a card's strike count follows Strikes last; the first version's tables and the dead log buffer are not made", { skip, timeout: 120_000 }, async () => {
+  const rig = await rigWith(["moderation"], { strikesLast: 7 * DAY });
+  try {
+    decideWith(rig, { respect: 0.8 });
+    pastStrike(rig, IDS.bo, 20, 1);
+    pastStrike(rig, IDS.bo, 3, 2);
+    await message(rig, "you are such a dumb person honestly", { user: BO });
+    const unsure = cases(rig, IDS.bo).find(c => c.kind === "unsure")!;
+    const card = JSON.parse(rig.query<{ notes: string }>("select notes from moderation_cases where case_id = ?", unsure.case_id)[0]!.notes).embed;
+    assert.match(card.fields.find((one: { name: string }) => one.name === "Strikes").value, /^1 now/, "the one from 20 days ago is gone after 7 days");
+    const tables = rig.query<{ name: string }>("select name from sqlite_master where type = 'table' and name like 'moderation_%'").map(row => row.name);
+    assert.deepEqual(tables.filter(name => /warnings|recent|logbuf/.test(name)), []);
   } finally { rig.close(); }
 });
 

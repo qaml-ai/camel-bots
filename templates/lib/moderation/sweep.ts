@@ -30,5 +30,4 @@ export async function sweep(run: Sweep, ctx: Ctx, core: ModCore): Promise<void> 
     await ctx.sql.exec("delete from moderation_members where first_seen < ? and no_appeals = 0", now - YOUNG_MS - 90 * DAY);
   }
   await ctx.sql.exec("delete from moderation_joins where at < ?", now - 3_600_000);
-  await ctx.sql.exec("delete from moderation_logbuf where at < ?", now - 3_600_000);
 }

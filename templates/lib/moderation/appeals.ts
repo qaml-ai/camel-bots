@@ -42,7 +42,11 @@ export async function submitAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
   if (refusal || !c) return void (await ctx.reply(privately(refusal ?? APPEAL.undone)));
   const appeal: Appeal = { what: fitText(event.fields?.what ?? "", 1000), why: fitText(event.fields?.why ?? "", 500), at: Date.now(), dm: event.message?.id ?? "", gone: goneKinds.includes(c.kind) };
   await saveAppeal(ctx, c, appeal);
-  if (!appeal.gone && APPEALS_AS_TICKETS && (await deliverAppeal(ctx, core, c, appeal, event.user.name, name))) return;
+  if (!appeal.gone && APPEALS_AS_TICKETS) {
+    const ticket = await deliverAppeal(ctx, core, c, appeal, event.user.name, name);
+    // The form is answered too (the DM says the same): where their ticket is.
+    if (ticket) return void (await ctx.reply(privately(APPEAL.ticket(name, `<#${ticket}>`))));
+  }
   await postAppealCard(ctx, core, server, settings, { ...c, appeal: JSON.stringify(appeal) }, appeal);
   if (appeal.gone && event.message) {
     await ctx.discord.edit(event.message.id, { content: APPEAL.sentLine(appeal.at), components: [checkRow(guild, caseId)] }).catch(() => undefined);
@@ -72,19 +76,19 @@ function whatHappened(c: Case): string {
 }
 
 /**
- * The seam to tickets: an appeal ticket for a member still in the server (tickets.md 5.9). True when tickets opened
- * one; false (refused, or no Tickets module) and the appeal card is posted instead.
+ * The seam to tickets: an appeal ticket for a member still in the server (tickets.md 5.9). The ticket's channel when
+ * tickets opened one; null (refused, or no Tickets module) and the appeal card is posted instead.
  */
-export async function deliverAppeal(ctx: Ctx, core: ModCore, c: Case, appeal: Appeal, name: string, server: string): Promise<boolean> {
+export async function deliverAppeal(ctx: Ctx, core: ModCore, c: Case, appeal: Appeal, name: string, server: string): Promise<string | null> {
   const [result] = await core.emit("tickets:open", {
     guild: c.guild_id, user: { id: c.user_id, name }, type: "appeal", from: "moderation", ref: `case:${c.case_id}`, heading: "Their appeal",
     answers: [{ label: "What happened?", value: appeal.what || "…" }, ...(appeal.why ? [{ label: "Why should staff change it?", value: appeal.why }] : [])],
     lines: [`${whatHappened(c)} Decided by ${c.by_id ? "staff" : "the bot"}.`], rows: [answerRow(c)], answer: false,
   });
-  if (!result || !("opened" in result)) return false;
+  if (!result || !("opened" in result)) return null;
   await saveAppeal(ctx, c, { ...appeal, ticket: result.opened.number });
   await tell(ctx, c.user_id, APPEAL.ticket(server, `<#${result.opened.channel}>`));
-  return true;
+  return result.opened.channel;
 }
 
 async function postAppealCard(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, appeal: Appeal): Promise<void> {

@@ -3,10 +3,6 @@
 import type { Ctx } from "camel-bots";
 
 export const MIGRATIONS = [
-  // The first version's tables, kept so a bot built from it upgrades cleanly (nothing reads them now).
-  "create table if not exists moderation_warnings (guild_id text not null, id integer not null, user_id text not null, moderator_id text not null default '', reason text not null, rule text not null default '', at integer not null, primary key (guild_id, id))",
-  "create index if not exists moderation_warnings_user on moderation_warnings (guild_id, user_id, at)",
-  "create table if not exists moderation_recent (guild_id text not null, user_id text not null, text_key text not null, count integer not null, first_at integer not null, primary key (guild_id, user_id))",
   // A server's rules, gentle start, ping list and counters, as JSON by key; bot-wide ones (the AI's pause and spend,
   // the breaker counts) under guild_id ''. Read in one query per message.
   "create table if not exists moderation_server (guild_id text not null, key text not null, value text not null, primary key (guild_id, key))",
@@ -26,7 +22,6 @@ export const MIGRATIONS = [
   "create table if not exists moderation_raids (guild_id text not null, raid_id integer not null, started_at integer not null, last_sign_at integer not null, ends_at integer not null, by text not null default '', signs text not null default '', counts text not null default '{}', raiders text not null default '[]', held text not null default '[]', card_id text not null default '', card_channel text not null default '', state text not null default 'on', primary key (guild_id, raid_id))",
   "create table if not exists moderation_joins (guild_id text not null, at integer not null, user_id text not null, account_at integer not null, primary key (guild_id, at, user_id))",
   "create table if not exists moderation_join_days (guild_id text not null, day text not null, joins integer not null, primary key (guild_id, day))",
-  "create table if not exists moderation_logbuf (guild_id text not null, id integer not null, kind text not null, data text not null, at integer not null, primary key (guild_id, id))",
 ];
 
 /** A cached message, as the checks and logs read it back. */

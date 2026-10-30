@@ -643,6 +643,7 @@ test("33a: with Tickets, a timed-out member's appeal opens an appeal ticket (no 
     const opened = JSON.parse(appeal.logs.find(line => line.includes("opened "))!.replace(/^.*opened /, ""));
     assert.deepEqual([opened.type, opened.from, opened.ref, opened.answer], ["appeal", "moderation", `case:${caseId}`, false]);
     assert.deepEqual(cards(appeal), [], "no appeal card");
+    assert.match(replyText(appeal), /^Your appeal is with the staff of Test server\. They opened a ticket for it: <#200000000000000099>\.$/, "the member's form is answered");
     assert.match(String(calls(appeal, "dm")[0]?.args[1]), /They opened a ticket for it: <#200000000000000099>/);
     const accept = await rig.click(`moderation:acc:${caseId}`, { modal: "moderation-answer", fields: { note: "" }, user: ADA });
     ok(accept);
