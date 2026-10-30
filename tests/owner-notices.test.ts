@@ -666,16 +666,21 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
   const options = { db, ownership, rest: new DiscordRest({ token: "bot-token", baseUrl: discord.url }), publicUrl, send: true, mail: { mailer, from: "camel-bots@mail.example.com" } };
   const freeAi = new OwnerNotices({ ...options, paidCredits, botDailyUsd: 1 });
   /** A bot of `owner`'s that spent `usd` on AI today (bot_ai_spend, as camelRun billed it). */
-  const spent = async (owner: Name, label: string, usd: number) => {
+  const spent = async (owner: Name, label: string, usd: number, decide = 0) => {
     const id = `b${label.padStart(16, "c")}`;
     await db.query("insert into discord_bots (bot, name, manifest) values ($1, $2, '{}') on conflict do nothing", [id, `free${label}`]);
     await db.query("insert into app_bots (bot, owner) values ($1, $2) on conflict do nothing", [id, USERS[owner].id]);
-    await db.query(`insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
-      on conflict (bot, day) do update set usd = excluded.usd`, [id, usd]);
+    await db.query(`insert into bot_ai_spend (bot, day, usd, decide_usd) values ($1, (now() at time zone 'utc')::date, $2, $3)
+      on conflict (bot, day) do update set usd = excluded.usd, decide_usd = excluded.decide_usd`, [id, usd, decide]);
     return id;
   };
   const anas = await spent("ana", "1", 1);
   const cys = await spent("cy", "2", 0.5);
+  const deciding = await spent("cy", "decide", 1.25, 1.25);
+  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free1"], "decide-only cost cannot use the bot's day");
+  await spent("cy", "decide", 1.25, 0.5);
+  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free1"], "only the wallet part counts against the allowance");
+  await db.query("delete from bot_ai_spend where bot = $1", [deciding]);
 
   // Paid credits off: no such notice, and the dry run doesn't list them.
   const off = new OwnerNotices(options);

@@ -223,10 +223,24 @@ test("ctx.commandPrefix is a frozen string and follows a shared-app bot's curren
   assert.deepEqual(calls, [["reply", "message", "mochi"], ["reply", "message", "pebble"]]);
 });
 
+test("a failed command prefix read warns and the handler still runs with an empty prefix", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) { await ctx.reply(JSON.stringify(ctx.commandPrefix)); } };`);
+  const { host, calls, logs } = fakeHost();
+  host.commandPrefix = async () => { throw new Error("database unavailable"); };
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [["reply", "message", '""']]);
+  assert.equal(outcome.logs.length, 1);
+  assert.equal(outcome.logs[0]!.level, "warn");
+  assert.match(outcome.logs[0]!.message, /command prefix/);
+  assert.deepEqual(logs, [`warn: ${outcome.logs[0]!.message}`]);
+});
+
 test("ctx.commandPrefix is empty on an own app, including through a user's install", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`export const manifest = { commands: [{ name: "ping", description: "Pong" }] }; export default { async command(event, ctx) { await ctx.reply(JSON.stringify([typeof ctx.commandPrefix, ctx.commandPrefix])); } };`);
   const directory = new MemoryBotDirectory();
   await directory.createBot({ id: "b1", name: "mochi", app: "500000000000000002" });
+  directory.bot = async () => { throw new Error("an own app must not read its profile"); };
   for (const context of [undefined, "user"] as const) {
     const event = { ...events.command, context };
     const discord = new DiscordBotHost({
@@ -930,6 +944,22 @@ test("any channel's settings, edits, locks, copies and deletes reach the host (m
     ["deleteChannel", "c1", { reason: "nuke" }],
     ["send", "c10", "general send"],
   ]);
+});
+
+test("discord.dm passes a timer's explicit guild and rejects guilds that are not snowflake strings", { skip, timeout: 30_000 }, async () => {
+  const calls: unknown[][] = [];
+  const { host } = fakeHost({ discord: { dm: async (...args) => { calls.push(args); return { id: "d1" }; } } });
+  const bot = await version(`export default { async schedule(event, ctx) {
+    await ctx.discord.dm("300000000000000001", "Alert", { guild: "100000000000000001" });
+    for (const guild of [123, "invalid", null]) {
+      try { await ctx.discord.dm("300000000000000001", "Alert", { guild }); }
+      catch (error) { if (/guild must be a Discord id/.test(error.message)) continue; throw error; }
+      throw new Error("invalid guild reached the host");
+    }
+  } };`);
+  const outcome = await run(bot, events.schedule, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [["300000000000000001", "Alert", { guild: "100000000000000001" }]]);
 });
 
 test("edits and deletes run their handlers with `edits`; anyone's messages, DMs and nicknames reach the host", { skip, timeout: 30_000 }, async () => {

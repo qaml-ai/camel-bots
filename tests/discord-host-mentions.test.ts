@@ -98,6 +98,20 @@ test("pingRoles works without a manifest flag for sends, replies and layouts; me
   await assert.rejects(host({ mentionRoles: true }).send(BOUND, { content: "x", pingRoles: ["invalid"] }), /invalid message: pingRoles must contain Discord role ids/);
 });
 
+test("app sends and replies never pass the server's @everyone role id", async () => {
+  const logs: string[] = [], event = messageEvent(), h = host({}, { event, logs });
+  const message = { content: `<@&${GUILD}> <@&${STAFF}>`, pingRoles: [GUILD, STAFF] };
+  await h.send(BOUND, message);
+  await h.reply(event, message);
+  await h.send(BOUND, { content: `<@&${GUILD}>`, pingRoles: [GUILD] });
+  const command: CommandEvent = { ...event, kind: "command", name: "alert", options: {}, interaction: { id: snowflake(), token: "tok" } };
+  await host({}, { event: command, logs }).reply(command, message);
+  assert.deepEqual(fake.requests.filter(r => r.body?.allowed_mentions).map(r => r.body.allowed_mentions.roles), [[STAFF], [STAFF], undefined, [STAFF]]);
+  assert.equal(fake.find("GET", `/guilds/${GUILD}/roles`).length, 0, "app sends rely on Discord's mentionability check");
+  assert.equal(logs.length, 4);
+  assert.ok(logs.every(line => line.includes(`${GUILD}: not mentionable (@everyone)`)));
+});
+
 test("command replies, follow-ups, component replies and edits carry pingRoles", async () => {
   const base = { bot: "news1", guild: GUILD, channel: BOUND, user: { id: ANA, name: "Ana" }, at: Date.now() };
   const command: CommandEvent = { ...base, kind: "command", name: "alert", options: {}, interaction: { id: snowflake(), token: "tok" } };

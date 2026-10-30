@@ -42,8 +42,9 @@ await ctx.discord.send(channel, { content: `<@&${roleId}> An alert needs your at
 
 `pingRoles` needs no manifest capability. It takes at most 10 Discord role ids; duplicates are dropped and invalid
 values fail validation. Only those roles may ping; other role mentions still show. Users ping as before. Discord
-checks the role's `mentionable` setting and the app's permissions. Persona messages also support this list, but
-their roles must be mentionable. Without the list, persona messages still ping users only. DMs never ping roles.
+checks the role's `mentionable` setting and the app's permissions. For persona messages, the platform keeps only
+mentionable roles of that server, and drops all role pings if it cannot read the roles. The server's @everyone role
+id is always left out. Without the list, persona messages still ping users only. DMs never ping roles.
 Command and component replies support it too; edits accept it but Discord does not ping again.
 
 The existing manifest flag `mentionRoles: true` keeps its bot-wide behavior for app messages: every role mentioned
@@ -101,7 +102,8 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
 It needs `roles` or `moderation` and uses the same read budget as `listRoles`. On the shared app every bot is one
 Discord user. Check its role against `listRoles` and `fetchMember` before sending a removal DM.
 
-`ctx.discord.dm(user, message)` needs `messages`, except for a Chat in DMs click or the owner of the event's server.
+`ctx.discord.dm(user, message, options?)` needs `messages`, except for a Chat in DMs click or a server owner.
+Pass `{ guild }` from a timer; without it, the event's server is used. The bot must be in that server.
 Without `messages`, owner DM attempts are limited to one per bot and owner every 10 minutes, across restarts.
 The cooldown throws a clear error. DMs still use the usual DM limit and must reach a member of the bot's servers.
 

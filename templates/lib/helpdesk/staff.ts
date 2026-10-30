@@ -101,16 +101,21 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
 async function unreached(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, kind: CardKind, why: string): Promise<boolean> {
   const name = escapeMarkdown(row.user_name);
   await core.problem(guild, "safety-alert", `${fillTemplate(COPY.unreached, { name })} ${why}`);
-  if ((await core.cooldown(guild, row.user_id, "owner", CRISIS_EVERY_MS)) !== 0) return false;
+  const [cooldown] = await ctx.sql.query<{ until: number }>("select until from core_cooldowns where guild = ? and module = 'helpdesk' and name = 'owner' and user_id = ?", guild, row.user_id);
+  if ((cooldown?.until ?? 0) > Date.now()) return false;
   try {
     const server = await ctx.discord.getServer(guild);
     const headline = fillTemplate(COPY.unreachedOwner, { name: userMention(row.user_id), server: escapeMarkdown(server.name) });
     const lines = [headline, quoted(fitText(row.text, 500)), whereLine(core, guild, row, "safety"), `${why} ${COPY.unreachedFix}`];
-    await ctx.discord.dm(server.owner, fitText(lines.join("\n"), 2_000));
+    await ctx.discord.dm(server.owner, fitText(lines.join("\n"), 2_000), { guild });
+    await core.cooldown(guild, row.user_id, "owner", CRISIS_EVERY_MS);
     if (kind === "safety") await markSafety(ctx, guild, row.user_id, "alert_at");
     return true;
   } catch (error) {
     core.log(`Couldn't tell the owner: ${errorText(error)}`);
+    if (isBusy(error) && !/already DMed in the last 10 minutes/.test(errorText(error))) {
+      await core.timers.set({ guild, kind: "card", key: `${row.id}-${kind}`, when: 30_000 });
+    }
     return false;
   }
 }

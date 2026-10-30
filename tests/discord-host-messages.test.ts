@@ -143,6 +143,22 @@ test("without messages, only this event's server owner can be DMed once in 10 mi
   assert.equal(counted.length, 2);
 });
 
+test("a timer can name a server for an owner DM, only in the bot's servers and with the same owner cooldown", async () => {
+  const bot = `owner-timer-${snowflake()}`;
+  await directory.upsertBot({ id: bot, name: "safety" });
+  await directory.bind(bot, GUILD, [BOUND]);
+  const event: BotEvent = { kind: "schedule", bot, guild: null, channel: null, user: null, at: Date.now(), name: "card", scheduledAt: Date.now(), firedAt: Date.now() };
+  const h = () => host(event, { capabilities: {} });
+  await assert.rejects(h().dm(OWNER, "No server"), refused(/dm needs `messages: true`/));
+  await assert.rejects(h().dm(OWNER, "Other server", { guild: OTHER_GUILD }), refused(/dm reads only servers the bot is added to/));
+  assert.equal(fake.find("GET", `/guilds/${OTHER_GUILD}?with_counts=true`).length, 0);
+  await assert.rejects(h().dm(ANA, "Other member", { guild: GUILD }), refused(/dm needs `messages: true`/));
+  const sent = await h().dm(OWNER, "Possible crisis", { guild: GUILD });
+  assert.equal(await directory.sentBy(DM_CHANNEL, sent.id), bot);
+  await assert.rejects(host(messageEvent({ bot }), { capabilities: {} }).dm(OWNER, "Again"), refused(/already DMed in the last 10 minutes/));
+  await assert.rejects(h().dm(OWNER, "Again", { guild: GUILD }), refused(/already DMed in the last 10 minutes/));
+});
+
 test("owner DMs without messages keep the shared-server check and ordinary DM limiter", async () => {
   const bot = `owner-limit-${snowflake()}`;
   await directory.upsertBot({ id: bot, name: "safety" });

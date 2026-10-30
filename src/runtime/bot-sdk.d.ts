@@ -669,7 +669,7 @@ declare module "camel-bots" {
     content?: string;
     /**
      * Roles this message may ping: at most 10 Discord role ids, duplicates dropped. Write <@&id> in the content too.
-     * Needs no capability. Discord checks mentionable and the app's permissions; personas need mentionable roles.
+     * Needs no capability. Discord checks mentionable and the app's permissions; the platform enforces mentionable roles for personas.
      * DMs ignore it. With mentionRoles in the manifest, app messages keep pinging all roles they mention instead.
      * Edits accept it too, but Discord does not ping again.
      */
@@ -1032,10 +1032,11 @@ declare module "camel-bots" {
      * reaches the bot's message handler on its own app, and on the camel app with the manifest's `dmChat` (without
      * it, the reply isn't sent and the person is told the bot can't read replies). Needs `messages: true`, except to
      * the person of a Chat in DMs click (`event.dmOpened`), who asked for it.
-     * The event's server owner also needs no flag: at most one DM attempt per bot and owner every 10 minutes.
+     * A server owner also needs no flag: pass options.guild from a timer, or omit it for the event's server.
+     * The bot must be in that server. At most one DM attempt per bot and owner every 10 minutes.
      * The cooldown survives restarts and throws when the owner was already DMed in the last 10 minutes.
      */
-    dm(user: Snowflake, message: Message): Promise<{ id: Snowflake }>;
+    dm(user: Snowflake, message: Message, options?: { guild?: Snowflake }): Promise<{ id: Snowflake }>;
     /**
      * Pin a message in the bot's channels (the event's by default), anyone's: needs `pins: true` (its servers are asked
      * for Pin Messages). Discord keeps 250 pins per channel and says in the channel that the app pinned it.

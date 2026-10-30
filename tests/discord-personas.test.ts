@@ -49,6 +49,12 @@ beforeEach(() => {
   locked = new Set([LOCKED]);
   fake.handler = (req: RecordedRequest) => {
     const path = req.path.split("?")[0]!;
+    if (req.method === "GET" && path === `/guilds/${CROWDED}/roles`) return { body: [
+      { id: "400000000000000001", name: "Staff", mentionable: true },
+      { id: "400000000000000002", name: "Alerts", mentionable: true, managed: true },
+      { id: "400000000000000003", name: "Quiet", mentionable: false },
+      { id: CROWDED, name: "@everyone", mentionable: true },
+    ] };
     let m = /^\/channels\/(\d+)\/webhooks$/.exec(path);
     if (m) {
       if (locked.has(m[1]!)) return { status: 403, body: { code: 50013, message: "Missing Permissions" } };
@@ -132,10 +138,12 @@ test("persona sends, replies and edits keep only explicit pingRoles, regardless 
     const h = new DiscordBotHost({ rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }),
       event, personas, capabilities, pingLimiter: pingLimiter() });
     await h.send(GENERAL, content);
+    assert.equal(fake.find("GET", `/guilds/${CROWDED}/roles`).length, 0, "no role read without pingRoles");
     const { id } = await h.send(GENERAL, { content, pingRoles: [role, role] });
     await h.reply(event, { content, pingRoles: [role] });
     await h.edit(GENERAL, id, { content, pingRoles: [other] });
     await h.edit(GENERAL, id, content);
+    assert.equal(fake.find("GET", `/guilds/${CROWDED}/roles`).length, 1, "one roles read for the event");
     assert.deepEqual(executes().map(r => r.body.allowed_mentions), [
       { parse: ["users"], replied_user: true },
       { parse: ["users"], replied_user: true, roles: [role] },
@@ -146,6 +154,40 @@ test("persona sends, replies and edits keep only explicit pingRoles, regardless 
       { parse: ["users"], replied_user: true },
     ]);
   }
+});
+
+test("persona pings keep only mentionable roles of this server, never @everyone's id", { skip }, async () => {
+  const role = "400000000000000001", managed = "400000000000000002", quiet = "400000000000000003", unknown = "400000000000000099";
+  const event = messageEvent(PIPPY, CROWDED, GENERAL), logs: Array<{ message: string; level?: string }> = [];
+  const h = host(event, logs);
+  const message = { content: [role, managed, quiet, unknown, CROWDED].map(id => `<@&${id}>`).join(" "), pingRoles: [role, managed, quiet, unknown, CROWDED] };
+  await h.send(GENERAL, message);
+  await h.reply(event, message);
+  await h.send(GENERAL, { content: "no allowed roles", pingRoles: [quiet, unknown, CROWDED] });
+  assert.deepEqual(executes().map(r => r.body.allowed_mentions.roles), [[role, managed], [role, managed], undefined]);
+  assert.equal(fake.find("GET", `/guilds/${CROWDED}/roles`).length, 1);
+  assert.ok(logs.every(line => line.level === "warn"));
+  for (const line of logs) {
+    assert.ok(line.message.includes(`${quiet}: not mentionable`));
+    assert.ok(line.message.includes(`${unknown}: not a role of this server`));
+    assert.ok(line.message.includes(`${CROWDED}: not mentionable (@everyone)`));
+  }
+});
+
+test("a failed role read removes every persona role ping and is cached for the event", { skip }, async () => {
+  const previous = fake.handler;
+  fake.handler = req => req.method === "GET" && req.path === `/guilds/${CROWDED}/roles`
+    ? { status: 503, body: { message: "Unavailable" } } : previous(req);
+  const event = messageEvent(PIPPY, CROWDED, GENERAL), logs: Array<{ message: string; level?: string }> = [];
+  const h = host(event, logs), role = "400000000000000001";
+  await h.send(GENERAL, { content: `<@&${role}>`, pingRoles: [role] });
+  await h.reply(event, { content: `<@&${role}>`, pingRoles: [role] });
+  assert.deepEqual(executes().map(r => r.body.allowed_mentions), [
+    { parse: ["users"], replied_user: true }, { parse: ["users"], replied_user: true },
+  ]);
+  assert.equal(fake.find("GET", `/guilds/${CROWDED}/roles`).length, 1);
+  assert.equal(logs.length, 2);
+  assert.ok(logs.every(line => line.level === "warn" && line.message.includes(role) && line.message.includes("could not read")));
 });
 
 test("a refused persona send falls back to the app's mention policy", { skip }, async () => {

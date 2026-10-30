@@ -98,6 +98,8 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly people: Array<{ id: Snowflake; name: string }>;
   /** Who owns the test server: the person (`owner`), whoever the event is from; else the first of its people. */
   private readonly owner: Snowflake | null;
+  /** Owner DM attempts without messages, limited as live for this preview run. */
+  private readonly ownerDms = new Map<Snowflake, number>();
   private readonly history: PreviewHistory | null;
   /** What notes call the test channel's channels and people (`#try`, `Alex`), and the channels made in this event. */
   private readonly labels: Map<Snowflake, string>;
@@ -326,12 +328,22 @@ export class RecordingDiscordHost implements DiscordHost {
     return id;
   }
 
-  async dm(user: Snowflake, message: OutgoingMessage | string) {
+  async dm(user: Snowflake, message: OutgoingMessage | string, options: { guild?: Snowflake } = {}) {
     // As live: the person of a Chat in DMs click (dmOpened) asked for the DM, so no `messages: true` for them.
     const e = this.event;
-    if (!(e.guild && user === this.owner) && !(e.kind === "interaction" && e.dmOpened && e.user.id === user)) requireCapability(this.manifest, "messages", "dm");
+    let ownerDm = false;
+    if (!this.manifest.messages && !(e.kind === "interaction" && e.dmOpened && e.user.id === user)) {
+      const guild = options.guild === undefined ? e.guild : snowflake(options.guild, "guild");
+      ownerDm = !!guild && (await this.getServer(guild).catch(() => null))?.owner === user;
+      if (!ownerDm) requireCapability(this.manifest, "messages", "dm");
+    }
     const who = this.person(snowflake(user, "user"));
     const written = this.message(message, false, this.dmLine);
+    if (ownerDm) {
+      const last = this.ownerDms.get(user);
+      if (last !== undefined && last > Date.now() - 600_000) throw new HostError("the owner was already DMed in the last 10 minutes; try again later");
+      this.ownerDms.set(user, Date.now());
+    }
     const id = fakeId();
     this.note(`Sent ${who} a DM${written.content ? `: “${written.content.length > 200 ? `${written.content.slice(0, 200)}…` : written.content}”` : ""}`, { id });
     return { id };

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type ExpressionImage, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
-import { HostError } from "../discord/manage.ts";
+import { HostError, snowflake } from "../discord/manage.ts";
 import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
 import { CUSTOM_EMOJI, emojiUrl } from "../discord/expressions.ts";
 import { errorText } from "./rpc.ts";
@@ -109,6 +109,10 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   const limits = eventLimits(options.limits);
   const started = performance.now();
   const logs: Log[] = [];
+  const log = (line: Log) => {
+    logs.push(line);
+    try { host.log(line.level, line.message); } catch {}
+  };
   const transaction = { open: 0 };
   // Only a bot whose code names `secrets` has its secrets' names looked up.
   const secrets = host.secrets && usesSecrets(options.version.script) ? new EventSecrets(host.secrets) : undefined;
@@ -120,14 +124,14 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     let shown = visible(event);
     // A recording's files are the event's files: their bytes fetched now, so the code attaches or transcribes them.
     if (shown.kind === "recording") shown = { ...shown, recording: await tools.recording(shown.recording) };
+    let commandPrefix = "";
+    try { commandPrefix = await host.commandPrefix?.() ?? ""; }
+    catch { log({ level: "warn", message: "Couldn't read the bot's command prefix; using an empty prefix", at: Date.now() }); }
     const { result, cpuMs } = await execute({
       script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, bridge: tools,
-      commandPrefix: await host.commandPrefix?.() ?? "",
+      commandPrefix,
       ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
-      onLog: log => {
-        logs.push(log);
-        try { host.log(log.level, log.message); } catch {}
-      },
+      onLog: log,
     });
     const cpu = cpuMs !== undefined ? { cpuMs } : {};
     if (result.ok && event.kind === "tool") {
@@ -522,7 +526,11 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, a
       if (!Array.isArray(args.messageIds)) throw new TypeError("messageIds must be an array of message ids");
       return host.discord.deleteMessages(channel(args.channel), args.messageIds.map(id => string(id, "messageIds[]")), record(args.options ?? {}, "options"));
     },
-    discord_dm: args => host.discord.dm(string(args.user, "user"), message(args.message)),
+    discord_dm: args => {
+      const options = record(args.options ?? {}, "options");
+      const guild = options.guild === undefined ? undefined : snowflake(options.guild, "guild");
+      return host.discord.dm(string(args.user, "user"), message(args.message), guild === undefined ? undefined : { guild });
+    },
     discord_react: args => {
       const own = "message" in event ? event.message?.id : undefined;
       const id = optional(args.messageId, "messageId", string) ?? own ?? (() => { throw new TypeError("This event has no message: pass a message id"); })();

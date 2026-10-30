@@ -255,6 +255,7 @@ test("stamps. a refused staff card reaches the owner without messages, and repea
       ok(refused);
       assert.equal(dms(refused).length, 1);
       assert.equal(dms(refused)[0]!.args[0], IDS.ada);
+      assert.deepEqual(dms(refused)[0]!.args[2], { guild: IDS.guildA });
       const alert = String(dms(refused)[0]!.args[1]);
       assert.match(alert, /A possible crisis was seen in a help channel/);
       assert.ok(alert.includes(`<@${IDS.bo}>`));
@@ -288,9 +289,54 @@ test("stamps. no staff channel reaches the owner; failed or cooled-down DMs are 
         assert.doesNotMatch(text(replies(run)[0]), TOLD);
         assert.ok(run.logs.some(line => line.includes("Couldn't tell the owner:") && line.includes(refusal)));
       }
-      assert.equal(dms(await rig.message(CRISIS, { user: bo })).length, 0);
+      assert.equal(dms(await rig.message(CRISIS, { user: bo })).length, refusal ? 1 : 0, "a failed DM does not take the person's owner cooldown");
     } finally { rig.close(); }
   }
+});
+
+test("a busy owner DM sets a card retry, and the timer can DM the owner without messages", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    await pause(rig);
+    settings(rig, { helpChannels: [HELP], staffChannel: "" });
+    rig.refusals.set("dm", BUSY);
+    const started = Date.now();
+    const first = await rig.message(CRISIS, { user: bo });
+    ok(first);
+    assert.equal(dms(first).length, 1);
+    const [timer] = rig.query<{ guild: string; key: string; due: number }>("select guild, key, due from core_timers where kind = 'card'");
+    assert.ok(timer);
+    assert.equal(timer.guild, IDS.guildA);
+    assert.equal(timer.key, `${questions(rig)[0]!.id}-safety`);
+    assert.ok(timer.due >= started + 30_000);
+    assert.equal(rig.query("select * from core_cooldowns where name = 'owner'").length, 0);
+    rig.refusals.delete("dm");
+    const retried = await nextTimer(rig, "card");
+    ok(retried);
+    assert.equal(sentDms(retried).length, 1);
+    assert.deepEqual(dms(retried)[0]!.args[2], { guild: IDS.guildA });
+    assert.ok(stamps(rig, IDS.bo)!.alert_at > 0);
+    assert.equal(rig.query("select * from core_timers where kind = 'card'").length, 0);
+    assert.equal(rig.query("select * from core_cooldowns where name = 'owner'").length, 1);
+  } finally { rig.close(); }
+});
+
+test("an owner cooldown refusal is logged and does not set another card timer", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    await pause(rig);
+    settings(rig, { helpChannels: [HELP], staffChannel: "" });
+    rig.refusals.set("dm", BUSY);
+    ok(await rig.message(CRISIS, { user: bo }));
+    rig.refusals.set("dm", "the owner was already DMed in the last 10 minutes; try again later");
+    const retried = await nextTimer(rig, "card");
+    ok(retried);
+    assert.equal(dms(retried).length, 1);
+    assert.equal(sentDms(retried).length, 0);
+    assert.ok(retried.logs.some(line => /Couldn't tell the owner:.*already DMed in the last 10 minutes/.test(line)));
+    assert.equal(rig.query("select * from core_timers where kind = 'card'").length, 0);
+    assert.equal(rig.query("select * from core_cooldowns where name = 'owner'").length, 0);
+  } finally { rig.close(); }
 });
 
 // ---- Words of danger are heard before a message is passed over: for another bot, or in a thread.

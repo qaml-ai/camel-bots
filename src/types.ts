@@ -670,7 +670,7 @@ export interface BotHost {
     /** Anyone's messages in the bot's channels, and DMs to members of its servers (the manifest's `messages`). */
     deleteMessage(channel: Snowflake, messageId: Snowflake, options: ModerationOptions): Promise<void>;
     deleteMessages(channel: Snowflake, messageIds: Snowflake[], options: ModerationOptions): Promise<void>;
-    dm(user: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }>;
+    dm(user: Snowflake, message: OutgoingMessage | string, options?: { guild?: Snowflake }): Promise<{ id: Snowflake }>;
     react(channel: Snowflake, messageId: Snowflake, emoji: string): Promise<void>;
     /** Threads and channels (the manifest's `channels`), and history (its `history`): src/discord/host.ts scopes them. */
     createThread(channel: Snowflake, options: ThreadOptions): Promise<{ id: Snowflake }>;
@@ -1266,7 +1266,7 @@ export interface BotManifest {
   /**
    * It deletes anyone's messages in its channels and DMs members of its servers (ctx.discord.deleteMessage,
    * deleteMessages and dm): its servers are asked for Manage Messages, and the owner sees that when publishing and adding it.
-   * Without it, dm may still reach the event's server owner once in 10 minutes per bot and owner.
+   * Without it, dm may still reach a server owner once in 10 minutes per bot and owner (options.guild or the event's).
    */
   messages?: boolean;
   /** It hears messages edited and deleted in its channels (the `messageEdited` and `messageDeleted` handlers). */

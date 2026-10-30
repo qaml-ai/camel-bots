@@ -1169,8 +1169,8 @@ export class OwnerNotices {
   }
 
   /**
-   * The free-AI notices due now, while paid credits are on: bots whose AI spend today (bot_ai_spend: ctx.ai, agents and
-   * voice, what camelRun billed from the bot's bucket) reached the day's free amount (users.ai_daily_usd, else
+   * The free-AI notices due now, while paid credits are on: bots whose AI spend today (bot_ai_spend less decide_usd:
+   * what camelRun billed from the bot's bucket) reached the day's free amount (users.ai_daily_usd, else
    * botDailyUsd), or that camelRun refused AI for the day short of it (FREE_AI_LIMITS), not told of today. camelRun
    * refuses or cuts the bot's AI there unless its owner holds credits, so it's the day used, wherever it showed (a
    * ctx.ai error, an agent's turn, a voice call ending). An owner told anything in the quiet hours, or just told of an
@@ -1184,7 +1184,7 @@ export class OwnerNotices {
       select s.bot, b.owner, d.name as bot_name, to_char(s.day, 'YYYY-MM-DD') as day
       from bot_ai_spend s join app_bots b using (bot) join discord_bots d using (bot) join users u on u.id = b.owner
       where s.day = (now() at time zone 'utc')::date and coalesce(u.ai_daily_usd, $1) > 0
-        and (s.usd >= coalesce(u.ai_daily_usd, $1) * $2 or (s.usd >= coalesce(u.ai_daily_usd, $1) * $4 and ${REFUSED_TODAY_SQL}))
+        and (s.usd - s.decide_usd >= coalesce(u.ai_daily_usd, $1) * $2 or (s.usd - s.decide_usd >= coalesce(u.ai_daily_usd, $1) * $4 and ${REFUSED_TODAY_SQL}))
         and not exists (select 1 from permission_notices n where n.bot = s.bot and n.kind = $3 and n.incident = to_char(s.day, 'YYYY-MM-DD'))
       order by s.bot`, [this.options.botDailyUsd ?? 1, FREE_AI_LIMITS.usedShare, FREE_AI_USED, FREE_AI_LIMITS.refusedShare]);
     const wallets = new Map<string, Promise<number | null>>();

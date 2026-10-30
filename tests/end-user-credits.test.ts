@@ -35,6 +35,7 @@ after(() => camelRun.close());
 const creditsOf = (options: Partial<ConstructorParameters<typeof EndUserCredits>[0]> = {}) =>
   new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, builderDailyUsd: 10, botDailyUsd: 1, triageDailyUsd: 10, ...options });
 const spent = async (bot: string) => Number((await db.query("select usd from bot_ai_spend where bot = $1 and day = (now() at time zone 'utc')::date", [bot])).rows[0]?.usd ?? 0);
+const decideSpent = async (bot: string) => Number((await db.query("select decide_usd from bot_ai_spend where bot = $1 and day = (now() at time zone 'utc')::date", [bot])).rows[0]?.decide_usd ?? 0);
 const quiet = async <T>(work: () => Promise<T>): Promise<T> => {
   const errors = console.error;
   console.error = () => {};
@@ -150,12 +151,14 @@ test("ctx.decide: camelRun's decisions on its own allowance, then the bot's wall
     spam: { type: "noul", noul: 0.97 }, topic: { type: "choice", choice: "billing", confidence: 0.9, probabilities: { billing: 0.9, other: 0.1 } },
   } });
   assert.deepEqual(camelRun.decisions.at(-1), { state: "buy spam", questions, context: { bot: "mod-bot" }, subject: "dee", bucket: "decide:mod-bot" });
+  assert.deepEqual([await spent("mod-bot"), await decideSpent("mod-bot")], [0.25, 0.25]);
   camelRun.endUser("dee").spent["bot:mod-bot"] = 0;
   // A batch: results in order; its cost (two states) on the bot's day, camelRun's and the dashboard's.
   const { results } = await ai.decide("mod-bot", { items: [{ state: "hello", questions }, { state: { text: "spam" }, questions }] }) as { results: any[] };
   assert.deepEqual(results.map(result => result.answers.spam.noul), [0.02, 0.97]);
   assert.equal(camelRun.endUser("dee").spent["bot:mod-bot"], 500_000);
   assert.equal(await spent("mod-bot"), 0.75);
+  assert.equal(await decideSpent("mod-bot"), 0.25, "wallet fallback adds only to total cost");
   assert.equal(camelRun.endUser("dee").spent["decide:mod-bot"], 250_000);
   assert.deepEqual(camelRun.decisions.slice(-2).map(body => body.bucket), ["decide:mod-bot", "bot:mod-bot"]);
   const afterFallback = camelRun.decisions.length;
@@ -191,6 +194,7 @@ test("ctx.decide: camelRun's decisions on its own allowance, then the bot's wall
   assert.deepEqual([camelRun.decisions.at(-1).subject, camelRun.decisions.at(-1).bucket], [undefined, undefined]);
   assert.deepEqual(healed, [0.25]);
   assert.equal(await spent("mod-bot"), 1.25);
+  assert.equal(await decideSpent("mod-bot"), 0.25, "previews and heals do not spend the bot's decide allowance");
 
   // Its refusals, in words the bot can act on.
   camelRun.settings.decisionReply = () => [400, { error: "questions.topic.criteria has 2 to 255 options", code: "invalid_request" }];
@@ -380,7 +384,7 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   fake.endUser(user.id).spent["decide:eve-bot"] = 50_000;
   const view = await call("GET", `/ops/budget/${user.id}`, undefined, ops);
   assert.equal(view.status, 200, JSON.stringify(view.body));
-  assert.deepEqual([view.body.source, view.body.bots.map((bot: any) => [bot.id, bot.spentTodayUsd]), view.body.credit.balanceUsd, view.body.credit.ownUsd], ["camelRun", [["eve-bot", 0.3]], 0, null]);
+  assert.deepEqual([view.body.source, view.body.bots.map((bot: any) => [bot.id, bot.spentTodayUsd]), view.body.credit.balanceUsd, view.body.credit.ownUsd], ["camelRun", [["eve-bot", 0.25]], 0, null]);
   const set = await call("POST", "/ops/budget", { user: user.id, usd: 3, author: "test" }, ops);
   assert.equal(set.status, 200, JSON.stringify(set.body));
   assert.deepEqual([fake.endUser(user.id).allowances, set.body.ownUsd, set.body.credit.ownUsd], [{ "bot:*": 3_000_000 }, 3, 3]);

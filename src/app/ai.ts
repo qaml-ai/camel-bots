@@ -34,7 +34,8 @@ interface Wallet {
   bot: string;
   /** None for a heal replay: the tenant pays, within the attempt's own cap. */
   credit: Credit | Record<string, never>;
-  record(usd: number): Promise<void>;
+  /** Total cost, with the part paid by the separate decide allowance marked when requested. */
+  record(usd: number, decide?: boolean): Promise<void>;
   used: string;
 }
 
@@ -313,12 +314,13 @@ export class CamelRunAi implements Ai {
     return {
       bot,
       credit,
-      record: async usd => {
+      record: async (usd, decide = false) => {
         if (!(usd > 0)) return;
         spent?.(usd);
         await db.query(`
-          insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
-          on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, usd]);
+          insert into bot_ai_spend (bot, day, usd, decide_usd) values ($1, (now() at time zone 'utc')::date, $2, $3)
+          on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd,
+            decide_usd = bot_ai_spend.decide_usd + excluded.decide_usd`, [bot, usd, decide ? usd : 0]);
       },
       used: `This bot has used today's AI budget ($${daily}); it resets at midnight UTC`,
     };
@@ -427,14 +429,17 @@ export class CamelRunAi implements Ai {
     if (remaining() < 500) throw new HostError(DECIDE_TOO_SLOW);
     const left = typeof payer === "object" && payer.heal ? payer.heal.left() : undefined;
     let answered: Record<string, any>;
+    let decide = false;
     try {
       const day = new Date(Date.now()).toISOString().slice(0, 10);
       if (day !== this.decideDay) { this.decideDay = day; this.decideSpent.clear(); }
       const plainBot = typeof payer === "string" || (!payer.preview && !payer.heal);
       const ask = (credit: Wallet["credit"]) => this.decisions({ ...request, context: { bot }, ...credit, ...(left !== undefined ? { maxUsd: left } : {}) }, Math.min(DECIDE_TIMEOUT_MS, remaining()));
       if (plainBot && wallet.credit.subject !== undefined && !this.decideSpent.has(bot)) {
-        try { answered = await ask({ subject: wallet.credit.subject, bucket: decideBucket(bot) }); }
-        catch (error) {
+        try {
+          answered = await ask({ subject: wallet.credit.subject, bucket: decideBucket(bot) });
+          decide = true;
+        } catch (error) {
           if (!creditRefused(error)) throw error;
           // reserve refuses before inserting a hold: the wallet retry cannot double-charge this call.
           if (this.decideDay === day) {
@@ -472,7 +477,7 @@ export class CamelRunAi implements Ai {
       if (code === "DECISIONS_UNAVAILABLE" || status === 404) throw new HostError(DECIDE_UNAVAILABLE);
       throw new HostError("The decision failed; try again");
     }
-    await wallet.record(Number(answered.costUsd ?? 0));
+    await wallet.record(Number(answered.costUsd ?? 0), decide);
     if (!("items" in request)) return { answers: answered.answers ?? {} };
     const results: Array<Record<string, any>> = Array.isArray(answered.results) ? answered.results : [];
     return { results: results.map(result => result?.error ? { error: { message: maskModel(String(result.error.message ?? "The decision failed")) } } : { answers: result?.answers ?? {} }) };

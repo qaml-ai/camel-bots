@@ -303,6 +303,8 @@ export class DiscordBotHost implements DiscordHost {
   #chats: Promise<boolean> | null = null;
   /** Server details already read during this event. */
   readonly #servers = new Map<Snowflake, Promise<ServerInfo>>();
+  /** Role mention checks share one read per server and event, including a failed read. */
+  readonly #pingRoles = new Map<Snowflake, Promise<RawRole[]>>();
   /** Its owner's raised safety limits (src/shared/safety-limits.ts), read once, at its first moderation action. */
   #own: Promise<SafetyLimits | null> | null = null;
   #actions = 0;
@@ -368,6 +370,7 @@ export class DiscordBotHost implements DiscordHost {
 
   /** Read for each run, so command copy follows the bot's current name and app. */
   async commandPrefix(): Promise<string> {
+    if (this.#ownApp) return "";
     const profile = await this.#directory.bot(this.#bot);
     return profile?.app ? "" : profile?.name ?? "";
   }
@@ -536,7 +539,7 @@ export class DiscordBotHost implements DiscordHost {
    * manifest's `mentionRoles`, and @everyone and @here with `mentionEveryone`, in at most
    * MANAGE_LIMITS.everyonePingsPerHour messages per channel; past that it goes without that ping, said in the bot's
    * logs. Discord still decides by the app's Mention Everyone permission and each role's mentionable. A persona's
-   * message keeps the builder's explicit pingRoles list only; a DM pings users only. Edits with pingRoles follow the
+   * message keeps only explicit pingRoles that the host found mentionable in that server; a DM pings users only. Edits with pingRoles follow the
    * role rule, but never spend an everyone ping (or change the mention policy of edits without the new field).
    */
   #pings<T extends Omit<DiscordMessagePayload, "files">>(payload: T, channel: Snowflake, edit = false): T {
@@ -560,6 +563,44 @@ export class DiscordBotHost implements DiscordHost {
     if (payload.allowed_mentions.roles === undefined) return payload;
     const { roles: _, ...allowed_mentions } = payload.allowed_mentions;
     return { ...payload, allowed_mentions };
+  }
+
+  /** Webhooks bypass Discord's role permissions: only mentionable roles of this server may ping. */
+  async #rolePings<T extends Omit<DiscordMessagePayload, "files">>(payload: T, channel: Snowflake, persona = false): Promise<T> {
+    const ids = payload.allowed_mentions.roles;
+    if (!ids?.length) return payload;
+    try {
+      const guild = await this.#guildOf(channel);
+      if (!guild) return this.#withoutRolePings(payload);
+      let roles: RawRole[] | undefined;
+      if (persona) {
+        let read = this.#pingRoles.get(guild);
+        if (!read) {
+          read = (async () => {
+            this.#take();
+            return this.#call("View Channel", guild, () => this.#rest.get<RawRole[]>(`/guilds/${guild}/roles`));
+          })();
+          this.#pingRoles.set(guild, read);
+        }
+        roles = await read;
+      }
+      const leftOut: string[] = [];
+      const kept = ids.filter(id => {
+        const role = roles?.find(role => role.id === id);
+        let why: string | null = null;
+        if (id === guild) why = "not mentionable (@everyone)";
+        else if (persona && !role) why = "not a role of this server";
+        else if (persona && role?.mentionable !== true) why = "not mentionable";
+        if (why) leftOut.push(`${id}: ${why}`);
+        return !why;
+      });
+      if (!leftOut.length) return payload;
+      this.#log(`pingRoles left out ${leftOut.join("; ")}`, "warn");
+      return kept.length ? { ...payload, allowed_mentions: { ...payload.allowed_mentions, roles: kept } } : this.#withoutRolePings(payload);
+    } catch {
+      this.#log(`pingRoles left out ${ids.join(", ")}: could not read this server's roles`, "warn");
+      return this.#withoutRolePings(payload);
+    }
   }
 
   /**
@@ -673,10 +714,10 @@ export class DiscordBotHost implements DiscordHost {
       if (persona) {
         // A reaction's message may be a bot's (the app's, or a webhook's): only a message's or an edit's author is named.
         const author = e.kind === "reaction" ? null : e.user.id;
-        const id = await this.#personas!.send(persona, asPersonaReply(payload, replyLine(e.guild!, e.channel, e.message.id, author)), files, nonce.nonce, sendDepth(e), this.#observe);
+        const id = await this.#personas!.send(persona, asPersonaReply(await this.#rolePings(payload, e.channel, true), replyLine(e.guild!, e.channel, e.message.id, author)), files, nonce.nonce, sendDepth(e), this.#observe);
         if (id) { this.#acted = true; return { id }; }
       }
-      const sent = await this.#dmPost(dmUser, e.channel, this.#pings(payload, e.channel), (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${e.channel}/messages`, {
+      const sent = await this.#dmPost(dmUser, e.channel, this.#pings(await this.#rolePings(payload, e.channel), e.channel), (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${e.channel}/messages`, {
         body: { ...body, ...nonce, message_reference: { message_id: e.message.id, fail_if_not_exists: false } }, ...uploading(files),
       }));
       if (this.#inDm(e.channel)) this.#countDm("bot_reply");
@@ -684,7 +725,7 @@ export class DiscordBotHost implements DiscordHost {
     }
 
     const hook = this.#hook();
-    payload = this.#pings(payload, e.channel);
+    payload = this.#pings(await this.#rolePings(payload, e.channel), e.channel);
     // An `ephemeral` command was deferred privately: all its replies stay private.
     const privately = e.interaction.ephemeral === true;
     if (privately) payload.flags = (payload.flags ?? 0) | MessageFlags.EPHEMERAL;
@@ -732,11 +773,11 @@ export class DiscordBotHost implements DiscordHost {
     const nonce = this.#nonce();
     const persona = await this.#persona(target);
     if (persona) {
-      const id = await this.#personas!.send(persona, payload, files, nonce.nonce, sendDepth(this.#event), this.#observe);
+      const id = await this.#personas!.send(persona, await this.#rolePings(payload, target, true), files, nonce.nonce, sendDepth(this.#event), this.#observe);
       if (id) { this.#acted = true; return { id }; }
     }
     const dmUser = this.#inDm(target) ? this.#dmUser() : null;
-    const sent = await this.#dmPost(dmUser, target, this.#pings(payload, target), (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${target}/messages`, { body: { ...body, ...nonce }, ...uploading(files) }));
+    const sent = await this.#dmPost(dmUser, target, this.#pings(await this.#rolePings(payload, target), target), (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${target}/messages`, { body: { ...body, ...nonce }, ...uploading(files) }));
     if (this.#inDm(target)) this.#countDm("bot_reply");
     const id = await this.#record(target, sent);
     if (!id) throw new HostError("Discord didn't return the message");
@@ -762,6 +803,7 @@ export class DiscordBotHost implements DiscordHost {
     // In a DM on the shared app, the message keeps its button (dm-chat.ts), one change at a time there.
     const from = this.#inDm(target) ? await this.#dmSender(this.#dmUser(), target) : null;
     const patch = async (body: Omit<DiscordMessagePayload, "files">) => {
+      body = await this.#rolePings(body, target, !!webhook);
       // After a deferred update, @original is the message the component is on (this also works for ephemeral ones).
       if (componentMessage) await this.#viaHook("edit", () => this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body: this.#pings(body, target, true), ...uploading(files) }));
       else if (webhook) await this.#personas!.edit(webhook, target, messageId, body, files, this.#observe);
@@ -873,21 +915,22 @@ export class DiscordBotHost implements DiscordHost {
     return null;
   }
 
-  async dm(user: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
+  async dm(user: Snowflake, message: OutgoingMessage | string, options: { guild?: Snowflake } = {}): Promise<{ id: Snowflake }> {
     // The person whose Chat in DMs click this is (dmOpened) asked for the DM: no `messages: true` for them, as for an
     // ephemeral reply sent as a DM.
     const e = this.#event;
-    let ownerDm = false;
+    let ownerGuild: Snowflake | null = null;
     if (!this.#capabilities.messages && !(e.kind === "interaction" && e.dmOpened && e.user.id === user)) {
-      ownerDm = !!e.guild && (await this.getServer(e.guild).catch(() => null))?.owner === user;
-      if (!ownerDm) requireCapability(this.#capabilities, "messages", "dm");
+      const guild = options.guild === undefined ? e.guild : await this.#readable(options.guild, "dm");
+      if (guild && (await this.getServer(guild).catch(() => null))?.owner === user) ownerGuild = guild;
+      if (!ownerGuild) requireCapability(this.#capabilities, "messages", "dm");
     }
     const member = await this.#user(user, "DM");
     const line = await this.#line();
     const { files, ...payload } = this.#message(message, false, line);
     const guild = await this.#sharedGuild(member);
     if (!guild) throw new HostError("that user isn't a member of any server this bot is added to: a bot DMs only its servers' members");
-    if (ownerDm && !(await this.#directory.claimOwnerDm(this.#bot, e.guild!, member))) {
+    if (ownerGuild && !(await this.#directory.claimOwnerDm(this.#bot, ownerGuild, member))) {
       throw new HostError("the owner was already DMed in the last 10 minutes; try again later");
     }
     return { id: await this.#sendDm(guild, member, payload, files, "bot_dm", line) };

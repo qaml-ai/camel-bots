@@ -222,7 +222,7 @@
       delete: (messageId, channel) => call("discord_delete_message", { messageId, channel }),
       deleteMessage: (messageId, channel, options) => call("discord_delete_any_message", { messageId, channel, options }),
       deleteMessages: (messageIds, channel, options) => call("discord_delete_messages", { messageIds, channel, options }),
-      dm: (user, message) => withMessage("discord_dm", { user }, message),
+      dm: (user, message, options) => withMessage("discord_dm", { user, options }, message),
       react: (emoji, messageId, channel) => call("discord_react", { emoji, messageId, channel }),
       // A forum post's first message may have files: uploaded first, as a message's.
       createThread: (channel, options) => {
