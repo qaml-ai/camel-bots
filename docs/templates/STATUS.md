@@ -80,7 +80,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | character | afaa026c090aaf1ce (was af6462742adf8bb4b, aa745ef6f24026dc7) | 95.4 KB | 19 + 23 + 26 | r3 fixed (9aa3b94e): a busy helpline retried and counted only once sent; crisis words 0 misses of 31, 0 false of 8. **Ship review running** (Opus) | Merge on ship |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
-| giveaways | ab24e5b74d4c8e0df (was a2c125bb371661b22) | 74 KB | 23 + 13 | r2 fixed (2a74a8af). Ship review: ship after SF1-SF3 (small), no new round. **Last fixes running** (Sonnet) | Merge |
+| giveaways | a30df6377e926a470 (was ab24e5b74d4c8e0df, a2c125bb371661b22) | ~76 KB | 23 + 13 + 11 | Ship review passed; SF1-SF3 and every nice-to-have fixed (b6375634). **Last fix running** (Sonnet): a long draw passes a run's 1,000 platform calls, so it goes on in a timer | Merge |
 | voice | a9fec3989ae1c0976 | 53 KB | 22 | r1 fixed (df247ce8). Critic r2 was stopped | Critic r2 |
 | games (trivia, counting, dice) | a04c72e7464297089 | 116 KB + 85 KB bank, 20, 9 | 19 | Built. Critic r1 was stopped | Critic r1 (check the bank's facts) |
 | economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
