@@ -842,4 +842,22 @@ test("E3. a person's day is one row: checks are counted and capped, 'asked too m
   } finally { rig.close(); }
 });
 
+test("E2. a server name Discord was too busy to give is read again in 5 minutes, not kept as empty for a day", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    const name = () => rig.query<{ server_name: string; name_at: number }>("select server_name, name_at from helpdesk_state")[0]!;
+    rig.refusals.set("getServer", "slow down: Discord is rate limiting this bot");
+    ok(await rig.command("faq notes"));
+    assert.equal(name().server_name, "");
+    assert.ok(name().name_at < Date.now() - 86_400_000 + 6 * 60_000, "due again within minutes");
+    rig.refusals.delete("getServer");
+    ok(await rig.command("faq notes"));
+    assert.equal(name().server_name, "", "not yet: 5 minutes");
+    rig.exec("update helpdesk_state set name_at = name_at - ?", 6 * 60_000);
+    ok(await rig.command("faq notes"));
+    assert.notEqual(name().server_name, "");
+    assert.ok(name().name_at > Date.now() - 60_000, "read, and kept for a day");
+  } finally { rig.close(); }
+});
+
 // ---- end ----

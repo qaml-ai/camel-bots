@@ -1,7 +1,7 @@
 // Notes: what the help desk answers from. Saving one (the form, an import, a staff answer, the starter notes) keeps its
 // word index and the server's note count and size up to date. Staff see, replace and remove them with `faq notes`.
 import type { Ctx, InteractionEvent, Message } from "camel-bots";
-import { card, fillTemplate, fitText, idParts, privately, userMention } from "../core/index.ts";
+import { card, fillTemplate, fitText, idParts, isBusy, privately, userMention } from "../core/index.ts";
 import { ADDRESSED_ONLY, COPY, LIMITS, STARTER_NOTES } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
 import { closeSameWording, getNote, readState, refreshCounts, unlessBusy, type Question, type State } from "./store.ts";
@@ -16,6 +16,9 @@ export interface NoteInput {
   source: string;
   channel?: string; message?: string; file?: string; author?: { id: string; name: string };
 }
+
+/** How long a server's name is kept before it is read again. */
+const NAME_KEPT_MS = 86_400_000;
 
 const clean = (note: { title: string; body: string; also?: string }) =>
   ({ title: fitText(note.title.replace(/\s+/g, " ").trim(), 100), body: fitText(note.body.trim(), LIMITS.noteChars), also: fitText((note.also ?? "").trim(), 300) });
@@ -63,18 +66,21 @@ export async function removeNotes(ctx: Ctx, guild: string, ids: readonly number[
  */
 export async function ensureState(ctx: Ctx, core: HelpdeskCore, guild: string): Promise<State> {
   const state = await readState(ctx, guild);
-  if (state?.seeded && state.name_at > Date.now() - 86_400_000) return state;
+  if (state?.seeded && state.name_at > Date.now() - NAME_KEPT_MS) return state;
   if (!state?.seeded) {
     await ctx.sql.exec("insert into helpdesk_state (guild_id, seeded) values (?, 1) on conflict (guild_id) do update set seeded = 1", guild);
     for (const note of STARTER_NOTES) await saveNote(ctx, guild, { ...note, source: "setup" });
     // A bot that had tickets first: its typed FAQ becomes notes, so the server keeps one FAQ.
     const tickets = core.module("tickets");
-    const typed = typeof tickets?.faqText === "function" ? await tickets.faqText(guild).catch(() => "") : "";
+    // Discord or camel saying wait undoes the seeding (it is all one event), so it is done again next time.
+    const typed = typeof tickets?.faqText === "function" ? await tickets.faqText(guild).catch(error => { if (isBusy(error)) throw error; return ""; }) : "";
     for (const note of typed ? parseFile(typed) : []) await saveNote(ctx, guild, { ...note, source: "tickets" });
     await armWeekly(core, guild);
   }
-  const name = await ctx.discord.getServer(guild).then(server => server.name, () => "");
-  await ctx.sql.exec("update helpdesk_state set server_name = ?, name_at = ? where guild_id = ?", name, Date.now(), guild);
+  // A name it couldn't read stays as it was, and is read again in 5 minutes (it is kept a day when read).
+  const name = await ctx.discord.getServer(guild).then(server => server.name, () => null);
+  const readAt = name === null ? Date.now() - NAME_KEPT_MS + 5 * 60_000 : Date.now();
+  await ctx.sql.exec("update helpdesk_state set server_name = ?, name_at = ? where guild_id = ?", name ?? state?.server_name ?? "", readAt, guild);
   return (await readState(ctx, guild))!;
 }
 
