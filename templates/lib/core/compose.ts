@@ -388,12 +388,17 @@ async function runTimer(scope: Scope, module: AnyModule, timer: Timer): Promise<
     console.warn(`[${module.id}] a timer (${timer.kind}:${timer.key}) came due, but the module has no timer handler: dropped`);
     return;
   }
-  const again = (when: number, tries: number) => setTimer(scope, module.id, { guild: timer.guild, kind: timer.kind, key: timer.key, when, data: timer.data, sooner: true }, tries);
+  // What a failed timer needs written (to run again, or its problem) never throws out of the failure itself: the run goes
+  // on to the other timers, and a write that can't be made is logged, so that timer is dropped.
+  const quietly = async (what: string, write: () => Promise<unknown>) => {
+    try { await write(); } catch (error) { console.error(`[${module.id}] timer ${timer.kind}:${timer.key}: ${what} couldn't be saved, so it is dropped: ${errorText(error)}`); }
+  };
+  const again = (when: number, tries: number) => quietly("running it again", () => setTimer(scope, module.id, { guild: timer.guild, kind: timer.kind, key: timer.key, when, data: timer.data, sooner: true }, tries));
   const ran = await isolated(scope, module, `timer ${timer.kind}:${timer.key}`, timer.guild, () => call(module, "timer", timer, scope.ctx, coreFor(scope, module)), async error => {
     // Its writes were undone (its own retry with them): core runs it again, later each time, then gives up and says so.
     const tries = timer.tries + 1;
     if (tries < TIMER_TRIES) await again(BUSY_RETRY_MS * 2 ** (tries - 1), tries);
-    else await saveProblem(scope, timer.guild, module.id, `timer:${timer.kind}`, { failures: tries, kind: "other", detail: `Its ${timer.kind} timer (${timer.key}) failed ${tries} times and was dropped: ${errorText(error)}` });
+    else await quietly("its problem", () => saveProblem(scope, timer.guild, module.id, `timer:${timer.kind}`, { failures: tries, kind: "other", detail: `Its ${timer.kind} timer (${timer.key}) failed ${tries} times and was dropped: ${errorText(error)}` }));
   });
   // Discord or camel said wait (a backlog's fail-fast): its writes were undone, so it all runs again in a moment.
   if (ran === BUSY) await again(BUSY_RETRY_MS, timer.tries);
