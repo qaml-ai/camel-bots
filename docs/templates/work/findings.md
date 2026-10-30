@@ -402,3 +402,30 @@ subtests) and `r2.out`. The theme: a click changes Discord, then throws busy, an
 - N6. open.ts:210-215: the fallback swallows busy on `addToTicket`, so the waiting line says "Staff" and nobody is pinged.
 - N7. config.ts:163: "/faq note" is a fixed command name.
 - N8. Missing spaces at config.ts:203, cards.ts:97 and :235, open.ts:160 and :172.
+
+## giveaways: ship review (Opus, 2026-10-29): ship after SF1-SF3, no new round
+Branch `worktree-agent-ab24e5b74d4c8e0df`. S1-S4, N1-N10 verified. Repros: `critic/giveaways-ship/ship.test.mts` (tests 2-6).
+
+**Should fix (small)**
+- **SF1. A redraw stopped at the skip cap still says nobody else could win** (S4 covered round 1 only). finish.ts:316
+  (`/reroll member:`) "Nobody else who entered could win, so M30 keeps the prize" while 250 were never drawn, and
+  log.ts:55 `LOG.redrew` the same; finish.ts:328 (`/reroll` on an empty place) and log.ts:54 `LOG.drewFree`; log.ts:56,
+  an unclaimed-prize redraw, "there's nobody left to draw". When `stoppedAtCap`, use the stop wording in
+  `TEXT.noNewWinner` and `TEXT.nobodyElse`, and `roundLines` leaves out the "nobody" sentence when `stop` is set.
+- **SF2. The README's Manage Server recipe is wrong now** (README.md:68, index.ts:16-18): N3's button check at index.ts:75
+  refuses a Manage Server moderator's Cancel ("Only staff can run giveaways"). The README row and the comment name both
+  checks and say to switch each to `ctx.discord.memberPermissions(...)` including `"manageServer"`.
+- **SF3. A cancel whose post edit is busy is never retried** (finish.ts:246): the post keeps Join and "Ends…" for good.
+  On `"busy"`, set a `refresh` timer `BUSY_RETRY_MS` on; `refreshTimer` edits `cancelledPost` when the status is cancelled.
+
+**Nice to have**
+- start.ts:83: the role-lines edit at start isn't retried when busy; retry it through the refresh timer.
+- claim.ts:23: a replaced winner hears "Staff drew a new winner in your place" while that reroll is still drawing. When
+  `out_round === g.round && g.step !== ""`, say `stillDrawing`.
+- finish.ts:106: reset `busy_since` in `setStep` and in `endCommand`.
+- finish.ts:353 (older code): a "slow down" on only the confirm-card edit rolls back the whole cancel after the post and
+  log said cancelled, so the giveaway still draws. Catch that edit.
+- The spec still describes the old behaviour (giveaways.md:316-322, :641): `/reroll` with no member fills empty places,
+  and a stopped draw doesn't say "nobody could win".
+- A total cap on skips per round (about 2,000) with the same stop message. 20 winners at 0.5% eligible can make about
+  4,000 member reads in a round.
