@@ -324,3 +324,31 @@ test("N2: a card whose names camel answers for all but one goes at once: the ans
     assert.ok(stateOf(rig).namesBusySince > 0);
   } finally { rig.close(); }
 });
+
+// ---- N3: a regular who agreed in a raid is a regular when they leave ----
+
+test("N3: a regular whose only row is the quiet one from agreeing in a raid gets a goodbye and lowers the count when they leave, as one with no row does", { skip, timeout: 60_000 }, async () => {
+  const rig = await openWithRaids();
+  try {
+    setWelcome(rig, { goodbye: true, when: "rules", agreeRole: IDS.roleA, autoRoles: [] });
+    patchState(rig, { rules: ["Be kind."], count: 50 });
+    const regular = who(51, "Old Timer");
+    ok(await rig.command("raider raid", { on: true }));
+    await agree(rig, regular, Date.now() - 400 * DAY);
+    ok(await rig.command("raider raid", { on: false }));
+    assert.equal(joinRow(rig, regular.id)!.state, "quiet", "agreeing in a raid left a quiet row with their old join date");
+
+    const left = await rig.member("leave", { user: regular });
+    ok(left);
+    assert.deepEqual(sent(left, WELCOME), ["**Old Timer** left. We're 49 now."]);
+    assert.equal(stateOf(rig).count, 49);
+
+    // Someone still waiting for the rules (a recent join, a quiet row) is not counted and gets no goodbye, as before.
+    const waiting = who(52, "Just Joined");
+    await rig.member("join", { user: waiting });
+    assert.equal(joinRow(rig, waiting.id)!.state, "quiet");
+    const gone = await rig.member("leave", { user: waiting });
+    assert.deepEqual(sent(gone, WELCOME), []);
+    assert.equal(stateOf(rig).count, 49);
+  } finally { rig.close(); }
+});

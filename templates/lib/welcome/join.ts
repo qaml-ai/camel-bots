@@ -113,7 +113,10 @@ export async function memberLeft(event: MemberEvent, ctx: Ctx, core: WelcomeCore
   const guild = event.guild;
   const user = event.user.id;
   const now = Date.now();
-  const join = await getJoin(ctx, guild, user);
+  const row = await getJoin(ctx, guild, user);
+  // A regular who only agreed in a raid has a quiet row with their old join date: when they leave they are as a regular is
+  // with no row (a goodbye, the count down by one), not as someone still waiting for the rules.
+  const join = row && row.state === "quiet" && now - row.joined_at >= REJOIN_MS ? null : row;
   const stayed = join && join.left_at === null ? now - join.joined_at : null;
   const quick = stayed !== null && stayed < QUICK_LEAVE_MS;
   await markLeft(ctx, guild, user, now);
