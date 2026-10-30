@@ -32,7 +32,7 @@ export interface SdkChange {
  */
 export const SDK_CHANGES: readonly SdkChange[] = [
   { date: "2026-10-30", what: "`pingRoles` on messages (a role ping per message, personas too) and `ctx.discord.getRole` (`mentionable`, no flag) (`read_sdk_reference`)" },
-  { date: "2026-10-30", what: "`ctx.commandPrefix`; `event.parent` and `message.mentionsEveryone` on messages; `ctx.discord.botRole`; `dm` to the server's owner without `messages` (`read_sdk_reference`)" },
+  { date: "2026-10-30", what: "`ctx.commandPrefix`; message `event.parent`/`mentionsEveryone`; `botRole`; owner DMs without `messages` (`read_sdk_reference`)" },
   { date: "2026-10-30", what: "`ctx.decide` has its own daily allowance; `error.limit` \"day\" on AI errors, `limit` and `stoppedBy` on agent events (`read_sdk_reference`)" },
   { date: "2026-10-30", what: "agent `limits.contextTokens` (20,000 to 1,000,000) caps a model request's context (`read_sdk_reference`)" },
   { date: "2026-10-29", what: "`ctx.games.status`: native Minecraft, Bedrock, Source/CS2 and FiveM status; public servers, cached reads, real previews (`read_guide` games)" },

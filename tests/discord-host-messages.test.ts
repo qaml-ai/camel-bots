@@ -145,7 +145,7 @@ test("without messages, only this event's server owner can be DMed once in 10 mi
 
 test("a timer can name a server for an owner DM, only in the bot's servers and with the same owner cooldown", async () => {
   const bot = `owner-timer-${snowflake()}`;
-  await directory.upsertBot({ id: bot, name: "safety" });
+  await directory.upsertBot({ id: bot, name: "timer-safety" });
   await directory.bind(bot, GUILD, [BOUND]);
   const event: BotEvent = { kind: "schedule", bot, guild: null, channel: null, user: null, at: Date.now(), name: "card", scheduledAt: Date.now(), firedAt: Date.now() };
   const h = () => host(event, { capabilities: {} });
@@ -161,7 +161,7 @@ test("a timer can name a server for an owner DM, only in the bot's servers and w
 
 test("owner DMs without messages keep the shared-server check and ordinary DM limiter", async () => {
   const bot = `owner-limit-${snowflake()}`;
-  await directory.upsertBot({ id: bot, name: "safety" });
+  await directory.upsertBot({ id: bot, name: "limited-safety" });
   await directory.bind(bot, GUILD, [BOUND]);
   const event = messageEvent({ bot });
   members.get(GUILD)!.delete(OWNER);

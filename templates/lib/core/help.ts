@@ -13,9 +13,9 @@ export function commandPath(command: Command): string {
 export function helpCard(modules: readonly AnyModule[], registered: ReadonlyArray<{ module: AnyModule; registered: Command }>, prefix: string): LayoutMessage {
   const sections: string[] = [];
   for (const module of modules) {
-    const commands = registered.filter(route => route.module === module).map(route => route.registered);
-    if (!commands.length) continue;
-    const lines = commands.map(command => `\`/${prefix ? `${prefix} ` : ""}${commandPath(command)}\` ${command.description}${command.requires ? " *(staff)*" : ""}`);
+    const list = registered.filter(r => r.module === module).map(r => r.registered);
+    if (!list.length) continue;
+    const lines = list.map(c => `\`/${prefix ? `${prefix} ` : ""}${commandPath(c)}\` ${c.description}${c.requires ? " *(staff)*" : ""}`);
     sections.push(fitText(`### ${module.title}\n${lines.join("\n")}`, 900));
   }
   return card({

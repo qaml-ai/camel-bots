@@ -18,7 +18,7 @@ const raw = (fields: Partial<RawMessage> = {}): RawMessage => ({
 for (const ownApp of [false, true]) {
   test(`${ownApp ? "own" : "shared"} app: cached thread parents survive direct bindings, all channels and addressed messages without REST`, async () => {
     const directory = new MemoryBotDirectory();
-    const bot = { id: "help1", name: "help" };
+    const bot = { id: "helper1", name: "helper" };
     await directory.upsertBot(bot);
     const threads = new ThreadMap({ rest });
     threads.observe("THREAD_CREATE", { id: THREAD, type: 11, parent_id: CHANNEL });
@@ -38,7 +38,7 @@ for (const ownApp of [false, true]) {
     const [unknown] = await route(raw({ channel_id: "200000000000000090" }));
     assert.equal("parent" in unknown!, false);
     assert.equal("mentionsEveryone" in unknown!.message, false);
-    const [addressed] = await route(raw({ channel_id: THREAD, content: "help, hello" }));
+    const [addressed] = await route(raw({ channel_id: THREAD, content: "helper, hello" }));
     assert.equal(addressed!.parent, CHANNEL);
     assert.equal(fake.requests.length, before, "no extra REST for cached or all-channel routing");
   });

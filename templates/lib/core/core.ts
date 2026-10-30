@@ -13,54 +13,54 @@ import { emit } from "./bus.ts";
 import { endRaid, getRaid, startRaid } from "./raid.ts";
 import { commandText } from "./names.ts";
 
-export function coreFor(scope: Scope, module: AnyModule): Core<any> {
-  const made = scope.cores.get(module.id);
+export function coreFor(s: Scope, module: AnyModule): Core<any> {
+  const made = s.cores.get(module.id);
   if (made) return made as Core<any>;
   const id = module.id;
   const core: Core<any> = {
     id,
-    settings: guild => readSettings(scope, module, guild),
-    setSetting: (guild, key, value) => writeSetting(scope, module, guild, key, value),
-    timezone: guild => serverZone(scope, guild),
-    staffRoles: guild => staffRoles(scope, guild),
-    setGeneral: (guild, key, value) => setGeneral(scope, module, guild, key, value),
-    post: (to, message) => post(scope, id, to, message),
-    problem: (guild, purpose, text) => (text === null ? clearProblem(scope, guild, id, purpose) : saveProblem(scope, guild, id, purpose, { failures: 1, kind: "other", detail: text })),
+    settings: g => readSettings(s, module, g),
+    setSetting: (g, key, value) => writeSetting(s, module, g, key, value),
+    timezone: g => serverZone(s, g),
+    staffRoles: g => staffRoles(s, g),
+    setGeneral: (g, key, value) => setGeneral(s, module, g, key, value),
+    post: (to, message) => post(s, id, to, message),
+    problem: (g, purpose, text) => (text === null ? clearProblem(s, g, id, purpose) : saveProblem(s, g, id, purpose, { failures: 1, kind: "other", detail: text })),
     timers: {
-      set: timer => setTimer(scope, id, timer),
-      cancel: timer => cancelTimer(scope, id, timer),
+      set: timer => setTimer(s, id, timer),
+      cancel: timer => cancelTimer(s, id, timer),
     },
     queue: {
-      add: (guild, kind, items, lane) => addJobs(scope, id, guild, kind, items, lane),
-      pending: (guild, kind) => pendingJobs(scope, id, guild, kind),
+      add: (g, kind, items, lane) => addJobs(s, id, g, kind, items, lane),
+      pending: (g, kind) => pendingJobs(s, id, g, kind),
     },
-    emit: (name, data) => emit(scope, id, name, data) as Promise<never[]>,
-    module: (other: string) => api(scope, other) as never,
-    has: other => scope.modules.some(found => found.id === other) && !scope.broken.has(other),
+    emit: (name, data) => emit(s, id, name, data) as Promise<never[]>,
+    module: (other: string) => api(s, other) as never,
+    has: other => s.modules.some(found => found.id === other) && !s.broken.has(other),
     raid: {
-      get: guild => getRaid(scope, guild),
-      start: (guild, options) => startRaid(scope, id, guild, options),
-      end: (guild, by) => endRaid(scope, id, guild, by),
+      get: g => getRaid(s, g),
+      start: (g, options) => startRaid(s, id, g, options),
+      end: (g, by) => endRaid(s, id, g, by),
     },
-    timeLeft: () => timeLeft(scope),
-    callsLeft: () => callsLeft(scope),
-    isStaff: (guild, user, roles) => isStaff(scope, guild, user, roles),
-    cooldown: (guild, user, name, ms) => cooldown(scope, id, guild, user, name, ms),
-    member: (guild, user, options) => member(scope, guild, user, options?.fresh === true),
-    mayActOn: (guild, actor, target, verb) => mayActOn(scope, guild, actor, target, verb),
-    botMayActOn: (guild, target, verb) => botMayActOn(scope, guild, target, verb),
-    command: (name, group) => commandText(scope.modules, module, name, group, scope.ctx.commandPrefix),
+    timeLeft: () => timeLeft(s),
+    callsLeft: () => callsLeft(s),
+    isStaff: (g, user, roles) => isStaff(s, g, user, roles),
+    cooldown: (g, user, name, ms) => cooldown(s, id, g, user, name, ms),
+    member: (g, user, options) => member(s, g, user, options?.fresh === true),
+    mayActOn: (g, actor, target, verb) => mayActOn(s, g, actor, target, verb),
+    botMayActOn: (g, target, verb) => botMayActOn(s, g, target, verb),
+    command: (name, group) => commandText(s.modules, module, name, group, s.ctx.commandPrefix),
     log: (...values) => console.log(`[${id}]`, ...values),
   };
-  scope.cores.set(id, core);
+  s.cores.set(id, core);
   return core;
 }
 
 /** Another module's api for this event, made once with its own core: null when it isn't in the bot, or is off. */
-function api(scope: Scope, id: string): unknown {
-  if (scope.apis.has(id)) return scope.apis.get(id);
-  const target = scope.modules.find(module => module.id === id);
-  const made = target?.api && !scope.broken.has(id) ? target.api(scope.ctx, coreFor(scope, target)) ?? null : null;
-  scope.apis.set(id, made);
+function api(s: Scope, id: string): unknown {
+  if (s.apis.has(id)) return s.apis.get(id);
+  const target = s.modules.find(module => module.id === id);
+  const made = target?.api && !s.broken.has(id) ? target.api(s.ctx, coreFor(s, target)) ?? null : null;
+  s.apis.set(id, made);
   return made;
 }
