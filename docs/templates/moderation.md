@@ -172,8 +172,8 @@ Complaints, ranked (each is a design target in §3):
 
 1. **The server's own rules, in its own words.** One list holds both kinds of rule: code checks and AI rules in plain
    words. Each rule has its own response, how sure the AI must be, the roles and channels it skips, and whether the
-   first time is forgiven. Staff add, edit, test and import rules (from their rules channel) inside Discord, in
-   `/mod rules`.
+   first time is forgiven. Staff add, edit and test rules inside Discord, in `/mod rules` (the import from a rules
+   channel is cut, §5.10).
 2. **The AI never acts on a message alone.** Anything the AI might act on gets a **second look with the conversation
    around it** (the messages before it, what it replies to) before anything happens. Below the bar, it asks staff
    instead of acting. A new server may start **gentle** (founder decision 1), and a new or changed AI rule spends its
@@ -249,8 +249,8 @@ ignore (with gentle start B; under A it would be removed). Cost: about a cent a 
 use a built-in word between themselves; the owner adds it to Words never blocked from Undo's **Allow this word**.
 
 **A community, 2,000 members, the owner spends two minutes in `/mod setup`.** Step 1 keeps #mod-alerts, step 2 picks
-@Mods (and mods press **Ping me for urgent cards**), step 3 imports the rules channel (4 new rules, in trial for 24
-hours), step 4 makes #server-log. That day: 5 to 20 cards, a few Unsure cards an hour at most, one hourly summary when
+@Mods (and mods press **Ping me for urgent cards**), step 3 points to `/mod rules` for the server's own rules (the import is
+cut, §5.10), step 4 makes #server-log. That day: 5 to 20 cards, a few Unsure cards an hour at most, one hourly summary when
 there were small clean-ups. Cost: about 20 cents a day.
 
 **A big server, 50,000 members, 50,000 to 200,000 messages a day.** Cards stop at 30 an hour; the rest go into the
@@ -759,7 +759,7 @@ No files or images are kept: file names only.
 | Sign | Needs | Line |
 |---|---|---|
 | Join flood | `members` (Discord's Server Members intent) | "Joins that start a raid" (10) in a minute, and at least 4 times the server's usual minute (its last 7 days' joins). |
-| Same message from many accounts | nothing | The same text from 5 or more different members, when 3 of them are new accounts or on their first messages here, and the text has a link, invite or mention, or 20 letters or more. (A crowd typing "hi" or "LET'S GO", or established members all wishing someone a happy birthday, isn't a raid.) |
+| Same message from many accounts | nothing | The same text from 5 or more different members, when 3 of them are new accounts (younger than "New account", 7 days), and the text has a link, invite or mention, or 20 letters or more. (A crowd typing "hi" or "LET'S GO", or established members all wishing someone a happy birthday, isn't a raid.) |
 | New accounts posting at once | nothing | First messages here from 8 or more accounts younger than "New account" (7 days). |
 | Mass mentions from many | nothing | Mass-mention hits from 3 or more members. |
 
@@ -1211,8 +1211,7 @@ costs a query of its own, it is read only for messages that could be a raid (ste
   pass reads `event.screened` and the inline call goes; the second look stays a call. All of this lives in `ai.ts`'s
   `judge()`, the one place to change. A server's own rules make questions per server, so screening needs per-server
   questions or the default set only; until then the first pass stays here.
-- **`ctx.ai`**: only Import from your rules channel (one `json` call on up to 8,000 characters; an estimate of a
-  fraction of a cent, to confirm in a preview). Nothing on the hot path. No agents.
+- **`ctx.ai`**: none, now the rules import is cut (§5.10). Nothing on the hot path. No agents.
 - **Embeds** for cards and logs (mentions inert). **Layouts** for setup, the rules panel, history and lockdown panels.
   **Forms**: 8 manifest modals. **Pickers** with `defaults` where a value is current.
 - **core.timers**: `ai:batch` (1 s, moved only sooner; needs core's `sooner` option, §11), `notice:<message>` (15 s),
@@ -1240,7 +1239,7 @@ costs a query of its own, it is read only for messages that could be a raid (ste
 `copy.ts` (every text people read), `store.ts` (migrations and queries), `checks.ts` (the code checks: text in, what
 it found out; mostly today's `rules.ts`), `automod.ts` (the message and edit path), `ai.ts` (`judge()`: questions from
 rules, first pass, second look, the budget pause), `act.ts` (doing a response), `strikes.ts` (steps), `cases.ts`
-(cases and cards), `buttons.ts` (card buttons and forms), `rules.ts` (the rules panel, import, test), `raid.ts`,
+(cases and cards), `buttons.ts` (card buttons and forms), `rules.ts` (the rules panel and test), `raid.ts`,
 `appeals.ts` (with `deliverAppeal`), `logs.ts`, `commands.ts`, `setup.ts`, `README.md`. `act.ts` is the only file
 that deletes others' messages, kicks or bans, so the breaker counts live in one place.
 
@@ -1640,7 +1639,7 @@ cards with Undo, Right call, Time out, Kick, Ban and History, and the hourly cap
 put-back embed and bounded learning; the channel note and DMs; appeals by DM with Check my appeal, and the
 `tickets:open` path; raid signs from messages and joins on core's raid state, raid mode and the raid card; the server
 log (deletes, edits, bulk deletes, joins, role, staff and server changes); `/mod setup`, `/mod rules` (add, edit,
-test, import, strikes page) and the 8 other commands, with timed bans; the AI budget pause and saving mode; the
+test, strikes page) and the 8 other commands, with timed bans; the AI budget pause and saving mode; the
 breaker guards; the `sooner` core change.
 
 **Built but off in v1**: lockdown (`LOCKDOWN`), with slowmode for what a lock can't cover.
