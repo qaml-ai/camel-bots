@@ -59,7 +59,6 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
   const credits = me.credits;
   const referrals = useReferrals(me.referrals === true).data;
   const invites = referrals?.enabled ? referrals : null;
-  const [phone] = useState(() => window.matchMedia("(pointer: coarse)").matches);
 
   // Waiting on Discord's tab: what they held when they left for it, and what they hold once more arrives.
   const [left, setLeft] = useState<{ balance: number | null; plan: boolean } | null>(null);
@@ -94,10 +93,8 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
     if (credits && credits.balance !== null) setLeft({ balance: credits.balance, plan: !!credits.plan });
   };
   const giftFirst = trigger === "gift";
-  // Discord's phone app can't sell these, so on a phone the way that works there comes first.
-  const inviteFirst = giftFirst || phone;
   const canInvite = !!invites?.eligible && !!invites.link;
-  const buying = credits ? <Buying credits={credits} trigger={trigger} waiting={!!left} phone={phone} onBuy={buy} /> : null;
+  const buying = credits ? <Buying credits={credits} trigger={trigger} waiting={!!left} onBuy={buy} /> : null;
   const inviting = invites ? <Inviting invites={invites} trigger={trigger} withHeading={!giftFirst} /> : null;
   const words = giftFirst || trigger === "referrals" ? null : PAYWALL_WORDS[trigger];
   const held = credits ? [creditsLineWhenAny(credits), planLine(credits)].filter(Boolean).join(" ") : "";
@@ -109,7 +106,7 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
         <DialogDescription className="text-sm text-muted-foreground">{words ? words.line() : canInvite ? copy.line : copy.locked}</DialogDescription>
         {held ? <p className="text-[13px] text-dc-text">{held}</p> : null}
       </header>
-      {inviteFirst ? (
+      {giftFirst ? (
         <>
           {inviting}
           {buying && inviting ? <Divider>{copy.buy}</Divider> : null}
@@ -141,7 +138,7 @@ function Divider({ children }: { children: string }) {
   );
 }
 
-function Buying({ credits, trigger, waiting, phone, onBuy }: { credits: NonNullable<Me["credits"]>; trigger: PaywallTrigger; waiting: boolean; phone: boolean; onBuy: (product: CreditProduct) => void }) {
+function Buying({ credits, trigger, waiting, onBuy }: { credits: NonNullable<Me["credits"]>; trigger: PaywallTrigger; waiting: boolean; onBuy: (product: CreditProduct) => void }) {
   const { cards, more } = paywallOffers(trigger, !!credits.plan);
   const link = (product: CreditProduct) => credits.products?.[product] ?? credits.store;
   return (
@@ -152,8 +149,6 @@ function Buying({ credits, trigger, waiting, phone, onBuy }: { credits: NonNulla
           Finish in Discord's tab. Your credits show up here a few seconds after you pay.
         </p>
       ) : null}
-      {/* Before the buttons, not after: the link may open in the phone's Discord (docs/paid-credits.md). */}
-      {phone ? <p className="text-[13px] text-dc-text">Discord's phone app can't sell these yet, so you may need a computer to buy.</p> : null}
       <div className="grid gap-2.5 sm:grid-cols-2">
         {cards.map((offer, index) => (
           <OfferCard key={offer.product} offer={offer} lead={index === 0} href={link(offer.product)} onBuy={onBuy} />
@@ -205,7 +200,7 @@ function OfferCard({ offer, lead, href, onBuy }: { offer: Offer; lead: boolean; 
   );
 }
 
-/** The free way: a friend's new account pays you both. Short, as a phone shows it first. Before a first bot, what unlocks it; after the month's 10, what's left of it. */
+/** The free way: a friend's new account pays you both. Short. Before a first bot, what unlocks it; after the month's 10, what's left of it. */
 function Inviting({ invites, trigger, withHeading }: { invites: Referrals; trigger: PaywallTrigger; withHeading: boolean }) {
   const canInvite = invites.eligible && !!invites.link;
   if (!canInvite && !withHeading) return null;
