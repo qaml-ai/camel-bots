@@ -314,8 +314,14 @@ ending. The winners will be announced in a minute.` (the run stopped short and i
 `Giveaway #{number} was cancelled.`
 
 **`reroll [giveaway] [member]`** (the newest ended by default): draws one new winner in place of `member`. With one
-winner, `member` may be left out. With a claim window, the new winner gets a full window of their own.
-`Drew <@b> in place of {name}.` Refusals: `Giveaway #{number} hasn't ended yet. End it first with giveaway end.` /
+winner, `member` may be left out. With places empty (the draw found fewer winners than asked, or stopped at its skip
+cap) and no `member`, it draws for the empty places instead, from the people never drawn: `Drew <@b> for the empty
+place.` With a claim window, the new winner gets a full window of their own. `Drew <@b> in place of {name}.` A redraw
+that finds nobody says why: `Nobody else who entered could win, so {name} keeps the prize.` (or, for the empty places,
+`Nobody else who entered could win.`) when everyone was drawn, and when the redraw stopped at the skip cap, with people
+never drawn, `The draw stopped early and found no one new, so {name} keeps the prize. To try again, use giveaway
+reroll.` (for the empty places, `The draw stopped early and found no one. To draw more, use giveaway reroll.`).
+Refusals: `Giveaway #{number} hasn't ended yet. End it first with giveaway end.` /
 `Giveaway #{number} is still being drawn. Try again in a minute.` / `{name} didn't win giveaway #{number}.` /
 `Giveaway #{number} has {k} winners. Pick which one to replace.` / `Everyone who entered has been drawn already, so
 there's nobody new to draw.` / `Giveaway #{number}'s entries were cleared 30 days after it ended, so it can't be
@@ -638,8 +644,9 @@ features' events for a minute or two. That's why the Join path stays this small.
 - **Winners who left**: skipped at the draw by `fetchMember`, no members intent needed. Entrants who left stay in the
   count until then.
 - **Rules that change mid-giveaway**: settings are read live; tickets are counted when someone joins and kept. A
-  required role deleted mid-giveaway makes every draw skip; the announcement then says nobody could win, and the log
-  adds `Check that <@&role> still exists.`
+  required role deleted mid-giveaway makes every pick skip. After 200 skips in a row (or 2,000 in one round) the draw
+  stops, and the post, the announcement and the log say it stopped, never that nobody could win, as people were never
+  drawn. The log adds `Check that <@&role> still exists.`, and `reroll` draws on from the people never drawn.
 - **Alts and spam**: one entry per account (the primary key); new accounts blocked by default; server-time rule for
   join-to-win raids; blocked roles; a staff warning on new-account winners; Join is idempotent, so mashing it costs a
   reply and nothing else, and post edits stay batched. IP or device checks aren't possible for any bot here: say so if

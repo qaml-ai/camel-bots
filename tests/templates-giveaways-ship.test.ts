@@ -314,6 +314,17 @@ test("NH4 a slow-down on only the confirm card's edit doesn't undo the cancel: t
   } finally { rig.close(); }
 });
 
+test("NH6 the spec says what the code does: /reroll with no member fills empty places, and a stopped draw never says nobody could win", () => {
+  const spec = readFileSync(new URL("../docs/templates/giveaways.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  const reroll = spec.slice(spec.indexOf("**`reroll [giveaway] [member]`**"), spec.indexOf("**`cancel [giveaway]`**"));
+  for (const part of ["draws for the empty places", "stopped at its skip cap", "Drew <@b> for the empty place.", "The draw stopped early and found no one new, so {name} keeps the prize.", "The draw stopped early and found no one."]) {
+    assert.ok(reroll.includes(part), `the reroll paragraph says ${part}`);
+  }
+  const rules = spec.slice(spec.indexOf("**Rules that change mid-giveaway**"), spec.indexOf("**Alts and spam**"));
+  for (const part of ["200 skips in a row", "2,000", "stopped", "`reroll` draws on"]) assert.ok(rules.includes(part), `the rules bullet says ${part}`);
+  assert.doesNotMatch(rules, /says nobody could win/);
+});
+
 test("NH5 skips in all are capped as well as skips in a row: 20 winners, 1 entrant in 151 eligible, and the draw stops at 2,000 skips", { skip, timeout: 300_000 }, async () => {
   const entrants = everyone(2300);
   // Every 151st pick is eligible: 150 skips between wins, never the 200 in a row that already stops a draw.

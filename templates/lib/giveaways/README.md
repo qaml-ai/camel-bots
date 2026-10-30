@@ -26,8 +26,8 @@ docs/templates/giveaways.md.
   skip everyone, and so it does after 2,000 skips in all in one round (`MAX_ROUND_SKIPS`), which keeps a rule few meet
   from reading thousands of members. A stopped draw says so on the post, in the announcement, in the staff log and in
   a `/reroll` that stops again (never "nobody could win"), and `/reroll` with no member draws for the empty places from
-  the people never drawn. Another Discord error
-  reading someone keeps them, and the log says so. A reroll that finds nobody else who can win leaves the old winner.
+  the people never drawn. Another Discord error reading someone keeps them, and the log says so. A reroll that finds
+  nobody else who can win leaves the old winner.
 - **Claims** (`claim.ts`): with a claim window, winners press Claim in time or a new winner is drawn, 3 times at
   most. With tickets in the bot, the button opens a prize ticket through `tickets:open` (type `prize`).
 - **Ping a role** (setting, off until `ROLE_PINGS = true` in `config.ts`): the start's post pings that role, as its
