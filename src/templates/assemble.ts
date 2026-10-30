@@ -12,6 +12,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { BUNDLE_LIMITS } from "../runtime/build.ts";
 
 /** What a templates/catalog/<id>.json holds: a module (lib/<id>/), or a combo of modules. */
 export interface CatalogEntry {
@@ -72,7 +73,6 @@ export interface Added {
 export const TEMPLATES = fileURLToPath(new URL("../../templates/", import.meta.url));
 
 const BOT_FILE = /\.(m?[tj]s|json|md)$/;
-const LIMITS = { files: 200, fileBytes: 256 * 1024, totalBytes: 2 * 1024 * 1024 };
 
 /** templates/catalog/<id>.json, one entry a file (each template owns its own), sorted by id. */
 export function readCatalog(dir = TEMPLATES): CatalogEntry[] {
@@ -301,13 +301,13 @@ export async function addModules(existing: Readonly<Record<string, string>>, ids
 function sizeProblems(files: Record<string, string>): string[] {
   const problems: string[] = [];
   const paths = Object.keys(files);
-  if (paths.length > LIMITS.files) problems.push(`${paths.length} files: a bot has ${LIMITS.files} at most`);
+  if (paths.length > BUNDLE_LIMITS.files) problems.push(`${paths.length} files: a bot has ${BUNDLE_LIMITS.files} at most`);
   let total = 0;
   for (const path of paths) {
     const bytes = Buffer.byteLength(files[path]!);
-    if (bytes > LIMITS.fileBytes) problems.push(`${path} is ${bytes} bytes: a file is ${LIMITS.fileBytes} at most`);
+    if (bytes > BUNDLE_LIMITS.fileBytes) problems.push(`${path} is ${bytes} bytes: a file is ${BUNDLE_LIMITS.fileBytes} at most`);
     total += bytes;
   }
-  if (total > LIMITS.totalBytes) problems.push(`The files add up to ${total} bytes: a bot's are ${LIMITS.totalBytes} at most`);
+  if (total > BUNDLE_LIMITS.totalBytes) problems.push(`The files add up to ${total} bytes: a bot's are ${BUNDLE_LIMITS.totalBytes} at most`);
   return problems;
 }

@@ -766,3 +766,23 @@ test("use_template when camelRun refuses a file: nothing is taken after it, bot.
   assert.match(made.value.template.error, /^The bot is made\. Writing the draft stopped at lib\/dice\/notation\.ts: /);
   assert.equal(await text(made.value.bot.id, "bot.ts"), TEMPLATE);
 });
+
+test("use_template, and create_bot's templates, refuse modules that would bundle past the 1 MB limit before any file is written", async () => {
+  const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
+  const heavy = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "trivia", "voice"];
+  const refusal = /With these modules the bot would bundle to [\d,]+ bytes, over the 1,048,576 a bot's script may be: check would fail after the files are written\. Nothing is written\. Drop modules that weigh at least [\d,]+ bytes between them\. They weigh about: trivia \(\d+ KB\), /;
+  const bot = (await tool("create_bot", { description: "Heavy", name: "heavyweight" })).value.bot.id;
+  const seq = (await volume(bot)).seq;
+  const over = await tool("use_template", { bot: "heavyweight", templates: heavy });
+  assert.equal(over.error, true);
+  assert.match(over.value, new RegExp(`^Error: ${refusal.source}`));
+  assert.equal((await volume(bot)).seq, seq);
+  assert.equal((await volume(bot)).files.get("/bot.ts")?.content.toString(), TEMPLATE);
+  // Fewer fit, and are written.
+  assert.equal((await tool("use_template", { bot: "heavyweight", templates: heavy.filter(id => id !== "trivia") })).error, false);
+  // create_bot makes the bot (from the starter) and says why its templates were not written.
+  const made = await tool("create_bot", { description: "Heavy", name: "heavier", templates: heavy });
+  assert.equal(made.error, false, made.value);
+  assert.match(made.value.template.error, new RegExp(`${refusal.source}.*\\. The bot is made, from the starter: call use_template once that is fixed$`));
+  assert.equal((await volume(made.value.bot.id)).files.get("/bot.ts")?.content.toString(), TEMPLATE);
+});

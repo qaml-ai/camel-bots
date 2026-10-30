@@ -2819,7 +2819,8 @@ export class Builder {
               try { const { bot: _, ...template } = await this.useTemplate(kept.bot, asked); made = { template }; }
               catch (error) {
                 // A write that stopped part way leaves some of the template's files: the answer says which.
-                made = { template: { error: error instanceof DraftWriteError ? `The bot is made. ${error.message}` :`${(error as Error).message}. The bot is made, from the starter: call use_template once that is fixed` } };
+                const message = (error as Error).message;
+                made = { template: { error: error instanceof DraftWriteError ? `The bot is made. ${message}` : `${message.replace(/\.$/, "")}. The bot is made, from the starter: call use_template once that is fixed` } };
               }
             }
             try { return { created: true, ...kept, ...how, opened: true, ...await this.open(caller.owner, caller.agent, kept.bot, context.signal), ...made }; }

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TEMPLATE } from "../src/api/bots.ts";
 import { assembleTemplate, botTs, mergeNotes, offeredCatalog, readCatalog, templateFiles, type CatalogEntry } from "../src/templates/assemble.ts";
+import { builds, BUNDLE_LIMITS } from "../src/runtime/build.ts";
 import { isStarter, planTemplate, templateAnswer, templateIds, templateToolDescription } from "../src/templates/draft.ts";
 
 // Leveling is the rig for these tests but is not offered to the builder yet ("offered": false), so they plan with a
@@ -140,4 +141,54 @@ test("use_template's description is the catalog, one line each, with when to use
   assert.match(description, /Adding a feature a template covers to an existing bot adds its module\./);
   for (const entry of offeredCatalog()) assert.ok(templateToolDescription().includes(`- ${entry.id}: ${entry.summary}`), entry.id);
   assert.ok(templateToolDescription(catalog).length < 900);
+});
+
+// ---- The bundle limit: refused before anything is written ----
+
+const HEAVY = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "trivia", "voice"];
+const bundled = async (files: Record<string, string>) => Buffer.byteLength(await builds.bundle(Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md"))), "bot.ts"));
+const commas = (n: number) => n.toLocaleString("en-US");
+
+test("a bot that would bundle past BUNDLE_LIMITS.scriptBytes is refused before any write, with the total and what the modules weigh", async () => {
+  const made = await assembleTemplate(HEAVY);
+  // Every size check on the files passes (file count, each file, their total): only the bundle is over.
+  assert.deepEqual(made.problems, []);
+  const total = await bundled(made.files);
+  assert.ok(total > BUNDLE_LIMITS.scriptBytes, `${total} bytes`);
+  const refused = await plan({ "bot.ts": TEMPLATE }, HEAVY).then(() => assert.fail("planned"), (error: Error) => error.message);
+  assert.match(refused, new RegExp(`^With these modules the bot would bundle to ${commas(total)} bytes, over the ${commas(BUNDLE_LIMITS.scriptBytes)} a bot's script may be: check would fail after the files are written\\. Nothing is written\\. `));
+  assert.match(refused, new RegExp(`Drop modules that weigh at least ${commas(total - BUNDLE_LIMITS.scriptBytes)} bytes between them\\. They weigh about: `));
+  // The weights, largest first, one for each module asked for.
+  const weights = [...refused.matchAll(/(\w+) \((\d+) KB\)/g)].map(([, id, kb]) => [id!, Number(kb)] as const);
+  assert.deepEqual(weights.map(([id]) => id).sort(), [...HEAVY].sort());
+  assert.deepEqual(weights.map(([, kb]) => kb), weights.map(([, kb]) => kb).sort((a, b) => b - a));
+  assert.ok(weights[0]![1] > 150, JSON.stringify(weights));
+  // Dropping the largest makes it fit.
+  const left = HEAVY.filter(id => id !== weights[0]![0]);
+  assert.ok(await bundled((await assembleTemplate(left)).files) <= BUNDLE_LIMITS.scriptBytes);
+  assert.equal((await plan({ "bot.ts": TEMPLATE }, left)).mode, "new");
+});
+
+test("added to a bot, modules that would take it past the limit are refused too: with bot.ts generated, and with bot.ts the builder changed", async () => {
+  const base = await assembleTemplate(["moderation", "welcome", "tickets"]);
+  const more = ["giveaways", "character", "helpdesk", "trivia", "voice"];
+  const refusal = (files: Record<string, string>) => plan(files, more).then(() => assert.fail("planned"), (error: Error) => error.message);
+  const generated = await refusal(base.files);
+  assert.match(generated, /^With these modules the bot would bundle to [\d,]+ bytes, over the 1,048,576 a bot's script may be: check would fail after the files are written\. Nothing is written\. /);
+  // Only the modules being added are named: the others are in the bot already.
+  assert.deepEqual([...generated.matchAll(/(\w+) \(\d+ KB\)/g)].map(match => match[1]).sort(), [...more].sort());
+  const own = await refusal({ ...base.files, "bot.ts": `${base.files["bot.ts"]}\n// the builder's own change\n` });
+  assert.match(own, /^With these modules the bot would bundle to [\d,]+ bytes, over the 1,048,576 /);
+  // One module more, within the limit, still plans; and the modules a bot has already add nothing.
+  assert.deepEqual((await plan(base.files, ["dice"])).added, ["dice"]);
+  assert.deepEqual((await plan(base.files, ["tickets"])).added, []);
+});
+
+test("a bot whose own code is already past the limit is told to shorten it, as dropping modules would not help", async () => {
+  const big = (n: number) => `export const data${n} = [${Array.from({ length: 9_000 }, (_, i) => `"${n}-${i}-padding-padding"`).join(", ")}];\n`;
+  const own: Record<string, string> = Object.fromEntries([0, 1, 2, 3, 4].map(n => [`big${n}.ts`, big(n)]));
+  own["bot.ts"] = `${[0, 1, 2, 3, 4].map(n => `import { data${n} } from "./big${n}.ts";`).join("\n")}\nexport const all = [${[0, 1, 2, 3, 4].map(n => `data${n}`).join(", ")}];\nexport default { async message() {} };\n`;
+  const refused = await plan(own, ["dice"]).then(() => assert.fail("planned"), (error: Error) => error.message);
+  assert.match(refused, /^With these modules the bot would bundle to [\d,]+ bytes, over the 1,048,576 /);
+  assert.match(refused, /They weigh about: dice \(\d+ KB\)\. Without all of them the bot is still about [\d,]+ bytes: its own code needs to be shorter\.$/);
 });
