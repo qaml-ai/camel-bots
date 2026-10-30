@@ -52,7 +52,7 @@ gen09|gen|e|a|What color is the circle in the middle of Japan's flag?|Red|Blue;B
 gen10|gen|e|a|Which chess piece moves in an L shape?|Knight|Bishop;Rook;Queen||A knight moves two squares one way, then one square to the side.\n\
 gen11|gen|e|a|Which Italian city has a famous leaning bell tower?|Pisa|Florence;Venice;Milan||Pisa's tower began to tilt on soft ground while it was being built in the 1100s.\n\
 gen13|gen|e|a|In the old saying, an apple a day keeps which person away?|Doctor|Dentist;Teacher;Neighbor|the doctor|The saying goes \"An apple a day keeps the doctor away.\"\n\
-gen14|gen|e|a|Which US city is famous for the Golden Gate Bridge?|San Francisco|Los Angeles;Seattle;San Diego|SF|The Golden Gate Bridge opened in 1937 across the strait called the Golden Gate.\n\
+gen14|gen|e|a|Which US city is famous for the Golden Gate Bridge?|San Francisco|Los Angeles;Seattle;San Diego|SF;San Fran|The Golden Gate Bridge opened in 1937 across the strait called the Golden Gate.\n\
 gen15|gen|e|a|Which country's flag has a red maple leaf in the middle?|Canada|Australia;Austria;Norway||Canada's red and white Maple Leaf flag was adopted in 1965.\n\
 gen16|gen|e|c|Which three colors make up the flag of Italy?|Green, white and red|Blue, white and red;Green, yellow and red;Black, red and gold||Italy's flag has three upright stripes of green, white and red.\n\
 gen18|gen|e|t|When solved, a classic Rubik's Cube shows a different color on each of its six faces.|True|False||A classic cube uses six colors, one for each face when it is solved.\n\
@@ -96,7 +96,7 @@ sci14|sci|e|a|Which element comes first on the periodic table?|Hydrogen|Helium;L
 sci15|sci|e|a|Who was the first person to walk on the Moon?|Neil Armstrong|Buzz Aldrin;Yuri Gagarin;Michael Collins|Armstrong|Armstrong stepped onto the Moon in July 1969 on the Apollo 11 mission.\n\
 sci16|sci|e|a|Which two digits make up binary code?|0 and 1|1 and 2;0 and 9;1 and 10|1 and 0;zeros and ones;ones and zeros|Binary writes every number using only the digits 0 and 1.\n\
 sci17|sci|e|t|Humans use only 10 percent of their brains.|False|True||Brain scans show activity in almost every part of the brain over a day.\n\
-sci18|sci|e|a|What is the center of an atom called?|Nucleus|Electron;Molecule;Shell||The tiny nucleus holds the protons, and electrons move around it.\n\
+sci18|sci|e|a|What is the center of an atom called?|Nucleus|Electron;Molecule;Shell||The tiny nucleus holds the protons and neutrons, and electrons move around it.\n\
 sci20|sci|m|a|In 2006, Pluto was reclassified as what kind of object?|Dwarf planet|Comet;Moon of Neptune;Gas giant||Astronomers made Pluto a dwarf planet because it has not cleared its orbit.\n\
 sci21|sci|m|a|What is the largest organ of the human body?|Skin|Liver;Brain;Lungs|the skin|An adult's skin covers up to about 2 square meters.\n\
 sci22|sci|m|a|What is the chemical symbol for gold?|Au|Ag;Gd;Go||Au comes from aurum, the Latin word for gold.\n\
@@ -120,7 +120,7 @@ sci41|sci|h|a|Absolute zero is about how many degrees Celsius?|-273|-100;-459;-3
 sci42|sci|h|a|What are the tiny air sacs in the lungs called?|Alveoli|Bronchi;Villi;Capillaries|alveolus|Oxygen passes into the blood through the thin walls of the alveoli.\n\
 sci43|sci|h|a|Whose polio vaccine was announced as safe and effective in 1955?|Jonas Salk|Edward Jenner;Louis Pasteur;Robert Koch|Salk|The 1954 trial of Salk's vaccine involved more than a million US children.\n\
 sci44|sci|h|a|Which chemist published a periodic table in 1869 that left gaps for elements not yet found?|Dmitri Mendeleev|Antoine Lavoisier;John Dalton;Robert Boyle|Mendeleev;Mendeleyev|Mendeleev predicted elements such as gallium before they were found.\n\
-sci45|sci|m|a|What was the name of the first artificial satellite, launched in 1957?|Sputnik 1|Explorer 1;Vostok 1;Luna 1|Sputnik|The Soviet Union launched Sputnik 1 in October 1957.\n\
+sci45|sci|m|a|What was the name of the first artificial satellite, launched in 1957?|Sputnik 1|Explorer 1;Vostok 1;Luna 1|Sputnik;Sputnik I|The Soviet Union launched Sputnik 1 in October 1957.\n\
 his01|his|e|a|Who was the first President of the United States?|George Washington|Thomas Jefferson;Alexander Hamilton;John Adams|Washington|Washington served as the first US president from 1789 to 1797.\n\
 his02|his|e|a|In which year did Christopher Columbus first reach the Americas?|1492|1488;1500;1519||His first voyage made landfall in the Bahamas in October 1492.\n\
 his03|his|e|a|Which ancient people built the great pyramids at Giza?|Egyptians|Romans;Mesopotamians;Persians|Ancient Egyptians;Egypt|The Great Pyramid was built for the pharaoh Khufu about 4,500 years ago.\n\
@@ -131,8 +131,8 @@ his08|his|e|a|Which French military leader crowned himself Emperor of the French
 his09|his|e|a|Who was the British Prime Minister for most of World War II?|Winston Churchill|Neville Chamberlain;Clement Attlee;Margaret Thatcher|Churchill|Churchill led Britain as Prime Minister from May 1940 to July 1945.\n\
 his10|his|e|a|Which German city was split in two by a wall that fell in 1989?|Berlin|Munich;Hamburg;Frankfurt||The Berlin Wall divided the city from 1961 until it was opened in November 1989.\n\
 his12|his|e|t|The United States Declaration of Independence was adopted in 1776.|True|False||The Continental Congress adopted it on 4 July 1776.\n\
-his13|his|e|a|Who gave the famous \"I Have a Dream\" speech in 1963?|Martin Luther King Jr.|Malcolm X;Rosa Parks;John F. Kennedy|Martin Luther King;Martin Luther King Jr;MLK|King gave the speech at the March on Washington on 28 August 1963.\n\
-his14|his|e|a|Which young pharaoh's nearly intact tomb did Howard Carter find in 1922?|Tutankhamun|Ramesses II;Cleopatra;Thutmose III|King Tut;Tutankhamen;Tutankhamon|Carter found the tomb in Egypt's Valley of the Kings in November 1922.\n\
+his13|his|e|a|Who gave the famous \"I Have a Dream\" speech in 1963?|Martin Luther King Jr.|Malcolm X;Rosa Parks;John F. Kennedy|Martin Luther King;Martin Luther King Jr;MLK;MLK Jr;Dr King|King gave the speech at the March on Washington on 28 August 1963.\n\
+his14|his|e|a|Which young pharaoh's nearly intact tomb did Howard Carter find in 1922?|Tutankhamun|Ramesses II;Cleopatra;Thutmose III|King Tut;Tutankhamen;Tutankhamon;Tut|Carter found the tomb in Egypt's Valley of the Kings in November 1922.\n\
 his15|his|e|a|Which country gave the Statue of Liberty to the United States?|France|Britain;Spain;Italy||The statue was a gift from the people of France, dedicated in New York in 1886.\n\
 his16|his|e|c|Which of these cities was buried by the eruption of Mount Vesuvius in AD 79?|Pompeii|Carthage;Troy;Alexandria||Ash from Vesuvius buried Pompeii and preserved much of the city.\n\
 his17|his|e|a|Which brothers made the first powered airplane flights in 1903?|Wright brothers|Lumiere brothers;Montgolfier brothers;Grimm brothers|The Wright brothers;Wrights;Orville and Wilbur Wright|Orville Wright made the first flight near Kitty Hawk, North Carolina, in December 1903.\n\
@@ -140,7 +140,7 @@ his18|his|e|a|Who founded the Mongol Empire?|Genghis Khan|Kublai Khan;Attila the
 his19|his|m|a|Who became the first emperor of Rome, in 27 BC?|Augustus|Julius Caesar;Nero;Caligula|Octavian;Caesar Augustus|Augustus was Julius Caesar's adopted heir and ruled Rome until AD 14.\n\
 his20|his|m|a|Which English queen ruled when the Spanish Armada was defeated in 1588?|Elizabeth I|Mary I;Victoria;Catherine of Aragon|Elizabeth the First;Queen Elizabeth I;Elizabeth|The Spanish Armada was defeated in 1588 during the reign of Elizabeth I.\n\
 his21|his|m|a|Who developed the movable-type printing press in Europe in the 1400s?|Johannes Gutenberg|William Caxton;Nicolaus Copernicus;Martin Luther|Gutenberg|Gutenberg's press in Mainz printed the famous Gutenberg Bible in the 1450s.\n\
-his22|his|m|a|Leonidas, who fought at Thermopylae in 480 BC, was king of which Greek city-state?|Sparta|Athens;Corinth;Thebes|Lacedaemon|Leonidas led a small Greek force, including 300 Spartans, at Thermopylae.\n\
+his22|his|m|a|Leonidas, who fought at Thermopylae in 480 BC, was king of which Greek city-state?|Sparta|Athens;Corinth;Thebes|Lacedaemon;Spartans|Leonidas led a small Greek force, including 300 Spartans, at Thermopylae.\n\
 his23|his|m|a|Which empire built the mountain city of Machu Picchu in Peru?|Inca|Aztec;Maya;Olmec|Incas;Inca Empire;Incan|Machu Picchu was built high in the Andes in the 1400s.\n\
 his24|his|m|a|In which year did the French Revolution begin?|1789|1776;1799;1812||The Bastille in Paris was stormed on 14 July 1789.\n\
 his25|his|m|a|Which charter did King John of England seal in 1215?|Magna Carta|Bill of Rights;Domesday Book;Act of Union|Magna Charta;Great Charter|King John sealed Magna Carta at Runnymede in June 1215 to limit royal power.\n\
@@ -155,7 +155,7 @@ his35|his|m|a|Which ancient king was taught by the philosopher Aristotle as a te
 his36|his|m|a|Which ancient script did the Rosetta Stone help Champollion decipher in 1822?|Hieroglyphs|Cuneiform;Linear B;Mayan glyphs|Egyptian hieroglyphs;Hieroglyphics;Egyptian hieroglyphics|The stone carries the same decree in hieroglyphs, Demotic and Greek.\n\
 his37|his|h|a|Which Aztec capital city lies under modern Mexico City?|Tenochtitlan|Teotihuacan;Palenque;Chichen Itza|Tenochtitlán|The Aztecs built Tenochtitlan on an island in Lake Texcoco.\n\
 his38|his|h|a|Who was the first emperor of a unified China?|Qin Shi Huang|Kublai Khan;Sun Yat-sen;Emperor Wu of Han|Qin Shihuang;Shi Huangdi;Ying Zheng|He unified China in 221 BC and was buried with the Terracotta Army.\n\
-his40|his|h|a|Cyrus the Great founded which ancient empire?|Persian Empire|Assyrian Empire;Hittite Empire;Macedonian Empire|Achaemenid Empire;Persia;Achaemenid Persian Empire|Cyrus founded the Achaemenid Persian Empire in the 500s BC.\n\
+his40|his|h|a|Cyrus the Great founded which ancient empire?|Persian Empire|Assyrian Empire;Hittite Empire;Macedonian Empire|Achaemenid Empire;Persia;Achaemenid Persian Empire;Persian|Cyrus founded the Achaemenid Persian Empire in the 500s BC.\n\
 his41|his|h|a|Which ancient people invented cuneiform, one of the first writing systems?|Sumerians|Egyptians;Phoenicians;Minoans|Sumer;Sumerian|The Sumerians of Mesopotamia pressed wedge-shaped marks into clay tablets.\n\
 his42|his|h|t|Cleopatra lived closer in time to the Moon landing than to the building of the Great Pyramid.|True|False||She died in 30 BC, about 2,500 years after the Great Pyramid and 2,000 before Apollo 11.\n\
 his43|his|h|a|Which explorer led the first voyage from Europe to India around Africa, in 1498?|Vasco da Gama|Bartolomeu Dias;Amerigo Vespucci;John Cabot|da Gama|Da Gama sailed around the Cape of Good Hope and reached Calicut in 1498.\n\
@@ -325,7 +325,7 @@ ani01|ani|e|a|Who is the main hero of the Dragon Ball series?|Goku|Vegeta;Krilli
 ani02|ani|e|a|In Naruto, what is the family name of Naruto, the hero ninja?|Uzumaki|Uchiha;Hatake;Haruno||Naruto Uzumaki dreams of becoming Hokage, the leader of his village.\n\
 ani03|ani|e|a|Who is the captain of the Straw Hat Pirates in One Piece?|Luffy|Zoro;Sanji;Shanks|Monkey D. Luffy;Monkey D Luffy|As a boy, Luffy was entrusted with his straw hat by the pirate Shanks.\n\
 ani05|ani|e|a|What is the name of the big, furry forest spirit in a famous 1988 Studio Ghibli film?|Totoro|Kodama;No-Face;Jiji||My Neighbor Totoro came out in Japan in 1988.\n\
-ani06|ani|e|a|In Death Note, which student finds the notebook and starts using it?|Light Yagami|L;Near;Shuichi Aizawa|Light;Yagami;Raito;Raito Yagami|The notebook was dropped into the human world by the Shinigami Ryuk.\n\
+ani06|ani|e|a|In Death Note, which student finds the notebook and starts using it?|Light Yagami|L;Near;Shuichi Aizawa|Light;Yagami;Raito;Raito Yagami;Kira|The notebook was dropped into the human world by the Shinigami Ryuk.\n\
 ani08|ani|e|a|Who is the main character of Attack on Titan?|Eren Yeager|Armin Arlert;Reiner Braun;Jean Kirstein|Eren;Eren Jaeger|Eren grew up in the Shiganshina District with Mikasa and Armin.\n\
 ani09|ani|e|a|In Demon Slayer, what is the name of Tanjiro's sister who is turned into a demon?|Nezuko|Kanao;Shinobu;Mitsuri|Nezuko Kamado|Nezuko is often shown with a bamboo muzzle in her mouth.\n\
 ani10|ani|e|a|In My Hero Academia, what is Deku's real name?|Izuku Midoriya|Katsuki Bakugo;Shoto Todoroki;Tenya Iida|Izuku;Midoriya|Bakugo first called him Deku as an insult. Izuku later made it his hero name.\n\
@@ -372,7 +372,7 @@ spo08|spo|e|c|In which of these sports can a batter hit a home run?|Baseball|Cri
 spo09|spo|e|a|What color card does a soccer referee show to send a player off?|Red|Yellow;Blue;Green|Red card|A yellow card is a caution, and two yellows in one match also mean a red.\n\
 spo10|spo|e|a|The Tour de France is a famous race in which sport?|Cycling|Running;Motor racing;Sailing|Bike racing;Road cycling;Bicycle racing|The Tour de France was first held in 1903.\n\
 spo11|spo|e|a|Which sport is played on ice with sticks and a puck?|Ice hockey|Curling;Figure skating;Speed skating|Hockey|An ice hockey puck is a hard rubber disc about 7.6 cm (3 inches) across.\n\
-spo12|spo|e|a|In basketball, how many points is a shot from beyond the arc worth?|3|1;2;4|Three|Shots made from behind the three-point line score three points.\n\
+spo12|spo|e|a|In a regular 5-on-5 basketball game, how many points is a shot from beyond the arc worth?|3|1;2;4|Three|Shots made from behind the three-point line score three points.\n\
 spo13|spo|e|a|In ten-pin bowling, what is knocking down all ten pins with the first ball called?|Strike|Spare;Split;Gutter ball||Knocking all ten down using both balls of a frame is a spare instead.\n\
 spo14|spo|e|a|How many players does each team have on the court in indoor volleyball?|6|5;7;8|Six|Indoor volleyball has six players a side, while beach volleyball has two.\n\
 spo17|spo|e|a|Usain Bolt became famous in which sport?|Sprinting|Swimming;Speed skating;Boxing|Running;Athletics;Track;Track and field|Bolt won the Olympic 100 m in 2008, 2012 and 2016.\n\
@@ -397,14 +397,14 @@ spo37|spo|h|a|Which gymnast scored the first perfect 10 in Olympic history, in 1
 spo38|spo|h|a|In darts, what is the line a player must stand behind called?|Oche|Crease;Baseline;Hog line|Throw line;Toe line|The oche is 2.37 m from the face of the board in steel-tip darts.\n\
 spo39|spo|h|a|In which year were the first Winter Olympic Games held?|1924|1908;1920;1936||The first Winter Games took place in Chamonix, France, in 1924.\n\
 spo40|spo|h|a|In snooker, how many points is the black ball worth?|7|5;6;10|Seven|The colors score yellow 2, green 3, brown 4, blue 5, pink 6 and black 7.\n\
-spo41|spo|h|a|How many players per team are in the water at once in water polo?|7|5;6;9|Seven|Each side has six field players and a goalkeeper in the pool.\n\
+spo41|spo|h|a|How many players per team are in the water at once in water polo?|7|5;6;9|Seven|Each side has seven players in the pool, usually six field players and a goalkeeper.\n\
 spo42|spo|h|c|Which of these is one of the three weapons used in Olympic fencing?|Sabre|Rapier;Katana;Cutlass|Saber|The three Olympic fencing weapons are the foil, the epee and the sabre.\n\
 spo44|spo|h|a|In which athletics event did Dick Fosbury make his famous \"flop\" in 1968?|High jump|Pole vault;Long jump;Triple jump||Fosbury won Olympic gold in Mexico City by going over the bar backward.\n\
 spo45|spo|h|a|In which year did women first compete at the modern Olympic Games?|1900|1896;1912;1928||Women first competed at the 1900 Paris Games, in sports such as tennis and golf.\n\
 food01|food|e|a|Nigiri sushi, rice topped with fish, was first made in which country?|Japan|China;Korea;Thailand||Nigiri sushi took off as a fast food in Edo, the old name for Tokyo.\n\
 food02|food|e|a|What is the main ingredient in guacamole?|Avocado|Cucumber;Green pea;Zucchini|avocados|Guacamole is a mashed avocado dip from Mexico.\n\
 food03|food|e|a|Hummus is mainly made from which legume?|Chickpeas|Lentils;Fava beans;Black beans|chickpea;garbanzo beans;garbanzos;garbanzo|Hummus blends chickpeas with tahini, lemon juice and garlic.\n\
-food04|food|e|a|Which fruit has its seeds on the outside?|Strawberry|Raspberry;Pomegranate;Blueberry|strawberries|Each tiny dot on a strawberry is a small fruit holding one seed.\n\
+food04|food|e|c|Which fruit has its seeds on the outside?|Strawberry|Raspberry;Pomegranate;Blueberry|strawberries|Each tiny dot on a strawberry is a small fruit holding one seed.\n\
 food05|food|e|a|Tofu is made from the milk of which bean?|Soybean|Kidney bean;Black bean;Coffee bean|soy;soya;soybeans;soya bean;soy bean|Tofu is made by curdling soy milk and pressing the curds into blocks.\n\
 food06|food|e|c|What do the letters in a BLT sandwich stand for?|Bacon, lettuce and tomato|Beef, lettuce and tomato;Bacon, leek and turkey;Brisket, lettuce and tomato||A BLT is filled with bacon, lettuce and tomato.\n\
 food08|food|e|a|Paella is a famous rice dish from which country?|Spain|Mexico;Italy;Portugal||Paella comes from the Valencia region on Spain's east coast.\n\
@@ -434,7 +434,7 @@ food35|food|m|a|Which herb is the main ingredient in classic Genoese pesto?|Basi
 food36|food|m|t|Peanuts grow on trees.|False|True||Peanut pods grow underground, on a low plant related to peas and beans.\n\
 food37|food|h|a|Which pasta's name means little tongues in Italian?|Linguine|Fettuccine;Penne;Farfalle|linguini|Linguine comes from lingua, the Italian word for tongue.\n\
 food38|food|h|a|A classic tarte Tatin is an upside-down tart made with which fruit?|Apples|Pears;Peaches;Cherries|apple|Tarte Tatin is named after the Tatin sisters, who ran a hotel in France.\n\
-food39|food|h|a|Vanilla comes from the pods of which kind of flower?|Orchid|Magnolia;Tulip;Lotus|orchids;vanilla orchid|Vanilla pods grow on climbing orchids first used in Mexico.\n\
+food39|food|h|a|Vanilla comes from the pods of which kind of flower?|Orchid|Magnolia;Tulip;Lotus|orchids;vanilla orchid|Most vanilla comes from Vanilla planifolia, a climbing orchid native to Mexico.\n\
 food40|food|h|a|Which fruit was once sold as the Chinese gooseberry?|Kiwifruit|Lychee;Star fruit;Physalis|kiwi;kiwi fruit|New Zealand growers renamed it kiwifruit for export in the late 1950s.\n\
 food41|food|h|a|Which sauce is made from butter, egg yolks and lemon juice?|Hollandaise|Béchamel;Velouté;Tartar sauce|hollandaise sauce|Hollandaise is the sauce poured over eggs Benedict.\n\
 food42|food|h|a|Which type of pastry is used to make éclairs and profiteroles?|Choux pastry|Puff pastry;Filo pastry;Shortcrust pastry|choux;pate a choux;pâte à choux|Choux puffs up in the oven because its moisture turns to steam.\n\

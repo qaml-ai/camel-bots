@@ -1,12 +1,12 @@
 // Trivia, after the critic's round 1 (docs/templates/work/findings.md, "games"): the typed-answer matcher against the
-// bank's own wrong options, busy AI checks, busy posts, ids that never come back, and the smaller fixes. The rig and
-// its helpers are in tests/templates-games-rig.ts.
+// bank's own wrong options, and the bank's edits. The busy AI is in -busy, the busy posts in -posts, AI rounds in -ai,
+// the smaller fixes in -fixes; their helpers are in tests/templates-games-rig.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
-import { IDS, TemplateRig, textOf } from "./template-harness.ts";
-import { bo, cy, called, edits, fireUntil, replies, revealText, reveals, guesses, decideWith, decideFailing, points, typedRound, BUSY } from "./templates-games-rig.ts";
+import { IDS, TemplateRig } from "./template-harness.ts";
+import { bo, cy, fireUntil, replies, revealText, reveals, guesses, decideWith, points, typedRound } from "./templates-games-rig.ts";
 import { codeMatches, namesWrongOption } from "../templates/lib/trivia/judge.ts";
 import { bank } from "../templates/lib/trivia/questions.ts";
 
@@ -106,4 +106,21 @@ test("B1, the daily: a typed answer one letter off is not right; the right one s
     const right = await rig.click("trivia:dt:5", { modal: "trivia-daily", fields: { answer: "vitamin c" }, user: bo });
     assert.match(replies(right)[0]!, /^Right!/);
   } finally { rig.close(); }
+});
+
+test("the bank's round-1 edits: the typed answers people give are accepted, three why lines say the whole fact, two ambiguous questions are fixed", () => {
+  const byKey = (id: string) => bank().find(question => question.key === `b:${id}`)!;
+  const accepts: Array<[string, string[]]> = [
+    ["ani06", ["Kira", "Light", "Light Yagami"]], ["his40", ["Persian", "Persia", "Persian Empire"]], ["his13", ["MLK Jr", "MLK Jr.", "Dr King", "Martin Luther King"]],
+    ["his14", ["Tut", "King Tut"]], ["his22", ["Spartans", "Sparta"]], ["gen14", ["San Fran", "SF", "San Francisco"]], ["sci45", ["Sputnik I", "Sputnik", "Sputnik 1"]],
+  ];
+  for (const [id, guesses] of accepts) {
+    const question = byKey(id);
+    for (const guess of guesses) assert.ok(codeMatches(guess, [question.a, ...question.also], question.wrong), `${id}: ${guess}`);
+  }
+  assert.match(byKey("spo41").why, /seven players in the pool, usually six field players and a goalkeeper/);
+  assert.match(byKey("food39").why, /Vanilla planifolia, a climbing orchid native to Mexico/);
+  assert.match(byKey("sci18").why, /holds the protons and neutrons/);
+  assert.match(byKey("spo12").q, /regular 5-on-5 basketball game/);
+  assert.equal(byKey("food04").kind, "choice", "buttons only: several fruits could be argued");
 });

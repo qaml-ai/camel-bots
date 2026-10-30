@@ -155,6 +155,13 @@ test("S10: stickers aren't blank messages, and talk ends a run of blank ones: th
     // The third in a row: the bot can't read messages here.
     ok(await messageWith(rig, "", {}));
     assert.deepEqual(problems(rig), ["message-content"]);
+    // With typed answers unreadable the rounds are buttons only, and typed-only questions aren't picked.
+    await rig.command("trivia stop", {}, { user: bo });
+    assert.match(reply(await rig.command("trivia play", { category: "own", mode: "typed" }, { user: bo })), /questions are all typed, and I can't read typed answers here/);
+    rig.exec(`insert into trivia_questions (guild_id, id, source, category, difficulty, kind, question, answer, also, wrong, why, at)
+      values (?, 2, 'own', '', 'm', 'any', 'Who founded this server?', 'Mochi', '[]', '["Bo","Cy","Dee"]', 'A fact.', 0)`, IDS.guildA);
+    ok(await rig.command("trivia play", { category: "own", mode: "typed" }, { user: bo }));
+    assert.deepEqual(rig.query<{ qkey: string }>("select qkey from trivia_round_questions").map(row => row.qkey), ["q:2"]);
   } finally { rig.close(); }
 });
 
