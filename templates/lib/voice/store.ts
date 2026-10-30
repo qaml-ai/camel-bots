@@ -97,6 +97,15 @@ export function recentSpeakers(ctx: Ctx, guild: string, after: number): Promise<
   return ctx.sql.query("select user_id, name from voice_people where guild_id = ? and ignored = 0 and spoke_at > ? order by spoke_at desc limit 50", guild, after);
 }
 
+/** voice_people.ignored: they asked, or a moderator tuned them out. */
+export const SELF = 1, MODERATOR = 2;
+
+/** Whether a person is tuned out of this server's calls: 0 no, SELF or MODERATOR. */
+export async function ignoredOf(ctx: Ctx, guild: string, user: string): Promise<number> {
+  const [row] = await ctx.sql.query<{ ignored: number }>("select ignored from voice_people where guild_id = ? and user_id = ?", guild, user);
+  return row?.ignored ?? 0;
+}
+
 /** Who a call tunes out: the first IGNORE_MAX to ask (or be tuned out), so a later one waits for room. */
 export async function ignoreList(ctx: Ctx, guild: string): Promise<string[]> {
   const rows = await ctx.sql.query<{ user_id: string }>("select user_id from voice_people where guild_id = ? and ignored > 0 order by ignored_at, user_id limit ?", guild, IGNORE_MAX);

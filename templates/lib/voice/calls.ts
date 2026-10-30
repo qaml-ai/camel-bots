@@ -8,7 +8,7 @@ import { BUSY_CALL_MS, CLOCK_SKEW_MS, GREET_EVERY_MS, GREET_ON_JOIN, JOIN_COOLDO
 import { CALL, JOIN, resting, TOOL } from "./copy.ts";
 import { fromCall } from "./people.ts";
 import type { VoiceCore } from "./settings.ts";
-import { endCall, getCall, ignoreList, joinedCall, queuePost } from "./store.ts";
+import { endCall, getCall, ignoreList, ignoredOf, joinedCall, MODERATOR, queuePost } from "./store.ts";
 
 export const QUIET_TIMER = "quiet";
 
@@ -22,12 +22,14 @@ export async function callIn(ctx: Ctx, guild: string): Promise<VoiceCall | null>
 
 /**
  * Why a tool call may not act on the server's call (send it away, change its game), or null when it may: it comes from the
- * call, or from a text chat by someone who is in the call's channel now. Anyone else can only ask the people in it.
+ * call, or from a text chat by someone who is in the call's channel now and is not tuned out by a moderator. Anyone else
+ * can only ask the people in it.
  */
 export async function whyNotInCall(ctx: Ctx, guild: string, call: ToolCall): Promise<string | null> {
   if (fromCall(call)) return null;
   const here = await callIn(ctx, guild);
   if (!here) return TOOL.noCall;
+  if (call.user && await ignoredOf(ctx, guild, call.user.id) === MODERATOR) return TOOL.tunedOut;
   return call.user && (await ctx.voice.channelOf(call.user.id, guild)) === here.channel ? null : TOOL.onlyInCall;
 }
 
@@ -99,6 +101,8 @@ export async function joinCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore
 export async function leaveCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore, guild: string): Promise<unknown> {
   const here = await callIn(ctx, guild);
   if (!here) return ctx.reply(privately(JOIN.notInCall));
+  // A moderator tuned them out of the calls: they don't send it away either.
+  if (await ignoredOf(ctx, guild, event.user.id) === MODERATOR) return ctx.reply(privately(JOIN.tunedOut));
   if (await ctx.voice.channelOf(event.user.id, guild) !== here.channel) return ctx.reply(privately(JOIN.notYourCall));
   await leaveCall(ctx, guild);
   return ctx.reply(JOIN.bye(commandWords(core)));

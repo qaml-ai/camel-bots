@@ -8,15 +8,7 @@ import { IGNORE } from "./copy.ts";
 import { applyIgnore, callIn } from "./calls.ts";
 import { dropLinesOf } from "./notes.ts";
 import type { VoiceCore } from "./settings.ts";
-import { ignoreList } from "./store.ts";
-
-/** voice_people.ignored: they asked, or a moderator tuned them out. */
-const SELF = 1, MODERATOR = 2;
-
-async function ignoredOf(ctx: Ctx, guild: string, user: string): Promise<number> {
-  const [row] = await ctx.sql.query<{ ignored: number }>("select ignored from voice_people where guild_id = ? and user_id = ?", guild, user);
-  return row?.ignored ?? 0;
-}
+import { ignoreList, ignoredOf, MODERATOR, SELF } from "./store.ts";
 
 async function setIgnored(ctx: Ctx, guild: string, user: string, name: string, ignored: number): Promise<void> {
   await ctx.sql.exec("insert into voice_people (guild_id, user_id, name, ignored, ignored_at) values (?, ?, ?, ?, ?) on conflict (guild_id, user_id) do update set ignored = excluded.ignored, ignored_at = excluded.ignored_at, name = coalesce(nullif(excluded.name, ''), voice_people.name)", guild, user, name, ignored, Date.now());

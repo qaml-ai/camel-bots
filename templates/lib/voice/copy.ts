@@ -44,6 +44,7 @@ export const JOIN = {
   bye: (words: CommandWords) => `Bye! I'll stay out for 10 minutes unless someone uses ${words.join}.`,
   notInCall: "I'm not in a voice call here.",
   notYourCall: "Only people in the call can send me away. Staff can also disconnect me from the channel.",
+  tunedOut: "A moderator tuned you out of voice calls here, so you can't send me away. Staff can disconnect me from the channel.",
 };
 
 export const IGNORE = {
@@ -99,6 +100,7 @@ export const TOOL = {
   wait: "Wait a moment before posting again.",
   noCall: "You're not in a voice call in this server.",
   onlyInCall: "Only people in the voice call can do that.",
+  tunedOut: "A moderator tuned this person out of voice calls here, so they can't do that.",
   noGame: "No game is running. Start one first.",
   needPlayer: "Say which player.",
 };

@@ -515,3 +515,47 @@ test("B3, notes: ignore-me drops a not-yet-posted summary that held the person's
     assert.deepEqual(summaryRows(rig).map(row => row.posted), [1]);
   } finally { rig.close(); }
 });
+
+// ---- S2. A member a moderator tuned out cannot control the call.
+
+const TUNED_OUT_TOOL = "A moderator tuned this person out of voice calls here, so they can't do that.";
+const TUNED_OUT_LEAVE = "A moderator tuned you out of voice calls here, so you can't send me away. Staff can disconnect me from the channel.";
+/** A tool call from a text chat (#general), by a person. */
+const fromText = (rig: TemplateRig, name: string, args: Record<string, unknown>, user: { id: string; name: string }) =>
+  rig.tool(name, args, { user, channel: IDS.general, key: `chat-${IDS.general}` });
+const result = (run: Run) => (run.outcome as { result?: Record<string, unknown> }).result ?? {};
+
+test("P4 permissions: a member a moderator tuned out, in the call's channel, cannot send it away or change its game; one who tuned themselves out can", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    ok(await rig.command("voice ignore", { member: IDS.cy }));
+    inCall(rig);
+    for (const who of [IDS.ada, IDS.bo, IDS.cy]) rig.inVoice.set(who, IDS.lounge);
+    ok(await rig.speech("mochi hi", { user: ada }));
+    // A moderator tuned Cy out: from a text chat in the channel, nothing of the call is his to change.
+    assert.deepEqual(result(await fromText(rig, "leave_call", {}, cy)), { left: false, why: TUNED_OUT_TOOL });
+    assert.equal(rig.calls.has(IDS.guildA), true);
+    for (const args of [{ action: "start", game: "mine", players: ["Cy"] }, { action: "point", player: "Cy" }, { action: "end" }]) {
+      assert.deepEqual(result(await fromText(rig, "keep_score", args, cy)), { error: TUNED_OUT_TOOL }, JSON.stringify(args));
+    }
+    assert.deepEqual(rig.query("select * from voice_game"), []);
+    const leave = await rig.command("voice leave", {}, { user: cy });
+    assert.deepEqual(replies(leave), [TUNED_OUT_LEAVE]);
+    assert.equal(rig.calls.has(IDS.guildA), true);
+    // Anyone may still read the scores, and Cy reading changes nothing.
+    assert.deepEqual(result(await fromText(rig, "keep_score", { action: "start", game: "tag", players: ["Ada"] }, ada)), { started: "tag", scores: "Ada 0" });
+    assert.deepEqual(result(await fromText(rig, "keep_score", { action: "scores" }, cy)), { game: "tag", scores: "Ada 0" });
+    // Bo tuned himself out: that is his choice about being heard, not a refusal, so he can still run the call.
+    ok(await rig.command("voice ignore-me", {}, { user: bo }));
+    assert.deepEqual(result(await fromText(rig, "keep_score", { action: "point", player: "Ada" }, bo)), { game: "tag", scores: "Ada 1" });
+    assert.match(replies(await rig.command("voice leave", {}, { user: bo }))[0] ?? "", /^Bye!/);
+    assert.equal(rig.calls.has(IDS.guildA), false);
+    // Not tuned out: Ada could always.
+    inCall(rig);
+    assert.deepEqual(result(await fromText(rig, "leave_call", {}, ada)), { left: true });
+    // Once the moderator undoes it, Cy can too.
+    ok(await rig.command("voice ignore", { member: IDS.cy }));
+    inCall(rig);
+    assert.deepEqual(result(await fromText(rig, "leave_call", {}, cy)), { left: true });
+  } finally { rig.close(); }
+});
