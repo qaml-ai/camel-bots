@@ -111,7 +111,7 @@ async function syncStaffChannel(ctx: Ctx, core: TicketsCore, guild: string): Pro
   const added = roles.filter(found => !state.made_roles.includes(found)), removed = state.made_roles.filter(found => !roles.includes(found));
   const allow: ChannelPermissions = { allow: ["view", "send", "history"] };
   const changes: Array<[string, ChannelPermissions | null]> = [...added.map(role => [role, allow] as [string, ChannelPermissions]), ...removed.map(role => [role, null] as [string, null])];
-  const done = await setAccess(ctx, core, guild, state.made_channel, changes);
+  const done = await setAccess(ctx, core, guild, state.made_channel, changes, "access");
   await saveState(ctx, guild, { made_roles: [...state.made_roles.filter(role => !removed.includes(role) || !done.includes(role)), ...added.filter(role => done.includes(role))] });
 }
 

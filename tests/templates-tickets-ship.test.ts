@@ -135,3 +135,38 @@ test("SF1. 60 transcript jobs onto the staff cards (no Transcripts channel): the
     assert.equal(rig.query<{ n: number }>("select count(*) as n from tickets_tickets where transcript_message_id <> staff_message_id")[0]!.n, 0);
   } finally { rig.close(); }
 });
+
+// ---- SF2: each place has its own access problem ------------------------------------------------------------------
+
+test("SF2. the staff channel's access problem stays when a Move works, and a refused Move has its own: each clears only itself", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { run, panelId } = await panel(rig);
+    const card = (run.actions.find(action => action.type === "reply") as { id: string }).id;
+    set(rig, { staffRoles: [IDS.roleA] });
+    ok(await rig.click("tickets:setup:make", { messageId: card }));
+    // Ticket staff changes to roleB, and Discord refuses: shown on the Tickets page, and roleA is still the one let in.
+    rig.refusals.set("setPermissions", "Missing Permissions");
+    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleB] }));
+    assert.equal(problems(rig, "access").length, 1);
+    rig.refusals.delete("setPermissions");
+    // A channel ticket is moved to another team, and that works.
+    const s = JSON.parse(rig.query<{ value: string }>("select value from core_settings where module = 'tickets'")[0]!.value);
+    set(rig, { ...s, where: "channel", category: CATEGORY, team_report: [IDS.roleC] });
+    const channel = madeIn(await openSupport(rig, panelId));
+    ok(await rig.click("tickets:move:1", { channel, values: ["report"] }));
+    assert.equal(problems(rig, "access").length, 1, "the staff channel's problem is still there");
+    assert.deepEqual(JSON.parse(rig.query<{ made_roles: string }>("select made_roles from tickets_state")[0]!.made_roles), [IDS.roleA]);
+    // A Move that Discord refuses is shown too, apart from it.
+    rig.refusals.set("setPermissions", "Missing Permissions");
+    ok(await rig.click("tickets:move:1", { channel, values: ["support"] }));
+    assert.equal(problems(rig, "move").length, 1);
+    assert.equal(problems(rig, "access").length, 1);
+    // The staff channel is fixed: its own problem goes, and the Move's stays until a Move works.
+    rig.refusals.delete("setPermissions");
+    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleB] }));
+    assert.deepEqual(problems(rig, "access"), []);
+    assert.equal(problems(rig, "move").length, 1);
+    assert.deepEqual(JSON.parse(rig.query<{ made_roles: string }>("select made_roles from tickets_state")[0]!.made_roles), [IDS.roleB]);
+  } finally { rig.close(); }
+});

@@ -127,8 +127,9 @@ export async function notifyAfter(ctx: Ctx, core: TicketsCore, t: Ticket, again:
 /**
  * Give roles access to a channel, or take it away (null), each safe to repeat. The roles it worked for. Discord's refusal
  * is put on the Tickets page for staff to fix, and those roles are left out; a busy Discord throws, so the click runs again.
+ * Each place has its own problem (`purpose`): one working must not clear what the other still shows.
  */
-export async function setAccess(ctx: Ctx, core: TicketsCore, guild: string, channel: string, changes: ReadonlyArray<readonly [string, ChannelPermissions | null]>): Promise<string[]> {
+export async function setAccess(ctx: Ctx, core: TicketsCore, guild: string, channel: string, changes: ReadonlyArray<readonly [string, ChannelPermissions | null]>, purpose: "access" | "move"): Promise<string[]> {
   const done: string[] = [], refused: string[] = [];
   for (const [role, access] of changes) {
     try {
@@ -139,7 +140,7 @@ export async function setAccess(ctx: Ctx, core: TicketsCore, guild: string, chan
       refused.push(`${roleMention(role)}: ${errorText(error)}`);
     }
   }
-  await core.problem(guild, "access", refused.length ? fill(TEXT.accessProblem, { channel: channelMention(channel), why: refused.join(" ") }) : null);
+  await core.problem(guild, purpose, refused.length ? fill(TEXT.accessProblem, { channel: channelMention(channel), why: refused.join(" ") }) : null);
   return done;
 }
 
@@ -283,7 +284,7 @@ export const move: Action = async (event, ctx, core, t) => {
   if (t.kind === "channel") {
     const allow: ChannelPermissions = { allow: ["view", "send", "history"] };
     const changes: Array<[string, ChannelPermissions | null]> = [...oldHandlers.filter(role => !newHandlers.includes(role)).map(role => [role, null] as [string, null]), ...newHandlers.map(role => [role, allow] as [string, ChannelPermissions])];
-    await setAccess(ctx, core, t.guild_id, t.channel_id, changes);
+    await setAccess(ctx, core, t.guild_id, t.channel_id, changes, "move");
   }
   // Then what is said: the first of it can't be taken back, so after it nothing throws busy.
   await sendIn(ctx, core, t, fill(TEXT.moved, { type: to.name }));
