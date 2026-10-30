@@ -2,10 +2,10 @@
 // post exactly as it will look, then where, when, how often, the channel check and the pings. Every click edits the
 // preview in place; Post now or Schedule it saves the post (write first, then post).
 import type { Ctx, InteractionEvent, LayoutComponent, Message } from "camel-bots";
-import { COLORS, channelMention, idParts, parseWhen, plural, privately, roleMention, timestamp, zonedParts, zonedTime, type When } from "../core/index.ts";
-import { DEFAULT_TIME, EVERYONE, LIMITS, TEXT } from "./config.ts";
-import type { AnnounceCore } from "./settings.ts";
-import { countRows, deleteRow, getDraft, getRow, insertRow, saveDraft, updateDraft, type PostRow } from "./store.ts";
+import { COLORS, channelMention, idParts, parseWhen, plural, privately, timestamp, zonedParts, zonedTime, type When } from "../core/index.ts";
+import { DEFAULT_TIME, EVERYONE, ROLE_PINGS, LIMITS, TEXT } from "./config.ts";
+import { pingRoleOf, type AnnounceCore } from "./settings.ts";
+import { countRows, deleteRow, getDraft, getRow, insertRow, patch, saveDraft, updateDraft, type PostRow } from "./store.ts";
 import { checkChannel, checkLine, passes } from "./channels.ts";
 import { recordSent, sendPost, setPostTimer } from "./deliver.ts";
 import { asContainer, button, channelSelect, describeRule, jump, named, otherHalf, panel, postMessage, row, say, show, variantsOf, zoneName, zoneSelect } from "./views.ts";
@@ -16,6 +16,19 @@ export interface PostDraft {
   /** "pm" after Make it 9:00 PM; `at` after Yes, that or One week later; the two ping toggles. */
   ampm?: "am" | "pm"; at?: number; ping?: boolean; role?: boolean;
 }
+/** An optional picture must be a parsable web URL. */
+export function pictureOK(picture: string): boolean {
+  if (!picture) return true;
+  // The bot runtime has no URL constructor. Accept web hosts with an optional port and path.
+  const url = /^https?:\/\/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::(\d{1,5}))?(?:[/?#][^\s<>]*)?$/i.exec(picture);
+  if (!url || url[1]!.includes("..") || (url[2] && +url[2] > 65535)) return false;
+  if (/(?:^|\.)(?:\d+|0x[\da-f]*)$/i.test(url[1]!)) {
+    const parts = url[1]!.split(".");
+    if (parts.length !== 4 || parts.some(part => !/^(0|[1-9]\d*)$/.test(part) || +part > 255)) return false;
+  }
+  return true;
+}
+
 type Reading = { when: When | null; error?: string; suggest?: number };
 
 /** The form's text fields, each kept as it was when left empty ("none" removes a title or a picture). */
@@ -49,12 +62,12 @@ async function preview(ctx: Ctx, core: AnnounceCore, guild: string, n: number, d
   const askZone = zone === "UTC" && !(await ctx.kv.get(`announce:utc:${guild}`));
   const reading = readTime(draft, zone);
   const repeat = reading.when?.repeat;
-  const check = await checkChannel(ctx, guild, draft.channel);
+  const check = await checkChannel(ctx, core, guild, draft.channel);
   // The ping list and the role: on by default for one-offs, off for repeating posts.
   const ping = settings.pingList && (draft.ping ?? !repeat);
-  const role = settings.pingRole && (draft.role ?? !repeat) ? settings.pingRole : null;
+  const role = pingRoleOf(settings) && (draft.role ?? !repeat) ? pingRoleOf(settings) : null;
   const at = reading.when?.at ?? Date.now();
-  const look = postMessage({ title: draft.title, body: draft.text, picture: draft.picture, variant: 0, zone: reading.when?.zone ?? zone, style: settings.postStyle, bell: ping, role }, at, 1);
+  const look = postMessage({ title: draft.title, body: draft.text, picture: draft.picture, variant: 0, zone: reading.when?.zone ?? zone, style: settings.postStyle, bell: ping, preview: true }, at, 1);
   const variants = variantsOf(draft.text).length;
   const lines = [
     notice || (await pausedNotice(ctx, core, guild)),
@@ -62,7 +75,8 @@ async function preview(ctx: Ctx, core: AnnounceCore, guild: string, n: number, d
     askZone ? TEXT.noZone : reading.when ? say(TEXT.zoneLine, { zone: zoneName(reading.when.zone), clock: timestamp(at, "t") }) : "",
     reading.error ?? checkLine(check, draft.channel),
     ping ? say(TEXT.pingsList, { count: plural(await countRows(ctx, "select count(*) as n from announce_people where guild_id = ? and pings = 1", guild), "person", "people") }) : "",
-    role ? say(TEXT.pingsRole, { role: roleMention(role) }) : "",
+    role ? say(TEXT.pingsRole, { role: "the selected role" }) : "",
+    /<@&\d+>/.test(draft.text) ? (ROLE_PINGS ? TEXT.rolesPing : TEXT.rolesQuiet) : "",
     !EVERYONE && /@(everyone|here)\b/.test(draft.text) ? TEXT.everyoneText : "",
     repeat ? (variants > 1 ? say(TEXT.variantsShown, { count: variants }) : TEXT.variantsTip) : "",
     /cdn\.discordapp\.com|media\.discordapp\.net/.test(draft.picture) && (repeat || at - Date.now() > 20 * 3_600_000) ? TEXT.discordPicture : "",
@@ -72,7 +86,7 @@ async function preview(ctx: Ctx, core: AnnounceCore, guild: string, n: number, d
   // Check again replaces Schedule it when the check failed, except Post now in this same channel, where the bot is answering.
   const main = reading.suggest ? button(`${id}:yes`, TEXT.yesThat, "primary")
     : reading.error ? null
-    : !passes(check) && !(now && draft.channel === draft.home) ? button(`${id}:check`, TEXT.checkAgain, "primary")
+    : !passes(check) && !(check !== "busy" && now && draft.channel === draft.home) ? button(`${id}:check`, TEXT.checkAgain, "primary")
     : button(`${id}:send`, now ? TEXT.postNow : TEXT.schedule, "primary");
   const toggle = (on: unknown) => (on ? TEXT.on : TEXT.off);
   const controls: LayoutComponent[] = [
@@ -84,7 +98,7 @@ async function preview(ctx: Ctx, core: AnnounceCore, guild: string, n: number, d
       reading.when?.ambiguous && !draft.at && button(`${id}:flip`, say(TEXT.makeIt, { time: otherHalf(at, reading.when.zone) })),
       reading.when && !repeat && !draft.at && /\bnext\b/i.test(draft.when) && button(`${id}:week`, TEXT.oneWeekLater),
       settings.pingList && button(`${id}:ping`, say(TEXT.pingList, { state: toggle(ping) })),
-      !!settings.pingRole && button(`${id}:role`, say(TEXT.pingRole, { state: toggle(role) })),
+      !!pingRoleOf(settings) && button(`${id}:role`, say(TEXT.pingRole, { state: toggle(role) })),
       button(`${id}:copy`, TEXT.copy),
     ),
   ];
@@ -95,6 +109,7 @@ async function preview(ctx: Ctx, core: AnnounceCore, guild: string, n: number, d
 export async function openDraft(event: InteractionEvent, ctx: Ctx, core: AnnounceCore, from?: PostRow): Promise<void> {
   const guild = event.guild!;
   const form = from ? { text: from.body, title: from.title, picture: from.picture, when: "" } : edited(event.fields, { text: "", title: "", picture: "" });
+  if (!pictureOK(form.picture)) return void (await ctx.reply(panel(TEXT.badPicture)));
   const channel = from?.channel_id ?? event.selected?.channel?.[0] ?? (await core.settings(guild)).postChannel ?? event.channel;
   const draft: PostDraft = { ...form, channel, home: event.channel };
   await ctx.reply(await preview(ctx, core, guild, await saveDraft(ctx, guild, event.user.id, draft), draft));
@@ -115,7 +130,7 @@ export async function draftClick(event: InteractionEvent, ctx: Ctx, core: Announ
   }
   if (action === "copy") return void (await ctx.reply(privately(`${TEXT.copied}\n\`\`\`\n${draft.text}\n\`\`\``)));
   if (action === "send") return save(event, ctx, core, Number(n), draft);
-  if (action === "check") await checkChannel(ctx, guild, draft.channel, true);
+  if (action === "check") await checkChannel(ctx, core, guild, draft.channel, true);
   if (action === "chan" && value) draft.channel = value;
   if (action === "ping") draft.ping = !(draft.ping ?? !repeats());
   if (action === "role") draft.role = !(draft.role ?? !repeats());
@@ -124,6 +139,7 @@ export async function draftClick(event: InteractionEvent, ctx: Ctx, core: Announ
   if (action === "week") draft.at = weekLater(readTime(draft, zone).when!);
   if (action === "change") {
     const form = edited(event.fields, draft);
+    if (!pictureOK(form.picture)) return void (await ctx.reply(panel(TEXT.badPicture)));
     Object.assign(draft, form, form.when ? { at: undefined, ampm: undefined } : { when: draft.when });
   }
   // Picking a zone sets the server's (core keeps it); When is read again in it, so 6 PM stays 6 PM.
@@ -144,19 +160,20 @@ function weekLater(when: When): number {
 /** Schedule it, or Post now: checked again as it stands, saved, then posted. A post now that Discord refuses saves nothing. */
 async function save(event: InteractionEvent, ctx: Ctx, core: AnnounceCore, n: number, draft: PostDraft): Promise<void> {
   const guild = event.guild!;
+  if (!pictureOK(draft.picture)) return void (await ctx.reply(panel(TEXT.badPicture)));
   const settings = await core.settings(guild);
   const zone = await core.timezone(guild);
   const { when, error } = readTime(draft, zone);
-  const check = await checkChannel(ctx, guild, draft.channel);
+  const check = await checkChannel(ctx, core, guild, draft.channel);
   const again = async (notice = "") => void (await show(event, ctx, await preview(ctx, core, guild, n, draft, notice)));
-  if (error || (!passes(check) && !(!when && draft.channel === draft.home))) return again();
+  if (error || (!passes(check) && !(!when && check !== "busy" && draft.channel === draft.home))) return again();
   if ((await countRows(ctx, "select count(*) as n from announce_posts where guild_id = ? and state in ('scheduled', 'paused')", guild)) >= LIMITS.posts) return again(named(core, TEXT.tooManyPosts));
   const repeat = when?.repeat ?? null;
   const stamp = Date.now();
   const id = await insertRow(ctx, "announce_posts", guild, {
     channel_id: draft.channel, home_channel_id: draft.home, author_id: event.user.id, title: draft.title, body: draft.text, picture: draft.picture,
     rule: repeat ? JSON.stringify(repeat) : null, zone: when?.zone ?? zone, next_at: when?.at ?? stamp, state: "scheduled", created_at: stamp, updated_at: stamp,
-    ping_list: settings.pingList && (draft.ping ?? !repeat) ? 1 : 0, ping_role: settings.pingRole && (draft.role ?? !repeat) ? 1 : 0,
+    ping_list: settings.pingList && (draft.ping ?? !repeat) ? 1 : 0, ping_role: pingRoleOf(settings) && (draft.role ?? !repeat) ? 1 : 0,
   });
   const post = (await getRow<PostRow>(ctx, "announce_posts", guild, id))!;
   const where = channelMention(post.channel_id);
@@ -167,10 +184,17 @@ async function save(event: InteractionEvent, ctx: Ctx, core: AnnounceCore, n: nu
   }
   const sent = await sendPost(ctx, core, post, stamp);
   if (!sent.ok) {
+    if (sent.problem === "busy") {
+      const retry = Date.now() + 60_000;
+      await patch(ctx, "announce_posts", guild, id, { retry_at: retry, retry_for: stamp });
+      await setPostTimer(core, guild, id, retry, { at: stamp, retry });
+      await updateDraft(ctx, guild, event.user.id, null);
+      return void (await show(event, ctx, panel(say(named(core, TEXT.scheduled), { id, channel: where, when: `${timestamp(retry, "F")} (${timestamp(retry, "R")})` }))));
+    }
     await deleteRow(ctx, "announce_posts", guild, id);
     return again(`⚠️ ${sent.text}`);
   }
-  await recordSent(ctx, post, sent.id);
+  await recordSent(ctx, core, post, sent.id);
   await updateDraft(ctx, guild, event.user.id, null);
   await show(event, ctx, panel(say(TEXT.posted, { channel: where, link: jump(guild, post.channel_id, sent.id) }), [], COLORS.good));
 }

@@ -1,10 +1,12 @@
 # Events: scheduled posts, reminders and server events
 
-Template id `events`, module `lib/events/` (tables `events_…`, customIds `events:…`, forms `events-…`, commands in group
-`events`). Tier 3, but in 13% of published bots, nearly always beside other modules. It posts what staff write, when
-they want it, in the server's time. It reminds members. It runs events with sign-ups, weekly if staff like. It never
-posts into the void: a channel is checked before anything is saved there, a refusal reaches a person at once, and a post
-that keeps failing stops and says why.
+Implemented as two modules: `announce` (`lib/announce/`, commands `post`, `posts`, `remind`, `reminders`) and
+`events` (`lib/events/`, commands `plan`, `manage`, `upcoming`). Each is tier 2 (60 KB target). Historical `events_`
+post/reminder tables and `events:` post/reminder customIds below are `announce_` and `announce:` in the code. Command
+copy uses `"/" + core.command(name)`, so a bot of one module shows flat names and a composed bot shows groups.
+
+It posts what staff write, when they want it, in the server's time. It reminds members and runs events with sign-ups.
+A channel is checked before anything is saved there. A refusal reaches a person at once; repeated refusals pause it.
 
 Built on core v2: the server's time zone, short timer runs, the `recheck` hook for `/settings`, and the event bus.
 
@@ -263,8 +265,8 @@ reminder), the bot checks the channel (§8.4):
   on camelBots. Then press Check again.`
 - `⚠️ The bot can't see #news. Give its role View Channel there, then press Check again.`
 - `⚠️ That channel was deleted. Pick another one.`
-- The check couldn't finish (Discord busy): `-# The bot couldn't check #news just now. If its first post there fails,
-  you'll be told.` Saving is allowed.
+- The check couldn't finish (Discord busy): `-# The bot couldn't check #news just now. Press Check again in a minute.`
+  Saving waits; a timer checks again.
 
 **When a post fails later** (§8.5), one alert per post and failure goes to the staff alerts channel (setting), or else
 to the channel where the post was made when that is a bot channel and not the failing one. Later tries edit that same
@@ -279,7 +281,8 @@ alert. Accent `COLORS.bad`:
   The bot tried 3 times and gave up.` **Post now**.
 - A deleted channel goes straight to the third, with `That channel was deleted.` and a channel select "Post it
   somewhere else".
-- A later try works: `✅ Post #3 went out in #news after all. Nothing to do.` (accent `COLORS.good`).
+- A later try works: `✅ Post #3 went out in #news after all. Nothing to do.` (accent `COLORS.good`, no Post now
+  button). Success and Resume clear both alert ids, so the next failure sends a new notification.
 - Missed while the bot was down (one-off, more than 2 hours late): `⚠️ <@author> Post #5 (“Movie night poster”) was
   due <t:X:R>, but the bot couldn't run then. It wasn't posted late.` **Post now**.
 
@@ -324,8 +327,7 @@ again later.` · `Reminders are turned off in this server.` · `One moment. Try 
 
 Late by more than 5 minutes (as giveaways' late note, so a busy minute is never called downtime): `-# This is late. It
 was due <t:due:R>, but the bot couldn't send it then.` Buttons: **Snooze 10 min**, **Snooze 1 hour**, **Tomorrow**
-(same time tomorrow), **Done**. A repeating one: **Snooze 10 min**, **Snooze 1 hour**, **Stop repeating**. Only its
-owner may press them (`This reminder is someone else's.`). Pressing edits it: `-# Snoozed until <t:X:t>.` ·
+(same time tomorrow), **Done**. A repeating one: **Snooze 10 min**, **Snooze 1 hour**, **Stop repeating**. Its owner may press them; staff may also stop or delete a reminder (`This reminder is someone else's.`). Pressing edits it: `-# Snoozed until <t:X:t>.` ·
 `-# Done ✓` · `-# This reminder won't repeat any more.`, and the buttons go. A press after it was cleaned up:
 `This reminder is gone. Reminders are kept for a week after they go off.`
 
@@ -428,6 +430,10 @@ list (numbered), and `❌ 3 can't go`. For the host or the server's owner it add
 - **The start**: the card turns green and says `🟢 Happening now.`; no ping. Core's bus gets `events:started`.
 - **The end**: the card says `Ended <t:E:R>.`, and its sign-up buttons go. A weekly event posts next week's card in the
   same channel, with nobody signed up yet, and the old card links to it.
+- **Host ping cooldown**: `PING_COOLDOWN`, 5 minutes per event. Its text posts separately from the mentions; queued
+  pages of 80 mention everyone going. Reminder pings retain the 400-person cap. Busy retries only the unfinished page.
+- **Weekly moves**: Only this one keeps the original series slot and zone for the next occurrence. Every week updates
+  the weekly day and hour even when the typed time has no “every”.
 - **Moved**: the card changes and `🕒 **Game night** moved to <t:S:F>.` pings those going. **Cancelled**:
   `❌ **Game night** is cancelled.` pings them. **Ping everyone going**: `📣 From the host of **Game night**` then the
   message, then the mentions.
@@ -465,14 +471,14 @@ Singapore and Manila, Tokyo and Seoul, Sydney, Auckland.
 Buttons have no `requires`. `core.isStaff` (General's staff roles, or the owner) needs no manifest flag, since
 `fetchMember` needs none (platform 38c766a0), so the module sets `staff: true` and uses it:
 
-- The composer, the posts list and every card under them are private replies to a `requires: ["manageMessages"]`
-  command: only that staff member sees their buttons. No check needed.
+- The composer keeps drafts per author. Every post-panel press and select checks the post's author or
+  `core.isStaff`, even under a private command. Private visibility grants no permissions.
 - Public staff buttons (an alert's **Resume**, **Post now** or channel select): the post's author or the server's
   staff (`core.isStaff`). Others: `Only <@author> or the server's staff can do that here. Staff can also use /…
   events posts.`
 - An event's host buttons (under Who's going, and the card-gone alert): the host or the server's staff, checked on
   every press; staff also use `posts` > Events.
-- RSVP and 🔔 buttons: anyone. Reminder buttons: the reminder's owner.
+- RSVP and 🔔 buttons: anyone. Reminder buttons: the reminder's owner; staff can stop any reminder.
 
 ## 6. Settings
 
@@ -485,12 +491,14 @@ In `/settings` > Events (`settings.ts`), in this order. The time zone is core's 
 | `alertChannel` | channel | none ("Where the post was made") | "Staff alerts". "Where the bot says when a post couldn't go out." | Failures must reach a person. |
 | `reminderChannel` | channel | none ("Where they set it") | "Reminders channel". "Used when the bot can't post where a reminder was set." | Members often run commands where the bot isn't. |
 | `eventReminder` | choice | `30m` | "Event reminder". none, 15m, 30m, 1h, 1d, 1d1h as in §5.4. | Long enough to get ready, short enough to remember. |
-| `reminders` | toggle | on | "Members' reminders". "Off stops new ones. Ones already set still go off." | A server may not want them. |
+| `reminders` | toggle | on | "Members' reminders". "Off stops new reminders and repeats. One-offs already set still go off." | A server may not want them. |
 | `pingList` | toggle | on | "🔔 Ping list". "A Ping me button on posts, so members can choose to be pinged." | The only way to ping many people here. |
 | `postStyle` | choice | `card` | "Post look". `card` "A card with a coloured bar", `plain` "A plain message". | Some want it to read like a person wrote it. |
 
 **In code** (`config.ts`), what camel-builder changes:
 
+- `ROLE_PINGS = false`: hides Ping a role and its composer toggle. Only an actual ping mentions a role; previews and
+  settings use “the selected role”.
 - `TEXT`: every sentence above, in one object (translate the bot here).
 - `DMS = false`: true adds `messages: true` (servers then grant Manage Messages), the `privately` option on `remind`,
   and DMs for reminders. Off by default because of that permission.
@@ -508,28 +516,30 @@ In `/settings` > Events (`settings.ts`), in this order. The time zone is core's 
 
 ## 7. Data
 
-Every table's key starts with `guild_id`; ids are TEXT; times are epoch ms. Numbers people see (`#3`) count up per
-server (`coalesce(max(id), 0) + 1` in the insert).
+Discord ids are TEXT and times are epoch ms. Post, reminder and event numbers (`#3`) use
+`integer primary key autoincrement`, counting up across the bot and never reusing a deleted number. Every lookup
+also checks `guild_id`. Other tables have composite keys beginning with `guild_id`. Each table has one create-table
+statement; these unreleased template shapes have no compatibility migrations.
 
 | Table | Key | Columns | Kept |
 |---|---|---|---|
-| `events_posts` | guild_id, id | channel_id, home_channel_id (where it was made), author_id, title, body, picture, style, rule (JSON, §8.2), zone, next_at, ping_list, state (`scheduled`, `paused`, `sent`, `missed`, `failed`, `deleted` for code posts), reason, fails (refusals in a row), attempt (of this occurrence, 0-2), posts (times posted), variant, last_at, last_message_id, last_channel_id, alert_id, alert_channel_id, code_key, created_at, updated_at, updated_by | Repeating and paused ones until deleted; one-offs 30 days after they're sent, missed or failed; a deleted code post's row, without its text, while its key is in `CODE_POSTS`. Index (guild_id, state, next_at). |
+| `events_posts` | guild_id, id | channel_id, home_channel_id (where it was made), author_id, title, body, picture, style, rule (JSON, §8.2), zone, next_at, ping_list, state (`scheduled`, `paused`, `sent`, `missed`, `failed`, `deleted` for code posts), reason, fails (refusals in a row), retry_at (when to retry), retry_for (the failed occurrence), posts (times posted), variant, last_at, last_message_id, last_channel_id, alert_id, alert_channel_id, code_key, created_at, updated_at, updated_by | Repeating and paused ones until deleted; one-offs 30 days after `last_at` (sent), or `updated_at` (missed or failed); a deleted code post's row, without its text, while its key is in `CODE_POSTS`. Index (guild_id, state, next_at). |
 | `events_drafts` | guild_id, user_id, kind (`post`, `event`, `move`) | id (the draft's number), data (JSON: the form's values, channel, time, the check), expires_at | A day. A new draft of the same kind replaces the old one. |
 | `events_reminders` | guild_id, id | user_id, channel_id (where to post), text, rule, zone, due_at, state (`pending`, `fired`, `done`, `undelivered`), message_id, told, created_at, done_at | Pending ones until they go off (a year at most); then **7 days** (for snoozing), and the text with it. Index (guild_id, user_id, state) and (state, due_at). |
 | `events_people` | guild_id, user_id | zone, pings (on the 🔔 list), updated_at | Until they change it; a row with no zone and pings off is deleted. |
-| `events_events` | guild_id, id | channel_id, message_id, home_channel_id, host_id, title, details, place, starts_at, ends_at, zone, spots, remind (choice), rule (weekly JSON, or null), series_id (the first event's id), next_step (`r1`, `r2`, `start`, `end`), next_at, state (`scheduled`, `live`, `ended`, `cancelled`, `paused`), card_gone, alert_id, created_at, updated_at | 30 days after it ends or is cancelled, with its sign-ups. |
-| `events_rsvps` | guild_id, event_id, user_id | name, status (`going`, `maybe`, `no`, `waiting`), at | With its event. Index (guild_id, event_id, status, at). |
+| `events_events` | guild_id, id | channel_id, message_id, home_channel_id, host_id, title, details, place, starts_at, ends_at, zone, spots, remind (choice), rule (weekly JSON, or null), series_id (the first event's id), series_at and series_zone (the original slot when only one occurrence moves), next_step (`r1`, `r2`, `start`, `end`), next_at, state (`scheduled`, `live`, `ended`, `cancelled`, `paused`), card_gone, alert_id, created_at, updated_at | 30 days after it ends or is cancelled, with its sign-ups. |
+| `events_rsvps` | guild_id, event_id, user_id | name, status (`going`, `maybe`, `no`, `waiting`), at, went (ever going) | With its event. Index (guild_id, event_id, status, at). |
 | `events_checks` | guild_id, channel_id | result (`ok` or a problem kind), at | Trusted 10 minutes (Check again ignores it); deleted after a day. |
 
 Reminder texts are people's own words: they go 7 days after the reminder does. Names are kept only for a card posted
 again, where mentions would ping (they're refreshed on each press). The alert cap counts in `ctx.kv`
 (`events:alerts:<guild>`, `{ hour, n }`).
 
-**Timers** (`core.timers`, module `events`, always `when: new Date(ms)`: a number is a delay, as giveaways found): kind
-`post` key `<id>` (data `{ at }`, the occurrence) and `<id>:retry` (`{ at }`); `remind` `<id>`; `event` `<id>:r1`,
-`<id>:r2`, `<id>:start`, `<id>:end` (which also posts a weekly event's next card), `<id>:card` (an edit tried again),
-`<id>:retry` (a message to the event's channel tried again). **The sweep**: core v2's hourly `sweep` hook (§8.6); no
-manifest schedule of its own.
+**Timers** (`core.timers`): announce has one `post` timer per post id, data `{ at, retry?, busy? }`. `retry` is
+`retry_at`; repair uses `retry_for` for the original occurrence. A change replaces that timer and clears the retry.
+There is one `remind` timer per reminder. Events has one `event` timer per event id, data `{ step, at }`, plus card-edit,
+resume and waiting-list continuation timers. Checks and large sweeps continue in their own timers. Pings, alerts and
+busy message edits use core's queue; each job sends one message and retains its progress on busy.
 
 ## 8. Using the platform well
 
@@ -586,12 +596,13 @@ const { answers } = await ctx.decide({
 });
 ```
 
-  With `confidence` 0.75 or more it takes that one; below it, or when `ctx.decide` throws (budget, time), the sooner.
+  With `confidence` 0.75 or more it takes that one; below it, or when the AI budget is exhausted, the sooner.
+  A busy AI service asks the person to retry without saving a guess.
   The other is always a button. About 250 tokens of input, so about $0.00001.
 - **What code can't read** (with `AI_TIMES` on, 100 characters or fewer; other languages land here): one `ctx.ai` call
   with `json: true`, given the local time now and the zone, asking for `{ "local": "YYYY-MM-DDTHH:MM" | null, "repeat":
   null | "daily" | "weekdays" | "weekly" | "monthly" | "hours", "days": [..], "every": n }`. Code checks it (ahead,
-  within a year, a real rule) and the answer says it was read with AI. On a throw: the "couldn't tell" message.
+  within a year, a real rule) and the answer says it was read with AI. On budget exhaustion: the "couldn't tell" message. A busy service asks for retry.
 - Discord timestamps carry every reader's own zone, so a time is only ever converted once, when it's read.
 
 ### 8.3 Forms and layouts
@@ -611,7 +622,7 @@ There's no "can I post there?" call (§11). `channels.ts` asks `ctx.discord.fetc
 which refuses as a later send would when the bot isn't added to the channel ("this bot isn't added to channel …"), can't
 see it (50001) or it's gone (10003), read with core's `classifyRefusal`. Any list back, even an empty one, passes.
 Discord's Send Messages and Embed Links can't be checked this way; those show on the first real post (§8.5). A busy
-answer passes with the soft line (§5.2.3). The result is kept in `events_checks` for 10 minutes. `remind` and `plan`
+answer waits and checks again in a minute. Nothing is saved unchecked. A successful result is kept in `events_checks` for 10 minutes. `remind` and `plan`
 check their channel the same way, and use the reminders channel or refuse (§5.3, §5.4) instead of saving something
 that can't arrive.
 
@@ -624,7 +635,7 @@ refusals and fits the message to Discord's limits. Purposes: `post-<id>`, `event
 | post() says | A post (repeating or one-off) | Reminder | An event's message (reminder ping, moved, cancelled, spot opened, next week's card) |
 |---|---|---|---|
 | ok | fails 0, attempt 0, posts + 1, variant + 1; one-off `sent`; an open alert edited to "went out after all" | `fired`, keep the message id | |
-| `busy` (slow down, 5xx, timeout) | again in 1 minute, up to 5 times; then it counts as a refusal | same | same |
+| `busy` (slow down, 5xx, timeout) | again in 1 minute; busy never counts as a refusal | same | same |
 | `gone`, `invalid` | straight to the last step: paused or `failed`, alert | next place (§5.3) | the event's messages stop there; next week's card pauses the series; host alerted |
 | `not_added`, `no_access`, `no_permission`, `stopped`, `other` | alert, try again after `TRIES` (10 minutes, then an hour, or at its next time when sooner); the third refusal in a row pauses it or makes it `failed` | next place | as a post: two more tries, then host alerted (and a weekly series paused) |
 | `no_channel`, `empty` | a bug: `failed`, logged | logged | logged |
@@ -651,7 +662,7 @@ never starts without time to finish and other events run between bursts. What th
 - **One occurrence, once.** A post's timer carries its occurrence (`{ at }`). The handler runs only when the row is
   still `scheduled` with `next_at = at`; it moves `next_at` to the next occurrence and sets that timer **before** it
   posts, in the same event. Core keeps one timer per kind and key, so a moved timer never fires twice; the check
-  matters for the two keys of one post (`<id>` and `<id>:retry`) and for a run that comes back (below). A reminder's
+  also rejects an old retry after a change. The timer has one kind and key; replacing it leaves no old retry behind. A reminder's
   timer checks `state = 'pending'` and `due_at`; an event's checks `next_step` and `next_at`.
 - **What the platform guarantees.** An event's writes are saved only if it ends well; Discord actions are not undone.
   When a node dies mid-event, the platform delivers that same event again, and its sends carry the same Discord
@@ -675,15 +686,15 @@ never starts without time to finish and other events run between bursts. What th
      first: one the bot can't post in is saved paused with its reason, and staff are alerted, within the hour.
   2. Repairs: a `scheduled` post, `pending` reminder or upcoming event step more than 10 minutes past its time gets
      its timer set again for a second from now (the same kind and key, so never a second one; this also re-arms core's
-     alarm if it was lost). 200 a run, checking `core.timeLeft()`. `posts` does the same for its own server.
+     alarm if it was lost). 100 a page, checking `core.callsLeft()` and `core.timeLeft()` and continuing from a cursor in a timer. `posts` does the same for its own server.
   3. Once a day (the sweep with `daily` true, the first of each UTC day): the deletions of §7.
 
 ### 8.7 The queue and the bus
 
-- Nothing here is a bulk action on members by default. With `DMS` on, event reminders by DM (later, §14) go through
-  `core.queue.add(guild, "dm", people, "dm")`.
+- Event pings and waiting-list notifications use core's send queue. Each job posts one message, and a cursor
+  continues large pings. Future event reminders by DM would use the dm lane.
 - Core v2's bus ([seams.md](seams.md)): `core.emit("events:going", { guild, event, title, user, name })` when someone
-  presses Going (not a repeat press, not a move up from the waiting list) and `core.emit("events:started", { guild,
+  first becomes Going (not a repeat press, not going → maybe → going, not a move up from the waiting list; `went` is kept in the sign-up row) and `core.emit("events:started", { guild,
   event, title, going })` at the start (`event` the event's number, `going` user ids), for the bot's own code to
   reward attendance with XP or coins. Nothing listens by default.
 
@@ -706,8 +717,9 @@ still fixes it), and times code can't read get the "Try something like…" answe
 
 1. **"Post a good morning at 8 every day in #general."** `CODE_POSTS` in `config.ts` (the builder knows the server and
    channel ids); the sweep starts it within the hour, or fire `core:sweep` in a preview. Or staff use `post`.
-2. **"Ping @Members / @everyone with announcements."** Can't on camel (§11). Point to the 🔔 list; the copy is in
-   `TEXT`.
+2. **"Ping @Members / @everyone with announcements."** Set `ROLE_PINGS = true` to show Ping a role and ask for
+   `mentionRoles`. `EVERYONE` separately asks for Mention Everyone. Previews and settings name the selected role
+   without mentioning it; only the actual ping mentions it.
 3. **"Send reminders by DM."** `DMS = true` in `config.ts` (servers grant Manage Messages).
 4. **"Our time zone is X."** `/settings` > General; a zone not in the list goes into core's zone list.
 5. **"Change what the reminder (or event reminder) says."** `TEXT` in `config.ts`.
@@ -736,7 +748,7 @@ birthdays (the later `birthdays` module, §14).
 | Event card deleted, or its channel lost | `card_gone`, edits stop; reminders still post where they can | Host, once, with Post the card again | Card posted again, or the event ends on time |
 | A sent post's message deleted | Nothing until someone edits it | `That message was deleted, so there's nothing to edit.` | — |
 | Reminder's channel lost | Reminders channel, then DM (with `DMS`), then `undelivered` | The member on their next command; staff in `/settings` | Done; a repeating one stops |
-| Discord or camel says slow down, 5xx, timeout | Again a minute later, 5 times; then counted as a refusal | Nobody, unless it becomes a refusal | Posted a few minutes late, or the refusal path |
+| Discord or camel says slow down, 5xx, timeout | Again a minute later; busy never counts as a refusal | Nobody, unless it becomes a refusal | Posted a few minutes late, or the refusal path |
 | The bot down for a while | Alarms fire once, late (§8.6) | One-offs past 2 hours: staff; repeating: a note on the post | Late rules; no burst |
 | A timer handler throws (a bug) | Logged with the module's id; the next occurrence was already set | Bot's logs | Next occurrence posts; the sweep repairs a stuck one |
 | A run cut off by the 30 s limit | Writes undone; the alarm comes back in a minute | — | Rare double post (§11) |
@@ -765,6 +777,9 @@ birthdays (the later `birthdays` module, §14).
 - **Huge events**: the card shows 30 names a line, Who's going pages by 100, reminders ping 400 at most.
 - **A post with 3,000 characters and a ping list**: the pings are separate messages, so the post itself always fits.
 - **Variants**: 50 at most; a variant that's empty after `---` is dropped.
+- **Picture links**: validate an HTTP or HTTPS web address before saving or changing a post. The platform accepts
+  HTTPS images only, so an HTTP picture is displayed as a link. Invalid: `⚠️ The picture link must be a web address
+  that starts with http or https.`
 - **A picture link that dies**: Discord shows no image; the post still goes. The composer warns about Discord file
   links.
 - **An event's host leaves**: the server's owner and staff still manage it.
@@ -826,9 +841,9 @@ the server, Bo is staff, Cy is a member.
 4. **Not added, caught at save.** Given #news not a bot channel (fetchMessages refuses "isn't added"). When the
    composer targets #news, then the preview shows the not-added line, Schedule it is replaced by Check again, and
    nothing is saved.
-5. **Check busy.** Given fetchMessages throws "slow down". Then the preview shows the soft line and Schedule it saves.
+5. **Check busy.** Given fetchMessages throws "slow down". Then the preview asks for Check again, nothing is saved unchecked, and a timer checks again a minute later.
 6. **Refused, tried, paused.** Given a daily post whose channel `refuse`s with 50013. When it comes due, then the
-   alerts channel gets one alert pinging its author with "tries again", and a `<id>:retry` timer is due in 10 minutes;
+   alerts channel gets one alert pinging its author with "tries again", and its one `post <id>` timer is due in 10 minutes;
    at that retry the alert is edited ("tries once more") and the next is an hour later; at the third refusal the post
    is `paused`, the alert is edited to the paused text with Resume, no `post` timer remains, and `/settings` shows
    `post-<id>`. Exactly one alert message was sent. The next day sends nothing.
@@ -840,7 +855,7 @@ the server, Bo is staff, Cy is a member.
    `stopped`). Cy pressing it gets "Only … or the server's owner".
 10. **Recheck.** Given that paused post, when Recheck is pressed in `/settings`, then with the channel fixed the post is
     scheduled again; with it still refused the post stays paused and `/settings` shows today's reason.
-11. **Busy is retried.** Given a send that throws "slow down" once. Then a `<id>:retry` timer runs a minute later and
+11. **Busy is retried.** Given a send that throws "slow down" once. Then its `post <id>` timer runs a minute later and
     posts once; `fails` stays 0; no alert.
 12. **Late daily post.** 3 hours late: nothing is sent, the post notes "Missed", and its next occurrence is tomorrow.
     90 minutes late: sent.

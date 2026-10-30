@@ -4,8 +4,8 @@
 
 /** Reminders by DM too (a `privately` option on remind). Adds `messages: true`: servers are asked for Manage Messages. */
 export const DMS = false;
-/** Posts may ping a role (the Ping a role setting). Adds `mentionRoles: true` (founder decision #16). */
-export const ROLE_PINGS = true;
+/** Posts may ping a role (the Ping a role setting), and role mentions in a post ping. Adds `mentionRoles: true` (founder decision #16), which makes every module's role mentions ping. */
+export const ROLE_PINGS = false;
 /** Ping a role may be @everyone, and @everyone in a post pings. Adds `mentionEveryone: true`: servers are asked for Mention Everyone. */
 export const EVERYONE = false;
 /** Who may use post and posts (Discord hides them from others; admins change it in Server Settings > Integrations). [] lets everyone. */
@@ -39,9 +39,11 @@ export const TEXT = {
   zoneLine: "-# {zone} time. On your own clock that's {clock}.",
   noZone: "-# Times are in UTC because this server has no time zone yet. Pick yours below. It becomes the server's time zone.",
   canPost: "✅ The bot can post in {channel}.",
-  pingsList: "🔔 Pings the {count} on the ping list.",
+  pingsList: "🔔 Pings the {count} on the ping list.", pingsNobody: "🔔 Nobody is on the ping list yet. Members join it with 🔔 Ping me for posts.",
   pingsRole: "📣 Pings {role}.",
-  everyoneText: "-# @everyone and @here show, but don't notify anyone. Use Ping a role, or the 🔔 ping list.",
+  everyoneText: "-# @everyone and @here show, but don't notify anyone. People on the 🔔 ping list are pinged.",
+  rolesPing: "-# Role mentions in the text ping those roles.", rolesQuiet: "-# Role mentions show, but don't notify anyone. People on the 🔔 ping list are pinged.",
+  badPicture: "⚠️ The picture link must be a web address that starts with http or https.",
   variantsTip: "-# Tip. To post something different each time, put a line with only --- between the messages.",
   variantsShown: "-# Message 1 of {count} shown. Each post uses the next one, then starts again.",
   discordPicture: "⚠️ That picture is a Discord file link, which stops working after a day. Use a link from somewhere else, or post it now.",
@@ -81,7 +83,7 @@ export const TEXT = {
   notAdded: "⚠️ The bot isn't added to {channel}. Someone who manages the server adds it there with /camel add, or on the bot's page on camelBots. Then press Check again.",
   noAccess: "⚠️ The bot can't see {channel}. Give its role View Channel there, then press Check again.",
   channelGone: "⚠️ That channel was deleted. Pick another one.",
-  checkBusy: "-# The bot couldn't check {channel} just now. If its first post there fails, you'll be told.",
+  checkBusy: "-# The bot couldn't check {channel} just now. Press Check again in a minute.",
   // Alerts to staff when a post fails
   alertFirst: "⚠️ {author} Post #{id} (“{name}”) didn't go out in {channel}. {reason} It tries again {when}.",
   alertSecond: "⚠️ {author} Post #{id} (“{name}”) didn't go out in {channel}. {reason} It tries once more {when}.",

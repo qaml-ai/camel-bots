@@ -3,7 +3,7 @@
 // `{name}` in a text is filled in when it's sent; translate the bot by translating TEXT.
 
 /** New event cards may ping a role (the Ping a role setting). Adds `mentionRoles: true` (founder decision #16). */
-export const ROLE_PINGS = true;
+export const ROLE_PINGS = false;
 /** Ping a role may be @everyone. Adds `mentionEveryone: true`: servers are asked for Mention Everyone. */
 export const EVERYONE = false;
 /** Who may use plan and manage (Discord hides them from others; admins change it in Server Settings > Integrations). [] lets everyone host. */
@@ -14,12 +14,15 @@ export const EVENT_LENGTH = 2 * 3_600_000;
 export const DEFAULT_TIME = "09:00";
 /** Upcoming events a server may have at once. */
 export const MAX_EVENTS = 50;
+/** Time between host pings for one event. */
+export const PING_COOLDOWN = 5 * 60_000;
 /** How late into an event its reminder ping still goes ("has started"); later, it's skipped. */
 export const REMINDER_LATE = 15 * 60_000;
 /** New alerts to staff a server gets in an hour (a deleted card, a refused ping). */
 export const ALERTS_PER_HOUR = 3;
 
 export const TEXT = {
+  wait: "One moment. Try again in a few minutes.",
   // plan's preview
   needName: "Give the event a name.", needWhen: "Say when it is, like “fri 8pm”.", tryAgain: "Try again",
   weeklyOnly: "Events can repeat weekly. For other repeats, plan each one or use a repeating post.",
@@ -37,7 +40,7 @@ export const TEXT = {
   notAdded: "⚠️ The bot isn't added to {channel}. Someone who manages the server adds it there with /camel add, or on the bot's page on camelBots. Then press Check again.",
   noAccess: "⚠️ The bot can't see {channel}. Give its role View Channel there, then press Check again.",
   channelGone: "⚠️ That channel was deleted. Pick another one.",
-  checkBusy: "-# The bot couldn't check {channel} just now. If its first post there fails, you'll be told.",
+  checkBusy: "-# The bot couldn't check {channel} just now. Press Check again in a minute.",
   postIt: "Post it", change: "Change", cancel: "Cancel", checkAgain: "Check again", elsewhere: "Post somewhere else", pickZone: "Pick your time zone",
   makeIt: "Make it {time}", rolePing: "📣 Role ping: {state}", on: "On", off: "Off",
   notPosted: "Not posted. Nothing was saved.",

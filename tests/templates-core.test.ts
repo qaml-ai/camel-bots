@@ -439,8 +439,8 @@ test("core.member reads a member once per event; mayActOn by owner and role orde
     // /settings: people's FAQ channel is hidden there; General's zone is a select of common zones and a typed one.
     const general = await rig.command("settings");
     const picker = components(lastMessage(general)).find(component => component.customId === "core:s:set:core:timezone")!;
-    assert.equal((picker.options as unknown[]).length, 24);
-    assert.match(textOf(lastMessage(general)), /Time zone\*\*: Asia\/Tokyo \(\d{1,2}:\d{2} [AP]M there now\)[\s\S]*Type another[\s\S]*New York \(US Eastern\) · \d{1,2}:\d{2} [AP]M now/);
+    assert.equal((picker.options as unknown[]).length, 25);
+    assert.match(textOf(lastMessage(general)), /Time zone\*\*: Asia\/Tokyo \(\d{1,2}:\d{2} [AP]M there now\)[\s\S]*Type another[\s\S]*New York · \d{1,2}:\d{2} [AP]M now/);
     const chosen = await rig.click("core:s:set:core:timezone", { messageId: rig.lastMessageId(general), values: ["America/Sao_Paulo"] });
     assert.match(reply(chosen), /Saved: Time zone[\s\S]*Time zone\*\*: America\/Sao_Paulo/);
     assert.deepEqual(logged(chosen, /heard|changed/), ["info: [alpha] changed core.timezone", "info: [people] people heard core.timezone"]);

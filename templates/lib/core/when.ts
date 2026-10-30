@@ -56,12 +56,14 @@ export function parseWhen(typed: string, now: number, zone: string, options: Whe
     if (found) s = `${s.slice(0, found.index)} ${s.slice(found.index + found[0].length)}`.replace(/ {2,}/g, " ");
     return found;
   };
-  if (/^ (right )?(now)? $/.test(s)) return { at: now, zone };
+  if (/^\s*(right\s+)?(now)?\s*$/.test(s)) return { at: now, zone };
 
-  // From now: "in 10 minutes", "10m", "in 1h 30m" (a bare number is a clock time, not minutes).
+  // From now: "in 10 minutes", "10m", "in 1h 30m", "2 hours and 30 minutes". A bare number is a clock time, and so is
+  // "9h", "20h" or "20h30" (how 24-hour clocks are written in much of the world); "in 9h" is from now.
   const relative = /^ (in )?(.+?) $/.exec(s)!;
-  if (relative[1] || /^\d[\d.]* ?[a-z]/.test(relative[2]!)) {
-    const ms = parseDuration(relative[2]!);
+  const clockLike = /^(\d{1,2})h(\d{2})?$/.exec(relative[2]!);
+  if (relative[1] || (/^\d[\d.]* ?[a-z]/.test(relative[2]!) && !(clockLike && (clockLike[2] || +clockLike[1]! >= 5)))) {
+    const ms = parseDuration(relative[2]!.replace(/ and /g, " "));
     if (ms !== null) return ms <= 0 ? fail("unknown") : ms > YEAR_MS ? fail("far") : { at: now + ms, zone };
   }
 
@@ -103,13 +105,15 @@ export function parseWhen(typed: string, now: number, zone: string, options: Whe
   if (often) {
     const [count, unit] = [+often[1]!, often[2]![0]];
     if (unit === "m" || count < 1) return fail("often");
-    if (unit === "w" && count > 2) return fail("unknown");
-    [repeat, every] = unit === "w" ? ["weekly", count] : ["hours", unit === "d" ? count * 24 : count];
+    if ((unit === "w" && count > 2) || (unit === "d" && count > 60)) return fail("unknown");
+    [repeat, every] = unit === "w" ? ["weekly", count] : unit === "d" ? ["daily", count] : ["hours", count];
   }
+  if (take("\\bevery other week\\b|\\b(?:bi|fort)(?:weekly|nightly)\\b")) repeats("weekly", 2);
+  if (take("\\bevery other day\\b")) repeats("daily", 2);
   if (take("\\bevery other\\b")) repeats("weekly", 2);
-  if (take("\\bhourly\\b")) repeats("hours");
+  if (take("\\bhourly\\b|\\bevery hour\\b")) repeats("hours");
   if (take("\\b(?:every |each |on )?weekdays?\\b")) repeats("weekdays");
-  if (take("\\b(?:every|each) (?:day|night)\\b|\\b(?:daily|nightly)\\b")) repeats("daily");
+  if (take("\\b(?:every|each) (?:day|night)\\b|\\b(?:daily|nightly|everyday)\\b")) repeats("daily");
   if (take("\\bevery week\\b|\\bweekly\\b")) repeats("weekly");
   if (take("\\bevery month\\b|\\bmonthly\\b")) repeats("monthly");
   const days: number[] = [];
@@ -121,10 +125,15 @@ export function parseWhen(typed: string, now: number, zone: string, options: Whe
     if (!days.length) return fail("unknown");
     repeats("weekly");
   }
+  // "mon and thu 7pm": two days or more mean a weekly repeat on both.
+  if (days.length > 1 && !repeat) repeats("weekly");
   if (mixed) return fail("unknown");
   const ordinal = take("\\b(?:the )?(\\d{1,2})(?:st|nd|rd|th)\\b");
+  if (ordinal && (+ordinal[1]! < 1 || +ordinal[1]! > 31)) return fail("unknown");
 
-  // The time: noon, midnight, 9pm, 21:00, at 9, or a range (2-5pm, 8pm until 11pm) that also gives the length.
+  // The time: noon, midnight, 9pm, 21:00, at 9, or a range (2-5pm, 8pm until 11pm) that also gives the length. "9h",
+  // "20h30" and "8.30" are written as 09:00, 20:30 and 8:30 first ("h" is a 24-hour clock, so 9h is 9 AM).
+  s = s.replace(/\b(\d{1,2})h(\d{2})?\b/g, (_, hour: string, minute?: string) => `${hour.padStart(2, "0")}:${minute ?? "00"}`).replace(/\b(\d{1,2})\.(\d{2})(?!\d)/g, "$1:$2");
   const evening = near === "tonight";
   let clock: Clock | null | undefined;
   let end: Clock | null | undefined;
@@ -155,12 +164,16 @@ export function parseWhen(typed: string, now: number, zone: string, options: Whe
     const d = new Date(Date.UTC(year, month - 1, day + plus));
     return zonedTime({ year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), hour, minute }, z);
   };
+  const daysIn = (year: number, month: number) => new Date(Date.UTC(year, month, 0)).getUTCDate();
+  /** The year a date means: the one given; else this year, or next year once this year's is more than a month gone ("jan 5" in November). */
+  const yearOf = (on: { year?: number; month: number; day: number }) =>
+    on.year ?? (dayAt(0, 23, today.year, on.month, Math.min(on.day, daysIn(today.year, on.month))) < now - 30 * DAY_MS ? today.year + 1 : today.year);
   /** A one-off at `hour`: today or the next day it fits, or an error (past, with what was likely meant). */
   const oneOff = (hour: number): number | WhenError => {
     let at: number;
     if (date) {
-      const year = date.year ?? today.year;
-      if (date.month < 1 || date.month > 12 || date.day < 1 || date.day > new Date(Date.UTC(year, date.month, 0)).getUTCDate()) return fail("unknown");
+      const year = yearOf(date);
+      if (date.month < 1 || date.month > 12 || date.day < 1 || date.day > daysIn(year, date.month)) return fail("unknown");
       at = dayAt(0, hour, year, date.month, date.day);
       if (at <= now) return fail("past", date.year ? undefined : dayAt(0, hour, year + 1, date.month, date.day));
     } else if (near) {
@@ -171,8 +184,13 @@ export function parseWhen(typed: string, now: number, zone: string, options: Whe
       at = dayAt(ahead, hour);
       if (at <= now) at = dayAt(ahead + 7, hour);
     } else if (ordinal) {
-      at = dayAt(0, hour, today.year, today.month, +ordinal[1]!);
-      if (at <= now || zonedParts(at, z).day !== +ordinal[1]!) at = dayAt(0, hour, today.year, today.month + 1, +ordinal[1]!);
+      // "the 31st": this month's if still ahead, else the next month that has one.
+      const day = +ordinal[1]!;
+      at = 0;
+      for (let ahead = 0; ahead < 13 && at <= now; ahead++) {
+        const month = new Date(Date.UTC(today.year, today.month - 1 + ahead, 1));
+        if (day <= daysIn(month.getUTCFullYear(), month.getUTCMonth() + 1)) at = dayAt(0, hour, month.getUTCFullYear(), month.getUTCMonth() + 1, day);
+      }
     } else {
       at = dayAt(0, hour);
       if (at <= now) at = dayAt(1, hour);
@@ -186,7 +204,7 @@ export function parseWhen(typed: string, now: number, zone: string, options: Whe
       at, zone: z, ...(rule ? { repeat: rule } : {}), ...(clock?.ambiguous ? { ambiguous: "ampm" as const } : {}), ...(lasts ? { length: lasts } : {}),
     });
     if (repeat === "hours") {
-      const first = clock ? oneOff(hour) : now + every * 3_600_000;
+      const first = clock || date || near ? oneOff(hour) : now + every * 3_600_000;
       return typeof first === "number" ? done(first, { kind: "hours", every, anchor: first }) : first;
     }
     if (!repeat) {
@@ -194,12 +212,14 @@ export function parseWhen(typed: string, now: number, zone: string, options: Whe
       return typeof at === "number" ? done(at) : at;
     }
     const time = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
-    const weekdays = days.length ? days : [date ? zonedParts(dayAt(0, 12, date.year, date.month, date.day), z).weekday : today.weekday];
+    const weekdays = days.length ? days : [date ? zonedParts(dayAt(0, 12, yearOf(date), date.month, date.day), z).weekday : today.weekday];
     const day = ordinal ? +ordinal[1]! : date?.day ?? today.day;
-    if (repeat === "monthly" && (day < 1 || day > 31)) return fail("unknown");
     const rule: Repeat = repeat === "weekly" ? { kind: "weekly", time, days: [...new Set(weekdays)].sort() } : repeat === "monthly" ? { kind: "monthly", time, day } : { kind: repeat, time };
-    const first = nextRepeat(rule, now, z);
-    return done(first, rule.kind === "weekly" && every === 2 ? { ...rule, every: 2, anchor: first } : rule);
+    // A start date counts ("every monday starting feb 15"): the first one on or after it.
+    const from = date ? dayAt(0, 0, yearOf(date), date.month, date.day) - 1 : near && near !== "today" && near !== "tonight" ? dayAt(1, 0) - 1 : now;
+    const first = nextRepeat(rule, Math.max(now, from), z);
+    if (first - now > YEAR_MS) return fail("far");
+    return done(first, every > 1 && (rule.kind === "weekly" || rule.kind === "daily") ? { ...rule, every: every as 2, anchor: first } : rule);
   };
   if (!clock?.ambiguous || options.ampm === "am") return read(hour0);
   if (options.ampm === "pm") return read(hour0 + 12);

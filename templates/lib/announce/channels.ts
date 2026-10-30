@@ -4,14 +4,15 @@
 // passes. Send Messages and Embed Links can't be seen this way: those show on the first real post (deliver.ts). The
 // result is kept 10 minutes in announce_checks; Check again and Resume read it fresh.
 import type { Ctx } from "camel-bots";
-import { channelMention, errorText, fillTemplate } from "../core/index.ts";
+import { channelMention, errorText, isBusy, fillTemplate } from "../core/index.ts";
 import { classifyRefusal } from "../core/post.ts";
+import type { AnnounceCore } from "./settings.ts";
 import { TEXT } from "./config.ts";
 
 export type Check = "ok" | "busy" | "not_added" | "no_access" | "gone";
 const TRUSTED_MS = 10 * 60_000;
 
-export async function checkChannel(ctx: Ctx, guild: string, channel: string, fresh = false): Promise<Check> {
+export async function checkChannel(ctx: Ctx, core: AnnounceCore, guild: string, channel: string, fresh = false): Promise<Check> {
   if (!fresh) {
     const [kept] = await ctx.sql.query<{ result: Check; at: number }>("select result, at from announce_checks where guild_id = ? and channel_id = ?", guild, channel);
     if (kept && kept.at > Date.now() - TRUSTED_MS) return kept.result;
@@ -20,13 +21,15 @@ export async function checkChannel(ctx: Ctx, guild: string, channel: string, fre
   try {
     await ctx.discord.fetchMessages(channel, { limit: 1 });
   } catch (error) {
-    const kind = classifyRefusal(errorText(error));
-    // Anything else (no permission to read back, a 5xx) is no proof the bot can't post: let it save, softly.
+    const kind = isBusy(error) ? "busy" : classifyRefusal(errorText(error));
+    // An unfinished check grants nothing: a timer checks again, and the form stays open.
     result = kind === "not_added" || kind === "no_access" || kind === "gone" ? kind : "busy";
   }
   // A busy answer proves nothing either way: it isn't kept, and an older answer it replaces goes.
-  if (result === "busy") await ctx.sql.exec("delete from announce_checks where guild_id = ? and channel_id = ?", guild, channel);
-  else await ctx.sql.exec(
+  if (result === "busy") {
+    await core.timers.set({ guild, kind: "check", key: channel, when: 60_000 });
+    await ctx.sql.exec("delete from announce_checks where guild_id = ? and channel_id = ?", guild, channel);
+  } else await ctx.sql.exec(
     "insert into announce_checks (guild_id, channel_id, result, at) values (?, ?, ?, ?) on conflict (guild_id, channel_id) do update set result = excluded.result, at = excluded.at",
     guild, channel, result, Date.now(),
   );
@@ -42,4 +45,4 @@ export function checkLine(check: Check, channel: string): string {
 }
 
 /** Whether a check lets something be saved there. */
-export const passes = (check: Check) => check === "ok" || check === "busy";
+export const passes = (check: Check) => check === "ok";

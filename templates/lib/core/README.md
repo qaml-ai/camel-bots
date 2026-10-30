@@ -205,12 +205,15 @@ Typed times (`when.ts`): `parseWhen(text, now, zone, { ampm, time })` reads what
 (`{ at, zone, repeat?, ambiguous?: "ampm", length? }`) or a `WhenError` (`{ error, text, suggest? }`). Check with
 `"error" in result`.
 
-- From now: `in 10 minutes`, `10m`, `in an hour`, `in 1h 30m`. A clock time: `5pm`, `at 17:00`, `noon` (today if
-  ahead, else tomorrow). A day: `tomorrow 9am`, `tonight` (8 PM), `fri 8pm`, `nov 15`, `15/11`, `2026-11-15 18:00`,
-  `the 20th` (9:00, or `time`, when none is given).
-- Repeats, as wall-clock times in the zone: `every day 9am`, `weekdays 8:30`, `every mon and thu 7pm`, `fridays`,
-  `every 2 weeks fri 8pm`, `every month on the 1st`, `every 6 hours` (anchored at its first time). Show the next one
-  after that with `nextRepeat(when.repeat, when.at, when.zone)`.
+- From now: `in 10 minutes`, `10m`, `in an hour`, `in 1h 30m`, `2 hours and 30 minutes`. A clock time: `5pm`,
+  `at 17:00`, `8.30`, `noon`, and the 24-hour `9h`, `20h`, `20h30` (`1h`-`4h` alone, or `in 9h`, are from now): today
+  if ahead, else tomorrow. A day: `tomorrow 9am`, `tonight` (8 PM), `fri 8pm`, `nov 15`, `15/11`, `2026-11-15 18:00`,
+  `the 20th` (9:00, or `time`, when none is given). A date more than a month gone means next year's (`jan 5` in
+  November); `the 31st` is the next month that has one.
+- Repeats, as wall-clock times in the zone: `every day 9am` (`everyday`), `weekdays 8:30`, `every mon and thu 7pm` (or
+  `mon and thu 7pm`), `fridays`, `every 2 weeks fri 8pm` (`every other week`, `biweekly`), `every 2 days 9am`, `every
+  month on the 1st`, `every 6 hours` and `every hour` (anchored at the first time). `starting feb 15` (or `tomorrow`)
+  sets the first one. Show the next one after that with `nextRepeat(when.repeat, when.at, when.zone)`.
 - A zone in the text wins over `zone`: `9am EST` (New York's clock), `21:00 CET`, `9am UTC+2`, `9am london`.
 - A length, for events: `fri 8pm for 3h`, `sat 2-5pm`, `8pm until 11pm`.
 - An hour 1-11 with no am or pm (`at 7`) sets `ambiguous: "ampm"`. `ampm` says how to read it: `"soon"` (the default)

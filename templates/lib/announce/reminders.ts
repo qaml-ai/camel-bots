@@ -4,11 +4,12 @@
 // saved that can't arrive. A reminder that can't be posted tries the reminders channel, then a DM (with DMS), then is
 // undelivered, and its owner is told once.
 import type { CommandEvent, Ctx, InteractionEvent, Message, Row } from "camel-bots";
-import { COLORS, channelMention, fitText, idParts, nextRepeat, pageOf, pager, parseWhen, plural, privately, timestamp, userMention, zonedParts, zonedTime, type Repeat, type Timer, type When, type WhenError } from "../core/index.ts";
+import { COLORS, channelMention, fitText, idParts, isBusy, nextRepeat, pageOf, pager, parseWhen, plural, privately, timestamp, userMention, zonedParts, zonedTime, type Repeat, type Timer, type When, type WhenError } from "../core/index.ts";
 import { AI_TIMES, DEFAULT_TIME, DMS, LATE, LIMITS, TEXT } from "./config.ts";
 import type { AnnounceCore } from "./settings.ts";
 import { countRows, deleteRow, getPerson, getRow, insertRow, patch, ruleOf, setPerson, type ReminderRow } from "./store.ts";
-import { checkChannel, passes } from "./channels.ts";
+import { checkChannel, checkLine, passes } from "./channels.ts";
+import { postTo } from "./deliver.ts";
 import { button, describeRule, named, otherHalf, panel, row, say, show, zoneName, zoneSelect } from "./views.ts";
 
 const DAY = 86_400_000;
@@ -39,10 +40,17 @@ export async function remindCommand(event: CommandEvent, ctx: Ctx, core: Announc
   // Where it can arrive: here, else the reminders channel, else nowhere (a DM needs DMS).
   const dm = DMS && event.options.privately === true;
   let channel = event.channel;
-  if (!dm && !passes(await checkChannel(ctx, guild, channel))) {
-    const fallback = settings.reminderChannel;
-    if (!fallback || fallback === channel || !passes(await checkChannel(ctx, guild, fallback))) return void (await answer(TEXT.cantRemindHere));
-    channel = fallback;
+  if (!dm) {
+    const check = await checkChannel(ctx, core, guild, channel);
+    if (check === "busy") return void (await answer(checkLine(check, channel)));
+    if (!passes(check)) {
+      const fallback = settings.reminderChannel;
+      if (!fallback || fallback === channel) return void (await answer(TEXT.cantRemindHere));
+      const other = await checkChannel(ctx, core, guild, fallback);
+      if (other === "busy") return void (await answer(checkLine(other, fallback)));
+      if (!passes(other)) return void (await answer(TEXT.cantRemindHere));
+      channel = fallback;
+    }
   }
   const id = await insertRow(ctx, "announce_reminders", guild, {
     user_id: user, channel_id: channel, text: what, rule: read.repeat ? JSON.stringify(read.repeat) : null, zone: read.zone, due_at: read.at, state: "pending", dm: dm ? 1 : 0, created_at: Date.now(),
@@ -86,7 +94,8 @@ async function settleHalf(ctx: Ctx, typed: string, what: string, zone: string, s
       questions: { half: { type: "choice", instructions: "Which time the person most likely means for this reminder.", criteria: { am: said(am.at), pm: said(pm.at) } } },
     });
     if (answers.half.confidence >= 0.75) return answers.half.choice === "am" ? am : pm;
-  } catch {
+  } catch (error) {
+    if (isBusy(error)) throw error;
     // The AI budget, or the time: the sooner, and Make it … fixes it.
   }
   return sooner;
@@ -115,13 +124,14 @@ async function aiTime(ctx: Ctx, typed: string, zone: string): Promise<When | nul
     const repeat = answer?.repeat ? rules[answer.repeat] : undefined;
     if (answer?.repeat && (!repeat || (repeat.kind === "weekly" && !repeat.days.length) || (repeat.kind === "hours" && !(answer.every! >= 1)))) return null;
     return { at, zone, ...(repeat ? { repeat } : {}) };
-  } catch {
+  } catch (error) {
+    if (isBusy(error)) throw error;
     return null;
   }
 }
 
 const setReminderTimer = (core: AnnounceCore, guild: string, id: number, at: number, busy = 0) =>
-  core.timers.set({ guild, kind: "remind", key: busy ? `${id}:retry` : String(id), when: new Date(busy ? Date.now() + 60_000 : at), data: { at, busy } });
+  core.timers.set({ guild, kind: "remind", key: String(id), when: new Date(busy ? Date.now() + 60_000 : at), data: { at, busy } });
 
 /** "⚠️ 1 reminder couldn't reach you …", once, at the top of their next remind or reminders. */
 async function undeliveredNotice(ctx: Ctx, guild: string, user: string): Promise<string> {
@@ -146,36 +156,38 @@ function reminderMessage(reminder: ReminderRow, due: number): Message {
 export async function reminderTimer(ctx: Ctx, core: AnnounceCore, timer: Timer): Promise<void> {
   const { at, busy = 0 } = (timer.data ?? {}) as { at: number; busy?: number };
   const reminder = await getRow<ReminderRow>(ctx, "announce_reminders", timer.guild, parseInt(timer.key, 10));
-  if (!reminder || reminder.state !== "pending" || (!busy && reminder.due_at !== at)) return;
+  if (!reminder || reminder.state !== "pending" || reminder.due_at !== at) return;
+  const settings = await core.settings(reminder.guild_id);
   const rule = ruleOf(reminder);
-  if (rule && !busy) {
-    const next = nextRepeat(rule, Math.max(Date.now(), at), reminder.zone);
-    await patch(ctx, "announce_reminders", reminder.guild_id, reminder.id, { due_at: next });
-    await setReminderTimer(core, reminder.guild_id, reminder.id, next);
+  if (rule && !settings.reminders) {
+    await patch(ctx, "announce_reminders", reminder.guild_id, reminder.id, { state: "done", rule: null, done_at: Date.now() });
+    return;
   }
   const message = reminderMessage(reminder, at);
-  const settings = await core.settings(reminder.guild_id);
   const places = [reminder.channel_id, settings.reminderChannel].filter((place, index, all): place is string => !!place && all.indexOf(place) === index);
-  const done = (id: string) => patch(ctx, "announce_reminders", reminder.guild_id, reminder.id, { message_id: id, ...(rule ? {} : { state: "fired", done_at: Date.now() }) });
-  if (reminder.dm && (await dmTo(ctx, reminder.user_id, message))) return;
-  for (const channel of places) {
-    const sent = await core.post({ guild: reminder.guild_id, channel, purpose: `reminders-${reminder.channel_id}` }, message);
-    if (sent.ok) return void (await done(sent.id));
-    if (sent.problem === "busy" && busy < 5) return void (await setReminderTimer(core, reminder.guild_id, reminder.id, at, busy + 1));
+  const done = async (id: string) => {
+    const next = rule ? nextRepeat(rule, Math.max(Date.now(), at), reminder.zone) : null;
+    await patch(ctx, "announce_reminders", reminder.guild_id, reminder.id, { message_id: id, ...(next ? { due_at: next } : { state: "fired", done_at: Date.now() }) });
+    if (next) await setReminderTimer(core, reminder.guild_id, reminder.id, next);
+  };
+  try {
+    if (reminder.dm) { const id = await dmTo(ctx, reminder.user_id, message); if (id) return done(id); }
+    for (const channel of places) {
+      const sent = await postTo(core, { guild: reminder.guild_id, channel, purpose: `reminders-${reminder.channel_id}` }, message);
+      if (sent.ok) return done(sent.id);
+      if (sent.problem === "busy") return void (await setReminderTimer(core, reminder.guild_id, reminder.id, at, busy + 1));
+    }
+    if (DMS && !reminder.dm) { const id = await dmTo(ctx, reminder.user_id, message); if (id) return done(id); }
+  } catch (error) {
+    if (!isBusy(error)) throw error;
+    return void (await setReminderTimer(core, reminder.guild_id, reminder.id, at, busy + 1));
   }
-  if (DMS && !reminder.dm && (await dmTo(ctx, reminder.user_id, message))) return;
-  // Nowhere left: its owner is told at their next command, staff in /settings (post()'s problem); a repeat stops.
-  await patch(ctx, "announce_reminders", reminder.guild_id, reminder.id, { state: "undelivered", told: 0, done_at: Date.now(), due_at: at });
-  await core.timers.cancel({ guild: reminder.guild_id, kind: "remind", key: String(reminder.id) });
+  await patch(ctx, "announce_reminders", reminder.guild_id, reminder.id, { state: "undelivered", told: 0, rule: null, done_at: Date.now(), due_at: at });
 }
 
-async function dmTo(ctx: Ctx, user: string, message: Message): Promise<boolean> {
-  try {
-    await ctx.discord.dm(user, message);
-    return true;
-  } catch {
-    return false;
-  }
+async function dmTo(ctx: Ctx, user: string, message: Message): Promise<string | null> {
+  try { return (await ctx.discord.dm(user, message)).id; }
+  catch (error) { if (isBusy(error)) throw error; return null; }
 }
 
 /** The reminder's buttons (only its owner's), and the confirmation's Undo, Make it … and time zone. */
@@ -184,7 +196,8 @@ export async function reminderClick(event: InteractionEvent, ctx: Ctx, core: Ann
   const [, idText, action] = idParts(event.customId);
   const reminder = await getRow<ReminderRow>(ctx, "announce_reminders", guild, Number(idText));
   if (!reminder) return void (await ctx.reply(privately(action === "undo" ? TEXT.undone : TEXT.reminderGone)));
-  if (reminder.user_id !== event.user.id) return void (await ctx.reply(privately(TEXT.notYours)));
+  if (reminder.user_id !== event.user.id && (!(action === "stop" || action === "done" || action === "undo") || !(await core.isStaff(guild, event.user.id)))) return void (await ctx.reply(privately(TEXT.notYours)));
+  if (!(await core.settings(guild)).reminders && !["stop", "done", "undo"].includes(action!)) return void (await ctx.reply(privately(TEXT.remindersOff)));
   const edit = (message: Message) => show(event, ctx, message);
   const again = (at: number, change: Record<string, string | number | null> = {}) =>
     patch(ctx, "announce_reminders", guild, reminder.id, { due_at: at, state: "pending", ...change }).then(() => setReminderTimer(core, guild, reminder.id, at));
@@ -221,6 +234,7 @@ export async function reminderClick(event: InteractionEvent, ctx: Ctx, core: Ann
     return void (await note(TEXT.stopped));
   }
   await patch(ctx, "announce_reminders", guild, reminder.id, { state: "done", done_at: Date.now() });
+  await core.timers.cancel({ guild, kind: "remind", key: String(reminder.id) });
   await note(TEXT.doneNote);
 }
 
@@ -277,14 +291,14 @@ export async function remindersClick(event: InteractionEvent, ctx: Ctx, core: An
   const action = idParts(event.customId)[1];
   const value = event.values?.[0];
   if (action === "del" && value) {
+    const found = await getRow<ReminderRow>(ctx, "announce_reminders", guild, Number(value));
+    if (found && found.user_id !== user) return void (await ctx.reply(privately(TEXT.notYours)));
     await ctx.sql.exec("delete from announce_reminders where guild_id = ? and user_id = ? and id = ?", guild, user, Number(value));
     await core.timers.cancel({ guild, kind: "remind", key: value });
   }
   if (action === "zone" && value) await setPerson(ctx, guild, user, { zone: value });
   if (action === "all-yes") {
-    for (const { id } of await ctx.sql.query<{ id: number }>("select id from announce_reminders where guild_id = ? and user_id = ? and state = 'pending'", guild, user)) {
-      await core.timers.cancel({ guild, kind: "remind", key: String(id) });
-    }
+    // Deleted rows make their remaining timers harmless; no loop over a member's snoozed reminders.
     await ctx.sql.exec("delete from announce_reminders where guild_id = ? and user_id = ? and state = 'pending'", guild, user);
   }
   await show(event, ctx, await remindersCard(ctx, core, guild, user, event.channel, pageOf(event.customId, "announce:rl"), action === "all"));

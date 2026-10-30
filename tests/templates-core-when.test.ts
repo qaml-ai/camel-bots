@@ -103,7 +103,59 @@ test("repeats: daily, weekdays, weekly on days (every 1 or 2 weeks), monthly, ev
   assert.deepEqual(six.repeat, { kind: "hours", every: 6, anchor: NOW + 6 * HOUR });
   assert.equal(six.at, NOW + 6 * HOUR, "anchored at the first time, so it never drifts");
   assert.deepEqual(read("hourly").repeat, { kind: "hours", every: 1, anchor: NOW + HOUR });
-  assert.deepEqual(read("every 2 days").repeat, { kind: "hours", every: 48, anchor: NOW + 48 * HOUR });
+  const second = read("every 2 days 9am");
+  assert.deepEqual(second.repeat, { kind: "daily", time: "09:00", every: 2, anchor: second.at }, "a wall-clock repeat, every other day");
+  assert.equal(local(nextRepeat(second.repeat!, second.at, NY)), "2026-11-07 09:00");
+});
+
+test("the critic's round: clock spellings, more repeat words, two days, next year's dates, the next month with a 31st, start dates", () => {
+  // "9h", "20h", "20h30" and "8.30" are clock times ("h" is a 24-hour clock); 1h-4h alone, or "in 9h", are from now.
+  assert.equal(at("20h"), "2026-11-04 20:00");
+  assert.equal(at("17h"), "2026-11-04 17:00");
+  assert.equal(at("9h"), "2026-11-05 09:00");
+  assert.equal(read("9h").ambiguous, undefined);
+  assert.equal(at("20h30"), "2026-11-04 20:30");
+  assert.equal(at("21h00"), "2026-11-04 21:00");
+  assert.equal(at("8.30pm"), "2026-11-04 20:30");
+  assert.equal(at("8.30", { ampm: "am" }), "2026-11-05 08:30");
+  assert.equal(read("in 9h").at - NOW, 9 * HOUR);
+  assert.equal(read("2h").at - NOW, 2 * HOUR);
+  assert.equal(read("in 2 hours and 30 minutes").at - NOW, 150 * MINUTE);
+  assert.deepEqual(parseWhen("   ", NOW, NY), { at: NOW, zone: NY });
+  // More repeat words.
+  assert.deepEqual(read("everyday 9am").repeat, { kind: "daily", time: "09:00" });
+  assert.deepEqual(read("every hour").repeat, { kind: "hours", every: 1, anchor: NOW + HOUR });
+  const other = read("every other week fri 8pm");
+  assert.deepEqual(other.repeat, { kind: "weekly", time: "20:00", days: [5], every: 2, anchor: other.at });
+  assert.deepEqual(read("biweekly").repeat, { kind: "weekly", time: "09:00", days: [3], every: 2, anchor: read("biweekly").at });
+  assert.deepEqual(read("every other day 9am").repeat, { kind: "daily", time: "09:00", every: 2, anchor: read("every other day 9am").at });
+  assert.equal(error("every 90 days").error, "unknown");
+  // Two days without "every" keep both: a weekly repeat.
+  assert.deepEqual(read("mon and thu 7pm").repeat, { kind: "weekly", time: "19:00", days: [1, 4] });
+  // A date long gone this year means next year's; one just gone is a past date, with next year's offered.
+  assert.equal(at("jan 5"), "2027-01-05 09:00");
+  assert.equal(at("march 5 6pm"), "2027-03-05 18:00");
+  assert.equal(local(error("nov 1").suggest!), "2027-11-01 09:00");
+  // On Jan 31 at 3 PM, "the 31st 9am" is March's (February has none); "the 45th" is no day.
+  const jan31 = Date.UTC(2027, 0, 31, 20);
+  assert.equal(local((parseWhen("the 31st 9am", jan31, NY) as { at: number }).at), "2027-03-31 09:00");
+  assert.equal(local((parseWhen("the 30th", jan31, NY) as { at: number }).at), "2027-03-30 09:00");
+  assert.equal((parseWhen("the 45th 9am", jan31, NY) as WhenError).error, "unknown");
+  // A start date counts.
+  const starting = read("every monday starting feb 15 9am");
+  assert.equal(local(starting.at), "2027-02-15 09:00");
+  assert.deepEqual(starting.repeat, { kind: "weekly", time: "09:00", days: [1] });
+  assert.equal(at("every friday starting dec 4"), "2026-12-04 09:00");
+  assert.equal(at("every day 8am starting tomorrow"), "2026-11-05 08:00");
+});
+
+test("every 2 days 9am keeps 9:00 across the clocks going back", () => {
+  const oct31 = Date.UTC(2026, 9, 31, 12);
+  const every = read("every 2 days 9am", {}, NY, oct31);
+  const times = [every.at, nextRepeat(every.repeat!, every.at, NY)];
+  times.push(nextRepeat(every.repeat!, times[1]!, NY));
+  assert.deepEqual(times.map(time => local(time)), ["2026-10-31 09:00", "2026-11-02 09:00", "2026-11-04 09:00"]);
+  assert.deepEqual(times.map(time => new Date(time).toISOString().slice(11, 16)), ["13:00", "14:00", "14:00"]);
 });
 
 test("time zones: abbreviations as the place's wall clock, UTC offsets, places by name", () => {
@@ -198,4 +250,14 @@ test("cheap on CPU: a thousand readings in well under a second", () => {
   const ms = performance.now() - started;
   assert.ok(ms < 1500, `${ms} ms`);
   console.log(JSON.stringify({ readings: 1000, ms: Math.round(ms) }));
+});
+
+test("every other week without a weekday and every 2 days across spring DST keep server time", () => {
+  const weekly = read("every other week");
+  assert.equal(local(weekly.at), "2026-11-11 09:00");
+  assert.equal(local(nextRepeat(weekly.repeat!, weekly.at, NY)), "2026-11-25 09:00");
+  const daily = read("every 2 days 9am", {}, NY, Date.UTC(2027, 2, 13, 12));
+  const next = nextRepeat(daily.repeat!, daily.at, NY);
+  assert.deepEqual([daily.at, next].map(t => local(t)), ["2027-03-13 09:00", "2027-03-15 09:00"]);
+  assert.equal(next - daily.at, 47 * HOUR);
 });
