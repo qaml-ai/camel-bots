@@ -76,6 +76,16 @@ as a commit starting "WIP (<module>)", which may not build.
 - **Merged modules:** leveling (built and reference), moderation + logs, tickets, welcome, games (trivia, counting,
   dice), the character, the help desk, giveaways and voice (passed their ship reviews), plus announce, events and core's `when.ts` (merged before their critic fixes).
 
+## Before PR 1 is pushed (2026-10-30 05:50 UTC)
+- The PR code review's fixes are in (ade5015b): leveling, announce and events carry `"offered": false`, so the builder
+  never sees them; a failed write stops cleanly; a bundle over 1 MB is refused before any write; off mode keeps a
+  moderation pointer. Its nice-to-haves N1, N4, N6-N9 are left (in `work/findings.md`).
+- These notes leave the branch in the next commit. They stay at the local tag `templates-work-notes-2026-10-30`:
+  `git show templates-work-notes-2026-10-30:docs/templates/STATUS.md`. Later PRs (leveling, announce, events, economy,
+  roblox, applications, verification, streams, wave 2) resume from there.
+- Left before the push: CI's full suite (the devbox needs its host key accepted by a person), the founder's sign-off,
+  one push.
+
 ## Modules
 
 **2026-10-30 04:40 UTC:** every module in the founder's order is merged, and all 47 templates test files pass on the
