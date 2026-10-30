@@ -337,9 +337,20 @@ export async function pick(ctx: Ctx, core: TriviaCore, guild: string, channel: s
     const [mine] = await ctx.sql.query<{ pick: string }>("select pick from trivia_answers where guild_id = ? and channel_id = ? and n = ? and user_id = ?", guild, channel, n, user.id);
     return COPY.alreadyPicked(escapeMarkdown(asked.options[Number(mine?.pick)] ?? ""));
   }
-  if (question.revealed) await award(ctx, core, round, question, asked, user.id);
-  else if (CLOSE_EARLY && n >= 2 && round.n === n) await closeIfAllAnswered(ctx, core, round, n, at);
+  if (question.revealed) {
+    await award(ctx, core, round, question, asked, user.id);
+    // A round that has ended already sent its points out: this late (but in time) answer's go out now.
+    if (round.state === "done") await payLate(ctx, core, round, n, user);
+  } else if (CLOSE_EARLY && n >= 2 && round.n === n) await closeIfAllAnswered(ctx, core, round, n, at);
   return COPY.lockedIn(escapeMarkdown(asked.options[choice] ?? ""));
+}
+
+/** `trivia:points` for one late answer to a question of a round that has ended: only that answer's points. */
+async function payLate(ctx: Ctx, core: TriviaCore, round: Round, n: number, user: { id: string; name: string }): Promise<void> {
+  const [mine] = await ctx.sql.query<{ points: number }>("select points from trivia_answers where guild_id = ? and channel_id = ? and n = ? and user_id = ?", round.guild_id, round.channel_id, n, user.id);
+  if (!mine || mine.points <= 0) return;
+  const results = await roundResults(ctx, round);
+  await core.emit("trivia:points", { guild: round.guild_id, user: user.id, name: user.name, points: mine.points, reason: "round", players: results.length, rank: results.findIndex(result => result.user_id === user.id) + 1 });
 }
 
 /** From question 2: when everyone who answered the question before has answered this one, it closes a second later. */

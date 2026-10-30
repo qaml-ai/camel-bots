@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { IDS, TemplateRig, commandBudget, textOf } from "./template-harness.ts";
+import { IDS, TemplateRig, commandBudget, components, textOf } from "./template-harness.ts";
 import { periodsAt } from "../templates/lib/trivia/store.ts";
-import { ada, bo, cy, messageWith, ok, reply, roundRow, sends, startRound } from "./templates-games-rig.ts";
+import { ada, bo, cy, dueNow, fireUntil, messageWith, ok, reply, reveals, roundRow, sends, startRound } from "./templates-games-rig.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -264,5 +264,25 @@ test("copy: one question, one point, one member, staff may stop, a round stopped
     const stopped = await rig.command("trivia stop", {}, { user: bo });
     assert.match(reply(stopped), /Bo stopped the round before the first question\./);
     assert.doesNotMatch(reply(stopped), /question 0/);
+  } finally { rig.close(); }
+});
+
+test("an in-time click handled after the round ended scores, and its points go out on the bus too", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbe(), pool);
+  try {
+    await rig.command("help");
+    const { card, cardId } = await startRound(rig, { questions: 3 });
+    const q1 = JSON.parse(rig.query<{ snap: string }>("select snap from trivia_round_questions where n = 1")[0]!.snap) as { right: number };
+    const right = String(components(sends(card)[0]!.message)[q1.right]!.customId);
+    await rig.click(right, { messageId: cardId, user: ada });
+    dueNow(rig, "close");
+    await fireUntil(rig, reveals);
+    ok(await rig.command("trivia stop", {}, { user: bo }));
+    assert.deepEqual(rig.query("select user_id, n from probe_paid"), [{ user_id: IDS.ada, n: 1 }]);
+    // Cy clicked in time (Discord's clock), but the click is handled after the round ended.
+    rig.exec("update trivia_round_questions set closes_at = ? where n = 1", Date.now() + 60_000);
+    assert.match(reply(await rig.click(right, { messageId: cardId, user: cy })), /^Locked in\./);
+    assert.deepEqual(rig.query("select user_id, n from probe_paid order by user_id"), [{ user_id: IDS.ada, n: 1 }, { user_id: IDS.cy, n: 1 }]);
+    assert.ok(rig.query<{ points: number }>("select points from trivia_scores where user_id = ?", IDS.cy)[0]!.points > 0);
   } finally { rig.close(); }
 });
