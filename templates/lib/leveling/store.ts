@@ -4,29 +4,22 @@ import { RESET_BATCH } from "./config.ts";
 
 export const MIGRATIONS = [
   "create table if not exists leveling_members (guild_id text not null, user_id text not null, name text not null default '', xp integer not null default 0, level integer not null default 0, last_at integer not null default 0, left_at integer not null default 0, was_level integer not null default 0, roles_at integer not null default 0, no_xp integer not null default 0, bonus integer not null default 0, primary key (guild_id, user_id))",
-  "create index if not exists leveling_members_xp on leveling_members (guild_id, xp desc) where left_at = 0",
+  "create index if not exists leveling_members_xp on leveling_members (guild_id, xp desc, user_id) where left_at = 0",
   "create table if not exists leveling_rewards (guild_id text not null, level integer not null, role_id text not null, role_name text not null default '', primary key (guild_id, level))",
-  "create table if not exists leveling_resets (guild_id text primary key not null, started_at integer not null)",
 ];
 
 export type Member = { user_id: string; name: string; xp: number; level: number; left_at: number };
 export type Reward = { level: number; role_id: string; role_name: string };
 export type RoleFlags = { last_at: number; roles_at: number; no_xp: number; bonus: number };
 
-// A reset still zeroing must not erase later earnings. These expressions run inside the existing upsert, not a
-// read on every message. Old XP is zeroed before earning; last_at then keeps later batches from zeroing it again.
-
 /** The cooldown and XP change in one statement. A message also proves they are still here. */
 export async function addXp(ctx: Ctx, guild: string, user: string, name: string, xp: number, now: number, cooldownMs: number): Promise<{ xp: number; level: number } | null> {
   const [row] = await ctx.sql.query<{ xp: number; level: number }>(
-    `insert into leveling_members (guild_id, user_id, name, xp, level, last_at) values (?, ?, ?, ?, 0, max(?, coalesce((select started_at + 1 from leveling_resets where guild_id = ?), 0)))
-     on conflict (guild_id, user_id) do update set
-       xp = case when exists (select 1 from leveling_resets where guild_id = excluded.guild_id and leveling_members.last_at <= started_at) then excluded.xp else leveling_members.xp + excluded.xp end,
-       level = case when exists (select 1 from leveling_resets where guild_id = excluded.guild_id and leveling_members.last_at <= started_at) then 0 else leveling_members.level end,
-       was_level = case when exists (select 1 from leveling_resets where guild_id = excluded.guild_id and leveling_members.last_at <= started_at) then max(leveling_members.was_level, leveling_members.level) else leveling_members.was_level end,
+    `insert into leveling_members (guild_id, user_id, name, xp, last_at) values (?, ?, ?, ?, ?)
+     on conflict (guild_id, user_id) do update set xp = leveling_members.xp + excluded.xp,
        name = excluded.name, last_at = excluded.last_at, left_at = 0
      where leveling_members.last_at <= ? returning xp, level`,
-    guild, user, name, xp, now, guild, now - cooldownMs,
+    guild, user, name, xp, now, now - cooldownMs,
   );
   return row ?? null;
 }
@@ -38,13 +31,10 @@ export async function roleFlags(ctx: Ctx, guild: string, user: string): Promise<
 
 export async function saveFlags(ctx: Ctx, guild: string, user: string, now: number, noXp: boolean, bonus: boolean): Promise<void> {
   await ctx.sql.exec(
-    `insert into leveling_members (guild_id, user_id, roles_at, no_xp, bonus, last_at) values (?, ?, ?, ?, ?, case when ? then max(?, coalesce((select started_at + 1 from leveling_resets where guild_id = ?), 0)) else 0 end)
+    `insert into leveling_members (guild_id, user_id, roles_at, no_xp, bonus, last_at) values (?, ?, ?, ?, ?, ?)
      on conflict (guild_id, user_id) do update set roles_at = excluded.roles_at, no_xp = excluded.no_xp, bonus = excluded.bonus,
-       xp = case when exists (select 1 from leveling_resets where guild_id = excluded.guild_id and leveling_members.last_at <= started_at) and excluded.no_xp then 0 else leveling_members.xp end,
-       level = case when exists (select 1 from leveling_resets where guild_id = excluded.guild_id and leveling_members.last_at <= started_at) and excluded.no_xp then 0 else leveling_members.level end,
-       was_level = case when exists (select 1 from leveling_resets where guild_id = excluded.guild_id and leveling_members.last_at <= started_at) and excluded.no_xp then max(leveling_members.was_level, leveling_members.level) else leveling_members.was_level end,
        last_at = case when excluded.no_xp then excluded.last_at else leveling_members.last_at end, left_at = 0`,
-    guild, user, now, noXp ? 1 : 0, bonus ? 1 : 0, noXp ? 1 : 0, now, guild,
+    guild, user, now, noXp ? 1 : 0, bonus ? 1 : 0, noXp ? now : 0,
   );
 }
 
@@ -55,10 +45,10 @@ export async function getMember(ctx: Ctx, guild: string, user: string): Promise<
 
 export async function setXp(ctx: Ctx, guild: string, user: string, name: string | null, xp: number, level: number): Promise<void> {
   await ctx.sql.exec(
-    `insert into leveling_members (guild_id, user_id, name, xp, level, last_at) values (?, ?, ?, ?, ?, coalesce((select started_at + 1 from leveling_resets where guild_id = ?), 0))
+    `insert into leveling_members (guild_id, user_id, name, xp, level) values (?, ?, ?, ?, ?)
      on conflict (guild_id, user_id) do update set xp = excluded.xp, level = excluded.level,
-       last_at = max(leveling_members.last_at, excluded.last_at), name = coalesce(nullif(?, ''), leveling_members.name)`,
-    guild, user, name ?? "", xp, level, guild, name ?? "",
+       name = coalesce(nullif(?, ''), leveling_members.name)`,
+    guild, user, name ?? "", xp, level, name ?? "",
   );
 }
 
@@ -96,36 +86,8 @@ export async function countXp(ctx: Ctx, guild: string): Promise<number> {
   return row?.n ?? 0;
 }
 
-export async function beginReset(ctx: Ctx, guild: string): Promise<void> {
-  await ctx.sql.exec("insert into leveling_resets (guild_id, started_at) values (?, ?) on conflict (guild_id) do update set started_at = excluded.started_at", guild, Date.now());
-}
-
-export async function endReset(ctx: Ctx, guild: string): Promise<void> {
-  await ctx.sql.exec("delete from leveling_resets where guild_id = ?", guild);
-}
-
-export async function countPendingXp(ctx: Ctx, guild: string): Promise<number> {
-  const [row] = await ctx.sql.query<{ n: number }>(
-    "select count(*) as n from leveling_members where guild_id = ? and (xp > 0 or level > 0) and last_at <= (select started_at from leveling_resets where guild_id = ?)", guild, guild,
-  );
-  return row?.n ?? 0;
-}
-
-/** Staff XP changes during zeroing start from zero too, before applying their new amount. */
-export async function zeroPendingMember(ctx: Ctx, guild: string, user: string): Promise<void> {
-  await ctx.sql.exec(
-    `update leveling_members set was_level = max(was_level, level), xp = 0, level = 0
-     where guild_id = ? and user_id = ? and last_at <= (select started_at from leveling_resets where guild_id = ?)`, guild, user, guild,
-  );
-}
-
-/** The inline batch uses the original reset query. Later batches exclude members who have earned again. */
-export async function zeroBatch(ctx: Ctx, guild: string, later = false): Promise<number> {
-  if (later) return (await ctx.sql.exec(
-    `update leveling_members set was_level = max(was_level, level), xp = 0, level = 0
-     where rowid in (select rowid from leveling_members where guild_id = ? and (xp > 0 or level > 0)
-       and last_at <= (select started_at from leveling_resets where guild_id = leveling_members.guild_id) limit ?)`, guild, RESET_BATCH,
-  )).changes;
+/** Zero XP in bounded batches, keeping old levels until reward roles are removed. */
+export async function zeroBatch(ctx: Ctx, guild: string): Promise<number> {
   return (await ctx.sql.exec(
     `update leveling_members set was_level = max(was_level, level), xp = 0, level = 0
      where rowid in (select rowid from leveling_members where guild_id = ? and (xp > 0 or level > 0) limit ?)`, guild, RESET_BATCH,

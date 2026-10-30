@@ -1,11 +1,14 @@
 // Real roles decide each change. A level-up does a few now; timers heal the rest. Bulk work lives in walk.ts.
 import type { Ctx } from "camel-bots";
 import { classifyRefusal, errorText, isBusy, roleMention } from "../core/index.ts";
-import { DIRECT_ROLES, HEAL_MS, MIN_CALLS_LEFT, MIN_TIME_LEFT_MS, RAID_WAIT_MS, TEXT, say } from "./config.ts";
+import { DIRECT_ROLES, HEAL_MS, MIN_CALLS_LEFT, MIN_TIME_LEFT_MS, RAID_WAIT_MS, TEXT, WALK_START_MS, say } from "./config.ts";
 import type { LevelingCore, RewardMode } from "./settings.ts";
 import { getMember, listRewards, setLeft, setReward, type Reward } from "./store.ts";
 
 type Outcome = "done" | "busy" | "gone" | "refused" | "left";
+export const ROLE_PROBLEM = "Reward roles";
+export const leftGuild = (error: unknown) => errorText(error).includes("a bot moderates and manages roles only in servers it is added to");
+export const saysWait = (error: unknown) => isBusy(error) || classifyRefusal(errorText(error)) === "busy";
 const problemKey = (guild: string) => `leveling:role-problem:${guild}`;
 const healKey = (guild: string, user: string) => `leveling:heal:${guild}:${user}`;
 
@@ -22,16 +25,18 @@ export function roleChanges(rewards: readonly Reward[], level: number, mode: Rew
   return { give: [...want].filter(role => !held.includes(role)), take: [...new Set(held)].filter(role => removable.has(role) && !want.has(role)) };
 }
 
-export async function roleProblem(ctx: Ctx, core: LevelingCore, guild: string, text: string): Promise<void> {
-  await core.problem(guild, "level-roles", text);
-  await ctx.kv.set(problemKey(guild), true);
+export async function roleProblem(ctx: Ctx, core: LevelingCore, guild: string, text: string, role: string): Promise<void> {
+  await core.problem(guild, ROLE_PROBLEM, text);
+  await ctx.kv.set(problemKey(guild), role);
 }
 
 /** No problem write on an ordinary successful level-up. */
-async function clearProblem(ctx: Ctx, core: LevelingCore, guild: string): Promise<void> {
-  if (!await ctx.kv.get(problemKey(guild))) return;
-  await core.problem(guild, "level-roles", null);
+async function clearProblem(ctx: Ctx, core: LevelingCore, guild: string, role: string): Promise<void> {
+  if (await ctx.kv.get(problemKey(guild)) !== role) return;
+  await core.problem(guild, ROLE_PROBLEM, null);
   await ctx.kv.delete(problemKey(guild));
+  // A refusal stopped the walk, and this role works now, so it goes on.
+  if (await ctx.kv.get(`leveling:walk:${guild}`)) await core.timers.set({ guild, kind: "walk", key: guild, when: WALK_START_MS });
 }
 
 async function changeRole(ctx: Ctx, core: LevelingCore, guild: string, user: string, role: string, add: boolean): Promise<Outcome> {
@@ -40,15 +45,16 @@ async function changeRole(ctx: Ctx, core: LevelingCore, guild: string, user: str
     else await ctx.discord.removeRole(guild, user, role, { reason: TEXT.takeReason });
     return "done";
   } catch (error) {
+    if (leftGuild(error)) throw error;
     const said = errorText(error);
-    if (isBusy(error) || classifyRefusal(said) === "busy") return "busy";
+    if (saysWait(error)) return "busy";
     if (/isn't a member/i.test(said)) {
       await setLeft(ctx, guild, user, Date.now());
       return "left";
     }
     if (/role isn't in this server|Unknown Role|\(10011\)/i.test(said)) return "gone";
     core.log(`couldn't ${add ? "give" : "take"} role ${role}: ${said}`);
-    await roleProblem(ctx, core, guild, say(add ? TEXT.cantGive : TEXT.cantTake, { role: roleMention(role) }));
+    await roleProblem(ctx, core, guild, say(add ? TEXT.cantGive : TEXT.cantTake, { role: roleMention(role) }), role);
     return "refused";
   }
 }
@@ -57,31 +63,35 @@ async function changeRole(ctx: Ctx, core: LevelingCore, guild: string, user: str
 export async function applyRoles(ctx: Ctx, core: LevelingCore, guild: string, user: string, level: number, mode: RewardMode,
   rewards: Reward[], roles: readonly string[], alsoTake: readonly string[], limit: number,
 ): Promise<{ status: "done" | "busy" | "more" | "refused"; changed: number }> {
-  let held = [...roles], changed = 0, cleared = false;
+  let held = [...roles], changed = 0;
+  const refused = new Set<string>();
   while (true) {
-    const { give, take } = roleChanges(rewards, level, mode, held, alsoTake);
-    const role = give[0] ?? take[0];
-    if (!role) return { status: "done", changed };
+    const planned = roleChanges(rewards, level, mode, held, alsoTake);
+    const give = planned.give.filter(role => !refused.has(role));
+    const role = give[0] ?? (refused.size ? undefined : planned.take[0]);
+    if (!role) return { status: refused.size ? "refused" : "done", changed };
     if (changed >= limit || core.callsLeft() < MIN_CALLS_LEFT || core.timeLeft() < MIN_TIME_LEFT_MS) return { status: "more", changed };
     const add = give.length > 0;
     const result = await changeRole(ctx, core, guild, user, role, add);
     changed++;
-    if (result === "busy" || result === "refused") return { status: result, changed };
+    if (result === "busy") return { status: "busy", changed };
+    if (result === "refused") {
+      if (!add) return { status: "refused", changed };
+      refused.add(role);
+      continue;
+    }
     if (result === "left") return { status: "done", changed };
     if (result === "gone") {
       const reward = rewards.find(one => one.role_id === role);
       if (reward) {
         await setReward(ctx, guild, reward.level, null);
         rewards.splice(rewards.indexOf(reward), 1);
-        await roleProblem(ctx, core, guild, say(TEXT.rewardGone, { level: reward.level }));
+        await core.problem(guild, ROLE_PROBLEM, say(TEXT.rewardGone, { level: reward.level }));
       }
       held = held.filter(id => id !== role);
     } else {
       held = add ? [...held, role] : held.filter(id => id !== role);
-      if (!cleared) {
-        await clearProblem(ctx, core, guild);
-        cleared = true;
-      }
+      await clearProblem(ctx, core, guild, role);
     }
   }
 }
@@ -119,7 +129,10 @@ export async function healMember(ctx: Ctx, core: LevelingCore, guild: string, us
     return;
   }
   const member = await getMember(ctx, guild, user);
-  if (!member || member.left_at) return;
+  if (!member || member.left_at) {
+    await ctx.kv.delete(healKey(guild, user));
+    return;
+  }
   const take = await ctx.kv.get<string[]>(healKey(guild, user)) ?? [];
   try {
     const settings = await core.settings(guild);
@@ -127,7 +140,11 @@ export async function healMember(ctx: Ctx, core: LevelingCore, guild: string, us
       if (take.length) await ctx.kv.delete(healKey(guild, user));
     }
   } catch (error) {
-    if (!isBusy(error)) throw error;
+    if (leftGuild(error)) {
+      await ctx.kv.delete(healKey(guild, user));
+      return;
+    }
+    if (!saysWait(error)) throw error;
     await healLater(ctx, core, guild, user);
   }
 }

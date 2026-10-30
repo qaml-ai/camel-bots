@@ -445,12 +445,18 @@ export class TemplateRig {
       ?? (method === "addRole" || method === "removeRole" ? refuseRoles.get(String(args[2])) : undefined)
       ?? args.filter((arg): arg is string => typeof arg === "string").map(arg => refusals.get(`${method}:${arg}`)).find(Boolean)
       ?? refusals.get(method);
+    // The live host counts reads too, and shares the 200 actions across all work in this event.
+    let discordActions = 0;
+    const uncounted = new Set(["keep", "takeResponse", "authorizeLink", "progress", "finalize"]);
     const discord = new Proxy(recording, {
       get(target, property) {
         const value = Reflect.get(target, property);
         if (typeof value !== "function") return value;
         return async (...args: unknown[]) => {
           calls.push({ method: String(property), args });
+          if (!uncounted.has(String(property)) && ++discordActions > 200) {
+            throw new Error("a handler can make at most 200 Discord actions per event");
+          }
           const refusal = refusalFor(String(property), args);
           if (refusal) throw new Error(refusal);
           return value.apply(target, args);

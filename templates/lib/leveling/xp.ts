@@ -1,6 +1,6 @@
 // Levels from XP, as MEE6 counts them (what most servers know): going from level n to n + 1 takes 5n² + 50n + 100 XP,
 // so level 1 is 100 XP, level 5 is 1,150 and level 10 is 4,675. Change `xpToNext` to change the curve; levels already
-// stored follow on each member's next XP.
+// stored follow on each member's next XP. Roles already held stay as hand-given roles do.
 
 /** XP from `level` to the next. */
 export function xpToNext(level: number): number {

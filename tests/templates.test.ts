@@ -83,7 +83,7 @@ test("migrations run once each; a new one runs once on the next event; one that 
   const rig = await TemplateRig.start(await withProbe(["leveling"], probe(v1)), pool);
   try {
     await rig.message("one");
-    assert.deepEqual(rig.query("select module, count from core_migrations order by module"), [{ module: "core", count: 11 }, { module: "leveling", count: 4 }, { module: "probe", count: 1 }]);
+    assert.deepEqual(rig.query("select module, count from core_migrations order by module"), [{ module: "core", count: 11 }, { module: "leveling", count: 3 }, { module: "probe", count: 1 }]);
     const again = await rig.message("two");
     assert.ok(!again.sql.some(sql => /^\s*(create|alter)/i.test(sql)), "nothing made twice");
     // Released with a migration added: it runs on the next event, once.
@@ -160,7 +160,7 @@ test("post(): Discord's refusals are counted per server and purpose, it stops af
     assert.ok(components(lastMessage(panel)).some(component => component.customId === "core:s:recheck:leveling:level-up"));
     rig.refuse.delete(IDS.levels);
     const rechecked = await rig.click("core:s:recheck:leveling:level-up", { messageId: rig.lastMessageId(panel) });
-    assert.match(textOf(lastMessage(rechecked)), /Cleared: the bot tries again next time/);
+    assert.match(textOf(lastMessage(rechecked)), /Cleared\. The bot tries again next time/);
     assert.doesNotMatch(textOf(lastMessage(rechecked)), /⚠️/);
     const posted = await rig.message("f");
     assert.equal(sent(posted).length, 1);
@@ -318,7 +318,7 @@ test("assembling: needs first, then by order; combos open; unknown ids and loops
   assert.deepEqual(problems, []);
   assert.match(files["bot.ts"]!, /import leveling from "\.\/lib\/leveling\/index\.ts";\n\nconst bot = compose\(\[leveling\]\);/);
   assert.match(files["NOTES.md"]!, /\*\*Leveling\*\* \(`lib\/leveling\/`\): XP for chatting/);
-  assert.match(files["NOTES.md"]!, /Settings \(\/settings\): Level-up messages, Level-up message, XP cooldown/);
+  assert.match(files["NOTES.md"]!, /Settings \(\/settings\): Level-up messages, Which levels get a message, Level-up message, XP cooldown/);
   assert.match(files["NOTES.md"]!, /Commands: `level rank`, `level leaderboard`/);
   assert.ok(files["lib/core/README.md"] && files["lib/leveling/README.md"]);
 });

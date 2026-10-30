@@ -3,16 +3,16 @@ export const MAX_XP = 10_000_000;
 export const MAX_REWARDS = 50;
 export const DIRECT_ROLES = 5;
 export const WALK_ROLES_A_RUN = 20;
-export const WALK_READS_A_RUN = 300;
+export const WALK_READS_A_RUN = 150;
 export const RESET_BATCH = 20_000;
-export const RESET_BATCHES_A_RUN = 5;
+export const RESET_BATCHES_A_RUN = 3;
 export const ROLES_FRESH_MS = 15 * 60_000;
 export const HEAL_MS = 60_000;
 export const RAID_WAIT_MS = 5 * 60_000;
 export const WALK_MS = 60_000;
 export const WALK_START_MS = 1_000;
 export const MIN_CALLS_LEFT = 100;
-export const MIN_TIME_LEFT_MS = 5_000;
+export const MIN_TIME_LEFT_MS = 16_000;
 export const PAGE_SIZE = 10;
 export const POWERS: readonly string[] = ["administrator", "manageServer", "manageRoles", "manageChannels", "manageMessages", "kick", "ban", "timeout", "mentionEveryone", "manageNicknames", "manageThreads"];
 
@@ -44,7 +44,7 @@ export const TEXT = {
   busy: "Discord is busy. Try again in a moment.",
   rewardSet: "Members reaching level {level} get {role}. Keep my role above {role} in Server Settings > Roles, or I can't give it.",
   rewardCleared: "Level {level} gives no role now.",
-  rewardWalk: "Members already past it are updated about {rate} roles a minute.",
+  rewardWalk: "Members already past that level are updated at about {rate} roles a minute.",
   cantGive: "I couldn't give {role}. Make sure I have Manage Roles, and move my role above {role} in Server Settings > Roles.",
   cantTake: "I couldn't take back {role}. Make sure I have Manage Roles, and move my role above {role} in Server Settings > Roles.",
   rewardGone: "The role for level {level} was deleted, so that level gives no role now.",
@@ -58,7 +58,9 @@ export const TEXT = {
   ignoredHelp: "Messages here earn nothing (a spam or bot channel). Threads in those channels still earn XP.",
   roleMissing: "That role is gone. Pick another one.",
   // Existing copy, kept here so changing the words needs only this file.
-  recheckPost: "Cleared: the bot tries again next time.",
+  recheckPost: "Cleared. The bot tries again next time.",
+  recheckWalk: "Checking members now, about {rate} role changes a minute.",
+  belowYoursOld: "That reward is a role above your own highest role, so you can't change it.",
   title: "Leveling", description: "XP for chatting, levels, role rewards and a leaderboard.",
   resetButton: "Reset everyone", thatMember: "That member", member: "member",
   noRank: "No XP yet", noBoard: "Nobody has XP yet", boardTitle: "Leaderboard",
@@ -69,8 +71,8 @@ export const TEXT = {
   commands: {
     rank: "Your level and XP, or a member's", member: "Whose rank", leaderboard: "The server's top members by XP",
     xp: "Give, take, set or reset a member's XP", action: "What to do", give: "Give", take: "Take", set: "Set", reset: "Reset",
-    who: "Who (Reset with nobody: everyone)", amount: "How much XP",
-    reward: "Give a role at a level (no role: that level gives none)", level: "The level", role: "The role it gives",
+    who: "Who. With Reset, leave empty for everyone.", amount: "How much XP",
+    reward: "Give a role at a level. Leave the role empty to remove it.", level: "The level", role: "The role it gives",
   },
   settings: {
     announce: "Level-up messages", announceHelp: "Say so when someone reaches a new level.",

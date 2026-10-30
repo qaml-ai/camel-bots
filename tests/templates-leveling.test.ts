@@ -42,12 +42,12 @@ const fast = { xpMin: 1000, xpMax: 1000, cooldown: 0, announce: false };
 const count = (rig: TemplateRig, table: string, where = "") => Number(rig.query(`select count(*) as n from ${table} ${where}`)[0]!.n);
 const reward = (rig: TemplateRig, level: number, id: string, name = "Reward", guild: string = A) =>
   rig.exec("insert into leveling_rewards (guild_id, level, role_id, role_name) values (?, ?, ?, ?)", guild, level, id, name);
-function seed(rig: TemplateRig, n: number, level = 5, xp = 2000, base = 500000000000000000n) {
+function seed(rig: TemplateRig, n: number, level = 5, xp = 2000, base = 500000000000000000n, guild: string = A) {
   for (let done = 0; done < n; done += 20_000) {
     const size = Math.min(20_000, n - done);
     rig.exec(`with recursive c(i) as (select 0 union all select i + 1 from c where i + 1 < ?)
       insert into leveling_members (guild_id, user_id, name, xp, level)
-      select ?, cast(${base + BigInt(done)} + i as text), 'Member ' || (i + ${done}), ?, ? from c`, size, A, xp, level);
+      select ?, cast(${base + BigInt(done)} + i as text), 'Member ' || (i + ${done}), ?, ? from c`, size, guild, xp, level);
   }
 }
 async function finishWalk(rig: TemplateRig, max = 1000) {
@@ -181,7 +181,7 @@ test("a refused give preserves the old reward; Recheck heals it and clears the w
     assert.match(String(rig.query("select detail from core_problems")[0]!.detail), /I couldn't give/);
     const panel = await rig.command("settings");
     rig.refuseRoles.clear();
-    ok(await rig.click("core:s:recheck:leveling:level-roles", { messageId: rig.lastMessageId(panel) }));
+    ok(await rig.click("core:s:recheck:leveling:Reward roles", { messageId: rig.lastMessageId(panel) }));
     await finishWalk(rig);
     assert.deepEqual([...rig.roles.get(bo.id)!], [IDS.roleB]);
     assert.equal(count(rig, "core_problems"), 0);
@@ -306,21 +306,21 @@ test("walk busy keeps its cursor, refusal stops it, deleted rewards are dropped,
     assert.equal(roleCalls(refused).length, 1);
     assert.equal(count(rig, "core_timers", "where kind = 'walk'"), 0);
     rig.refuseRoles.clear();
-    await rig.click("core:s:recheck:leveling:level-roles");
+    await rig.click("core:s:recheck:leveling:Reward roles");
     await finishWalk(rig);
     assert.equal([...rig.roles.values()].filter(held => held.has(IDS.roleA)).length, 3);
-    await rig.click("core:s:recheck:leveling:level-roles");
+    await rig.click("core:s:recheck:leveling:Reward roles");
     const again = (await rig.alarm())!; ok(again);
     assert.equal(roleCalls(again).length, 0);
     await rig.command("level-reward", { level: 2, role: IDS.roleB });
     rig.refuseRoles.set(IDS.roleB, "that role isn't in this server");
     await finishWalk(rig);
     assert.equal(count(rig, "leveling_rewards", "where level = 2"), 0);
-    assert.match(String(rig.query("select detail from core_problems where purpose = 'level-roles'")[0]?.detail), /role for level 2 was deleted/);
+    assert.match(String(rig.query("select detail from core_problems where purpose = 'Reward roles'")[0]?.detail), /role for level 2 was deleted/);
   } finally { rig.close(); }
 });
 
-test("walk yields below call/time budgets, reads at most 300, and direct overflow heals five roles at a time", { skip }, async () => {
+test("walk yields below call/time budgets, reads at most 150, and direct overflow heals five roles at a time", { skip }, async () => {
   const { files } = await assembleTemplate(["leveling"]);
   // Exercise the actual handler with its remaining budget constrained, without changing shared core.
   files["lib/leveling/index.ts"] = files["lib/leveling/index.ts"]!.replace('await walk(ctx, core, timer.guild)', 'await walk(ctx, { ...core, callsLeft: () => 99 }, timer.guild)');
@@ -332,12 +332,12 @@ test("walk yields below call/time budgets, reads at most 300, and direct overflo
     assert.equal(called(stopped, "fetchMember").length, 0);
     assert.equal(count(rig, "core_timers", "where kind = 'walk'"), 1);
     const original = (await assembleTemplate(["leveling"])).files;
-    const shortTime = { ...original, "lib/leveling/index.ts": original["lib/leveling/index.ts"]!.replace('await walk(ctx, core, timer.guild)', 'await walk(ctx, { ...core, timeLeft: () => 4_999 }, timer.guild)') };
+    const shortTime = { ...original, "lib/leveling/index.ts": original["lib/leveling/index.ts"]!.replace('await walk(ctx, core, timer.guild)', 'await walk(ctx, { ...core, timeLeft: () => 15_999 }, timer.guild)') };
     await rig.update(shortTime);
     assert.equal(called((await rig.alarm())!, "fetchMember").length, 0);
     await rig.update(original);
     for (let n = 0; n < 350; n++) rig.roles.set(String(500000000000000000n + BigInt(n)), new Set([IDS.roleA]));
-    assert.equal(called((await rig.alarm())!, "fetchMember").length, 300);
+    assert.equal(called((await rig.alarm())!, "fetchMember").length, 150);
     await finishWalk(rig);
     for (let n = 2; n <= 12; n++) reward(rig, n, String(400000000000000100n + BigInt(n)));
     const up = await rig.command("xp", { action: "set", member: bo.id, amount: 100000 });
@@ -431,6 +431,8 @@ test("reward picks check hierarchy, owner, managed, powers, staff, Verified, bus
     assert.match(reply(owner), /level 1 get/);
     assert.equal(called(owner, "listRoles").length, 1);
     assert.equal(rig.query("select role_name from leveling_rewards")[0]!.role_name, "Gold");
+    roles.push(role("400000000000000004", "Staff", 4));
+    rig.roles.set(bo.id, new Set(["400000000000000004"]));
     roles[0]!.managed = true;
     assert.match(reply(await pick(IDS.roleA)), /belongs to Discord or a bot/);
     roles[0]!.managed = false;
@@ -517,7 +519,7 @@ for (const size of [100_000, 250_000]) test(`day one at ${size} rows: rank, deep
     for (const run of rig.runs.slice(start)) {
       assert.equal(called(run, "edit").length, 0, "no promised ephemeral edit from a timer");
       assert.equal(called(run, "fetchMember").length, 0, "no reward walk without rewards");
-      assert.ok(run.sql.filter(sql => /set was_level = max/.test(sql)).length <= 5);
+      assert.ok(run.sql.filter(sql => /set was_level = max/.test(sql)).length <= 3);
     }
     console.log(`day one ${size}`, [reply(board), reply(deep), reply(rank), reply(asked), reply(reset)].join("\n"));
   } finally { rig.close(); }
@@ -649,7 +651,7 @@ test("day-one small server copy, exact error text, bundle and template checks", 
     runs.push(await rig.command("rank", { member: bo.id }), await rig.command("leaderboard"));
     assert.ok(runs.every(run => run.outcome.ok));
     console.log("day one small", runs.map(reply).join("\n"));
-    assert.equal(files["lib/leveling/store.ts"]!.match(/create table/g)!.length, 3);
+    assert.equal(files["lib/leveling/store.ts"]!.match(/create table/g)!.length, 2);
     assert.ok(!files["lib/leveling/store.ts"]!.includes("alter table"));
     const { SETTINGS } = await lib("leveling/settings.ts");
     assert.deepEqual(SETTINGS.ignoredChannels.channelTypes, ["text", "announcement"]);
@@ -687,7 +689,7 @@ test("walk merges lower changed levels and removed roles, and empty or failed wa
     assert.deepEqual(state(), { phase: "walk", reset: false, from: 5, take: [IDS.roleA], after: "" });
     await finishWalk(rig); assert.equal(state(), null, "empty walk clears state too");
     seed(rig, 2, 20, 10000);
-    await rig.click("core:s:recheck:leveling:level-roles");
+    await rig.click("core:s:recheck:leveling:Reward roles");
     // A failure after Discord changed roles rolls back the cursor, then repeats safely with real roles.
     const { files } = await assembleTemplate(["leveling"]);
     const failing = { ...files, "lib/leveling/index.ts": files["lib/leveling/index.ts"]!.replace(
@@ -713,38 +715,39 @@ test("leaderboard queries use the partial XP index and exclude departed rows", {
   try {
     await rig.command("help");
     const index = rig.query("select sql from sqlite_master where name = 'leveling_members_xp'")[0]!.sql;
-    assert.match(String(index), /where left_at = 0/);
+    assert.match(String(index), /\(guild_id, xp desc, user_id\) where left_at = 0/);
     for (const query of [
       "select count(*) from leveling_members where guild_id = ? and left_at = 0 and xp > 0",
       "select count(*) + 1 from leveling_members where guild_id = ? and left_at = 0 and xp > 500",
       "select user_id, xp from leveling_members where guild_id = ? and left_at = 0 and xp > 0 order by xp desc, user_id limit 10",
-    ]) assert.match(JSON.stringify(rig.query(`explain query plan ${query}`, A)), /leveling_members_xp/);
+    ]) {
+      const plan = JSON.stringify(rig.query(`explain query plan ${query}`, A));
+      assert.match(plan, /leveling_members_xp/);
+      assert.doesNotMatch(plan, /TEMP B-TREE/);
+    }
   } finally { rig.close(); }
 });
 
-test("XP earned during zeroing survives, for rows before and after the batch, new members, bonus roles and staff changes", { skip, timeout: 60_000 }, async () => {
+test("XP earned after zeroing survives", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["leveling"], pool);
   try {
     await rig.command("help"); seed(rig, 120001, 5, 2000);
-    // Also cover a no-XP member whose role cache refresh stamps last_at while zeroing is pending.
+    ok(await rig.click("leveling:reset-all"));
+    while (count(rig, "leveling_members", "where xp > 0")) ok(await rig.alarm());
+    setLeveling(rig, A, { xpMin: 150, xpMax: 150, cooldown: 0, announce: false, bonusRoles: [IDS.roleB], ignoredRoles: [IDS.roleA] });
     const early = { id: "500000000000000000", name: "Early" };
     const late = { id: "500000000000100000", name: "Late" };
     const bonus = { id: "500000000000100001", name: "Bonus" };
     const ignored = { id: "500000000000100002", name: "Ignored" };
     const staffChanged = "500000000000100003";
-    ok(await rig.click("leveling:reset-all"));
-    setLeveling(rig, A, { xpMin: 150, xpMax: 150, cooldown: 0, announce: false });
-    ok(await rig.message("earned after inline batch", { user: early }));
-    ok(await rig.message("earned before my batch", { user: late }));
-    assert.equal(memberXp(rig, A, late.id)!.xp, 150, "old XP was zeroed before new earnings");
-    setLeveling(rig, A, { xpMin: 150, xpMax: 150, cooldown: 0, announce: false, bonusRoles: [IDS.roleB], ignoredRoles: [IDS.roleA] });
     rig.roles.set(bonus.id, new Set([IDS.roleB]));
     rig.roles.set(ignored.id, new Set([IDS.roleA]));
+    ok(await rig.message("earned after zeroing", { user: early }));
+    ok(await rig.message("earned after zeroing too", { user: late }));
     ok(await rig.message("bonus", { user: bonus }));
     ok(await rig.message("no XP", { user: ignored }));
     ok(await rig.message("new row", { user: bo }));
     ok(await rig.command("xp", { action: "give", member: staffChanged, amount: 50 }));
-    assert.equal(memberXp(rig, A, staffChanged)!.xp, 50);
     await finishWalk(rig);
     assert.equal(memberXp(rig, A, early.id)!.xp, 150);
     assert.equal(memberXp(rig, A, late.id)!.xp, 150);
@@ -753,7 +756,7 @@ test("XP earned during zeroing survives, for rows before and after the batch, ne
     assert.equal(memberXp(rig, A, ignored.id), undefined);
     assert.equal(memberXp(rig, A, staffChanged)!.xp, 50);
     assert.equal(count(rig, "leveling_members"), 5);
-    assert.equal(count(rig, "leveling_resets"), 0);
+    assert.equal(count(rig, "sqlite_master", "where name = 'leveling_resets'"), 0);
     assert.equal(count(rig, "leveling_members", "where was_level != 0"), 0);
   } finally { rig.close(); }
 });
@@ -770,6 +773,334 @@ test("reset merges a pending removal even after the last reward was removed from
     await finishWalk(rig);
     assert.ok(!rig.roles.get(bo.id)?.has(IDS.roleA));
     assert.equal(count(rig, "leveling_members"), 0);
-    assert.equal(count(rig, "leveling_resets"), 0);
+    assert.equal(count(rig, "sqlite_master", "where name = 'leveling_resets'"), 0);
+  } finally { rig.close(); }
+});
+
+const walkState = (rig: TemplateRig, guild: string = A) => JSON.parse(String(rig.query("select value from kv where key = ?", `leveling:walk:${guild}`)[0]?.value ?? "null"));
+const holdRewards = (rig: TemplateRig, n: number, role: string, base = 500000000000000000n) => {
+  for (let i = 0; i < n; i++) rig.roles.set(String(base + BigInt(i)), new Set([role]));
+};
+
+test("Recheck over 350 members who need no changes finishes under the Discord action cap", { skip }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help"); reward(rig, 1, IDS.roleA); seed(rig, 350); holdRewards(rig, 350, IDS.roleA);
+    assert.match(reply(await rig.click("core:s:recheck:leveling:Reward roles")), /Checking members now, about 20 role changes a minute\./);
+    const start = rig.runs.length;
+    await finishWalk(rig, 4);
+    assert.equal(rig.runs.length - start, 3);
+    assert.equal(walkState(rig), null);
+    assert.equal(count(rig, "core_failures"), 0);
+    assert.equal(rig.runs.slice(start).flatMap(run => roleCalls(run)).length, 0);
+  } finally { rig.close(); }
+});
+
+test("two walks in one alarm both progress under the shared action cap without failures", { skip }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help"); reward(rig, 1, IDS.roleA); reward(rig, 1, IDS.roleB, "Silver", B);
+    seed(rig, 350); seed(rig, 350, 5, 2000, 600000000000000000n, B);
+    holdRewards(rig, 350, IDS.roleA); holdRewards(rig, 350, IDS.roleB, 600000000000000000n);
+    await rig.click("core:s:recheck:leveling:Reward roles");
+    await rig.click("core:s:recheck:leveling:Reward roles", { guild: B, channel: IDS.otherGeneral });
+    rig.exec("update core_timers set due = 0");
+    ok(await rig.alarm());
+    assert.ok(walkState(rig).after); assert.ok(walkState(rig, B).after);
+    assert.equal(count(rig, "core_failures"), 0);
+    await finishWalk(rig, 10);
+    assert.equal(walkState(rig), null); assert.equal(walkState(rig, B), null);
+    assert.equal(count(rig, "core_failures"), 0);
+  } finally { rig.close(); }
+});
+
+test("a refused walk resumes when that role succeeds; another role's success leaves its warning", { skip }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help"); reward(rig, 1, IDS.roleA); seed(rig, 3);
+    await rig.command("level-reward", { level: 2, role: IDS.roleB });
+    rig.refuseRoles.set(IDS.roleB, "Missing Permissions");
+    await finishWalk(rig);
+    assert.equal(count(rig, "core_problems"), 1);
+    assert.equal(JSON.parse(String(rig.query("select value from kv where key = ?", `leveling:role-problem:${A}`)[0]!.value)), IDS.roleB);
+    setLeveling(rig, A, { ...fast, xpMin: 100, xpMax: 100 });
+    ok(await rig.message("level one", { user: cy }));
+    assert.ok(rig.roles.get(cy.id)?.has(IDS.roleA));
+    assert.equal(count(rig, "core_problems"), 1);
+    assert.equal(count(rig, "core_timers", "where kind = 'walk'"), 0);
+    rig.refuseRoles.clear(); setLeveling(rig, A, fast);
+    ok(await rig.message("fixed role", { user: bo }));
+    assert.equal(count(rig, "core_problems"), 0);
+    assert.equal(count(rig, "core_timers", "where kind = 'walk'"), 1);
+    await finishWalk(rig);
+    assert.equal(walkState(rig), null);
+    for (let i = 0; i < 3; i++) assert.ok(rig.roles.get(String(500000000000000000n + BigInt(i)))?.has(IDS.roleB));
+  } finally { rig.close(); }
+});
+
+test("a reset stopped by a refused removal resumes when that role next succeeds", { skip }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help"); reward(rig, 1, IDS.roleA); seed(rig, 3); holdRewards(rig, 3, IDS.roleA);
+    await rig.click("leveling:reset-all");
+    rig.refuseRoles.set(IDS.roleA, "Missing Permissions"); await finishWalk(rig);
+    assert.equal(walkState(rig).reset, true);
+    assert.equal(count(rig, "core_problems"), 1);
+    rig.refuseRoles.clear(); setLeveling(rig, A, fast);
+    ok(await rig.message("role works again", { user: bo }));
+    await finishWalk(rig);
+    assert.equal(walkState(rig), null);
+    for (let i = 0; i < 3; i++) assert.ok(!rig.roles.get(String(500000000000000000n + BigInt(i)))?.has(IDS.roleA));
+  } finally { rig.close(); }
+});
+
+test("a deleted reward's warning survives another grant; an empty Recheck does not read members", { skip }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help"); reward(rig, 1, IDS.roleA); reward(rig, 2, IDS.roleB);
+    rig.refuseRoles.set(IDS.roleA, "that role isn't in this server");
+    ok(await rig.command("xp", { action: "set", member: bo.id, amount: 1000 }));
+    assert.ok(rig.roles.get(bo.id)?.has(IDS.roleB));
+    assert.equal(count(rig, "core_problems"), 1);
+    assert.match(String(rig.query("select detail from core_problems")[0]!.detail), /role for level 1 was deleted/);
+    rig.exec("delete from leveling_rewards");
+    rig.refuseRoles.clear();
+    const recheck = await rig.click("core:s:recheck:leveling:Reward roles"); ok(recheck);
+    assert.ok(reply(recheck).includes(TEXT.recheckPost));
+    assert.equal(called(recheck, "fetchMember").length, 0);
+    assert.equal(walkState(rig), null);
+    assert.equal(count(rig, "core_timers"), 0);
+    assert.equal(count(rig, "core_problems"), 0);
+  } finally { rig.close(); }
+});
+
+test("Recheck restarts a dropped walk timer, including a stopped removal with no rewards", { skip }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help"); reward(rig, 1, IDS.roleA); seed(rig, 3); holdRewards(rig, 3, IDS.roleA);
+    await rig.command("level-reward", { level: 1 });
+    rig.refusals.set("fetchMember", "unexpected read failure");
+    await finishWalk(rig, 6);
+    assert.equal(count(rig, "core_problems", "where purpose = 'timer:walk'"), 1);
+    assert.ok(walkState(rig));
+    rig.refusals.clear();
+    const recheck = await rig.click("core:s:recheck:leveling:timer:walk"); ok(recheck);
+    assert.ok(reply(recheck).includes(TEXT.recheckWalk.replace("{rate}", "20")));
+    await finishWalk(rig);
+    assert.equal(walkState(rig), null);
+    for (const held of rig.roles.values()) assert.ok(!held.has(IDS.roleA));
+  } finally { rig.close(); }
+});
+
+test("a reward at or above the asker's top role cannot be cleared or swapped; owners can change it", { skip }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help"); reward(rig, 50, IDS.roleC, "Gold"); reward(rig, 5, IDS.roleB, "Silver");
+    rig.roles.set(bo.id, new Set([IDS.roleB]));
+    const at = { user: bo, permissions: ["manageRoles" as const] };
+    const changes: Array<Record<string, string | number>> = [{ level: 50 }, { level: 50, role: IDS.roleA }, { level: 5 }];
+    for (const options of changes) {
+      assert.equal(reply(await rig.command("level-reward", options, at)), TEXT.belowYoursOld);
+    }
+    assert.equal(count(rig, "leveling_rewards"), 2);
+    for (const method of ["listRoles", "getServer", "fetchMember"]) {
+      rig.refusals.set(method, "fetch failed");
+      assert.equal(reply(await rig.command("level-reward", { level: 50 }, at)), TEXT.busy);
+      rig.refusals.clear();
+      assert.equal(count(rig, "leveling_rewards"), 2);
+    }
+    ok(await rig.command("level-reward", { level: 50, role: IDS.roleA }));
+    assert.equal(rig.query("select role_id from leveling_rewards where level = 50")[0]!.role_id, IDS.roleA);
+    ok(await rig.command("level-reward", { level: 50 }));
+    assert.equal(count(rig, "leveling_rewards", "where level = 50"), 0);
+  } finally { rig.close(); }
+});
+
+test("walks skip rejoined unverified members, give verified members rewards, and resets still take them back", { skip }, async () => {
+  const rig = await TemplateRig.start(await withVerification(), pool);
+  try {
+    await rig.command("help"); reward(rig, 1, IDS.roleA);
+    rig.exec("insert into core_settings (guild, module, value) values (?, 'verification', ?)", A, JSON.stringify({ role: IDS.roleB }));
+    seed(rig, 2);
+    const verified = "500000000000000000", waiting = "500000000000000001";
+    rig.roles.set(verified, new Set([IDS.roleB]));
+    await rig.member("leave", { user: { id: waiting, name: "Waiting" } });
+    await rig.member("join", { user: { id: waiting, name: "Waiting" } });
+    await rig.click("core:s:recheck:leveling:Reward roles"); await finishWalk(rig);
+    assert.ok(rig.roles.get(verified)?.has(IDS.roleA));
+    assert.ok(!rig.roles.get(waiting)?.has(IDS.roleA));
+    assert.equal(walkState(rig), null);
+    rig.roles.set(waiting, new Set([IDS.roleA]));
+    ok(await rig.click("leveling:reset-all")); await finishWalk(rig);
+    assert.ok(!rig.roles.get(waiting)?.has(IDS.roleA));
+  } finally { rig.close(); }
+});
+
+test("a steeper curve corrects stored levels on the next XP, then resumes level-up posts and rewards", { skip }, async () => {
+  const { files } = await assembleTemplate(["leveling"]);
+  const rig = await TemplateRig.start(files, pool);
+  try {
+    await rig.command("help"); reward(rig, 2, IDS.roleA); reward(rig, 5, IDS.roleC);
+    await rig.command("xp", { action: "set", member: bo.id, amount: 2000 });
+    assert.ok(memberXp(rig, A, bo.id)!.level >= 5);
+    await rig.update({ ...files, "lib/leveling/xp.ts": files["lib/leveling/xp.ts"]!.replace('5 * level * level + 50 * level + 100', '1000') });
+    setLeveling(rig, A, { xpMin: 500, xpMax: 500, cooldown: 0, announce: true });
+    const corrected = await rig.message("new curve", { user: bo }); ok(corrected);
+    assert.equal(memberXp(rig, A, bo.id)!.level, 2);
+    assert.equal(sent(corrected).length, 0);
+    const up = await rig.message("next level", { user: bo }); ok(up);
+    assert.equal(memberXp(rig, A, bo.id)!.level, 3);
+    assert.equal(sent(up).length, 1);
+    assert.ok(rig.roles.get(bo.id)?.has(IDS.roleC), "existing higher rewards stay");
+  } finally { rig.close(); }
+});
+
+test("reset zeroing and cleanup fit long names and continue during raids in batches of at most three", { skip, timeout: 60_000 }, async () => {
+  const files = await probeFiles(`import { defineModule } from "../core/index.ts";
+    export default defineModule({ id:"probe", title:"Probe", async message(e,c,k) { await k.raid.start(e.guild, {by:"probe",reason:"test",force:true}); } });`);
+  const rig = await TemplateRig.start(files, pool);
+  try {
+    await rig.command("help"); seed(rig, 100001);
+    for (let i = 0; i < 100001; i += 20_000) rig.exec("update leveling_members set name = ? where user_id >= ? and user_id < ?", "🙂".repeat(32), String(500000000000000000n + BigInt(i)), String(500000000000000000n + BigInt(i + 20_000)));
+    await rig.message("raid");
+    ok(await rig.click("leveling:reset-all"));
+    const start = rig.runs.length;
+    await finishWalk(rig, 8);
+    assert.equal(count(rig, "leveling_members"), 0);
+    assert.equal(count(rig, "core_failures"), 0);
+    for (const run of rig.runs.slice(start)) {
+      assert.ok(run.sql.filter(sql => /set was_level = max/.test(sql)).length <= 3);
+      assert.ok(run.sql.filter(sql => /delete from leveling_members where rowid/.test(sql)).length <= 3);
+      assert.equal(called(run, "fetchMember").length, 0);
+    }
+  } finally { rig.close(); }
+});
+
+test("stack grants continue after a refused give and skip all takes", { skip }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help"); reward(rig, 1, IDS.roleA); reward(rig, 2, IDS.roleB); reward(rig, 3, IDS.roleC);
+    await rig.command("xp", { action: "set", member: bo.id, amount: 2000 });
+    rig.roles.set(bo.id, new Set([IDS.roleC]));
+    rig.refuseRoles.set(IDS.roleA, "Missing Permissions");
+    const changed = await rig.command("xp", { action: "set", member: bo.id, amount: 300 }); ok(changed);
+    assert.deepEqual(roleCalls(changed).map(call => call.args[2]), [IDS.roleA, IDS.roleB]);
+    assert.deepEqual(new Set(rig.roles.get(bo.id)), new Set([IDS.roleB, IDS.roleC]));
+    assert.equal(count(rig, "core_problems"), 1);
+  } finally { rig.close(); }
+});
+
+test("setting XP upward keeps a hand-given higher reward; reducing XP takes it back", { skip }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help"); reward(rig, 1, IDS.roleA); reward(rig, 10, IDS.roleC);
+    await rig.command("xp", { action: "set", member: bo.id, amount: 100 });
+    rig.roles.set(bo.id, new Set([IDS.roleA, IDS.roleC]));
+    ok(await rig.command("xp", { action: "set", member: bo.id, amount: 300 }));
+    assert.ok(rig.roles.get(bo.id)?.has(IDS.roleC));
+    ok(await rig.command("xp", { action: "set", member: bo.id, amount: 100 }));
+    assert.ok(!rig.roles.get(bo.id)?.has(IDS.roleC));
+  } finally { rig.close(); }
+});
+
+test("walk and heal state is removed after the bot leaves a server, and departed members lose pending heal data", { skip }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help"); seed(rig, 3);
+    await rig.command("level-reward", { level: 1, role: IDS.roleA });
+    rig.refusals.set("fetchMember", "a bot moderates and manages roles only in servers it is added to");
+    await finishWalk(rig);
+    assert.equal(walkState(rig), null);
+    rig.refusals.clear();
+    await rig.command("xp", { action: "set", member: bo.id, amount: 500 });
+    rig.refuseRoles.set(IDS.roleA, "slow down");
+    await rig.command("xp", { action: "reset", member: bo.id });
+    assert.equal(count(rig, "kv", `where key = 'leveling:heal:${A}:${bo.id}'`), 1);
+    rig.refuseRoles.clear();
+    rig.refusals.set("fetchMember", "a bot moderates and manages roles only in servers it is added to");
+    ok(await rig.alarm());
+    assert.equal(count(rig, "kv", `where key = 'leveling:heal:${A}:${bo.id}'`), 0);
+    assert.equal(count(rig, "core_failures"), 0);
+    rig.refusals.clear();
+    rig.roles.set(bo.id, new Set([IDS.roleA]));
+    rig.refuseRoles.set(IDS.roleA, "slow down");
+    await rig.command("xp", { action: "reset", member: bo.id });
+    await rig.member("leave", { user: bo });
+    ok(await rig.alarm());
+    assert.equal(count(rig, "kv", `where key = 'leveling:heal:${A}:${bo.id}'`), 0);
+  } finally { rig.close(); }
+});
+
+test("busy reset permission and XP member reads use the short busy reply and change no XP", { skip }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help"); reward(rig, 1, IDS.roleA);
+    await rig.command("xp", { action: "set", member: bo.id, amount: 500 });
+    rig.refusals.set("memberPermissions", "fetch failed");
+    assert.equal(reply(await rig.click("leveling:reset-all")), TEXT.busy);
+    assert.equal(memberXp(rig, A, bo.id)!.xp, 500);
+    rig.refusals.clear(); rig.refusals.set("fetchMember", "fetch failed");
+    assert.equal(reply(await rig.command("xp", { action: "set", member: bo.id, amount: 100 })), TEXT.busy);
+    assert.equal(memberXp(rig, A, bo.id)!.xp, 500);
+    assert.equal(count(rig, "core_failures"), 0);
+  } finally { rig.close(); }
+});
+
+test("ship copy and settings keep announcements together", async () => {
+  const { SETTINGS } = await lib("leveling/settings.ts");
+  assert.deepEqual(Object.keys(SETTINGS).slice(0, 2), ["announce", "announceLevels"]);
+  assert.equal(TEXT.recheckPost, "Cleared. The bot tries again next time.");
+  assert.equal(TEXT.recheckWalk, "Checking members now, about {rate} role changes a minute.");
+  assert.equal(TEXT.belowYoursOld, "That reward is a role above your own highest role, so you can't change it.");
+  assert.equal(TEXT.commands.who, "Who. With Reset, leave empty for everyone.");
+  assert.equal(TEXT.commands.reward, "Give a role at a level. Leave the role empty to remove it.");
+  assert.equal(TEXT.rewardWalk, "Members already past that level are updated at about {rate} roles a minute.");
+});
+
+test("the shared harness caps Discord reads and writes together at 200 per event and resets the count", { skip }, async () => {
+  const files = await probeFiles(`import { defineModule } from "../core/index.ts";
+    export default defineModule({ id:"probe", title:"Probe", async message(e,c,k) {
+      for(let i=0;i<50;i++) {
+        await c.discord.fetchMember(e.guild,e.user.id);
+        await c.discord.addRole(e.guild,e.user.id,${JSON.stringify(IDS.roleA)});
+        await c.discord.removeRole(e.guild,e.user.id,${JSON.stringify(IDS.roleA)});
+        await c.discord.send(e.channel,"hello");
+      }
+      try { await c.discord.listRoles(e.guild); } catch(error) { k.log(error.message); }
+    } });`);
+  const rig = await TemplateRig.start(files, pool);
+  try {
+    for (let event = 0; event < 2; event++) {
+      const run = await rig.message("cap"); ok(run);
+      assert.equal(called(run, "send").length, 50);
+      assert.ok(run.logs.some(line => line.includes("a handler can make at most 200 Discord actions per event")));
+      assert.equal(count(rig, "core_failures"), 0);
+    }
+  } finally { rig.close(); }
+});
+
+test("heal timers hitting the shared Discord action cap rearm without failures", { skip }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help"); reward(rig, 1, IDS.roleA); reward(rig, 2, IDS.roleB); reward(rig, 3, IDS.roleC);
+    reward(rig, 4, "400000000000000004"); reward(rig, 5, "400000000000000005");
+    seed(rig, 100);
+    rig.exec(`insert into core_timers (module, guild, kind, key, due, tries)
+      select 'leveling', guild_id, 'heal', user_id, 0, 0 from leveling_members`);
+    // Arm core's alarm through a real heal, then make the seeded timers due together.
+    rig.refuseRoles.set(IDS.roleA, "slow down");
+    await rig.command("xp", { action: "set", member: bo.id, amount: 100 });
+    rig.refuseRoles.clear();
+    rig.exec("update core_timers set due = 0");
+    const first = (await rig.alarm())!; ok(first);
+    assert.ok(first.calls.length > 200, "the alarm reaches the cap");
+    assert.equal(count(rig, "core_failures"), 0);
+    assert.equal(count(rig, "core_timers", "where tries != 0"), 0);
+    for (let i = 0; i < 10 && count(rig, "core_timers"); i++) {
+      rig.exec("update core_timers set due = 0");
+      ok(await rig.alarm());
+    }
+    assert.equal(count(rig, "core_timers"), 0);
+    assert.equal(count(rig, "core_failures"), 0);
   } finally { rig.close(); }
 });

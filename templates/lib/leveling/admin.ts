@@ -3,8 +3,8 @@ import type { CommandEvent, Ctx, InteractionEvent } from "camel-bots";
 import { COLORS, card, formatNumber, isBusy, plural, privately, roleMention, userMention } from "../core/index.ts";
 import { MAX_REWARDS, MAX_XP, MIN_CALLS_LEFT, MIN_TIME_LEFT_MS, POWERS, RESET_BATCH, TEXT, WALK_ROLES_A_RUN, say } from "./config.ts";
 import type { LevelingCore } from "./settings.ts";
-import { beginReset, cleanBatch, countPendingXp, countXp, endReset, getMember, listRewards, setReward, setXp, zeroBatch, zeroPendingMember } from "./store.ts";
-import { syncMember } from "./rewards.ts";
+import { cleanBatch, countXp, getMember, listRewards, setReward, setXp, zeroBatch } from "./store.ts";
+import { saysWait, syncMember } from "./rewards.ts";
 import { startWalk, type Walk } from "./walk.ts";
 import { levelFor } from "./xp.ts";
 
@@ -28,7 +28,14 @@ export async function xpCommand(event: CommandEvent, ctx: Ctx, core: LevelingCor
   if (action !== "reset" && (amount === null || !Number.isInteger(amount) || amount < 0 || amount > MAX_XP)) {
     return ctx.reply(privately(say(TEXT.badAmount, { max: formatNumber(MAX_XP) })));
   }
-  await zeroPendingMember(ctx, guild, member);
+  const rewards = await listRewards(ctx, guild);
+  if (rewards.length && !await core.raid.get(guild)) {
+    try { await core.member(guild, member); }
+    catch (error) {
+      if (!saysWait(error)) throw error;
+      return ctx.reply(privately(TEXT.busy));
+    }
+  }
   const before = await getMember(ctx, guild, member);
   const had = before?.xp ?? 0, given = amount ?? 0;
   const xp = action === "give" ? Math.min(MAX_XP, had + given) : action === "take" ? Math.max(0, had - given) : action === "set" ? given : 0;
@@ -36,8 +43,8 @@ export async function xpCommand(event: CommandEvent, ctx: Ctx, core: LevelingCor
   // Keep a zero row: a deferred removal still needs their current level when its heal timer fires.
   await setXp(ctx, guild, member, event.resolved?.users?.[member]?.name ?? null, xp, level);
   const settings = await core.settings(guild);
-  const take = action === "take" || action === "set" || action === "reset"
-    ? (await listRewards(ctx, guild)).filter(reward => reward.level > level).map(reward => reward.role_id) : [];
+  const take = action === "reset" || level < (before?.level ?? 0)
+    ? rewards.filter(reward => reward.level > level).map(reward => reward.role_id) : [];
   await syncMember(ctx, core, guild, member, level, settings.rewardMode, take);
   await ctx.reply(privately(say(TEXT.xpResult, { user: userMention(member), xp: formatNumber(xp), level })));
 }
@@ -45,8 +52,13 @@ export async function xpCommand(event: CommandEvent, ctx: Ctx, core: LevelingCor
 export async function resetAll(event: InteractionEvent, ctx: Ctx, core: LevelingCore) {
   const guild = event.guild;
   if (!guild) return;
-  if (!((await ctx.discord.memberPermissions(guild, event.user.id)) ?? []).includes("manageServer")) {
-    return ctx.reply(privately(TEXT.onlyManageServer));
+  try {
+    if (!((await ctx.discord.memberPermissions(guild, event.user.id)) ?? []).includes("manageServer")) {
+      return ctx.reply(privately(TEXT.onlyManageServer));
+    }
+  } catch (error) {
+    if (!saysWait(error)) throw error;
+    return ctx.reply(privately(TEXT.busy));
   }
   const count = await countXp(ctx, guild);
   if (!count) return ctx.reply(privately(TEXT.nobodyToReset));
@@ -54,14 +66,13 @@ export async function resetAll(event: InteractionEvent, ctx: Ctx, core: Leveling
   const pending = await ctx.kv.get<Walk>(`leveling:walk:${guild}`);
   // A removed reward can still be held while its walk waits. Keep those members until it takes the role back.
   const taking = rewards.length || pending?.take.length;
-  await beginReset(ctx, guild);
   if (core.callsLeft() >= MIN_CALLS_LEFT && core.timeLeft() >= MIN_TIME_LEFT_MS) await zeroBatch(ctx, guild);
-  const remaining = await countPendingXp(ctx, guild);
+  const remaining = await countXp(ctx, guild);
   if (remaining || taking) {
     await startWalk(ctx, core, guild, { reset: true, from: rewards[0]?.level ?? pending?.from ?? 0, take: rewards.map(reward => reward.role_id) });
   } else if (await cleanBatch(ctx, guild) === RESET_BATCH) {
     await startWalk(ctx, core, guild, { reset: true, from: 0, take: [] });
-  } else await endReset(ctx, guild);
+  }
   // A timer cannot edit this ephemeral reply. Say only what has happened in this event, and edit last.
   const text = say(remaining ? TEXT.resetGoing : TEXT.resetDone, { members: plural(count, TEXT.member) });
   const done = card({ title: TEXT.resetDoneTitle, color: COLORS.good, text: text + (taking ? ` ${say(TEXT.resetRoles, { rate: WALK_ROLES_A_RUN })}` : "") });
@@ -99,6 +110,21 @@ export async function rewardCommand(event: CommandEvent, ctx: Ctx, core: Levelin
   if (taken) return ctx.reply(privately(say(TEXT.rewardTaken, { role: roleMention(taken.role_id), level: taken.level })));
   if (role && before.length >= MAX_REWARDS && !before.some(reward => reward.level === level)) {
     return ctx.reply(privately(say(TEXT.tooManyRewards, { max: MAX_REWARDS })));
+  }
+  const replaced = before.find(reward => reward.level === level && reward.role_id !== role);
+  if (replaced) {
+    try {
+      const roles = await ctx.discord.listRoles(guild);
+      if ((await ctx.discord.getServer(guild)).owner !== event.user.id) {
+        const held = (await core.member(guild, event.user.id))?.roles ?? [];
+        const top = Math.max(0, ...roles.filter(one => held.includes(one.id)).map(one => one.position));
+        const was = roles.find(one => one.id === replaced.role_id);
+        if (was && was.position >= top) return ctx.reply(privately(TEXT.belowYoursOld));
+      }
+    } catch (error) {
+      if (!isBusy(error)) throw error;
+      return ctx.reply(privately(TEXT.busy));
+    }
   }
   let name = "";
   if (role) {

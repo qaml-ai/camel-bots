@@ -37,6 +37,7 @@ export async function earnXp(event: MessageEvent, ctx: Ctx, core: LevelingCore):
   const earned = await addXp(ctx, guild, event.user.id, event.user.name, rollXp(settings.xpMin, settings.xpMax, bonus ? settings.bonusMultiplier : 1), now, settings.cooldown);
   if (!earned) return;
   const level = levelFor(earned.xp);
+  if (level < earned.level) await setLevel(ctx, guild, event.user.id, level);
   if (level <= earned.level) return;
 
   await setLevel(ctx, guild, event.user.id, level);

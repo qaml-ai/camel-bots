@@ -6,8 +6,8 @@ import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS, getMember, listRewards, setLeft } from "./store.ts";
 import { earnXp } from "./earn.ts";
 import { RESET_ALL, resetAll, rewardCommand, xpCommand } from "./admin.ts";
-import { healLater, healMember } from "./rewards.ts";
-import { startWalk, walk } from "./walk.ts";
+import { healLater, healMember, ROLE_PROBLEM } from "./rewards.ts";
+import { startWalk, walk, type Walk } from "./walk.ts";
 import { TOP, leaderboardCard, panelText, rankCard } from "./views.ts";
 
 const COMMANDS: Command[] = [
@@ -87,10 +87,13 @@ export default defineModule({
   },
 
   async recheck(guild, purpose, ctx, core) {
-    if (purpose !== "level-roles") return TEXT.recheckPost;
+    if (purpose !== ROLE_PROBLEM && purpose !== "timer:walk") return TEXT.recheckPost;
     const rewards = await listRewards(ctx, guild);
-    await startWalk(ctx, core, guild, { from: rewards[0]?.level ?? 0, take: [] });
-    return say(TEXT.rewardWalk, { rate: WALK_ROLES_A_RUN });
+    const stopped = await ctx.kv.get<Walk>(`leveling:walk:${guild}`);
+    await ctx.kv.delete(`leveling:role-problem:${guild}`);
+    if (!rewards.length && !stopped) return TEXT.recheckPost;
+    await startWalk(ctx, core, guild, { from: rewards[0]?.level ?? stopped!.from, take: [] });
+    return say(TEXT.recheckWalk, { rate: WALK_ROLES_A_RUN });
   },
 
   api: (ctx) => ({

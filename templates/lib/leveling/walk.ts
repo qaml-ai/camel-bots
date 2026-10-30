@@ -1,10 +1,9 @@
 // One resumable walk per server. It never puts roles in the shared moderation queue.
 import type { Ctx } from "camel-bots";
-import { isBusy } from "../core/index.ts";
 import { MIN_CALLS_LEFT, MIN_TIME_LEFT_MS, RAID_WAIT_MS, RESET_BATCH, RESET_BATCHES_A_RUN, WALK_MS, WALK_READS_A_RUN, WALK_ROLES_A_RUN, WALK_START_MS } from "./config.ts";
 import type { LevelingCore } from "./settings.ts";
-import { cleanBatch, countPendingXp, endReset, listRewards, setLeft, walkPage, zeroBatch } from "./store.ts";
-import { applyRoles } from "./rewards.ts";
+import { cleanBatch, countXp, listRewards, setLeft, walkPage, zeroBatch } from "./store.ts";
+import { applyRoles, leftGuild, saysWait } from "./rewards.ts";
 
 export type Walk = { phase: "zero" | "walk" | "clean"; reset: boolean; from: number; take: string[]; after: string };
 const key = (guild: string) => `leveling:walk:${guild}`;
@@ -14,7 +13,7 @@ const hasRoom = (core: LevelingCore) => core.callsLeft() >= MIN_CALLS_LEFT && co
 export async function startWalk(ctx: Ctx, core: LevelingCore, guild: string, options: { from: number; take: string[]; reset?: boolean }): Promise<void> {
   const before = await ctx.kv.get<Walk>(key(guild));
   const reset = options.reset || before?.reset || false;
-  const zero = options.reset ? await countPendingXp(ctx, guild) > 0 : before?.phase === "zero";
+  const zero = options.reset ? await countXp(ctx, guild) > 0 : before?.phase === "zero";
   const take = [...new Set([...(before?.take ?? []), ...options.take])];
   await ctx.kv.set(key(guild), {
     phase: zero ? "zero" : options.reset && !take.length ? "clean" : "walk", reset,
@@ -31,16 +30,11 @@ async function save(ctx: Ctx, core: LevelingCore, guild: string, state: Walk, wh
 export async function walk(ctx: Ctx, core: LevelingCore, guild: string): Promise<void> {
   const state = await ctx.kv.get<Walk>(key(guild));
   if (!state) return;
-  if (await core.raid.get(guild)) {
-    await arm(core, guild, RAID_WAIT_MS);
-    return;
-  }
   if (state.phase === "zero" || state.phase === "clean") {
     for (let batch = 0; batch < RESET_BATCHES_A_RUN && hasRoom(core); batch++) {
-      const count = state.phase === "zero" ? await zeroBatch(ctx, guild, true) : await cleanBatch(ctx, guild);
+      const count = state.phase === "zero" ? await zeroBatch(ctx, guild) : await cleanBatch(ctx, guild);
       if (count === RESET_BATCH) continue;
       if (state.phase === "clean") {
-        await endReset(ctx, guild);
         await ctx.kv.delete(key(guild));
         return;
       }
@@ -52,8 +46,13 @@ export async function walk(ctx: Ctx, core: LevelingCore, guild: string): Promise
     return;
   }
 
+  if (await core.raid.get(guild)) {
+    await arm(core, guild, RAID_WAIT_MS);
+    return;
+  }
   const rewards = await listRewards(ctx, guild);
   const settings = await core.settings(guild);
+  const verified = await core.module("verification")?.verifiedRole(guild);
   let reads = 0, changes = 0;
   while (reads < WALK_READS_A_RUN && changes < WALK_ROLES_A_RUN && hasRoom(core)) {
     const rows = await walkPage(ctx, guild, state.after, state.from, WALK_READS_A_RUN - reads);
@@ -73,6 +72,7 @@ export async function walk(ctx: Ctx, core: LevelingCore, guild: string): Promise
         const member = await core.member(guild, row.user_id);
         reads++;
         if (!member) await setLeft(ctx, guild, row.user_id, Date.now());
+        else if (verified && !state.reset && !member.roles.includes(verified)) { /* A reward must not get round the gate. */ }
         else {
           const result = await applyRoles(ctx, core, guild, row.user_id, row.level, settings.rewardMode, rewards, member.roles, state.take, WALK_ROLES_A_RUN - changes);
           changes += result.changed;
@@ -88,7 +88,11 @@ export async function walk(ctx: Ctx, core: LevelingCore, guild: string): Promise
           }
         }
       } catch (error) {
-        if (!isBusy(error)) throw error;
+        if (leftGuild(error)) {
+          await ctx.kv.delete(key(guild));
+          return;
+        }
+        if (!saysWait(error)) throw error;
         await save(ctx, core, guild, state);
         return;
       }

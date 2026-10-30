@@ -43,21 +43,24 @@ A jump across a fifth level or a reward level qualifies for that announcement ch
 
 - A level-up or staff XP change makes at most 5 role changes directly. Busy changes, overflow and raid holds use one
   `heal` timer per member, 60-120 seconds later. It reads their current level and real roles. During a raid it waits
-  5 minutes. A refused give leaves their old reward in place and shows `level-roles` on /settings.
+  5 minutes. A refused give leaves their old reward in place and shows Reward roles on /settings.
 - A reward change, a rewardMode change, or Recheck starts a server walk. It reads members in pages, with no total
-  cap. Each run makes at most 20 role changes or 300 member reads, with call and time budgets too, then waits a minute.
-  Raids pause it for 5 minutes. Busy retries the same member. A refusal ends the timer; fixing the role order and
-  pressing Recheck restarts it. A deleted role is removed from rewards and explained in the panel.
-- Reset zeros 20,000 rows inline, then at most five such batches per timer event. Old levels stay until the walk
+  cap. Each run makes at most 20 role changes or 150 member reads, with call and time budgets too, then waits a minute.
+  It stops starting work 8 seconds into the event. A very large server's Recheck can take a day or two.
+  Raids pause role work for 5 minutes. Busy retries the same member. A refusal ends the timer. Recheck or a later
+  success with that role restarts it. A deleted role is removed from rewards and explained in the panel.
+  With verification, walks skip unverified members unless taking roles back during a reset.
+- Reset zeros 20,000 rows inline, then at most three such batches per timer event. Old levels stay until the walk
   finishes taking rewards back. Cleanup clears old levels and deletes zero-XP rows in the same batch sizes. A member
-  who earns XP again keeps the new XP and the rewards their current level earns, even during zeroing. The confirmation says
-  whether XP was zeroed or is still being zeroed, plus the role rate. Timers cannot edit that private reply.
+  who earns XP after zeroing keeps the new XP and the rewards their current level earns. XP earned during zeroing
+  may be zeroed too. Zeroing and cleanup continue during raids. The confirmation says whether XP was zeroed or is
+  still being zeroed, plus the role rate. Timers cannot edit that private reply.
 - Walk state is `ctx.kv` at `leveling:walk:<guild>` (phase, reset, from, take, after). A new change merges with a walk
   in progress and restarts its cursor. A refused walk keeps its state for Recheck. Failed timers retry from the saved
   cursor; rereading real roles makes repeats safe. No sweep repair is needed.
 - Explicit removals pending a member heal are kept in `leveling:heal:<guild>:<user>`. A `leveling:role-problem:<guild>`
-  flag avoids clearing the same warning on every success. Role work never uses the shared queue. Only busy level-up
-  messages use it, as `say` jobs on the send lane.
+  flag holds the refused role's id so another role's success cannot clear its warning. Role work never uses the
+  shared queue. Only busy level-up messages use it, as `say` jobs on the send lane.
 
 ## For other modules
 
@@ -80,11 +83,9 @@ A jump across a fifth level or a reward level qualifies for that announcement ch
 | Queries and schema | `store.ts` |
 
 `leveling_members` has guild_id, user_id, name, xp, level, last_at, left_at, was_level, roles_at, no_xp and bonus.
-`leveling_rewards` has guild_id, level, role_id and role_name. The XP index includes only rows with left_at = 0.
-`leveling_resets` keeps guild_id and started_at while a reset is running. The XP upsert uses that timestamp to
-zero old XP before adding new earnings; later zeroing batches leave those earnings alone. This adds no message query.
-These tables have not shipped yet, so their four migrations are defined in place. After release, append a migration
-for schema changes; never edit a released one.
+`leveling_rewards` has guild_id, level, role_id and role_name. The XP index is (guild_id, xp desc, user_id), only
+for rows with left_at = 0. These tables have not shipped yet, so their three migrations are defined in place. After
+release, append a migration for schema changes; never edit a released one.
 
 ## What to test when
 
@@ -93,9 +94,9 @@ Run `tests/templates-leveling.test.ts` one file at a time with the repository's 
 | You change | Tests to update or inspect |
 | --- | --- |
 | Copy, settings or command names | Day-one small server, panel in one/two-module bots, reward-pick errors, announceLevels |
-| XP curve, cooldown or role flags | Math, three-query messages, role cache and pinned message query counts, rank/board |
-| Role rule, errors or limits | Every busy wording, refused give, Recheck, mode changes, hand-given roles, overflow heals |
-| Walk or reset | 6,001 members, high reward, raid/lane isolation, busy cursor, call/time/read bounds, 100k/250k resets |
+| XP curve, cooldown or role flags | Math, steeper curves, three-query messages, role cache and pinned message query counts, rank/board |
+| Role rule, errors or limits | Every busy wording, role-specific warnings and resumed walks, Recheck, mode changes, hand-given roles, overflow heals |
+| Walk or reset | 6,001 members, two walks under the action cap, high reward, raid/lane isolation, busy cursor, call/time/read bounds, 100k/250k resets and long names |
 | Membership handling | Leave/join, verification gate, absent reads, message restoring presence |
 | Public cards or names | Safe names, next reward, computed levels, paging, per-server ranks |
 | Schema | Seeded rows and partial index queries; the migration count in `tests/templates.test.ts` |

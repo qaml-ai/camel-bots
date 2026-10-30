@@ -4,6 +4,7 @@ import { TEXT } from "./config.ts";
 
 export const SETTINGS = {
   announce: { kind: "toggle", label: TEXT.settings.announce, default: true, help: TEXT.settings.announceHelp },
+  announceLevels: { kind: "choice", label: TEXT.settings.announceLevels, default: "every", choices: { every: TEXT.settings.every, five: TEXT.settings.five, rewards: TEXT.settings.rewards } },
   message: { kind: "text", label: TEXT.settings.message, default: TEXT.settings.messageDefault, max: 300, help: TEXT.settings.messageHelp },
   cooldown: { kind: "duration", label: TEXT.settings.cooldown, default: 60_000, min: 0, max: 3_600_000, help: TEXT.settings.cooldownHelp },
   xpMin: { kind: "number", label: TEXT.settings.xpMin, default: 15, min: 1, max: 1_000, integer: true },
@@ -14,7 +15,6 @@ export const SETTINGS = {
   bonusMultiplier: { kind: "number", label: TEXT.settings.multiplier, default: 2, min: 1, max: 10, help: TEXT.settings.multiplierHelp },
   ignoredChannels: { kind: "channels", label: TEXT.settings.ignoredChannels, channelTypes: ["text", "announcement"], help: TEXT.ignoredHelp },
   ignoredRoles: { kind: "roles", label: TEXT.settings.ignoredRoles, help: TEXT.settings.ignoredRolesHelp },
-  announceLevels: { kind: "choice", label: TEXT.settings.announceLevels, default: "every", choices: { every: TEXT.settings.every, five: TEXT.settings.five, rewards: TEXT.settings.rewards } },
 } as const satisfies Settings;
 
 export type LevelingCore = Core<typeof SETTINGS>;
