@@ -23,7 +23,7 @@ export const manifest = {
       thinking: "low",                          // optional: off | minimal | low | medium | high
       builtins: ["web"],                        // optional: web (search + fetch), code (js_exec), files (file tools), images
       tools: ["lookup_order"],                  // optional: which of the bot's tools; all of them by default
-      limits: { maxSeconds: 300, maxUsd: 0.25 }, // optional: per turn
+      limits: { maxSeconds: 300, maxUsd: 0.25, contextTokens: 30_000 }, // optional: per turn
     },
   },
 } satisfies Manifest;
@@ -291,6 +291,7 @@ released version. JSON-RPC is answered statelessly with the SDK's `answerMcp`.
 | --- | --- | --- |
 | A turn's time | the agent's `limits.maxSeconds`: 600 s by default, 1,800 s at most (a camelRun run limit) | the turn ends after its current step: `phase: "done"`, `stopped: "time"`, the text so far |
 | A turn's spend | `limits.maxUsd` (or `send`'s `maxUsd`, lower only): a quarter of the daily budget by default | `stopped: "budget"` |
+| A model request's context | `limits.contextTokens`: an integer from 20,000 to 1,000,000; camel's default when left out | older context is summarized to keep each model request within the limit |
 | A bot's day | `AI_DAILY_USD` ($1), or its owner's own (`users.ai_daily_usd`, `scripts/ops.ts budget`), shared by `ctx.ai` and agents: camelRun's end-user credits keep it (the owner's bucket `bot:<id>`, src/app/credits.ts), and `bot_ai_spend` is only the dashboard's record | before a turn: `send` throws; mid-turn: `stopped: "budget"`; camelRun holds credit before each model call, so turns at once stop at the line |
 | A bot's decisions | `DECIDE_DAILY_USD` ($0.25) in `decide:<id>`; no owner override or paid spend | `ctx.decide` uses this first, then the bot's normal AI wallet; previews and heal replays keep their payer |
 | Turns per bot | 4 running or queued, across its agents | `send` throws `This bot has 4 agent turns running; try again when one ends` |

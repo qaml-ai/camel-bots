@@ -91,6 +91,7 @@ test("1, 3. The manifest: listen, speak, autoJoin, wake words, addressed message
     const agent = manifest.agents?.voice;
     assert.equal(agent?.thinking, "off");
     assert.deepEqual(agent?.builtins, ["web"]);
+    assert.deepEqual(agent?.limits, { maxSeconds: 60, maxUsd: 0.05, contextTokens: 20_000 });
     assert.deepEqual([...agent!.tools!].sort(), ["forget", "keep_score", "leave_call", "post_in_chat", "recall", "remember", "server_info"]);
     assert.equal(Object.keys(manifest.agents ?? {})[0], "voice");
   } finally { rig.close(); }

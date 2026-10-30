@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { BundleError, bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
 import { PRELUDE, fetchedName } from "../src/runtime/run.ts";
+import { BotManifestSchema } from "../src/runtime/bundle.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
 import type { BotEvent, BotHost, BotVersion, DecisionItem, MessageEvent, ScheduleEvent, SqlRow } from "../src/types.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
@@ -1839,22 +1840,39 @@ test("a tool event runs its tool with the call, and its result is the outcome's"
 test("bundling checks the tools export and the manifest's agents", { skip, timeout: 30_000 }, async () => {
   const handlers = "export default { async message() {} };";
   const agent = (extra: string) => `export const manifest = { agents: { support: { instructions: "Help.", ${extra} } } };`;
-  const ok = await version(`${agent(`builtins: ["web"], tools: ["lookup"], limits: { maxSeconds: 120, maxUsd: 0.1 }`)}
+  const ok = await version(`${agent(`builtins: ["web"], tools: ["lookup"], limits: { maxSeconds: 120, maxUsd: 0.1, contextTokens: 30_000 }`)}
     export const tools = { lookup: { description: "Find", input: { type: "object" }, run() {} } };
     ${handlers}`);
-  assert.deepEqual(ok.manifest.agents, { support: { instructions: "Help.", builtins: ["web"], tools: ["lookup"], limits: { maxSeconds: 120, maxUsd: 0.1 } } });
+  assert.deepEqual(ok.manifest.agents, { support: { instructions: "Help.", builtins: ["web"], tools: ["lookup"], limits: { maxSeconds: 120, maxUsd: 0.1, contextTokens: 30_000 } } });
   const refused = async (source: string, pattern: RegExp) => {
     await assert.rejects(bundleBot({ "bot.ts": source }, "bot.ts", { pool }), pattern);
   };
   await refused(`${agent(`tools: ["nope"]`)} ${handlers}`, /the bot has no tool nope/);
   await refused(`${agent(`builtins: ["shell"]`)} ${handlers}`, /manifest\.agents\.support\.builtins/);
   await refused(`${agent(`limits: { maxSeconds: 5000 }`)} ${handlers}`, /maxSeconds/);
+  await refused(`${agent(`limits: { contextTokens: 19_999 }`)} ${handlers}`, /manifest\.agents\.support\.limits\.contextTokens/);
   await refused(`export const manifest = { agents: { Support: { instructions: "x" } } }; ${handlers}`, /Invalid manifest/);
   await refused(`export const tools = { lookup: { description: "x", input: { type: "string" }, run() {} } }; ${handlers}`, /tools\.lookup\.input: must be a JSON Schema for an object/);
   await refused(`export const tools = { Lookup: { description: "x", input: { type: "object" }, run() {} } }; ${handlers}`, /tools\.Lookup: a tool's name/);
   await refused(`export const tools = { lookup: { description: "x", input: { type: "object" } } }; ${handlers}`, /must be an object with a run function/);
   await refused(`export const tools = { lookup: { description: "x", input: { type: "object" }, timeoutMs: 999999, run() {} } }; ${handlers}`, /timeoutMs/);
   await refused(`export const manifest = { tools: [] }; ${handlers}`, /Invalid manifest/);
+});
+
+test("agent context limits are optional integers from 20,000 to 1,000,000", () => {
+  for (const limits of [undefined, {}, { maxSeconds: 120, maxUsd: 0.1 }]) {
+    const manifest = { agents: { support: { instructions: "Help.", ...(limits === undefined ? {} : { limits }) } } };
+    assert.deepEqual(BotManifestSchema.parse(manifest), manifest, "no default context limit is added");
+  }
+  for (const contextTokens of [20_000, 20_001, 30_000, 1_000_000]) {
+    const manifest = { agents: { support: { instructions: "Help.", limits: { contextTokens } } } };
+    assert.deepEqual(BotManifestSchema.parse(manifest), manifest, String(contextTokens));
+  }
+  for (const contextTokens of [0, -1, 19_999, 20_000.5, 1_000_001, NaN, Infinity, -Infinity, null, "30000", true]) {
+    const parsed = BotManifestSchema.safeParse({ agents: { support: { instructions: "Help.", limits: { contextTokens } } } });
+    assert.equal(parsed.success, false, String(contextTokens));
+    assert.deepEqual(parsed.error!.issues.map(issue => issue.path), [["agents", "support", "limits", "contextTokens"]], String(contextTokens));
+  }
 });
 
 test("server reads and acts through the host: listChannels, memberPermissions, leaveServer, moveMember", { skip, timeout: 30_000 }, async () => {

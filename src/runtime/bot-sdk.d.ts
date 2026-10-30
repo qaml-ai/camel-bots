@@ -1677,7 +1677,12 @@ declare module "camel-bots" {
     builtins?: Array<"web" | "code" | "files" | "images">;
     tools?: string[];
     /** Per turn: maxSeconds 30-1,800 (600 by default), maxUsd. */
-    limits?: { maxSeconds?: number; maxUsd?: number };
+    limits?: {
+      maxSeconds?: number;
+      maxUsd?: number;
+      /** the most tokens of context a model request in this agent's turns keeps; older context is summarized. 20,000 to 1,000,000; default: camel's */
+      contextTokens?: number;
+    };
   }
 
   export interface CommandOption {

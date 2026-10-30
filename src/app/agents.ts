@@ -262,7 +262,11 @@ export class BotAgents {
       builtins: [...builtins.has("web") ? BUILTINS.web : [], ...builtins.has("images") ? BUILTINS.images : []],
       codeMode: builtins.has("code"),
       fileTools: builtins.has("files"),
-      runLimits: { maxSeconds: config.limits?.maxSeconds ?? TURN_LIMITS.defaultMaxSeconds },
+      runLimits: {
+        maxSeconds: config.limits?.maxSeconds ?? TURN_LIMITS.defaultMaxSeconds,
+        // Omit it when unset so existing bots keep the same definition revision.
+        ...(config.limits?.contextTokens !== undefined ? { contextTokens: config.limits.contextTokens } : {}),
+      },
       mcpServers: tools.length && this.options.publicUrl ? [{
         name: "bot", url: new URL(toolsPath(bot), this.options.publicUrl).toString(), auth: { type: "runtime" as const },
         audience: toolsAudience(tenant, bot, this.options.publicUrl),

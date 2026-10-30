@@ -214,6 +214,39 @@ test("how a turn reads: its end from the request's record, its text and status f
   assert.deepEqual(["web_search", "js_exec", "grep", "bot__lookup_order"].map(name => toolStatus(name, {})), ["🔎 searching the web", "⚙️ running code", "📄 working with files", "🛠 lookup_order"]);
 });
 
+test("contextTokens reaches the definition only when set; an omitted cap keeps a live definition's body and revision", { skip, timeout: 120_000 }, async () => {
+  const { a, camelRun, version } = await setup();
+  const manifest = version.manifest;
+  const config = manifest.agents!.support!;
+  const key = a.agents.definitionKey(BOT, "support");
+  const definition = camelRun.definitions.get(key)!;
+  // The pre-change runLimits shape: seed an existing live revision, then prepare it with the new code.
+  const legacyBody = { ...definition.body, runLimits: { maxSeconds: 300 } };
+  camelRun.definitions.set(key, { ...definition, revision: 7, body: legacyBody });
+  for (const limits of [config.limits, { ...config.limits, contextTokens: undefined }]) {
+    await a.agents.prepare(BOT, "support", { ...manifest, agents: { support: { ...config, limits } } });
+    const unchanged = camelRun.definitions.get(key)!;
+    assert.equal(JSON.stringify(unchanged.body), JSON.stringify(legacyBody));
+    assert.equal(unchanged.revision, 7, "an unset cap must not churn a live definition's revision");
+    assert.equal(Object.hasOwn(unchanged.body.runLimits, "contextTokens"), false);
+  }
+
+  const capped = { ...manifest, agents: { support: { ...config, limits: { ...config.limits, contextTokens: 30_000 } } } };
+  await a.agents.prepare(BOT, "support", capped);
+  assert.deepEqual(camelRun.definitions.get(key)!.body, { ...legacyBody, runLimits: { maxSeconds: 300, contextTokens: 30_000 } });
+  assert.equal(camelRun.definitions.get(key)!.revision, 8);
+  await a.agents.prepare(BOT, "support", capped);
+  assert.equal(camelRun.definitions.get(key)!.revision, 8, "the same cap keeps its revision");
+
+  await a.agents.prepare(BOT, "support", manifest);
+  assert.equal(JSON.stringify(camelRun.definitions.get(key)!.body), JSON.stringify(legacyBody), "removing the cap restores the legacy definition");
+  for (const limits of [undefined, {}, { contextTokens: 20_000 }]) {
+    await a.agents.prepare(BOT, "support", { ...manifest, agents: { support: { ...config, limits } } });
+    const runLimits = camelRun.definitions.get(key)!.body.runLimits;
+    assert.deepEqual(runLimits, limits?.contextTokens === undefined ? { maxSeconds: 600 } : { maxSeconds: 600, contextTokens: 20_000 });
+  }
+});
+
 test("a support agent turn: streamed into a reply, a bot tool through MCP, the agent handler once, its cost", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   const { camelRun, rest, a } = env;

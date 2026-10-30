@@ -1422,7 +1422,12 @@ export interface BotAgentConfig {
   builtins?: Array<"web" | "code" | "files" | "images">;
   /** Which of the bot's tools it may call; all of them when left out. */
   tools?: string[];
-  limits?: { maxSeconds?: number; maxUsd?: number };
+  limits?: {
+    maxSeconds?: number;
+    maxUsd?: number;
+    /** the most tokens of context a model request in this agent's turns keeps; older context is summarized. 20,000 to 1,000,000; default: camel's */
+    contextTokens?: number;
+  };
 }
 
 export interface BotToolSpec {

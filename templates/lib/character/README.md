@@ -182,10 +182,11 @@ its fresh start after 30 days, a restart, or 30 days idle. The bot's owner can r
 It reads every message (`messageEvents` stays "all"): chat channels, its name anywhere, follow-ups, join-ins and
 "people are around" need them. It asks servers for nothing beyond reading and sending messages, reactions and commands.
 
+The agent keeps each model request within `CONTEXT_TOKENS` (30,000) tokens by summarizing older context. Conversations
+still start fresh after `FRESH_DAYS` (30) days or `FRESH_START_TURNS` (300) turns; saved notes stay.
+
 ## Platform gaps
 
-- **Context size.** An agent can't set camelRun's `runLimits.contextTokens` yet (`CONTEXT_TOKENS` waits for it), so a
-  conversation also starts fresh after `FRESH_START_TURNS` (300) turns. Ask: `limits.contextTokens` on `AgentConfig`.
 - **Other send errors have no code**: `converse.ts` reads camel's words for turns running or a refused send. Daily
   credit has `error.limit: "day"`; an agent event's `error.limit: "turn"` never rests the bot. Words remain the fallback
   on older platforms.

@@ -48,14 +48,14 @@ export const PICTURE_CAPS = { person: 5, server: 40 } as const;
 /** The founder's reply cap: what Replies a day starts at in every server. */
 export const DAILY_REPLIES = 800;
 
-/** Each conversation's context, in tokens, once the platform takes it (README.md, "Platform gaps"). */
-export const CONTEXT_TOKENS = 30_000;
 /** A conversation starts fresh after this many days (notes stay). */
 export const FRESH_DAYS = 30;
-/** Until the platform takes CONTEXT_TOKENS: a conversation also starts fresh after this many turns. */
+/** A conversation also starts fresh after this many turns (notes stay). */
 export const FRESH_START_TURNS = 300;
 /** A turn's limits: a chat answer, a search or one picture. */
 export const TURN_LIMITS = { maxSeconds: 90, maxUsd: 0.1 } as const;
+/** Keep long chats within 30,000 context tokens by summarizing older messages. */
+export const CONTEXT_TOKENS = 30_000;
 /** Notes a person has in one place, and each note's length. 25 is what the memories card shows. */
 export const NOTE_LIMITS = { perPerson: 25, characters: 120 } as const;
 
