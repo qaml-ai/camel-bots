@@ -70,9 +70,12 @@ export default defineModule({
     if (action === "leave") return leaveClick(event, ctx, core, guild, number);
     if (action === "results") return resultsClick(event, ctx, guild, number);
     if (action === "claim") return claimClick(event, ctx, core, guild, number);
-    // Cancel it and Cancel giveaway sit only on private replies to a staff command, which only that staff member sees.
-    if (action === "ask-cancel") return askCancel(ctx, core, guild, number);
-    if (action === "cancel") return confirmCancel(event, ctx, core, guild, number);
+    // Cancel it and Cancel giveaway sit only on private replies to a staff command, but anyone can send their ids.
+    if (action === "ask-cancel" || action === "cancel") {
+      if (!(await core.isStaff(guild, event.user.id))) return ctx.reply(privately(TEXT.notStaff));
+      if (action === "ask-cancel") return askCancel(ctx, core, guild, number);
+      return confirmCancel(event, ctx, core, guild, number);
+    }
   },
 
   async timer(timer, ctx, core) {

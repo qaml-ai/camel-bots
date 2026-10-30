@@ -135,3 +135,25 @@ test("S3 the host's claim notice, slowed down by Discord, is tried again and not
     assert.ok(!sentText(slow!).includes("claimed"));
   } finally { rig.close(); }
 });
+
+test("N3 the Cancel buttons check for staff: a member sending their ids is refused and nothing is cancelled", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    const { post } = await start(rig, { duration: "1d" });
+    ok(await rig.click("giveaways:join:1", { messageId: post, user: cy }));
+    const asked = await rig.click("giveaways:ask-cancel:1", { user: bo });
+    assert.match(said(asked), /^Only staff can run giveaways\./m);
+    assert.ok(!asked.actions.some(action => "message" in action && components(action.message).some(item => item.customId === "giveaways:cancel:1")), "no confirm button for Bo");
+    const cancelled = await rig.click("giveaways:cancel:1", { messageId: post, user: bo });
+    assert.match(said(cancelled), /^Only staff can run giveaways\./m);
+    assert.equal(giveaway(rig).status, "running");
+    assert.equal(rig.query("select * from giveaways_entries").length, 1, "the entries stay");
+    assert.ok(timers(rig).some(t => t.kind === "end"), "the end timer stays");
+    assert.equal(edits(cancelled).length, 0, "the post isn't touched");
+    // Staff (Ada, the owner) still can.
+    const confirm = await rig.click("giveaways:ask-cancel:1");
+    assert.ok(confirm.actions.some(action => "message" in action && components(action.message).some(item => item.customId === "giveaways:cancel:1")));
+    assert.match(said(await rig.click("giveaways:cancel:1")), /Giveaway #1 is cancelled\./);
+    assert.equal(giveaway(rig).status, "cancelled");
+  } finally { rig.close(); }
+});
