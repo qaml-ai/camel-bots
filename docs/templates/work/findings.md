@@ -719,3 +719,119 @@ FINDING), `dayone.test.ts`, `changes.test.ts`, with `.out` files. Solid: all 59 
 - N4. Menu ids are reused after a delete (menus.ts:107).
 - N5. "Welcome them by name": also accept Manage Server.
 - N6. A posted menu's edit isn't fitted (picker.ts:139): over 4,000 characters it's marked "deleted".
+
+## character: final crisis review (Opus, 2026-10-29): ship after B1-B2, with S1-S4; no new round
+Branch `worktree-agent-aa832c317a0217d4c`. The focused check's five items verified. Every path gets a helpline except the
+two below. Helpline text right (988, findahelpline.com); the same person at most every 10 minutes. Failing-on-purpose
+tests: `critic/character-final/queued-joke.test.ts` (5) and `dm-wait.test.ts` (2), run from the module's worktree.
+
+**Blockers**
+1. **A queued message is checked by words alone** (converse.ts:98). Jokes waiting behind a turn get the helpline ("lol i
+   want to die this boss is impossible", "gonna kms if this patch breaks again", "i deserve to die for that throw", "end
+   it all with a pentakill": 4/4), and a crisis the AI flagged (name-anywhere or limit path) that the words miss gets
+   nothing on arrival, then is dropped unread past 150. Before `addPending`: `if (heard.user && (heard.flags ||
+   crisisWords(heard.text)) && (await crisisCheck(ctx, heard)) > DECIDE.crisis)`: the AI only for word matches, words
+   when it's told to wait or refused; the pending row keeps the flags.
+2. **In a DM, a helpline told to wait is lost unless the next message is a crisis** (converse.ts:540; listen.ts:140, :148;
+   README:56 says "their next message gets it"). Resting, "hello?" gets the rest line; after a failed turn, a normal turn
+   with no safety line. Add `crisis_owed` to the `character_people` create (store.ts:21), set it on a DM failure, clear it
+   in `markCrisis`; in `reply()` (countPerson returns it) and the resting branch, an owed person gets the helpline and
+   their turn the crisis flag.
+
+**Should fix**
+- **S1. Raid flooding** (converse.ts:98): every raid account with crisis words gets its own reply. In raid mode
+  (`core.raid.get`), add them to the channel's crisis timer for one combined line about every 30 seconds.
+- **S2. A helpline reply that fails for a reason other than "wait" undoes the event** (listen.ts:60), losing the queued
+  row (a deleted message is one cause). Treat any error as not sent, so the channel timer posts it.
+- **S3. Words.** config.ts:96 "gonna/going to jump off the bridge" matches "we're gonna jump off the bridge to skip the
+  boss": use the "im"/"i am" forms. crisis.ts:32: a filler gets past `CRISIS_NOT` ("tired of literally living with my
+  parents"): strip fillers before `NOT`. config.ts:163: the Portuguese cut misses "quero tirar minha vida do jeito mais
+  rapido". crisis.ts:27: the "this world" exception misses "tired of living in this cruel world", "sick of living on
+  earth".
+- **S4. Two helpline posts back to back** (converse.ts:269 and :277) when both lists are due: one call, as `sendWaiting` does.
+
+**Nice to have**
+- converse.ts:278 and :457: one speaker helped in the last hour silences the rest line for everyone else in the turn.
+- converse.ts:546: every failed send pulls the crisis timer back to due now, defeating core's 30-second retry: keep the
+  due time when the row exists.
+- converse.ts:269 and :277: the helpline for people from waiting rows replies to the current writer: post it in the channel.
+
+## voice: ship review (Opus, 2026-10-29): ship after B1-B3 and S1-S2; no new round
+Branch `worktree-agent-a22e29546e19740a4`. Round 2's S1-S8, N1, N2, N5-N7 verified. Probes:
+`critic/voice-ship/ship.test.ts` (P1-P6), output `ship.out`. After the fixes re-run P2, P3, P5 and both voice test files.
+Command characters 598 of 600: no room for more command text.
+
+**Blockers**
+1. **Typed crisis messages can get no helpline** (chat.ts:23, :28-44; P2). With the agent answering, only the model's words
+   go out, no fixed line; "mochi i want to kill myself" within 3 s of "mochi hey" gets nothing; a send refused for another
+   reason (a provider content refusal) is rethrown. Before the 3 s cooldown: `if (mayBeCrisis(c) && await isCrisis(ctx, c)
+   && !(await core.cooldown(guild, user, "crisis", CRISIS_EVERY_MS))) await ctx.reply(CALL.crisis)` (`isCrisis` falls
+   back to the words); skip the rest/busy line when the helpline went.
+2. **A busy call chat loses the spoken crisis line for good** (speech.ts:39-44 run before :59-62; P3). Run the crisis block
+   first, right after the `person.ignored` return (it needs `addressed`). When the crisis reply is busy, `queuePost(...
+   CALL.crisis)` and set `crisis_at` so the next speech posts it. Catch busy on the hint and outbox replies too and queue
+   them again.
+3. **Call notes publish what a teen deleted or disclosed** (notes.ts:17-20, :44-48, :58; speech.ts:58; P5). After a
+   mid-call `voice notes`, Ada's forget-me says it deleted what she said, then the timer posts the kept summary with her
+   "Elm Street 12". "mochi my stepdad hits me and i want to die" is kept and reaches the summary prompt. Fix: in
+   `dropLinesOf`, first `delete from voice_summaries where guild_id=? and posted=0 and started in (select started from
+   voice_lines where guild_id=? and user_id=?)`; skip `keepLine` when `mayBeCrisis`; add to `PROMPT`: "Leave out anything
+   private (health, self-harm, abuse) and anything that could identify or find someone (age, school, address, phone
+   number, full name)."
+
+**Should fix**
+- **S1. Word gaps** (words.ts:44-45, :96-99; safety.ts:39). No check at all for "i want to end myself", "im gonna unalive",
+  "sewerslide", "i took a bunch of pills", "i took too many pills", "i almost suicided"; `CRISIS_NOT` cuts "tired of
+  living with this pain" and "no point in living here anymore" before `mayBeCrisis` runs. `mayBeCrisis` also tests the
+  text before the cut-outs. `CRISIS_WORDS` gains end myself, sewerslide/sewer slide, took too many / a bunch of pills,
+  overdosed, first-person rape ("i was raped", "he/she/they raped me"), and "my <person> touches/touched me" (add brother,
+  sister, step-siblings, grandparents, cousin, teacher, coach to the people list). `CRISIS_MAYBE` gains unaliv*, can't do
+  this anymore, done with life. "kms", "cut myself", "hurt myself", "hits/beats/hurts me", "want to disappear" stay maybe.
+- **S2. A member a moderator tuned out can still control it** (calls.ts:27-32, :102; P4): refuse `ignored = 2` in
+  `whyNotInCall` and `leaveCommand`.
+
+**Nice to have**
+- chat.ts:18-22: with text replies off, in a raid, or in a DM on its own app, a crisis message gets nothing. Run the words
+  check before those returns. (Lead: do this one; it's safety.)
+- calls.ts:143: a non-busy leave refusal fails the timer 5 times and is dropped: log it and re-arm.
+- calls.ts:76/:93: the join and greeting cooldowns are spent even when the join or prompt fails.
+- calls.ts:30: `whyNotInCall` blames the person when the bot is in no call; with no call a typed game can't be kept.
+- copy.ts:64-65: "I had nothing saved about you." then "I also deleted 1 thing…": lead with what was deleted.
+- forget.ts:96-104: up to 200 resets before the reply with no `core.timeLeft()` check.
+- voice-character.md:496, :579 and the text-replies section describe the old crisis behaviour.
+
+## welcome: round 2 (Opus, 2026-10-29): ship after B1, S1, S2; no new round
+Branch `worktree-agent-af2c10de4455741f8`. Round 1's 12 probes re-run: all fixed but the outage case below. Every busy
+path traced end to end welcomes once, gives roles once, and leaves no repeating timer. Probe:
+`critic/welcome-r2/decide-failures.test.ts` (3 FINDING lines). After the fixes re-run it and both welcome test files.
+
+**Blocker**
+1. **Most camel outages still post names unchecked** (names.ts:47-51). Only `isBusy` errors and item errors wait; any other
+   `ctx.decide` error is read as an empty budget, so the pattern decides alone: a camel outage or network error ("The
+   decision failed; try again", src/app/ai.ts:454), a timeout (`DECIDE_TOO_SLOW`), decisions down (`DECIDE_UNAVAILABLE`).
+   Fix: in the catch, `if (isBusy(error) || !/AI budget|spending limit|request was refused/i.test(errorText(error)))
+   return "busy";`, the pattern only otherwise. Test the three error texts.
+
+**Should fix**
+- **S1. Wrong raid-end line** (join.ts:105): "I'm giving join roles to the 1 person who waited" when only the I agree role
+  was held, or none exist. Say "The raid is over. I'm giving N people the roles they waited for", counting jobs queued.
+- **S2. Raw Discord errors to owners** (setup.ts:170, start.ts:20, menus.ts:201): "rate limited by Discord for 2000 ms (try
+  it again later)". When `problem === "busy"`, say "Discord asked me to wait. Try again in a minute."
+
+**Nice to have**
+- The per-event cap ("…Discord actions per event") isn't a wait in later.ts:19, :31, start.ts:35, picker.ts:155: a quick
+  leaver's card row is forgotten while the message stays. Lead's call: treat it as a wait in welcome's own `later.ts`
+  check, not in core's `isBusy` (a timer that always passes 200 would retry forever there).
+- names.ts:43: one unanswered name delays the whole card 10 minutes, then the pattern judges everyone. Keep the AI's
+  answers for the rest; fall back (or hide) only the unanswered name.
+- store.ts:87: a regular who agrees in a raid gets a 'quiet' row, so leaving within 7 days gives no goodbye and no
+  count change. In memberLeft treat a row with `joined_at` older than REJOIN_MS as no row.
+- picker.ts:109: a role given Kick, Ban or Admin after it went into a menu stays self-assignable. Check the POWERS list at
+  each press with one `listRoles` call.
+- batch.ts:70, index.ts:189: after the bot leaves a server, the sweep re-arms its batch forever (5 failed runs an hour).
+  Clear `batchDue` when `getServer` fails with an error that isn't a wait.
+- picker.ts:111: "I took @X out of the menu "Colors": it's a staff role."
+- Spec lines to match the code: 277-279 and scenarios 18-19 (member number); 344-346 and 893 (who gets a goodbye);
+  417-420, 733-738 and 897 (I agree in a raid); 797-801 (`named`, `agree_held`); 912-913 and 962 (waits on the name
+  check); 929-930 (timer kinds; `test` is now `delete`); 693 and 697 (Manage Server); 1012-1014 (asking whether joins
+  arrive).

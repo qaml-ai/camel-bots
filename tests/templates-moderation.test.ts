@@ -1,416 +1,834 @@
-// The moderation template (templates/lib/moderation): its catalog entry checks clean alone and with leveling; its
-// commands need their Discord permissions and do what they say; warnings add up the ladder and expire; automod's cheap
-// rules and its AI check catch, delete, warn and log, let staff be, and STOP leveling; servers stay apart; a mod log
-// that can't be posted to breaks nothing. Run through the real runtime as a preview runs a bot (tests/template-harness.ts).
+// The moderation template (templates/lib/moderation, docs/templates/moderation.md): its acceptance scenarios (§13),
+// run through the real runtime as a preview runs a bot (tests/template-harness.ts). Numbers in test names are the
+// spec's scenario numbers. The rig (people, messages, what to read back) is in templates-moderation-rig.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
-import { assembleTemplate } from "../src/templates/assemble.ts";
-import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { missingPermissions } from "../src/discord/commands.ts";
-import type { BotHost, DecisionItem, FetchedMessage } from "../src/types.ts";
-import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
+import type { BotHost, DecisionItem } from "../src/types.ts";
+import { BOT, checkBot, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import {
+  A, ADA, ALERTS, all, B, BO, C, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, fireTimers, HOUR, jobs, MEMBER, message, MODERATOR, newAccount,
+  NSFW, notes, ok, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Person, type Sent,
+} from "./templates-moderation-rig.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
-test.after(() => pool.close());
+// ── The catalog entry ──
 
-const ADA = { id: IDS.ada, name: "Ada" }; // the test server's owner
-const BO = { id: IDS.bo, name: "Bo" };
-const CY = { id: IDS.cy, name: "Cy" };
-/** The preview's test roles (src/app/preview.ts PREVIEW_ROLES): Moderator above Member. */
-const MODERATOR = "100000000000000011";
-const MEMBER = "100000000000000012";
-const LOG = IDS.spam;
-
-// The harness's preview host reads no history and never refuses a ban: these tests give it both.
-const history: FetchedMessage[] = [];
-const refusals = new Map<string, string>();
-const host = RecordingDiscordHost.prototype as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
-for (const method of ["kick", "ban", "unban", "timeout", "deleteMessage"]) {
-  const real = host[method]!;
-  host[method] = async function (this: unknown, ...args: unknown[]) {
-    const refusal = refusals.get(method);
-    if (refusal) throw new Error(refusal);
-    return real.apply(this, args);
-  };
-}
-const realFetch = host.fetchMessages!;
-host.fetchMessages = async function (this: unknown, ...args: unknown[]) {
-  await realFetch.apply(this, args);
-  return history.filter(message => message.id);
-};
-test.afterEach(() => { history.length = 0; refusals.clear(); });
-
-/** A message id from `ago` ms ago, as Discord makes them. */
-const snowflake = (ago: number) => ((BigInt(Date.now() - ago - 1_420_070_400_000) << 22n) + BigInt(Math.floor(Math.random() * 4000))).toString();
-const fetched = (author: { id: string; name: string }, content: string, ago: number, bot = false): FetchedMessage =>
-  ({ id: snowflake(ago), content, author: { ...author, avatar: "", bot }, at: Date.now() - ago });
-
-const calls = (run: Run, method: string) => run.calls.filter(call => call.method === method);
-const logged = (run: Run) => calls(run, "send").filter(call => call.args[0] === LOG).map(call => (call.args[1] as { embeds: Array<{ title: string; description: string }> }).embeds[0]!);
-const deleted = (run: Run) => calls(run, "deleteMessage").length;
-const dmText = (run: Run) => calls(run, "dm").map(call => String(call.args[1])).join("\n");
-/** The text of a run's last reply (a command's answer; the mod log's sends come after it), or its last edit's. */
-const reply = (run: Run) => {
-  const answered = run.actions.filter(action => action.type === "reply").at(-1);
-  return answered && "message" in answered ? textOf(answered.message) : textOf(lastMessage(run));
-};
-const warnings = (rig: TemplateRig, guild: string, user: string) => rig.query<{ id: number; rule: string; moderator_id: string }>("select id, rule, moderator_id from moderation_warnings where guild_id = ? and user_id = ? order by id", guild, user);
-/** Moderation's settings in a server, stored as /settings stores them. */
-const setModeration = (rig: TemplateRig, guild: string, values: Record<string, unknown>) =>
-  rig.exec("insert into core_settings (guild, module, value) values (?, 'moderation', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(values));
-
-/** A rig with core's tables made (by /help) and the mod log set in server A. */
-async function rigWith(ids: string[], settings: Record<string, unknown> = {}): Promise<TemplateRig> {
-  const rig = await TemplateRig.start(ids, pool);
-  await rig.command("help");
-  setModeration(rig, IDS.guildA, { logChannel: LOG, ...settings });
-  return rig;
-}
-
-/** ctx.decide answering every message with these scores (noul: a probability; harassment: a level of 0-3). */
-function decideWith(rig: TemplateRig, scores: Record<string, number>, asked: DecisionItem[] = []): DecisionItem[] {
-  rig.decide = (async request => {
-    const answer = (item: DecisionItem) => {
-      asked.push(item);
-      return { answers: Object.fromEntries(Object.entries(item.questions).map(([id, question]) => [id, question.type === "score"
-        ? { type: "score" as const, score: scores[id] ?? 0, confidence: 0.9, probabilities: [] }
-        : { type: "noul" as const, noul: scores[id] ?? 0.01 }])) };
-    };
-    return "items" in request ? { results: request.items.map(answer) } : answer(request);
-  }) as BotHost["decide"];
-  return asked;
-}
-
-test("the catalog entry checks clean, alone and with leveling: no problems, no warnings; its size and typecheck time", { skip, timeout: 120_000 }, async () => {
+test("the catalog entry checks clean alone and with leveling: no problems, no warnings; its size, commands and typecheck time", { skip, timeout: 180_000 }, async () => {
   for (const ids of [["moderation"], ["moderation", "leveling"]]) {
     const { files, problems, modules } = await assembleTemplate(ids);
     assert.deepEqual(problems, []);
     assert.equal(modules[0], "moderation", "moderation comes first: it can STOP a message");
-    assert.match(files["NOTES.md"]!, /\*\*Moderation\*\* \(`lib\/moderation\/`\)[\s\S]*Commands: `mod warn`, `mod warnings`/);
     const checked = await checkBot(files, { pool });
     assert.deepEqual(checked.problems, [], `${ids}: problems`);
     assert.deepEqual(checked.warnings, [], `${ids}: warnings`);
     assert.ok(checked.commands!.characters <= checked.commands!.limits.characters);
-    console.log(JSON.stringify({ template: ids.join("+"), files: Object.keys(files).length, sourceBytes: checked.sourceBytes, bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: checked.commands }));
+    const manifest = checked.manifest!;
+    assert.equal(manifest.manageChannels, undefined, "35a: no Manage Channels and Manage Roles: the bot doesn't lock channels");
+    assert.equal(manifest.mentionRoles, undefined, "ROLE_PINGS is off: the bot never asks to mention roles");
+    console.log(JSON.stringify({ template: ids.join("+"), bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: checked.commands }));
   }
 });
 
-test("commands: each needs its Discord permission (Alex, with none, is refused them all); the owner's do what they say, privately, and are logged", { skip, timeout: 60_000 }, async () => {
-  const rig = await rigWith(["moderation"]);
+// ── Code checks and the hot path ──
+
+test("1, 2: a scam link is deleted with STOP, they're timed out 1 day, told, DMed, carded; their other messages of 10 minutes go too, bulk per channel", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation", "leveling"]);
   try {
-    // A bot of moderation alone has its commands without the group (COMMAND_NAMES); core's are /settings and /help.
-    const mod = (rig.version.manifest.commands ?? []).filter(command => command.name !== "settings" && command.name !== "help");
-    const needs = Object.fromEntries(mod.map(command => [command.name, missingPermissions(command, { permissions: "0" } as never)]));
-    assert.deepEqual(needs, {
-      warn: ["Timeout Members"], warnings: ["Timeout Members"], unwarn: ["Timeout Members"], timeout: ["Timeout Members"],
-      kick: ["Kick Members"], ban: ["Ban Members"], unban: ["Ban Members"], purge: ["Manage Messages"],
-    });
-    assert.ok(mod.every(command => command.ephemeral));
-
-    const warned = await rig.command("warn", { member: IDS.bo, reason: "spamming" });
-    assert.equal(warned.outcome.ok, true, warned.outcome.error);
-    assert.equal(reply(warned), `Warned <@${IDS.bo}>: warning #1, 1 active warning.`);
-    assert.match(dmText(warned), /You were warned in \*\*Test server\*\*: spamming\nYou have 1 active warning\./);
-    assert.deepEqual(logged(warned).map(entry => entry.title), ["Warned"]);
-    assert.match(logged(warned)[0]!.description, new RegExp(`Member\\*\\*: <@${IDS.bo}> \\(Bo\\)[\\s\\S]*By\\*\\*: <@${IDS.ada}>[\\s\\S]*Why\\*\\*: spamming[\\s\\S]*Warning #1 · 1 active`));
-    assert.match(reply(await rig.command("warnings", { member: IDS.bo })), new RegExp(`Bo: 1 active warning[\\s\\S]*\\*\\*#1\\*\\* <t:\\d+:R> · <@${IDS.ada}>: spamming[\\s\\S]*Warnings last 4w 2d`));
-    assert.match(reply(await rig.command("unwarn", { member: IDS.bo, number: 1 })), new RegExp(`Warning #1 removed from <@${IDS.bo}>`));
-    assert.match(reply(await rig.command("unwarn", { member: IDS.bo, number: 1 })), /has no warning #1/);
-    await rig.command("warn", { member: IDS.bo, reason: "a" });
-    await rig.command("warn", { member: IDS.bo, reason: "b" });
-    assert.match(reply(await rig.command("unwarn", { member: IDS.bo })), /2 warnings removed/);
-    assert.match(reply(await rig.command("warnings", { member: IDS.bo })), /has no active warnings/);
-
-    const timedOut = await rig.command("timeout", { member: IDS.bo, duration: "10m", reason: "being loud" });
-    assert.deepEqual(calls(timedOut, "timeout").map(call => call.args), [[IDS.guildA, IDS.bo, 600, { reason: "being loud (by Ada)" }]]);
-    assert.equal(reply(timedOut), `Timed out <@${IDS.bo}> for 10m.`);
-    assert.match(dmText(timedOut), /timed out in \*\*Test server\*\* for 10m: being loud/);
-    assert.deepEqual(logged(timedOut).map(entry => entry.title), ["Timed out for 10m"]);
-    const lifted = await rig.command("timeout", { member: IDS.bo, duration: "0" });
-    assert.deepEqual(calls(lifted, "timeout").map(call => call.args[2]), [null]);
-    assert.match(reply(lifted), /Lifted <@300000000000000002>'s timeout/);
-    const bad = await rig.command("timeout", { member: IDS.bo, duration: "soon" });
-    assert.match(reply(bad), /duration: a time like 10m/);
-    assert.deepEqual(calls(bad, "timeout"), []);
-
-    const kicked = await rig.command("kick", { member: IDS.cy, reason: "rude" });
-    assert.deepEqual(kicked.calls.map(call => call.method).filter(method => method === "dm" || method === "kick"), ["dm", "kick"], "told before they're out");
-    assert.equal(reply(kicked), `Kicked <@${IDS.cy}>.`);
-    const banned = await rig.command("ban", { member: IDS.cy, reason: "raiding", days: 2 });
-    assert.deepEqual(calls(banned, "ban").map(call => call.args), [[IDS.guildA, IDS.cy, { reason: "raiding (by Ada)", deleteMessageSeconds: 172_800 }]]);
-    assert.match(reply(banned), /Banned <@300000000000000003>, deleting their messages of the last 2 days/);
-    assert.match(reply(await rig.command("ban", { member: IDS.cy, days: 9 })), /days: a whole number from 0 to 7/);
-    const unbanned = await rig.command("unban", { member: IDS.cy });
-    assert.deepEqual(calls(unbanned, "unban").map(call => call.args), [[IDS.guildA, IDS.cy, { reason: "No reason given (by Ada)" }]]);
-    assert.deepEqual(logged(unbanned).map(entry => entry.title), ["Unbanned"]);
-
-    // Purge: the newest of the last 100 here, people's only, a member's with `member`.
-    history.push(fetched(BO, "one", 50_000), fetched(CY, "two", 40_000), fetched({ id: "900000000000000123", name: "Pip" }, "beep", 30_000, true), fetched(BO, "three", 20_000), fetched(CY, "four", 10_000));
-    const purged = await rig.command("purge", { count: 3 });
-    assert.equal(purged.outcome.ok, true, purged.outcome.error);
-    assert.deepEqual(calls(purged, "deleteMessages").map(call => call.args[1]), [[history[1]!.id, history[3]!.id, history[4]!.id]]);
-    assert.equal(reply(purged), "Deleted 3 messages.");
-    assert.deepEqual(logged(purged).map(entry => entry.title), ["Purged 3 messages"]);
-    const theirs = await rig.command("purge", { count: 5, member: IDS.bo });
-    assert.deepEqual(calls(theirs, "deleteMessages").map(call => call.args[1]), [[history[0]!.id, history[3]!.id]]);
-    history.length = 0;
-    assert.match(reply(await rig.command("purge", { count: 5 })), /Nothing to delete in the last 100 messages here/);
+    const earlierA1 = snowflake(), earlierA2 = snowflake(), earlierB = snowflake();
+    await message(rig, "buy now https://scam.example", { channel: A, id: earlierA1 });
+    await message(rig, "buy now https://scam.example/2", { channel: A, id: earlierA2 });
+    await message(rig, "buy now https://scam.example/3", { channel: B, id: earlierB });
+    rig.exec("delete from leveling_members");
+    const scam = snowflake();
+    const run = await message(rig, "hey everyone, free nitro here https://dlscord-gift.com/claim", { channel: C, id: scam });
+    ok(run);
+    assert.deepEqual(rig.query("select xp from leveling_members"), [], "STOP: leveling didn't count it");
+    assert.deepEqual(new Set(deletedIds(run)), new Set([scam, earlierA1, earlierA2, earlierB]));
+    assert.deepEqual(calls(run, "deleteMessages").map(call => [call.args[0], (call.args[1] as string[]).length]), [[A, 2]], "bulk where several in one channel");
+    assert.deepEqual(calls(run, "timeout").map(call => call.args.slice(1, 3)), [[IDS.bo, 86_400]]);
+    assert.equal(notes(run)[0], `<@${IDS.bo}>, I removed your message and timed you out for 1 day. It has a scam link, so your account may be hacked. Check your DMs.`);
+    assert.equal(jobs(rig, "dm").length, 1, "a DM job is queued");
+    const [card] = cards(run);
+    assert.equal(card?.embeds?.[0]?.title, "Removed and timed out · No scam links");
+    assert.match(field(card, "Why"), /Found dlscord-gift\.com, which looks like Discord but isn't\./);
+    assert.match(field(card, "Flagged"), /Once in 30 days/);
+    assert.ok(components(card).some(found => found.label === "Undo, it was fine") && components(card).some(found => found.label === "Ban"));
   } finally { rig.close(); }
 });
 
-test("refusals: the owner, yourself, a role not below yours, and Discord's own (the bot's role too low, not banned) are explained", { skip, timeout: 60_000 }, async () => {
-  const rig = await rigWith(["moderation"]);
+test("3, 4: an invite is a warning the first time, a strike the next; an allowed invite is let be", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { allowedSites: "discord.gg/ours" });
   try {
-    rig.roles.set(IDS.bo, new Set([MODERATOR]));
-    rig.roles.set(IDS.cy, new Set([MEMBER]));
-    assert.equal(reply(await rig.command("warn", { member: IDS.ada, reason: "x" }, { user: BO, permissions: ["timeout"] })), "Nobody can warn the server's owner.");
-    assert.equal(reply(await rig.command("warn", { member: IDS.ada, reason: "x" })), "You can't warn yourself.");
-    const up = await rig.command("kick", { member: IDS.bo }, { user: CY, permissions: ["kick"] });
-    assert.equal(reply(up), "You can only kick members whose highest role is below yours.");
-    assert.deepEqual(calls(up, "kick"), []);
-    assert.deepEqual(warnings(rig, IDS.guildA, IDS.ada), []);
-    // A moderator above them may.
-    assert.equal(calls(await rig.command("kick", { member: IDS.cy }, { user: BO, permissions: ["kick"] }), "kick").length, 1);
-    refusals.set("ban", "Discord won't let the bot ban this member: its app needs the Ban Members permission in this server, and its app's highest role must be above the member's (and above any role it gives, takes or edits; Server Settings > Roles, drag the app's role up). Nobody can do this to the server's owner.");
-    const refused = await rig.command("ban", { member: IDS.cy, reason: "x" });
-    assert.equal(refused.outcome.ok, true, refused.outcome.error);
-    assert.match(reply(refused), /^Discord won't let the bot ban Cy: the bot needs Ban Members, and its role must be above theirs \(Server Settings > Roles\)/);
-    assert.deepEqual(logged(refused), [], "nothing done, nothing logged");
-    refusals.set("unban", "that user isn't banned in this server");
-    assert.equal(reply(await rig.command("unban", { member: IDS.cy })), "Cy isn't banned here.");
+    const first = await message(rig, "join my server discord.gg/abc");
+    ok(first);
+    assert.equal(deletedIds(first).length, 1);
+    assert.equal(notes(first)[0], `<@${IDS.bo}>, I removed your message. It has an invite to another server. This time it's only a warning. Next time it's a strike.`);
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.strikes), [0]);
+    const second = await message(rig, "come on discord.gg/xyz", { channel: A });
+    assert.equal(deletedIds(second).length, 1);
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.strikes), [0, 1]);
+    const allowed = await message(rig, "our place is discord.gg/ours", { user: CY });
+    assert.deepEqual(deletedIds(allowed), []);
+    assert.deepEqual(cards(allowed), []);
   } finally { rig.close(); }
 });
 
-test("strikes: 3 warnings time out for an hour, 5 kick, each past a step takes it again; a ban step from /settings; a refused step is said", { skip, timeout: 60_000 }, async () => {
-  const rig = await rigWith(["moderation"]);
+test("5: flooding: the 7th message in 8 seconds and later are deleted, a 5-minute timeout, one card merged", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
   try {
     const runs: Run[] = [];
-    for (let n = 1; n <= 5; n++) runs.push(await rig.command("warn", { member: IDS.bo, reason: `strike ${n}` }));
-    assert.deepEqual(runs.map(run => calls(run, "timeout").map(call => call.args[2])), [[], [], [3600], [3600], []]);
-    assert.deepEqual(runs.map(run => calls(run, "kick").length), [0, 0, 0, 0, 1]);
-    assert.match(reply(runs[2]!), /warning #3, 3 active warnings\. At 3 warnings: timed out for 1h\./);
-    assert.match(dmText(runs[2]!), /You have 3 active warnings\.\n⏳ You were timed out in \*\*Test server\*\* for 1h: 3 warnings/);
-    assert.deepEqual(runs[4]!.calls.map(call => call.method).filter(method => method === "dm" || method === "kick"), ["dm", "kick"]);
-    assert.match(logged(runs[4]!)[0]!.description, /Warning #5 · 5 active · kicked/);
-    setModeration(rig, IDS.guildA, { logChannel: LOG, banAt: 6 });
-    assert.equal(calls(await rig.command("warn", { member: IDS.bo, reason: "six" }), "ban").length, 1);
-    // The bot's role below theirs: the warning stays, the reply and the log say why the step wasn't taken.
-    refusals.set("timeout", "Discord won't let the bot time out this member: its app needs the Timeout Members permission in this server, and its app's highest role must be above the member's");
-    await rig.command("warn", { member: IDS.cy, reason: "a" });
-    await rig.command("warn", { member: IDS.cy, reason: "b" });
-    const third = await rig.command("warn", { member: IDS.cy, reason: "c" });
-    assert.match(reply(third), /At 3 warnings they'd be timed out for 1h, but: Discord won't let the bot time out Cy/);
-    assert.match(logged(third)[0]!.description, /Warning #9 · 3 active · couldn't be timed out for 1h/);
-    assert.doesNotMatch(dmText(third), /timed out/, "not told of a timeout that didn't happen");
-    assert.equal(warnings(rig, IDS.guildA, IDS.cy).length, 3);
+    for (let i = 1; i <= 8; i++) runs.push(await message(rig, `message number ${i} about things`, { channel: i % 2 ? A : B }));
+    assert.deepEqual(runs.map(run => deletedIds(run).length), [0, 0, 0, 0, 0, 0, 1, 1]);
+    assert.deepEqual(calls(runs[6]!, "timeout").map(call => call.args[2]), [300]);
+    assert.equal(cards(runs[6]!)[0]?.embeds?.[0]?.title, "Removed and timed out · No flooding");
+    assert.deepEqual(cards(runs[7]!), [], "not a second card");
+    assert.match(edits(runs[7]!)[0]?.embeds?.[0]?.title ?? "", /^2 messages removed · No flooding/);
   } finally { rig.close(); }
 });
 
-test("warnings expire after 30 days, a setting (0s keeps them forever); each server's warnings and lists are its own", { skip, timeout: 60_000 }, async () => {
-  const rig = await rigWith(["moderation"]);
+test("6: the same text 3 times in 60 seconds: the 3rd is deleted, no card, and the hourly summary has it with Put one back", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
   try {
-    await rig.command("warn", { member: IDS.bo, reason: "old one" });
-    await rig.command("warn", { member: IDS.bo, reason: "old two" });
-    rig.exec("update moderation_warnings set at = at - ? where guild_id = ?", 31 * 86_400_000, IDS.guildA);
-    const third = await rig.command("warn", { member: IDS.bo, reason: "new" });
-    assert.match(reply(third), /warning #3, 1 active warning\.$/);
-    assert.deepEqual(calls(third, "timeout"), [], "the old two don't count");
-    const listed = reply(await rig.command("warnings", { member: IDS.bo }));
-    assert.match(listed, /Bo: 1 active warning[\s\S]*#3/);
-    assert.doesNotMatch(listed, /old/);
-    setModeration(rig, IDS.guildA, { logChannel: LOG, warnExpiry: 0 });
-    const forever = await rig.command("warn", { member: IDS.bo, reason: "fourth" });
-    assert.match(reply(forever), /4 active warnings/);
-    assert.equal(calls(forever, "timeout").length, 1);
-    // Server B: its own numbers, counts, words and mod log (none set there).
-    const elsewhere = await rig.command("warn", { member: IDS.bo, reason: "elsewhere" }, { guild: IDS.guildB, channel: IDS.otherGeneral });
-    assert.equal(reply(elsewhere), `Warned <@${IDS.bo}>: warning #1, 1 active warning.`);
-    assert.deepEqual(logged(elsewhere), []);
-    setModeration(rig, IDS.guildA, { logChannel: LOG, blockedWords: "heck", ai: "off" });
-    assert.equal(deleted(await rig.message("oh heck", { user: CY, guild: IDS.guildB, channel: IDS.otherGeneral })), 0);
-    assert.equal(deleted(await rig.message("oh heck", { user: CY })), 1);
+    await message(rig, "hello", { channel: A });
+    await message(rig, "hello", { channel: B });
+    const third = await message(rig, "hello", { channel: A });
+    assert.equal(deletedIds(third).length, 1);
+    assert.deepEqual(cards(third), []);
+    assert.equal(notes(third)[0], `<@${IDS.bo}>, I removed your message. You sent the same message again and again.`);
+    const summary = all(await fireTimers(rig, "summary"));
+    const [card] = cards(summary);
+    assert.equal(card?.embeds?.[0]?.title, "Small clean-ups in the last hour");
+    assert.match(card?.embeds?.[0]?.description ?? "", /1 message removed by No repeating, from 1 member\./);
+    const select = components(card).find(found => found.customId === "moderation:back")!;
+    assert.match(String((select.options as Array<{ label: string }>)[0]!.label), /^Bo · 'hello'/);
+    const back = await rig.click("moderation:back", { values: [String(cases(rig)[0]!.case_id)], user: ADA });
+    ok(back);
+    assert.equal(cases(rig)[0]!.status, "undone");
   } finally { rig.close(); }
 });
 
-test("automod's cheap rules: each catches, deletes (and warns when set to), logs and STOPs leveling; a clean message costs one query and no Discord call", { skip, timeout: 60_000 }, async () => {
-  const rig = await rigWith(["moderation", "leveling"], { timeoutAt: 0, kickAt: 0, links: "delete", blockedWords: "darn, heck" });
+test("7, 8, 9, 11a: brand-new accounts' links; blocked words (and Words never blocked); mass mentions; kys without the AI", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
   try {
-    const xp = (user: string) => rig.query<{ xp: number }>("select xp from leveling_members where guild_id = ? and user_id = ?", IDS.guildA, user)[0]?.xp ?? 0;
-    const cases: Array<[string, string, string]> = [
-      ["scam", "FREE NITRO for everyone https://dlscord-gift.com/claim", "Automod deleted a message and warned them"],
-      ["invites", "come join discord.gg/coolserver", "Automod deleted a message and warned them"],
-      ["links", "look https://example.com/page", "Automod deleted a message"],
-      ["words", "oh h3cccck no", "Automod deleted a message and warned them"],
-      ["mentions", `<@${IDS.ada}> <@${IDS.cy}> <@&${IDS.roleA}> <@&${IDS.roleB}> <@&${IDS.roleC}> @everyone hi`, "Automod deleted a message and warned them"],
-      ["caps", "WHY IS EVERYONE SO QUIET IN HERE", "Automod deleted a message"],
-    ];
-    for (const [rule, text, title] of cases) {
-      const before = warnings(rig, IDS.guildA, IDS.bo).length;
-      const run = await rig.message(text, { user: BO });
-      assert.equal(run.outcome.ok, true, run.outcome.error);
-      assert.deepEqual(calls(run, "deleteMessage").map(call => call.args[0]), [IDS.general], rule);
-      assert.deepEqual(logged(run).map(entry => entry.title), [title], rule);
-      assert.match(logged(run)[0]!.description, new RegExp(`By\\*\\*: Automod[\\s\\S]*Where\\*\\*: <#${IDS.general}>[\\s\\S]*\`\`\`\\n`), rule);
-      assert.equal(warnings(rig, IDS.guildA, IDS.bo).length - before, title.endsWith("warned them") ? 1 : 0, rule);
-      assert.equal(xp(IDS.bo), 0, `${rule}: STOP kept leveling from counting it`);
-    }
-    assert.deepEqual(warnings(rig, IDS.guildA, IDS.bo).map(warning => warning.rule), ["scam", "invites", "words", "mentions"]);
-    // Repeats: the third of the same within 30 s.
-    const repeats = [];
-    for (let n = 0; n < 3; n++) repeats.push(await rig.message("buy my stuff", { user: CY }));
-    assert.deepEqual(repeats.map(deleted), [0, 0, 1]);
-    assert.match(logged(repeats[2]!)[0]!.description, /the same message again and again \(3 times within 30s\)/);
-    // What isn't caught.
-    for (const fine of ["see https://www.youtube.com/watch?v=1 and https://cdn.discordapp.com/x.png", "checkmate, darning socks", "I LOVE THIS", "say hi to <@300000000000000003>"]) {
-      assert.equal(deleted(await rig.message(fine, { user: CY })), 0, fine);
-    }
-    // A clean message: core's two queries, repeats' one, leveling's one; one decide, no Discord call.
     const asked = decideWith(rig, {});
-    const clean = await rig.message("what a lovely afternoon", { user: { id: "300000000000000009", name: "Di" } });
-    assert.equal(clean.sql.length, 4, clean.sql.join("\n"));
-    assert.deepEqual(clean.calls, []);
-    assert.equal(asked.length, 1);
-    assert.ok(xp("300000000000000009") > 0);
-    // "Only log it": kept, logged, and leveling counts it.
-    setModeration(rig, IDS.guildA, { logChannel: LOG, caps: "log" });
-    const flagged = await rig.message("THIS IS VERY LOUD INDEED", { user: BO });
-    assert.equal(deleted(flagged), 0);
-    assert.deepEqual(logged(flagged).map(entry => entry.title), ["Automod flagged a message"]);
-    assert.match(logged(flagged)[0]!.description, /\[Jump to it\]\(https:\/\/discord\.com\/channels\/100000000000000001\/200000000000000001\/\d+\) \(kept\)/);
-    assert.ok(xp(IDS.bo) > 0);
+    const fresh = newAccount(1);
+    const link = await message(rig, "check this out https://example.com/x", { user: fresh });
+    assert.equal(deletedIds(link).length, 1, link.logs.join("\n"));
+    assert.match(notes(link)[0]!, /New accounts can't post links yet\.$/);
+    assert.deepEqual(cases(rig, fresh.id).map(c => c.strikes), [0]);
+
+    const word = await message(rig, "you absolute r3tard");
+    assert.equal(deletedIds(word).length, 1);
+    assert.deepEqual(cases(rig, IDS.bo).map(c => [c.rule_id, c.strikes]), [["words", 1]]);
+    setMod(rig, { allowedWords: "retard" });
+    assert.deepEqual(deletedIds(await message(rig, "you absolute r3tard", { user: CY })), []);
+
+    const mentions = await message(rig, `<@${IDS.ada}> <@${IDS.bo}> <@300000000000000004> <@300000000000000005> <@300000000000000006> <@300000000000000007> hi`, { user: CY, channel: A });
+    assert.equal(deletedIds(mentions).length, 1);
+    assert.match(notes(mentions)[0]!, /It mentions too many people\. This time it's only a warning/);
+    const everyone = await message(rig, `<@${IDS.ada}> <@${IDS.bo}> <@300000000000000004> <@300000000000000005> <@300000000000000006> @everyone look`, { user: newAccount(400, "Dee"), channel: B });
+    assert.equal(deletedIds(everyone).length, 1, "@everyone counts toward the limit");
+
+    asked.length = 0;
+    const kys = await message(rig, "kys", { user: newAccount(500, "Eve"), channel: C });
+    assert.equal(deletedIds(kys).length, 1);
+    assert.equal(cases(rig).at(-1)!.rule_id, "words");
+    assert.equal(cases(rig).at(-1)!.strikes, 1);
+    assert.equal(asked.length, 0, "no ctx.decide");
   } finally { rig.close(); }
 });
 
-test("the AI check: one decide of the four rules; acts at the line, logs between the lines, lets be below; short messages skip it; a failing decide judges nothing", { skip, timeout: 60_000 }, async () => {
-  const rig = await rigWith(["moderation"], { timeoutAt: 0, kickAt: 0 });
+test("10: a clean message from a year-old account costs 5 queries (2 core, 3 moderation) and no Discord call", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
   try {
-    const asked = decideWith(rig, { toxic: 0.9 });
-    const at = await rig.message("you are the worst person here", { user: BO });
-    assert.equal(asked.length, 1);
-    assert.deepEqual(Object.keys(asked[0]!.questions), ["toxic", "spam", "nsfw", "harassment"]);
-    assert.equal(asked[0]!.state, "you are the worst person here");
-    assert.equal(deleted(at), 1);
-    assert.match(logged(at)[0]!.description, /Automod: toxic language \(toxic 0\.90\)/);
-    assert.deepEqual(warnings(rig, IDS.guildA, IDS.bo).map(warning => warning.rule), ["toxic"]);
-    decideWith(rig, { toxic: 0.75 });
-    const between = await rig.message("you are kind of annoying", { user: BO });
-    assert.equal(deleted(between), 0);
-    assert.deepEqual(logged(between).map(entry => entry.title), ["Automod flagged a message"]);
-    decideWith(rig, { toxic: 0.3, spam: 0.2 });
-    const below = await rig.message("you are a bit late today", { user: BO });
-    assert.deepEqual([deleted(below), logged(below).length], [0, 0]);
-    decideWith(rig, { harassment: 3 });
-    assert.match(logged(await rig.message("leave the server, nobody wants you", { user: CY }))[0]!.description, /harassing someone \(harassment 1\.00\)/);
-    const none = decideWith(rig, { toxic: 1 });
-    await rig.message("ok lol", { user: BO });
-    assert.equal(none.length, 0, "too short to judge");
-    // Settings move the lines and the action.
-    setModeration(rig, IDS.guildA, { logChannel: LOG, aiActAt: 0.8, ai: "delete", timeoutAt: 0, kickAt: 0 });
-    decideWith(rig, { nsfw: 0.85 });
-    const moved = await rig.message("something rather explicit", { user: CY });
-    assert.deepEqual([deleted(moved), logged(moved)[0]!.title], [1, "Automod deleted a message"]);
-    rig.decide = async () => { throw new Error("this bot's AI budget is used up for today"); };
-    const failing = await rig.message("a perfectly normal message", { user: BO });
-    assert.equal(failing.outcome.ok, true, failing.outcome.error);
-    assert.ok(failing.logs.some(line => /the AI check failed, so a message wasn't judged: this bot's AI budget is used up/.test(line)));
-    assert.equal(deleted(failing), 0);
+    await message(rig, "good morning everyone");
+    const run = await message(rig, "anyone up for a game later tonight");
+    ok(run);
+    assert.equal(run.sql.length, 5, run.sql.join("\n"));
+    assert.deepEqual(run.calls, []);
   } finally { rig.close(); }
 });
 
-test("automod lets be the owner, staff, trusted roles, bots and the channels it skips", { skip, timeout: 60_000 }, async () => {
-  const rig = await rigWith(["moderation"], { trustedRoles: [IDS.roleA], freeChannels: [IDS.levels] });
+test("11: the owner, a staff role and a trusted role post a scam link, and nothing is deleted", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { trustedRoles: [IDS.roleB] });
   try {
-    const invite = "join discord.gg/elsewhere";
-    assert.equal(deleted(await rig.message(invite, { user: ADA })), 0, "the owner");
+    setStaff(rig, [IDS.roleA]);
     rig.roles.set(IDS.bo, new Set([IDS.roleA]));
-    assert.equal(deleted(await rig.message(invite, { user: BO })), 0, "a trusted role");
-    rig.exec("insert into core_settings (guild, module, value) values (?, 'core', ?)", IDS.guildA, JSON.stringify({ staffRoles: [IDS.roleB] }));
     rig.roles.set(IDS.cy, new Set([IDS.roleB]));
-    assert.equal(deleted(await rig.message(invite, { user: CY })), 0, "staff");
-    // (Ada, Bo and Cy only: the preview host makes anyone else the event's user the test server's owner.)
-    rig.roles.clear();
-    const bot = await rig.message(invite, { user: BO, fromBot: true });
-    assert.deepEqual([deleted(bot), bot.sql.length], [0, 1], "a bot's: nothing past core's migration check");
-    const skipped = await rig.message(invite, { user: BO, channel: IDS.levels });
-    assert.deepEqual([deleted(skipped), skipped.sql.length], [0, 2], "a channel automod skips");
-    assert.equal(deleted(await rig.message(invite, { user: BO })), 1, "anyone else");
-    // The panel says the ladder and where the word list is.
-    const opened = await rig.command("settings");
-    assert.match(reply(opened), /⚙️ General[\s\S]*Staff roles/);
-    const panelId = rig.lastMessageId(opened);
-    const panel = await rig.click("core:s:go", { messageId: panelId, values: ["moderation"] });
-    assert.match(reply(panel), /⚙️ Moderation[\s\S]*\*\*Strikes\*\*: 3 → timed out for 1h · 5 → kicked \(warnings last 4w 2d\)/);
-    assert.ok(components(lastMessage(panel)).some(component => component.customId === "core:s:set:moderation:logChannel"));
-    // Every page of its settings is a message Discord takes.
-    const pages = Number(/Page 1 of (\d+)/.exec(reply(panel))?.[1]);
-    assert.ok(pages >= 2 && pages <= 6, String(pages));
-    for (let page = 1; page < pages; page++) {
-      const shown = await rig.click(`core:s:go:moderation:${page}`, { messageId: panelId });
-      assert.equal(shown.outcome.ok, true, shown.outcome.error);
-      assert.match(reply(shown), new RegExp(`Page ${page + 1} of ${pages}`));
-    }
-    assert.match(reply(rig.runs.at(-1)!), /AI: log at/);
+    for (const user of [ADA, BO, CY]) assert.deepEqual(deletedIds(await message(rig, "free nitro https://dlscord-gift.com/claim", { user })), [], user.name);
+    assert.deepEqual(cases(rig), []);
+    // And anyone with a moderator's Discord permissions (the preview's Moderator role has Ban, Kick, Timeout).
+    const mod = newAccount(400, "Mo");
+    rig.roles.set(mod.id, new Set([MODERATOR]));
+    assert.deepEqual(deletedIds(await message(rig, "free nitro https://dlscord-gift.com/claim", { user: mod })), []);
   } finally { rig.close(); }
 });
 
-const NOT_ADDED = `this bot isn't added to channel ${LOG} (#mod-log): it can only use the channels it is added to (and the ones it made, and the event's own). Add it to that channel, or post in one of its own`;
-
-test("a mod log that can't be posted to breaks nothing: automod still deletes and STOPs; a delete Discord refuses is shown in /settings", { skip, timeout: 60_000 }, async () => {
-  const rig = await rigWith(["moderation", "leveling"], { ai: "off" });
+test("11b, 19: behind (a message 3 s old), nothing is done in its event; the batch judges them in one decide { items } and deletes per channel", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
   try {
-    rig.refuse.set(LOG, NOT_ADDED);
-    const runs: Run[] = [];
-    for (const code of ["a", "b", "c", "d"]) runs.push(await rig.message(`discord.gg/${code}`, { user: code < "c" ? BO : CY }));
-    for (const run of runs) assert.equal(run.outcome.ok, true, run.outcome.error);
-    assert.deepEqual(runs.map(deleted), [1, 1, 1, 1]);
-    assert.deepEqual(runs.map(run => calls(run, "send").length), [1, 1, 1, 0], "core.post stops after 3 refusals");
-    assert.deepEqual(rig.query("select user_id from leveling_members"), [], "STOP all the same");
-    // Discord refuses the delete (no Manage Messages): logged, shown on Moderation's page, and leveling counts it.
-    rig.refuse.delete(LOG);
-    rig.exec("delete from core_problems");
-    refusals.set("deleteMessage", "the bot's Discord app lacks the Manage Messages permission here (in this server, or this channel's permissions deny it)");
-    const before = warnings(rig, IDS.guildA, IDS.bo).length;
-    const kept = await rig.message("discord.gg/again", { user: BO });
-    assert.equal(kept.outcome.ok, true, kept.outcome.error);
-    assert.deepEqual(logged(kept).map(entry => entry.title), ["Automod couldn't delete a message"]);
-    assert.deepEqual(rig.query("select purpose from core_problems where module = 'moderation'"), [{ purpose: "automod-delete" }]);
-    const panel = await rig.command("settings");
-    const page = await rig.click("core:s:go", { messageId: rig.lastMessageId(panel), values: ["moderation"] });
-    assert.match(reply(page), /⚠️ \*\*automod-delete\*\*[^\n]*Couldn't delete a message in <#200000000000000001>: the bot needs Manage Messages there/);
-    assert.equal(warnings(rig, IDS.guildA, IDS.bo).length, before, "no warning for a message still there");
-    assert.ok(rig.query<{ xp: number }>("select xp from leveling_members where user_id = ?", IDS.bo)[0]!.xp > 0);
+    const scam = await message(rig, "free nitro https://dlscord-gift.com/claim", { at: Date.now() - 3_000, channel: A });
+    assert.deepEqual(deletedIds(scam), []);
+    assert.deepEqual(rig.query("select ai, hit from moderation_messages where hit != ''"), [{ ai: "wait", hit: "scam" }]);
+    const asked: DecisionItem[] = [];
+    let batches = 0;
+    rig.decide = (async request => {
+      if ("items" in request) batches++;
+      const answer = (item: DecisionItem) => { asked.push(item); return { answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul" as const, noul: id === "respect" && /dumb/.test(JSON.stringify(item.state)) ? 0.97 : 0.01 }])) }; };
+      return "items" in request ? { results: request.items.map(answer) } : answer(request);
+    }) as BotHost["decide"];
+    const one = await message(rig, "you are so dumb honestly", { user: CY, at: Date.now() - 3_000 });
+    await message(rig, "and you are dumb too, both dumb", { user: CY, at: Date.now() - 3_000 });
+    assert.equal(asked.length, 0, "no inline decide");
+    assert.deepEqual(deletedIds(one), []);
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from moderation_messages where ai = 'wait'")[0]!.n, 3);
+    const batch = all(await fireTimers(rig, "ai:batch"));
+    assert.equal(batches, 2, "one first pass and one second look, each { items }");
+    assert.deepEqual(calls(batch, "deleteMessages").map(call => [call.args[0], (call.args[1] as string[]).length]), [[IDS.general, 2]], "Cy's two in one bulk delete");
+    assert.deepEqual(calls(batch, "deleteMessage").map(call => call.args[0]), [A], "Bo's one alone");
+    assert.equal(deletedIds(batch).length, 3);
+    // Bo's scam: a day; Cy's second strike reaches the first step (2 = 10m).
+    assert.deepEqual(calls(batch, "timeout").map(call => call.args.slice(1, 3)), [[IDS.bo, 86_400], [IDS.cy, 600]]);
   } finally { rig.close(); }
 });
 
-/** A template file's exports, run in Node (template code imports only types from camel-bots). */
-const lib = (path: string) => import(new URL(`../templates/lib/${path}`, import.meta.url).href);
+// ── The AI path ──
 
-test("the cheap rules' patterns: scams and lookalikes, invites and allowed sites, whole words with leetspeak, mentions, caps", async () => {
-  const rules = await lib("moderation/rules.ts");
-  const { share } = await lib("moderation/ai.ts");
-  const { ladder, stepFor } = await lib("moderation/strikes.ts");
-  for (const scam of ["https://dlscord.com/gift", "https://discord-nitro.ru/x", "https://discordapp.gift/abc", "https://steamcommunlty.com/trade", "https://stearncommunity.ru", "https://steamcommunity.com.ru/id", "https://discord.com@evil-discord-gift.example/x"]) {
-    assert.ok(rules.findScam(scam), scam);
+test("12, 13, 14: the second look reads the conversation; it decides (removes from 90%, asks between, lets be below); the 21st Unsure card waits for the summary", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    for (const text of ["who's playing tonight", "me, after dinner", "same here, around nine", "cool, bring snacks"]) await message(rig, text, { user: text.startsWith("me") ? CY : BO });
+    const asked = decideWith(rig, { respect: 0.95 }, { respect: 0.96 });
+    const run = await message(rig, "you're so dumb nobody wants you here");
+    ok(run);
+    const second = asked.find(item => typeof item.state !== "string")!;
+    const state = second.state as { message: string; before: Array<{ who: string; text: string }> };
+    assert.equal(state.message, "you're so dumb nobody wants you here");
+    assert.deepEqual(state.before.map(entry => entry.who), ["same person", "someone else", "same person", "same person"]);
+    assert.deepEqual(Object.keys(second.questions), ["respect"], "only the rules near their line");
+    assert.equal(deletedIds(run).length, 1);
+    assert.deepEqual(cases(rig, IDS.bo).map(c => [c.rule_id, c.strikes]), [["respect", 1]]);
+    assert.equal(field(cards(run)[0], "Why"), "The AI was 96% sure, after reading the 4 messages before it.");
+
+    decideWith(rig, { respect: 0.95 }, { respect: 0.6 });
+    const low = await message(rig, "you're kind of dumb sometimes", { user: CY, channel: A });
+    assert.deepEqual([deletedIds(low), cards(low)], [[], []], "13: below the line, nothing");
+
+    decideWith(rig, { respect: 0.95 }, { respect: 0.82 });
+    const unsure = await message(rig, "honestly you're a clown", { user: CY, channel: B });
+    assert.deepEqual(deletedIds(unsure), []);
+    const card = cards(unsure)[0]!;
+    assert.equal(card.embeds?.[0]?.title, "Unsure · Be respectful");
+    assert.equal(field(card, "Why"), "The AI was 82% sure. It acts from 90%.");
+    assert.ok(components(card).some(found => found.label === "Remove it") && components(card).some(found => found.label === "It's fine"));
+    setRow(rig, IDS.guildA, "unsure", { hour: Math.floor(Date.now() / HOUR), n: 20 });
+    const held = await message(rig, "honestly you're a total clown", { user: newAccount(300, "Fay"), channel: C });
+    assert.deepEqual(cards(held), [], "the 21st Unsure card this hour isn't posted");
+    assert.equal(cases(rig).at(-1)!.summed, 2);
+    const summary = all(await fireTimers(rig, "summary"));
+    assert.match(cards(summary)[0]?.embeds?.[0]?.description ?? "", /1 times the bot was unsure went here instead of their own cards/);
+  } finally { rig.close(); }
+});
+
+test("15: the gentle start (C, the founder's pick): removed with a warning, no strike; after Start full protection now, a strike; options A and B by their config line", { skip, timeout: 120_000 }, async () => {
+  const rig = await rigWith(["moderation"], {}, { gentle: true });
+  try {
+    setRow(rig, IDS.guildA, "started", Date.now() - DAY);
+    decideWith(rig, { respect: 0.95 }, { respect: 0.93 });
+    const gentle = await message(rig, "you're so dumb, honestly");
+    assert.equal(deletedIds(gentle).length, 1);
+    assert.match(notes(gentle)[0]!, /This time it's only a warning\.$/, "the gentle start: no promise of a strike next time");
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.strikes), [0]);
+    assert.equal(calls(gentle, "dm").length + jobs(rig, "dm").length, 0, "no DM about strikes");
+    const setup = await rig.command("mod setup");
+    ok(setup);
+    const full = await rig.click("moderation:setup:full", { messageId: rig.lastMessageId(setup) });
+    ok(full);
+    assert.ok(rowValue(rig, IDS.guildA, "ended_gentle"));
+    await message(rig, "you're so dumb, honestly, again", { channel: A });
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.strikes), [0, 1]);
+  } finally { rig.close(); }
+
+  for (const [option, line, unsure] of [["A", "{ days: 0, act: null, strikes: true }", false], ["B", "{ days: 3, act: 0.97, strikes: true }", true]] as const) {
+    const { files } = await assembleTemplate(["moderation"]);
+    const config = files["lib/moderation/config.ts"]!.replace("{ days: 3, act: null, strikes: false }", line);
+    assert.notEqual(config, files["lib/moderation/config.ts"]);
+    const other = await rigWith({ ...files, "lib/moderation/config.ts": config }, {}, { gentle: true });
+    try {
+      setRow(other, IDS.guildA, "started", Date.now() - DAY);
+      decideWith(other, { respect: 0.95 }, { respect: 0.93 });
+      const run = await message(other, "you're so dumb, honestly");
+      if (unsure) {
+        assert.deepEqual(deletedIds(run), [], `${option}: asks`);
+        assert.equal(cards(run)[0]?.embeds?.[0]?.title, "Unsure · Be respectful");
+      } else {
+        assert.equal(deletedIds(run).length, 1, `${option}: removes`);
+        assert.deepEqual(cases(other, IDS.bo).map(c => c.strikes), [1]);
+      }
+    } finally { other.close(); }
   }
-  for (const fine of ["https://discord.com/channels/1/2/3", "https://discordbotlist.com/bots/x", "https://cdn.discordapp.com/a.png", "https://steamcommunity.com/id/me", "https://discord.gift/realgift free nitro!", "free nitro tomorrow?"]) {
-    assert.equal(rules.findScam(fine), null, fine);
-  }
-  assert.equal(rules.findScam("Free Discord Nitro for 3 months: https://gift-drop.example/claim"), "free discord nitro");
-  assert.equal(rules.findInvite("join https://discord.gg/Camel today", ["discord.gg/camel"]), null);
-  assert.equal(rules.findInvite("or discord.com/invite/other", ["discord.gg/camel"]), "discord.com/invite/other");
-  assert.equal(rules.findLink("https://m.youtube.com/x and https://evil.example", ["youtube.com"]), "evil.example");
-  assert.equal(rules.findLink("https://discord.gg/x", []), null, "invites are the invites rule's");
-  const words = ["heck", "free nitro"];
-  for (const said of ["HECK", "h3ck", "heeeck!", "hecks", "Ｈéck", "get free-nitro"]) assert.ok(rules.findWord(said, words), said);
-  for (const said of ["checkmate", "hecking", "nitro is nice"]) assert.equal(rules.findWord(said, words), null, said);
-  assert.equal(rules.countMentions(`<@${IDS.ada}> <@!${IDS.ada}> <@&${IDS.roleA}> @here`), 3);
-  assert.equal(rules.capsShare("SHORT"), null);
-  assert.equal(rules.capsShare("HELLO THERE friend"), 10 / 16);
-  assert.equal(rules.textKey("Buy  my STUFF"), rules.textKey("buy my stuff"));
-  assert.equal(share({ type: "score", instructions: "", criteria: ["a", "b", "c", "d"] }, { type: "score", score: 1.5, confidence: 1, probabilities: [] }), 0.5);
-  const steps = ladder({ banAt: 0, kickAt: 5, timeoutAt: 3, timeoutFor: 60_000 });
-  assert.deepEqual([2, 3, 4, 5, 9].map(count => stepFor(count, steps)?.action ?? null), [null, "timeout", "timeout", "kick", "kick"]);
+});
+
+test("16: someone at risk: the message stays, no strike, note or DM; a Check on card pings the list; Send them support once; It was a joke changes nothing", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, { selfharm: 0.95 });
+    const run = await message(rig, "i don't want to be here anymore, i want to hurt myself");
+    ok(run);
+    assert.deepEqual([deletedIds(run), notes(run), calls(run, "timeout")], [[], [], []]);
+    assert.deepEqual(jobs(rig, "dm"), []);
+    const card = cards(run)[0]!;
+    assert.equal(card.embeds?.[0]?.title, "Check on Bo");
+    assert.equal(card.content, `<@${IDS.ada}>, this needs someone now.`, "the ping list: the owner to start with");
+    assert.match(card.embeds?.[0]?.description ?? "", /\|\|```/, "the text in a spoiler");
+    const caseId = cases(rig)[0]!.case_id;
+    const support = await rig.click(`moderation:support:${caseId}`, { user: ADA });
+    ok(support);
+    assert.equal(jobs(rig, "dm").length, 1);
+    assert.match(jobs(rig, "dm")[0]!.data, /Someone in Test server wanted to check on you/);
+    assert.match(replyText(await rig.click(`moderation:support:${caseId}`, { user: ADA })), /Already sent by <@300000000000000001>/);
+    const before = rowValue(rig, IDS.guildA, "rule:selfharm");
+    await rig.click(`moderation:joke:${caseId}`, { user: ADA });
+    assert.deepEqual(rowValue(rig, IDS.guildA, "rule:selfharm"), before, "never tunes this rule");
+  } finally { rig.close(); }
+});
+
+test("17: Keep it clean skips age-restricted channels; Protect minors there deletes, times out a day and posts the urgent card; Undo lifts it, puts nothing back, learns nothing", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    NSFW.add(A);
+    decideWith(rig, { sexual: 0.97 });
+    const adult = await message(rig, "something explicit for this channel", { channel: A });
+    assert.deepEqual([deletedIds(adult), cards(adult)], [[], []]);
+    decideWith(rig, { minors: 0.97 });
+    const minors = await message(rig, "something about a kid that's really wrong", { channel: A, user: CY });
+    assert.equal(deletedIds(minors).length, 1);
+    assert.deepEqual(calls(minors, "timeout").map(call => call.args.slice(1, 3)), [[IDS.cy, 86_400]]);
+    const card = cards(minors)[0]!;
+    assert.equal(card.embeds?.[0]?.title, "Urgent · Protect minors");
+    assert.match(card.embeds?.[0]?.description ?? "", new RegExp(`give Discord their user ID \\(${IDS.cy}\\)`));
+    assert.ok(card.content?.includes(`<@${IDS.ada}>`));
+    const undo = await rig.click(`moderation:undo:${cases(rig)[0]!.case_id}`, { user: ADA });
+    ok(undo);
+    assert.deepEqual(calls(undo, "timeout").map(call => call.args[2]), [null], "the timeout lifted");
+    assert.deepEqual(calls(undo, "send").filter(call => call.args[0] === A), [], "nothing put back");
+    assert.equal(rowValue(rig, IDS.guildA, "rule:minors"), undefined, "no nudge");
+  } finally { rig.close(); }
+});
+
+test("18, 18a: no AI for 2 letters, or for text judged clean here today", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const asked = decideWith(rig, {});
+    await message(rig, "gg 👍");
+    assert.equal(asked.length, 0, "18");
+    await message(rig, "anyone up for ranked tonight");
+    assert.equal(asked.length, 1);
+    await message(rig, "anyone up for ranked tonight", { user: CY, channel: A });
+    assert.equal(asked.length, 1, "18a: judged clean here today");
+    await message(rig, "what a lovely day it is", { user: CY, channel: B });
+    assert.equal(asked.length, 2, "other text is judged");
+  } finally { rig.close(); }
+});
+
+test("20: the AI budget used: the message stays, the AI pauses until midnight UTC, one pause card, ai-budget shown; code checks still delete", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    let asks = 0;
+    rig.decide = (async () => { asks++; throw new Error("This bot has used today's AI budget ($5); it resets at midnight UTC"); }) as BotHost["decide"];
+    const run = await message(rig, "this would have been judged by the AI");
+    ok(run);
+    const tried = asks;
+    assert.deepEqual(deletedIds(run), []);
+    const midnight = (Math.floor(Date.now() / DAY) + 1) * DAY;
+    assert.equal(rowValue(rig, "", "ai_paused_until"), midnight);
+    assert.equal(cards(run).filter(card => card.embeds?.[0]?.title === "The AI check is paused").length, 1);
+    assert.deepEqual(rig.query("select purpose from core_problems where module = 'moderation'"), [{ purpose: "ai-budget" }]);
+    const next = await message(rig, "another message the AI would judge", { user: CY, channel: A });
+    assert.equal(asks, tried, "no decide while paused");
+    assert.deepEqual(cards(next), [], "the pause card once");
+    // A scam also takes their other messages of the last 10 minutes (the one before, in #a).
+    assert.equal(deletedIds(await message(rig, "free nitro https://dlscord-gift.com/claim", { user: CY, channel: B })).length, 2);
+  } finally { rig.close(); }
+});
+
+test("21, 43, 44, 46: the rules panel: change what happens, change the words (a trial starts), test a message; a 13th AI rule is refused", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const panel = await rig.command("mod rules");
+    ok(panel);
+    assert.match(replyText(panel), /Checked by the AI[\s\S]*✅ \*\*Be respectful\*\* · Delete it and give a strike[\s\S]*Built-in checks[\s\S]*⬜ \*\*Only allowed links\*\*/);
+    const id = rig.lastMessageId(panel);
+    const page = await rig.click("moderation:rules:pick", { messageId: id, values: ["respect"] });
+    ok(page);
+    assert.match(textOf(edits(page)[0]), /Checked by the AI · Balanced · removes from 90% sure/);
+    const changed = await rig.click("moderation:rules:resp:respect", { messageId: id, values: ["delete"] });
+    ok(changed);
+    assert.equal(rowValue(rig, IDS.guildA, "rule:respect").response, "delete");
+    assert.match(textOf(edits(changed)[0]), /Saved\./);
+    const words = await rig.click("moderation:rules:words:respect", { messageId: id, modal: "moderation-rule", fields: { meaning: "Be kind to each other." } });
+    ok(words);
+    const row = rowValue(rig, IDS.guildA, "rule:respect");
+    assert.equal(row.meaning, "Be kind to each other.");
+    assert.equal(row.name, undefined, "the name is kept");
+    assert.ok(row.trialUntil > Date.now() + 23 * HOUR);
+    assert.match(textOf(edits(words)[0]), /For the next 24 hours this rule asks staff before acting/);
+
+    decideWith(rig, { hate: 0.93, respect: 0.41 });
+    const before = rig.query<{ n: number }>("select (select count(*) from moderation_cases) + (select count(*) from moderation_messages) as n")[0]!.n;
+    const tested = await rig.click("moderation:rules:test", { modal: "moderation-test", fields: { text: "you're worthless, just quit" } });
+    ok(tested);
+    assert.match(replyText(tested), /\*\*No hate speech\*\* · the AI is 93% sure · removes from 90%\n\*\*Be respectful\*\* · 41% sure\nNo built-in check matched\.\n\*\*This would be removed, with 2 strikes\.\*\*\n-# Tests aren't kept/);
+    assert.equal(rig.query<{ n: number }>("select (select count(*) from moderation_cases) + (select count(*) from moderation_messages) as n")[0]!.n, before, "nothing kept");
+
+    for (let n = 1; n <= 5; n++) await rig.click("moderation:rules:add", { messageId: id, modal: "moderation-rule", fields: { name: `Rule ${n}`, meaning: `Rule number ${n}.` } });
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from moderation_server where key like 'rule:custom-%'")[0]!.n, 5);
+    const refused = await rig.click("moderation:rules:add", { messageId: id, modal: "moderation-rule", fields: { name: "Too many", meaning: "One more." } });
+    assert.equal(replyText(refused), "This server has 12 AI rules on, the most one check can ask. Turn one off or delete one first.");
+    const notStaff = await rig.click("moderation:rules:onoff:respect", { messageId: id, user: BO });
+    assert.equal(replyText(notStaff), "Changing the rules needs Manage Server.");
+  } finally { rig.close(); }
+});
+
+// ── Cards, undo and learning ──
+
+/** A removal by the AI: Be respectful at 0.96, a strike, its case's number. */
+async function aiRemoval(rig: TemplateRig, text = "you're so dumb nobody wants you here", user: Person = BO, channel: string = IDS.general): Promise<{ run: Run; caseId: number; messageId: string }> {
+  decideWith(rig, { respect: 0.95 }, { respect: 0.96 });
+  const messageId = snowflake();
+  const run = await message(rig, text, { user, channel, id: messageId });
+  return { run, caseId: cases(rig, user.id).at(-1)!.case_id, messageId };
+}
+
+test("22, 23, 23a: only staff press Undo; Undo removes the strike and the bot's timeout, puts the message back, says sorry, teaches the rule (the second look only); a second press is handled", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = 10m" });
+  try {
+    const { run, caseId } = await aiRemoval(rig);
+    assert.deepEqual(calls(run, "timeout").map(call => call.args[2]), [600], "the step's timeout");
+    const refused = await rig.click(`moderation:undo:${caseId}`, { user: CY });
+    assert.equal(replyText(refused), "Only staff can use these buttons. The owner can add your role with /setup.");
+    assert.equal(cases(rig, IDS.bo)[0]!.status, "open");
+
+    const undo = await rig.click(`moderation:undo:${caseId}`, { user: ADA });
+    ok(undo);
+    assert.equal(cases(rig, IDS.bo)[0]!.status, "undone");
+    assert.deepEqual(calls(undo, "timeout").map(call => call.args.slice(1, 3)), [[IDS.bo, null]]);
+    const back = calls(undo, "send").find(call => call.args[0] === IDS.general)!.args[1] as Sent;
+    assert.equal(back.embeds?.[0]?.title, "Bo");
+    assert.match(back.embeds?.[0]?.thumbnail?.url ?? "", /avatars/);
+    assert.match(back.embeds?.[0]?.description ?? "", /you're so dumb nobody wants you here/);
+    assert.match(back.embeds?.[0]?.footer?.text ?? "", /put back by staff after the bot removed it by mistake/i);
+    assert.match(jobs(rig, "dm").at(-1)!.data, /Sorry about that\. Your message in \*\*Test server\*\* was removed by mistake\. Staff put it back, and the strike is gone\./);
+    const learned = rowValue(rig, IDS.guildA, "rule:respect");
+    assert.equal(learned.nudge, 0.02);
+    assert.deepEqual(learned.examples.map((example: { text: string; by: string }) => [example.text, example.by]), [["you're so dumb nobody wants you here", IDS.ada]]);
+    const card = edits(undo).find(sent => sent.embeds?.[0]?.title?.startsWith("Undone ·"))!;
+    assert.equal(card.embeds?.[0]?.color, 0x99aab5);
+    assert.match(field(card, "Handled"), /Undone by <@300000000000000001>.*The message is back, the strike is gone, their timeout is lifted, and the bot will be a little less strict about this rule\./);
+    assert.deepEqual(components(card).map(found => found.label), ["History"]);
+    assert.match(replyText(await rig.click(`moderation:undo:${caseId}`, { user: ADA })), /Already handled by <@300000000000000001>/);
+
+    const asked = decideWith(rig, { respect: 0.8 }, { respect: 0.5 });
+    await message(rig, "you're so silly sometimes", { user: CY, channel: A });
+    const [first, second] = asked;
+    assert.doesNotMatch(JSON.stringify(first!.questions.respect), /Not like this/);
+    assert.match(JSON.stringify(second!.questions.respect), /Not like this: 'you're so dumb nobody wants you here'/);
+  } finally { rig.close(); }
+});
+
+test("23b, 25: past 30 removal cards an hour, a removal waits for the summary (listed first); a day's timeout still gets its card; Right call moves the line down and keeps Kick and Ban", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    setRow(rig, IDS.guildA, "cards", { hour: Math.floor(Date.now() / HOUR), n: 30 });
+    const word = await message(rig, "what a r3tard move", { channel: A });
+    assert.equal(deletedIds(word).length, 1);
+    assert.deepEqual(cards(word), []);
+    assert.equal(cases(rig, IDS.bo)[0]!.summed, 2);
+    const scam = await message(rig, "free nitro https://dlscord-gift.com/claim", { user: CY, channel: B });
+    assert.equal(cards(scam).length, 1, "a removal that timed someone out a day isn't held back");
+    const summary = all(await fireTimers(rig, "summary"));
+    const options = components(cards(summary)[0]).find(found => found.customId === "moderation:back")!.options as Array<{ value: string }>;
+    assert.equal(options[0]!.value, String(cases(rig, IDS.bo)[0]!.case_id), "held back first");
+
+    setRow(rig, IDS.guildA, "cards", { hour: Math.floor(Date.now() / HOUR), n: 0 });
+    const { caseId } = await aiRemoval(rig, "you are such a dumb idiot honestly", newAccount(200, "Hal"), C);
+    const right = await rig.click(`moderation:right:${caseId}`, { user: ADA });
+    ok(right);
+    assert.equal(rowValue(rig, IDS.guildA, "rule:respect").nudge, -0.01);
+    assert.deepEqual(components(edits(right)[0]).map(found => found.label), ["History", "Kick", "Ban"]);
+  } finally { rig.close(); }
+});
+
+test("24: Undo on a blocked-word card offers Allow this word, which adds it to Words never blocked", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    await message(rig, "such a r3tard thing to say");
+    const caseId = cases(rig)[0]!.case_id;
+    const undo = await rig.click(`moderation:undo:${caseId}`, { user: ADA });
+    ok(undo);
+    const allow = components(undo.actions.filter(action => action.type === "reply").map(action => (action as { message: unknown }).message)).find(found => found.label === "Allow this word")!;
+    const allowed = await rig.click(String(allow.customId), { user: ADA });
+    assert.equal(replyText(allowed), "**retard** is allowed now in this server.");
+    const settings = JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'moderation'", IDS.guildA)[0]!.value);
+    assert.equal(settings.allowedWords, "retard");
+  } finally { rig.close(); }
+});
+
+test("26, 27, 27a: Ban from a card DMs first, bans deleting a day, with the reason and case in the audit log, and posts a staff card; role order and Discord's own permission refuse", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const { caseId } = await aiRemoval(rig);
+    const ban = await rig.click(`moderation:ban:${IDS.bo}:${caseId}`, { user: ADA, modal: "moderation-ban", fields: { reason: "spam bot", delete: "86400", length: "0" } });
+    ok(ban);
+    assert.deepEqual(ban.calls.map(call => call.method).filter(method => method === "dm" || method === "ban"), ["dm", "ban"], "told before they're out");
+    const [banned] = calls(ban, "ban");
+    assert.deepEqual(banned!.args.slice(1), [IDS.bo, { reason: `spam bot (by Ada) [case ${caseId + 1}]`, deleteMessageSeconds: 86_400 }]);
+    assert.equal(cards(ban)[0]?.embeds?.[0]?.title, "Banned · by Ada");
+    assert.equal(replyText(ban), `Banned <@${IDS.bo}>. Deleted their messages from the last day.`);
+
+    setStaff(rig, [MODERATOR, MEMBER]);
+    rig.roles.set(IDS.cy, new Set([MODERATOR]));
+    const target = newAccount(300, "Ivy");
+    rig.roles.set(target.id, new Set([MODERATOR]));
+    const equal = await rig.click(`moderation:to:${target.id}:0`, { user: CY, modal: "moderation-timeout", fields: { length: "3600000" } });
+    assert.equal(replyText(equal), "You can only time out members whose highest role is below yours.");
+    assert.deepEqual(calls(equal, "timeout"), []);
+
+    const helper = newAccount(300, "Jo");
+    rig.roles.set(helper.id, new Set([MEMBER]));
+    const kim = newAccount(300, "Kim");
+    const second = await aiRemoval(rig, "you're so dumb, everyone says so", kim, A);
+    const noBan = await rig.click(`moderation:ban:${kim.id}:${second.caseId}`, { user: helper, modal: "moderation-ban", fields: { reason: "x" } });
+    assert.equal(replyText(noBan), "You need Discord's Ban Members permission to ban from a card.");
+    assert.deepEqual(calls(noBan, "ban"), []);
+    const undo = await rig.click(`moderation:undo:${second.caseId}`, { user: helper });
+    ok(undo);
+    assert.equal(cases(rig, kim.id)[0]!.status, "undone", "their Undo still works");
+  } finally { rig.close(); }
+});
+
+test("27b, 28: a timeout Discord refuses is said on the card and shown in /settings; the first card makes a private #mod-alerts; with no Manage Channels the case is kept and the owner told once", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { alertChannel: null });
+  try {
+    setStaff(rig, [IDS.roleA]);
+    rig.refusals.set("timeout", "Discord won't let the bot time out a member: its app needs the Timeout Members permission in this server, and its app's highest role must be above the member's");
+    const run = await message(rig, "free nitro https://dlscord-gift.com/claim");
+    ok(run);
+    const made = calls(run, "createChannel")[0]!.args[0] as { name: string; private: boolean; roles: string[] };
+    assert.deepEqual([made.name, made.private, made.roles], ["mod-alerts", true, [IDS.roleA]]);
+    const settings = JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'moderation'", IDS.guildA)[0]!.value);
+    assert.match(String(settings.alertChannel), /^\d+$/);
+    const posted = calls(run, "send").filter(call => call.args[0] === settings.alertChannel).map(call => call.args[1] as Sent);
+    assert.equal(posted[0]?.content, `<@${IDS.ada}>, this is where the bot tells staff what it does.`);
+    assert.equal(posted[1]?.embeds?.[0]?.title, "Removed · No scam links");
+    assert.match(field(posted[1], "Done"), /Couldn't time them out\. The bot's role is below theirs\./);
+    assert.deepEqual(rig.query("select purpose from core_problems where module = 'moderation' order by purpose"), [{ purpose: "timeout" }]);
+  } finally { rig.close(); }
+
+  const none = await rigWith(["moderation"], { alertChannel: null });
+  try {
+    none.refusals.set("createChannel", "the bot's Discord app lacks the Manage Channels permission here");
+    const run = await message(none, "free nitro https://dlscord-gift.com/claim");
+    ok(run);
+    assert.equal(cases(none).length, 1, "the case is kept");
+    assert.deepEqual(none.query("select purpose from core_problems where module = 'moderation'"), [{ purpose: "alerts" }]);
+    assert.match(String(calls(run, "dm").find(call => call.args[0] === IDS.ada)?.args[1]), /I removed a message in \*\*Test server\*\*, but I have no place to tell staff/);
+    const again = await message(none, "free nitro https://dlscord-gift.com/claim2", { user: CY, channel: A });
+    assert.equal(calls(again, "dm").filter(call => call.args[0] === IDS.ada).length, 0, "once a day");
+  } finally { none.close(); }
+});
+
+// ── Strikes, history and appeals ──
+
+test("29, 30: strikes climb the steps (3 strikes, an hour), old ones don't count; a ban step is queued, DMs first, and waits near camel's limit", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    pastStrike(rig, IDS.bo, 31, 1);
+    pastStrike(rig, IDS.bo, 2, 2);
+    pastStrike(rig, IDS.bo, 1, 3);
+    const run = await message(rig, "what a r3tard");
+    assert.deepEqual(calls(run, "timeout").map(call => call.args[2]), [3_600], "3 strikes: an hour");
+    assert.equal(field(cards(run)[0], "Strikes"), "3 now · next at 4, a 1-day timeout");
+    assert.match(jobs(rig, "dm")[0]!.data, /You're timed out in Test server for 1 hour/);
+  } finally { rig.close(); }
+
+  const ban = await rigWith(["moderation"], { steps: "3 = ban" });
+  try {
+    pastStrike(ban, IDS.bo, 2, 1);
+    pastStrike(ban, IDS.bo, 1, 2);
+    await message(ban, "what a r3tard");
+    assert.equal(jobs(ban, "remove").length, 1, "a ban job is queued");
+    setRow(ban, "", "removals", { [String(Math.floor(Date.now() / 60_000))]: 15 });
+    const waits = all(await fireTimers(ban));
+    assert.deepEqual(calls(waits, "ban"), [], "15 bans in 10 minutes: it waits");
+    assert.equal(jobs(ban, "remove").length, 1);
+    setRow(ban, "", "removals", {});
+    ban.exec("update core_queue set not_before = 0");
+    const done = all(await fireTimers(ban));
+    assert.deepEqual(done.calls.map(call => call.method).filter(method => method === "dm" || method === "ban"), ["dm", "ban"]);
+  } finally { ban.close(); }
+});
+
+test("31: /mod history: active strikes, the next step, the account's age, the last cases; Remove a strike… removes it, keeps a case and tells them", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    pastStrike(rig, IDS.bo, 2, 1);
+    pastStrike(rig, IDS.bo, 1, 2);
+    const shown = await rig.command("mod history", { member: IDS.bo });
+    ok(shown);
+    const text = replyText(shown);
+    assert.match(text, /Bo's record[\s\S]*\*\*2 strikes\*\* now\. Next at 3, a 1-hour timeout\. Each goes away 30 days after it was given\./);
+    assert.match(text, /Account made \d+ years ago\. Joined 1 month ago\./);
+    assert.match(text, /`#2` <t:\d+:R> · Removed for words · 1 strike · by the bot/);
+    const removed = await rig.click(`moderation:unstrike:${IDS.bo}`, { values: ["2"], messageId: rig.lastMessageId(shown), user: ADA });
+    ok(removed);
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.kind), ["remove", "remove", "unstrike"]);
+    assert.match(textOf(edits(removed)[0]), /\*\*1 strike\*\* now/);
+    assert.match(jobs(rig, "dm")[0]!.data, /A strike in \*\*Test server\*\* was removed\. You have 1 now\./);
+  } finally { rig.close(); }
+});
+
+/** A press or form in the member's DM with the bot (no server). */
+const inDm = (rig: TemplateRig, customId: string, options: { user?: Person; messageId?: string; modal?: string; fields?: Record<string, string> } = {}) => send(rig, {
+  kind: "interaction", guild: null, channel: "200000000000000077", user: options.user ?? BO, customId, interaction: { id: snowflake(), token: "rig" },
+  ...(options.messageId ? { message: { id: options.messageId } } : {}), ...(options.modal ? { modal: options.modal } : {}), ...(options.fields ? { fields: options.fields } : {}),
+});
+
+test("32, 33: a banned member appeals from their DM: the card shows who decided and their words inert; once only; Accept unbans; Check my appeal shows the answer", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const banned = await rig.command("mod ban", { member: IDS.bo, reason: "spam" });
+    ok(banned);
+    const dm = calls(banned, "dm")[0]!.args[1] as Sent;
+    const appeal = components(dm).find(found => found.label === "Appeal")!;
+    assert.equal(appeal.modal, "moderation-appeal");
+    const dmId = snowflake();
+    const sent = await inDm(rig, String(appeal.customId), { modal: "moderation-appeal", messageId: dmId, fields: { what: "I posted <@300000000000000003> https://x.example once", why: "It was a mistake" } });
+    ok(sent);
+    assert.match(replyText(sent), /You'll see the answer when you press \*\*Check my appeal\*\* on this message\./);
+    const card = cards(sent)[0]!;
+    assert.equal(card.embeds?.[0]?.title, `Appeal · case ${cases(rig, IDS.bo)[0]!.case_id} · Bo`);
+    assert.equal(field(card, "Decided by"), `<@${IDS.ada}>`);
+    assert.match(field(card, "Their words"), /^```\nI posted <@300000000000000003> https:\/\/x\.example once\n\nIt was a mistake\n```$/);
+    const dmEdit = edits(sent)[0]!;
+    assert.match(String(dmEdit.content), /^Appeal sent <t:\d+:R>/);
+    assert.deepEqual(components(dmEdit).map(found => found.label), ["Check my appeal"]);
+    const again = await inDm(rig, String(appeal.customId), { modal: "moderation-appeal", fields: { what: "again" } });
+    assert.equal(replyText(again), "You already appealed this.");
+
+    const cardId = (sent.actions.find(action => action.type === "send" && (action as { channel?: string }).channel === ALERTS) as { id: string }).id;
+    const accepted = await rig.click(`moderation:acc:${cases(rig, IDS.bo)[0]!.case_id}`, { messageId: cardId, modal: "moderation-answer", fields: { note: "Welcome back" }, user: ADA });
+    ok(accepted);
+    assert.deepEqual(calls(accepted, "unban").map(call => call.args[1]), [IDS.bo]);
+    assert.match(replyText(accepted), /Accepted by <@300000000000000001>\. They'll see it when they press Check my appeal\./);
+    const check = await inDm(rig, `moderation:check:${IDS.guildA}:${cases(rig, IDS.bo)[0]!.case_id}`, { messageId: dmId });
+    assert.match(replyText(check), /\*\*Good news\.\*\* The staff of \*\*Test server\*\* accepted your appeal\. You're unbanned\. You can join again with an invite\.\nThey said this\.\n```\nWelcome back\n```/);
+  } finally { rig.close(); }
+});
+
+const PROBE = `import { defineModule } from "../core/index.ts";
+export default defineModule({ id: "probe", title: "Probe", on: {
+  "tickets:open": (data, ctx, core) => { core.log("opened " + JSON.stringify(data)); return data.user.name === "Cy" ? { refused: "No." } : { opened: { number: 12, channel: "200000000000000099" } }; },
+  "tickets:close": (data, ctx, core) => { core.log("closed " + JSON.stringify(data)); },
+} });`;
+
+test("33a: with Tickets, a timed-out member's appeal opens an appeal ticket (no card); Accept on its row closes it; a refused ticket gets the card", { skip, timeout: 60_000 }, async () => {
+  const { files } = await assembleTemplate(["moderation"]);
+  const rig = await rigWith({ ...files, "lib/probe/index.ts": PROBE, "bot.ts": botTs(["moderation", "probe"]) });
+  try {
+    await rig.command("mod timeout", { member: IDS.bo, duration: "1h", reason: "loud" });
+    const caseId = cases(rig, IDS.bo)[0]!.case_id;
+    const appeal = await inDm(rig, `moderation:appeal:${IDS.guildA}:${caseId}`, { modal: "moderation-appeal", fields: { what: "I was quiet", why: "Please" } });
+    ok(appeal);
+    const opened = JSON.parse(appeal.logs.find(line => line.includes("opened "))!.replace(/^.*opened /, ""));
+    assert.deepEqual([opened.type, opened.from, opened.ref, opened.answer], ["appeal", "moderation", `case:${caseId}`, false]);
+    assert.deepEqual(cards(appeal), [], "no appeal card");
+    assert.match(replyText(appeal), /^Your appeal is with the staff of Test server\. They opened a ticket for it: <#200000000000000099>\.$/, "the member's form is answered");
+    assert.match(String(calls(appeal, "dm")[0]?.args[1]), /They opened a ticket for it: <#200000000000000099>/);
+    const accept = await rig.click(`moderation:acc:${caseId}`, { modal: "moderation-answer", fields: { note: "" }, user: ADA });
+    ok(accept);
+    const closed = JSON.parse(accept.logs.find(line => line.includes("closed "))!.replace(/^.*closed /, ""));
+    assert.deepEqual([closed.number, closed.outcome], [12, "Accepted"]);
+
+    await rig.command("mod timeout", { member: IDS.cy, duration: "1h" });
+    const refused = await inDm(rig, `moderation:appeal:${IDS.guildA}:${cases(rig, IDS.cy)[0]!.case_id}`, { user: CY, modal: "moderation-appeal", fields: { what: "Hi" } });
+    assert.equal(cards(refused).length, 1, "a refused ticket: the card");
+  } finally { rig.close(); }
+});
+
+// ── Raids ──
+
+const RAID_TEXT = "join the best server ever at this place now";
+
+test("34, 35a: the same text from 5 members (3 new) starts raid mode: one raid card pinging the list, the 3 new senders timed out a day and their messages deleted (established members are let be); no notes or DMs; 5 old accounts cheering is no raid", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const senders = [BO, CY, newAccount(2, "N1"), newAccount(2, "N2"), newAccount(2, "N3")];
+    const runs: Run[] = [];
+    for (const [i, user] of senders.entries()) runs.push(await message(rig, RAID_TEXT, { user, channel: i % 2 ? A : B }));
+    const last = runs.at(-1)!;
+    ok(last);
+    assert.ok(JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'core.raid'", IDS.guildA)[0]!.value).on, "core's raid mode is on");
+    const card = cards(last).find(sent => sent.embeds?.[0]?.title === "Possible raid")!;
+    assert.equal(card.content, `<@${IDS.ada}>, this needs someone now.`);
+    assert.match(card.embeds?.[0]?.description ?? "", /5 accounts sent the same message\./);
+    assert.match(field(card, "What else to do"), /lock channels by hand\./);
+    assert.ok(!components(card).some(found => /Lock/.test(String(found.label))), "35a: no Lock down button");
+    assert.deepEqual(jobs(rig, "timeout").map(job => JSON.parse(job.data).user).sort(), senders.slice(2).map(user => user.id).sort(), "only the new accounts");
+    assert.ok(jobs(rig, "timeout").every(job => JSON.parse(job.data).ms === 86_400_000));
+    assert.equal(deletedIds(last).length, 3);
+    assert.deepEqual(calls(last, "deleteMessages").map(call => call.args[0]), [B], "bulk where several in one channel");
+    assert.deepEqual(calls(last, "deleteMessage").map(call => call.args[1]).length, 1, "and the one in the other channel alone");
+    assert.deepEqual([runs.flatMap(notes), jobs(rig, "dm")], [[], []]);
+  } finally { rig.close(); }
+
+  const cheer = await rigWith();
+  try {
+    for (const name of ["P1", "P2", "P3", "P4", "P5"]) await message(cheer, "LET'S GOOOOO", { user: newAccount(400, name) });
+    assert.equal(cheer.query("select value from core_settings where module = 'core.raid'").length, 0);
+  } finally { cheer.close(); }
+});
+
+const STARTER = `import { defineModule } from "../core/index.ts";
+export default defineModule({ id: "probe", title: "Probe", manifest: { commands: [{ name: "raid", group: "probe", description: "Start raid mode" }] },
+  async command(event, ctx, core) { await core.raid.start(event.guild!, { by: "verification", reason: "10 new accounts tried to verify within 2 minutes." }); await ctx.reply("ok"); } });`;
+
+test("34a, 34b: raid mode started by another module: moderation's card says so, new accounts' hits time them out a day, End raid mode ends it; near the breaker, raid messages are left to Ban", { skip, timeout: 60_000 }, async () => {
+  const { files } = await assembleTemplate(["moderation"]);
+  const rig = await rigWith({ ...files, "lib/probe/index.ts": STARTER, "bot.ts": botTs(["moderation", "probe"]) });
+  try {
+    const started = await rig.command("probe raid");
+    ok(started);
+    const card = cards(started).find(sent => sent.embeds?.[0]?.title === "Possible raid")!;
+    assert.match(card.embeds?.[0]?.description ?? "", /^Started by verification\. 10 new accounts tried to verify within 2 minutes\./);
+    const fresh = newAccount(2, "Raider");
+    const hit = await message(rig, "go to https://example.com/raid", { user: fresh });
+    assert.deepEqual(calls(hit, "timeout").map(call => call.args.slice(1, 3)), [[fresh.id, 86_400]], "a day at once, no steps");
+    assert.deepEqual(notes(hit), [], "no notes in a raid");
+
+    setRow(rig, "", "deletes", { [String(Math.floor(Date.now() / 60_000))]: 300 });
+    const held = await message(rig, "go to https://example.com/raid2", { user: newAccount(2, "Raider2"), channel: A });
+    assert.deepEqual(deletedIds(held), [], "34b: past 300 raid deletes, not deleted");
+
+    const raidId = rig.query<{ raid_id: number }>("select raid_id from moderation_raids where guild_id = ?", IDS.guildA)[0]!.raid_id;
+    const ended = await rig.click(`moderation:raid:end:${raidId}`, { user: ADA });
+    ok(ended);
+    assert.equal(rig.query<{ state: string }>("select state from moderation_raids where guild_id = ?", IDS.guildA)[0]!.state, "ended");
+    assert.equal(JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'core.raid'", IDS.guildA)[0]!.value).on, undefined);
+  } finally { rig.close(); }
+});
+
+test("34b, 35, 38: a join flood starts raid mode and holds new accounts an hour; Ban notes it removes their messages; It's not a raid lifts holds and timeouts and keeps the same signs quiet for an hour", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const joiners = Array.from({ length: 12 }, (_, i) => newAccount(1, `J${i}`));
+    for (const user of joiners) await rig.member("join", { user });
+    const raid = rig.query<{ raid_id: number; held: string }>("select raid_id, held from moderation_raids where guild_id = ?", IDS.guildA)[0]!;
+    assert.ok(raid, "raid mode started");
+    const holds = jobs(rig, "timeout").map(job => JSON.parse(job.data));
+    assert.ok(holds.length >= 1 && holds.every(hold => hold.ms === 3_600_000), JSON.stringify(holds));
+    rig.exec("delete from core_queue");
+    // A raid's message: its senders are timed out, and the card's Ban removes their messages.
+    setRow(rig, "", "deletes", { [String(Math.floor(Date.now() / 60_000))]: 300 });
+    for (const user of [BO, CY, ...joiners.slice(0, 3)]) await message(rig, RAID_TEXT, { user });
+    const edited = all(await fireTimers(rig, "raidcard"));
+    const card = edits(edited).find(sent => sent.embeds?.[0]?.title === "Possible raid")!;
+    assert.match(field(card, "Done so far"), /Banning them also removes their messages\./);
+    assert.ok(components(card).some(found => /^Ban the 3 spam accounts$/.test(String(found.label))));
+    rig.exec("delete from core_queue");
+    const not = await rig.click(`moderation:raid:not:${raid.raid_id}`, { user: ADA });
+    ok(not);
+    const lifts = jobs(rig, "timeout").map(job => JSON.parse(job.data));
+    assert.ok(lifts.length >= 6 && lifts.every(lift => lift.ms === 0), `holds and raid timeouts lifted: ${JSON.stringify(lifts)}`);
+    for (const name of ["Q1", "Q2", "Q3", "Q4", "Q5"]) await message(rig, "another raid message for sure here", { user: newAccount(2, name) });
+    assert.equal(rig.query("select raid_id from moderation_raids where guild_id = ?", IDS.guildA).length, 1, "no new raid within the hour");
+  } finally { rig.close(); }
+});
+
+// ── Staff's actions in Discord (the server log itself is the Logs module's: tests/templates-logs.test.ts) ──
+
+const audit = (rig: TemplateRig, entry: Record<string, unknown>) => send(rig, { kind: "audit", guild: IDS.guildA, channel: null, user: { id: IDS.ada, name: "" }, entry: { id: snowflake(), type: 0, user: IDS.ada, reason: null, at: Date.now(), ...entry } });
+
+test("42: a ban in Discord is a case (History is complete) and no card; this bot's own entries are skipped; deletes and edits are told to the log", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const banned = await audit(rig, { action: "ban", target: IDS.cy, reason: "spamming" });
+    assert.deepEqual(cards(banned), []);
+    assert.deepEqual(cases(rig, IDS.cy).map(c => [c.kind, c.by_id]), [["discord-ban", IDS.ada]]);
+    await audit(rig, { action: "ban", target: IDS.bo, reason: `camel bot Mod (${BOT}): spam bot (by Ada) [case 4]` });
+    assert.deepEqual(cases(rig, IDS.bo), [], "this bot's own ban");
+    const id = snowflake();
+    await message(rig, "see you at noon", { id });
+    const gone = await send(rig, { kind: "messageDeleted", guild: IDS.guildA, channel: IDS.general, user: null, messages: [id] });
+    ok(gone);
+    assert.equal(rig.query<{ removed: number }>("select removed from moderation_messages where message_id = ?", id)[0]!.removed, 1, "gone from the cache's work");
+  } finally { rig.close(); }
+});
+
+// ── The rules panel: the Strikes page, the ping list (the rules import was cut for size, 2026-10-29: the spec's cut order) ──
+
+test("46a: the Strikes page writes Strike steps; the Rules page has no import", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const panel = await rig.command("mod rules");
+    const id = rig.lastMessageId(panel);
+    assert.doesNotMatch(JSON.stringify(panel.actions), /Import from your rules channel|rules:import/);
+    const strikes = await rig.click("moderation:rules:pick", { messageId: id, values: ["strikes"], user: ADA });
+    ok(strikes);
+    const banAt3 = await rig.click("moderation:rules:step:3", { messageId: id, values: ["ban"], user: ADA });
+    ok(banAt3);
+    const settings = JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'moderation'", IDS.guildA)[0]!.value);
+    assert.equal(settings.steps, "2 = 10m, 3 = ban");
+    assert.match(textOf(edits(banAt3)[0]), /The bot will then kick or ban by itself\. It DMs them first\./);
+  } finally { rig.close(); }
+});
+
+test("46b: Ping me for urgent cards: staff join the list (the owner is on it to start with); others are refused; a sixth finds it full", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    setStaff(rig, [IDS.roleA]);
+    const staff = [BO, ...["S1", "S2", "S3", "S4"].map(name => newAccount(300, name))];
+    for (const user of staff) rig.roles.set(user.id, new Set([IDS.roleA]));
+    assert.equal(replyText(await rig.click("moderation:pingme", { user: BO })), "You'll be pinged for urgent cards here.");
+    assert.deepEqual(rowValue(rig, IDS.guildA, "pings"), [IDS.ada, IDS.bo]);
+    assert.match(replyText(await rig.click("moderation:pingme", { user: CY })), /^Only staff can use these buttons/);
+    for (const user of staff.slice(1, 4)) await rig.click("moderation:pingme", { user });
+    assert.equal(replyText(await rig.click("moderation:pingme", { user: staff[4] })), "The ping list is full (5 people). Someone has to leave it first.");
+    assert.equal(replyText(await rig.click("moderation:pingstop", { user: ADA })), "You won't be pinged for urgent cards anymore.");
+  } finally { rig.close(); }
+});
+
+test("decision 2's other way (MINORS_DELETE_AT_ONCE false): timed out at once, the message left up 10 minutes for staff to report, then deleted", { skip, timeout: 60_000 }, async () => {
+  const { files } = await assembleTemplate(["moderation"]);
+  const config = files["lib/moderation/config.ts"]!.replace("export const MINORS_DELETE_AT_ONCE = true;", "export const MINORS_DELETE_AT_ONCE = false;");
+  const rig = await rigWith({ ...files, "lib/moderation/config.ts": config });
+  try {
+    decideWith(rig, { minors: 0.97 });
+    const run = await message(rig, "something about a kid that's really wrong", { user: CY });
+    assert.deepEqual(deletedIds(run), [], "left up for staff to report");
+    assert.deepEqual(calls(run, "timeout").map(call => call.args[2]), [86_400]);
+    const card = cards(run)[0]!;
+    assert.match(card.embeds?.[0]?.description ?? "", /The message stays up for 10 minutes so you can report it/);
+    assert.ok(components(card).some(found => found.label === "Delete it"));
+    const later = all(await fireTimers(rig, "minors"));
+    assert.equal(deletedIds(later).length, 1, "deleted 10 minutes later");
+  } finally { rig.close(); }
+});
+
+test("camel's safety limits: a timeout refused by the rate is queued and the card says so with where to raise it; deletes refused by the breaker become an Unsure card that says why", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    rig.refusals.set("timeout", "slow down: a bot can make 30 moderation and role actions per 60 s (its owner can raise this for the bot, or have actions wait for room instead, in its settings: Safety limits)");
+    const rate = await message(rig, "free nitro https://dlscord-gift.com/claim");
+    assert.equal(jobs(rig, "timeout").length, 1, "tried again from the queue");
+    assert.match(field(cards(rate)[0], "Done"), /Too many moderation actions this minute, so the bot will try again in a moment\. The owner can raise this on the bot's page at bots\.camelai\.com \(Settings, Safety limits\)\./);
+    rig.refusals.clear();
+    const until = new Date(Date.now() + 25 * 60_000).toISOString();
+    rig.refusals.set("deleteMessage", `camel bots stopped this bot's bans and kicks, deletes of other people's messages for 25 more min (until ${until}): more than 500 messages deleted in 10 minutes, its limit against runaway bots. Everything else still works (messages, timeouts, roles). Its owner can raise the limit for this bot in its settings (Safety limits)`);
+    const stopped = await message(rig, "what a r3tard", { user: CY, channel: A });
+    const card = cards(stopped)[0]!;
+    assert.equal(card.embeds?.[0]?.title, "Unsure · No blocked words");
+    assert.match(field(card, "Done"), /camel paused this bot's deletes, bans and kicks until <t:\d+:t>, after more than 500 messages deleted in 10 minutes\. Until then the bot leaves messages up and asks you here\. The owner can raise this/);
+    assert.deepEqual(cases(rig, IDS.cy).map(c => c.strikes), [0], "no strike for a message left up");
+  } finally { rig.close(); }
 });

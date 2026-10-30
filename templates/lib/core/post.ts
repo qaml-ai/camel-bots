@@ -55,7 +55,7 @@ export function classifyRefusal(text: string): PostProblem {
   if (/^(\w*Error: )?invalid (message|layout|embed|components?)\b/i.test(text)) return "invalid";
   // Over what one event may do (200 Discord actions, 32 files, 48 MiB of files): the post goes through in a later event,
   // so it's no refusal.
-  if (/slow down|rate.?limit|failed: 5\d\d|timed out|ECONNRESET|fetch failed|Discord actions per event|an event has \d+ files at most|an event's files are [\d.]+ MiB at most/i.test(text)) return "busy";
+  if (/slow down|rate.?limit|failed: 5\d\d|timed out|ECONNRESET|fetch failed|how fast the app opens DMs|Discord actions per event|an event has \d+ files at most|an event's files are [\d.]+ MiB at most/i.test(text)) return "busy";
   return "other";
 }
 
