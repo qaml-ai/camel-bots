@@ -6,7 +6,7 @@
 import type { Ctx } from "camel-bots";
 import type { CharacterCore } from "./settings.ts";
 import { countServer, loadConvo, nextMidnight } from "./store.ts";
-import { answer, restingUntil, type Kind, type Sent } from "./converse.ts";
+import { answer, postIn, restingUntil, type Kind, type Place, type Sent } from "./converse.ts";
 
 export type Said = { result: Sent["result"] | "quiet"; text?: string; until?: number };
 
@@ -21,7 +21,8 @@ export async function say(ctx: Ctx, core: CharacterCore, input: { guild: string;
   const server = await countServer(ctx, guild, now, 1, 0);
   if (server.replies > settings.dailyReplies) return { result: "resting", until: nextMidnight(now) };
   // Its failures are the caller's to show (staff's private answer, the starter's /settings problem), not the channel's.
-  const place = { guild, convo, settings, tell: async () => {} };
+  // But the helpline is the channel's: a turn that picked up a waiting message from someone who may be in crisis says it there.
+  const place: Place = { guild, convo, settings, tell: async () => false, helpline: postIn(core, convo) };
   // The prompt is a ⟦bot⟧ line: what it fills in from people (staff's words, names) is clean()ed by the caller.
   const heard = { id: null, user: null, text: input.prompt, images: [], audio: [], flags: null, at: now };
   return answer(ctx, core, place, heard, { channel }, input.kind);

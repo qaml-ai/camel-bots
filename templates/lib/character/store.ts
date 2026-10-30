@@ -16,12 +16,13 @@ quiet_until integer, hush_until integer, limits_told text not null default '{}',
 persona integer, primary key (guild_id, key))`,
   // What waits for its conversation's turn to end: `heard` is turn.ts's Heard (a message, or a bot line from say()).
   "create table if not exists character_pending (guild_id text not null, key text not null, id integer not null, heard text not null, at integer not null, primary key (guild_id, key, id))",
-  // A person per place: days talked, memory off, notes_rev (their notes changed), and today's counts.
+  // A person per place: days talked, memory off, notes_rev (their notes changed), today's counts, and crisis_at (when
+  // the helpline line last went to them: set only once it was sent).
   `create table if not exists character_people (guild_id text not null, user_id text not null,
 first_at integer not null, last_at integer not null, days integer not null default 1, last_day text not null,
 memory_off integer not null default 0, notes_rev integer not null default 0, hour_at integer not null default 0,
 hour_count integer not null default 0, day_count integer not null default 0, pictures integer not null default 0,
-primary key (guild_id, user_id))`,
+crisis_at integer, primary key (guild_id, user_id))`,
   "create index if not exists character_people_last on character_people (guild_id, last_at)",
   "create table if not exists character_notes (guild_id text not null, user_id text not null, id integer not null, text text not null, at integer not null, primary key (guild_id, user_id, id))",
   "create index if not exists character_notes_user on character_notes (user_id, at)",
@@ -106,6 +107,8 @@ quiet_until = ?, hush_until = ?, limits_told = ?, has_agent = ?, used_at = ?, pe
 export interface Person {
   guild_id: string; user_id: string; first_at: number; last_at: number; days: number; last_day: string;
   memory_off: number; notes_rev: number; hour_at: number; hour_count: number; day_count: number; pictures: number;
+  /** When the helpline line last went to them (null: never). */
+  crisis_at: number | null;
 }
 
 /** One more message for it from a person: their hour's and day's counts (and days talked), returned. */
@@ -119,6 +122,16 @@ last_day = excluded.last_day, last_at = excluded.last_at returning *`,
     guild, user, now, now, utcDay(now), now, now - HOUR, now - HOUR,
   );
   return row!;
+}
+
+/** The helpline line went to these people at `now`. */
+export async function markCrisis(ctx: Ctx, guild: string, users: readonly string[], now: number): Promise<void> {
+  for (const user of users) {
+    await ctx.sql.exec(
+      "insert into character_people (guild_id, user_id, first_at, last_at, last_day, crisis_at) values (?, ?, ?, ?, ?, ?) on conflict (guild_id, user_id) do update set crisis_at = excluded.crisis_at",
+      guild, user, now, now, utcDay(now), now,
+    );
+  }
 }
 
 export async function peopleRows(ctx: Ctx, guild: string, users: readonly string[]): Promise<Person[]> {

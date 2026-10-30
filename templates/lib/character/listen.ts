@@ -4,13 +4,13 @@
 // after one query of its own: the conversation's row, which notes the line (`noteMessage`). No AI, no Discord call.
 // ctx.decide shares the bot's AI budget with the agent, so wherever it can't answer the crisis check is CRISIS_WORDS.
 import type { Attachment, Ctx, MessageEvent } from "camel-bots";
-import { escapeMarkdown, fillTemplate, timestamp } from "../core/index.ts";
+import { escapeMarkdown, fillTemplate, isBusy, timestamp } from "../core/index.ts";
 import { DECIDE, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, ONLY_CHAT_CHANNELS, PER_PERSON, STARTER } from "./config.ts";
 import { SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
 import { DAY, HOUR, MINUTE, convoKey, countPerson, countServer, giveReply, jsonOf, nextMidnight, noteMessage, saveConvo, setStarterNext, type Convo, type Server } from "./store.ts";
-import { answer, checksFor, crisisCheck, crisisLine, flagsOf, limitLine, nouls, restLine, restingUntil, type Place } from "./converse.ts";
+import { answer, checksFor, crisisCheck, crisisLine, flagsOf, limitLine, nouls, restLine, restingUntil, type Place, type Teller } from "./converse.ts";
 import { clean, type Heard } from "./turn.ts";
 import { joinIn } from "./chime.ts";
 
@@ -36,7 +36,7 @@ export async function listen(event: MessageEvent, ctx: Ctx, core: CharacterCore)
   const now = Date.now();
   const convo = await noteMessage(ctx, guild, convoKey(event.guild, event.channel, event.user.id), event.channel,
     [message.id, event.user.name, clean(message.content, 200), now], message.mentionsBot);
-  const place: Place = { guild, convo, settings, tell: async text => { await ctx.reply(text); }, react: message.mentionsBot };
+  const place: Place = { guild, convo, settings, tell: replyTo(ctx), helpline: replyTo(ctx, true), react: message.mentionsBot };
   const heard = heardOf(event, now);
   const quieted = (convo.quiet_until ?? 0) > now;
   // A hush (a member's, for a day) stops only join-ins and starters: a chat channel still answers everyone.
@@ -45,6 +45,22 @@ export async function listen(event: MessageEvent, ctx: Ctx, core: CharacterCore)
   const named = NAME_ANYWHERE && NAME.test(message.content);
   if (named || (FOLLOW_UPS && !quieted && followsUp(event, convo, now))) return judge(event, ctx, core, place, heard, named);
   if (guild) await joinIn(event, ctx, core, place, now);
+}
+
+/**
+ * Says a line as a reply. A reply Discord or camel says to wait on throws, so the event is undone (as for any limit's
+ * line); with `waitable`, the line is false instead: the helpline can't be undone with the event, a timer sends it.
+ */
+function replyTo(ctx: Ctx, waitable = false): Teller {
+  return async text => {
+    try {
+      await ctx.reply(text);
+      return true;
+    } catch (error) {
+      if (waitable && isBusy(error)) return false;
+      throw error;
+    }
+  };
 }
 
 /** A reply to someone else, or a message mentioning another person: not for it, even in a chat channel. */
@@ -74,7 +90,7 @@ async function judge(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
   const { convo, guild, settings } = place;
   // Resting (ctx.decide would fail too): not for it to answer, but CRISIS_WORDS still gives a helpline, never just a 💤.
   if (await restingUntil(ctx, heard.at)) {
-    if ((await crisisCheck(ctx, heard, false)) > DECIDE.crisis) await crisisLine(core, guild, [event.user.id], place.tell);
+    if ((await crisisCheck(ctx, heard, false)) > DECIDE.crisis) await crisisLine(ctx, core, convo, [event.user.id], place.helpline);
     return;
   }
   const lastReply = (convo.last_reply_at ?? 0) > heard.at - 3 * MINUTE ? convo.last_reply : null;
@@ -119,7 +135,7 @@ async function reply(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
   const addressed = event.message.mentionsBot;
   if (!restChecked && (await restingUntil(ctx, now))) {
     // Resting: ctx.decide would fail with the same budget, so CRISIS_WORDS decides. A match gets the helpline, never a 💤.
-    if ((await crisisCheck(ctx, heard, false)) > DECIDE.crisis) await crisisLine(core, guild, [event.user.id], place.tell);
+    if ((await crisisCheck(ctx, heard, false)) > DECIDE.crisis) await crisisLine(ctx, core, place.convo, [event.user.id], place.helpline);
     else await restLine(ctx, place, now, addressed);
     return;
   }

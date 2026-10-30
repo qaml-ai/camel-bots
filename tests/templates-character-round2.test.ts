@@ -37,7 +37,7 @@ const did = (run: Run) => ({ replies: replies(run), posts: posts(run), reactions
 const resting = (rig: TemplateRig, until = Date.now() + HOUR) =>
   rig.exec("insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(until));
 /** The helpline goes once per person an hour: clear the cooldowns between cases. */
-const fresh = (rig: TemplateRig) => rig.exec("delete from core_cooldowns");
+const fresh = (rig: TemplateRig) => rig.exec("update character_people set crisis_at = null");
 /** The AI budget used up: ctx.decide throws what camel says. */
 const budgetOut = (rig: TemplateRig) => { rig.decide = async () => { throw new Error(BUDGET); }; };
 const setSettings = (rig: TemplateRig, values: Record<string, unknown>, guild: string = IDS.guildA) =>

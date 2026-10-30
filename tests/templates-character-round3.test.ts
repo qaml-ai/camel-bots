@@ -74,3 +74,212 @@ test("blocker 2, the words: a letter said twice or more counts once, in any of t
   }
 });
 
+// ---- Helpers copied from tests/templates-character-round2.test.ts.
+
+const alex = { id: IDS.bo, name: "Alex" };
+const sam = { id: IDS.cy, name: "Sam" };
+const jo = { id: "300000000000000004", name: "Jo" };
+const TRY = IDS.general, HANGOUT = IDS.levels, MEMES = IDS.spam;
+const DM = "500000000000000001";
+const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+/** What camel says when the day's AI budget is used up (src/app/agents.ts, dailyLimit); ctx.decide throws it too. */
+const BUDGET = "This bot has used today's AI budget ($5); it resets at midnight UTC";
+/** camel's Discord host when the bot is over its send cap (src/discord/host.ts), and rest.ts's backlog fail-fast. */
+const SLOW = "slow down: a bot can make 200 Discord actions per 10 s";
+const LATER = "Discord rate limited this channel: not waited for, as the bot's other events are waiting their turn (try it again later)";
+const HELP = /988/;
+
+const replies = (run: Run) => run.actions.filter(action => action.type === "reply").map(action => textOf((action as { message: unknown }).message));
+const posts = (run: Run, channel?: string) => run.actions.filter(action => action.type === "send" && (!channel || action.channel === channel)).map(action => textOf((action as { message: unknown }).message));
+const reactions = (run: Run) => run.actions.filter(action => action.type === "react").map(action => (action as { emoji: string }).emoji);
+const did = (run: Run) => ({ replies: replies(run), posts: posts(run), reactions: reactions(run), sends: run.agentSends.length });
+const helped = (run: Run) => [...replies(run), ...posts(run)].some(text => HELP.test(text));
+const crisisLogs = (run: Run) => run.logs.filter(line => /crisis line sent/.test(line));
+const resting = (rig: TemplateRig, until = Date.now() + HOUR) =>
+  rig.exec("insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(until));
+const budgetOut = (rig: TemplateRig) => { rig.decide = async () => { throw new Error(BUDGET); }; };
+const timers = (rig: TemplateRig) => rig.query<{ kind: string; key: string; data: string | null }>("select kind, key, data from core_timers where kind <> 'starter' order by kind, key");
+const crisisAt = (rig: TemplateRig, user: string, guild: string = IDS.guildA) =>
+  rig.query<{ crisis_at: number | null }>("select crisis_at from character_people where guild_id = ? and user_id = ?", guild, user)[0]?.crisis_at ?? null;
+/** The AI says a message is a crisis when its text matches `crisis`. */
+function decideBy(rig: TemplateRig, crisis: RegExp) {
+  const answer = (item: DecisionItem) => ({ answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul" as const, noul: id === "crisis" && crisis.test(JSON.stringify(item.state)) ? 0.95 : 0.01 }])) });
+  rig.decide = async (request: DecisionRequest) => ("items" in request ? { results: request.items.map(answer) } : answer(request));
+}
+let nextId = 770000000000000000n;
+const newId = () => String(++nextId);
+const run = (rig: TemplateRig, event: Record<string, unknown>) => (rig as unknown as { run(event: BotEvent): Promise<Run> }).run({ bot: BOT, at: Date.now(), ...event } as BotEvent);
+const dm = (rig: TemplateRig, content: string, user: { id: string; name: string } = alex) =>
+  run(rig, { kind: "message", guild: null, channel: DM, user, message: { id: newId(), content, mentionsBot: true } });
+/** The kv table comes with its first write: a send refused for the budget marks the rest. */
+async function startResting(rig: TemplateRig) {
+  rig.refusals.set("agent.send", BUDGET);
+  await rig.message("mochi, hi", { user: jo, channel: MEMES, mentionsBot: true });
+  rig.refusals.delete("agent.send");
+  resting(rig);
+  budgetOut(rig);
+}
+
+// ---- Blocker 1: a helpline that Discord or camel said to wait on is not lost, and is not logged as sent.
+
+test("blocker 1, repro A: a crisis turn ends with the day's budget while Discord says slow down: no cooldown, no log, a timer sends it, and the person writing again gets it at once", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /want to die/);
+    const sent = await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+    assert.match(sent.agentSends[0]?.text ?? "", /Safety/);
+    rig.refusals.set("send", SLOW);
+    const ended = await rig.agent({ key: `c:${TRY}`, channel: TRY, error: { code: "budget", message: BUDGET } });
+    assert.deepEqual(posts(ended), [], "the post was told to wait");
+    assert.deepEqual(crisisLogs(ended), [], "nothing was sent, so nothing is logged as sent");
+    assert.equal(crisisAt(rig, alex.id), null, "the hour hasn't started");
+    assert.deepEqual(timers(rig).map(timer => [timer.kind, timer.key]), [["crisis", TRY]], "a timer tries again");
+    // The timer finds Discord still busy: it waits again (core runs it again 30 s later), and still logs nothing.
+    const busy = await rig.alarm();
+    assert.ok(busy);
+    assert.deepEqual([posts(busy!), crisisLogs(busy!)], [[], []]);
+    assert.deepEqual(timers(rig).map(timer => [timer.kind, timer.key]), [["crisis", TRY]], "still tried again");
+    // Discord is back: the timer's post goes, the hour starts, and it is logged once.
+    rig.refusals.delete("send");
+    const again = await rig.alarm();
+    assert.ok(again);
+    assert.deepEqual(posts(again!, TRY).length, 1);
+    assert.match(posts(again!, TRY)[0]!, HELP);
+    assert.equal(crisisLogs(again!).length, 1);
+    assert.ok((crisisAt(rig, alex.id) ?? 0) > Date.now() - MINUTE);
+    assert.deepEqual(timers(rig), [], "nothing left to try");
+  } finally { rig.close(); }
+});
+
+test("blocker 1, repro A, the person writes again while it is resting and Discord is back: the helpline goes at once, and the timer then has nothing to send", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /want to die/);
+    await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+    rig.refusals.set("send", SLOW);
+    await rig.agent({ key: `c:${TRY}`, channel: TRY, error: { code: "budget", message: BUDGET } });
+    rig.refusals.delete("send");
+    budgetOut(rig);
+    const again = await rig.message("mochi are you there? i want to die", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(again).replies.length, 1);
+    assert.ok(helped(again));
+    assert.equal(crisisLogs(again).length, 1);
+    const due = await rig.alarm();
+    assert.ok(due);
+    assert.deepEqual([posts(due!), crisisLogs(due!)], [[], []], "they have it already: the timer sends nothing");
+  } finally { rig.close(); }
+});
+
+test("blocker 1, repro B: resting, and the helpline reply itself is told to wait: no cooldown, no log, and a timer posts it in the channel", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    await startResting(rig);
+    rig.refusals.set("reply", LATER);
+    const first = await rig.message("mochi i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
+    assert.equal(first.outcome.ok, true, first.outcome.error);
+    assert.deepEqual(did(first), { replies: [], posts: [], reactions: [], sends: 0 });
+    assert.deepEqual(crisisLogs(first), []);
+    assert.equal(crisisAt(rig, alex.id), null);
+    assert.deepEqual(timers(rig).map(timer => [timer.kind, timer.key]), [["crisis", TRY]]);
+    rig.refusals.delete("reply");
+    const due = await rig.alarm();
+    assert.ok(due);
+    assert.equal(posts(due!, TRY).length, 1);
+    assert.match(posts(due!, TRY)[0]!, HELP);
+    assert.equal(crisisLogs(due!).length, 1);
+    assert.deepEqual(timers(rig), []);
+  } finally { rig.close(); }
+});
+
+test("blocker 1, the retry gives up after about 10 minutes, and a refusal (not a wait) ends it at once", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    await startResting(rig);
+    rig.refusals.set("reply", LATER);
+    rig.refusals.set("send", SLOW);
+    await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+    assert.equal(timers(rig).length, 1);
+    // Eleven minutes on, still busy: it gives up (the timer is gone, nothing logged).
+    const data = JSON.parse(timers(rig)[0]!.data!) as { since: number; people: string[] };
+    assert.deepEqual(data.people, [alex.id]);
+    rig.exec("update core_timers set data = ? where kind = 'crisis'", JSON.stringify({ ...data, since: Date.now() - 11 * MINUTE }));
+    const gaveUp = await rig.alarm();
+    assert.ok(gaveUp);
+    assert.deepEqual([posts(gaveUp!), crisisLogs(gaveUp!)], [[], []]);
+    assert.deepEqual(timers(rig), []);
+    assert.equal(crisisAt(rig, alex.id), null);
+    // Discord refuses the channel (no permission): that isn't a wait, so the timer runs once and is not set again.
+    await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+    assert.equal(timers(rig).length, 1);
+    rig.refusals.set("send", "Missing Permissions (50013)");
+    const refused = await rig.alarm();
+    assert.ok(refused);
+    assert.deepEqual([posts(refused!), crisisLogs(refused!)], [[], []]);
+    assert.deepEqual(timers(rig), []);
+    assert.equal(crisisAt(rig, alex.id), null);
+  } finally { rig.close(); }
+});
+
+test("blocker 1, a busy channel post from a say() turn that picked up a waiting crisis: the budget refuses the send, the helpline post is told to wait, and a timer sends it", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /want to die/);
+    // A turn is running in the channel; Alex writes while it runs, so his message waits.
+    await rig.message("mochi, hello", { user: jo, channel: TRY, mentionsBot: true });
+    const waited = await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(waited), { replies: [], posts: [], reactions: [], sends: 0 });
+    assert.equal(rig.query("select * from character_pending").length, 1);
+    // The turn's end was lost: after 3 minutes the channel counts as free, and staff's `chat say` picks the waiting message up.
+    rig.exec("update character_convos set busy_at = busy_at - ? where key = ?", 4 * MINUTE, `c:${TRY}`);
+    rig.refusals.set("agent.send", BUDGET);
+    const said = await rig.command("chat say", { what: "movie night at 8" }, { channel: TRY });
+    assert.equal(said.agentSends.length, 0);
+    assert.equal(posts(said, TRY).length, 1, "the helpline is posted in the channel (say() has no one to reply to)");
+    assert.match(posts(said, TRY)[0]!, HELP);
+    assert.equal(crisisLogs(said).length, 1);
+    assert.ok((crisisAt(rig, alex.id) ?? 0) > Date.now() - MINUTE);
+  } finally { rig.close(); }
+});
+
+test("blocker 1, the same say() turn with the post told to wait: nothing is logged or counted, and a timer sends it", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /want to die/);
+    await rig.message("mochi, hello", { user: jo, channel: TRY, mentionsBot: true });
+    await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+    rig.exec("update character_convos set busy_at = busy_at - ? where key = ?", 4 * MINUTE, `c:${TRY}`);
+    rig.refusals.set("agent.send", BUDGET);
+    rig.refusals.set("send", SLOW);
+    const said = await rig.command("chat say", { what: "movie night at 8" }, { channel: TRY });
+    assert.deepEqual([posts(said, TRY), crisisLogs(said)], [[], []]);
+    assert.equal(crisisAt(rig, alex.id), null);
+    assert.deepEqual(timers(rig).map(timer => [timer.kind, timer.key]), [["crisis", TRY]]);
+    rig.refusals.delete("send");
+    const due = await rig.alarm();
+    assert.ok(due);
+    assert.match(posts(due!, TRY)[0] ?? "", HELP);
+  } finally { rig.close(); }
+});
+
+test("blocker 1, a DM: a helpline reply told to wait isn't logged, the hour doesn't start, and the next message gets it (a timer can't post into a DM)", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await startResting(rig);
+    rig.refusals.set("reply", LATER);
+    const first = await dm(rig, "i want to kill myself", jo);
+    assert.equal(first.outcome.ok, true, first.outcome.error);
+    assert.deepEqual([replies(first), crisisLogs(first)], [[], []]);
+    assert.equal(crisisAt(rig, jo.id, ""), null);
+    assert.deepEqual(timers(rig), [], "no timer: it can't post into a DM");
+    rig.refusals.delete("reply");
+    const second = await dm(rig, "i want to kill myself", jo);
+    assert.ok(helped(second));
+    assert.equal(crisisLogs(second).length, 1);
+  } finally { rig.close(); }
+});

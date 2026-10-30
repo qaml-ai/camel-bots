@@ -717,8 +717,8 @@ test("the intro card, chat quiet, a failing AI service, other bots, voice messag
     assert.equal((await rig.command("chat intro", {}, { user: sam, channel: HANGOUT })).outcome.reason, "refused");
     assert.deepEqual(replies(await rig.command("chat quiet", { for: "8h" }, { channel: TRY })), ["Okay. I'll stay out of conversations here for 8 hours. I'll still answer anyone who talks to me."]);
 
-    // The AI service failing as a turn starts: its line, at most once in 10 minutes.
-    rig.refusals.set("agent.send", "The AI service is busy; try again in a moment");
+    // The AI service failing as a turn starts (an error, not a wait): its line, at most once in 10 minutes.
+    rig.refusals.set("agent.send", "The AI service returned an error");
     assert.deepEqual(replies(await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true })), ["I can't think straight right now. Try me again in a few minutes."]);
     assert.deepEqual(replies(await rig.message("mochi, hello?", { user: alex, channel: TRY, mentionsBot: true })), []);
     rig.refusals.delete("agent.send");
@@ -772,7 +772,7 @@ test("critic 1: a note it has already (with 3 there) saves nothing new and throw
 
 test("critic 2: a message that may be a crisis gets through every limit, never just an emoji, and gets the helpline when no answer comes", { skip, timeout: 90_000 }, async () => {
   const rig = await TemplateRig.start(["character"], pool);
-  const fresh = () => rig.exec("delete from core_cooldowns");
+  const fresh = () => rig.exec("update character_people set crisis_at = null");
   try {
     // Its name, talked about, but a crisis: answered (the safety line), no 😸; the helpline after the answer.
     decisions(rig, { to_it: 0.1, crisis: 0.95 });
@@ -810,7 +810,7 @@ test("critic 2: a message that may be a crisis gets through every limit, never j
 
     // A turn that can't start: the helpline with its line.
     fresh();
-    rig.refusals.set("agent.send", "The AI service is busy; try again in a moment");
+    rig.refusals.set("agent.send", "The AI service returned an error");
     const unstarted = await rig.message("mochi i want to end it all", { user: sam, channel: TRY, mentionsBot: true });
     assert.deepEqual(replies(unstarted), [CRISIS_LINE, "I can't think straight right now. Try me again in a few minutes."]);
     rig.refusals.delete("agent.send");

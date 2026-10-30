@@ -5,7 +5,7 @@
 // send, a conversation over FRESH_DAYS old, past FRESH_START_TURNS turns, or with a changed persona starts over; at 900
 // agents the least recently used one is reset. Whatever goes wrong, a message that may be a crisis gets the helpline.
 import type { AgentEvent, AgentSendOptions, Ctx, DecisionState, NoulQuestion } from "camel-bots";
-import { errorText, fillTemplate, fitText, isBusy, timestamp } from "../core/index.ts";
+import { errorText, fillTemplate, fitText, isBusy, timestamp, type Timer } from "../core/index.ts";
 import { DECIDE, FRESH_DAYS, FRESH_START_TURNS, JOIN_IN, PICTURE_CAPS, PICTURES } from "./config.ts";
 import { BOT, SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
@@ -13,7 +13,7 @@ import { crisisWords } from "./crisis.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
 import {
-  DAY, HOUR, MINUTE, addPending, claimTurn, dropPending, findConvo, givePicture, jsonOf, linesOf, listPending, nextMidnight, oldestWaiting,
+  DAY, HOUR, MINUTE, addPending, claimTurn, dropPending, findConvo, givePicture, jsonOf, linesOf, listPending, markCrisis, nextMidnight, oldestWaiting,
   peopleRows, recordTurn, saveConvo, takePicture, utcDay, type Convo, type Pending, type Person,
 } from "./store.ts";
 import { clean, contentLine, contextLines, hash, linesBefore, saidText, type Flags, type Heard } from "./turn.ts";
@@ -36,17 +36,22 @@ export type Kind = "reply" | "batch" | "chime" | "starter" | "say" | "welcome";
 export type Stream = true | { channel: string };
 export type Sent = { result: "sent" | "queued" | "resting" | "refused"; text?: string; until?: number };
 
+/** Says a line somewhere: whether it went (false: Discord or camel said wait, or it was refused). */
+export type Teller = (text: string) => Promise<boolean>;
+
 /**
- * A conversation as a turn is sent in it, how to say a short line there (a reply, or a post in its channel), and
- * whether a person talked to it (`react`: 💤 their message when it rests).
+ * A conversation as a turn is sent in it, how to say a short line there (`tell`: a reply, or a post in its channel),
+ * how to say the helpline line (`helpline`: the same, but a reply told to wait is false and not an error, since the
+ * line is sent again by a timer), and whether a person talked to it (`react`: 💤 their message when it rests).
  */
-export interface Place { guild: string; convo: Convo; settings: CharacterSettings; tell(text: string): Promise<void>; react?: boolean }
+export interface Place { guild: string; convo: Convo; settings: CharacterSettings; tell: Teller; helpline: Teller; react?: boolean }
 
 /** A turn is running in the conversation (a mark older than STALE_MS counts as none). */
 export const turnRunning = (convo: Convo, now: number) => convo.busy_turn !== null && (convo.busy_at ?? 0) > now - STALE_MS;
 
 /** How a line is said where there is no message to reply to: posted in the conversation's channel. */
-export const postIn = (core: CharacterCore, convo: Convo) => async (text: string) => { await core.post({ guild: convo.guild_id, channel: convo.channel_id, purpose: "chat" }, text); };
+export const postIn = (core: CharacterCore, to: Pick<Convo, "guild_id" | "channel_id">): Teller =>
+  async text => (await core.post({ guild: to.guild_id, channel: to.channel_id, purpose: "chat" }, text)).ok;
 
 // The day's AI budget used up: it rests, trying again every hour (kv, read only when an AI call is about to happen).
 // ctx.decide is billed to the same budget as the agent, so while it rests, and whenever it fails, the crisis check is
@@ -227,12 +232,12 @@ async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Tur
   const chime = turn.kind === "chime";
   if (why === "later" && mayWait(place, turn, now)) {
     // Someone who may be in crisis doesn't wait for the answer to have the helpline (it goes once an hour).
-    await crisisLine(core, guild, crisis, place.tell);
+    await crisisLine(ctx, core, convo, crisis, place.helpline);
     return waitForRoom(ctx, core, place, turn);
   }
   if (turn.waiting.length) await dropPending(ctx, guild, convo.key, turn.waiting[turn.waiting.length - 1]!.id);
   // No answer is coming: someone who may be in crisis still gets the helpline.
-  await crisisLine(core, guild, crisis, place.tell);
+  await crisisLine(ctx, core, convo, crisis, place.helpline);
   if (why === "budget") {
     await markRest(ctx, now);
     // Its line goes where a person talked to it; a starter, staff's say or a welcome say nothing there. Someone who may
@@ -364,7 +369,7 @@ export async function turnEnded(event: AgentEvent, ctx: Ctx, core: CharacterCore
   // Any other error (one turn's own 10-cent limit is code "budget" too): this turn alone, logged.
   else core.log(`a turn in ${convo.key} ended with ${event.error?.code}: ${event.error?.message}`);
   // After the answer, or instead of one that never came.
-  if (data.crisis) await crisisLine(core, guild, data.crisis.split(","), postIn(core, convo));
+  if (data.crisis) await crisisLine(ctx, core, convo, data.crisis.split(","), postIn(core, convo));
   await saveConvo(ctx, convo);
   if (!turnRunning(convo, now)) await sendWaiting(ctx, core, convo, event.channel === convo.channel_id ? true : { channel: convo.channel_id });
   const other = await oldestWaiting(ctx, convo.key, now - STALE_MS);
@@ -375,7 +380,8 @@ export async function turnEnded(event: AgentEvent, ctx: Ctx, core: CharacterCore
 async function sendWaiting(ctx: Ctx, core: CharacterCore, convo: Convo, stream: Stream): Promise<void> {
   const waiting = await listPending(ctx, convo.guild_id, convo.key);
   if (!waiting.length) return;
-  const place: Place = { guild: convo.guild_id, convo, settings: await core.settings(convo.guild_id), tell: postIn(core, convo) };
+  const post = postIn(core, convo);
+  const place: Place = { guild: convo.guild_id, convo, settings: await core.settings(convo.guild_id), tell: post, helpline: post };
   if (!(await restingUntil(ctx, Date.now()))) {
     await sendTurn(ctx, core, place, { waiting, fresh: [], stream, kind: "batch" });
     return;
@@ -384,7 +390,7 @@ async function sendWaiting(ctx: Ctx, core: CharacterCore, convo: Convo, stream: 
   const said = waiting.map(row => jsonOf<Heard | null>(row.heard, null)).filter((heard): heard is Heard => heard?.user != null);
   for (const heard of said) await crisisCheck(ctx, heard, false);
   await dropPending(ctx, convo.guild_id, convo.key);
-  await crisisLine(core, convo.guild_id, crisisIn(said), place.tell);
+  await crisisLine(ctx, core, convo, crisisIn(said), place.helpline);
   await restLine(ctx, place, Date.now(), false);
 }
 
@@ -408,13 +414,51 @@ async function postJoinIn(core: CharacterCore, convo: Convo, event: AgentEvent, 
   if (!posted.ok && posted.problem !== "busy") convo.chime_gap = JOIN_IN.maxGapMinutes;
 }
 
-/** The helpline line, once per person an hour, where they wrote (their DM in a DM; never a DM for a channel). */
-export async function crisisLine(core: CharacterCore, guild: string, people: readonly string[], tell: (text: string) => Promise<void>): Promise<void> {
-  let due = false;
-  for (const user of people) if ((await core.cooldown(guild, user, "crisis", HOUR)) === 0) due = true;
-  if (!due) return;
-  await tell(SAY.crisis);
+/** A helpline line that Discord or camel said to wait on: the `crisis` timer tries again this often, for this long. */
+const CRISIS_RETRY_MS = 30_000;
+const CRISIS_GIVE_UP_MS = 10 * MINUTE;
+
+/** Who of `people` the helpline line is due to: nobody told them since `cutoff`. */
+async function owed(ctx: Ctx, guild: string, people: readonly string[], cutoff: number): Promise<string[]> {
+  const rows = await peopleRows(ctx, guild, people);
+  return people.filter(user => (rows.find(row => row.user_id === user)?.crisis_at ?? 0) < cutoff);
+}
+
+/** Say the line to `due`. Only a line that went starts their hour and is logged ("crisis line sent" is what counts them). */
+async function sendLine(ctx: Ctx, core: CharacterCore, guild: string, due: readonly string[], tell: Teller): Promise<boolean> {
+  if (!(await tell(SAY.crisis))) return false;
+  await markCrisis(ctx, guild, due, Date.now());
   core.log("crisis line sent");
+  return true;
+}
+
+/**
+ * The helpline line, once per person an hour, where they wrote (their DM in a DM; never a DM for a channel). When it
+ * can't go because Discord or camel said wait, nothing is marked or logged, and a channel's line is sent again by a
+ * timer (a timer can't post into a DM: there, the person's next message gets it).
+ */
+export async function crisisLine(ctx: Ctx, core: CharacterCore, to: Pick<Convo, "guild_id" | "channel_id">, people: readonly string[], tell: Teller): Promise<void> {
+  const due = await owed(ctx, to.guild_id, people, Date.now() - HOUR);
+  if (!due.length || (await sendLine(ctx, core, to.guild_id, due, tell))) return;
+  if (to.guild_id) await core.timers.set({ guild: to.guild_id, kind: "crisis", key: to.channel_id, when: CRISIS_RETRY_MS, sooner: true, data: { people: due, since: Date.now() } });
+}
+
+/** The `crisis` timer: a line that was told to wait is posted in the channel, until it goes, or CRISIS_GIVE_UP_MS. */
+export async function crisisTimer(timer: Timer, ctx: Ctx, core: CharacterCore): Promise<void> {
+  const { people = [], since = 0 } = (timer.data ?? {}) as { people?: string[]; since?: number };
+  // Whoever got the line meanwhile (they wrote again, and it went) is not owed it again.
+  const due = await owed(ctx, timer.guild, people, since);
+  if (!due.length) return;
+  if (Date.now() - since > CRISIS_GIVE_UP_MS) {
+    core.log(`a crisis line in ${timer.key} could not be sent for ${CRISIS_GIVE_UP_MS / MINUTE} minutes: given up`);
+    return;
+  }
+  await sendLine(ctx, core, timer.guild, due, async text => {
+    const posted = await core.post({ guild: timer.guild, channel: timer.key, purpose: "chat" }, text);
+    // Still told to wait: this run is undone, and core runs the timer again in 30 seconds without counting a failure.
+    if (!posted.ok && posted.problem === "busy") throw new Error(`Discord or camel said slow down, so the crisis line waits: ${posted.text}`);
+    return posted.ok;
+  });
 }
 
 /** Text that pings nobody: user, role and channel mentions, @everyone and @here broken with a zero-width space. */
