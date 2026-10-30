@@ -143,13 +143,16 @@ export async function onJoin(event: MemberEvent, ctx: Ctx, core: ModCore, settin
   if (settings.raid === "act" && youngerThan(event.user.id, settings.newAccount) && (await core.raid.get(guild))) await hold(ctx, core, guild, [event.user.id]);
 }
 
+/** The timeouts that hold new accounts for an hour (renewed until raid mode ends). */
+const holds = (users: readonly string[]) => users.map(user => ({ user, ms: RAID.holdMs, reason: "Raid: holding new accounts until it ends" }));
+
 async function hold(ctx: Ctx, core: ModCore, guild: string, users: string[]): Promise<void> {
   const row = await raidRow(ctx, guild, 0);
   if (!row || row.state !== "on") return;
   const held = [...new Set([...(JSON.parse(row.held) as string[]), ...users])];
   const counts = { ...(JSON.parse(row.counts) as Counts), held: held.length };
   await ctx.sql.exec("update moderation_raids set held = ?, counts = ? where guild_id = ? and raid_id = ?", JSON.stringify(held), JSON.stringify(counts), guild, row.raid_id);
-  await core.queue.add(guild, "timeout", users.map(user => ({ user, ms: RAID.holdMs, reason: "Raid: holding new accounts until it ends" })), "moderation");
+  await core.queue.add(guild, "timeout", holds(users), "moderation");
   await core.timers.set({ guild, kind: "raid:renew", key: String(row.raid_id), when: RAID.holdMs - 10 * 60_000, sooner: true });
   await editSoon(core, guild, row.raid_id);
 }
@@ -159,7 +162,7 @@ export async function renewHolds(ctx: Ctx, core: ModCore, guild: string): Promis
   const row = await raidRow(ctx, guild, 0);
   if (!row || row.state !== "on" || !(await core.raid.get(guild))) return;
   const held = JSON.parse(row.held) as string[];
-  if (held.length) await core.queue.add(guild, "timeout", held.map(user => ({ user, ms: RAID.holdMs, reason: "Raid: holding new accounts until it ends" })), "moderation");
+  if (held.length) await core.queue.add(guild, "timeout", holds(held), "moderation");
   await core.timers.set({ guild, kind: "raid:renew", key: String(row.raid_id), when: RAID.holdMs - 10 * 60_000 });
 }
 

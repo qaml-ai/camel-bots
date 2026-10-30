@@ -71,14 +71,6 @@ export function nextStepSentence(next: { at: number; kind: string; ms: number } 
 
 /** What an Undo did, for the words that say so. */
 export interface Undone { back: boolean; struck: boolean; lifted: boolean }
-/** "Staff put it back, and the strike is gone." from what happened (empty when nothing did); the first part starts the sentence. */
-function undoneSentence(what: Undone, back: string, struck: string, lifted: string): string {
-  const items = [what.back && back, what.struck && struck, what.lifted && lifted].filter((item): item is string => Boolean(item));
-  if (!items.length) return "";
-  const text = items.length === 1 ? items[0]! : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
-  return `${text[0]!.toUpperCase()}${text.slice(1)}.`;
-}
-
 export const DM = {
   removedTitle: (server: string) => `Your message in ${server} was removed.`,
   strikes: (n: number, lasts: number) => `You have ${plural(n, "strike")} now. Each one goes away ${lengthWords(lasts)} after it was given.`,
@@ -97,10 +89,10 @@ export const DM = {
   banTitle: (server: string, length: string | null) => (length ? `You were banned from ${server} for ${length}.` : `You were banned from ${server}.`),
   banAppeal: "If you think this was a mistake, press **Appeal**. You'll see the answer on this message.",
   /** The follow-up when a ban or kick the member was told of didn't go through. */
-  notRemoved: (server: string, ban: boolean) => `Sorry. I told you that you were ${ban ? "banned from" : "removed from"} **${server}**, but it didn't happen. You're still in the server.`,
+  notRemoved: (server: string, ban: boolean) => `Sorry. You were not ${ban ? "banned from" : "removed from"} **${server}** after all.`,
   strikeRemoved: (server: string, n: number) => `A strike in **${server}** was removed. You have ${n} now.`,
-  /** The apology after Undo: only what was true (a strike given, a timeout set by the bot), and whether the message went back. */
-  undone: (server: string, what: Undone) => [`Sorry about that. Your message in **${server}** was removed by mistake.`, undoneSentence(what, "Staff put it back", "the strike is gone", "your timeout is lifted"), what.back ? "" : "You can post it again."].filter(Boolean).join(" "),
+  /** The apology after Undo: only what was true (a strike given, a message put back). */
+  undone: (server: string, what: Undone) => `Sorry about that. Your message in **${server}** was removed by mistake.${what.back ? " Staff put it back" : ""}${what.struck ? `${what.back ? ", and the" : " The"} strike is gone` : ""}${what.back || what.struck ? "." : ""}${what.back ? "" : " You can post it again."}`,
   supportTitle: (server: string) => `Someone in ${server} wanted to check on you.`,
   support: ["If you're going through something hard, you don't have to handle it alone.", "You can talk to someone for free, any time. findahelpline.com lists a helpline in your country.", "If you might be in danger right now, call your local emergency number."],
 };
@@ -121,7 +113,7 @@ export const APPEAL = {
   undone: "This was already undone.",
   blocked: (server: string) => `${server} isn't taking appeals from you.`,
   accepted: (server: string) => `**Good news.** The staff of **${server}** accepted your appeal.`,
-  acceptedWhat: { strike: "The strike is gone.", removal: "Your message shouldn't have been removed.", timeout: "Your timeout is lifted.", ban: "You're unbanned. You can join again with an invite.", kick: "You can join again with an invite." },
+  acceptedWhat: { strike: "The strike is gone.", timeout: "Your timeout is lifted.", ban: "You're unbanned. You can join again with an invite.", kick: "You can join again with an invite." },
   kept: (server: string) => `The staff of **${server}** looked at your appeal and kept their decision.`,
   toldDm: "Told them by DM.", toldCheck: "They'll see it when they press Check my appeal.", toldNot: "Couldn't tell them. Their DMs are closed.",
 };
@@ -158,10 +150,8 @@ export const CARD = {
   staffTitle: (what: string, by: string) => `${what} · by ${by}`,
   handled: { undone: "Undone ·", right: "Right call ·", dismissed: "Dismissed ·", removed: "Removed ·", deleted: "Deleted ·", onIt: "On it ·", accepted: "Accepted ·", kept: "Kept ·" },
   undoneBy: (who: string, at: number, what: Undone, learns: boolean) => {
-    const items = [what.back && "The message is back", what.struck && "the strike is gone", what.lifted && "their timeout is lifted"].filter((item): item is string => Boolean(item));
-    const list = items.join(", ");
-    const less = "the bot will be a little less strict about this rule";
-    return `Undone by ${who} ${timestamp(at)}.${list ? ` ${list}${learns ? `, and ${less}.` : "."}` : learns ? ` The${less.slice(3)}.` : ""}`;
+    const items = [what.back && "The message is back", what.struck && "the strike is gone", what.lifted && "their timeout is lifted"].filter(Boolean);
+    return `Undone by ${who} ${timestamp(at)}.${items.length ? ` ${items.join(", ")}` : ""}${learns ? `${items.length ? ", and the" : " The"} bot will be a little less strict about this rule` : ""}${items.length || learns ? "." : ""}`;
   },
   handledBy: (who: string, at: number) => `By ${who} ${timestamp(at)}.`,
   already: (who: string) => `Already handled by ${who}.`,
@@ -267,9 +257,9 @@ export const RAID_TEXT = {
   ban: (n: number) => `Ban the ${plural(n, "spam account")}`,
   banConfirm: (n: number) => `Ban ${plural(n, "account")} and delete their messages from the last day?`,
   banThem: "Ban them", cancel: "Cancel",
-  alreadyBanning: "They're already being banned. The raid card counts them as they go.",
+  alreadyBanning: "They're already being banned.",
   /** Timeouts queued behind camel's rate (30 moderation actions a minute), and where the owner raises it. */
-  waiting: (n: number) => `${plural(n, "timeout")} ${n === 1 ? "is" : "are"} waiting for camel's rate (30 moderation actions a minute).`,
+  waiting: (n: number) => `${plural(n, "timeout")} ${n === 1 ? "is" : "are"} waiting for camel's rate (30 actions a minute).`,
 };
 
 // ── Other staff lines ──
@@ -291,7 +281,7 @@ export const INTRO = {
     "To spot raids and show the conversation around a message, the bot keeps messages' text for 24 hours, then deletes it.",
   ],
   topic: "Moderation cards from this bot. Only staff can see this channel.",
-  staffCantSee: (channel: string, roles: string) => `${roles} can't see ${channel} yet. The bot can't change that. Open the channel's settings, then Permissions, add ${roles} and turn on View Channel.`,
+  staffCantSee: (channel: string, roles: string) => `${roles} can't see ${channel} yet, and the bot can't change that. Open its settings, then Permissions, and add ${roles} with View Channel.`,
   noChannel: (setup: string) => `The bot has no Mod alerts channel, and it couldn't make #mod-alerts. It needs Manage Channels. Or pick a channel in ${setup}.`,
   noPlace: (server: string, setup: string) => `I removed a message in **${server}**, but I have no place to tell staff. Run ${setup} there to pick a channel. I couldn't make a #mod-alerts channel. The bot needs Manage Channels.`,
 };

@@ -83,8 +83,7 @@ async function putBack(ctx: Ctx, c: Case): Promise<boolean | string> {
 
 /** The other messages a scam's cleanup took (their ids are in the case's card notes), put back as the scam message is. The texts that couldn't go back. */
 async function putBackSwept(ctx: Ctx, c: Case): Promise<string[]> {
-  let swept: string[] = [];
-  try { swept = (JSON.parse(c.notes || "{}") as CardNotes).swept ?? []; } catch { /* no notes */ }
+  const swept = c.notes ? (JSON.parse(c.notes) as CardNotes).swept ?? [] : [];
   const lost: string[] = [];
   for (const row of swept.length ? await cachedMessages(ctx, c.guild_id, swept) : []) {
     const result = await putBack(ctx, { ...c, kind: "remove", rule_id: "", channel_id: row.channel_id, text: row.text, at: row.at, reply_to: row.reply_to, files: row.files });
@@ -161,20 +160,20 @@ async function caseButton(event: InteractionEvent, ctx: Ctx, core: ModCore, serv
   // the presser is told why: nothing is marked deleted that wasn't.
   if (!(await handle(ctx, server.guild, [c.case_id], ["open"], "right", by.id))) return already;
   const reopen = async (why: string) => { await handle(ctx, server.guild, [c.case_id], ["right"], "open", ""); return privately(why); };
+  let [said, prefix, line] = ["Deleted.", CARD.handled.deleted, handled];
   if (action === "del" || !rule) {
     const sent = await deleteMessages(ctx, server, new Map([[c.channel_id, [c.message_id]]]), auditReason("Deleted by staff", by.name, c.case_id), c.rule_id === "minors" ? "scam" : "normal");
     if (!sent.done.has(c.message_id) && sent.refusal) return reopen(refusalWords(sent.refusal, c.channel_id));
-    if (c.kind === "unsure") await learn(ctx, server, rule, LEARN.right);
-    await markCard(ctx, c, CARD.handled.deleted, handled);
-    return privately("Deleted.");
+  } else {
+    const message = { id: c.message_id, channel: c.channel_id, user: { id: c.user_id, name: c.user_name, ...(c.user_avatar ? { avatar: c.user_avatar } : {}) }, text: c.text, files: c.files ? JSON.parse(c.files) as string[] : [], replyTo: c.reply_to, at: c.at, young: false, first: false };
+    const forced = { ...rule, response: rule.response === "watch" ? "strike" as const : rule.response, firstFree: false };
+    const done = await respond(ctx, core, server, settings, { rule: forced, message, verdict: { rule: forced, sure: c.score, act: true, before: 0 } }, null, undefined, { noCard: true });
+    if (!done.deleted) return reopen(done.done.join(" ") || "Couldn't remove it.");
+    [said, prefix, line] = [done.done.join(" ") || "Removed.", CARD.handled.removed, `${handled} ${done.done.join(" ")}`];
   }
-  const message = { id: c.message_id, channel: c.channel_id, user: { id: c.user_id, name: c.user_name, ...(c.user_avatar ? { avatar: c.user_avatar } : {}) }, text: c.text, files: c.files ? JSON.parse(c.files) as string[] : [], replyTo: c.reply_to, at: c.at, young: false, first: false };
-  const forced = { ...rule, response: rule.response === "watch" ? "strike" as const : rule.response, firstFree: false };
-  const done = await respond(ctx, core, server, settings, { rule: forced, message, verdict: { rule: forced, sure: c.score, act: true, before: 0 } }, null, undefined, { noCard: true });
-  if (!done.deleted) return reopen(done.done.join(" ") || "Couldn't remove it.");
   if (c.kind === "unsure") await learn(ctx, server, rule, LEARN.right);
-  await markCard(ctx, c, CARD.handled.removed, `${handled} ${done.done.join(" ")}`);
-  return privately(done.done.join(" ") || "Removed.");
+  await markCard(ctx, c, prefix, line);
+  return privately(said);
 }
 
 /** A Protect minors message left up for staff to report (MINORS_DELETE_AT_ONCE off): deleted 10 minutes later, unless staff did. */
@@ -185,7 +184,7 @@ export async function deleteHeld(ctx: Ctx, core: ModCore, server: Server, caseId
   const refusal = sent.done.has(c.message_id) ? null : sent.refusal;
   if (!refusal) return markCard(ctx, c, CARD.handled.deleted, CARD.handledBy("the bot", Date.now()), "right");
   // Camel's rate or limit: tried again soon. Anything else (no permission): staff are told on the card, and it stays open.
-  if (["rate", "busy", "held"].includes(refusal.why)) return core.timers.set({ guild: server.guild, kind: "minors", key: String(caseId), when: refusal.why === "held" ? 5 * 60_000 : 60_000 });
+  if (["rate", "busy", "held"].includes(refusal.why)) return core.timers.set({ guild: server.guild, kind: "minors", key: String(caseId), when: 60_000 });
   await noteOnCard(ctx, server.guild, caseId, refusalWords(refusal, c.channel_id));
 }
 

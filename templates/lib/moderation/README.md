@@ -38,11 +38,15 @@ they have no group (`/setup`, `/warn`). Copy that names one uses `slash(core, "s
 
 1. **Add a rule for every server** ("no politics"): add it to `AI_RULES` in `config.ts` (an id, name, meaning,
    response, and the question's instructions and criteria). Staff add their own in `/mod rules` (Add a rule).
+   A default AI rule takes one of the 12 slots (`MAX_AI_RULES`, the most AI rules one check can ask, counting those
+   turned on), so staff then have one fewer for their own.
 2. **Blocked words**: `BLOCKED_WORDS` in `config.ts` for every server; per server, /settings (This server's blocked
    words, Words never blocked).
 3. **"Ban at 3 strikes"**: the default of `steps` in `settings.ts` ("2 = 1h, 3 = ban"). Per server: /settings, or the
    Strikes page in `/mod rules`.
-4. **No note in the channel, or no DM**: the defaults of `notice` and `dm` in `settings.ts`.
+4. **No note in the channel, or no DM**: the defaults of `notice` and `dm` in `settings.ts`. With the note off, a
+   warning (the first time of a rule that forgives it) or a rule that only deletes (repeats, files) tells the member
+   nothing: a DM is only sent with a strike or a timeout.
 5. **Turn off the AI, or make it stricter**: `ai` in `settings.ts`; the lines in `SENSITIVITY` (`config.ts`); per
    rule, How sure the AI must be in `/mod rules`.
 6. **Allow links from a site, or for a role**: `allowedSites` in `settings.ts`; per rule, Roles this rule skips.

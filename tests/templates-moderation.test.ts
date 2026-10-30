@@ -418,7 +418,7 @@ test("22, 23, 23a: only staff press Undo; Undo removes the strike and the bot's 
     assert.match(back.embeds?.[0]?.thumbnail?.url ?? "", /avatars/);
     assert.match(back.embeds?.[0]?.description ?? "", /you're so dumb nobody wants you here/);
     assert.match(back.embeds?.[0]?.footer?.text ?? "", /put back by staff after the bot removed it by mistake/i);
-    assert.match(jobs(rig, "dm").at(-1)!.data, /Sorry about that\. Your message in \*\*Test server\*\* was removed by mistake\. Staff put it back, the strike is gone, and your timeout is lifted\./);
+    assert.match(jobs(rig, "dm").at(-1)!.data, /Sorry about that\. Your message in \*\*Test server\*\* was removed by mistake\. Staff put it back, and the strike is gone\./);
     const learned = rowValue(rig, IDS.guildA, "rule:respect");
     assert.equal(learned.nudge, 0.02);
     assert.deepEqual(learned.examples.map((example: { text: string; by: string }) => [example.text, example.by]), [["you're so dumb nobody wants you here", IDS.ada]]);

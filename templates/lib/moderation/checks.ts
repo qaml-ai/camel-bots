@@ -76,8 +76,10 @@ function undoLookalikes(host: string): string {
 /** The brand a site pretends to be (BRANDS in config.ts), or null: dlscord.com, discord-gift.ru, steamcommunlty.com. */
 export function fakeOf(host: string): string | null {
   if (BRANDS.some(brand => onSites(host, brand.sites))) return null;
-  const letters = host.replace(/[^a-z0-9]/g, "");
-  const undone = undoLookalikes(host);
+  // Lookalike letters (a Cyrillic "о") are undone first: that is how the eye reads the site.
+  const shown = fold(host);
+  const letters = shown.replace(/[^a-z0-9]/g, "");
+  const undone = undoLookalikes(shown);
   const brand = BRANDS.find(found => letters.includes(found.name)
     ? found.nameIsEnough || BAIT_WORDS.some(word => letters.includes(word))
     : undone.includes(found.name));
@@ -100,9 +102,12 @@ export function findScam(text: string, allowed: readonly string[] = []): (Found 
   return elsewhere && SCAM_PHRASES.some(phrase => phrase.test(lower)) ? { found: elsewhere.host, strong: false } : null;
 }
 
-/** Text as words are compared: lowercase, accents and fancy letters folded ("Ｈéck" → "heck"). */
+/** Cyrillic and Greek letters that pass for Latin ones, and what they pass for. */
+const FAKE = "аеорсухкіѕјһԁ", REAL = "aeopcyxkisjhd";
+
+/** Text as words are compared: lowercase, accents, fancy letters, lookalike letters and zero-width characters folded ("Ｈéck" → "heck"). */
 export function fold(text: string): string {
-  return text.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase();
+  return text.normalize("NFKD").replace(/[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]|\p{M}+/gu, "").toLowerCase().replace(/[\u0370-\u052f]/g, char => REAL[FAKE.indexOf(char)] ?? char);
 }
 
 /** Lookalikes each letter may be written as. */
@@ -118,7 +123,7 @@ export function wordPattern(word: string): RegExp | null {
   const body = [...letters].map(char => {
     if (/\s/.test(char)) return "[\\s\\p{P}_]*";
     return `[${(LEET[char] ?? char).replace(/[\\\]^-]/g, "\\$&")}]+`;
-  }).join("");
+  }).join(letters.length > 3 ? "[\\s._*-]{0,2}" : "");
   return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?:e?s)?(?![\\p{L}\\p{N}])`, "u");
 }
 

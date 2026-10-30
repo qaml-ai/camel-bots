@@ -8,7 +8,7 @@ import type { BotHost, DecisionItem } from "../src/types.ts";
 import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
   A, ADA, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, edits, field, fireTimers, HOUR, DAY, jobs, message, MODERATOR, newAccount,
-  notes, ok, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Sent,
+  notes, ok, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Sent, LOG,
 } from "./templates-moderation-rig.ts";
 
 const timeouts = (run: Run) => calls(run, "timeout").map(call => call.args.slice(1, 3));
@@ -240,14 +240,14 @@ test("B6: a ban Discord refuses after the member was told leaves no case, and th
     rig.refusals.set("ban", BOT_BELOW);
     const run = await rig.click(`moderation:ban:${IDS.cy}:${removal.case_id}`, { modal: "moderation-ban", fields: { reason: "spam", delete: "86400", length: "0" }, user: ADA });
     assert.match(replyText(run), /Discord won't let the bot ban Cy\./);
-    assert.deepEqual(dms(run).map(embed => embed?.title ?? embed?.description), ["You were banned from Test server.", "Sorry. I told you that you were banned from **Test server**, but it didn't happen. You're still in the server."]);
+    assert.deepEqual(dms(run).map(embed => embed?.title ?? embed?.description), ["You were banned from Test server.", "Sorry. You were not banned from **Test server** after all."]);
     assert.equal(cases(rig).length, before, "no ban case");
     assert.deepEqual(cards(run), [], "and no staff card");
     rig.refusals.delete("ban");
 
     rig.refusals.set("kick", BOT_BELOW.replace("ban", "kick"));
     const kick = await rig.click(`moderation:kick:${IDS.cy}:${removal.case_id}`, { modal: "moderation-kick", fields: { reason: "spam" }, user: ADA });
-    assert.deepEqual(dms(kick).map(embed => embed?.title ?? embed?.description), ["You were removed from Test server.", "Sorry. I told you that you were removed from **Test server**, but it didn't happen. You're still in the server."]);
+    assert.deepEqual(dms(kick).map(embed => embed?.title ?? embed?.description), ["You were removed from Test server.", "Sorry. You were not removed from **Test server** after all."]);
     rig.refusals.delete("kick");
 
     rig.refusals.set("timeout", "Discord won't let the bot time out that member: its app's highest role must be above the member's");
@@ -264,6 +264,45 @@ test("B6: a ban Discord refuses after the member was told leaves no case, and th
     assert.match(replyText(run), /camel lets a bot ban 20 people in 10 minutes/);
     assert.deepEqual([dms(run), cases(capped)], [[], []]);
   } finally { capped.close(); }
+});
+
+// ── Nice to have ──
+
+test("N: a blocked word with zero-width characters, Cyrillic lookalikes or spaced letters is still caught; a lookalike Discord site is a scam; plain chat is not", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const people = Array.from({ length: 9 }, (_, i) => newAccount(400 + i, `P${i}`));
+    const caught = ["you r​etard", "you rеtаrd", "you r e t a r d", "you R.E.T.A.R.D", "wow, such a ret­ard"];
+    for (const [i, text] of caught.entries()) assert.equal(deletedIds(await message(rig, text, { user: people[i]! })).length, 1, text);
+    const fine = ["I tard the school bus", "we are a team, a really great team", "ok kys", "тест сообщения на русском языке"];
+    const left: number[] = [];
+    for (const [i, text] of fine.entries()) left.push(deletedIds(await message(rig, text, { user: newAccount(300 + i, `Q${i}`) })).length);
+    assert.deepEqual(left, [0, 0, 1, 0], "kys is on the list whole, and nothing else here");
+    const twin = await message(rig, "claim it here https://dіscord-gift.com/free", { user: people[5]!, channel: A });
+    assert.equal(deletedIds(twin).length, 1);
+    assert.match(field(cards(twin)[0], "Why"), /Found dіscord-gift\.com, which looks like Discord but isn't\./);
+    assert.deepEqual(calls(twin, "timeout").map(call => call.args[2]), [86_400], "a Discord lookalike with Cyrillic і is a scam link: a day");
+  } finally { rig.close(); }
+});
+
+test("N: a purge leaves a case on the member's record when it was theirs, and a bulk-delete entry in the server log", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation", "logs"]);
+  try {
+    rig.exec("insert into core_settings (guild, module, value) values (?, 'logs', ?)", IDS.guildA, JSON.stringify({ logChannel: LOG }));
+    for (const text of ["one", "two", "three"]) rig.addHistory(IDS.general, text, { user: BO });
+    rig.addHistory(IDS.general, "four", { user: CY });
+    const run = await rig.command("mod purge", { count: 10, member: IDS.bo });
+    ok(run);
+    assert.equal(replyText(run), "Deleted 3 messages.");
+    const [purge] = cases(rig, IDS.bo);
+    assert.deepEqual([purge!.kind, purge!.by_id, purge!.status], ["purge", IDS.ada, "right"]);
+    const history = await rig.command("mod history", { member: IDS.bo });
+    assert.match(JSON.stringify(history.actions), /Messages purged by <@300000000000000001> · '3 messages in <#200000000000000001>'/);
+    const logged = all(await fireTimers(rig, "flush"));
+    const entry = calls(logged, "send").find(call => call.args[0] === LOG)!.args[1] as Sent;
+    assert.equal(entry.embeds?.[0]?.title, `3 messages deleted in <#${IDS.general}>`);
+  } finally { rig.close(); }
 });
 
 // ── Should fix: raid mode ──
@@ -341,7 +380,7 @@ test("S1: the raid card says when timeouts wait on camel's rate and where the ow
     assert.equal(jobs(rig, "timeout").length, 3);
     const edited = all(await fireTimers(rig, "raidcard"));
     const card = edits(edited).find(sent => sent.embeds?.[0]?.title === "Possible raid")!;
-    assert.match(field(card, "Done so far"), /3 timeouts are waiting for camel's rate \(30 moderation actions a minute\)\. The owner can raise this on the bot's page at bots\.camelai\.com \(Settings, Safety limits\)\./);
+    assert.match(field(card, "Done so far"), /3 timeouts are waiting for camel's rate \(30 actions a minute\)\. The owner can raise this on the bot's page at bots\.camelai\.com \(Settings, Safety limits\)\./);
   } finally { rig.close(); }
 });
 
@@ -357,7 +396,7 @@ test("S2: roles picked in setup after the bot made #mod-alerts are told how to g
     const setup = await rig.command("mod setup");
     const pick = await rig.click("moderation:setup:staff", { values: [MODERATOR], messageId: rig.lastMessageId(setup), user: ADA });
     const shown = JSON.stringify(calls(pick, "edit")[0]!.args);
-    assert.match(shown, /can't see <#\d+> yet\. The bot can't change that\. Open the channel's settings, then Permissions, add <@&100000000000000011> and turn on View Channel\./);
+    assert.match(shown, /can't see <#\d+> yet, and the bot can't change that\. Open its settings, then Permissions, and add <@&100000000000000011> with View Channel\./);
   } finally { rig.close(); }
 
   const staffFirst = await TemplateRig.start(["moderation"], pool);
@@ -563,7 +602,7 @@ test("S6: no lockdown: its settings, manifest asks and promises are gone, and th
   } finally { rig.close(); }
 });
 
-test("S6: ROLE_PINGS is off: no mention of roles in the manifest, no Ping a role setting, and an urgent card pings people only; flipped on, it all comes back", { skip, timeout: 120_000 }, async () => {
+test("S6: ROLE_PINGS is off: no mention of roles in the manifest and no Ping a role setting; flipped on, they come back and an urgent card pings the role", { skip, timeout: 120_000 }, async () => {
   const { files } = await assembleTemplate(["moderation"]);
   const pages = async (rig: TemplateRig) => {
     const shown = [];
@@ -578,7 +617,6 @@ test("S6: ROLE_PINGS is off: no mention of roles in the manifest, no Ping a role
   const off = await rigWith();
   try {
     assert.doesNotMatch(await pages(off), /Ping a role/);
-    assert.equal(await urgent(off), `<@${IDS.ada}>, this needs someone now.`);
   } finally { off.close(); }
   const config = files["lib/moderation/config.ts"]!.replace("export const ROLE_PINGS = false;", "export const ROLE_PINGS = true;");
   assert.notEqual(config, files["lib/moderation/config.ts"]);
@@ -602,7 +640,7 @@ test("S7: Undo says the strike is gone only when there was one, and says what it
     rig.exec("delete from core_queue");
     const undone = await rig.click(`moderation:undo:${flood.case_id}`, { messageId: flood.card_id, user: ADA });
     assert.match(replyText(undone), /^Undone by you <t:\d+:R>\. The message is back, their timeout is lifted\.$/);
-    assert.match(jobs(rig, "dm").map(job => JSON.parse(job.data).message as string).join("\n"), /Staff put it back, and your timeout is lifted\./);
+    assert.match(jobs(rig, "dm").map(job => JSON.parse(job.data).message as string).join("\n"), /Sorry about that\. Your message in \*\*Test server\*\* was removed by mistake\. Staff put it back\./);
     assert.doesNotMatch(JSON.stringify(jobs(rig, "dm")), /strike is gone/);
   } finally { rig.close(); }
 
@@ -629,7 +667,7 @@ test("S7: a built-in check's card says why from what it found, and a raw @here s
     assert.equal(field(cards(last!)[0], "Why"), "They sent 7 messages in 8 seconds.");
     const here = await message(rig, "is anyone @here up for ranked?", { user: newAccount(400, "Eve"), channel: B });
     assert.equal(notes(here)[0]?.replace(/^<@\d+>, /, ""), "I removed your message. It uses @everyone or @here. This time it's only a warning. Next time it's a strike.");
-    assert.equal(field(cards(here)[0], "Why"), "It uses @everyone or @here.".replace("@everyone or ", ""), "the card says what it found");
+    assert.equal(field(cards(here)[0], "Why"), "It uses @here.", "the card says what it found");
   } finally { rig.close(); }
 });
 

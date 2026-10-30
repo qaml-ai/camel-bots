@@ -4,7 +4,7 @@
 // ("spam bot (by Ann) [case 113]"), posts a staff action card and answers in plain words. Also History, notes,
 // removing a strike, and purge.
 import type { AuditEvent, Command, CommandEvent, Ctx, Embed, InteractionEvent, Row } from "camel-bots";
-import { COLORS, card, escapeMarkdown, fitText, pager, parseDuration, plural, privately, timestamp, userMention } from "../core/index.ts";
+import { COLORS, card, channelMention, escapeMarkdown, fitText, pager, parseDuration, plural, privately, timestamp, userMention } from "../core/index.ts";
 import { BREAKER } from "./config.ts";
 import { CARD, DM, REPLY, agoWords, lengthWords, nextStepSentence, quoted, timeoutWords } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
@@ -53,7 +53,7 @@ export async function command(event: CommandEvent, ctx: Ctx, core: ModCore): Pro
   if (event.name === "rules") return rulesCommand(event, ctx, core);
   const settings = await core.settings(guild);
   const server = await readServer(ctx, guild);
-  if (event.name === "purge") return purge(event, ctx, server);
+  if (event.name === "purge") return purge(event, ctx, core, server);
   const id = String(event.options.member ?? "");
   const resolved = event.resolved?.users?.[id];
   const target: Person = { id, name: resolved?.name ?? "That member", ...(resolved?.avatar ? { avatar: resolved.avatar } : {}) };
@@ -184,7 +184,7 @@ export async function recordStaffAction(event: AuditEvent, ctx: Ctx): Promise<vo
 // ── History ──
 
 const KIND_WORDS: Readonly<Record<string, string>> = {
-  warn: "Strike from", timeout: "Timed out by", untimeout: "Timeout lifted by", kick: "Kicked by", ban: "Banned by", unban: "Unbanned by", note: "Note from",
+  warn: "Strike from", timeout: "Timed out by", untimeout: "Timeout lifted by", kick: "Kicked by", ban: "Banned by", unban: "Unbanned by", note: "Note from", purge: "Messages purged by",
   unstrike: "Strike removed by", "discord-ban": "Banned in Discord by", "discord-kick": "Kicked in Discord by", "discord-timeout": "Timed out in Discord by", "discord-unban": "Unbanned in Discord by",
 };
 
@@ -250,7 +250,7 @@ export async function addNote(event: InteractionEvent, ctx: Ctx, server: Server,
 
 // ── Purge ──
 
-async function purge(event: CommandEvent, ctx: Ctx, server: Server): Promise<void> {
+async function purge(event: CommandEvent, ctx: Ctx, core: ModCore, server: Server): Promise<void> {
   const count = Math.min(100, Math.max(1, Math.floor(Number(event.options.count ?? 0))));
   const only = typeof event.options.member === "string" ? event.options.member : null;
   const recent = deletesNow(server);
@@ -259,6 +259,11 @@ async function purge(event: CommandEvent, ctx: Ctx, server: Server): Promise<voi
   const old = Date.now() - 14 * 86_400_000 + 60_000;
   const ids = fetched.filter(message => !message.author.bot && message.at > old && (!only || message.author.id === only)).slice(-count).map(message => message.id);
   if (!ids.length) return void (await ctx.reply(privately(REPLY.purgeNone)));
-  const { deleted, refusal } = await deleteMessages(ctx, server, new Map([[event.channel, ids]]), auditReason("Purge", event.user.name));
+  const { deleted, done, refusal } = await deleteMessages(ctx, server, new Map([[event.channel, ids]]), auditReason("Purge", event.user.name));
+  if (deleted) {
+    // Kept as a case (on the member's record, when it was theirs) and told to the server log, as any bulk delete is.
+    await newCase(ctx, server.guild, { user_id: only ?? "", kind: "purge", by_id: event.user.id, by_name: event.user.name, reason: `${plural(deleted, "message")} in ${channelMention(event.channel)}`, status: "right" });
+    await core.emit("moderation:deleted", { guild: server.guild, channel: event.channel, messages: fetched.filter(message => done.has(message.id)).map(message => ({ id: message.id, user: message.author.id, name: message.author.name, text: message.content, at: message.at })) });
+  }
   await ctx.reply(privately(refusal && !deleted ? refusal.text || REPLY.purgeNone : REPLY.purged(deleted)));
 }

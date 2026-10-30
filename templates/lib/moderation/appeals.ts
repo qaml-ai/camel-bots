@@ -137,7 +137,7 @@ export async function answerAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
 
 /** What the member is told of the answer (moderators unnamed). */
 function answerText(c: Case, accept: boolean, note: string, server: string): string {
-  const what = c.kind === "ban" ? APPEAL.acceptedWhat.ban : c.kind === "kick" ? APPEAL.acceptedWhat.kick : c.timed_out_until > Date.now() || c.kind === "timeout" ? APPEAL.acceptedWhat.timeout : c.strikes > 0 || c.kind === "warn" ? APPEAL.acceptedWhat.strike : APPEAL.acceptedWhat.removal;
+  const what = c.kind === "ban" ? APPEAL.acceptedWhat.ban : c.kind === "kick" ? APPEAL.acceptedWhat.kick : c.timed_out_until > Date.now() || c.kind === "timeout" ? APPEAL.acceptedWhat.timeout : APPEAL.acceptedWhat.strike;
   const head = accept ? `${APPEAL.accepted(server)} ${what}` : APPEAL.kept(server);
   return note ? `${head}\n${DM.theySaid}\n${quoted(note)}` : head;
 }

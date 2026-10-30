@@ -5,7 +5,7 @@
 // The first card makes a private #mod-alerts when no channel is set.
 import type { Button, Ctx, Embed, Row } from "camel-bots";
 import { COLORS, channelMention, escapeMarkdown, fitText, joinList, plural, userMention, zonedParts } from "../core/index.ts";
-import { CARDS_PER_HOUR, MERGE_MS, PINGS_MAX, ROLE_PINGS, SPOILERED, UNSURE_PER_HOUR } from "./config.ts";
+import { CARDS_PER_HOUR, MERGE_MS, PINGS_MAX, SPOILERED, UNSURE_PER_HOUR } from "./config.ts";
 import { CARD, INTRO, PINGS, RESPONSES, quoted } from "./copy.ts";
 import { countHour, hourCount, pingList, rowOf, saveRow, type Server } from "./server.ts";
 import { tell } from "./act.ts";
@@ -139,7 +139,7 @@ export const pingRow = (): Row => ({ type: "row", components: [
 /** The line urgent cards start with: the ping list and the role to ping, mentioned. Null when nobody is on it. */
 export async function pingLine(ctx: Ctx, server: Server, settings: ModSettings): Promise<string | null> {
   const people = pingList(server, (await serverFacts(ctx, server)).owner).slice(0, PINGS_MAX).map(userMention);
-  if (ROLE_PINGS && settings.pingRole) people.push(`<@&${settings.pingRole}>`);
+  if (settings.pingRole) people.push(`<@&${settings.pingRole}>`);
   return people.length ? CARD.pingLine(joinList(people)) : null;
 }
 
@@ -250,9 +250,7 @@ export async function noteOnCard(ctx: Ctx, guild: string, caseId: number, line: 
 }
 
 /** The case a card belongs to: itself, or (for one merged onto another's card) the case the card was posted for. */
-export async function cardOwner(ctx: Ctx, c: Case): Promise<Case> {
-  return c.card_case ? ((await getCase(ctx, c.guild_id, c.card_case)) ?? c) : c;
-}
+export const cardOwner = async (ctx: Ctx, c: Case): Promise<Case> => (c.card_case ? (await getCase(ctx, c.guild_id, c.card_case)) ?? c : c);
 
 /**
  * Draw a card again after a change to its embed (kept on the case it was posted for, so it can be drawn again later).

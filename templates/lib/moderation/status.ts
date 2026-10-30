@@ -2,7 +2,6 @@
 // /mod setup), and the AI pause card when the day's AI budget is used.
 import type { Ctx } from "camel-bots";
 import { COLORS, joinList, localDate, roleMention, userMention, zonedTime } from "../core/index.ts";
-import { ROLE_PINGS } from "./config.ts";
 import { CARD, STATUS, PINGS } from "./copy.ts";
 import { gentleUntil, pingList, rowOf, saveRow, type Server } from "./server.ts";
 import { aiPaused, budgetPaused } from "./ai.ts";
@@ -29,10 +28,10 @@ export async function panelText(ctx: Ctx, core: ModCore, server: Server, setting
   const lines = [
     `${STATUS.today(today.removed, today.undone, today.unsure)} ${STATUS.steps(stepsWords(steps), settings.strikesLast)} ${STATUS.ai(settings.ai, gentleUntil(server))} ${pings.length ? PINGS.who(joinList(pings.map(userMention))) : ""} ${STATUS.rulesWhere(slash(core, "rules"))}`.replace(/\s+/g, " "),
     ...bad.map(part => `⚠️ ${STATUS.steps_bad(part)}`),
-    ...(pings.length || (ROLE_PINGS && settings.pingRole) ? [] : [`⚠️ ${PINGS.nobody}`]),
+    ...(pings.length || settings.pingRole ? [] : [`⚠️ ${PINGS.nobody}`]),
   ];
   if (settings.ai && aiPaused(server)) lines.push(`⚠️ ${CARD.aiPaused(Math.max(rowOf<number>(server.bot, "ai_paused_until", 0), rowOf<number>(server.rows, "ai_paused_until", 0)))}`);
-  if (ROLE_PINGS && settings.pingRole) {
+  if (settings.pingRole) {
     const role = (await ctx.discord.listRoles(server.guild).catch(() => [])).find(found => found.id === settings.pingRole);
     if (role && !role.mentionable) lines.push(`⚠️ ${STATUS.pingRoleMuted(roleMention(role.id))}`);
   }
