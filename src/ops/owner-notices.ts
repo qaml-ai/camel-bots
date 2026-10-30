@@ -380,6 +380,17 @@ export function schedulePauseNotice(problem: { bot: string; botName: string; nam
   return problemNotice(subject, words, problem.botName, url, "Resume", publicUrl);
 }
 
+/** A bot's one-time alarms that never ran (Schedules.claimDue): how many, and up to 3 by name. */
+export function droppedAlarmsNotice(problem: { bot: string; botName: string; names: string[] }, publicUrl: string): Notice {
+  const count = problem.names.length;
+  const alarms = count === 1 ? "1 alarm" : `${count} alarms`;
+  const shown = problem.names.slice(0, 3).map(name => name.slice(0, 40)).join(", ");
+  const subject = `@${problem.botName}: ${alarms} didn't run`;
+  const words = `Your bot @${problem.botName} had ${count === 1 ? "1 one-time alarm" : `${count} one-time alarms`} that never ran (${shown}${count > 3 ? ", and more" : ""}), so ${count === 1 ? "it's" : "they're"} gone. ` +
+    `This can happen when the bot is too busy to reach them, with its events queued for over an hour. Set ${count === 1 ? "it" : "them"} again, or ask camel-builder to make the bot do less in each event.`;
+  return problemNotice(subject, words, problem.botName, new URL(`/bots/${problem.bot}`, publicUrl).toString(), "Open bot", publicUrl);
+}
+
 /** permission_notices' kind for a bot that used its free AI today (deliverFreeAi): one a bot a UTC day, its incident. */
 export const FREE_AI_USED = "free_ai_used";
 
@@ -927,7 +938,7 @@ export class OwnerNotices {
     const { down, opened, resolved } = await this.track();
     await pauseFailingSchedules(this.options.db);
     let sent = 0;
-    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverFreeAi() + await this.deliverTips();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverFreeAi() + await this.deliverTips();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -1087,6 +1098,30 @@ export class OwnerNotices {
     let sent = 0;
     for (const due of await this.dueSchedulePauses()) sent += await this.tellAboutBot(due, "schedule_paused");
     return sent;
+  }
+
+  /** Tell the owner of each bot with alarms dropped since they last heard of it: one notice covers all of them so far. */
+  async deliverDroppedAlarms(): Promise<number> {
+    let sent = 0;
+    for (const due of await this.dueDroppedAlarms()) sent += await this.tellAboutBot(due, "alarm_dropped");
+    return sent;
+  }
+
+  private async dueDroppedAlarms(): Promise<BotNoticeDue[]> {
+    const { db, publicUrl } = this.options;
+    const { rows } = await db.query(`
+      select e.subject as bot, b.owner, d.name as bot_name, array_agg(e.detail->>'name' order by e.at desc) as names, min(e.at) as first_at, max(e.id) as last_id
+      from ops_events e join app_bots b on b.bot = e.subject join discord_bots d on d.bot = e.subject
+      where e.kind = 'alarm_dropped' and e.at > now() - interval '24 hours'
+        and e.id > coalesce((select max(n.incident::bigint) from permission_notices n where n.bot = e.subject and n.kind = 'alarm_dropped'), 0)
+      group by e.subject, b.owner, d.name order by min(e.at)`);
+    const due: BotNoticeDue[] = [];
+    for (const row of rows) {
+      if ((await this.toldOf(row.bot)).lately || (await db.query(RECENT_OTHER_NOTICE, [row.owner, PERMISSION_LIMITS.quietHours])).rowCount) continue;
+      due.push({ bot: row.bot, botName: row.bot_name, owner: row.owner, ...(await this.ownerOf(row.owner)), firstAt: row.first_at, channels: [], permission: null,
+        incident: String(row.last_id), notice: droppedAlarmsNotice({ bot: row.bot, botName: row.bot_name, names: row.names }, publicUrl) });
+    }
+    return due;
   }
 
   async deliverNotAdded(): Promise<number> {
@@ -1249,7 +1284,7 @@ export class OwnerNotices {
       const { rows: [user] } = await sql.query("select id, notify_offline from users where id = $1 for update", [owner]);
       if (!user) return [];
       due.optedOut = user.notify_offline === false;
-      if ((kind === "schedule_paused" || kind === "not_added" || kind === FREE_AI_USED) && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
+      if ((kind === "schedule_paused" || kind === "not_added" || kind === "alarm_dropped" || kind === FREE_AI_USED) && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
       if (kind === "schedule_paused" && !(await sql.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and date_trunc('milliseconds', paused_at) = $3 and resumed_at is null", [bot, due.schedule, due.firstAt])).rowCount) return [];
       // A free-AI notice waits on any notice in the quiet hours; it never holds up a problem notice.
       const recent = await sql.query("select 1 from permission_notices where user_id = $1 and at > now() - make_interval(hours => $2) and ($3 or kind <> $4) limit 1",

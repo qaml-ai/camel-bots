@@ -6,7 +6,7 @@ import { Schedules } from "../src/app/schedules.ts";
 import { transaction } from "../src/db.ts";
 import type { DiscordRest } from "../src/discord/rest.ts";
 import { notAddedMessage } from "../src/discord/manage.ts";
-import { appNews, OwnerNotices, notAddedProblems } from "../src/ops/owner-notices.ts";
+import { appNews, OwnerNotices, droppedAlarmsNotice, notAddedProblems } from "../src/ops/owner-notices.ts";
 import { pauseFailingSchedules, resumeSchedules } from "../src/ops/schedule-pauses.ts";
 import { Ownership } from "../src/storage/index.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -203,6 +203,27 @@ test("a paused bot's alarm waits for it, using no attempt; resumed, it fires; on
   await db.query("update bot_schedules set attempts = $2, next_at = now() - interval '1 second' where bot = $1 and name = 'later'", [id, 10]);
   assert.deepEqual((await schedules.claimDue()).filter(event => event.name === "later"), []);
   assert.equal((await db.query("select 1 from ops_events where kind = 'alarm_dropped' and subject = $1", [id])).rowCount, 1);
+});
+
+test("dropped alarms tell the owner once, singular or plural, and again only for later ones", async () => {
+  const id = await bot();
+  const dropped = (name: string) => db.query("insert into ops_events (kind, subject, detail) values ('alarm_dropped', $1, $2)", [id, { name, taken: true }]);
+  await dropped("aviso");
+  await notices().deliverDroppedAlarms();
+  assert.equal(dms.length, 1);
+  assert.match(dms[0], /1 one-time alarm that never ran \\\(aviso\\\), so it's gone/);
+  assert.equal(droppedAlarmsNotice({ bot: id, botName: id, names: ["a"] }, "https://bots.example").subject, `@${id}: 1 alarm didn't run`);
+  assert.equal(droppedAlarmsNotice({ bot: id, botName: id, names: ["a", "b"] }, "https://bots.example").subject, `@${id}: 2 alarms didn't run`);
+  await notices().deliverDroppedAlarms();
+  assert.equal(dms.length, 1, "told once");
+  await db.query("update permission_notices set at = now() - interval '7 hours'");
+  await notices().deliverDroppedAlarms();
+  assert.equal(dms.length, 1, "nothing new since");
+  await dropped("a"); await dropped("b"); await dropped("c"); await dropped("d");
+  await notices().deliverDroppedAlarms();
+  assert.equal(dms.length, 2);
+  assert.match(dms[1], /4 one-time alarms that never ran \\\(d, c, b, and more\\\), so they're gone/);
+  assert.match(dms[1], /Set them again/);
 });
 
 test("replacing a paused dynamic schedule with an alarm clears the pause", async () => {
