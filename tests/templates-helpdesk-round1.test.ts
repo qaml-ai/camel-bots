@@ -385,4 +385,109 @@ test("E1. a busy Discord while reading a channel asks the person to try again; n
   } finally { rig.close(); }
 });
 
+test("B1. a question's id is never used twice: a deleted question's old card can't act on the next one", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP], staffChannel: STAFF, whenUnknown: "say" });
+    staffCy(rig);
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC.");
+    decide(rig, { asks: 0.95, answered: 0.1, best: ["none", 0.9], topic: 0.9 });
+    await rig.message("can I bring my dog to the meetup?", { user: bo });
+    const first = lastQuestion(rig);
+    assert.equal(first.id, 1);
+    const passed = await rig.click(`helpdesk:staff:${first.id}`, { user: bo, messageId: first.answer_id });
+    const oldCard = (sends(passed, STAFF)[0] as { id: string }).id;
+    assert.equal(lastQuestion(rig).card_id, oldCard);
+
+    // Bo deletes his question: its row, and the bot's reply, go. The next question is not number 1.
+    ok(await deleted(rig, first.message_id));
+    assert.equal(questions(rig).length, 0);
+    later(rig);
+    await rig.message("is there a voice chat on weekends?", { user: cy });
+    const second = lastQuestion(rig);
+    assert.equal(second.id, 2);
+    const newCard = (sends(await rig.click(`helpdesk:staff:${second.id}`, { user: cy, messageId: second.answer_id }), STAFF)[0] as { id: string }).id;
+
+    // The old card, and each card on the other's question: "That question isn't here any more", and nothing changes.
+    const gone = "That question isn't here any more.";
+    assert.equal(text(replies(await rig.click(`helpdesk:card:take:${first.id}`, { user: cy, channel: STAFF, messageId: oldCard }))[0]), gone);
+    assert.equal(text(replies(await rig.click(`helpdesk:card:take:${second.id}`, { user: cy, channel: STAFF, messageId: oldCard }))[0]), gone, "another question's card");
+    const answered = await submit(rig, `helpdesk:card:answer:${second.id}`, { modal: "helpdesk-reply", fields: { answer: "Yes." }, user: cy, messageId: oldCard, channel: STAFF });
+    assert.equal(text(replies(answered)[0]), gone);
+    assert.equal(sends(answered, HELP).length, 0, "nothing posted to the member");
+    assert.equal(lastQuestion(rig).status, "handed");
+    // The right card still works.
+    const take = await rig.click(`helpdesk:card:take:${second.id}`, { user: cy, channel: STAFF, messageId: newCard });
+    assert.match(text(edits(take)[0]), /Cy is on it\./);
+  } finally { rig.close(); }
+});
+
+test("B4. asked directly, the bot answers every time; the 15 s wait is only for help-channel questions it wasn't asked", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP] });
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC, Monday to Friday.");
+    await note(rig, "Weekends", "On weekends we open 10 to 2 UTC.");
+    decide(rig, CHECKED);
+    const first = await rig.message("mochi, when are you open?", { user: bo, mentionsBot: true });
+    assert.equal(first.agentSends.length, 1);
+    await rig.agent({ text: "9 to 5 UTC on weekdays.\nNotes: 1" });
+    decide(rig, { ...CHECKED, best: ["n2", 0.9] });
+    // Five seconds later, a follow-up that mentions the bot, one that replies to its answer, and `faq ask`: all answered.
+    const follow = await rig.message("mochi, and on weekends?", { user: bo, mentionsBot: true, replyTo: (first.actions[0] as { id: string }).id });
+    assert.equal(follow.agentSends.length, 1);
+    assert.match(follow.agentSends[0]!.text, /\[1\] Weekends/);
+    const again = await rig.message("mochi, what about holidays?", { user: bo, mentionsBot: true });
+    assert.equal(again.agentSends.length, 1);
+    const privately = await rig.command("faq ask", { question: "when are you open on holidays?" }, { user: bo });
+    assert.equal(privately.agentSends.length, 1);
+    // In the help channel, unasked: one answer in 15 s; the next question waits, and is no row at all.
+    later(rig);
+    const rows = questions(rig).length;
+    assert.equal((await rig.message("how long are the weekend hours?", { user: cy })).agentSends.length, 1);
+    const quick = await rig.message("and the weekday hours?", { user: cy });
+    assert.equal(quick.agentSends.length, 0);
+    assert.equal(quick.actions.length, 0);
+    assert.equal(questions(rig).length, rows + 1, "only the first of the two was kept");
+  } finally { rig.close(); }
+});
+
+for (const [why, ends] of [["refuses", { supported: 0.9, refuses: 0.95 }], ["is not supported", { supported: 0.1, refuses: 0.05 }]] as const) {
+  test(`B5. a help channel set to stay quiet: an answer that ${why} takes its placeholder away and the question stays listed`, { skip, timeout: 60_000 }, async () => {
+    const rig = await start();
+    try {
+      settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
+      await note(rig, "Refunds", "Refunds take 3 days.");
+      decide(rig, { ...CHECKED, ...ends, best: ["n1", 0.5] });
+      const run = await rig.message("how long do refunds take for gifts?", { user: bo });
+      const placeholder = (replies(run)[0] as { id: string }).id;
+      const ended = await rig.agent({ text: "Gifts take a week.\nNotes: 1" });
+      ok(ended);
+      assert.ok(ended.actions.some(action => action.type === "delete" && action.messageId === placeholder), "the placeholder is deleted");
+      const row = lastQuestion(rig);
+      assert.deepEqual([row.mode, row.answer_id], ["", ""], "no link to a message that is gone");
+      assert.ok(["unknown", "unsure"].includes(row.status));
+      // Discord reports the bot's own delete: the question is still listed, and no note is marked 👎.
+      ok(await deleted(rig, placeholder));
+      assert.equal(lastQuestion(rig).status, row.status);
+      assert.equal(notes(rig)[0]!.unhelpful, 0);
+      assert.match(await unansweredText(rig), /how long do refunds take for gifts/);
+    } finally { rig.close(); }
+  });
+}
+
+test("B5. staff deleting a posted answer still marks its question removed and counts a 👎 for its notes", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP] });
+    await note(rig, "Refunds", "Refunds take 3 days.");
+    decide(rig, CHECKED);
+    await rig.message("how long do refunds take?", { user: bo });
+    await rig.agent({ text: "3 days.\nNotes: 1" });
+    ok(await deleted(rig, lastQuestion(rig).answer_id));
+    assert.equal(lastQuestion(rig).status, "removed");
+    assert.equal(notes(rig)[0]!.unhelpful, 1);
+  } finally { rig.close(); }
+});
+
 // ---- end ----
