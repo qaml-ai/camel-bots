@@ -2,13 +2,13 @@
 // with a private card of three optional extras: staff roles, a staff channel (Make one for me), and the FAQ. Every
 // click edits that card in place; only the person who ran the command can press its buttons. Also: the staff channel's
 // first message, the staff channel the bot made following Ticket staff, and the Tickets page's lines in /settings.
-import type { ChannelInfo, CommandEvent, Ctx, InteractionEvent, LayoutComponent, LayoutMessage } from "camel-bots";
+import type { ChannelInfo, ChannelPermissions, CommandEvent, Ctx, InteractionEvent, LayoutComponent, LayoutMessage } from "camel-bots";
 import { COLORS, card, channelMention, errorText, fitText, formatNumber, joinList, roleMention, timestamp, userMention } from "../core/index.ts";
 import { PANELS, ROLE_PINGS, TEXT, TICKET_TYPES, type Panel } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
 import { countOpen, dropPanel, getFaq, getState, listPanels, pingList, saveFaq, savePanel, saveState, setPings } from "./store.ts";
 import { button, fill, mentions, orNull, panelMessage, panelVersion, row, showPrivately, staffChannelFirst, tell, typeOf } from "./cards.ts";
-import { rolePing } from "./staff.ts";
+import { rolePing, setAccess } from "./staff.ts";
 
 /** What the card says besides its parts: the panel was updated, warnings, one notice, a channel to "Use it anyway". */
 interface View { updated?: boolean; warnings?: string[]; notice?: string; anyway?: string; tip?: boolean }
@@ -101,13 +101,18 @@ async function makeStaffChannel(ctx: Ctx, core: TicketsCore, guild: string, user
   return { notice: fill(roles.length ? TEXT.made : TEXT.madeAlone, { channel: channelMention(made) }) };
 }
 
-/** Let Ticket staff into the staff channel the bot made (and take out roles no longer in it). */
+/**
+ * Let Ticket staff into the staff channel the bot made (and take out roles no longer in it). Only the roles Discord
+ * changed are saved as done: a refusal is on the Tickets page, and its roles are tried again at the next change.
+ */
 async function syncStaffChannel(ctx: Ctx, core: TicketsCore, guild: string): Promise<void> {
   const state = await getState(ctx, guild), roles = (await core.settings(guild)).staffRoles;
   if (!state.made_channel) return;
-  for (const role of roles.filter(found => !state.made_roles.includes(found))) await ctx.discord.setPermissions(state.made_channel, { role }, { allow: ["view", "send", "history"] }).catch(() => undefined);
-  for (const role of state.made_roles.filter(found => !roles.includes(found))) await ctx.discord.setPermissions(state.made_channel, { role }, null).catch(() => undefined);
-  await saveState(ctx, guild, { made_roles: roles });
+  const added = roles.filter(found => !state.made_roles.includes(found)), removed = state.made_roles.filter(found => !roles.includes(found));
+  const allow: ChannelPermissions = { allow: ["view", "send", "history"] };
+  const changes: Array<[string, ChannelPermissions | null]> = [...added.map(role => [role, allow] as [string, ChannelPermissions]), ...removed.map(role => [role, null] as [string, null])];
+  const done = await setAccess(ctx, core, guild, state.made_channel, changes);
+  await saveState(ctx, guild, { made_roles: [...state.made_roles.filter(role => !removed.includes(role) || !done.includes(role)), ...added.filter(role => done.includes(role))] });
 }
 
 /** A click on the setup card (`tickets:setup:<action>`), or its FAQ form sent. */

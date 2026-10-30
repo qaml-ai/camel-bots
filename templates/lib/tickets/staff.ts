@@ -6,7 +6,7 @@ import { card, channelMention, errorText, escapeMarkdown, fitText, hasAnyRole, i
 import { CLAIM_LOCKS, MEMBERS_MAY_ADD, NAME_FORMAT, OWNER_FALLBACK, PING_MAX, PING_USERS, PRIORITIES, ROLE_PINGS, TEXT, TICKET_TYPES } from "./config.ts";
 import { teamOf, type TicketSettings, type TicketsCore } from "./settings.ts";
 import { getState, pingList, pingRows, save, setPings, ticketIn, type Ticket } from "./store.ts";
-import { button, fill, isIn, joinClaimRow, mentions, named, noPings, orNull, pingMeButton, refreshCards, row, sendIn, tell, typeName, typeOf } from "./cards.ts";
+import { button, fill, isIn, joinClaimRow, mentions, named, noPings, orNull, pingMeButton, quietly, refreshCards, row, sendIn, tell, typeName, typeOf } from "./cards.ts";
 import { setCheck } from "./timers.ts";
 
 const ALL_TYPES = TICKET_TYPES.map(type => type.id);
@@ -269,22 +269,27 @@ export const move: Action = async (event, ctx, core, t) => {
   const to = typeOf(event.values?.[0] ?? "");
   if (!to) return moveCard(ctx, s, t);
   if (to.id === t.type) return;
-  const old = typeName(t), oldHandlers = handlersOf(s, t.type), now = Date.now();
+  const old = typeName(t), oldHandlers = handlersOf(s, t.type), newHandlers = handlersOf(s, to.id), now = Date.now();
   // Discord allows two renames in 10 minutes, and the bot renames only here.
   const rename = now - t.renamed_at > 10 * 60_000;
   const claimed = t.claimed_by && (await isTicketStaff(ctx, core, t.guild_id, t.claimed_by, to.id)) ? t.claimed_by : "";
   const { ids } = await pingedFor(ctx, core, t.guild_id, to.id, !!t.staff_channel_id);
   await save(ctx, t, { type: to.id, type_name: to.name, pinged: ids, claimed_by: claimed, renamed_at: rename ? now : t.renamed_at });
+  // First what is safe to repeat, so a busy Discord throws and the move is pressed again: with no staff channel the new
+  // team is let into a thread (as a new ticket does, or the ping below names only "Staff"), the rename, a channel's access.
+  if (t.kind === "thread" && !t.staff_channel_id) for (const id of ids.slice(0, 9).filter(found => !isIn(t, found))) await letIn(ctx, t, id);
   const name = fill(NAME_FORMAT, { type: to.id, number: t.number, user: t.opener_name }).slice(0, 100);
-  if (rename) await (t.kind === "thread" ? ctx.discord.editThread(t.channel_id, { name }) : ctx.discord.editChannel(t.channel_id, { name })).catch(() => undefined);
+  if (rename) await (t.kind === "thread" ? ctx.discord.editThread(t.channel_id, { name }) : ctx.discord.editChannel(t.channel_id, { name })).catch(orNull);
   if (t.kind === "channel") {
-    for (const role of oldHandlers) await ctx.discord.setPermissions(t.channel_id, { role }, null).catch(() => undefined);
-    for (const role of handlersOf(s, to.id)) await ctx.discord.setPermissions(t.channel_id, { role }, { allow: ["view", "send", "history"] }).catch(() => undefined);
+    const allow: ChannelPermissions = { allow: ["view", "send", "history"] };
+    const changes: Array<[string, ChannelPermissions | null]> = [...oldHandlers.filter(role => !newHandlers.includes(role)).map(role => [role, null] as [string, null]), ...newHandlers.map(role => [role, allow] as [string, ChannelPermissions])];
+    await setAccess(ctx, core, t.guild_id, t.channel_id, changes);
   }
+  // Then what is said: the first of it can't be taken back, so after it nothing throws busy.
   await sendIn(ctx, core, t, fill(TEXT.moved, { type: to.name }));
   await refreshCards(ctx, core, t);
-  await notify(ctx, core, t, here => fill(TEXT.movedPing, { old, number: t.number, type: to.name, people: here.people }));
-  await tell(ctx, rename ? fill(TEXT.movedAnswer, { type: to.name }) : TEXT.movedKeepsName);
+  await notifyAfter(ctx, core, t, { do: "moved", old });
+  await quietly(tell(ctx, rename ? fill(TEXT.movedAnswer, { type: to.name }) : TEXT.movedKeepsName));
 };
 
 /** `/ticket add-member` and `remove-member`, in a ticket: staff (and the opener with MEMBERS_MAY_ADD). */

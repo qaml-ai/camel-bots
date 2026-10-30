@@ -399,6 +399,111 @@ test("S2. once the thread is unlocked, a busy staff channel only delays the reop
   } finally { rig.close(); }
 });
 
+test("S5. Move with no staff channel lets the new type's pinged into the thread before it pings them; a busy Discord undoes the move", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { panelId } = await panel(rig);
+    const dee = "300000000000000004";
+    set(rig, { staffRoles: [IDS.roleA], team_report: [IDS.roleB] });
+    rig.roles.set(dee, new Set([IDS.roleB]));
+    rig.exec("insert into tickets_pings (guild_id, user_id, type, \"on\") values (?, ?, 'report', 1)", IDS.guildA, dee);
+    const thread = madeIn(await openSupport(rig, panelId));
+
+    rig.refusals.set("addMember", BUSY);
+    const busy = await rig.click("tickets:move:1", { channel: thread, values: ["report"] });
+    assert.equal(busy.outcome.ok, false);
+    assert.equal(ticket(rig).type, "support", "not moved");
+    assert.equal(busy.actions.filter(action => action.type === "send").length, 0, "nothing said");
+
+    rig.refusals.delete("addMember");
+    const moved = await rig.click("tickets:move:1", { channel: thread, values: ["report"] });
+    ok(moved);
+    assert.deepEqual(called(moved, "addMember").map(call => call.args[1]), [dee]);
+    assert.ok(JSON.parse(String(ticket(rig).joined)).includes(dee));
+    assert.match(sendText(moved, thread), new RegExp(`moved to Report a member\\. 🔔 <@${IDS.ada}> <@${dee}>`));
+  } finally { rig.close(); }
+});
+
+test("S5. after the move is said in the ticket, a busy staff channel only delays the staff's ping: a timer says it a minute later", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    const thread = madeIn(await openSupport(rig, panelId));
+    rig.refuse.set(STAFF, BUSY);
+    const moved = await rig.click("tickets:move:1", { channel: thread, values: ["report"] });
+    ok(moved);
+    assert.equal(ticket(rig).type, "report");
+    assert.match(sendText(moved, thread), /This ticket was moved to Report a member/);
+    assert.ok(timerDue(rig, "1:moved", "again"));
+    rig.refuse.delete(STAFF);
+    assert.match(sendText(await fire(rig, "1:moved", Date.now(), "again"), STAFF), /Support #1 was moved to Report a member\. 🔔 <@300000000000000001>/);
+  } finally { rig.close(); }
+});
+
+/** A server with a staff channel the bot made for roleA (Make one for me), and the setup card's id. */
+async function madeStaffChannel(rig: TemplateRig) {
+  const { run } = await panel(rig);
+  const card = (run.actions.find(action => action.type === "reply") as { id: string }).id;
+  set(rig, { staffRoles: [IDS.roleA] });
+  const made = await rig.click("tickets:setup:make", { messageId: card });
+  ok(made);
+  const state = () => JSON.parse(rig.query<{ made_roles: string }>("select made_roles from tickets_state")[0]!.made_roles) as string[];
+  assert.deepEqual(state(), [IDS.roleA]);
+  return { card, channel: madeIn(made), state };
+}
+
+test("S7. taking staff access away or giving it: a refusal is shown on the Tickets page and the roles stay as they were, to try again; a busy Discord undoes the click", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { card, channel, state } = await madeStaffChannel(rig);
+    // Busy: the click fails, the setting is not saved, nothing is recorded as done.
+    rig.refusals.set("setPermissions", BUSY);
+    const busy = await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleB] });
+    assert.equal(busy.outcome.ok, false);
+    assert.deepEqual(state(), [IDS.roleA]);
+    assert.equal(problems(rig, "access").length, 0);
+    // Refused (the bot lacks Manage Roles): the old role is still in the channel, and the page says so.
+    rig.refusals.set("setPermissions", "Missing Permissions");
+    const refused = await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleB] });
+    ok(refused);
+    assert.deepEqual(state(), [IDS.roleA], "roleA was not taken out, roleB was not let in");
+    assert.match(problems(rig, "access")[0]!.detail, new RegExp(`I couldn't change who can see <#${channel}>\\. <@&${IDS.roleB}>: Missing Permissions <@&${IDS.roleA}>: Missing Permissions Give my role Manage Roles`));
+    // Fixed: the next change does both, and the page is clear again.
+    rig.refusals.delete("setPermissions");
+    const fixed = await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleB, IDS.roleC] });
+    ok(fixed);
+    assert.deepEqual(called(fixed, "setPermissions").map(call => [call.args[1], call.args[2] === null]), [[{ role: IDS.roleB }, false], [{ role: IDS.roleC }, false], [{ role: IDS.roleA }, true]]);
+    assert.deepEqual(state().sort(), [IDS.roleB, IDS.roleC]);
+    assert.equal(problems(rig, "access").length, 0);
+  } finally { rig.close(); }
+});
+
+test("S7. Move on a channel ticket: the old team's access is taken away, a refusal is shown on the Tickets page, and a busy Discord undoes the move", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { panelId } = await panel(rig);
+    set(rig, { where: "channel", staffRoles: [IDS.roleA], team_report: [IDS.roleB] });
+    const channel = madeIn(await openSupport(rig, panelId));
+    rig.refusals.set("setPermissions", BUSY);
+    const busy = await rig.click("tickets:move:1", { channel, values: ["report"] });
+    assert.equal(busy.outcome.ok, false);
+    assert.equal(ticket(rig).type, "support");
+    assert.equal(busy.actions.filter(action => action.type === "send").length, 0);
+
+    rig.refusals.set("setPermissions", "Missing Permissions");
+    const refused = await rig.click("tickets:move:1", { channel, values: ["report"] });
+    ok(refused);
+    assert.equal(ticket(rig).type, "report");
+    assert.match(problems(rig, "access")[0]!.detail, new RegExp(`<@&${IDS.roleA}>: Missing Permissions`));
+    assert.match(sendText(refused, channel), /This ticket was moved to Report a member/);
+
+    // Moving back, with Discord working: the problem is gone.
+    rig.refusals.delete("setPermissions");
+    ok(await rig.click("tickets:move:1", { channel, values: ["support"] }));
+    assert.equal(problems(rig, "access").length, 0);
+  } finally { rig.close(); }
+});
+
 test("N1. closing with the thread's lock busy: the ticket closes, and a timer locks the thread a minute later", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {
