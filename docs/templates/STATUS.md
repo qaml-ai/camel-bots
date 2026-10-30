@@ -87,7 +87,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
 | giveaways | a0786a4499c3d9ad9 (was a30df6377e926a470, ab24e5b74d4c8e0df, a2c125bb371661b22) | ~77 KB | 23 + 13 + 16 | **Shipped: merged** (adc305c9). A draw stops at 100 picks a run (about 415 calls) and goes on in a timer | In PR 1 |
 | voice | a66861cd8cc9bce58 (was a22e29546e19740a4, a9fec3989ae1c0976) | 73.7 KB | 22 + 22 + 20 | **Shipped: merged** (1eec4c37); tests pass on the templates branch. Unaddressed speech unchecked (founder question) | In PR 1 |
-| games (trivia, counting, dice) | a04c72e7464297089 | 116 KB + 85 KB bank, 20, 9 | 19 | **Critic r1 running** (Opus; samples 150+ bank questions) | Fix r1 |
+| games (trivia, counting, dice) | a04c72e7464297089, fixes on a new branch | 113 KB + 82.6 KB bank, 19, 8 | 19 | Critic r1: trivia 2 blockers (typed matcher accepts wrong options; busy = wrong), counting 1, dice none; the bank 0 wrong in 180. **Fix r1 running** (Sonnet) | Trivia: focused r2; counting and dice: merge |
 | economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
 | welcome | a6cf23a8814ffa2f3 (was af2c10de4455741f8, a76e09a9d16b4d312) | 109 KB | 18 + 34 + 13 | **Shipped: merged** (a576be8d); tests pass on the templates branch. Spec matches the code | In PR 1 |
 | roblox | aecaf3db39d30d6cc | 135 KB | 11 | Built (in-game events cut). Critic r1 was stopped | Critic r1 |
@@ -113,6 +113,8 @@ These are in the briefs.
 - Add the "Voice bots" line in docs/guides.md (text in `work/agent-log.md`).
 - Later: one shared crisis-word list, not a copy in the character, voice and maybe the help desk. Core has about
   1.7 KB of its budget left, so it needs a bigger core budget or a small shared module.
+- Not passed, but on the templates branch: leveling (never reviewed), announce and events (round-1 blockers open). PR 1
+  keeps them out of the catalog unless they pass first.
 - Builder eval tasks for every template, then one eval session (and stop it after).
 - One PR, a code-review agent, one push. Then the founder merges, which deploys.
 
