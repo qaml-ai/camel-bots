@@ -29,3 +29,22 @@ test("B1 (W1): a server's own words don't read across ordinary sentences; letter
     }
   } finally { rig.close(); }
 });
+
+const raidRows = (rig: TemplateRig) => rig.query<{ state: string; raiders: string }>("select state, raiders from moderation_raids");
+
+test("B2 (W4): five people saying 'hi' in a minute, three of them on young accounts, are no raid; a link, a mention or 20 letters from the same crowd still is", { skip, timeout: 60_000 }, async () => {
+  const sayings: Array<[string, boolean]> = [
+    ["hi", false], ["gm everyone", false], ["let's go team", false],
+    ["https://giveaway.example/join", true], [`hello <@${ADA.id}>`, true], ["come and see what we are all doing here", true],
+  ];
+  for (const [text, raid] of sayings) {
+    const rig = await rigWith();
+    try {
+      decideWith(rig, {});
+      const people = [newAccount(400, "Old1"), newAccount(500, "Old2"), newAccount(10, "New1"), newAccount(12, "New2"), newAccount(20, "New3")];
+      let deleted = 0, last: Run | undefined;
+      for (const person of people) { last = await message(rig, text, { user: person }); deleted += deletedIds(last).length; }
+      assert.deepEqual([text, raidRows(rig).map(row => row.state), jobs(rig, "timeout").length, deleted > 0, cards(last!).length > 0], [text, raid ? ["on"] : [], raid ? 3 : 0, raid, raid]);
+    } finally { rig.close(); }
+  }
+});

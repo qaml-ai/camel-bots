@@ -9,7 +9,7 @@ import { COLORS, privately, type Events } from "../core/index.ts";
 import { BREAKER, RAID } from "./config.ts";
 import { CARD, LIMITS_TEXT, RAID_TEXT, REPLY } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
-import { youngerThan } from "./checks.ts";
+import { hasLinkOrMention, letterCount, youngerThan } from "./checks.ts";
 import { exempt, mayDo } from "./exempt.ts";
 import { auditReason, byChannel, deleteMessages, removeMember } from "./act.ts";
 import { alertsChannel, pingLine, nameOf } from "./cases.ts";
@@ -34,7 +34,7 @@ async function raidRow(ctx: Ctx, guild: string, id: number): Promise<RaidRow | n
  * For a message that could be part of a raid: one query over the last minute, and raid mode started (or kept on) on a
  * sign. True when the raid's cleanup deleted this very message. The same text counts only when new accounts (or
  * accounts on their first messages here) are among its senders: a crowd of established members wishing someone a
- * happy birthday is no raid.
+ * happy birthday is no raid, nor are five "hi"s: it needs a link, invite or mention, or 20 letters.
  */
 export async function raidSigns(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, message: Caught, now: { key: string; hit: string; raid: unknown }): Promise<boolean> {
   const guild = server.guild, user = message.user.id;
@@ -46,7 +46,7 @@ export async function raidSigns(ctx: Ctx, core: ModCore, server: Server, setting
   if (!row) return false;
   const same = row.same + 1, fresh = row.fresh + (message.young || message.first ? 1 : 0);
   const signs: Array<{ text: string; times: number }> = [];
-  const sameText = same >= RAID.same && fresh >= RAID.sameFresh;
+  const sameText = same >= RAID.same && fresh >= RAID.sameFresh && (letterCount(message.text) >= RAID.sameLetters || hasLinkOrMention(message.text));
   if (sameText) signs.push({ text: RAID_TEXT.signs.same(same), times: same / RAID.same });
   if (message.young && message.first && row.posters + 1 >= RAID.newPosters) signs.push({ text: RAID_TEXT.signs.newPosters(row.posters + 1), times: (row.posters + 1) / RAID.newPosters });
   if (now.hit === "mentions" && row.mentioners + 1 >= RAID.mentioners) signs.push({ text: RAID_TEXT.signs.mentions(row.mentioners + 1), times: (row.mentioners + 1) / RAID.mentioners });

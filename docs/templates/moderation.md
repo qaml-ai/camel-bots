@@ -759,7 +759,7 @@ No files or images are kept: file names only.
 | Sign | Needs | Line |
 |---|---|---|
 | Join flood | `members` (Discord's Server Members intent) | "Joins that start a raid" (10) in a minute, and at least 4 times the server's usual minute (its last 7 days' joins). |
-| Same message from many accounts | nothing | The same text from 5 or more different members, when it has a link, invite or mention, or 3 of them are new accounts. (A crowd all typing "LET'S GO" isn't a raid.) |
+| Same message from many accounts | nothing | The same text from 5 or more different members, when 3 of them are new accounts or on their first messages here, and the text has a link, invite or mention, or 20 letters or more. (A crowd typing "hi" or "LET'S GO", or established members all wishing someone a happy birthday, isn't a raid.) |
 | New accounts posting at once | nothing | First messages here from 8 or more accounts younger than "New account" (7 days). |
 | Mass mentions from many | nothing | Mass-mention hits from 3 or more members. |
 
