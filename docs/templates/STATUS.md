@@ -87,7 +87,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
 | giveaways | a0786a4499c3d9ad9 (was a30df6377e926a470, ab24e5b74d4c8e0df, a2c125bb371661b22) | ~77 KB | 23 + 13 + 16 | **Shipped: merged** (adc305c9). A draw stops at 100 picks a run (about 415 calls) and goes on in a timer | In PR 1 |
 | voice | a66861cd8cc9bce58 (was a22e29546e19740a4, a9fec3989ae1c0976) | 73.7 KB | 22 + 22 + 20 | **Shipped: merged** (1eec4c37); tests pass on the templates branch. Unaddressed speech unchecked (founder question) | In PR 1 |
-| games (trivia, counting, dice) | a04c72e7464297089, fixes on a new branch | 113 KB + 82.6 KB bank, 19, 8 | 19 | Critic r1: trivia 2 blockers (typed matcher accepts wrong options; busy = wrong), counting 1, dice none; the bank 0 wrong in 180. **Fix r1 running** (Sonnet) | Trivia: focused r2; counting and dice: merge |
+| games (trivia, counting, dice) | af4c59f613c60052f (was a04c72e7464297089) | trivia 126.9 KB + 84.7 KB bank, counting 22.7, dice 8.8 | 81 in 11 files | r1 fixed (49469fd6): the matcher rejects all 419 wrong options; busy never marks a guess wrong. **Critic r2 running** (Opus) | Merge on ship; games.md copy edits |
 | economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
 | welcome | a6cf23a8814ffa2f3 (was af2c10de4455741f8, a76e09a9d16b4d312) | 109 KB | 18 + 34 + 13 | **Shipped: merged** (a576be8d); tests pass on the templates branch. Spec matches the code | In PR 1 |
 | roblox | aecaf3db39d30d6cc | 135 KB | 11 | Built (in-game events cut). Critic r1 was stopped | Critic r1 |

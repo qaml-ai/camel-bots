@@ -30,3 +30,6 @@
 25. Core: a way to give a `core.cooldown` back when the act it guarded failed (voice's join and greeting). (voice)
 26. Reply to a message from a timer (`send` with a reply target); a bulk kv delete or a cursor for `list`; a harness
     `ctx.fetch` stub. (helpdesk)
+27. A `poll` field on message events; core `aiTrouble(error)` (budget vs busy: three modules carry their own regex);
+    `core.edit` with busy retry like `core.post`; `ctx.reply` falling back to a post with no event; a rig clock and
+    stickers/attachments/id options on `rig.message`. (games)
