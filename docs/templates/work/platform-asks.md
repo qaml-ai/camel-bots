@@ -33,3 +33,5 @@
 27. A `poll` field on message events; core `aiTrouble(error)` (budget vs busy: three modules carry their own regex);
     `core.edit` with busy retry like `core.post`; `ctx.reply` falling back to a post with no event; a rig clock and
     stickers/attachments/id options on `rig.message`. (games)
+28. A thread's parent channel on MessageEvent (messages.ts:281 already looks it up), and DMs to the server owner
+    without `messages`: the help desk's crisis alert then reaches threads and a broken staff channel's owner. (helpdesk)

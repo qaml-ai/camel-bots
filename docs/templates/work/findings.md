@@ -999,3 +999,21 @@ quiet; the throttle, dead-card, merge-cap and S2 pass. The checker's probes were
   is alerted while the member heard "I've told the staff". Stamp when the card posts; a card refused for good raises a
   problem and tries the owner's DM.
 - `forOtherBot` (ask.ts:52) returns before the crisis check: run the words check first. Check messages in threads too.
+
+## helpdesk: throttle review (Opus, 2026-10-29): ship after 1-3 and the small one
+Branch `worktree-agent-a00ad22cfc5024721`. Failing test: `critic/helpdesk-throttle/followup-gated.test.ts` (2).
+1. **A follow-up only the AI flags is lost in the likeliest case.** ask.ts:62 sends any reply to `othersHelping` (never
+   checked); ask.ts:142's step-back lasts the whole 10 minutes; ask.ts:129 is the daily answer limit. All three drop the
+   message before the AI check, so once a friend replies "are you ok?" or Bo answers with a Discord reply, "i just took a
+   bottle of pills" reaches no one. When `safetyLately` shows a recent crisis for the author, skip othersHelping, the skip
+   rules, :129 and :142; keep the daily checks cap.
+2. **Troll and raid flood.** "Wrote again" cards ping the ping list and role (staff.ts:69 leaves out only "unanswered"): one
+   troll about 66 pings an hour, a raid of N accounts N a minute (crisis words skip raid mode). No mentions on "again"
+   cards, and no "again" card while `core.raid` is on.
+3. **Copy.** "⚠️ Bo wrote again" (config.ts:315) means nothing once the first card scrolled away, and shows "I'll take it"
+   when the first is taken: "⚠️ Bo wrote again and may need help". The owner DM (staff.ts:105) gives no reason or next
+   step and Bo's name isn't clickable: add why, "Fix it in /settings", and a mention.
+- Small: a busy answer to `inHelpThread`'s channel lookup (ask.ts:91) drops the message (message events aren't retried):
+  treat busy as "maybe a help thread" and run the crisis words.
+- Known gaps with `OWNER_DM` and `THREAD_CRISIS` off (the README says so): threads under a help channel aren't watched; if
+  the help requests channel breaks, the member gets 988 but staff hear nothing except a /settings problem.
