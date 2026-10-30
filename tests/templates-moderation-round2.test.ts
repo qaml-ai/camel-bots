@@ -48,3 +48,26 @@ test("B2 (W4): five people saying 'hi' in a minute, three of them on young accou
     } finally { rig.close(); }
   }
 });
+
+const waiting = (rig: TemplateRig) => rig.query<{ n: number }>("select count(*) as n from moderation_messages where ai = 'wait'")[0]!.n;
+
+test("B3 (W3b): a batch of 30 hits in 30 channels, from members with a strike each, stays under camel's 200 calls an event; the rest are done by the next batch, with no false 'drag the bot's role' problem", { skip, timeout: 120_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, { respect: 0.97 });
+    const people = Array.from({ length: 30 }, (_, i) => newAccount(300 + i, `P${i}`));
+    people.forEach((person, i) => pastStrike(rig, person.id, 2, 1000 + i));
+    for (const [i, person] of people.entries()) await message(rig, `you are so dumb nobody likes you ${i}`, { user: person, channel: `2000000000000005${String(i).padStart(2, "0")}`, at: Date.now() - 5_000 });
+    assert.equal(waiting(rig), 30);
+    rig.exec("delete from core_queue");
+    const first = (await fireTimers(rig, "ai:batch"))[0]!;
+    assert.ok(first.calls.length < 200, `the batch made ${first.calls.length} Discord calls`);
+    assert.ok(waiting(rig) > 0 && waiting(rig) < 30, "some wait for the next batch");
+    const second = (await fireTimers(rig, "ai:batch"))[0]!;
+    assert.ok(second.calls.length < 200);
+    assert.equal(waiting(rig), 0);
+    assert.equal(cases(rig).filter(c => c.case_id >= 1030).length, 30, "every hit has its case");
+    assert.deepEqual(rig.query("select purpose from core_problems where purpose = 'timeout'"), []);
+    assert.equal(calls(first, "timeout").length + calls(second, "timeout").length + jobs(rig, "timeout").length, 30);
+  } finally { rig.close(); }
+});

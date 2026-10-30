@@ -147,7 +147,7 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     await ctx.sql.exec("update moderation_cases set notes = ? where guild_id = ? and case_id = ?", JSON.stringify({ kind: "removal", embed: { title: CARD.removed(rule.name) } }), guild, caseId);
   } else if (plan.card && !(quiet && plan.card === "removal")) {
     const c = (await getCase(ctx, guild, caseId))!;
-    const notes = await cardFor(ctx, server, hit, c, plan.card, done, { strikes: active, steps, timedOutUntil, lasts: settings.strikesLast, swept });
+    const notes = await cardFor(ctx, core, server, hit, c, plan.card, done, { strikes: active, steps, timedOutUntil, lasts: settings.strikesLast, swept });
     await postCard(ctx, core, server, settings, c, notes, { exempt: plan.timeoutMs >= 86_400_000 });
   } else if (!plan.card && plan.delete) {
     await ctx.sql.exec("update moderation_cases set summed = 1, notes = ? where guild_id = ? and case_id = ?", JSON.stringify({ kind: "removal", embed: { title: CARD.removed(rule.name) } }), guild, caseId);
@@ -202,12 +202,12 @@ async function queueDm(ctx: Ctx, core: ModCore, server: Server, settings: ModSet
 }
 
 /** A removal, Unsure, safety or urgent card's embed, and what it keeps to be drawn again. */
-async function cardFor(ctx: Ctx, server: Server, hit: Hit, c: Case, kind: CardKind, done: string[], facts: { strikes: number; steps: Step[]; timedOutUntil: number; lasts: number; swept: string[] }): Promise<CardNotes> {
+async function cardFor(ctx: Ctx, core: ModCore, server: Server, hit: Hit, c: Case, kind: CardKind, done: string[], facts: { strikes: number; steps: Step[]; timedOutUntil: number; lasts: number; swept: string[] }): Promise<CardNotes> {
   const { rule, message, verdict, found } = hit;
   const guild = server.guild, mention = userMention(message.user.id);
   const removed = kind !== "unsure" && kind !== "safety" && kind !== "minorsHeld";
   const link = await messageLink(ctx, guild, message.channel, message.id, message.at, removed);
-  const member = await ctx.discord.fetchMember(guild, message.user.id).catch(() => null);
+  const member = await core.member(guild, message.user.id).catch(() => null);
   const flagged = await flaggedCount(ctx, guild, message.user.id);
   const strikes = facts.strikes || (await activeStrikes(ctx, guild, message.user.id, facts.lasts));
   const sure = Math.round((verdict?.sure ?? 0) * 100);
