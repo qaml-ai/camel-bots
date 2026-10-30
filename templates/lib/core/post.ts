@@ -53,7 +53,8 @@ export function classifyRefusal(text: string): PostProblem {
   if (/\(50001\)|Missing Access|can't see that channel/.test(text)) return "no_access";
   if (/\(10003\)|Unknown Channel|doesn't exist any more/.test(text)) return "gone";
   if (/^(\w*Error: )?invalid (message|layout|embed|components?)\b/i.test(text)) return "invalid";
-  if (/slow down|rate.?limit|failed: 5\d\d|timed out|ECONNRESET|fetch failed/i.test(text)) return "busy";
+  // Over the 200 Discord actions an event may make: the post goes through in a later event, so it's no refusal.
+  if (/slow down|rate.?limit|failed: 5\d\d|timed out|ECONNRESET|fetch failed|Discord actions per event/i.test(text)) return "busy";
   return "other";
 }
 

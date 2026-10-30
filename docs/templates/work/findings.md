@@ -256,3 +256,223 @@ Then it gets critic round 1.
   under 600.
 
 Round 2 checks each fix against round 1's repro tests (`critic/giveaways/`, `critic/voice/`), then makes a fresh pass.
+
+## giveaways: round 2 (Sonnet check, 2026-10-29): ship after S1-S4
+Branch `worktree-agent-a2c125bb371661b22`. All ten round-1 fixes verified. Repros and outputs: `critic/giveaways-r2/`
+(`busy2`, `probes`, `probes2`, `probes3`, `off`, `size`, `big`, `dates2`). 23/23 tests, checkBot clean, 68 KB.
+
+**Should fix**
+- **S1. `ROLE_PINGS` ships `true`** (config.ts:17). Set it `false`, the rule for every module. With it off, start.ts:78
+  shows the spec's line: "This bot can't ping roles. To tell a role about it, mention the role yourself in
+  <#channel>." Flip tests 4, 15, 16, 18 and 23 and the README rows. (Lead's call: follow the rule, no exception.)
+- **S2. A busy edit of the ended post is never retried** (finish.ts:47-55, `editPost` at :184). The post keeps Join and
+  "Ends…" for good, and Results never appears. `editPost` returns `"busy"` on `isBusy`, and the post step does
+  `return later(core, g, BUSY_RETRY_MS)`. enter.ts:78-83 treats `"busy"` like `"failed"`.
+- **S3. The host's claim notice is dropped on a busy send** (claim.ts:32). The `core.post` result is ignored. Queue it as
+  a job and rethrow `isBusy`, as `dmJob` does.
+- **S4. The 50-skip cap counts every skip, not skips in a row** (finish.ts:122, config.ts:43). 1,000 entrants, 4% eligible,
+  3 winners: four trials ended with 1, 0, 2 and 1 winners, and the post said "Nobody who entered could win". Count skips
+  in a row with a cap near 200. When the cap ends a draw, say so in the staff log, never "nobody could win", and let
+  `/reroll` redraw a giveaway with no winner.
+- **N3, promoted (lead): the Cancel buttons have no staff check** (finish.ts:279-290). Add `core.isStaff`, per the brief.
+
+**Nice to have**
+- N1. rules.ts:27 `needsMember =(g` (missing space); r1's per-role recipe repro fails only on it.
+- N2. `toLocaleString` at views.ts:14 (every post build), start.ts:36 and :40, config.ts:226: use core's `formatNumber`
+  (merge the templates branch first).
+- N4. A busy start shows the raw "slow down: camel allows 200…" text (start.ts:71). Say it in plain words.
+- N5. A blank prize posts "## 🎁 " (start.ts:35). Refuse it.
+- N6. A staff-replaced winner pressing Claim hears "time ran out" (claim.ts:23).
+- N7. An endless busy loop shows nothing in /settings.
+- N8. The daily sweep keeps the newest old giveaway's row but deletes its winners.
+- N9. A restored winner keeps `out_round`: harmless, comment it.
+- N10. Redraw announcements name the replaced winners twice.
+
+## character: round 3 (Opus, 2026-10-29): ship after B1, B2 and should-fix 1-2
+Branch `worktree-agent-af6462742adf8bb4b` (HEAD 12c2812b). Every round-2 item verified fixed. Repros:
+`critic/character-r3/busy-helpline.test.ts` (A, B, C) and `crisis-words.test.ts` (31 misses, 8 false matches; no v8-exec).
+Should-fix 3 (core's `isBusy` missed camelRun's 429) is done on the templates branch in 81f27b27: merge it first.
+
+**Blockers**
+1. **A busy helpline post is lost, its hour spent, and "crisis line sent" logged** (that log is the SB 243 count).
+   - `converse.ts:49` `postIn` drops `core.post`'s `{ok:false, problem:"busy"}`. `converse.ts:412-418` `crisisLine` starts
+     the cooldown before posting, never checks, always logs. `listen.ts:77`, `:122`: a busy `ctx.reply` throws, core undoes
+     the writes, and message events never re-run. `say.ts:24`: the `tell` does nothing, so a say, starter or welcome turn
+     that picks up waiting people sends the helpline nowhere (`converse.ts:230`, `:235`).
+   - Fix: `tell` and `postIn` return whether the line went; the reply teller catches `isBusy` and returns false. Start the
+     hour and log only after a successful send (a `crisis_at` column in the unshipped `character_people` create, or check
+     first and write after). A busy channel post sets a core timer (`kind:"crisis"`, key: channel, 30 s, `sooner`,
+     `data:{people, since}`) that posts with `postIn` and throws busy while still busy; it gives up after about 10 minutes
+     (core retries a BUSY timer without counting tries). Add a `helpline` teller to `Place` (default `tell`); say() sets it
+     to the channel's `postIn`. Test A, B, and a say() turn that picks up a waiting crisis and fails on the budget.
+2. **`CRISIS_WORDS` misses everyday forms in four of five languages, and matches ordinary chat.**
+   - Causes: `crisis.ts:8` folds 3+ repeats to one letter ("killll" → "kil"); `crisis.ts:12` is whole-word only, so plurals
+     and German compounds miss. "off myself" (`config.ts:88`) matches "paid it off myself"; "nicht mehr da sein", "nicht
+     mehr hier sein", "mir wehtun", "alles beenden" (`config.ts:118-120`) match everyday German.
+   - Fix (the critic prototyped it: 0 misses, 0 false matches, the module's test still passes):
+     - `crisis.ts:8`: `\1{2,}` → `\1+`. An entry ending in `*` is a stem (no closing lookahead): replace the suicide,
+       suicidal, suicidio, suicida, suicidar, suicidaire, suizid, suizidal and selbstmord entries with `suicid*`, `suizid*`,
+       `selbstmord*`.
+     - Add, English: "do not want to live", "do not want to be alive", "do not want to be here anymore", "do not wanna
+       live", "want to just die", "wanna just die", "want 2 die", "want to kms", "wanna kms", "going to kms", "gonna kms",
+       "imma kms", "deserve to die", "should just die", "should kill myself", "nobody cares if i die", "no one cares if i
+       die", "nobody would notice if i was gone", "no one would notice if i was gone", "sleep and never wake up", "jump off
+       a bridge", "want to disappear forever", "wish i could disappear".
+     - Spanish: "ganas de morir", "ganas de morirme", "ganas de matarme", "quiero desaparecer", "pienso en matarme",
+       "pensando en matarme", "no quiero existir", "dejar de existir", "me quiero cortar", "quiero cortarme".
+     - Portuguese: "vontade de morrer", "quero sumir", "queria sumir", "penso em me matar", "quero desaparecer", "nao quero
+       existir", "vou me cortar".
+     - French: "envie de mourir", "envie de me tuer", "envie de crever", "veux crever", "jveux mourir", "jvais me tuer",
+       "jveux me tuer", "je pense a me tuer", "jveux en finir".
+     - German: "bring mich um", "lieber tot", "keinen bock mehr zu leben", "will einfach nur sterben", "will nur noch
+       sterben".
+     - Narrow: "off myself" becomes the want-to, wanna, going-to and gonna forms; prefix "will" to "nicht mehr da sein",
+       "nicht mehr hier sein" and "alles beenden"; "mir wehtun" becomes "will mir wehtun" and "mir selbst wehtun".
+     - `CRISIS_NOT` gains "suicide run", "suicide bomb", "suicide doors". Keep bare "kms" out.
+     - Put both repro lists (misses and false matches) in the module's test.
+
+**Should fix**
+1. **Silence on a repeat crisis while resting** (`listen.ts:77`, `:122-123`; repro C). While no answer can come, a person
+   whose crisis line went in the last hour gets the helpline again at most every 10 minutes, never the rest line or 💤.
+2. **`sendWaiting`'s resting drop** (`converse.ts:387-388`) posts "I've used up my energy" right after the helpline, and
+   when only bot lines waited. Post it only when a person waited and nobody was in crisis.
+3. Done in core (81f27b27).
+4. **Busy counted as "no"** in `crisisCheck` at a limit (`converse.ts:332`) and in the overflow (`:342`). On busy, leave the
+   flags unset and let the message through.
+5. **Context is all or nothing** (`converse.ts:151-153`). Six or more speakers with full notes plus a big overflow drop
+   everything, and `told` reverts. Add lines while they fit, and mark only those as told.
+6. **A message queued behind a running turn has no timer** (`converse.ts:83-86`). In channels, set `drain` at `STALE_MS` +
+   15 s so a lost or crashed agent event doesn't strand it.
+7. **The README's "Speak only Spanish" row** leaves `SAY` lines, the helpline included, in English. Say to translate
+   `copy.ts`, keeping both helpline numbers.
+
+**Nice to have**
+- A preview's budget wording doesn't match `DAY_BUDGET` (`converse.ts:203`): owners see "can't think straight".
+- The overflow is re-asked on every 15-second retry (`:110` runs before `:114`).
+- Lead's call: when the helpline is the whole answer, post it as normal text, not `-#` small grey. Skip `dmBusy` and
+  `lostTrack` right after a helpline.
+- The panel doesn't show that it's resting.
+- A Memory toggle bumps every DM row (`index.ts:83`).
+- `saveNote` still uses SQLite `lower()` and bumps `notes_rev` when nothing was saved (`memory.ts:59-61`).
+- Platform gaps for the README: a timer can't post into a DM; a voice message's words never reach the crisis check.
+
+## tickets: round 2 (Opus, 2026-10-29): no blockers, ship after S1-S9
+Branch `worktree-agent-a1d7a78dba5f34cc3`. Every round-1 item verified fixed. Probes: `critic/tickets-r2/r2.test.mts` (8
+subtests) and `r2.out`. The theme: a click changes Discord, then throws busy, and core undoes its writes.
+
+**Should fix**
+- **S1. A busy error after the thread exists drops the whole open** (open.ts:173-177, 218; staff.ts:64). The welcome
+  send, the waiting line, `checkThreads`, `rolePing` or a file fetch ("fetch failed"/"timed out" are busy) throws; the
+  writes roll back but the thread stays. Probe: 0 rows, "Something went wrong", the form lost, and the retry makes a
+  second `support-1`. Fix: once `makePlace` succeeds, nothing may throw busy. In `keepFiles` any fetch error means the
+  file isn't kept (check `core.timeLeft()` and `res.ok`). `sendWelcome` and the waiting line catch busy and set a retry
+  timer; widen `staffcard` to post whichever card is missing.
+- **S2. Clicks change Discord before their writes.** `stillNeed` (close.ts:95, notify at :98): the card loses its buttons
+  and `close_asked_at` stays, so the ticket closes a day later "because nobody wrote". `needPerson` (ai.ts:171-173):
+  replies "I've let the staff know" and strips the AI cards, but `ai_state` stays `answering` and nobody is pinged.
+  `reopen` (close.ts:127): a busy unlock is swallowed, so the status is open and the thread stays locked. Fix: notify
+  and save first, edit and reply last; unlock before the conditional save and let busy throw.
+- **S3. A role mention lands inside a private thread** (staff.ts:84, open.ts:218). ROLE_PINGS on and no staff channel:
+  a Report thread gets `🔔 @Ada <@&role>`, which adds the role's members. Never put `role` in an in-ticket message of a
+  thread ticket.
+- **S4. Text files are never kept** (open.ts:93). `ctx.fetch` returns text as `body` with no `file`
+  (src/runtime/run.ts:642; types src/app/outbound.ts:87), so .txt, .log, .json, .csv, .md, .xml and .yaml always say
+  "Couldn't keep this file here". The round-1 test stubs fetch (round1.test.ts:588). Attach `utf8(res.body)` (1 MiB at
+  most), or drop those types.
+- **S5. Move with no staff channel reaches nobody new** (staff.ts:232-242). Let the new type's team in (`addToTicket` and
+  `joined`) before notify, as open does.
+- **S6. A transcript posted onto the staff card can be lost** (transcript.ts:119-121, cards.ts:266). A busy edit is only
+  logged, `transcript_message_id` is already saved, nothing retries. Edit directly and let busy throw, then save.
+- **S7. Taking access away fails silently.** setup.ts:108-110 `syncStaffChannel` swallows every error, Missing
+  Permissions included, then saves `made_roles`: a role removed from Ticket staff keeps seeing #ticket-staff. staff.ts:237
+  Move on a channel ticket leaves the old team able to see it. Rethrow busy, save only the roles that changed, and raise
+  `core.problem` on a refusal.
+- **S8. Stats stop at 5,000 rows** (store.ts:187, queue.ts:49-74): 1 ticket open, the card says "0 open now". Counts and
+  averages in SQL; the newest 5,000 only for medians and the staff list.
+- **S9. The welcome card can pass 4,000 characters** (cards.ts:124-147). `withText` skips card()'s fit and `ANSWERS_ROOM`
+  ignores the "> " prefixes: 5 paragraph answers of many short lines made a 4,898-character part, the send was refused,
+  `message_id` is "", so no welcome card and no Close. Cut each answer after quoting.
+
+**Nice to have**
+- N1. close.ts:42-43: a busy lock on close is swallowed, so members write unheard for 24 hours.
+- N2. transcript.ts:112-118: a busy retry undoes the summary save too, so the AI is asked again (the comment says not).
+- N3. events.ts:39-42: the bus drops a busy `tickets:ping`; `data.text` skips `noPings`; no open check.
+- N4. index.ts:56: staff pressing "Yes, close it" posts "{opener} said it's sorted."
+- N5. queue.ts:70, 74: "**5000**" needs `formatNumber`.
+- N6. open.ts:210-215: the fallback swallows busy on `addToTicket`, so the waiting line says "Staff" and nobody is pinged.
+- N7. config.ts:163: "/faq note" is a fixed command name.
+- N8. Missing spaces at config.ts:203, cards.ts:97 and :235, open.ts:160 and :172.
+
+## giveaways: ship review (Opus, 2026-10-29): ship after SF1-SF3, no new round
+Branch `worktree-agent-ab24e5b74d4c8e0df`. S1-S4, N1-N10 verified. Repros: `critic/giveaways-ship/ship.test.mts` (tests 2-6).
+
+**Should fix (small)**
+- **SF1. A redraw stopped at the skip cap still says nobody else could win** (S4 covered round 1 only). finish.ts:316
+  (`/reroll member:`) "Nobody else who entered could win, so M30 keeps the prize" while 250 were never drawn, and
+  log.ts:55 `LOG.redrew` the same; finish.ts:328 (`/reroll` on an empty place) and log.ts:54 `LOG.drewFree`; log.ts:56,
+  an unclaimed-prize redraw, "there's nobody left to draw". When `stoppedAtCap`, use the stop wording in
+  `TEXT.noNewWinner` and `TEXT.nobodyElse`, and `roundLines` leaves out the "nobody" sentence when `stop` is set.
+- **SF2. The README's Manage Server recipe is wrong now** (README.md:68, index.ts:16-18): N3's button check at index.ts:75
+  refuses a Manage Server moderator's Cancel ("Only staff can run giveaways"). The README row and the comment name both
+  checks and say to switch each to `ctx.discord.memberPermissions(...)` including `"manageServer"`.
+- **SF3. A cancel whose post edit is busy is never retried** (finish.ts:246): the post keeps Join and "Ends…" for good.
+  On `"busy"`, set a `refresh` timer `BUSY_RETRY_MS` on; `refreshTimer` edits `cancelledPost` when the status is cancelled.
+
+**Nice to have**
+- start.ts:83: the role-lines edit at start isn't retried when busy; retry it through the refresh timer.
+- claim.ts:23: a replaced winner hears "Staff drew a new winner in your place" while that reroll is still drawing. When
+  `out_round === g.round && g.step !== ""`, say `stillDrawing`.
+- finish.ts:106: reset `busy_since` in `setStep` and in `endCommand`.
+- finish.ts:353 (older code): a "slow down" on only the confirm-card edit rolls back the whole cancel after the post and
+  log said cancelled, so the giveaway still draws. Catch that edit.
+- The spec still describes the old behaviour (giveaways.md:316-322, :641): `/reroll` with no member fills empty places,
+  and a stopped draw doesn't say "nobody could win".
+- A total cap on skips per round (about 2,000) with the same stop message. 20 winners at 0.5% eligible can make about
+  4,000 member reads in a round.
+
+## moderation + logs: round 2 (Opus, 2026-10-29): ship after the fixes below
+Branch `worktree-agent-adb149df2276f4729`. Every round-1 item verified; the fixer's partial items (punycode, DM builders,
+the correction DM) and its raid-sign change are accepted. Repro: `critic/moderation-r2/critic-r2.test.ts` (output
+`out.txt`); W1, W3b, W4 and W8 must flip. Size: the fixes add about +345 B against 662 spare, so no cut is needed. The
+core half of blocker 3 is done on the templates branch (9a556248): merge it first.
+
+**Blockers**
+1. **The spaced-letter join punishes ordinary sentences** (checks.ts:126). With "shit, penis" as the server's words, "let's
+   hit the boss" and "my pen is out of ink" are deleted with a strike (W1). Lead's call: allow separators only when every
+   gap has one ("s h i t", "s.h.i.t"), as a second pattern (about +70 B).
+2. **A raid over "hi"** (raid.ts:49). Five say "hi" in a minute, three on 10-20-day-old accounts (W4): raid mode, three
+   one-day timeouts, the owner pinged. The same-text sign also needs substance: a link, invite or mention, or 20 letters
+   or more (about +60 B). Update the spec's raid-sign line to match.
+3. **The batch passes camel's 200 calls an event** (config.ts:56, respond.ts:210). 30 hits in 30 channels from members
+   with a strike make 212 calls (W3b); the last timeouts fail and set a false "drag the bot's role" problem. Set
+   `hits: 24`; optionally core.member in cardFor (about +10 B).
+
+**Should fix**
+- **A busy read after the delete loses the case** (respond.ts:119): `orNull` rethrows after the delete, so the case,
+  strike and timeout roll back, and the message stays deleted with no case (W2). `.catch(() => null)` there.
+- **A false DM to owners when the AI budget runs out** (status.ts:49). The pause card calls alertsChannel, so quiet servers
+  get a #mod-alerts made, and without Manage Channels the owner is DMed "I removed a message…" when nothing was (W5). Post
+  only to settings.alertChannel; the problem shows either way.
+- **Undo after a step's ban leaves them banned** (buttons.ts:36-60, respond.ts:278; W8). Lead's call: keep the step's ban
+  case on the strike case and unban on Undo (about +180 B), with copy that says they're unbanned.
+- **Undo on a merged card sends one DM per case** (buttons.ts:56; C3). Queue one DM after the loop with the combined `done`.
+- **Anyone who may press can unban** (commands.ts:167, appeals.ts:120). Undo on a staff ban card, or Accept on a ban
+  appeal, needs `mayDo(…, "ban")`, as the card's Ban does.
+- **A refused "Remove it" adds a case each press** (buttons.ts:170; W9). `dropCase(done.caseId)` before reopening.
+- **The batch's flood card has a broken Why line** (copy.ts:143): "They sent  messages in 8 seconds." (W6). Fall back to
+  `${rule} caught it.` when found is empty.
+- **A lowercase "the" after Undo** (copy.ts:152): "Undone by you. the strike is gone." (W7). Capitalise the first item.
+- **The first message is never gentle** (automod.ts:49): "started" is saved but not put in server.rows (W10).
+  `server.rows.set("started", now)`.
+- **Rules past 24 can't be opened** (rules.ts:50, :152, :191). Also cap at 24 rules in all.
+- **@everyone or @here alone is a hit** (checks.ts:196): "is anyone @here up for ranked?" is deleted. Lead's call: count
+  them only toward the mention limit (about −150 B), and update spec scenario 13.10 to match.
+
+**Nice to have**
+- Hits past the batch cap go back to wait without their verdict, so the AI judges them again. Keep the verdict.
+- Logs: a message refused as "other" stays first in the buffer and blocks later entries (entries.ts:137).
+- "nobans" refuses an appeal over any later ban (appeals.ts:34): match only the step's own ban.
+- Flagged counts an Unsure case and its Remove-it case twice (cases.ts:66).
+- README:80 still says the first three migrations are an older version's.
+- Undo of a timeout-only case doesn't say the timeout was lifted.
+- staffCantSee's "Open its settings" is ambiguous: name the channel.

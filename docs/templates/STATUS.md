@@ -55,7 +55,8 @@ as a commit starting "WIP (<module>)", which may not build.
 - **Done here:**
   - core v2, flat command names for one-template bots, `core.command`, `core.has`;
   - compose for every newer platform part: role pings, Twitch, webhooks, feeds, ER:LC, presence, recording;
-  - `isBusy` and `classifyRefusal` exported;
+  - `isBusy` and `classifyRefusal` exported, `isBusy` knows the AI service's 429 (81f27b27), and a post over an event's
+    200 Discord actions is busy, not a refusal (9a556248);
   - a fast `formatNumber`;
   - the harness's `webhook`, `twitch`, `feed` and `erlc` events.
 - **Platform changes:**
@@ -74,12 +75,12 @@ as a commit starting "WIP (<module>)", which may not build.
 
 | Module | Branch id | Size | Tests | Where it stands | Next step |
 |---|---|---|---|---|---|
-| moderation + logs | ae7ddddc2d917711d | 203 KB, logs 13.7 KB | 33 + 6 | Critic r1: 8 blockers. **Fix r1 running** (Sonnet, from 23:23 UTC) | Then critic r2 (Opus) |
-| tickets | a3fb922212ee316df | 118 KB | 18 | Critic r1: 4 blockers. **Fix r1 running** (Sonnet, from 23:23 UTC) | Then critic r2 (Opus) |
-| character | aa745ef6f24026dc7 | 81 KB | 19 | r1 fixed; critic r2: 3 blockers. **Fix r2 running** (Sonnet, from the WIP, 23:23 UTC) | Then critic r3 (Opus) |
+| moderation + logs | adb149df2276f4729 (was ae7ddddc2d917711d) | 214,378 B of 215,040 (662 spare) | 33 + 10 + 33 | r1 fixed (0b6b8a9b). Critic r2: 3 blockers (spaced letters, a raid over "hi", the 200-call cap) and 11 should-fixes, about +345 B. **Fix r2 running** (Sonnet) | Opus ship review, then merge |
+| tickets | a1d7a78dba5f34cc3 (was a3fb922212ee316df) | 126 KB | 18 + 20 | r1 fixed, every item (cc389fb8). Critic r2: no blockers, ship after S1-S9 (busy errors after a Discord change). **Fix r2 running** (Sonnet) | Opus ship review (S1 closely), then merge |
+| character | afaa026c090aaf1ce (was af6462742adf8bb4b, aa745ef6f24026dc7) | 95.4 KB | 19 + 23 + 26 | r3 fixed (9aa3b94e): a busy helpline retried and counted only once sent; crisis words 0 misses of 31, 0 false of 8. **Ship review running** (Opus) | Merge on ship |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
-| giveaways | a2c125bb371661b22 | 68 KB | 23 | r1 fixed (5b7c4559). Critic r2 was stopped | Critic r2 |
+| giveaways | ab24e5b74d4c8e0df (was a2c125bb371661b22) | 74 KB | 23 + 13 | r2 fixed (2a74a8af). Ship review: ship after SF1-SF3 (small), no new round. **Last fixes running** (Sonnet) | Merge |
 | voice | a9fec3989ae1c0976 | 53 KB | 22 | r1 fixed (df247ce8). Critic r2 was stopped | Critic r2 |
 | games (trivia, counting, dice) | a04c72e7464297089 | 116 KB + 85 KB bank, 20, 9 | 19 | Built. Critic r1 was stopped | Critic r1 (check the bank's facts) |
 | economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
@@ -103,6 +104,7 @@ These are in the briefs.
   - logs: `moderation:deleted`, `moderation:edited`, `logs:use-channel`, `activeStrikes`, `joinLog`, `channel`, and catalog order 12;
   - announce and events: the rows from their builder's report.
 - Merge the `events.ts` lines from moderation, welcome, roblox and applications.
+- Remove `LOCKDOWN` from seams.md, welcome.md, verification.md and moderation.md (moderation dropped it in r1).
 - `tests/templates-welcome.test.ts` (around line 230) opens a support ticket without its form.
 - Add the "Voice bots" line in docs/guides.md (text in `work/agent-log.md`).
 - Builder eval tasks for every template, then one eval session (and stop it after).
