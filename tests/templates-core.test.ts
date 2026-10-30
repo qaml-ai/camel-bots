@@ -477,7 +477,7 @@ const lib = (path: string) => import(new URL(`../templates/lib/${path}`, import.
 test("busy: Discord's and camel's waits, the AI service's 429, an event's caps for posts, and not a refusal", async () => {
   const { isBusy } = await lib("core/guard.ts");
   for (const text of ["You are being rate limited.", "slow down: camel allows 200 a minute", "the bot's backlog is full; try it again later",
-    "The AI service is busy; try again in a moment", "Discord request failed: 503", "timed out", "fetch failed"]) {
+    "The AI service is busy; try again in a moment", "Discord is limiting how fast the app opens DMs: try again in a while", "Discord request failed: 503", "timed out", "fetch failed"]) {
     assert.equal(isBusy(new Error(text)), true, text);
   }
   for (const text of ["Missing Permissions", "Unknown Member", "You've used today's AI budget", "the turn's budget is spent"]) {
