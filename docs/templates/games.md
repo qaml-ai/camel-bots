@@ -204,11 +204,11 @@ group ([seams.md](seams.md), section 6; the platform now carries it and core v2 
 
 | Command | Who | Options |
 |---|---|---|
-| `play` "Start a trivia round here" | Anyone | `category` "A category (Mixed if empty)", with the choices Mixed, General, Science, History, Geography, Film & TV, Music, Video games, Anime, Sports, Food, Nature, Words and Our questions. `topic` "Or any topic, written by AI". `questions` "How many (3 to 20)". `mode` "Buttons or typed answers", with the choices Buttons and Typed. |
-| `stop` "Stop the round in this channel" | Whoever started it, the server's staff, or the owner (checked in code) | none |
+| `play` "Start a trivia round here" | Anyone | `category` "A category (Mixed if empty)", with the choices Mixed, General, Science, History, Geography, Film & TV, Music, Video games, Anime, Sports, Food, Nature, Words and Our questions. `topic` "Or any topic, written by AI". `questions` "How many (3 to 20)" (the numbers are the `questions` setting's minimum and maximum, so a longer round is one edit in `settings.ts`). `mode` "Buttons or typed", with the choices Buttons and Typed. |
+| `stop` "Stop the round here" | Whoever started it, the server's staff, or the owner (checked in code) | none |
 | `scores` "The trivia leaderboard" | Anyone | none |
-| `questions` "Add, import or remove this server's questions" | `requires: ["manageServer"]`, private | none |
-| `points` "Give, take or reset trivia points" | `requires: ["manageServer"]`, private | `action` "What to do" (Give, Take, Reset; required). `member` "Who (empty with Reset resets everyone)". `amount` "How many points". |
+| `questions` "Add, import or remove questions" | `requires: ["manageServer"]`, private | none |
+| `points` "Give, take or reset trivia points" | `requires: ["manageServer"]`, private | `action` "What to do" (Give, Take, Reset; required). `member` "Who (empty with Reset: everyone)". `amount` "How many points". |
 
 A `topic` that matches a category's name or a few synonyms (movies, tv, film → Film & TV; animals → Nature; gaming →
 Video games; ours, server → Our questions) uses the bank, not AI. Given both, `topic` wins.
@@ -233,13 +233,18 @@ Checks, in order, each a private reply:
 | A topic, and AI rounds are 0 | "AI rounds are off in this server. Pick a category instead." |
 | A topic, and today's AI rounds are used up | "This server has used its {n} AI rounds for today. Pick a category instead, or try again tomorrow." |
 | A topic the AI check refuses | "I can't make questions about that topic. Try another one." |
+| A topic, and the check was busy (Discord or camel said "slow down", or the AI failed for a moment) | "I couldn't check that topic just now. Try again in a minute." No round starts, and no AI round is used. |
+| A topic, and the check can't be made (decisions down, or camel refused the request) | "I can't check topics right now. Pick a category instead, or try again later." |
+| A topic, and the AI budget is used up | "AI rounds are off for today. Pick a category instead, or try again tomorrow." |
 | Our questions, and the server has none | "This server has no questions of its own yet. Staff add them with `trivia questions`." |
+| Our questions, all typed-only, and the bot can't read messages here (§10) | "This server's questions are all typed, and I can't read typed answers here. Add questions with wrong options, or turn on Message Content Intent." |
 
 Otherwise the reply is public, the **lobby card**: one container (brand color) with these components.
 1. Text: `## {Category} trivia`, or `## Trivia about {topic}`, or `## Trivia with our questions`.
-2. Text, buttons mode: "{n} questions, {difficulty words}. Pick your answer from the buttons. Faster right answers score
-   more." Typed mode: "{n} questions, {difficulty words}. Type your answers in this channel. The first right answer wins
-   each question." Difficulty words: "easy ones first", "all easy", "all medium" or "all hard".
+2. Text, buttons mode: "{n questions}, {difficulty words}. Pick your answer from the buttons. Faster right answers score
+   more." Typed mode: "{n questions}, {difficulty words}. Type your answers in this channel. The first right answer wins
+   each question." "1 question" when there is one. Difficulty words: "easy ones first", "all easy", "all medium" or "all
+   hard". A round of the server's own questions (all one difficulty) has none: "5 questions. Pick your answer…".
 3. Text, a bank or own round: "The first question comes {<t:start+10s:R>}." AI: "I'm writing the questions now. The
    first one comes in about 20 seconds."
 4. Text: "-# Started by {name}. They can stop it with `trivia stop`."
@@ -252,7 +257,7 @@ questions about that, so this round has {k}." Both are added as a paragraph unde
 If the first question can't be posted (`core.post` refuses), the round ends and the lobby is edited to "I can't post in
 this channel. {post's problem text}" The problem also shows on the Trivia page of /settings ("trivia-round").
 
-`trivia stop` by someone else: "Only {starter} or the server's owner can stop this round. It ends after question
+`trivia stop` by someone else: "Only {starter}, staff or the server's owner can stop this round. It ends after question
 {total}, or by itself when nobody answers." No round here: "There's no trivia round in this channel."
 
 ### 5.3 A question
@@ -278,7 +283,9 @@ against the full time, so closing early changes nobody's points. Question 1 alwa
 can't know yet who is playing. `CLOSE_EARLY` in config.ts turns this off.
 
 **Hint** (typed only, at half time): the card is edited, adding a text under the question: "Hint. It looks like
-`{pattern}` ({k} letters). Half points from now." The pattern shows each word's first letter and an underscore for every
+`{pattern}` ({k} letters). Half points from now." Half points start only once that edit went through: Discord saying
+"slow down" tries it again (every 3 s, until the question closes), and a card that is gone never gets a hint, so the
+winner gets full points. The pattern shows each word's first letter and an underscore for every
 other letter or digit, keeping spaces and punctuation (`M___________`, `N__ Y___ C___`). Answers of 3 characters or
 fewer get no hint.
 
@@ -321,6 +328,13 @@ Seconds are shown to one decimal, without a trailing ".0" ("2.4 seconds", "2 sec
 - Then the `why` line, if any.
 - When AI checks are off for the rest of the day (budget or cap), once a round: "-# Typed answers have to match closely
   for now. I can't check looser answers until tomorrow."
+- When the AI couldn't be asked about a waiting guess in time (busy, or down) and code decided alone, for that question
+  only: "-# I couldn't check looser answers on this question just now, so only close matches counted." The AI stays on
+  for the round's next questions.
+
+A reveal edit, the end card, a question's post, the daily question and the weekly results that Discord says "slow
+down" to are not lost: each is tried again by a timer every 10 s, 12 times at most (§11), and the round's deadline moves
+with a question that waits to be posted.
 
 The next question posts 5 s after a reveal. After 3 questions in a row with no answers or guesses at all, the round
 ends: "Nobody answered the last 3 questions, so I stopped the round. Start a new one with `trivia play`."
@@ -350,7 +364,8 @@ The **end card** is sent as a new message. One container (brand color):
    allows longer rounds), labelled "Q{n} · {question cut to 90}". customId `trivia:report:{roundId}`.
 
 A stopped round's end card starts `## Round stopped`, then "{name} stopped the round after question {n}. Points so far
-are kept." The rest is the same.
+are kept." (Stopped while the AI is still writing: "{name} stopped the round before the first question.") The rest is
+the same.
 
 At the end of a round, trivia emits `trivia:points` for each player who scored (§8.10).
 
@@ -370,7 +385,7 @@ timer is armed by core's `settingsChanged` when staff set the channel or hour, o
 each run sets the next one as its first write. Each run also checks that it is the chosen local hour, and re-arms
 without posting when it isn't (a time zone changed under it).
 
-1. **Closes yesterday's.** Edits its card (muted color): `## Yesterday's question`, `-# Day {d} · {Category}`,
+1. **Closes yesterday's.** Edits its card (muted color; a busy edit is tried again by a timer): `## Yesterday's question`, `-# Day {d} · {Category}`,
    `### {question}`, then "The answer was **{answer}**. {k} of {m} got it right." and the `why` line. Its buttons go.
 2. **Posts today's** (brand color):
    1. Text: `## Question of the day`
@@ -389,6 +404,8 @@ Daily replies (all private):
 | Right | "Right! The answer is **{answer}**. That's {streak} days in a row, for {points} points. {k} of {m} have it right so far." On day 1 of a streak the second sentence is "That's {points} points." |
 | Wrong, after a streak of 2 or more | "Not this time. The answer is **{answer}**. Your {streak}-day streak starts again with tomorrow's question." |
 | Wrong | "Not this time. The answer is **{answer}**. Try again tomorrow." |
+| A typed answer the AI couldn't be asked about (busy) | "I couldn't check that just now. Try again in a minute." Nothing is recorded: the try and the streak are still theirs. |
+| The same, with decisions down | "I can't check answers like that right now, so only close matches count. Try again later." Nothing is recorded. |
 | Answered already | "You've answered today's question. The next one comes {<t:next:R>}." |
 | Yesterday's or older | "This question has closed. Today's is in {channel}." |
 | Notify on | "Done. I'll mention you when each daily question posts. Press 🔔 again to stop." |
@@ -396,8 +413,9 @@ Daily replies (all private):
 | Notify list full (40) | "The list is full, sorry. 40 people get mentioned at most." |
 
 The form `trivia-daily`: title "Question of the day", one short field `answer` labelled "Your answer" (100 characters).
-It is judged as a typed guess (§8.4) but alone, with one `ctx.decide` call when code doesn't match. With AI checks off,
-code only.
+It is judged as a typed guess (§8.4) but alone, with one `ctx.decide` call when code doesn't match. With AI checks off
+(budget or cap), code only, and a miss is recorded as wrong. When the call is busy or down, nothing is recorded (the two
+replies above).
 
 A streak counts daily questions in a row that they got right, by day number, so a day the bot missed doesn't break it.
 A right daily answer emits `trivia:points` (§8.10).
@@ -423,9 +441,12 @@ Clicks edit the card in place, as leveling's pages do.
 
 **My stats** (private, one container):
 1. Text: `## Your trivia`
-2. Text: "This week you have **{w} points** (#{rank} of {k}). In all you have **{a} points** (#{rank})."
+2. Text: "This week you have **{w} points** (#{rank} of {k}). In all you have **{a} points** (#{rank})." With no points this
+   week: "You have no points this week yet. In all you have **{a} points** (#{rank})." With none at all: "You have no
+   points yet."
 3. Text: "You've got {right} of {answered} questions right ({pct}%). Your best streak in a round is {best}."
-4. Text: "Your daily streak is {d} days. Your best is {b}." (left out if they never answered one)
+4. Text: "Your daily streak is {d} days. Your best is {b}." (left out if they never answered one; {d} is 0 once a day
+   has been missed)
 
 With nothing yet: "You have no trivia points yet. Play a round with `trivia play`, or answer the daily question."
 
@@ -506,18 +527,25 @@ again."
 
 | Command | Who | |
 |---|---|---|
-| `stats` "The count, its best run and top counters" | Anyone | public card |
+| `stats` "The count, best run and top counters" | Anyone | public card |
 | `restore` "Set where the count is" | `requires: ["manageServer"]`, private | `number` "The last number counted" (integer, required) |
 
 **In the counting channel** (from a person, not `fromBot`, not `forOtherBot`). A message counts when it starts with a
 whole number: "57", "57!", "57 lol", "1,000", "1 000" and "1.000" (digit groups of three). Anything else is talk and is
-ignored.
+ignored, "2nd", "3am" and "10k" too (no letter right after the digits). A number whose message is no newer than the last
+one judged was seen already (the look-back counted it, or it was delivered late) and is not judged again.
+
+The count is written first. The reaction and the reply come after, best effort: one that Discord refuses (the 200 actions
+cap, a 5xx, a message deleted at once, no Add Reactions or Send Messages) is logged and never undoes the count. A missing
+permission shows once on the Counting page: "I can't add reactions in {channel}, so I count without them. Give me Add
+Reactions there." or "I can't send messages in {channel}, so I count without saying anything. Give me Send Messages
+there." (two separate problems).
 
 | What happened | What the bot does |
 |---|---|
 | The next number, by someone else than the last counter | Reacts ✅ (when "React to right numbers" is on). The first number past the best run reacts 🏆 instead, once a run. |
 | The same number the last counter just counted, by someone else within 2 s by Discord's clock | Reacts ⏱️ and ignores it. It is a tie, not a mistake. |
-| Anything that would be a mistake (a wrong number, twice in a row) | First the look-back below. If it explains the number, no mistake. Otherwise ❌ and a reply (below). |
+| Anything that would be a mistake (a wrong number, twice in a row) | First the look-back below. If it explains the number, no mistake. Otherwise ❌ and a reply (below). At 0 (the very start, or just after a reset) a wrong number is a ❌ and nothing more: no reply, and no save is spent. |
 | Every 100th number, with saves on and fewer than 3 | Reacts ✅ and replies "💯 {n}! The channel earned a save. It has {s} now." |
 
 **The look-back** (once, before calling a mistake, when the run is 5 or more and the channel wasn't looked at in the
@@ -529,28 +557,30 @@ be far behind. In that order:
 - **The last count was deleted** (it isn't among the messages, though they reach back past it), and this message says
   the number it said: this one counts in its place. "{name}'s {n} was deleted, so yours counts instead. The next number
   is **{n+1}**."
-- **The last count was edited** to say something else: no mistake, and the count stays. "{name}'s message said {n} when
-  it counted. The next number is **{n+1}**."
+- **The last count was edited** to say something else, and this number follows what it says now: no mistake, and the
+  count stays. "{name}'s message said {n} when it counted. The next number is **{n+1}**." That is forgiven once: the
+  edited message is forgotten, so the next wrong number is a mistake.
 - **The bot is too far behind** (the 50 messages don't reach back to the last count), and this number is above the count
   by 100 or less: it is taken as the count. "I missed some messages here, so I've taken {said} as the count. The next
   number is **{said+1}**."
-- Otherwise it is a mistake.
+- Otherwise it is a mistake. When camel was too busy to read the messages, the number is neither counted nor called wrong,
+  and the next one may look back at once.
 
 The look-back needs no `edits` flag: deletes and edits are noticed only when they would have cost someone the count.
 `LOOKBACK_FROM` (5) and `LOOKBACK_EVERY_MS` (10,000) are in `counting/rules.ts`.
 
 Mistake replies:
-- Reset: "❌ {name} said {said}, but the next number was {next}. The count starts again. The next number is **1**." When
+- Reset: "❌ {name} said {said}, but the next number was {next}. The count starts again. The next number is **{first}**." ({first} is the first number of a count, `nextNumber(0)`: 1, or 2 when counting by 2s.) When
   the run was 10 or more, add "This run reached {run}. The best is {best}."
 - Reset, twice in a row: "❌ {name}, someone else has to count before you go again. The count starts again. The next
-  number is **1**."
+  number is **{first}**."
 - A save used: "❌ {name} said {said}, but the next number was {next}. A save kept the count going, and {s left in
   words: "1 save is" / "2 saves are" / "no saves are"} left. The next number is still **{next}**." The same for twice
   in a row, with its first sentence.
 - "Ignore wrong numbers": ❌ only, no reply, the count stays.
 
 When staff pick the counting channel (`settingsChanged`), the bot posts there (`core.post`, purpose "counting-intro"),
-one container: `## Counting`, then "Count up from 1 here, one number a message. Take turns, since nobody counts twice in
+one container: `## Counting`, then "Count up from {first} here, one number a message. Take turns, since nobody counts twice in
 a row. A wrong number starts the count again, unless the channel has a save. Every 100 numbers earns a save.", then "The
 next number is **{n}**." Sentences follow the settings (no turn sentence when twice is allowed, no save sentences when
 saves are off, "Wrong numbers are ignored." for that setting).
@@ -558,9 +588,9 @@ saves are off, "Wrong numbers are ignored." for that setting).
 `count stats`: one container: `## Counting`, "{channel} is at **{n}**. The best run reached **{best}**,
 {<t:best_at:R>}.", "The channel has {s} saves." (when saves are on), `### Top counters`, up to 10 lines "**{place}.**
 {name} · {k} numbers". Counting off: "Counting is off. Staff pick a counting channel in /settings." Nobody yet: "Nobody
-has counted yet. Type 1 in {channel} to start."
+has counted yet. Type {first} in {channel} to start."
 
-`count restore number:57`: "{channel} is at 57 now. The next number is 58." No channel: "Pick a counting channel in
+`count restore number:57`: "{channel} is at 57 now. The next number is 58." The best run moves up to 57 if it was lower. No channel: "Pick a counting channel in
 /settings first." Below 0 or over 10,000,000: "Give a number from 0 to 10,000,000."
 
 ### 5.12 Dice (group `fun`)
@@ -569,13 +599,13 @@ has counted yet. Type 1 in {channel} to start."
 |---|---|---|
 | `roll` "Roll dice", `dice` "Like d20, 2d6 or 3d8+2 (d20 if empty)" | "🎲 {name} rolled {notation} and got **{total}** ({dice}{±k})." One die: "🎲 {name} rolled a {notation} and got **{total}**." A d20's 20 adds " Natural 20!" and its 1 adds " Ouch, a 1." Dropped dice show struck through (~~4~~). | "Roll again" (`dice:roll:{notation}`) when the notation is 40 characters or fewer |
 | `coinflip` "Flip a coin" | "🪙 {name} flipped a coin. **Heads.**" or "**Tails.**" | "Flip again" (`dice:flip`) |
-| `pick` "Pick one at random", `options` "Split them with commas" (required) | "🤔 I pick **{option}**." | "Pick again" (`dice:pick:{options}`) when the options fit in 45 characters |
+| `pick` "Pick one at random", `options` "Split them with commas" (required) | "🤔 I pick **{option}**." The option is cut to 100 characters, a member's mention stays a mention, and @everyone, @here and role mentions are broken with a zero-width space so a pick can't ping. | "Pick again" (`dice:pick:{options}`) when the options fit in 45 characters |
 
 `coinflip`, not `flip`: economy's betting game is `flip`, and the two must not clash (economy.md, seams).
 
 Notation: terms joined by + or −, each `NdM` (N 1 to 100, M 2 to 1,000), `dM`, or a whole number. `khK` or `klK` keep the
-highest or lowest K (`4d6kh3`, `2d20kh1`). `adv` and `dis` mean 2d20kh1 and 2d20kl1. Errors (private): "I can't roll
-“{text}”. Try something like d20, 2d6 or 3d8+2." and "That's too many dice. Roll up to 100 dice with up to 1,000 sides."
+highest or lowest K (`4d6kh3`, `2d20kh1`). `adv` and `dis` mean 2d20kh1 and 2d20kl1. Totals read with commas ("1,000,001"). A roll of more than 30 dice or terms shows its total alone. Errors (private): "I can't roll
+“{text}”. Try something like d20, 2d6 or 3d8+2." ({text}, and any name said back, is cut to 40 characters and made safe the same way.) and "That's too many dice. Roll up to 100 dice with up to 1,000 sides."
 Pick errors: "Give me two or more options, split by commas." and "That's too many options. 25 at most." Do-again buttons
 can be pressed by anyone, as a new public reply in their name, once every 2 seconds a person: "One moment. Try again in
 a second." (private, `core.cooldown`).
@@ -733,7 +763,7 @@ expected end: leftover guesses and stuck rounds), `daily` (key ""), `week` (key 
 | During a typed question, not an answer (too long, a question, a link, a reply to someone) | 1 query |
 | During a typed question, an exact or close answer | 1 query, an insert, a timer set (2 queries). The winner's edit comes in the `settle` timer. |
 | During a typed question, worth asking the AI | The same. The AI call happens once, in `settle`, for every pending guess together. |
-| In the counting channel | 1 conditional update, 1 reaction. A would-be mistake adds one read (the look-back, at most every 10 s) and a reply. |
+| In the counting channel | 1 conditional update, 1 reaction. A would-be mistake adds one read (the look-back, at most every 10 s) and a reply. Three blank messages in a row add one read of the last 25 messages (§10). |
 
 A bot made of dice alone, or of trivia with typed answers removed in code (its message handler goes), has no message
 handler that needs every message. camel-builder can then set `messageEvents: "addressed"` (#552), so other messages make
@@ -745,11 +775,18 @@ no event at all.
    as `pending`. The first of them sets `settle` for 1 s later. Later ones leave it, so a stream of guesses can't push
    it back.
 2. `settle` sends every pending guess of this question in one `ctx.decide({ items })` call (at most 40; about a second,
-   since decide answers 16 items at a time), marks each right or wrong, and picks the right one with the earliest `at`
-   (then lowest id).
+   since decide answers 16 items at a time; guesses with the same text are one item), marks each right or wrong, and
+   picks the right one with the earliest `at` (then lowest id).
 3. A winner: the question closes, points are given, the card is edited, and `ask` is set for 5 s later.
 4. No winner: the guesses are cleared and the question stays open.
 5. `close` (the deadline plus 1.5 s) runs `settle` first, then reveals.
+6. **A busy AI** (camel said "slow down" or was briefly out, or any failure that is not the budget) is never an answer.
+   The guesses stay pending and `settle` is set again for 3 s later. A winner stands without waiting when no waiting
+   guess came before it, so the reveal waits only for an earlier unchecked guess. At `close` the AI is asked once more
+   (3 s later); if it is still busy, code decides alone, the reveal says so (§5.4), and the AI stays on for the next
+   question. Only the budget, or the day's cap, turns AI judging off for the rest of the round (`ai_note`).
+   Decisions that are down (not set up, or a request camel refused) are not retried: the `close` asks once and then
+   code decides.
 
 Why this is fair with events one at a time: `settle` is a timer, and timers wait in order behind plain messages that
 came before them, so every guess that reached the bot before `settle` ran is judged in it. A reply to the question card
@@ -761,16 +798,21 @@ hear.
 
 **Code** (`judge.ts`), on both sides:
 - Unicode NFKD, accents removed, lower case, "&" read as "and", punctuation removed, spaces collapsed.
-- A leading "the", "a" or "an" dropped.
+- A leading "the" dropped, and "a" or "an" before a title of two words or more ("A Clockwork Orange"). "A negative" and
+  "A-ha" keep theirs, so "negative" is not "A negative".
 - Number words zero to twenty and the tens read as digits, and "1,000" read as 1000.
 
-A guess is right when it equals the answer or one of `also`. It is also right at a Damerau-Levenshtein distance of 1
-for answers of 5 to 9 characters, or 2 for 10 or more, or when it is the answer with its spaces removed. Numbers and
-answers under 5 characters must match exactly. A guess listing several answers ("paris or rome", "a, b") is never right
-by code.
+A guess is right when it equals the answer or one of `also`, or when it is the answer with its spaces removed. It is
+also right as a typo, which is judged word by word: the same number of words, 1 edit in all (2 in an answer of 10
+characters or more), only inside words of 5 letters or more, a word keeping its first letter and staying 4 letters or
+more. In a word of 8 letters or fewer the edit is an added, dropped or swapped letter, never a changed one ("Manet" is
+not "Monet", "Rhone" not "Rhine", "Mouse" not "Moose", "Plato" not "Pluto"); from 9 letters a changed letter is a typo
+("Beethovan"). Numbers, Roman numerals ("XIV" and "XVI") and short words must match exactly. A guess that says one of
+the question's wrong options, or is a typo as near to one as to the right answer ("QWERTZ" for QWERTY), is wrong at once
+without asking the AI. A guess listing several answers ("paris or rome", "a, b") is never right by code.
 
-**The filter for the AI**: 60 characters or fewer, 6 words or fewer, not ending in "?", no link, not the same
-(normalized) as a guess already judged this question, at most 3 a person a question and 40 a question, and today's
+**The filter for the AI**: 60 characters or fewer, 6 words or fewer, not ending in "?", no link, a guess with the
+same text (normalized) as one already here gets that guess's verdict and is judged with it, at most 3 a person a question and 40 a question, and today's
 server total under 2,000. Everything else is code only. These caps are about floods and latency, not money: a judged
 guess costs about $0.00001.
 
@@ -904,11 +946,18 @@ The original caps of 10 and 500 were set for decide prices 30 to 70 times too hi
 long before cost mattered.
 
 **When the budget runs out** (`ctx.ai` or `ctx.decide` throws budget):
-- AI rounds fall back to the bank, with the lobby's "couldn't write" line.
+- A topic round is refused with "AI rounds are off for today." (the topic can't be checked), and a round already
+  writing falls back to the bank, with the lobby's "couldn't write" line.
 - Typed answers are code only, with the reveal's "match closely for now" line once a round.
 - The daily form is code only.
 - An AI daily uses the bank that day.
 - Nothing fails, and nothing is retried in a loop.
+
+**When the AI is busy or fails for a moment** (anything that is not the budget: "slow down", a timeout, a failed run):
+- The question writer, for a round and for the daily question, is asked again 5 s later, twice at most, before the
+  bank is played. A busy try uses up no batch.
+- A typed guess waits and is asked again (§8.3), and a typed daily answer records nothing (§5.7).
+- A topic that couldn't be checked is not played (§5.2).
 
 ### 8.9 The voice seam
 
@@ -980,8 +1029,10 @@ await core.emit("trivia:points", { guild, user, name, points, reason: "round", p
 - **Champion role** (only with `TRIVIA_CHAMPION`) above the bot's, or no Manage Roles: the "trivia-champion" problem.
   Results still post.
 - **A deleted daily channel**: the daily timer still re-arms, `core.post` stops, and /settings shows it.
-- **An own app without the Message Content intent**: messages arrive blank. After 3 blank messages in a typed question
-  or the counting channel, the module shows a problem: "I can't read messages in this server, so typed answers and
+- **An own app without the Message Content intent**: messages arrive blank. After 3 blank messages in a row in a typed
+  question (a sticker is not blank, and a message with words ends the run), or in the counting channel (which first
+  reads its last 25 messages: words from any person mean the bot can read, and the blanks were polls), the module
+  shows a problem: "I can't read messages in this server, so typed answers and
   counting don't work. If this bot has its own app, turn on Message Content Intent in the Discord Developer Portal." Typed
   rounds then start as buttons.
 
@@ -1018,7 +1069,7 @@ await core.emit("trivia:points", { guild, user, name, points, reason: "round", p
 - **Looking answers up**: 20 s (buttons) and 30 s (typed) are short, and the hint halves the points.
 - **Solo farming**: allowed, since many servers are tiny. It shows on all-time only, and weekly boards reset. Bank
   repeats are said out loud. `players` on `trivia:points` lets economy refuse to pay solo rounds.
-- **Counting trolls**: no twice in a row, saves soften a slip, a deleted or edited count costs nobody the run, and ties
+- **Counting trolls**: no twice in a row, saves soften a slip, a deleted count costs nobody the run (an edited one forgives one number), and ties
   aren't mistakes. The look-back runs at most every 10 s a channel and only on runs of 5 or more, so trolls can't make
   the bot read the channel on every message. `count restore` repairs.
 - **Bots**: `fromBot` messages never count, and bots can't press buttons.
@@ -1044,7 +1095,8 @@ await core.emit("trivia:points", { guild, user, name, points, reason: "round", p
 | No autocomplete for options | `category` has 14 choices, and `topic` is free text that matches category names first. |
 | The AI budget is per bot, not per server | Per-server daily caps on AI rounds and AI checks (`trivia_usage`). |
 | No dictionary for word games | Word games are left out of v1. Later: `ctx.decide` to check words, with a cache. |
-| An own app without the Message Content intent sees blank messages | Detected and shown in /settings. Typed rounds fall back to buttons. |
+| An own app without the Message Content intent sees blank messages | Detected and shown in /settings. Typed rounds fall back to buttons. Polls have no field on a message event, so they look blank: counting reads the channel before warning. |
+| Discord says "slow down" to a post or an edit (the 200 actions cap, a 5xx) | Trivia tries a question, a reveal, the end card, the daily question, yesterday's card, the weekly results and a lobby edit again by a timer, every 10 s, 12 times at most. Counting writes the count before any reaction and only logs a refused one. |
 | The test rig sets `at` to `Date.now()` and its message ids aren't Discord's | Logic uses `event.at` and `idTime` (falling back to `Date.now()`). Tests move `asked_at` and `closes_at` with `exec` and pass `at` where the rig allows. The rig needs a `fetch` stub for imports, `history` for the look-back, and core v2's `settingsChanged` and bus. |
 
 ## 12. Out of scope
@@ -1115,7 +1167,7 @@ the timer" is `rig.alarm()`. `rig.decide` and `rig.ai` are replaced per test. Ti
 17. **One round a channel, three a server.** Given a round in #general. When Bo runs `play` there. Then the private
     reply is "A round is already on here. It ends after question 10." Given 3 rounds in guild A, a fourth start
     elsewhere gets "Three rounds are already on in this server."
-18. **Stop.** Given Bo started the round. When Cy runs `stop`, the reply is "Only Bo or the server's owner can stop this
+18. **Stop.** Given Bo started the round. When Cy runs `stop`, the reply is "Only Bo, staff or the server's owner can stop this
     round. …" When Bo runs it, the end card starts "## Round stopped". In a second round started by Cy, Ada (the owner)
     can stop it.
 19. **No repeats.** Given a Science round of 10 played. When another Science round starts. Then none of its 10 qkeys is

@@ -1,0 +1,8 @@
+{
+  "id": "games",
+  "title": "Trivia and mini-games",
+  "summary": "Trivia, counting and dice together.",
+  "needs": [],
+  "kind": "combo",
+  "modules": ["trivia", "counting", "dice"]
+}

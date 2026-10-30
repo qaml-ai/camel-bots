@@ -1,0 +1,8 @@
+{
+  "id": "trivia",
+  "title": "Trivia",
+  "summary": "Trivia rounds with buttons or typed answers (judged fairly, AI for loose answers), 480 checked built-in questions in 12 categories, AI questions on any topic, the server's own questions, a daily question with streaks, weekly and all-time leaderboards; points go out as trivia:points.",
+  "needs": [],
+  "kind": "module",
+  "order": 64
+}
