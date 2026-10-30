@@ -141,17 +141,27 @@ export async function findOwn(ctx: Ctx, guild: string, question: string): Promis
   return rows.find(row => normalize(row.question) === norm)?.id ?? null;
 }
 
-/** Store questions (the server's own, or AI ones in the bot-wide cache with guild ''): their new ids. */
+/**
+ * Store questions (the server's own, or AI ones in the bot-wide cache with guild ''): their new ids, from a counter, so
+ * an id is never used twice (a removed question's benched, report and seen rows can't meet a new question). Two
+ * statements whatever the count.
+ */
 export async function addQuestions(ctx: Ctx, guild: string, items: ReadonlyArray<NewQuestion & { source: "own" | "ai"; d: Difficulty; why?: string; topic?: string; language?: string; by: string }>, at: number): Promise<number[]> {
-  const ids: number[] = [];
-  for (const item of items) {
-    const [row] = await ctx.sql.query<{ id: number }>(
-      `insert into trivia_questions (guild_id, id, source, topic, language, category, difficulty, kind, question, answer, also, wrong, why, added_by, at, used_at)
-       select ?, coalesce(max(id), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? from trivia_questions where guild_id = ? returning id`,
-      guild, item.source, item.topic ?? "", item.language ?? "", item.category, item.d, item.wrong.length ? "any" : "typed", item.question, item.answer,
-      JSON.stringify(item.also), JSON.stringify(item.wrong), item.why ?? "", item.by, at, at, guild,
-    );
-    if (row) ids.push(row.id);
-  }
-  return ids;
+  if (!items.length) return [];
+  await ctx.sql.exec("insert into trivia_ids (guild_id, last) select ?, coalesce(max(id), 0) from trivia_questions where guild_id = ? on conflict (guild_id) do nothing", guild, guild);
+  const [counter] = await ctx.sql.query<{ last: number }>("update trivia_ids set last = last + ? where guild_id = ? returning last", items.length, guild);
+  const first = (counter?.last ?? items.length) - items.length + 1;
+  const rows = items.map(item => ({
+    source: item.source, topic: item.topic ?? "", language: item.language ?? "", category: item.category, d: item.d, kind: item.wrong.length ? "any" : "typed",
+    question: item.question, answer: item.answer, also: JSON.stringify(item.also), wrong: JSON.stringify(item.wrong), why: item.why ?? "", by: item.by,
+  }));
+  // json_each's key is each one's place in the array (0 first).
+  await ctx.sql.exec(
+    `insert into trivia_questions (guild_id, id, source, topic, language, category, difficulty, kind, question, answer, also, wrong, why, added_by, at, used_at)
+     select ?, ? + j.key, json_extract(j.value, '$.source'), json_extract(j.value, '$.topic'), json_extract(j.value, '$.language'), json_extract(j.value, '$.category'),
+       json_extract(j.value, '$.d'), json_extract(j.value, '$.kind'), json_extract(j.value, '$.question'), json_extract(j.value, '$.answer'), json_extract(j.value, '$.also'),
+       json_extract(j.value, '$.wrong'), json_extract(j.value, '$.why'), json_extract(j.value, '$.by'), ?, ? from json_each(?) j`,
+    guild, first, at, at, JSON.stringify(rows),
+  );
+  return items.map((_, index) => first + index);
 }

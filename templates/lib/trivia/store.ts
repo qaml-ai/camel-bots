@@ -9,6 +9,8 @@ export const MIGRATIONS = [
     answer text not null, also text not null default '[]', wrong text not null default '[]', why text not null default '', added_by text not null default '',
     at integer not null, used_at integer not null default 0, primary key (guild_id, id))`,
   "create index if not exists trivia_questions_topic on trivia_questions (guild_id, topic, language)",
+  // The last id handed out to a server's questions (guild '': the AI cache): ids never come back, so a removed question's rows can't meet a new one.
+  "create table if not exists trivia_ids (guild_id text not null, last integer not null, primary key (guild_id))",
   "create table if not exists trivia_seen (guild_id text not null, qkey text not null, at integer not null, primary key (guild_id, qkey))",
   "create table if not exists trivia_benched (guild_id text not null, qkey text not null, state text not null, primary key (guild_id, qkey))",
   "create table if not exists trivia_reports (guild_id text not null, qkey text not null, user_id text not null, reason text not null default '', at integer not null, primary key (guild_id, qkey, user_id))",

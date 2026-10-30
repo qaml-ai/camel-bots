@@ -67,8 +67,7 @@ export async function questionsClick(event: InteractionEvent, ctx: Ctx, guild: s
   if (id.startsWith("trivia:q:page:")) return void (await edit(await questionsCard(ctx, guild, pageOf(id, "trivia:q:page"))));
   if (id.startsWith("trivia:q:remove:")) {
     const removed = Number(event.values?.[0]);
-    await ctx.sql.exec("delete from trivia_questions where guild_id = ? and source = 'own' and id = ?", guild, removed);
-    await ctx.sql.exec("delete from trivia_benched where guild_id = ? and qkey = ?", guild, `q:${removed}`);
+    await forgetOwn(ctx, guild, removed);
     return void (await edit(await questionsCard(ctx, guild, Number(id.split(":")[3]), COPY.removed(removed))));
   }
   if (id === "trivia:q:bench") return void (await edit(await benchedCard(ctx, guild, event.values?.[0] ?? "")));
@@ -79,11 +78,17 @@ export async function questionsClick(event: InteractionEvent, ctx: Ctx, guild: s
     return void (await edit(await questionsCard(ctx, guild, 0, COPY.kept)));
   }
   if (id.startsWith("trivia:q:drop:")) {
-    // An own question goes; a built-in or AI one is never asked in this server again.
-    if (key.startsWith("q:")) await ctx.sql.exec("delete from trivia_questions where guild_id = ? and source = 'own' and id = ?", guild, Number(key.slice(2)));
-    await ctx.sql.exec("insert into trivia_benched (guild_id, qkey, state) values (?, ?, 'removed') on conflict (guild_id, qkey) do update set state = 'removed'", guild, key);
+    // An own question goes with everything about it; a built-in or AI one is never asked in this server again.
+    if (key.startsWith("q:")) await forgetOwn(ctx, guild, Number(key.slice(2)));
+    else await ctx.sql.exec("insert into trivia_benched (guild_id, qkey, state) values (?, ?, 'removed') on conflict (guild_id, qkey) do update set state = 'removed'", guild, key);
     return void (await edit(await questionsCard(ctx, guild, 0, COPY.dropped)));
   }
+}
+
+/** An own question gone for good: its benched, report and seen rows go with it (its id never comes back). */
+async function forgetOwn(ctx: Ctx, guild: string, id: number): Promise<void> {
+  await ctx.sql.exec("delete from trivia_questions where guild_id = ? and source = 'own' and id = ?", guild, id);
+  for (const table of ["trivia_benched", "trivia_reports", "trivia_seen"]) await ctx.sql.exec(`delete from ${table} where guild_id = ? and qkey = ?`, guild, `q:${id}`);
 }
 
 /** The Add a trivia question form. */
