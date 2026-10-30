@@ -108,7 +108,7 @@ These are in the briefs.
   - logs: `moderation:deleted`, `moderation:edited`, `logs:use-channel`, `activeStrikes`, `joinLog`, `channel`, and catalog order 12;
   - announce and events: the rows from their builder's report.
 - Merge the `events.ts` lines from moderation, welcome, roblox and applications.
-- Remove `LOCKDOWN` from seams.md, welcome.md and verification.md (moderation dropped it in r1).
+- Remove `LOCKDOWN` from seams.md, welcome.md, verification.md and moderation.md (18 mentions; moderation dropped it in r1).
 - `tests/templates-welcome.test.ts` (around line 230) opens a support ticket without its form.
 - Add the "Voice bots" line in docs/guides.md (text in `work/agent-log.md`).
 - Later: one shared crisis-word list in core, not a copy in the character and voice (core has about 1.8 KB of its
