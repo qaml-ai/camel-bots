@@ -110,6 +110,9 @@ export function saying(t: Ticket, again: Again): (here: Reach) => Message {
       : fill(TEXT.reopenedPing, { people: here.people, type: typeName(t), number: t.number, user: here.inTicket ? named(t, again.user ?? "") : userMention(again.user ?? "") });
 }
 
+/** A short tag of a text: pings asked in the same busy minute keep a timer each (the same ping asked twice is one). */
+const tag = (text: string) => [...text].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7).toString(36);
+
 /**
  * `notify` for after Discord was changed and can't be undone (a move, a reopen) or when a throw would lose it (the bus's
  * ping): a busy Discord must not throw then, as core would undo the ticket's writes and the change would stay. A timer (`again`)
@@ -120,7 +123,7 @@ export async function notifyAfter(ctx: Ctx, core: TicketsCore, t: Ticket, again:
     await notify(ctx, core, t, saying(t, again), { claimer: again.do !== "moved" });
   } catch (error) {
     if (!isBusy(error)) throw error;
-    await core.timers.set({ guild: t.guild_id, kind: "again", key: `${t.number}:${again.do}`, when: 60_000, data: again });
+    await core.timers.set({ guild: t.guild_id, kind: "again", key: `${t.number}:${again.do}${again.do === "ping" ? `:${tag(again.text ?? "")}` : ""}`, when: 60_000, data: again });
   }
 }
 

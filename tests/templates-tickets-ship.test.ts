@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
-import { assembleTemplate } from "../src/templates/assemble.ts";
+import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -223,6 +223,40 @@ test("the new ticket's ping comes once when the staff channel was busy and the A
     assert.equal(pings(runs, thread).length + pings(runs, STAFF).length, 1, "one ping in all");
     assert.equal(sends(runs[runs.length - 1]!, STAFF).length, 1, "the staff card is posted");
     assert.ok(ticket(rig).staff_message_id);
+  } finally { rig.close(); }
+});
+
+// ---- Pings asked on the bus in one busy minute each come ----------------------------------------------------------
+
+// Another module that asks tickets for a ping on the bus, as the store would.
+const PROBE = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "probe", title: "Probe",
+  manifest: { commands: [{ name: "ping", group: "probe", description: "Ping", options: [{ name: "number", description: "Ticket", type: "string", required: true }, { name: "text", description: "Text", type: "string", required: true }] }] },
+  async command(event, ctx, core) {
+    await core.emit("tickets:ping", { guild: event.guild ?? "", number: Number(event.options.number), text: String(event.options.text) });
+    await ctx.reply({ content: "probe: asked", ephemeral: true });
+  },
+});`;
+
+test("two pings asked on the bus while the staff channel is busy both come a minute later; the same one asked twice comes once", { skip, timeout: 60_000 }, async () => {
+  const { files, modules } = await assembleTemplate(["tickets"]);
+  const rig = await TemplateRig.start({ ...files, "lib/probe/index.ts": PROBE, "bot.ts": botTs([...modules, "probe"]) }, pool);
+  try {
+    const { panelId } = await panel(rig);
+    set(rig, { logChannel: STAFF, staffRoles: [IDS.roleA], maxOpen: 5 });
+    rig.roles.set(IDS.cy, new Set([IDS.roleA]));
+    madeIn(await openSupport(rig, panelId));
+    const ping = (text: string) => rig.command("probe ping", { number: "1", text }, { channel: IDS.general });
+    rig.refuse.set(STAFF, BUSY);
+    for (const text of ["it is paid", "it is shipped", "it is paid"]) ok(await ping(text));
+    const keys = rig.query<{ key: string }>("select key from core_timers where module = 'tickets' and kind = 'again' order by key").map(row => row.key);
+    assert.equal(keys.length, 2, "one for each different ping");
+    rig.refuse.delete(STAFF);
+    const said = [];
+    for (const key of keys) said.push(...sends(await fire(rig, key, Date.now(), "again"), STAFF).map(words));
+    assert.equal(said.length, 2);
+    assert.ok(said.some(text => /it is paid/.test(text)) && said.some(text => /it is shipped/.test(text)));
   } finally { rig.close(); }
 });
 

@@ -649,9 +649,10 @@ test("N3. a ping asked on the bus: busy sets a timer instead of losing it, typed
     const busy = await ping("it is paid");
     ok(busy);
     assert.equal(busy.actions.filter(action => action.type === "send").length, 0, "refused, so nothing was posted");
-    assert.ok(timerDue(rig, "1:ping", "again"));
+    const key = rig.query<{ key: string }>("select key from core_timers where module = 'tickets' and kind = 'again'")[0]?.key ?? "";
+    assert.match(key, /^1:ping:/);
     rig.refuse.delete(STAFF);
-    assert.match(sendText(await fire(rig, "1:ping", Date.now(), "again"), STAFF), /🔔 <@300000000000000001>, it is paid/);
+    assert.match(sendText(await fire(rig, key, Date.now(), "again"), STAFF), /🔔 <@300000000000000001>, it is paid/);
     // Closed: nobody is pinged.
     ok(await rig.command("ticket close", {}, { channel: thread, user: bo }));
     assert.equal(sends(await ping("too late"), STAFF).length, 0);
