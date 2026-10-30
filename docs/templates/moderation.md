@@ -285,8 +285,8 @@ blocks (every step has a good default). The steps:
 - Text: the rules, one line each: "✅ **Be respectful** · Delete it and give a strike". Then (gentle start B): "The AI
   starts gentle. For 3 days it removes only what it's very sure of and asks you about the rest. Your answers tune
   it." (A: no line. C: "For 3 days the AI's removals are warnings, not strikes. Your answers tune it.")
-- Buttons: **Import from your rules channel**, **Change the rules** (opens the `/mod rules` panel), **Start full
-  protection now** (ends the gentle start; secondary; only while it runs).
+- Buttons: **Change the rules** (opens the `/mod rules` panel), **Start full protection now** (ends the gentle start;
+  secondary; only while it runs). The Import from your rules channel button is cut (§5.10).
 
 **Step 4 of 5. Keep a log?**
 - Text: "A log shows deleted and edited messages, role changes, server changes and new accounts joining. To show
@@ -376,7 +376,7 @@ config.ts holds the choice: `{ days: 3, act: 0.97, strikes: true }` (B), `{ days
 | `links` | Only allowed links | A link to a site not on Allowed sites (Discord's own sites are always fine). | **Off.** Delete it. |
 | `newlinks` | No links from brand-new accounts | A link or invite in one of a member's first 5 messages here, from an account younger than 3 days. | Delete it. |
 | `words` | No blocked words | Built-in slurs (and "kys", too short for the AI check) plus the server's words, whole words, any case, light leetspeak and stretched letters, minus "Words never blocked". | Delete it and give a strike. |
-| `mentions` | No mass mentions | More than "People one message may mention" (5) people or roles, or @everyone or @here. | Delete it and give a strike, first time forgiven. |
+| `mentions` | No mass mentions | More than "People one message may mention" (5) people or roles. @everyone and @here count as one each. | Delete it and give a strike, first time forgiven. |
 | `flood` | No flooding | More than "Messages in 8 seconds" (6) from one member, in any channels. | Time out 5 minutes; deletes the messages past the limit. |
 | `repeats` | No repeating | The same text "Same message this many times" (3) times within 60 seconds, in any channels. | Delete it (the repeats). |
 | `caps` | Not all caps | 80% capitals of a message with 20 or more letters (mentions, emoji, links left out). | **Off.** Delete it. |
@@ -854,7 +854,7 @@ and an entry with nothing in it is noise.
 | Staff actions in Discord | on (with role changes) | `audit` | "Banned in Discord. @Bo, by @Ann, who said 'spamming'." (also kicks, timeouts, unbans). Each is a case too. |
 | Server changes | on | `audit` | One line each: "Channel deleted. #old-chat, by @Ann." "Role created. Helper, by @Ann." "Permissions changed in #general, by @Ann." "Webhook made in #news, by @Ann." "Bot added. Some Bot, by @Ann." |
 
-### 5.10 `/mod rules`: add, edit, import, test (Manage Server, private)
+### 5.10 `/mod rules`: add, edit, test (Manage Server, private). The rules import is cut.
 
 **The rules panel** (a layout; edits in place):
 
@@ -862,8 +862,8 @@ and an entry with nothing in it is noise.
 - **Checked by the AI** then **Built-in checks**, one line each: "✅ **Be respectful** · Delete it and give a strike ·
   3 this week". Off rules show ⬜.
 - A select **Change a rule…** (every rule, then **Strikes and timeouts** last; 22 rules at most, so under 25 options).
-- Buttons: **Add a rule** (opens `moderation-rule`), **Import from your rules channel**, **Test a message** (opens
-  `moderation-test`).
+- Buttons: **Add a rule** (opens `moderation-rule`), **Test a message** (opens `moderation-test`). The Import from
+  your rules channel button is cut (below).
 
 **A rule's page** (from the select). The common changes come first, so an owner who only wants "just delete it" or
 "turn it off" never reads further:
@@ -891,7 +891,9 @@ steps after a ban.
 Balanced, in trial. Refused past 12 AI rules: "This server has 12 AI rules, the most one check can ask. Turn one off or
 delete one first." The answer is the new rule's page with "Added. Press Test a message to try it."
 
-**Import from your rules channel**:
+**Import from your rules channel. CUT (2026-10-29) to fit the bundle: the cut order below, "rules import (add rules by
+hand)". It is not built: there is no button on the rules panel or in setup, and no `ctx.ai` call. What follows is the
+design, kept in case it comes back.**
 
 1. A channel picker "Which channel has your rules?" (skipped if the server's rules channel was picked before). With
    welcome in the bot and rules written there (`core.module("welcome")?.rules(guild)`), the first choice is "Use the
@@ -1609,8 +1611,8 @@ rig to grow those events. "C" is Mod alerts.
     server now has rows for all its rules) and the page shows the new value.
 44. When staff submit Change the words with only "What it means" filled, then the name is kept, the meaning changes,
     and the rule starts its 24-hour trial.
-45. When staff press Import from your rules channel and pick #rules, then one `ctx.ai` call is made and the preview
-    lists new, covered and uncheckable rules; Add the new rules adds them in trial.
+45. CUT with the rules import (§5.10). When staff press Import from your rules channel and pick #rules, then one `ctx.ai`
+    call is made and the preview lists new, covered and uncheckable rules; Add the new rules adds them in trial.
 46. When staff submit Test a message with "you're worthless, just quit", then the answer lists the rules above 30%
     and the outcome, and no case or cache row is written.
 46a. When staff set At 3 strikes to Ban on the Strikes and timeouts page, then the `steps` setting reads "2 = 10m,
