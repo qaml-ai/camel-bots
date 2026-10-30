@@ -719,3 +719,39 @@ FINDING), `dayone.test.ts`, `changes.test.ts`, with `.out` files. Solid: all 59 
 - N4. Menu ids are reused after a delete (menus.ts:107).
 - N5. "Welcome them by name": also accept Manage Server.
 - N6. A posted menu's edit isn't fitted (picker.ts:139): over 4,000 characters it's marked "deleted".
+
+## character: final crisis review (Opus, 2026-10-29): ship after B1-B2, with S1-S4; no new round
+Branch `worktree-agent-aa832c317a0217d4c`. The focused check's five items verified. Every path gets a helpline except the
+two below. Helpline text right (988, findahelpline.com); the same person at most every 10 minutes. Failing-on-purpose
+tests: `critic/character-final/queued-joke.test.ts` (5) and `dm-wait.test.ts` (2), run from the module's worktree.
+
+**Blockers**
+1. **A queued message is checked by words alone** (converse.ts:98). Jokes waiting behind a turn get the helpline ("lol i
+   want to die this boss is impossible", "gonna kms if this patch breaks again", "i deserve to die for that throw", "end
+   it all with a pentakill": 4/4), and a crisis the AI flagged (name-anywhere or limit path) that the words miss gets
+   nothing on arrival, then is dropped unread past 150. Before `addPending`: `if (heard.user && (heard.flags ||
+   crisisWords(heard.text)) && (await crisisCheck(ctx, heard)) > DECIDE.crisis)`: the AI only for word matches, words
+   when it's told to wait or refused; the pending row keeps the flags.
+2. **In a DM, a helpline told to wait is lost unless the next message is a crisis** (converse.ts:540; listen.ts:140, :148;
+   README:56 says "their next message gets it"). Resting, "hello?" gets the rest line; after a failed turn, a normal turn
+   with no safety line. Add `crisis_owed` to the `character_people` create (store.ts:21), set it on a DM failure, clear it
+   in `markCrisis`; in `reply()` (countPerson returns it) and the resting branch, an owed person gets the helpline and
+   their turn the crisis flag.
+
+**Should fix**
+- **S1. Raid flooding** (converse.ts:98): every raid account with crisis words gets its own reply. In raid mode
+  (`core.raid.get`), add them to the channel's crisis timer for one combined line about every 30 seconds.
+- **S2. A helpline reply that fails for a reason other than "wait" undoes the event** (listen.ts:60), losing the queued
+  row (a deleted message is one cause). Treat any error as not sent, so the channel timer posts it.
+- **S3. Words.** config.ts:96 "gonna/going to jump off the bridge" matches "we're gonna jump off the bridge to skip the
+  boss": use the "im"/"i am" forms. crisis.ts:32: a filler gets past `CRISIS_NOT` ("tired of literally living with my
+  parents"): strip fillers before `NOT`. config.ts:163: the Portuguese cut misses "quero tirar minha vida do jeito mais
+  rapido". crisis.ts:27: the "this world" exception misses "tired of living in this cruel world", "sick of living on
+  earth".
+- **S4. Two helpline posts back to back** (converse.ts:269 and :277) when both lists are due: one call, as `sendWaiting` does.
+
+**Nice to have**
+- converse.ts:278 and :457: one speaker helped in the last hour silences the rest line for everyone else in the turn.
+- converse.ts:546: every failed send pulls the crisis timer back to due now, defeating core's 30-second retry: keep the
+  due time when the row exists.
+- converse.ts:269 and :277: the helpline for people from waiting rows replies to the current writer: post it in the channel.
