@@ -11,7 +11,7 @@ import { readServer, type Server } from "./server.ts";
 import { mayDo } from "./exempt.ts";
 import { auditReason, deleteMessages, deletesNow, removalsNow, removeMember, tell, timeoutMember } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor } from "./strikes.ts";
-import { actRow, dropCase, getCase, handle, markCard, newCase, postCard, ruleNameOf, serverFacts, type Case } from "./cases.ts";
+import { actRow, dropCase, getCase, handle, liftStepBan, markCard, newCase, postCard, ruleNameOf, serverFacts, type Case } from "./cases.ts";
 import { accountMadeAt } from "./checks.ts";
 import { appealFor, dmCard, removalDm, takeBackRemoval } from "./respond.ts";
 import { setupCommand } from "./setup.ts";
@@ -169,8 +169,10 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
   const reason = auditReason("Undone", by.name, c.case_id);
   const refused = c.kind === "timeout" ? await timeoutMember(ctx, server.guild, who, 0, reason) : c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : null;
   if (c.kind === "ban") await core.timers.cancel({ guild: server.guild, kind: "unban", key: c.user_id });
+  // A strike from staff may have pushed them to a ban step: that goes with it.
+  const lifted = await liftStepBan(ctx, server, c, by, "undone");
   await markCard(ctx, c, CARD.handled.undone, CARD.handledBy(userMention(by.id), Date.now()));
-  return refused?.text ?? `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? "They're unbanned." : "Their timeout is lifted."}`;
+  return refused?.text ?? `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? "They're unbanned." : "Their timeout is lifted."}${lifted === true ? " The ban its step made is lifted too." : lifted ? ` ${lifted}` : ""}`;
 }
 
 /** Staff's bans, kicks and timeouts in Discord itself (the audit log): a case each, so History is complete, and no card. */

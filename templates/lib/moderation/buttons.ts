@@ -8,8 +8,8 @@ import { COLORS, channelMention, escapeMarkdown, fitText, privately, userMention
 import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
-import { auditReason, deleteMessages, orNull, removeMember, timeoutMember } from "./act.ts";
-import { cardCases, dropCase, getCase, handle, markCard, noteOnCard, serverFacts, slash, type Case, type CardNotes } from "./cases.ts";
+import { auditReason, deleteMessages, orNull, timeoutMember } from "./act.ts";
+import { cardCases, dropCase, getCase, handle, liftStepBan, markCard, noteOnCard, serverFacts, slash, type Case, type CardNotes } from "./cases.ts";
 import { cachedMessages } from "./store.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
 import { mayDo, mayPress } from "./exempt.ts";
@@ -48,11 +48,8 @@ export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: Mo
         if (!(await timeoutMember(ctx, server.guild, { id: one.user_id, name: one.user_name }, 0, auditReason("Undone", by.name, one.case_id)))) done.lifted = true;
       }
     }
-    const ban = (JSON.parse(one.notes || "{}") as CardNotes).ban;
-    if (ban && (await handle(ctx, server.guild, [ban], ["right"], options.to ?? "undone", by.id))) {
-      const refused = await removeMember(ctx, server, "unban", { id: one.user_id, name: one.user_name }, auditReason("Undone", by.name, ban));
-      if (refused) done.lost.push(refused.text); else done.unbanned = true;
-    }
+    const lifted = await liftStepBan(ctx, server, one, by, options.to ?? "undone");
+    if (typeof lifted === "string") done.lost.push(lifted); else done.unbanned ||= lifted;
     const back = await putBack(ctx, one);
     done.back ||= back === true;
     if (typeof back === "string") done.lost.push(back);

@@ -113,7 +113,7 @@ test("S2 (W5): the AI budget running out posts its card only to a Mod alerts cha
     assert.deepEqual(set.query("select purpose from core_problems"), [{ purpose: "ai-budget" }]);
   } finally { set.close(); }
 });
-test("S12: @everyone or @here alone is no hit; they count toward the mention limit with the people and roles", { skip, timeout: 60_000 }, async () => {
+test("S11: @everyone or @here alone is no hit; they count toward the mention limit with the people and roles", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
     decideWith(rig, {});
@@ -138,7 +138,7 @@ test("S7 (W6): a flood the batch catches says 'No flooding caught it.' on its ca
     assert.deepEqual([...new Set(whys)], ["No flooding caught it."]);
   } finally { rig.close(); }
 });
-test("S9 (W7): Undo where only the strike goes starts its list with a capital, on the reply and on the card", { skip, timeout: 60_000 }, async () => {
+test("S8 (W7): Undo where only the strike goes starts its list with a capital, on the reply and on the card", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
     decideWith(rig, {});
@@ -150,7 +150,7 @@ test("S9 (W7): Undo where only the strike goes starts its list with a capital, o
     assert.match(edits(run).map(edit => field(edit, "Handled")).join("\n"), /^Undone by <@\d+> <t:\d+:R>\. The strike is gone\.$/);
   } finally { rig.close(); }
 });
-test("S10 (W10): the very first message in a server nobody set up is already in the gentle start: the AI's first removal is a warning, not a strike", { skip, timeout: 60_000 }, async () => {
+test("S9 (W10): the very first message in a server nobody set up is already in the gentle start: the AI's first removal is a warning, not a strike", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["moderation"], pool);
   try {
     await rig.command("help");
@@ -164,7 +164,7 @@ test("S10 (W10): the very first message in a server nobody set up is already in 
     assert.match(notes(run)[0] ?? "", /only a warning/);
   } finally { rig.close(); }
 });
-test("S11: a server holds 24 rules at most, so every one opens from the Rules select; Add a rule stops there", { skip, timeout: 60_000 }, async () => {
+test("S10: a server holds 24 rules at most, so every one opens from the Rules select; Add a rule stops there", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
     const panel = await rig.command("mod rules");
@@ -203,6 +203,32 @@ test("S3 (W8): Undo on the strike card of a strike step's ban unbans them, says 
     // Pressed again, nothing is unbanned twice.
     const again = await rig.click(`moderation:undo:${strike.case_id}`, { messageId: strike.card_id, user: ADA });
     assert.deepEqual(calls(again, "unban"), []);
+  } finally { rig.close(); }
+});
+
+test("S3: Undo on a staff strike whose step banned them lifts the ban too; a refused unban is told to the presser", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = ban" });
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod warn", { member: IDS.cy, reason: "spam" }));
+    const strike = cases(rig, IDS.cy).find(c => c.kind === "warn")!;
+    assert.deepEqual(calls(all(await fireTimers(rig, "queue")), "ban").map(call => call.args[1]), [IDS.cy]);
+    rig.refusals.set("unban", "Discord is not letting the bot unban that member");
+    const refused = await rig.click(`moderation:sundo:${strike.case_id}`, { messageId: strike.card_id, user: ADA });
+    assert.match(replyText(refused), /^Undone\. The strike is gone\. Discord refused to unban Cy\. Discord is not letting the bot unban that member/);
+    rig.refusals.delete("unban");
+
+    const second = await rigWith(["moderation"], { steps: "1 = ban" });
+    try {
+      decideWith(second, {});
+      ok(await second.command("mod warn", { member: IDS.cy, reason: "spam" }));
+      const warn = cases(second, IDS.cy).find(c => c.kind === "warn")!;
+      all(await fireTimers(second, "queue"));
+      const undone = await second.click(`moderation:sundo:${warn.case_id}`, { messageId: warn.card_id, user: ADA });
+      assert.deepEqual(calls(undone, "unban").map(call => call.args[1]), [IDS.cy]);
+      assert.match(replyText(undone), /^Undone\. The strike is gone\. The ban its step made is lifted too\.$/);
+      assert.deepEqual(cases(second, IDS.cy).map(c => [c.kind, c.status]), [["warn", "undone"], ["ban", "undone"]]);
+    } finally { second.close(); }
   } finally { rig.close(); }
 });
 

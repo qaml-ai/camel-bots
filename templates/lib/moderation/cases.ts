@@ -8,7 +8,7 @@ import { COLORS, channelMention, escapeMarkdown, fitText, isBusy, joinList, plur
 import { CARDS_PER_HOUR, MERGE_MS, PINGS_MAX, SPOILERED, UNSURE_PER_HOUR } from "./config.ts";
 import { CARD, INTRO, PINGS, RESPONSES, quoted } from "./copy.ts";
 import { countHour, hourCount, pingList, rowOf, saveRow, type Server } from "./server.ts";
-import { tell } from "./act.ts";
+import { auditReason, removeMember, tell } from "./act.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
 export interface Case {
@@ -48,6 +48,17 @@ export async function handle(ctx: Ctx, guild: string, ids: readonly number[], fr
     "update moderation_cases set status = ?, handled_by = ? where guild_id = ? and case_id in (select value from json_each(?)) and status in (select value from json_each(?))",
     to, by, guild, JSON.stringify(ids), JSON.stringify(from));
   return changes;
+}
+
+/**
+ * Lift the ban a strike's step made, when the strike is undone (the ban's case is kept in the strike's notes). True when
+ * it was lifted; Discord's refusal in words when it wouldn't be; false when there was none, or someone handled it first.
+ */
+export async function liftStepBan(ctx: Ctx, server: Server, strike: Case, by: { id: string; name: string }, to: string): Promise<boolean | string> {
+  const ban = (JSON.parse(strike.notes || "{}") as CardNotes).ban;
+  if (!ban || !(await handle(ctx, server.guild, [ban], ["right"], to, by.id))) return false;
+  const refused = await removeMember(ctx, server, "unban", { id: strike.user_id, name: strike.user_name }, auditReason("Undone", by.name, ban));
+  return refused ? refused.text : true;
 }
 
 /** A case for something Discord then refused to do: gone, so History never lists what didn't happen. */
