@@ -1,0 +1,105 @@
+// lib/giveaways, critic round 2 (docs/templates/work/findings.md, "giveaways: round 2"): each fix, as the server would
+// meet it. The first file (templates-giveaways.test.ts) has the acceptance scenarios; this one has what round 2 found.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { assembleTemplate } from "../src/templates/assemble.ts";
+import { components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+test.after(() => pool.close());
+
+const BUSY = "slow down: camel allows 200 Discord actions per 10 seconds";
+const bo = { id: IDS.bo, name: "Bo" };
+const cy = { id: IDS.cy, name: "Cy" };
+
+const ok = (run: Run) => assert.equal(run.outcome.ok, true, run.outcome.error);
+const sends = (run: Run) => run.actions.filter(action => action.type === "send");
+const edits = (run: Run) => run.actions.filter(action => action.type === "edit");
+const said = (run: Run) => textOf(run.actions.filter(action => action.type === "reply" || action.type === "edit").map(action => ("message" in action ? action.message : null)));
+const sentText = (run: Run) => textOf(sends(run).map(action => action.message));
+
+type Row = Record<string, unknown>;
+const giveaway = (rig: TemplateRig, n = 1) => rig.query<Row>("select * from giveaways_giveaways where guild_id = ? and number = ?", IDS.guildA, n)[0]!;
+const winners = (rig: TemplateRig, n = 1) => rig.query<{ user_id: string; status: string; round: number; reason: string; replaces: string | null; out_round: number | null }>("select user_id, status, round, reason, replaces, out_round from giveaways_winners where guild_id = ? and number = ? order by round, drawn_at, user_id", IDS.guildA, n);
+const timers = (rig: TemplateRig) => rig.query<{ kind: string; key: string; due: number }>("select kind, key, due from core_timers where module = 'giveaways' order by kind, key");
+const queued = (rig: TemplateRig) => rig.query<{ n: number }>("select count(*) as n from core_queue where module = 'giveaways'")[0]!.n;
+function setGiveaways(rig: TemplateRig, values: Record<string, unknown>) {
+  rig.exec("create table if not exists core_settings (guild text not null, module text not null, value text not null, primary key (guild, module))");
+  rig.exec("insert into core_settings (guild, module, value) values (?, ?, ?) on conflict (guild, module) do update set value = excluded.value", IDS.guildA, "giveaways", JSON.stringify(values));
+}
+
+/** The bot's files with giveaways, each `[file, from, to]` change made to its copy of the module. */
+async function files(changes: Array<[string, string, string]> = []): Promise<Record<string, string>> {
+  const { files: made } = await assembleTemplate(["giveaways"]);
+  for (const [file, from, to] of changes) {
+    const path = `lib/giveaways/${file}`;
+    assert.ok(made[path]!.includes(from), `${path} has ${from}`);
+    made[path] = made[path]!.replace(from, to);
+  }
+  return made;
+}
+
+async function start(rig: TemplateRig, options: Record<string, string | number> = {}): Promise<{ run: Run; post: string }> {
+  const run = await rig.command("giveaway start", { prize: "Nitro", duration: "3d", ...options });
+  ok(run);
+  const post = sends(run)[0];
+  return { run, post: post && "id" in post ? post.id : "" };
+}
+
+/** Fire core's timer alarm until `done` holds (or `most` times): what each run did. */
+async function fireUntil(rig: TemplateRig, done: () => boolean, most = 20): Promise<Run[]> {
+  const runs: Run[] = [];
+  for (let i = 0; i < most && !done(); i++) {
+    const run = await rig.alarm();
+    if (!run) break;
+    ok(run);
+    runs.push(run);
+  }
+  return runs;
+}
+const ended = (rig: TemplateRig, n = 1) => () => giveaway(rig, n).status !== "running" && giveaway(rig, n).step === "";
+/** Jobs the queue holds back after Discord said wait are due a minute on: make them due now. */
+const dueNow = (rig: TemplateRig) => rig.exec("update core_queue set not_before = 0");
+
+test("S2 a busy edit of the ended post is tried again: the post shows the end and Results, and the winners are announced once", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels });
+    const { post } = await start(rig, { duration: "1d" });
+    for (const user of [bo, cy]) ok(await rig.click("giveaways:join:1", { messageId: post, user }));
+    rig.refusals.set(`edit:${post}`, BUSY);
+    const end = await rig.command("giveaway end");
+    assert.match(said(end), /^Giveaway #1 is ending\. The winners will be announced in a minute\.$/m);
+    // The post still shows Join, so the step stays and goes on 30 s later; being slowed down is no failure.
+    assert.deepEqual([giveaway(rig).step, giveaway(rig).status, giveaway(rig).tries], ["post", "running", 0]);
+    assert.ok(Math.abs(timers(rig).find(t => t.kind === "end")!.due - (Date.now() + 30_000)) < 5_000);
+    assert.equal(sends(end).length, 0, "no announcement before the post shows the end");
+
+    rig.refusals.delete(`edit:${post}`);
+    const runs = await fireUntil(rig, ended(rig));
+    const shown = runs.flatMap(edits).filter(edit => edit.type === "edit" && edit.messageId === post).pop()!;
+    const first = winners(rig)[0]!.user_id;
+    assert.match(textOf("message" in shown ? shown.message : null), new RegExp(`🏆 Won by <@${first}>\\.`));
+    assert.ok(components("message" in shown ? shown.message : {}).some(button => button.customId === "giveaways:results:1"), "Results is on the post");
+    assert.equal(runs.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.general).length, 1, "one announcement");
+    assert.equal(runs.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.levels).length, 1, "one log");
+    assert.equal(giveaway(rig).status, "ended");
+    assert.ok(!timers(rig).some(t => t.kind === "end"));
+
+    // A redraw's edit of the post is retried the same way, and its winner announced once.
+    rig.refusals.set(`edit:${post}`, BUSY);
+    const reroll = await rig.command("giveaway reroll", { member: first });
+    assert.match(said(reroll), /^Drawing a new winner for giveaway #1\./m);
+    assert.deepEqual([giveaway(rig).round, giveaway(rig).step], [2, "post"]);
+    rig.refusals.delete(`edit:${post}`);
+    const again = await fireUntil(rig, ended(rig));
+    const second = winners(rig).find(w => w.round === 2)!.user_id;
+    assert.notEqual(second, first);
+    const redrawn = again.flatMap(edits).filter(edit => edit.type === "edit" && edit.messageId === post).pop()!;
+    assert.match(textOf("message" in redrawn ? redrawn.message : null), new RegExp(`🏆 Won by <@${second}>\\.`));
+    assert.equal(again.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.general).length, 1, "one announcement of the new winner");
+  } finally { rig.close(); }
+});

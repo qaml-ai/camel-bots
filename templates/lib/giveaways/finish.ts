@@ -4,7 +4,7 @@
 // and gives up loudly in /settings after MAX_TRIES failed runs. The draw is seeded (draw.ts), so a run that has to be
 // redone names the same winners. Also here: `end`, `reroll`, cancelling, a deleted post, and the purge.
 import type { CommandEvent, Ctx, InteractionEvent, Message } from "camel-bots";
-import { card, errorText, escapeMarkdown, privately, userMention } from "../core/index.ts";
+import { card, errorText, escapeMarkdown, isBusy, privately, userMention } from "../core/index.ts";
 import { BUSY_RETRY_MS, ENTRIES_KEPT_MS, GIVEAWAYS_DM, LOG, MAX_SKIPS, MAX_TRIES, RETRY_MS, SHORT_RETRY_MS, SHORT_RUN_MS, TEXT } from "./config.ts";
 import type { GiveawaySettings, GiveawaysCore } from "./settings.ts";
 import {
@@ -50,6 +50,8 @@ export async function runRound(ctx: Ctx, core: GiveawaysCore, guild: string, num
         await cancelGiveaway(ctx, core, g, s, null);
         return "stopped";
       }
+      // Discord said wait: the post still shows Join, so the step stays and goes on later.
+      if (edited === "busy") return later(core, g, BUSY_RETRY_MS);
       g = await setStep(ctx, g, "commit");
     }
     if (g.step === "commit") g = await commitStep(ctx, core, g, s);
@@ -180,13 +182,17 @@ async function announceStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: Givea
 
 const GONE = /\(1000[38]\)|Unknown (Message|Channel)|doesn't exist any more/;
 
-/** Edit the giveaway's post: "gone" when it (or its channel) was deleted; other refusals are logged and left. */
-export async function editPost(ctx: Ctx, core: GiveawaysCore, g: Giveaway, message: Message): Promise<"ok" | "gone" | "failed"> {
+/**
+ * Edit the giveaway's post: "gone" when it (or its channel) was deleted, "busy" when Discord or camel said wait (a rate
+ * cap: the edit is worth trying again); other refusals are logged and left ("failed").
+ */
+export async function editPost(ctx: Ctx, core: GiveawaysCore, g: Giveaway, message: Message): Promise<"ok" | "gone" | "busy" | "failed"> {
   try {
     await ctx.discord.edit(g.message_id, message, g.channel_id);
     return "ok";
   } catch (error) {
     core.log(`couldn't edit giveaway #${g.number}'s post: ${errorText(error)}`);
+    if (isBusy(error)) return "busy";
     return GONE.test(errorText(error)) ? "gone" : "failed";
   }
 }

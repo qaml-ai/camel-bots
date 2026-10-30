@@ -78,7 +78,7 @@ async function editRunning(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: Giveaw
   const edited = await editPost(ctx, core, g, runningPost(g, s));
   // A refused edit backs off as a done one does (the next Join within REFRESH_MS sets the refresh timer).
   if (edited === "ok") await updateGiveaway(ctx, g, { shown_entries: g.entries, shown_at: now });
-  if (edited === "failed") await updateGiveaway(ctx, g, { shown_at: now });
+  if (edited === "failed" || edited === "busy") await updateGiveaway(ctx, g, { shown_at: now });
   // Its post was deleted: that cancels it.
   if (edited === "gone") await cancelGiveaway(ctx, core, g, s, null);
 }
