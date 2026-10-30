@@ -893,7 +893,7 @@ test("61, 71: with the help desk: its hand-off opens a ticket (or goes into the 
   try {
     const { run, panelId } = await panel(rig);
     // 71: the setup card says the FAQ is the help desk's notes, with no FAQ button.
-    assert.match(answer(run), /Your FAQ is the help desk's notes \(3\)\.[\s\S]*It answers questions from the help desk's notes/);
+    assert.match(answer(run), /Your FAQ is the help desk's notes \(3\)\.[\s\S]*It answers members' questions from the help desk's notes/);
     assert.ok(!ids(lastMessage(run)).includes("tickets:setup:faq"));
     // 61: a hand-off: the ticket opens with it, and the triage asks urgency only.
     rig.exec("insert into helpdesk_handoff (guild_id, user_id, question) values (?, ?, ?)", IDS.guildA, IDS.bo, "How do I get verified?");

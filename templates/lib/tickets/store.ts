@@ -4,27 +4,28 @@
 import type { Ctx, Row as ButtonRow } from "camel-bots";
 import type { TicketInfo } from "../core/index.ts";
 
-/** Columns v1 added to the prototype's table, in their fixed place in MIGRATIONS. */
-const COLUMNS = [
-  "type_name text not null default ''", "parent_id text not null default ''", "staff_message_id text not null default ''",
-  "staff_channel_id text not null default ''", "joined text not null default '[]'", "helpers text not null default '[]'",
-  "pinged text not null default '[]'", "from_module text not null default ''", "ref text not null default ''", "extra text not null default '{}'",
-  "priority integer not null default 1", "priority_by text not null default ''", "ai_state text not null default ''",
-  "ai_answers integer not null default 0", "asked_at integer not null default 0", "first_reply_at integer not null default 0",
-  "first_reply_by text not null default ''", "last_at integer not null default 0", "last_side text not null default ''",
-  "last_member_at integer not null default 0", "reminders integer not null default 0", "close_asked_at integer not null default 0",
-  "reopens integer not null default 0", "close_reason text not null default ''", "outcome text not null default ''",
-  "rating integer not null default 0", "rating_note text not null default ''", "summary text not null default ''",
-  "transcript_message_id text not null default ''", "solved_by_ai integer not null default 0", "notes text not null default '[]'",
-  "closed_message_id text not null default ''", "message_count integer not null default 0", "renamed_at integer not null default 0",
+/** A ticket's columns: who, where, its cards, its state, and people's words as JSON. */
+const TICKET_COLUMNS = [
+  "guild_id text not null", "number integer not null", "type text not null", "type_name text not null default ''", "opener_id text not null", "opener_name text not null default ''",
+  "kind text not null default 'thread'", "channel_id text not null default ''", "parent_id text not null default ''", "message_id text not null default ''",
+  "staff_message_id text not null default ''", "staff_channel_id text not null default ''", "closed_message_id text not null default ''",
+  "status text not null default 'open'", "claimed_by text not null default ''", "answers text not null default '[]'", "members text not null default '[]'",
+  "joined text not null default '[]'", "helpers text not null default '[]'", "pinged text not null default '[]'", "from_module text not null default ''",
+  "ref text not null default ''", "extra text not null default '{}'", "notes text not null default '[]'", "priority integer not null default 1",
+  "priority_by text not null default ''", "ai_state text not null default ''", "ai_answers integer not null default 0", "opened_at integer not null default 0",
+  "asked_at integer not null default 0", "first_reply_at integer not null default 0", "first_reply_by text not null default ''", "last_at integer not null default 0",
+  "last_side text not null default ''", "last_member_at integer not null default 0", "reminders integer not null default 0", "close_asked_at integer not null default 0",
+  "reopens integer not null default 0", "renamed_at integer not null default 0", "checked_at integer not null default 0", "closed_at integer not null default 0",
+  "closed_by text not null default ''", "close_reason text not null default ''", "outcome text not null default ''", "rating integer not null default 0",
+  "rating_note text not null default ''", "summary text not null default ''", "transcript_message_id text not null default ''",
+  "solved_by_ai integer not null default 0", "message_count integer not null default 0",
 ];
 
-/** The prototype's table and indexes (shipped), v1's columns, then its other tables. Never edit one: add at the end. */
+/** One `create table` for each table, then the indexes. Once a bot has shipped, add changes as new statements at the end. */
 export const MIGRATIONS = [
-  "create table if not exists tickets_tickets (guild_id text not null, number integer not null, type text not null, opener_id text not null, opener_name text not null default '', kind text not null default 'thread', channel_id text not null default '', message_id text not null default '', status text not null default 'open', claimed_by text not null default '', answers text not null default '[]', members text not null default '[]', opened_at integer not null default 0, closed_at integer not null default 0, closed_by text not null default '', primary key (guild_id, number))",
+  `create table if not exists tickets_tickets (${[...TICKET_COLUMNS, "primary key (guild_id, number)"].join(", ")})`,
   "create index if not exists tickets_tickets_opener on tickets_tickets (guild_id, opener_id, type, status)",
   "create index if not exists tickets_tickets_channel on tickets_tickets (guild_id, channel_id)",
-  ...COLUMNS.map(column => `alter table tickets_tickets add column ${column}`),
   "create index if not exists tickets_tickets_queue on tickets_tickets (guild_id, status, priority, asked_at)",
   "create index if not exists tickets_tickets_closed on tickets_tickets (guild_id, closed_at)",
   "create table if not exists tickets_state (guild_id text primary key not null, next_number integer not null default 1, setup_by text not null default '', overflow text not null default '[]', ai_off_day text not null default '', burst text not null default '[]', made_channel text not null default '', made_roles text not null default '[]')",
@@ -44,6 +45,8 @@ export type Extra = {
   timedOut?: boolean;
   /** It was closed from inside the ticket (by someone who is in it). */
   closedHere?: boolean;
+  /** Its thread or channel was deleted by hand: it was closed, and can't be reopened. */
+  gone?: boolean;
   /** The AI's cards, by message id, so "I need a person" can take their buttons off. */
   ai?: Record<string, string>;
 };
@@ -73,6 +76,8 @@ export interface Ticket {
   /** Who wrote last ("member": it waits on staff), and since when it waits on that side. */
   last_side: "member" | "staff" | "bot" | ""; last_at: number; last_member_at: number;
   reminders: number; close_asked_at: number; reopens: number; renamed_at: number;
+  /** When the daily sweep last found its thread or channel there. */
+  checked_at: number;
   /** While a close request is out, `close_reason` holds the reason staff gave with it. */
   closed_at: number; closed_by: string; close_reason: string; outcome: string;
   /** 0 not rated; -1 not asked (the opener left). */
@@ -107,8 +112,7 @@ function parsed(row: Record<string, unknown> | undefined): Ticket | null {
 
 /** The columns writes may name: their SQL is built only from these fixed names, never from values (those are `?`). */
 const NAMES: readonly string[] = [
-  "type", "opener_id", "opener_name", "kind", "channel_id", "message_id", "status", "claimed_by", "answers", "members", "opened_at", "closed_at", "closed_by",
-  ...COLUMNS.map(column => column.split(" ")[0]!),
+  ...TICKET_COLUMNS.map(column => column.split(" ")[0]!),
   "next_number", "setup_by", "overflow", "ai_off_day", "burst", "made_channel", "made_roles",
 ];
 
@@ -179,9 +183,9 @@ export type StatsRow = Pick<Ticket, (typeof STATS_COLUMNS)[number]>;
 
 async function pages(ctx: Ctx, guild: string, columns: readonly string[], where: string, ...params: number[]): Promise<Array<Record<string, unknown>>> {
   const rows: Array<Record<string, unknown>> = [];
+  const statement = `select ${columns.join(", ")} from tickets_tickets where guild_id = ? and number < ? and ${where} order by number desc limit 500`;
   for (let before = Number.MAX_SAFE_INTEGER; rows.length < 5000;) {
-    const page = await ctx.sql.query<Record<string, unknown> & { number: number }>(
-      `select ${columns.join(", ")} from tickets_tickets where guild_id = ? and number < ? and ${where} order by number desc limit 500`, guild, before, ...params);
+    const page = await ctx.sql.query<Record<string, unknown> & { number: number }>(statement, guild, before, ...params);
     rows.push(...page);
     if (page.length < 500) break;
     before = page[page.length - 1]!.number;
@@ -208,26 +212,20 @@ export interface State {
   made_channel: string; made_roles: string[];
 }
 
-/** The prototype counted tickets with max(number): a server's first state row numbers on from there. */
-const FIRST_NUMBER = "(select coalesce(max(number), 0) + 1 from tickets_tickets where guild_id = ?)";
-
 export async function getState(ctx: Ctx, guild: string): Promise<State> {
   const [row] = await ctx.sql.query<Record<string, string>>("select * from tickets_state where guild_id = ?", guild);
-  const first = row ? 0 : (await ctx.sql.query<{ n: number }>("select coalesce(max(number), 0) + 1 as n from tickets_tickets where guild_id = ?", guild))[0]!.n;
   return {
-    next_number: row ? Number(row.next_number) : first, setup_by: row?.setup_by ?? "", ai_off_day: row?.ai_off_day ?? "", made_channel: row?.made_channel ?? "",
+    next_number: row ? Number(row.next_number) : 1, setup_by: row?.setup_by ?? "", ai_off_day: row?.ai_off_day ?? "", made_channel: row?.made_channel ?? "",
     overflow: list(row?.overflow), burst: list(row?.burst), made_roles: list(row?.made_roles),
   };
 }
 
-/** Change a server's state (its first row numbers on from the prototype's tickets, unless `next_number` is given). */
+/** Change a server's state (its row is made with the first change). */
 export async function saveState(ctx: Ctx, guild: string, fields: Partial<State>): Promise<void> {
   const [keys, values] = columns(fields);
-  const numbered = keys.includes("next_number");
-  const statement = `insert into tickets_state (guild_id, ${numbered ? "" : "next_number, "}${keys.join(", ")})
-    values (?, ${numbered ? "" : `${FIRST_NUMBER}, `}${keys.map(() => "?").join(", ")})
+  const statement = `insert into tickets_state (guild_id, ${keys.join(", ")}) values (?, ${keys.map(() => "?").join(", ")})
     on conflict (guild_id) do update set ${keys.map(key => `${key} = excluded.${key}`).join(", ")}`;
-  await ctx.sql.exec(statement, guild, ...(numbered ? [] : [guild]), ...values);
+  await ctx.sql.exec(statement, guild, ...values);
 }
 
 export async function countOpen(ctx: Ctx, guild: string): Promise<number> {
@@ -294,7 +292,7 @@ export async function forgetOld(ctx: Ctx, now: number, retention: { words: numbe
   await ctx.sql.exec("delete from tickets_tickets where status = 'closed' and closed_at < ?", now - retention.rows);
 }
 
-/** Open tickets quiet for a while (the sweep checks their thread or channel still exists). */
+/** Open tickets quiet for a while, the longest unchecked first (the sweep checks their thread or channel still exists, 25 a day). */
 export async function quietTickets(ctx: Ctx, before: number): Promise<Ticket[]> {
-  return (await ctx.sql.query("select * from tickets_tickets where status = 'open' and last_at < ? order by last_at limit 25", before)).map(row => parsed(row)!);
+  return (await ctx.sql.query("select * from tickets_tickets where status = 'open' and last_at < ? order by checked_at, last_at limit 25", before)).map(row => parsed(row)!);
 }

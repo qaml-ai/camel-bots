@@ -3,7 +3,7 @@
 // member if it can close, close it, or close it because the opener left. An `after` timer ends a closed ticket's window
 // (the thread archived, the channel deleted), and the daily sweep wipes old words and finds threads deleted by hand.
 import type { Ctx, MessageEvent } from "camel-bots";
-import { errorText, timestamp, userMention, type Sweep, type Timer } from "../core/index.ts";
+import { errorText, isBusy, timestamp, userMention, type Sweep, type Timer } from "../core/index.ts";
 import { PRIORITY_FACTORS, RETENTION, TEXT } from "./config.ts";
 import type { TicketSettings, TicketsCore } from "./settings.ts";
 import { forgetOld, getTicket, quietTickets, save, ticketIn, type Ticket } from "./store.ts";
@@ -117,6 +117,9 @@ export async function sweep(run: Sweep, ctx: Ctx, core: TicketsCore): Promise<vo
   await forgetOld(ctx, run.at, RETENTION);
   for (const t of await quietTickets(ctx, run.at - 7 * 86_400_000)) {
     if (core.timeLeft() < 4_000) return;
-    if (await ctx.discord.getChannel(t.channel_id).then(() => false, isGone)) await markGone(ctx, core, t);
+    // A busy Discord ends the sweep: this ticket isn't marked checked, so the next sweep starts with it.
+    const gone = await ctx.discord.getChannel(t.channel_id).then(() => false, error => (isBusy(error) ? undefined : isGone(error)));
+    if (gone === undefined) return;
+    await (gone ? markGone(ctx, core, t) : save(ctx, t, { checked_at: run.at }));
   }
 }

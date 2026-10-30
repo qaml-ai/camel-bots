@@ -187,7 +187,7 @@ export function staffCard(t: Ticket, s: TicketSettings, view: StaffView = {}): L
       title: fill(TEXT.closedTitle, { name, number: n }), color: COLORS.muted,
       text: [t.closed_by ? fill(TEXT.closedBy, { user: userMention(t.closed_by), when, took }) : fill(TEXT.closedByTimer, { when, took }), ...endLines(t),
         t.transcript_message_id && !onCard && s.transcriptChannel ? fill(TEXT.transcriptIn, { channel: channelMention(s.transcriptChannel) }) : ""],
-      rows: [inWindow(t, s, view.now) ? row(button(`tickets:reopen:${n}`, TEXT.reopen, "🔓")) : null],
+      rows: [inWindow(t, s, view.now) && !t.extra.gone ? row(button(`tickets:reopen:${n}`, TEXT.reopen, "🔓")) : null],
     }), onCard ? [transcriptName(t)] : []);
   }
   const buttons = row(
@@ -269,7 +269,7 @@ export const isGone = (error: unknown) => /Unknown Channel|10003|doesn't exist|U
 
 /** A ticket whose thread or channel was deleted by hand: closed, its staff card edited, no transcript. */
 export async function markGone(ctx: Ctx, core: TicketsCore, t: Ticket): Promise<void> {
-  if (!(await save(ctx, t, { status: "closed", closed_at: Date.now(), close_reason: TEXT.deletedReason }, "open"))) return;
+  if (!(await save(ctx, t, { status: "closed", closed_at: Date.now(), close_reason: TEXT.deletedReason, extra: { ...t.extra, gone: true } }, "open"))) return;
   await refreshCards(ctx, core, { ...t, message_id: "" });
   await core.emit("tickets:closed", { guild: t.guild_id, ticket: info(t), by: "", reason: TEXT.deletedReason });
 }

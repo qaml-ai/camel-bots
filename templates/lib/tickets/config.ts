@@ -338,6 +338,7 @@ export const TEXT = {
   reopenedPing: "🔓 {people}, {type} #{number} was reopened by {user}.",
   reopenedPrivately: "Reopened. Go to {channel}.",
   noMoreReopens: "This ticket can't be reopened again. Open a new one from the panel.",
+  noReopenGone: "This ticket's thread or channel was deleted, so it can't be reopened.",
   closedForGood: "This ticket is closed for good. Open a new one from the panel.",
   copyHere: "Here's a copy of your ticket.",
   copyGone: "This ticket's messages are gone, so I can't make a copy. Ask the staff if you need one.",

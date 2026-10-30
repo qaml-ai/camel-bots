@@ -116,6 +116,7 @@ export async function rate(event: InteractionEvent, ctx: Ctx, core: TicketsCore,
 export const reopen: Action = async (event, ctx, core, t) => {
   const s = await core.settings(t.guild_id);
   if (!inWindow(t, s)) return tell(ctx, TEXT.closedForGood);
+  if (t.extra.gone) return tell(ctx, TEXT.noReopenGone);
   if (t.reopens >= MAX_REOPENS) return tell(ctx, TEXT.noMoreReopens);
   const before = { ...t }, now = Date.now();
   const opened = await save(ctx, t, {

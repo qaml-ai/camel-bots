@@ -319,6 +319,64 @@ test("4. the transcript DM is made from the job's one read and never has the sta
   } finally { rig.close(); }
 });
 
+test("the daily sweep rotates through quiet tickets, and a ticket whose thread was deleted can't be reopened", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const old = Date.now() - 10 * DAY;
+    await rig.message("warm up");
+    for (let n = 1; n <= 30; n++) {
+      const channel = String(500000000000000000n + BigInt(n));
+      CHANNELS.set(channel, { type: "text" });
+      rig.exec("insert into tickets_tickets (guild_id, number, type, opener_id, status, channel_id, last_at, opened_at) values (?, ?, 'support', ?, 'open', ?, ?, ?)", IDS.guildA, n, IDS.bo, channel, old + n, old);
+    }
+    const checkedCount = () => rig.query<{ n: number }>("select count(*) as n from tickets_tickets where checked_at > 0")[0]!.n;
+    const first = await rig.schedule("core:sweep");
+    ok(first);
+    assert.equal(called(first, "getChannel").length, 25);
+    assert.equal(checkedCount(), 25);
+    // The next day it goes on with the five it hasn't checked, then the longest ago.
+    rig.exec("delete from core_state where name = 'sweep_day'");
+    const second = await rig.schedule("core:sweep");
+    ok(second);
+    assert.equal(checkedCount(), 30);
+    assert.deepEqual(called(second, "getChannel").slice(0, 5).map(call => call.args[0]), [26, 27, 28, 29, 30].map(n => String(500000000000000000n + BigInt(n))));
+  } finally { rig.close(); }
+
+  // Deleted by hand: closed, no Reopen on the staff card, and pressing an old one is refused.
+  const gone = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(gone);
+    const opened = await openSupport(gone, panelId);
+    const thread = madeIn(opened);
+    gone.exec("update tickets_tickets set last_at = ? where number = 1", Date.now() - 8 * DAY);
+    gone.refusals.set(`getChannel:${thread}`, "Unknown Channel (10003)");
+    const swept = await gone.schedule("core:sweep");
+    ok(swept);
+    assert.deepEqual([ticket(gone).status, ticket(gone).close_reason], ["closed", "The ticket's thread was deleted."]);
+    const staffEdit = edits(swept).find(edit => edit.messageId === sentId(opened, STAFF))!.message;
+    assert.deepEqual(ids(staffEdit), [], "no Reopen button");
+    const reopen = await gone.click("tickets:reopen:1", { messageId: sentId(opened, STAFF), channel: STAFF, user: cy });
+    assert.equal(answer(reopen), "This ticket's thread or channel was deleted, so it can't be reopened.");
+    assert.equal(ticket(gone).status, "closed");
+  } finally { gone.close(); }
+});
+
+test("no prototype-compatibility migrations: one create table for each table, and numbering starts at 1", { skip, timeout: 60_000 }, async () => {
+  const { files } = await assembleTemplate(["tickets"]);
+  const store = files["lib/tickets/store.ts"]!;
+  assert.doesNotMatch(store, /alter table/i);
+  for (const table of ["tickets_tickets", "tickets_state", "tickets_pings", "tickets_panels", "tickets_faq"]) {
+    assert.equal(store.split(`create table if not exists ${table} (`).length - 1, 1, table);
+  }
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { panelId } = await panel(rig);
+    ok(await openSupport(rig, panelId));
+    assert.equal(ticket(rig).number, 1);
+    assert.equal(rig.query<{ next_number: number }>("select next_number from tickets_state")[0]!.next_number, 2);
+  } finally { rig.close(); }
+});
+
 test("an overflow category isn't kept for good: tickets go back to the category once it has room", { skip, timeout: 60_000 }, async () => {
   const CATEGORY = "200000000000000031";
   let full = true;
