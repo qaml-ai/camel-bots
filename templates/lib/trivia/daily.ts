@@ -70,15 +70,29 @@ export async function postDaily(ctx: Ctx, core: TriviaCore, timer: Timer): Promi
   await ctx.sql.exec("insert into trivia_daily (guild_id, day, date, qkey, snap, channel_id, posted_at, closes_at) values (?, ?, ?, ?, ?, ?, ?, ?)",
     guild, day, date, question.key, JSON.stringify(asked), settings.dailyChannel, timer.due, next);
   await markSeen(ctx, guild, [question.key], timer.due);
-  if (last?.message_id) {
-    const [tally] = await ctx.sql.query<{ total: number; correct: number }>("select count(*) as total, coalesce(sum(correct), 0) as correct from trivia_daily_answers where guild_id = ? and day = ?", guild, last.day);
-    await ctx.discord.edit(last.message_id, yesterdayCard(last, tally?.correct ?? 0, tally?.total ?? 0), last.channel_id).catch(error => core.log(`couldn't close day ${last.day}: ${errorText(error)}`));
-  }
+  if (last?.message_id) await closeDay(ctx, core, guild, last, 0);
   await sendDaily(ctx, core, guild, { day, snap: JSON.stringify(asked), channel_id: settings.dailyChannel, closes_at: next }, 0);
   // Questions from AI are written a day ahead, never at post time.
   if (settings.dailySource === "topic" && settings.dailyTopic && (await unseenCount(ctx, guild, { from: "ai", topic: settings.dailyTopic, language: settings.language })) < 3) {
     await core.timers.set({ guild, kind: "gen", key: "daily", when: 2_000 });
   }
+}
+
+/** A past day's card edited into "Yesterday's question" with how many got it. A busy edit is tried again soon (the `dclose` timer). */
+async function closeDay(ctx: Ctx, core: TriviaCore, guild: string, day: Day, tries: number): Promise<void> {
+  const [tally] = await ctx.sql.query<{ total: number; correct: number }>("select count(*) as total, coalesce(sum(correct), 0) as correct from trivia_daily_answers where guild_id = ? and day = ?", guild, day.day);
+  try {
+    await ctx.discord.edit(day.message_id, yesterdayCard(day, tally?.correct ?? 0, tally?.total ?? 0), day.channel_id);
+  } catch (error) {
+    core.log(`couldn't close day ${day.day}: ${errorText(error)}`);
+    if (isBusy(error) && tries < POST_TRIES) await core.timers.set({ guild, kind: "dclose", key: String(day.day), when: POST_AGAIN_MS, data: { again: tries + 1 } });
+  }
+}
+
+/** The `dclose` timer: a day's card that could not be closed because Discord said "slow down", closed now. */
+export async function closeDayAgain(ctx: Ctx, core: TriviaCore, timer: Timer): Promise<void> {
+  const [day] = await ctx.sql.query<Day>("select day, date, snap, channel_id, message_id, closes_at from trivia_daily where guild_id = ? and day = ?", timer.guild, Number(timer.key));
+  if (day?.message_id) await closeDay(ctx, core, timer.guild, day, ((timer.data ?? {}) as { again?: number }).again ?? POST_TRIES);
 }
 
 /**

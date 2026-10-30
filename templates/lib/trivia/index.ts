@@ -6,7 +6,7 @@ import { channelMention, defineModule, localDate, privately, timestamp } from ".
 import { AI_CACHE_MAX, STUCK_MS, SWEEP_KEEPS, TRIVIA_CHAMPION } from "./config.ts";
 import { COPY } from "./copy.ts";
 import { boardCard, statsCard, type Which } from "./boards.ts";
-import { answerDaily, armDaily, nextDaily, postDaily, postDailyAgain, postWeekly, postWeeklyAgain, toggleNotify, writeDaily } from "./daily.ts";
+import { answerDaily, armDaily, closeDayAgain, nextDaily, postDaily, postDailyAgain, postWeekly, postWeeklyAgain, toggleNotify, writeDaily } from "./daily.ts";
 import {
   askNext, close, currentQuestion, endAgain, getRound, hint, payAgain, postEnd, roundScores, settle, showAgain, startRound, stopRound, submitGuess, typedMessage, typedQuestion, writeForRound, pick, type Step,
 } from "./rounds.ts";
@@ -126,6 +126,7 @@ export default defineModule({
     if (timer.kind === "daily") return postDaily(ctx, core, timer);
     if (timer.kind === "week") return postWeekly(ctx, core, timer);
     if (timer.kind === "dpost") return postDailyAgain(ctx, core, timer);
+    if (timer.kind === "dclose") return closeDayAgain(ctx, core, timer);
     if (timer.kind === "wpost") return postWeeklyAgain(ctx, core, timer);
     if (timer.kind === "show") return showAgain(ctx, core, timer);
     if (timer.kind === "end") return endAgain(ctx, core, timer);

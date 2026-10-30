@@ -120,6 +120,27 @@ test("S3: a busy daily post is posted again; the day's row isn't left without it
   } finally { rig.close(); }
 });
 
+test("round 2 S3: yesterday's card is closed later when its edit was busy", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["trivia"], pool);
+  try {
+    const panel = rig.lastMessageId(await rig.command("settings"));
+    ok(await rig.click("core:s:set:trivia:dailyChannel", { messageId: panel, values: [IDS.levels] }));
+    const day1 = sends(ok(await rig.alarm())).find(send => send.channel === IDS.levels)!;
+    assert.match(textOf(day1.message), /Day 1 ·/);
+    // Day 2 posts, but closing day 1's card is told to slow down.
+    rig.refusals.set("edit", SLOW);
+    const day2 = ok(await rig.alarm());
+    assert.match(textOf(sends(day2).find(send => send.channel === IDS.levels)!.message), /Day 2 ·/);
+    assert.deepEqual(timers(rig, "dclose").map(timer => timer.key), ["1"]);
+    rig.refusals.delete("edit");
+    const closed = ok(await rig.alarm());
+    const edit = edits(closed).find(found => found.messageId === day1.id)!;
+    assert.match(textOf(edit.message), /## Yesterday's question\n-# Day 1 ·[\s\S]*The answer was \*\*.+\*\*\. 0 of 0 got it right\./);
+    assert.deepEqual(components(edit.message), []);
+    assert.deepEqual(timers(rig, "dclose"), []);
+  } finally { rig.close(); }
+});
+
 test("S3: a busy weekly post is posted again and the week is marked posted only once it is", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["trivia"], pool);
   try {
