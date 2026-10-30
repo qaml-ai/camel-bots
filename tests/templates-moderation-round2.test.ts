@@ -164,4 +164,24 @@ test("S10 (W10): the very first message in a server nobody set up is already in 
     assert.match(notes(run)[0] ?? "", /only a warning/);
   } finally { rig.close(); }
 });
+test("S11: a server holds 24 rules at most, so every one opens from the Rules select; Add a rule and Import stop there", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const panel = await rig.command("mod rules");
+    const id = rig.lastMessageId(panel);
+    for (const rule of ["hate", "sexual"]) await rig.click(`moderation:rules:onoff:${rule}`, { messageId: id });
+    for (let n = 1; n <= 7; n++) await rig.click("moderation:rules:add", { messageId: id, modal: "moderation-rule", fields: { name: `Rule ${n}`, meaning: `Rule number ${n}.` } });
+    await rig.click("moderation:rules:onoff:custom-1", { messageId: id });
+    const customs = () => rig.query<{ n: number }>("select count(*) as n from moderation_server where key like 'rule:custom-%'")[0]!.n;
+    assert.equal(customs(), 6, "18 built-in and 6 of its own, 24 in all: the 7th was refused");
+    const full = await rig.click("moderation:rules:add", { messageId: id, modal: "moderation-rule", fields: { name: "Too many", meaning: "One more." } });
+    assert.match(replyText(full), /^This server has 24 rules, the most the list can hold\./);
+    setRow(rig, IDS.guildA, "import", { rules: [{ name: "Be kind", meaning: "Be kind." }, { name: "No politics", meaning: "No politics." }] });
+    const imported = await rig.click("moderation:rules:imadd", { messageId: id, user: ADA });
+    assert.match(JSON.stringify(imported.actions), /Added 0 rules/);
+    assert.equal(customs(), 6);
+    const shown = JSON.stringify((await rig.command("mod rules")).actions);
+    for (const rule of ["scam", "caps", "respect", "selfharm", "custom-1", "custom-6", "strikes"]) assert.match(shown, new RegExp(`"value":"${rule}"`), rule);
+  } finally { rig.close(); }
+});
 // END

@@ -602,15 +602,17 @@ test("S5: Protect minors and Check on people at risk don't offer what happens (i
     ok(tested);
     assert.match(replyText(again), /\*\*Staff would be alerted, and they'd be timed out for 1 day\.\*\*/);
 
-    // Seven AI rules ship on; turning some off leaves room for more than 12 rules in all.
+    // Seven AI rules ship on; turning some off leaves room for more than 5 of its own (up to 24 rules in all, 18 built-in).
     for (const rule of ["hate", "sexual"]) await rig.click(`moderation:rules:onoff:${rule}`, { messageId: id });
     for (let n = 1; n <= 7; n++) await rig.click("moderation:rules:add", { messageId: id, modal: "moderation-rule", fields: { name: `Rule ${n}`, meaning: `Rule number ${n}.` } });
-    assert.equal(rig.query<{ n: number }>("select count(*) as n from moderation_server where key like 'rule:custom-%'")[0]!.n, 7, "12 on: 5 built-in and 7 of its own");
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from moderation_server where key like 'rule:custom-%'")[0]!.n, 6, "11 on: 5 built-in and 6 of its own; the 7th is past 24 rules");
     const full = await rig.click("moderation:rules:add", { messageId: id, modal: "moderation-rule", fields: { name: "Too many", meaning: "One more." } });
-    assert.match(replyText(full), /^This server has 12 AI rules on/);
-    const on = await rig.click("moderation:rules:onoff:hate", { messageId: id });
+    assert.match(replyText(full), /^This server has 24 rules/);
+    await rig.click("moderation:rules:onoff:hate", { messageId: id });
+    assert.equal(rowValue(rig, IDS.guildA, "rule:hate").on, true, "12 on: allowed");
+    const on = await rig.click("moderation:rules:onoff:sexual", { messageId: id });
     assert.match(JSON.stringify(calls(on, "edit")[0]!.args), /12 AI rules on/);
-    assert.equal(rowValue(rig, IDS.guildA, "rule:hate").on, false, "it stays off");
+    assert.equal(rowValue(rig, IDS.guildA, "rule:sexual").on, false, "a 13th stays off");
   } finally { rig.close(); }
 });
 

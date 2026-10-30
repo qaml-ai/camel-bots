@@ -4,7 +4,7 @@
 // writes the Strike steps setting). Changes need Manage Server, as the command does.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage, Row, Select } from "camel-bots";
 import { card, COLORS, escapeMarkdown, fitText, privately, timestamp } from "../core/index.ts";
-import { MAX_AI_RULES, SENSITIVITY, TRIAL_MS, type Response, type Sensitivity } from "./config.ts";
+import { MAX_AI_RULES, MAX_RULES, SENSITIVITY, TRIAL_MS, type Response, type Sensitivity } from "./config.ts";
 import { RESPONSES, RULE_FIXED, dateStamp, lengthWords, quoted } from "./copy.ts";
 import { actLine, deleteRow, gentleUntil, readServer, rowOf, rulesOf, saveRow, saveRule, type Rule, type Server } from "./server.ts";
 import { runCheck, type Facts } from "./checks.ts";
@@ -25,6 +25,7 @@ const alwaysText = (rule: string) => RULE_FIXED[rule as "minors" | "selfharm"];
 /** AI rules that count against the most one check can ask: those turned on. */
 const aiRulesOn = (server: Server) => server.rules.filter(rule => rule.kind === "ai" && rule.on).length;
 const tooMany = `This server has ${MAX_AI_RULES} AI rules on, the most one check can ask. Turn one off or delete one first.`;
+const tooManyRules = `This server has ${MAX_RULES} rules, the most the list can hold. Delete one of your own first.`;
 
 /** "Delete it and time them out (1 hour)". */
 const responseText = (rule: Pick<Rule, "response" | "timeoutFor">) => `${RESPONSES[rule.response]}${rule.response === "timeout" ? ` (${lengthWords(rule.timeoutFor)})` : ""}`;
@@ -47,7 +48,7 @@ export async function rulesPanel(ctx: Ctx, server: Server, notice?: string): Pro
   const line = (rule: Rule) => `${rule.on ? "✅" : "⬜"} **${escapeMarkdown(rule.name)}** · ${responseText(rule)}${counts.get(rule.id)?.n ? ` · ${counts.get(rule.id)!.n} this week` : ""}`;
   const ai = server.rules.filter(rule => rule.kind === "ai"), code = server.rules.filter(rule => rule.kind === "code");
   const on = server.rules.filter(rule => rule.on).length, gentle = gentleUntil(server);
-  const options = [...server.rules.slice(0, 24).map(rule => ({ label: fitText(rule.name, 100), value: rule.id, description: fitText(responseText(rule), 100) })), { label: "Strikes and timeouts", value: "strikes", description: "What each number of strikes brings, and how long they last." }];
+  const options = [...server.rules.slice(0, MAX_RULES).map(rule => ({ label: fitText(rule.name, 100), value: rule.id, description: fitText(responseText(rule), 100) })), { label: "Strikes and timeouts", value: "strikes", description: "What each number of strikes brings, and how long they last." }];
   return card({
     title: "Rules", color: COLORS.brand,
     text: [
@@ -189,6 +190,7 @@ async function addRule(event: InteractionEvent, ctx: Ctx, server: Server, show: 
   const name = (event.fields?.name ?? "").trim(), meaning = (event.fields?.meaning ?? "").trim();
   if (!name || !meaning) return void (await ctx.reply(privately("A new rule needs a name and what it means.")));
   if (aiRulesOn(server) >= MAX_AI_RULES) return void (await ctx.reply(privately(tooMany)));
+  if (server.rules.length >= MAX_RULES) return void (await ctx.reply(privately(tooManyRules)));
   const n = Math.max(0, ...server.rules.filter(rule => rule.own).map(rule => Number(rule.id.slice(7)) || 0)) + 1;
   const response = (event.selected?.response?.[0] as Response | undefined) ?? "strike";
   await saveRule(ctx, server, `custom-${n}`, { name: fitText(name, 40), meaning: fitText(meaning, 300), response, trialUntil: Date.now() + TRIAL_MS, n });
@@ -240,7 +242,7 @@ async function importRules(event: InteractionEvent, ctx: Ctx, core: ModCore, ser
     const found = rowOf<{ rules: Array<{ name: string; meaning: string }> } | null>(server.rows, "import", null);
     let added = 0;
     for (const rule of found?.rules ?? []) {
-      if (aiRulesOn(server) >= MAX_AI_RULES) break;
+      if (aiRulesOn(server) >= MAX_AI_RULES || server.rules.length >= MAX_RULES) break;
       const n = Math.max(0, ...server.rules.filter(one => one.own).map(one => Number(one.id.slice(7)) || 0)) + 1;
       await saveRule(ctx, server, `custom-${n}`, { name: rule.name, meaning: rule.meaning, response: "strike", trialUntil: Date.now() + TRIAL_MS, n });
       added++;

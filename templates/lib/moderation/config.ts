@@ -56,6 +56,8 @@ export const BATCH = 100;
 export const BATCH_ACT = { hits: 24, group: 10, minTimeMs: 8_000 } as const;
 /** AI rules a server may have: one ctx.decide asks them all. */
 export const MAX_AI_RULES = 12;
+/** Rules in all, on or off: the Rules page opens them from one select, which also holds "Strikes and timeouts" (25 at most). */
+export const MAX_RULES = 24;
 /** One server's AI a day, in USD (0: no cap). For a public bot in many servers. */
 export const AI_DAILY_PER_SERVER = 0;
 /** ctx.decide's price: per million input tokens, and the tokens each question adds. */
