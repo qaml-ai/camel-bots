@@ -156,19 +156,22 @@ export interface Asker {
   replied: number;
   /** Checks run for them today (checksPerPerson), and whether they were told today that they had asked too much. */
   checks: number; told: boolean;
+  /** Whether they got the safety reply, or the staff an alert about them, since `crisisSince` (epoch ms). */
+  crisis: boolean;
   /** Their newest question since `since`. */
   last: Question | null;
 }
 
 /** Who is asking, in one query. */
-export async function askerToday(ctx: Ctx, guild: string, user: string, since: number): Promise<Asker> {
-  const [row] = await ctx.sql.query<Question & { replied: number; checks: number; told: number }>(
+export async function askerToday(ctx: Ctx, guild: string, user: string, since: number, crisisSince: number): Promise<Asker> {
+  const [row] = await ctx.sql.query<Question & { replied: number; checks: number; told: number; crisis: number }>(
     `select (select count(*) from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? and mode <> '') as replied,
        coalesce((select checks from helpdesk_people where guild_id = ? and user_id = ? and day = ?), 0) as checks,
-       coalesce((select told = ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as told, q.*
+       coalesce((select told = ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as told,
+       coalesce((select max(reply_at, alert_at) > ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as crisis, q.*
      from (select 1) left join (select * from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? order by asked_at desc, id desc limit 1) q`,
-    guild, user, Date.parse(utcDay()), guild, user, utcDay(), utcDay(), guild, user, guild, user, since);
-  return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, last: row!.id === null ? null : row! };
+    guild, user, Date.parse(utcDay()), guild, user, utcDay(), utcDay(), guild, user, crisisSince, guild, user, guild, user, since);
+  return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, crisis: row!.crisis === 1, last: row!.id === null ? null : row! };
 }
 
 /** One more check run for them today. */

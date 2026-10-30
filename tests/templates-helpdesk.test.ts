@@ -142,10 +142,12 @@ test("2, 4, 23. no AI for chat, outside help channels unless addressed, or durin
   try {
     settings(rig, { helpChannels: [HELP] });
     const asked = decide(rig, { asks: 0.9, answered: 0.9 });
+    // Chat the skip rules catch: one lookup, whether its author got the safety reply lately (they are heard if so).
+    const crisisLookup = ["select reply_at, alert_at from helpdesk_people where guild_id = ? and user_id = ?"];
     for (const chat of ["lol", "ok", `<@${IDS.cy}> thanks!`, "!rank me", "???"]) {
       const run = await rig.message(chat, { user: bo });
       ok(run);
-      assert.deepEqual(helpdeskSql(run), [], chat);
+      assert.deepEqual(helpdeskSql(run), crisisLookup, chat);
       assert.equal(run.actions.length, 0, chat);
     }
     // #spam isn't a help channel: nothing, and no query beyond core's.
@@ -153,7 +155,7 @@ test("2, 4, 23. no AI for chat, outside help channels unless addressed, or durin
     assert.deepEqual(helpdeskSql(elsewhere), []);
     // The cheap path: core's two queries (its migrations, the server's settings), nothing of the help desk's.
     assert.equal(elsewhere.sql.length, 2, elsewhere.sql.join("\n"));
-    assert.equal((await rig.message("lol ok", { user: bo })).sql.length, 2, "a help-channel message the skip rules catch");
+    assert.equal((await rig.message("lol ok", { user: bo })).sql.length, 3, "a help-channel message the skip rules catch: core's two and the lookup");
     assert.equal(asked.length, 0);
     const addressed = await rig.message("mochi, how do I verify?", { user: bo, channel: RULES, mentionsBot: true });
     ok(addressed);

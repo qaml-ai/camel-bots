@@ -58,9 +58,10 @@ export async function onMessage(event: MessageEvent, ctx: Ctx, core: HelpdeskCor
     if (!inHelp) return;
     // Words of danger are never skipped: not as a reply, not beside a mention of a member, not in a raid.
     if (!worried) {
-      // Members helping each other: a reply to someone else's question makes the bot step back from it.
-      if (message.replyTo) return othersHelping(ctx, guild, message.replyTo, event.user.id);
-      if (skipped(message.content) || (await core.raid.get(guild))) return;
+      // Members helping each other (a reply to someone else's question makes the bot step back from it), chat and a raid
+      // pass a message over, unless its author got the safety reply lately: their next message may be the worse one.
+      const passed = message.replyTo || skipped(message.content) || (await core.raid.get(guild));
+      if (passed && !(await crisisLately(ctx, guild, event.user.id))) return message.replyTo ? othersHelping(ctx, guild, message.replyTo, event.user.id) : undefined;
     }
   } else if (!inHelp && (CHAT_MODULE || !settings.answerAddressed)) return;
   const judged = await ask(ctx, core, settings, {
@@ -94,6 +95,12 @@ async function inHelpThread(ctx: Ctx, helpChannels: readonly string[], channel: 
   return found?.type === "thread" && helpChannels.includes(found.category ?? "");
 }
 
+/** Whether they got the safety reply, or the staff an alert about them, in the last CRISIS_EVERY_MS. */
+async function crisisLately(ctx: Ctx, guild: string, user: string): Promise<boolean> {
+  const lately = await safetyLately(ctx, guild, user);
+  return Math.max(lately.reply_at, lately.alert_at) > Date.now() - CRISIS_EVERY_MS;
+}
+
 async function othersHelping(ctx: Ctx, guild: string, replyTo: string, user: string): Promise<void> {
   const question = await questionBy(ctx, guild, "message_id", replyTo);
   if (question && question.user_id !== user) await updateQuestion(ctx, guild, question.id, { people_at: Date.now() });
@@ -124,9 +131,12 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
     return true;
   }
   const now = Date.now();
-  const today = await askerToday(ctx, q.guild, q.user.id, now - LIMITS.followUpMs);
+  const today = await askerToday(ctx, q.guild, q.user.id, now - LIMITS.followUpMs, now - CRISIS_EVERY_MS);
   const checksUsed = today.checks >= LIMITS.checksPerPerson || (quiet && state.checked >= LIMITS.checksPerServer);
-  if (!worried && today.replied >= settings.perPerson) {
+  // Someone who got the safety reply lately is heard like words of danger, past the day's answers and others helping:
+  // only the day's checks bound the cost.
+  const urgent = worried || today.crisis;
+  if (!urgent && today.replied >= settings.perPerson) {
     // Past their answers for today: told once when they ask the bot, silent (and left to others) in a help channel.
     if (quiet) return false;
     await limitReached(ctx, core, q, way, today.told);
@@ -139,7 +149,7 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
   const replied = q.replyTo ? await questionBy(ctx, q.guild, "answer_id", q.replyTo) : null;
   const earlier = replied?.user_id === q.user.id ? replied : today.last;
   // Someone else is helping them: wait until they address the bot.
-  if (!worried && quiet && earlier && earlier.people_at > now - LIMITS.stepBackMs) return false;
+  if (!urgent && quiet && earlier && earlier.people_at > now - LIMITS.stepBackMs) return false;
   // No check for words of danger when the AI is paused or the checks are used up (the checks are what costs).
   if (aiPaused(state) || checksUsed) return withoutAi(ctx, core, q, way, worried ? settings : null);
   const notes = await notesForCheck(ctx, q.guild, state, earlier ? `${earlier.text}\n${q.text}` : q.text);
