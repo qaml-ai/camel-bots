@@ -525,3 +525,26 @@ the timer rows come back, every alarm re-sends the same 83 agent turns, and a cr
 Repro: `critic/character-ship/crisis-paths.test.ts`, test 5. Fix: count calls on the scope, stop starting timers (and
 jobs, bus items, sweep steps) past about 600, as `runOver` does for time, and make the failure path never throw.
 Must land on the templates branch before any template goes live.
+
+## tickets: ship review (Opus, 2026-10-29): ship after SF1-SF3, once core's call-limit fix lands
+Branch `worktree-agent-a41abe570d3d44585`. S1-S9 verified, S1 at every busy point. Probes:
+`critic/tickets-ship/ship.test.mts` (13 tests, output `ship.out`). Its blocker is core's alarm run (100 due close timers
+fail the run every minute), the "core: a run's 1,000 platform calls" fix.
+
+**Should fix**
+- SF1 is done in core (a post over an event's 32 files or 48 MiB is busy). Merge the templates branch first, then check
+  transcript.ts:116-118 and :125 retry a busy post rather than drop it as done, with a test of 60 transcript jobs.
+- **SF2. One server-wide "access" problem** (staff.ts:142). A staff-channel refusal is shown, then a Move that works clears
+  it, and `made_roles` stays [roleA]: S7 is silent again. Give each place its own purpose (staff-channel sync vs Move).
+- **SF3. A rename limit fails the whole Move** (staff.ts:282). `.catch(orNull)` turns Discord's rename limit (2 per 10
+  min, "rate limited for 540000 ms") into busy, so Move says "Something went wrong" until it passes. If the rename fails
+  in any way, keep the old name and answer with `movedKeepsName`.
+
+**Nice to have**
+- ai.ts:75: the double ping. "🔔 … a new ticket is waiting" comes before and after the welcome card. Mark the held first
+  ping as sent, and let `tellStaff` post the card without pings.
+- staff.ts:123: the `again` key `${n}:ping`: a second bus ping inside the busy minute replaces the first's text.
+- events.ts:34: a `tickets:close` sent while Discord is busy is lost, as `tickets:ping` was before.
+- staff.ts:203: with CLAIM_LOCKS on, a busy "helping now" after `lockClaim` undoes `claimed_by` and leaves it locked.
+- transcript.ts:113 (N2): every busy retry asks the AI for the summary again.
+- open.ts:100: an empty text file is listed as "couldn't keep".
