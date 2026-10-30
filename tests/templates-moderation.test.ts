@@ -8,7 +8,7 @@ import type { BotHost, DecisionItem } from "../src/types.ts";
 import { BOT, checkBot, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import {
   A, ADA, ALERTS, all, B, BO, C, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, fireTimers, HOUR, jobs, MEMBER, message, MODERATOR, newAccount,
-  NSFW, notes, ok, pastStrike, pool, replyText, RULES_CHANNEL, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Person, type Sent,
+  NSFW, notes, ok, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Person, type Sent,
 } from "./templates-moderation-rig.ts";
 
 // ── The catalog entry ──
@@ -765,34 +765,14 @@ test("42: a ban in Discord is a case (History is complete) and no card; this bot
   } finally { rig.close(); }
 });
 
-// ── The rules panel: import, the Strikes page, the ping list ──
+// ── The rules panel: the Strikes page, the ping list (the rules import was cut for size, 2026-10-29: the spec's cut order) ──
 
-test("45, 46a: import from the rules channel (one ctx.ai call, a preview, the new ones added in trial); the Strikes page writes Strike steps", { skip, timeout: 60_000 }, async () => {
+test("46a: the Strikes page writes Strike steps; the Rules page has no import", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
-    rig.addHistory(RULES_CHANNEL, "1. Be kind to everyone.\n2. No politics.\n3. Listen to staff.");
-    let asked = 0;
-    rig.ai = async () => {
-      asked++;
-      return { text: "", json: { rules: [
-        { name: "Be kind", meaning: "Be kind to everyone.", checkable: true, covered: "respect" },
-        { name: "No politics", meaning: "No arguing about politics.", checkable: true, covered: null },
-        { name: "Listen to staff", meaning: "Do what staff ask.", checkable: false, covered: null },
-      ] } };
-    };
     const panel = await rig.command("mod rules");
     const id = rig.lastMessageId(panel);
-    await rig.click("moderation:rules:import", { messageId: id, user: ADA });
-    const preview = await rig.click("moderation:rules:imch", { messageId: id, values: [RULES_CHANNEL], user: ADA });
-    ok(preview);
-    assert.equal(asked, 1);
-    assert.match(textOf(edits(preview)[0]), new RegExp(`Found 3 rules in <#${RULES_CHANNEL}>\\. 1 are new to the bot\\. 1 are already covered \\(Be kind\\)\\. 1 can't be checked from one message \\(Listen to staff\\)\\.`));
-    const added = await rig.click("moderation:rules:imadd", { messageId: id, user: ADA });
-    ok(added);
-    const rule = rowValue(rig, IDS.guildA, "rule:custom-1");
-    assert.equal(rule.name, "No politics");
-    assert.ok(rule.trialUntil > Date.now());
-
+    assert.doesNotMatch(JSON.stringify(panel.actions), /Import from your rules channel|rules:import/);
     const strikes = await rig.click("moderation:rules:pick", { messageId: id, values: ["strikes"], user: ADA });
     ok(strikes);
     const banAt3 = await rig.click("moderation:rules:step:3", { messageId: id, values: ["ban"], user: ADA });

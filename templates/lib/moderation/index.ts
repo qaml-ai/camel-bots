@@ -50,7 +50,7 @@ const MODALS: Record<string, Modal> = {
 };
 
 // `moderation`: timeouts, kicks and bans; `messages`: deleting anyone's messages, and DMs; `channels`: making
-// #mod-alerts and #server-log, and reading a channel's age restriction; `history`: purge and importing rules; `edits`:
+// #mod-alerts and #server-log, and reading a channel's age restriction; `history`: purge; `edits`:
 // edited and deleted messages; `members`: joins (where Discord allows it); `audit`: role and server changes, staff's
 // own actions; `mentionRoles` (ROLE_PINGS in config.ts, off): "Ping a role" on urgent cards.
 const MANIFEST: Manifest = {

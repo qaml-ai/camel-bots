@@ -1,12 +1,12 @@
 // /mod rules: the server's rules in one private panel that edits itself. A rule's page leads with what most owners
-// change (what happens, on or off), then the rest under "More". Add a rule (the AI checks it), import them from the
-// rules channel (one ctx.ai call), test a message, and the Strikes page (one select per number of strikes, which
-// writes the Strike steps setting). Changes need Manage Server, as the command does.
+// change (what happens, on or off), then the rest under "More". Add a rule (the AI checks it), test a message, and
+// the Strikes page (one select per number of strikes, which writes the Strike steps setting). Changes need Manage
+// Server, as the command does. (Importing rules from the rules channel was cut to keep the module within its size.)
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage, Row, Select } from "camel-bots";
 import { card, COLORS, escapeMarkdown, fitText, privately, timestamp } from "../core/index.ts";
 import { MAX_AI_RULES, MAX_RULES, SENSITIVITY, TRIAL_MS, type Response, type Sensitivity } from "./config.ts";
 import { RESPONSES, RULE_FIXED, dateStamp, lengthWords, quoted } from "./copy.ts";
-import { actLine, deleteRow, gentleUntil, readServer, rowOf, rulesOf, saveRow, saveRule, type Rule, type Server } from "./server.ts";
+import { actLine, deleteRow, gentleUntil, readServer, rulesOf, saveRule, type Rule, type Server } from "./server.ts";
 import { runCheck, type Facts } from "./checks.ts";
 import { outcome, questionsFor } from "./ai.ts";
 import { parseSteps, stepsText, type Step } from "./strikes.ts";
@@ -60,7 +60,7 @@ export async function rulesPanel(ctx: Ctx, server: Server, notice?: string): Pro
     ],
     rows: [
       { type: "row", components: [{ type: "select", customId: id("pick"), placeholder: "Change a rule…", options }] },
-      { type: "row", components: [button(id("add"), "Add a rule", "primary", "moderation-rule"), button(id("import"), "Import from your rules channel"), button(id("test"), "Test a message", "secondary", "moderation-test")] },
+      { type: "row", components: [button(id("add"), "Add a rule", "primary", "moderation-rule"), button(id("test"), "Test a message", "secondary", "moderation-test")] },
     ],
   });
 }
@@ -136,7 +136,6 @@ export async function rulesClick(event: InteractionEvent, ctx: Ctx, core: ModCor
   if (what === "back") return void (await show(await rulesPanel(ctx, server)));
   if (what === "test") return void (await ctx.reply(privately(await testMessage(ctx, server, settings, event.fields?.text ?? ""))));
   if (what === "add") return addRule(event, ctx, server, show);
-  if (what === "import" || what === "imch" || what === "imwelcome" || what === "imadd") return importRules(event, ctx, core, server, what, show);
   if (what === "step" || what === "lasts") {
     if (what === "lasts") await core.setSetting(guild, "strikesLast", Number(value[0] ?? 30) * 86_400_000);
     else await core.setSetting(guild, "steps", stepsWith(parseSteps(settings.steps).steps, Number(ruleId), value[0] ?? "none"));
@@ -225,64 +224,4 @@ export async function testMessage(ctx: Ctx, server: Server, settings: ModSetting
       : hit.response === "timeout" ? `This would be removed, and they'd be timed out for ${lengthWords(hit.timeoutFor)}.` : "This would be removed.";
   lines.push(`**${result}**`, "-# Tests aren't kept and don't count against anyone.");
   return lines.join("\n");
-}
-
-/** Import from the rules channel: pick it (or welcome's rules), one ctx.ai call to split it into rules, a preview, then add the new ones. */
-async function importRules(event: InteractionEvent, ctx: Ctx, core: ModCore, server: Server, what: string, show: (message: LayoutMessage) => Promise<unknown>): Promise<void> {
-  const guild = server.guild;
-  if (what === "import") {
-    const welcome = await core.module("welcome")?.rules(guild);
-    return void (await show(card({ title: "Import your rules", text: "Which channel has your rules?", rows: [
-      ...(welcome?.length ? [{ type: "row" as const, components: [button(id("imwelcome"), "Use the rules on your welcome card", "primary")] }] : []),
-      { type: "row", components: [{ type: "channelSelect", customId: id("imch"), placeholder: "Which channel has your rules?", channelTypes: ["text", "announcement"] }] },
-      { type: "row", components: [button(id("back"), "Cancel")] },
-    ] })));
-  }
-  if (what === "imadd") {
-    const found = rowOf<{ rules: Array<{ name: string; meaning: string }> } | null>(server.rows, "import", null);
-    let added = 0;
-    for (const rule of found?.rules ?? []) {
-      if (aiRulesOn(server) >= MAX_AI_RULES || server.rules.length >= MAX_RULES) break;
-      const n = Math.max(0, ...server.rules.filter(one => one.own).map(one => Number(one.id.slice(7)) || 0)) + 1;
-      await saveRule(ctx, server, `custom-${n}`, { name: rule.name, meaning: rule.meaning, response: "strike", trialUntil: Date.now() + TRIAL_MS, n });
-      added++;
-    }
-    await deleteRow(ctx, guild, "import");
-    return void (await show(await rulesPanel(ctx, server, `Added ${added} rules. For the next 24 hours they ask staff before acting.`)));
-  }
-  let text = "", where = "your welcome card";
-  if (what === "imwelcome") text = ((await core.module("welcome")?.rules(guild)) ?? []).join("\n");
-  else {
-    const channel = event.values?.[0] ?? "";
-    where = `<#${channel}>`;
-    try {
-      const messages = await ctx.discord.fetchMessages(channel, { limit: 20 });
-      text = fitText(messages.filter(message => !message.author.bot).map(message => message.content).join("\n\n"), 8000);
-    } catch {
-      return void (await show(await rulesPanel(ctx, server, `The bot can't read ${where}. Add it there first, or pick another channel.`)));
-    }
-  }
-  const mine = server.rules.map(rule => `${rule.id}: ${rule.name}. ${rule.meaning}`).join("\n");
-  let found: Array<{ name: string; meaning: string; checkable: boolean; covered: string | null }> = [];
-  try {
-    const answer = await ctx.ai({ json: true, system: "You turn a Discord server's rules into a list. Answer JSON only: {\"rules\":[{\"name\":\"at most 40 characters\",\"meaning\":\"at most 300 characters\",\"checkable\":true if a bot can tell from one message that it was broken,\"covered\":\"the id of one of the bot's rules that already covers it, or null\"}]}. At most 12 rules.", prompt: `The bot's rules:\n${mine}\n\nThe server's rules:\n${text}` });
-    const rules = (answer.json as { rules?: unknown } | undefined)?.rules;
-    if (!Array.isArray(rules)) throw new Error("no rules");
-    found = rules.slice(0, 12).filter((rule): rule is { name: string; meaning: string; checkable: boolean; covered: string | null } => typeof rule?.name === "string" && typeof rule?.meaning === "string")
-      .map(rule => ({ name: fitText(rule.name, 40), meaning: fitText(rule.meaning, 300), checkable: rule.checkable !== false, covered: typeof rule.covered === "string" && server.rules.some(one => one.id === rule.covered) ? rule.covered : null }));
-    if (!found.length) throw new Error("no rules");
-  } catch {
-    return void (await show(await rulesPanel(ctx, server, `Couldn't read rules from ${where}. Add them one by one with Add a rule.`)));
-  }
-  const fresh = found.filter(rule => rule.checkable && !rule.covered), covered = found.filter(rule => rule.covered), not = found.filter(rule => !rule.checkable);
-  await saveRow(ctx, guild, "import", { rules: fresh, at: Date.now() });
-  const names = (rules: typeof found) => rules.map(rule => rule.name).join(", ");
-  await show(card({
-    title: "Import your rules",
-    text: [
-      `Found ${found.length} rules in ${where}. ${fresh.length} are new to the bot.${covered.length ? ` ${covered.length} are already covered (${names(covered)}).` : ""}${not.length ? ` ${not.length} can't be checked from one message (${names(not)}).` : ""}`,
-      fresh.map(rule => `**${escapeMarkdown(rule.name)}** · ${escapeMarkdown(rule.meaning)}`).join("\n"),
-    ],
-    rows: [{ type: "row", components: [...(fresh.length ? [button(id("imadd"), `Add the ${fresh.length} new rules`, "primary")] : []), button(id("back"), "Cancel")] }],
-  }));
 }

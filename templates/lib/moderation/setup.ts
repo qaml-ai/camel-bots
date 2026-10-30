@@ -47,7 +47,7 @@ async function step(ctx: Ctx, core: ModCore, server: Server, settings: ModSettin
     text.push(lines.join("\n"));
     const gentle = gentleUntil(server);
     if (gentle) text.push(GENTLE.act !== null ? "The AI starts gentle. For 3 days it removes only what it's very sure of and asks you about the rest. Your answers tune it." : "For 3 days the AI's removals are warnings, not strikes. Your answers tune it.");
-    rows.push({ type: "row", components: [button("moderation:rules:import", "Import from your rules channel"), button("moderation:rules:back", "Change the rules"), ...(gentle ? [button(id("full"), "Start full protection now")] : [])] });
+    rows.push({ type: "row", components: [button("moderation:rules:back", "Change the rules"), ...(gentle ? [button(id("full"), "Start full protection now")] : [])] });
   } else if (n === 4) {
     // The server log is the Logs module's: with it in the bot, this step picks its channel (`logs:use-channel`).
     const logs = core.module("logs");
