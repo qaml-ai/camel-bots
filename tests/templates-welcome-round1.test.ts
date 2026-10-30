@@ -697,3 +697,40 @@ test("S1, S2: joins reaching the bot is asked again after a day without a join (
     assert.match(textOf(sent(agreed, WELCOME)[0]), /## Welcome, Dee!/);
   } finally { rig.close(); }
 });
+
+// ---- S6: the hourly sweep ----
+
+test("S6: the sweep reads only the overdue times, so 500 servers with 15 long rules don't pass the 1 MB, and it stops before the call limit", { skip, timeout: 120_000 }, async () => {
+  const rig = await open();
+  try {
+    const rules = Array.from({ length: 15 }, (_, at) => `${at + 1}. ${"x".repeat(195)}`);
+    const late = Date.now() - 10 * 60_000;
+    for (let at = 0; at < 500; at++) {
+      // Servers 0 and 1 have a batch and a join log overdue; 2 has a batch not due yet.
+      const times = at === 0 ? { batchDue: late, logDue: late } : at === 1 ? { batchDue: late } : at === 2 ? { batchDue: Date.now() + 60_000 } : {};
+      rig.exec("insert into welcome_state (guild_id, data) values (?, ?)", `9${String(at).padStart(17, "0")}`, JSON.stringify({ count: 10, rules, notes: {}, ...times }));
+    }
+    rig.exec("insert into welcome_joins (guild_id, user_id, joined_at, name, avatar, state) values (?, ?, ?, 'Old', null, 'welcomed')", A, "300000000000000299", Date.now() - 30 * DAY);
+    const run = await rig.schedule("core:sweep");
+    ok(run);
+    assert.deepEqual(rig.query("select what, detail from core_failures where module = 'welcome'"), [], "the sweep didn't fail");
+    assert.equal(rig.query("select * from welcome_joins where user_id = '300000000000000299'").length, 0, "old rows go");
+    assert.deepEqual(timers(rig, "flush").map(timer => timer.key).sort(), ["900000000000000000", "900000000000000001"]);
+    assert.deepEqual(timers(rig, "log").map(timer => timer.key), ["900000000000000000"]);
+  } finally { rig.close(); }
+});
+
+test("S6: with 400 servers overdue the sweep takes a bounded number of them, well inside the platform call limit, and still clears old rows", { skip, timeout: 120_000 }, async () => {
+  const rig = await open();
+  try {
+    const late = Date.now() - 10 * 60_000;
+    for (let at = 0; at < 400; at++) rig.exec("insert into welcome_state (guild_id, data) values (?, ?)", `9${String(at).padStart(17, "0")}`, JSON.stringify({ count: 10, batchDue: late, logDue: late }));
+    rig.exec("insert into welcome_joins (guild_id, user_id, joined_at, name, avatar, state) values (?, ?, ?, 'Old', null, 'welcomed')", A, "300000000000000299", Date.now() - 30 * DAY);
+    const run = await rig.schedule("core:sweep");
+    ok(run);
+    assert.deepEqual(rig.query("select what, detail from core_failures where module = 'welcome'"), []);
+    const set = timers(rig, "flush").length;
+    assert.ok(set > 20 && set <= 200, `${set} flush timers set`);
+    assert.equal(rig.query("select * from welcome_joins where user_id = '300000000000000299'").length, 0, "old rows go");
+  } finally { rig.close(); }
+});

@@ -143,10 +143,15 @@ export async function writeState(ctx: Ctx, guild: string, state: State & { waiti
   return next;
 }
 
-/** Every server's state, for the hourly sweep (a batch or log whose timer was lost). */
-export async function allStates(ctx: Ctx): Promise<Array<{ guild: string; state: State }>> {
-  const rows = await ctx.sql.query<{ guild_id: string; data: string }>("select guild_id, data from welcome_state limit 2000");
-  return rows.map(row => ({ guild: row.guild_id, state: parse(row.data, EMPTY) }));
+/**
+ * Servers whose batch or join log is overdue (its timer was lost), for the hourly sweep. Only the two times are read: a
+ * server's state holds its rules and notes, and every server's together would pass the 1 MB a query may give back.
+ */
+export async function overdueStates(ctx: Ctx, before: number): Promise<Array<{ guild: string; batch: boolean; log: boolean }>> {
+  const rows = await ctx.sql.query<{ guild_id: string; batch: number | null; log: number | null }>(
+    `select guild_id, json_extract(data, '$.batchDue') as batch, json_extract(data, '$.logDue') as log from welcome_state
+     where json_extract(data, '$.batchDue') < ? or json_extract(data, '$.logDue') < ? limit 200`, before, before);
+  return rows.map(row => ({ guild: row.guild_id, batch: (row.batch ?? Infinity) < before, log: (row.log ?? Infinity) < before }));
 }
 
 // ---- Cards (single and group, kept 30 days for Say hi and quick leaves) ----

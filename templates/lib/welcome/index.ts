@@ -6,7 +6,7 @@ import type { Command, Modal } from "camel-bots";
 import { defineModule, plural, privately, timestamp } from "../core/index.ts";
 import { COPY, REJOIN_MS, ROLE_PINGS, WELCOME_DM } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
-import { MIGRATIONS, allStates, getJoin, getState, listMenus, setState, sweepOld } from "./store.ts";
+import { MIGRATIONS, getJoin, getState, listMenus, overdueStates, setState, sweepOld } from "./store.ts";
 import { flush, syncCard, welcome } from "./batch.ts";
 import { byeTimer, delayedRoles, dmJob, memberJoined, memberLeft, raidEnded, welcomeWhen } from "./join.ts";
 import { postLog, welcomeByName } from "./log.ts";
@@ -184,9 +184,11 @@ export default defineModule({
   // Hourly: a batch or log whose timer was lost is set again, so nobody waits forever. Daily: old rows go.
   async sweep(sweep, ctx, core) {
     const late = Date.now() - 60_000;
-    for (const { guild, state } of await allStates(ctx)) {
-      if (state.batchDue !== null && state.batchDue < late) await core.timers.set({ guild, kind: "flush", key: guild, when: 1_000 });
-      if (state.logDue !== null && state.logDue < late) await core.timers.set({ guild, kind: "log", key: guild, when: 1_000 });
+    for (const { guild, batch, log } of await overdueStates(ctx, late)) {
+      // Each timer costs a few platform calls and a run may make 1,000: the servers left are overdue still at the next sweep.
+      if (core.callsLeft() < 20) break;
+      if (batch) await core.timers.set({ guild, kind: "flush", key: guild, when: 1_000 });
+      if (log) await core.timers.set({ guild, kind: "log", key: guild, when: 1_000 });
     }
     if (sweep.daily) await sweepOld(ctx, Date.now(), REJOIN_MS);
   },
