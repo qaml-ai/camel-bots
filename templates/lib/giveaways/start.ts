@@ -8,7 +8,7 @@ import type { GiveawaySettings, GiveawaysCore } from "./settings.ts";
 import { insertGiveaway, numbers, type Giveaway } from "./store.ts";
 import { newSeed } from "./draw.ts";
 import { readWhen } from "./when.ts";
-import { editPost } from "./finish.ts";
+import { editPost, retryPostLater } from "./finish.ts";
 import { staffLog } from "./log.ts";
 import { hasRoleLines, lengthWords, runningPost, startedReply } from "./views.ts";
 
@@ -80,7 +80,8 @@ export async function startCommand(event: CommandEvent, ctx: Ctx, core: Giveaway
   await insertGiveaway(ctx, g);
   // A deadline goes in as a Date: a number is a delay.
   await core.timers.set({ guild, kind: "end", key: String(g.number), when: new Date(g.ends_at) });
-  if (hasRoleLines(g, s)) await editPost(ctx, core, g, runningPost(g, s));
+  // Discord said wait to that edit: the refresh timer makes it later (the post is up, just without its role lines).
+  if (hasRoleLines(g, s) && (await editPost(ctx, core, g, runningPost(g, s))) === "busy") await retryPostLater(core, g);
   await staffLog(core, guild, s, [LOG.started(escapeMarkdown(event.user.name), g.number, channelMention(channel), escapeMarkdown(g.prize), g.winners, g.ends_at)]);
   await ctx.reply(startedReply(g, g.number === 1 ? pingTip(s, channel) : ""));
 }

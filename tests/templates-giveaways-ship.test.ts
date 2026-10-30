@@ -227,3 +227,19 @@ test("SF3 a cancel whose post edit Discord slowed down is tried again 30 s on, u
     assert.match(said(await rig.click("giveaways:join:1", { messageId: post, user: cy })), /^This giveaway was cancelled\.$/m);
   } finally { rig.close(); }
 });
+
+test("NH1 the role lines a start adds by editing the post are tried again when Discord slowed that edit down", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    // The first send leaves the rules' role mentions out (it would ping them); the edit after it adds them.
+    rig.refusals.set("edit", BUSY);
+    const { post } = await start(rig, { duration: "1d", role: IDS.roleA });
+    const retry = timers(rig).filter(timer => timer.kind === "refresh");
+    assert.equal(retry.length, 1, "one retry is set");
+    assert.ok(Math.abs(retry[0]!.due - (Date.now() + 30_000)) < 5_000);
+    rig.refusals.delete("edit");
+    const [shown] = postEdits(await fireUntil(rig, () => false, ["refresh"], 1), post);
+    assert.match(textOf(shown!.type === "edit" ? shown!.message : null), new RegExp(`Members with <@&${IDS.roleA}>`));
+    assert.deepEqual(timers(rig).map(timer => timer.kind), ["end"], "only the end timer is left");
+  } finally { rig.close(); }
+});

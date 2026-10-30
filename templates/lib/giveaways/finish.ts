@@ -9,7 +9,7 @@ import { BUSY_RETRY_MS, BUSY_WARN_MS, ENTRIES_KEPT_MS, GIVEAWAYS_DM, LOG, MAX_SK
 import type { GiveawaySettings, GiveawaysCore } from "./settings.ts";
 import {
   dropEntriesAndDraws, getGiveaway, newest, pickEntry, poolTickets, purgeEntries, replaceWinner, restoreWinners, saveDrawn, setClaimBy, updateGiveaway, winnersOf,
-  type Giveaway, type Step, type Winner,
+  type Giveaway, type Ref, type Step, type Winner,
 } from "./store.ts";
 import { drawPeople, generator } from "./draw.ts";
 import { eligible } from "./rules.ts";
@@ -247,13 +247,14 @@ export async function cancelGiveaway(ctx: Ctx, core: GiveawaysCore, g: Giveaway,
   await staffLog(core, g.guild_id, s, [by === null ? LOG.deleted(g.number) : LOG.cancelled(escapeMarkdown(by), g.number)]);
 }
 
-/**
- * Edit a cancelled giveaway's post (no Join, no "Ends…"). When Discord says wait, the `refresh` timer tries again
- * BUSY_RETRY_MS on (enter.ts's refreshTimer calls this), until it goes through.
- */
-export async function showCancelled(ctx: Ctx, core: GiveawaysCore, g: Giveaway): Promise<void> {
-  if ((await editPost(ctx, core, g, cancelledPost(g))) !== "busy") return;
+/** An edit of the post that Discord said wait to: the `refresh` timer (enter.ts's refreshTimer) tries it again BUSY_RETRY_MS on. */
+export async function retryPostLater(core: GiveawaysCore, g: Ref): Promise<void> {
   await core.timers.set({ guild: g.guild_id, kind: "refresh", key: String(g.number), when: BUSY_RETRY_MS });
+}
+
+/** Edit a cancelled giveaway's post (no Join, no "Ends…"), and again later (retryPostLater) until Discord lets it through. */
+export async function showCancelled(ctx: Ctx, core: GiveawaysCore, g: Giveaway): Promise<void> {
+  if ((await editPost(ctx, core, g, cancelledPost(g))) === "busy") await retryPostLater(core, g);
 }
 
 /** A running giveaway more than a minute past its end (its timer lost): end it in a second. */
