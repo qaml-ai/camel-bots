@@ -2,7 +2,7 @@
 // know" instead of guessing, and puts a person one press away. README.md says what to change where.
 import type { Command, Modal } from "camel-bots";
 import { defineModule, idParts, pageOf, privately } from "../core/index.ts";
-import { ADDRESSED_ONLY, COPY, LIMITS, PING_ROLE } from "./config.ts";
+import { ADDRESSED_ONLY, COPY, LIMITS, ROLE_PINGS } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS, closeSameWording, getQuestion, setStaffDown, utcDay } from "./store.ts";
 import { askCommand, onMessage } from "./ask.ts";
@@ -57,13 +57,14 @@ export default defineModule({
   // Its staff buttons check core.isStaff (no flag needed); its weekly summary follows the server's time zone.
   staff: true,
   timezone: true,
-  // history: imports. edits: synced notes and deleted questions. mentionRoles (with PING_ROLE): Ping a role on staff
+  // history: imports. edits: synced notes and deleted questions. mentionRoles (with ROLE_PINGS): Ping a role on staff
   // cards. Help channels need every message ("all"), unless ADDRESSED_ONLY.
   manifest: {
-    history: true, edits: true, mentionRoles: PING_ROLE, commands: COMMANDS, modals: FORMS, agents: { [AGENT_NAME]: AGENT },
+    history: true, edits: true, commands: COMMANDS, modals: FORMS, agents: { [AGENT_NAME]: AGENT },
+    ...(ROLE_PINGS ? { mentionRoles: true as const } : {}),
     ...(ADDRESSED_ONLY ? { messageEvents: "addressed" as const } : {}),
   },
-  hidden: () => [...(ADDRESSED_ONLY ? ["helpChannels" as const] : []), ...(PING_ROLE ? [] : ["pingRole" as const])],
+  hidden: () => [...(ADDRESSED_ONLY ? ["helpChannels" as const] : []), ...(ROLE_PINGS ? [] : ["pingRole" as const])],
 
   message: (event, ctx, core) => onMessage(event, ctx, core),
 

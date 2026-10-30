@@ -38,9 +38,10 @@ export const TICKETS_TYPE: string | null = null;
 
 /**
  * true: help requests and safety alerts can ping a role (the Ping a role setting appears). It turns on the manifest's
- * `mentionRoles`, which makes every module's role mentions ping, so it's off until the owner asks for role pings.
+ * `mentionRoles`, which makes every module's role mentions ping, so it's off until the owner asks for role pings. On,
+ * the help desk strips role mentions from everything it posts but that one ping. Staff can always use Ping me instead.
  */
-export const PING_ROLE = false;
+export const ROLE_PINGS: boolean = false;
 
 /**
  * true when another module chats (the AI character): the help desk then keeps help channels only, leaves chat,
@@ -108,6 +109,8 @@ export const COPY = {
   staffCanHelp: "The staff can help you.",
   askAStaffMember: "Please ask a staff member.",
   linkRemoved: "(link removed)",
+  memberRemoved: "@member",
+  roleRemoved: "(role removed)",
   thisServer: "this server",
 
   // Other replies.

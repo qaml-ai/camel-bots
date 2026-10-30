@@ -19,7 +19,7 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   used, or when decisions are unavailable, it shows a note as written when the words match clearly.
 - **A person, one press away.** Ask the staff opens a ticket (with `TICKETS_TYPE` and the tickets module) or posts a
   help request in the Help requests channel. Staff take it, answer it back to the member (and save it as a note), or
-  mark it done. Every button there checks `core.isStaff`. Ping me puts staff on the ping list; Ping a role pings a role.
+  mark it done. Every button there checks `core.isStaff`. Ping me puts staff on the ping list; Ping a role (off until `ROLE_PINGS`) pings a role.
 - **Notes.** `faq note` (a form), `faq notes` (see, Replace, Remove), `faq import-notes` (a channel, which then stays in
   sync, or a .txt/.md file), `faq export-notes`, and Teach me the answer on `faq unanswered`. Embeds are read as text.
 - **Cost.** A message outside help channels, not addressed: nothing beyond core's two queries. A help-channel message
@@ -35,7 +35,7 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
 | Answer every question in #help, even unknown ones | Staff pick Help channels in /settings; for "even when you don't know", `whenUnknown`'s default (`"say"`) in `settings.ts` |
 | Another language | `COPY` in `config.ts` (answers already follow the question's language); command and form words in `index.ts` |
 | Let it answer from what it knows | `SOURCE = "general"` in `config.ts` |
-| Ping @Support when it can't answer | Staff pick Ping a role in /settings (the role must let everyone mention it), set Tell staff to "Each one"; or press Ping me |
+| Ping @Support when it can't answer | Set `ROLE_PINGS = true` in `config.ts` (it turns on `mentionRoles`, which makes every module's role mentions ping, so the help desk then drops role mentions from everything else it posts), then staff pick Ping a role in /settings (the role must let everyone mention it) and set Tell staff to "Each one". Without `ROLE_PINGS`, staff press Ping me on a card to be mentioned by name |
 | A name and personality | `PERSONA` in `config.ts` (one line for the agent) |
 | Open a ticket instead | `TICKETS_TYPE = "support"` in `config.ts`, with the tickets module in the bot |
 | Only verified members can ask | the start of `ask` in `ask.ts`: `if (!hasAnyRole((await core.member(q.guild, q.user.id))?.roles ?? [], [role])) return false;` with verification's `core.module("verification")?.verifiedRole(guild)` |

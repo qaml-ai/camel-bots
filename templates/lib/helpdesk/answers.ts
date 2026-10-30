@@ -3,7 +3,7 @@
 // the asker), and Ask the staff whenever the server has a way to reach them: tickets, or the help requests channel.
 import type { Button, ContentMessage, Ctx, InteractionEvent, MessageDeletedEvent, Row } from "camel-bots";
 import { escapeMarkdown, fillTemplate, fitText, idParts, privately } from "../core/index.ts";
-import { COPY, LIMITS, TICKETS_TYPE } from "./config.ts";
+import { COPY, LIMITS, ROLE_PINGS, TICKETS_TYPE } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import { bumpDay, bumpNotes, getQuestion, idList, notesById, readState, unlessBusy, updateQuestion, type Note, type Question, type State } from "./store.ts";
 import { learnWords } from "./words.ts";
@@ -30,6 +30,11 @@ export const staffRow = (question: number, way: Way): Row | null => (hasWay(way)
 export type Answered = Pick<Question, "id" | "mode" | "answer" | "rating" | "handed_at" | "staff_answer" | "user_name">;
 export const isAnswer = (mode: string) => mode === "notes" || mode === "general" || mode === "quote";
 export const messageLink = (guild: string, channel: string, message: string) => `https://discord.com/channels/${guild}/${channel}/${message}`;
+
+/** With ROLE_PINGS on (the platform then pings any role a message mentions), a role mention in text the bot repeats is replaced, so only the Ping a role mention pings. */
+export const withoutRoleMentions = (text: string) => (ROLE_PINGS ? text.replace(/<@&\d+>/g, COPY.roleRemoved) : text);
+/** A member's words, repeated by the bot: nobody they mention is pinged. */
+export const unmentioned = (text: string) => withoutRoleMentions(text.replace(/<@!?\d+>/g, COPY.memberRemoved));
 
 /** "From the notes." and the notes used (3 at most): one imported from a channel links to its message, one added by hand is its title. */
 function sourcesLine(guild: string, notes: readonly Note[]): string {

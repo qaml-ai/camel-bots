@@ -6,10 +6,10 @@ import type { Button, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import {
   COLORS, card, channelMention, escapeMarkdown, fillTemplate, fitText, idParts, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
 } from "../core/index.ts";
-import { COPY, LIMITS, PING_ROLE, times } from "./config.ts";
+import { COPY, LIMITS, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import { closeSameWording, getQuestion, readState, setStaffDown, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question } from "./store.ts";
-import { isAnswer, messageLink, refreshAnswer, staffWay } from "./answers.ts";
+import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
 import { saveNote, teach } from "./notes.ts";
 import { named, unansweredCard } from "./views.ts";
 
@@ -18,7 +18,7 @@ export type CardKind = "request" | "unanswered" | "safety";
 const DOWN: readonly string[] = ["stopped", "not_added", "no_permission", "no_access", "gone"];
 
 /** "> " before each line. */
-export const quoted = (text: string) => text.split("\n").map(line => `> ${line}`).join("\n");
+export const quoted = (text: string) => unmentioned(text).split("\n").map(line => `> ${line}`).join("\n");
 /** Staff can answer back in the question's channel: not a private question, nor a voice call's. */
 const canAnswer = (row: Question) => row.mode !== "private" && row.channel_id !== "" && row.user_id !== "";
 
@@ -61,7 +61,7 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
   if (!channel || !row) return "refused";
   const people = kind === "unanswered" ? [] : await ctx.sql.query<{ user_id: string }>("select user_id from helpdesk_pings where guild_id = ? order by rowid limit ?", guild, LIMITS.pings);
   // The one place a role is mentioned, where the ping is meant (mentionRoles makes role mentions ping bot-wide).
-  const role = PING_ROLE && settings.pingRole ? [roleMention(settings.pingRole)] : [];
+  const role = ROLE_PINGS && settings.pingRole ? [roleMention(settings.pingRole)] : [];
   const mentions = [...people.map(person => userMention(person.user_id)), ...role].join(" ");
   const posted = await core.post({ guild, channel, purpose: kind }, cardMessage(core, guild, row, kind, mentions));
   if (posted.ok) {
@@ -150,7 +150,7 @@ export async function weeklySummary(timer: Timer, ctx: Ctx, core: HelpdeskCore):
   const week = await weekCounts(ctx, guild);
   if (settings.unknownToStaff !== "weekly" || !settings.staffChannel || !week.asked) return;
   const top = (await unansweredGroups(ctx, guild, Date.now() - 7 * 86_400_000)).sort((a, b) => b.times - a.times).slice(0, 5);
-  const asked = top.map(row => fillTemplate(COPY.weeklyLine, { question: fitText(row.text.replace(/\s+/g, " "), 100), times: times(row.times) }));
+  const asked = top.map(row => fillTemplate(COPY.weeklyLine, { question: unmentioned(fitText(row.text.replace(/\s+/g, " "), 100)), times: times(row.times) }));
   await core.post({ guild, channel: settings.staffChannel, purpose: "weekly" }, card({
     title: COPY.weeklyTitle,
     text: [fillTemplate(COPY.weeklyAnswered, { a: week.answered, h: week.helpful, u: week.unhelpful }), [fillTemplate(COPY.weeklyUnknown, { k: week.unanswered }), ...asked].join("\n")],

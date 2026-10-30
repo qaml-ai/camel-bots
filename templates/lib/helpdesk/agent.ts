@@ -4,10 +4,10 @@
 // edits the placeholder into the answer. Past 4 turns at once, questions wait in line. Change the instructions here.
 import type { AgentConfig, AgentEvent, Attachment, Ctx } from "camel-bots";
 import { errorText, escapeMarkdown, fitText, type Timer } from "../core/index.ts";
-import { COPY, LIMITS, PERSONA, PING_ROLE, THRESHOLDS } from "./config.ts";
+import { COPY, LIMITS, PERSONA, ROLE_PINGS, THRESHOLDS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
 import { bumpDay, bumpNotes, getNote, getQuestion, idList, notesById, oldestWaiting, readState, unlessBusy, updateQuestion, utcDay, type Note, type Question } from "./store.ts";
-import { answerMessage, staffEnding, staffWay } from "./answers.ts";
+import { answerMessage, staffEnding, staffWay, withoutRoleMentions } from "./answers.ts";
 import { postCard } from "./staff.ts";
 
 export const AGENT_NAME = "helpdesk";
@@ -127,11 +127,11 @@ const bareUrl = (url: string) => url.replace(/[.,!?;:'"]+$/, "");
 
 /**
  * No mentions of people, and no link that isn't one of the notes' own (a member can't make it share one), cut to
- * LIMITS.answerChars. A role mention a note has stays (it shows as the role's name), unless PING_ROLE makes it ping.
+ * LIMITS.answerChars. A role mention a note has stays (it shows as the role's name), unless ROLE_PINGS makes it ping.
  */
 export function cleanAnswer(text: string, notes: readonly Note[]): string {
   const known = new Set(notes.flatMap(note => `${note.title}\n${note.body}\n${note.also}`.match(URL) ?? []).map(bareUrl));
-  const cleaned = text.replace(PING_ROLE ? /<@[!&]?\d+>/g : /<@!?\d+>/g, "").replace(/@(everyone|here)/gi, "@​$1").replace(URL, url => {
+  const cleaned = text.replace(ROLE_PINGS ? /<@[!&]?\d+>/g : /<@!?\d+>/g, "").replace(/@(everyone|here)/gi, "@​$1").replace(URL, url => {
     const bare = bareUrl(url);
     return known.has(bare) ? url : `${COPY.linkRemoved}${url.slice(bare.length)}`;
   });
@@ -151,7 +151,7 @@ async function afterCheck(ctx: Ctx, question: string, notes: readonly Note[], an
 }
 
 /** A note shown as the staff wrote it, as an answer's text. */
-export const quoteText = (note: Note) => `**${escapeMarkdown(note.title)}**\n${note.body}`;
+export const quoteText = (note: Note) => `**${escapeMarkdown(note.title)}**\n${withoutRoleMentions(note.body)}`;
 
 /**
  * A question with no written answer to show: `failed` (an error, a turn that never ended), `stopped` (the after-check

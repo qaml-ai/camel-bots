@@ -3,7 +3,7 @@
 // button edits them (an edit takes none): a reply to a click adds it.
 import type { Ctx, LayoutComponent, LayoutContainer, LayoutMessage, Row } from "camel-bots";
 import { COLORS, card, channelMention, escapeMarkdown, fillTemplate, fitText, pager, roleMention, timestamp } from "../core/index.ts";
-import { COPY, LIMITS, PING_ROLE, times } from "./config.ts";
+import { COPY, LIMITS, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
 import { allNotes, unansweredGroups, weekCounts, type Note } from "./store.ts";
 
@@ -98,7 +98,7 @@ export async function panelLines(ctx: Ctx, core: HelpdeskCore, guild: string, pa
     fillTemplate(COPY.panelWeek, { a: week.answered, h: week.helpful, u: week.unhelpful, k: week.unanswered }),
     COPY.panelHear, paused ? COPY.panelPaused : "",
   ];
-  const role = PING_ROLE ? (await core.settings(guild)).pingRole : null;
+  const role = ROLE_PINGS ? (await core.settings(guild)).pingRole : null;
   if (role) {
     // Whether it lets everyone mention it: unknown (null) when the bot can't read roles (`roles` or `moderation`).
     const mentionable = await ctx.discord.listRoles(guild).then(roles => roles.find(found => found.id === role)?.mentionable ?? null, () => null);
