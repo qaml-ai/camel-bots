@@ -26,6 +26,7 @@ export async function eventTimer(ctx: Ctx, core: EventsCore, timer: Timer): Prom
   const { step, at, busy = 0 } = (timer.data ?? {}) as { step?: string; at?: number; busy?: number };
   if (timer.key.endsWith(":card")) return edit(ctx, core, event);
   if (event.next_step !== step || event.next_at !== at) return;
+  if (step !== "end" && event.state === "cancelled") return arm(ctx, core, event, at);
   if (step === "end") return endEvent(ctx, core, event, busy);
   if (step === "start") {
     event.state = "live";
@@ -85,7 +86,7 @@ async function endEvent(ctx: Ctx, core: EventsCore, event: EventRow, busy: numbe
     const starts = nextRepeat(rule, Math.max(event.series_at ?? event.starts_at, event.starts_at, Date.now()), zone);
     const { guild_id: _guild, id: _id, ...copy } = event;
     const next = await insertEvent(ctx, event.guild_id, {
-      ...copy, message_id: null, series_at: null, series_zone: null, zone, starts_at: starts, ends_at: starts + (event.ends_at - event.starts_at), state: "scheduled", card_gone: 0, next_id: null, next_step: null, next_at: null, created_at: Date.now(), updated_at: Date.now(),
+      ...copy, message_id: null, series_at: null, series_zone: null, series_len: null, zone, starts_at: starts, ends_at: starts + (event.series_len ?? event.ends_at - event.starts_at), state: "scheduled", card_gone: 0, next_id: null, next_step: null, next_at: null, created_at: Date.now(), updated_at: Date.now(),
     });
     const posted = await postNext(ctx, core, (await getEvent(ctx, event.guild_id, next))!);
     if (posted === "busy") {
@@ -101,7 +102,7 @@ async function endEvent(ctx: Ctx, core: EventsCore, event: EventRow, busy: numbe
 }
 
 /** Post a weekly event's next card and arm it. Refused: it waits paused, and the host is told (Resume, or /settings' Recheck). */
-async function postNext(ctx: Ctx, core: EventsCore, event: EventRow): Promise<"ok" | "busy" | "refused"> {
+async function postNext(ctx: Ctx, core: EventsCore, event: EventRow): Promise<string> {
   const pingRole = pingRoleOf(await core.settings(event.guild_id));
   const sent = await postTo(core, { guild: event.guild_id, channel: event.channel_id, purpose: `event-${event.id}` }, eventCard(event, [], { role: event.ping_role ? pingRole : null }));
   if (sent.ok) {
@@ -113,7 +114,7 @@ async function postNext(ctx: Ctx, core: EventsCore, event: EventRow): Promise<"o
   if (sent.problem === "busy") return "busy";
   await patchEvent(ctx, event.guild_id, event.id, { state: "paused" });
   await alertHost(ctx, core, event, TEXT.seriesPaused, sent.problem, [row(button(`events:h:${event.id}:resume`, TEXT.resume, "primary"))]);
-  return "refused";
+  return sent.problem;
 }
 
 /** Resume a paused series (the host's Resume, /settings' Recheck): its card posted once the channel works. What to say. */
@@ -123,7 +124,7 @@ export async function resumeEvent(ctx: Ctx, core: EventsCore, guild: string, id:
   const check = await checkChannel(ctx, core, guild, event.channel_id, true);
   if (!passes(check)) {
     if (check === "busy") await core.timers.set({ guild, kind: "resume", key: String(id), when: 60_000 });
-    return checkLine(check, event.channel_id);
+    return checkLine(check, event.channel_id, TEXT.checkRetry);
   }
   const rule = ruleOf(event);
   if (rule && event.starts_at <= Date.now()) {
@@ -133,12 +134,13 @@ export async function resumeEvent(ctx: Ctx, core: EventsCore, guild: string, id:
     event.ends_at = event.starts_at + length;
     await patchEvent(ctx, guild, id, { starts_at: event.starts_at, ends_at: event.ends_at });
   }
+  await core.problem(guild, `event-${id}`, null);
   const result = await postNext(ctx, core, event);
   if (result === "busy") {
     await core.timers.set({ guild, kind: "resume", key: String(id), when: 60_000 });
-    return TEXT.wait;
+    return TEXT.busyLater;
   }
-  if (result !== "ok") return TEXT.reasons.other!;
+  if (result !== "ok") return TEXT.reasons[result] ?? TEXT.reasons.other!;
   const posted = (await getEvent(ctx, guild, id))!;
   return say(TEXT.eventUp, { id, channel: channelMention(posted.channel_id), link: jump(guild, posted.channel_id, posted.message_id!) });
 }
@@ -169,7 +171,7 @@ export async function repostEvent(ctx: Ctx, core: EventsCore, event: EventRow, q
     if (sent.problem === "busy") {
       if (queued) throw new Error(`slow down: ${sent.text}`);
       await core.queue.add(event.guild_id, "repost", [{ id: event.id }], "send");
-      return TEXT.wait;
+      return TEXT.busyLater;
     }
     return `⚠️ ${sent.text}`;
   }

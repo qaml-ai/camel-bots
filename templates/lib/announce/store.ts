@@ -83,9 +83,9 @@ export async function countRows(ctx: Ctx, count: string, ...params: SqlValue[]):
 
 export async function saveDraft(ctx: Ctx, guild: string, user: string, data: object): Promise<number> {
   const [row] = await ctx.sql.query<{ id: number }>(
-    `insert into announce_drafts (guild_id, user_id, id, data, expires_at) values (?, ?, (select coalesce(max(id), 0) + 1 from announce_drafts where guild_id = ?), ?, ?)
+    `insert into announce_drafts (guild_id, user_id, id, data, expires_at) values (?, ?, ?, ?, ?)
      on conflict (guild_id, user_id) do update set id = excluded.id, data = excluded.data, expires_at = excluded.expires_at returning id`,
-    guild, user, guild, JSON.stringify(data), Date.now() + 86_400_000,
+    guild, user, Date.now(), JSON.stringify(data), Date.now() + 86_400_000,
   );
   return row!.id;
 }

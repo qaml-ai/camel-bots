@@ -34,7 +34,7 @@ export async function remindCommand(event: CommandEvent, ctx: Ctx, core: Announc
   }
   if ("error" in read) {
     const words: Record<string, string> = { unknown: TEXT.unclearRemind, month: TEXT.month, far: TEXT.farRemind, often: TEXT.oftenRemind };
-    return void (await answer(read.error === "past" && read.suggest ? say(TEXT.past, { when: timestamp(read.suggest, "F") }) : words[read.error] ?? read.text));
+    return void (await answer(read.error === "past" && read.suggest ? say(TEXT.past, { when: timestamp(read.suggest, "F") }) + " Type it that way to use it." : words[read.error] ?? read.text));
   }
   if (read.ambiguous) read = await settleHalf(ctx, typed, what, zone, read);
   // Where it can arrive: here, else the reminders channel, else nowhere (a DM needs DMS).
@@ -42,12 +42,12 @@ export async function remindCommand(event: CommandEvent, ctx: Ctx, core: Announc
   let channel = event.channel;
   if (!dm) {
     const check = await checkChannel(ctx, core, guild, channel);
-    if (check === "busy") return void (await answer(checkLine(check, channel)));
+    if (check === "busy") return void (await answer(checkLine(check, channel, TEXT.checkLater)));
     if (!passes(check)) {
       const fallback = settings.reminderChannel;
       if (!fallback || fallback === channel) return void (await answer(TEXT.cantRemindHere));
       const other = await checkChannel(ctx, core, guild, fallback);
-      if (other === "busy") return void (await answer(checkLine(other, fallback)));
+      if (other === "busy") return void (await answer(checkLine(other, fallback, TEXT.checkLater)));
       if (!passes(other)) return void (await answer(TEXT.cantRemindHere));
       channel = fallback;
     }

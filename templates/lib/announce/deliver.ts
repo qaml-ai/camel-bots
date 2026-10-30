@@ -25,7 +25,10 @@ export async function postTo(core: AnnounceCore, to: PostTarget, message: Messag
 }
 
 /** A post's name in alerts and lists: its title, or its first words. */
-export const postName = (post: { title: string; body: string }) => post.title || variantsOf(post.body)[0]!.replace(/\s+/g, " ").slice(0, 40);
+export const postName = (post: { title: string; body: string }) => {
+  const name = post.title || variantsOf(post.body)[0]!.replace(/\s+/g, " ").slice(0, 40);
+  return name.replace(/<@&\d+>/g, "@role");
+};
 
 /** What a post's timer carries: the occurrence it is for, and (a try again) the time the post's retry_at says. */
 export type PostTimerData = { at: number; retry?: number; busy?: number };
@@ -71,7 +74,7 @@ export async function sendPost(ctx: Ctx, core: AnnounceCore, post: PostRow, at: 
 export async function recordSent(ctx: Ctx, core: AnnounceCore, post: PostRow, id: string): Promise<void> {
   await patch(ctx, "announce_posts", post.guild_id, post.id, {
     fails: 0, retry_at: null, retry_for: null, reason: "", posts: post.posts + 1, variant: post.variant + 1, last_at: Date.now(), last_message_id: id, last_channel_id: post.channel_id,
-    alert_id: null, alert_channel_id: null, ...(post.rule === null ? { state: "sent", next_at: null } : {}),
+    missed_at: null, alert_id: null, alert_channel_id: null, ...(post.rule === null ? { state: "sent", next_at: null } : {}),
   });
   // Edited without its buttons (a missed one-off's Post now goes); the next failure sends a new alert, which notifies.
   if (post.alert_id) await editAlert(ctx, core, post, card({ text: say(TEXT.alertWorked, { id: post.id, channel: channelMention(post.channel_id) }), color: COLORS.good }), true);
@@ -196,6 +199,13 @@ async function editAlert(ctx: Ctx, core: AnnounceCore, post: PostRow, message: M
   }
 }
 
+/** A person changed the post: close its old alert without leaving live buttons. */
+export async function closeAlert(ctx: Ctx, core: AnnounceCore, post: PostRow): Promise<void> {
+  if (!post.alert_id) return;
+  await patch(ctx, "announce_posts", post.guild_id, post.id, { alert_id: null, alert_channel_id: null });
+  await editAlert(ctx, core, post, card({ text: say(TEXT.alertClosed, { id: post.id }), color: COLORS.muted }), true);
+}
+
 /** Post it now (staff's button, the composer's Post now): counted when it goes out; a refusal is said to the person, not retried. */
 export async function postNow(ctx: Ctx, core: AnnounceCore, post: PostRow, queued = false): Promise<PostResult> {
   const sent = await sendPost(ctx, core, post, Date.now());
@@ -218,13 +228,14 @@ export async function resumePost(ctx: Ctx, core: AnnounceCore, post: PostRow): P
   const check = await checkChannel(ctx, core, post.guild_id, post.channel_id, true);
   if (check === "busy") {
     await core.timers.set({ guild: post.guild_id, kind: "resume", key: String(post.id), when: 60_000 });
-    return { ok: false, text: say(TEXT.checkBusy, { channel: channelMention(post.channel_id) }) };
+    return { ok: false, text: say(TEXT.checkRetry, { channel: channelMention(post.channel_id) }) };
   }
   const rule = ruleOf(post);
   if (!passes(check) || !rule) {
     if (!passes(check)) await patch(ctx, "announce_posts", post.guild_id, post.id, { reason: check });
     return { ok: false, text: say(TEXT.pausedReason, { when: timestamp(post.updated_at, "R"), reason: reasonText(passes(check) ? post.reason : check, post.channel_id) }) };
   }
+  await closeAlert(ctx, core, post);
   const next = nextRepeat(rule, Date.now(), post.zone);
   // The old alert is done with: a later failure sends a new one, which notifies staff.
   await patch(ctx, "announce_posts", post.guild_id, post.id, { state: "scheduled", fails: 0, retry_at: null, retry_for: null, next_at: next, reason: "", alert_id: null, alert_channel_id: null, updated_at: Date.now() });

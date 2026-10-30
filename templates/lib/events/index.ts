@@ -88,10 +88,10 @@ export default defineModule({
     if (!ROLE_PINGS || !role || EVERYONE) return "";
     try {
       const found = (await ctx.discord.listRoles(guild)).find(entry => entry.id === role);
-      return found && !found.mentionable ? TEXT.roleNotMentionable.replace("{role}", "the selected role") : "";
+      return found && !found.mentionable ? TEXT.roleNotMentionable : "";
     } catch (error) {
       if (isBusy(error)) throw error;
-      return TEXT.roleMaybe.replace("{role}", "the selected role");
+      return TEXT.roleMaybe;
     }
   },
 });

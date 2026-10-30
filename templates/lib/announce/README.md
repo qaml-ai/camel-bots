@@ -55,7 +55,7 @@ look (a card or a plain message). The time zone is core's (General page); the co
    asked for Mention Everyone).
 3. "Send reminders by DM": `DMS = true` in config.ts (adds the `privately` option; servers are asked for Manage Messages).
 4. "Our time zone is X": `/settings` > General. A zone not in the select: typed in the time ("9am UTC+3:30"), or added
-   to `ZONES` in views.ts.
+   to `ZONES` in core's panel.ts.
 5. "Change what the reminder says", any words, or translating the bot: `TEXT` in config.ts.
 6. "A random fact each day": `CODE_POSTS` with `texts: [...]` (the variants) and `ROTATION = "random"`; or staff write
    them in one post, separated by lines of `---`.

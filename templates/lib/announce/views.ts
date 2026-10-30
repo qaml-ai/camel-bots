@@ -4,7 +4,7 @@
 import type { Button, InteractionEvent, Ctx, LayoutComponent, LayoutContainer, Message, PickerSelect, Row } from "camel-bots";
 import { COLORS, fillTemplate, fitText, joinList, userMention, zonedParts, type Repeat } from "../core/index.ts";
 import { ZONES } from "../core/panel.ts";
-import { ROLE_PINGS, ROTATION, TEXT } from "./config.ts";
+import { EVERYONE, ROLE_PINGS, ROTATION, TEXT } from "./config.ts";
 
 export const say = (text: string, values: Record<string, string | number> = {}) => fillTemplate(text, values);
 export const button = (customId: string, label: string, style: Button["style"] = "secondary", extra: Partial<Button> = {}): Button => ({ type: "button", customId, label: fitText(label, 80), style, ...extra });
@@ -73,7 +73,10 @@ export function postMessage(look: PostLook, at: number, count: number): Message 
   const index = ROTATION === "random" ? Math.floor(Math.random() * variants.length) : look.variant % variants.length;
   const parts = zonedParts(at, look.zone);
   const date = new Intl.DateTimeFormat("en-US", { timeZone: look.zone, weekday: "long", month: "long", day: "numeric" }).format(at);
-  const quiet = (text: string) => !ROLE_PINGS || look.preview ? text.replace(/<@&\d+>/g, "@role") : text;
+  const quiet = (text: string) => {
+    const roles = !ROLE_PINGS || look.preview ? text.replace(/<@&\d+>/g, "@role") : text;
+    return !EVERYONE || look.preview ? roles.replace(/@(everyone|here)\b/g, "@\u200b$1") : roles;
+  };
   const text = quiet(say(variants[index]!, { date, time: clockText(`${parts.hour}:${parts.minute}`), count }));
   const title = quiet(look.title);
   const role = look.role ? `<@&${look.role}>` : "";

@@ -3,6 +3,7 @@
 // each reader's own zone. Change the card's colours and lines in eventCard.
 import type { Button, Ctx, InteractionEvent, Message, PickerSelect, Row } from "camel-bots";
 import { COLORS, channelMention, errorText, isBusy, fillTemplate, fitText, joinList, plural, timestamp, userMention, type PostResult, type PostTarget, type Repeat } from "../core/index.ts";
+import { ZONES } from "../core/panel.ts";
 import { classifyRefusal } from "../core/post.ts";
 import { ALERTS_PER_HOUR, TEXT } from "./config.ts";
 import type { EventsCore } from "./settings.ts";
@@ -18,6 +19,7 @@ export async function postTo(core: EventsCore, to: PostTarget, message: Message)
   return sent;
 }
 
+export const quietTitle = (text: string) => text.replace(/<@&\d+>/g, "@role");
 export const say = (text: string, values: Record<string, string | number> = {}) => fillTemplate(text, values);
 export const button = (customId: string, label: string, style: Button["style"] = "secondary", extra: Partial<Button> = {}): Button => ({ type: "button", customId, label: fitText(label, 80), style, ...extra });
 /** A row of the components given, leaving out those that are false or empty (a button only some cards have). */
@@ -55,19 +57,9 @@ function lengthText(ms: number): string {
   return [hours ? plural(hours, "hour") : "", minutes ? plural(minutes, "minute") : ""].filter(Boolean).join(" ");
 }
 
-/** The zones people pick from, labelled with the places people know (events.md §5.5); the value is its IANA name. */
-const ZONES = [
-  "UTC|UTC", "Pacific/Honolulu|Honolulu", "America/Anchorage|Anchorage", "America/Los_Angeles|Los Angeles", "America/Denver|Denver", "America/Chicago|Chicago",
-  "America/New_York|New York", "America/Mexico_City|Mexico City", "America/Bogota|Bogotá and Lima", "America/Sao_Paulo|São Paulo and Brasília",
-  "America/Argentina/Buenos_Aires|Buenos Aires", "Europe/London|London and Lisbon", "Europe/Paris|Paris, Berlin and Madrid", "Europe/Athens|Athens, Helsinki and Kyiv",
-  "Europe/Istanbul|Istanbul", "Europe/Moscow|Moscow", "Asia/Riyadh|Riyadh", "Asia/Dubai|Dubai", "Asia/Karachi|Karachi", "Asia/Kolkata|India",
-  "Asia/Bangkok|Bangkok and Jakarta", "Asia/Shanghai|China, Singapore and Manila", "Asia/Tokyo|Tokyo and Seoul", "Australia/Sydney|Sydney", "Pacific/Auckland|Auckland",
-];
-
 /** The time zone select: each zone with its time now ("New York · 3:15 PM"), so people pick the clock they see. */
 export function zoneSelect(customId: string): Row {
-  const options = ZONES.map(zone => {
-    const [value, label] = zone.split("|") as [string, string];
+  const options = ZONES.map(([value, label]) => {
     return { value, label: `${label} · ${new Intl.DateTimeFormat("en-US", { timeZone: value, hour: "numeric", minute: "2-digit" }).format(Date.now())}` };
   });
   return row({ type: "select", customId, placeholder: TEXT.pickZone, options });
@@ -119,16 +111,17 @@ export function eventCard(event: EventRow, people: readonly Rsvp[], options: Car
     : [button(`${id}:going`, TEXT.goingButton, "success"), button(`${id}:maybe`, TEXT.maybeButton), button(`${id}:no`, TEXT.noButton), button(`${id}:who`, TEXT.whoButton)];
   const link: Button | null = linked && !over ? { type: "button", url: linked.link, label: TEXT.discordEvent, style: "link" } : null;
   const remind = event.remind === "none" ? "" : say(TEXT.remindPart, { remind: (TEXT.remindChoices[event.remind] ?? "").toLowerCase() });
-  const footer = say(TEXT.footer, { host: mentions ? userMention(event.host_id) : "the host", weekly: event.rule ? TEXT.weekly : "", remind, id: event.id });
+  const footer = say(TEXT.footer, { host: event.host_name || "the host", weekly: event.rule ? TEXT.weekly : "", remind, id: event.id });
+  const shownFooter = options.preview ? footer.replace(/ · Event #0$/, "") : footer;
   return {
     layout: [{
       type: "container", accentColor: over || cancelled ? COLORS.muted : event.state === "live" ? COLORS.good : COLORS.brand, components: [
         ...(options.role ? [{ type: "text" as const, content: `<@&${options.role}>` }] : []),
         { type: "text", content: fitText(about.filter(Boolean).join("\n"), 1_500) },
         { type: "separator" },
-        { type: "text", content: fitText(signups.join("\n") || TEXT.nobody, 2_000) },
+        { type: "text", content: fitText([signups.join("\n") || TEXT.nobody, !going.length && event.spots ? say(TEXT.spots, { count: event.spots }) : ""].filter(Boolean).join("\n"), 2_000) },
         row(...buttons.map(found => (options.preview ? { ...found, disabled: true } : found)), link),
-        { type: "text", content: footer },
+        { type: "text", content: shownFooter },
       ],
     }],
   };
@@ -143,16 +136,18 @@ export type Check = "ok" | "busy" | "not_added" | "no_access" | "gone";
 export async function checkChannel(ctx: Ctx, core: EventsCore, guild: string, channel: string, fresh = false): Promise<Check> {
   const [kept] = fresh ? [] : await ctx.sql.query<{ result: Check; at: number }>("select result, at from events_checks where guild_id = ? and channel_id = ?", guild, channel);
   if (kept && kept.at > Date.now() - 600_000) return kept.result;
-  let result: Check = "ok";
+  let result: Check = "ok", busy = false;
   try {
     await ctx.discord.fetchMessages(channel, { limit: 1 });
   } catch (error) {
-    const kind = isBusy(error) ? "busy" : classifyRefusal(errorText(error));
+    const said = errorText(error);
+    busy = isBusy(error) || classifyRefusal(said) === "busy";
+    const kind = busy ? "busy" : classifyRefusal(said);
     result = kind === "not_added" || kind === "no_access" || kind === "gone" ? kind : "busy";
   }
   // A busy answer proves nothing either way: it isn't kept, and an older answer it replaces goes.
   if (result === "busy") {
-    await core.timers.set({ guild, kind: "check", key: channel, when: 60_000 });
+    if (busy) await core.timers.set({ guild, kind: "check", key: channel, when: 60_000 });
     await ctx.sql.exec("delete from events_checks where guild_id = ? and channel_id = ?", guild, channel);
   } else await ctx.sql.exec("insert into events_checks (guild_id, channel_id, result, at) values (?, ?, ?, ?) on conflict (guild_id, channel_id) do update set result = excluded.result, at = excluded.at", guild, channel, result, Date.now());
   return result;
@@ -161,8 +156,8 @@ export async function checkChannel(ctx: Ctx, core: EventsCore, guild: string, ch
 export const passes = (check: Check) => check === "ok";
 
 /** The line a preview shows for a check: what's wrong and how to fix it, or that it's fine. */
-export function checkLine(check: Check, channel: string): string {
-  const lines: Record<Check, string> = { ok: TEXT.canPost, busy: TEXT.checkBusy, not_added: TEXT.notAdded, no_access: TEXT.noAccess, gone: TEXT.channelGone };
+export function checkLine(check: Check, channel: string, busyText: string = TEXT.checkBusy): string {
+  const lines: Record<Check, string> = { ok: TEXT.canPost, busy: busyText, not_added: TEXT.notAdded, no_access: TEXT.noAccess, gone: TEXT.channelGone };
   return say(lines[check], { channel: channelMention(channel) });
 }
 

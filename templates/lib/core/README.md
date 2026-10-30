@@ -87,7 +87,7 @@ channel and role ones may say what `empty` means.
 - `/settings` (Manage Server, private) shows a page per module: pickers start on the current values, toggles flip,
   numbers, times and text open a form. Problems (below) show at the top of their module's page with a Recheck button.
 - **General** (core's page) holds what the whole server shares, shown when a module uses it: the staff roles
-  (`core.staffRoles(guild)`) and the time zone (`await core.timezone(guild)`, "UTC" until set; staff pick one of 24
+  (`core.staffRoles(guild)`) and the time zone (`await core.timezone(guild)`, "UTC" until set; staff pick one of 25
   common zones, each with its time now, or type any zone or city). A module's own setup may set them with
   `await core.setGeneral(guild, "timezone" | "staffRoles", value)` (checked as /settings checks it; every other
   module's settingsChanged hears it): call it only for staff.
@@ -167,6 +167,8 @@ An event has 30 s. `core.timeLeft()` is what is left of it (6 s kept back to ans
 continue from a timer or the queue.
 
 ## Platform calls
+
+An event may make 200 Discord actions, and a read such as `core.member` counts, so a loop over members stops well before that.
 
 An event may make 1,000 platform calls, and past that it fails with "Codemode tool call limit exceeded" and every write
 it made is undone. Every `ctx.sql` query or exec, Discord call, `ctx.ai`, `ctx.decide`, `ctx.fetch`, agent send, and so

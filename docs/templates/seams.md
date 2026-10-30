@@ -247,7 +247,7 @@ Economy listens to `trivia:points`, `leveling:level-up` and `tickets:closed`. It
 
 | Event | Data | Emitted by | Listens |
 |---|---|---|---|
-| `events:going` | `{ guild, event, title, user, name }` | events, when someone presses Going (not a repeat press, not a waiting-list move) | nobody by default |
+| `events:going` | `{ guild, event, title, user, name }` | events, when someone presses Going (not a repeat press, not going → maybe → going, not a waiting-list move) | nobody by default |
 | `events:started` | `{ guild, event, title, going }` (`going`: user ids) | events, at an event's start | nobody by default (leveling or economy rewards go in `custom`) |
 
 **Welcome**
@@ -453,7 +453,7 @@ checks this table before naming a command.
 | Order staff | tickets, store | Tickets' Order team (else Ticket staff) on the Tickets page. |
 | Verified role, join roles, menus | verification, welcome | Join roles and menus refuse the Verified role and leveling's reward roles. |
 | Log channels | every module with one | Each has its own setting. Two may name the same channel. The server log is logs'; moderation's setup picks it through `logs:use-channel`. |
-| The `moderation` queue lane | moderation, verification, welcome, leveling, applications | Shared, 25 a minute. Welcome holds join roles during a raid so moderation's raid timeouts go first. |
+| The `moderation` queue lane | moderation, verification, welcome, applications | Shared, 25 a minute. Welcome holds join roles during a raid so moderation's raid timeouts go first. |
 | Nicknames | roblox (`NICKNAMES`), roster (`NICKNAMES`) | With roblox's on, it is the bot's only nickname writer: roster's stays off, and its callsign reaches the name through `{callsign}`. |
 | Roblox accounts | roblox, verification, rp-community | roblox's, from camel's link page. Others read `account`, `namesOf`, `check` and `discordOf`, never its tables. |
 | The gate with Roblox | roblox, verification | With verification, its Verified role opens the server and roblox gives Roblox roles only to verified members; roblox's Role for linked members and panel are hidden. Alone, roblox's Role for linked members. |
@@ -490,8 +490,8 @@ for more. `roles` (Manage Roles) is for giving and taking roles, never for staff
 | counting | `history` | timeouts for wrecking a count: `moderation` |
 | dice | nothing | |
 | voice | `listen`, `speak` | `TALKS = false`: no `speak` |
-| announce | `history`, `mentionRoles` (`ROLE_PINGS`, on) | `DMS`: `messages`; `EVERYONE`: `mentionEveryone` |
-| events | `history`, `mentionRoles` (`ROLE_PINGS`, on) | `EVERYONE`: `mentionEveryone` |
+| announce | `history` | `ROLE_PINGS`: `mentionRoles` (off); `DMS`: `messages`; `EVERYONE`: `mentionEveryone` |
+| events | `history` | `ROLE_PINGS`: `mentionRoles` (off); `EVERYONE`: `mentionEveryone` |
 | roster | `roles`, `members` | `NICKNAMES`: `moderation` |
 | shifts (the on-duty role), discipline (suspension roles) | `roles` | `DM_NOTICES`: `messages` |
 | sessions | nothing (hosts are checked with `fetchMember`, no flag) | |

@@ -5,7 +5,7 @@ import type { Ctx } from "camel-bots";
 import { channelMention, isBusy, parseWhen, userMention, type Sweep } from "../core/index.ts";
 import { CODE_POSTS, DEFAULT_TIME, TEXT } from "./config.ts";
 import type { AnnounceCore } from "./settings.ts";
-import { getRow, insertRow, patch, type PostRow } from "./store.ts";
+import { deleteRow, getRow, insertRow, patch, type PostRow } from "./store.ts";
 import { checkChannel, passes } from "./channels.ts";
 import { LOST_TIMER, mendPost, postAlert, setPostTimer } from "./deliver.ts";
 import { pictureOK } from "./composer.ts";
@@ -80,6 +80,15 @@ async function codePosts(ctx: Ctx, core: AnnounceCore, after: number, again: (af
       const text = say(TEXT.alertPaused, { author: userMention(owner), id, name: code.title || code.key, channel: channelMention(code.channel), reason: TEXT.reasons[check] ?? TEXT.reasons.other! });
       await postAlert(ctx, core, (await getRow<PostRow>(ctx, "announce_posts", code.guild, id))!, text, [row(button(`announce:a:${id}:resume`, TEXT.resume, "primary"))]);
     }
+  }
+  const kept = new Set(CODE_POSTS.map(code => `${code.guild}:${code.key}`));
+  const rows = await ctx.sql.query<Pick<PostRow, "id" | "guild_id" | "code_key">>("select id, guild_id, code_key from announce_posts where code_key is not null");
+  for (const post of rows) {
+    if (kept.has(`${post.guild_id}:${post.code_key}`)) continue;
+    if (core.callsLeft() < 70 || core.timeLeft() < 3_000) { await again(CODE_POSTS.length); return false; }
+    await deleteRow(ctx, "announce_posts", post.guild_id, post.id);
+    await core.timers.cancel({ guild: post.guild_id, kind: "post", key: String(post.id) });
+    await core.problem(post.guild_id, `post-${post.id}`, null);
   }
   return true;
 }

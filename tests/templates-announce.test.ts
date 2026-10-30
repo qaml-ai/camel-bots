@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
-import { assembleTemplate } from "../src/templates/assemble.ts";
+import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { nextRepeat, zonedParts } from "../templates/lib/core/time.ts";
 import { parseWhen } from "../templates/lib/core/when.ts";
@@ -186,7 +186,7 @@ test("9. Resume on the alert: the author may (checked, the next one set, post()'
     await pausedPost(rig);
     const alert = rig.runs.flatMap(run => sends(run, ALERTS))[0]!.id;
     const refused = await rig.click("announce:a:1:resume", { messageId: alert, channel: ALERTS, user: cy });
-    assert.equal(says(refused), "Only <@300000000000000001> or the server's staff can do that here. Staff can also use `/posts`.");
+    assert.equal(says(refused), "Only <@300000000000000001> or the server's staff can change this post. The server's owner picks staff roles in /settings.");
     rig.refuse.delete(NEWS);
     const resumed = await rig.click("announce:a:1:resume", { messageId: alert, channel: ALERTS, user: ada });
     assert.match(says(resumed), /^Resumed\. Next post <t:\d+:R>\.\n-# If the bot still can't send there, it pauses again and tells you\.$/);
@@ -492,7 +492,7 @@ test("Ping a role: a post pings the server's role at its top (the manifest asks 
     assert.equal(rig.version.manifest.mentionRoles, true);
     setSettings(rig, "announce", { pingRole: IDS.roleA });
     const preview = await compose(rig, { text: "Patch notes" });
-    assert.match(says(preview.run), /📣 Pings the selected role\./);
+    assert.match(says(preview.run), /📣 Pings the role set in \/settings\./);
     assert.ok(components(lastMessage(preview.run)).some(component => component.label === "📣 Role ping: On"));
     const posted = await press(rig, preview, "send");
     assert.match(textOf(sends(posted, IDS.general)[0]!.message), /^<@&400000000000000001>\n/);
@@ -503,7 +503,7 @@ test("Ping a role: a post pings the server's role at its top (the manifest asks 
     // This bot can't read roles (no `roles` or `moderation`), so the page says when the role is pinged.
     const settings = await rig.command("settings");
     const page = await rig.click("core:s:go", { messageId: rig.lastMessageId(settings), values: ["announce"] });
-    assert.match(says(page), /the selected role is pinged only if the server lets everyone mention it/);
+    assert.match(says(page), /The selected role is pinged only if the server lets everyone mention it/);
   } finally { rig.close(); }
 });
 
@@ -618,7 +618,7 @@ test("10. Role pings default off: hidden setting and toggle, quiet copy, no role
     assert.notEqual(rig.version.manifest.mentionRoles, true);
     setSettings(rig, "announce", { pingRole: IDS.roleA });
     const preview = await compose(rig, { text: `Hello <@&${IDS.roleA}>` });
-    assert.match(says(preview.run), /Role mentions show, but don't notify anyone/);
+    assert.match(says(preview.run), /Role mentions show as @role and don't notify anyone/);
     assert.doesNotMatch(says(preview.run), /Role mentions in the text ping|📣 Pings/);
     assert.ok(!components(lastMessage(preview.run)).some(c => /:role$/.test(String(c.customId))));
     const posted = await press(rig, preview, "send"); ok(posted); assert.equal(post(rig)!.ping_role, 0);
@@ -652,7 +652,7 @@ test("13. Pictures must be web URLs before a draft, scheduled edit or sent-messa
     for (const picture of ["javascript:alert(1)", "https://", "https://bad host/a.png", "https://host:99999/x", "http://999.999.999.999/x", "http://09.1.1.1/x", "https://example.1/x"]) {
       const run = await rig.click("post", { modal: "announce-post", fields: { text: "Picture", picture } }); ok(run);
       assert.match(says(run), /picture link must be a web address/); assert.equal(post(rig), undefined);
-      assert.equal(rig.query("select * from announce_drafts").length, 0);
+      assert.equal(rig.query("select * from announce_drafts").length, 1);
     }
     await schedule(rig, { text: "Picture", when: "tomorrow 9am", picture: "https://example.com/a.png" });
     for (const action of ["change", "edit"]) {
@@ -782,8 +782,252 @@ test("A busy channel check on a sent post's panel never says the bot is not adde
     rig.exec("delete from announce_checks");
     rig.refusals.set("fetchMessages", "slow down: channel check");
     const panel = await rig.click("announce:pick", { values: ["1"] }); ok(panel);
-    assert.match(says(panel), /Press Check again in a minute/);
+    assert.match(says(panel), /Try again in a minute/);
     assert.doesNotMatch(says(panel), /isn't added/);
     assert.ok(timer(rig, "check", IDS.general));
+  } finally { rig.close(); }
+});
+
+test("Review B2. Removing code entries removes live and deleted rows, timers and problems", { skip }, async () => {
+  const { files } = await assembleTemplate(["announce"]);
+  const config = files["lib/announce/config.ts"]!;
+  files["lib/announce/config.ts"] = config.replace(/(export const CODE_POSTS[^\n]*= )\[\];/,
+    `$1[{ key: "morning", guild: "${G}", channel: "${NEWS}", when: "every day 8am", text: "Morning" }, { key: "deleted", guild: "${G}", channel: "${NEWS}", when: "every day 9am", text: "Later" }];`);
+  const rig = await start(files);
+  try {
+    ok(await rig.schedule("core:sweep")); assert.equal(rig.query("select * from announce_posts").length, 2);
+    ok(await rig.click("announce:p:2:delete-yes")); assert.equal(post(rig, 2)!.state, "deleted");
+    rig.refuse.set(NEWS, "Missing Permissions (50013)"); ok(await rig.click("announce:p:1:now"));
+    assert.equal(rig.query("select * from core_problems where purpose = 'post-1'").length, 1);
+    files["lib/announce/config.ts"] = config; await rig.update(files); ok(await rig.schedule("core:sweep"));
+    assert.deepEqual(rig.query("select * from announce_posts"), []);
+    assert.deepEqual(rig.query("select * from core_timers where module = 'announce' and kind = 'post'"), []);
+    assert.deepEqual(rig.query("select * from core_problems where module = 'announce' and purpose like 'post-%'"), []);
+  } finally { rig.close(); }
+});
+
+test("Review S6. A pause by hand has its own card and list copy without failure warnings or a next time", { skip }, async () => {
+  const rig = await start();
+  try {
+    await schedule(rig, { text: "Daily", when: "every day 9am" });
+    const paused = await rig.click("announce:p:1:pause"); ok(paused);
+    assert.match(says(paused), /⏸️ Paused <t:\d+:R>\. It won't post until someone presses Resume\./);
+    assert.doesNotMatch(says(paused), /Discord said| · next |⚠️ 1 post/);
+    const list = await rig.command("posts"); ok(list);
+    assert.match(says(list), /Daily\*\*.* · Paused\./); assert.doesNotMatch(says(list), /Discord said|⚠️ 1 post/);
+    assert.doesNotMatch(says((await compose(rig, { text: "Another" })).run), /⚠️ 1 post/);
+  } finally { rig.close(); }
+});
+
+test("Review S7, S17. Missed cards explain downtime and Recheck directs missed or failed posts to Post now", { skip }, async () => {
+  const rig = await start();
+  try {
+    setSettings(rig, "announce", { alertChannel: ALERTS });
+    await schedule(rig, { text: "Late", when: "tomorrow 9am" }, NEWS);
+    const past = Date.now() - 3 * 3_600_000;
+    rig.exec("update announce_posts set next_at = ? where id = 1", past);
+    rig.exec("update core_timers set data = ? where module = 'announce' and kind = 'post'", JSON.stringify({ at: past }));
+    await fire(rig, "post", "1"); assert.equal(post(rig)!.state, "missed");
+    const card = await rig.click("announce:pick", { values: ["1"] }); ok(card);
+    assert.match(says(card), /⚠️ Missed <t:\d+:R>\. The bot couldn't run then, so it wasn't posted late\./);
+    assert.doesNotMatch(says(card), /Discord said/);
+    for (const state of ["missed", "failed"]) {
+      rig.exec("update announce_posts set state = ? where id = 1", state);
+      const check = await rig.click("core:s:recheck:announce:post-1"); ok(check);
+      assert.match(says(check), /This post has stopped trying\. Use Post now in \/posts to send it\./);
+      assert.equal(timer(rig, "post", "1"), undefined);
+    }
+  } finally { rig.close(); }
+});
+
+for (const action of ["change", "pause", "resume", "delete-yes"]) {
+  test(`Review S8. ${action} closes the old alert without buttons and clears both ids`, { skip }, async () => {
+    const rig = await start();
+    try {
+      setSettings(rig, "announce", { alertChannel: ALERTS });
+      await schedule(rig, { text: "Daily", when: "every day 9am" }, NEWS);
+      rig.refuse.set(NEWS, "Missing Permissions (50013)");
+      const alert = sends(await fire(rig, "post", "1"), ALERTS)[0]!;
+      if (action === "resume") rig.exec("update announce_posts set state = 'paused' where id = 1");
+      const changed = await rig.click(`announce:p:1:${action}`, { fields: { when: "every day 10am" } }); ok(changed);
+      const closed = edits(changed).find(e => e.messageId === alert.id)!;
+      assert.ok(closed); assert.equal(textOf(closed.message), "Post #1 was changed, so this alert is closed."); assert.deepEqual(components(closed.message), []);
+      if (action !== "delete-yes") {
+        assert.equal(post(rig)!.alert_id, null); assert.equal(post(rig)!.alert_channel_id, null);
+        const stale = await rig.click("announce:a:1:now", { messageId: alert.id }); ok(stale);
+        assert.equal(says(stale), "Post #1 was changed, so this alert is closed."); assert.equal(sends(stale).length, 0);
+        if (action !== "pause") {
+          const next = await fire(rig, "post", "1");
+          assert.equal(sends(next, ALERTS).length, 1, "the next refusal notifies with a new alert");
+          assert.equal(edits(next).filter(e => e.messageId === alert.id).length, 0);
+        }
+      } else assert.equal(post(rig), undefined);
+    } finally { rig.close(); }
+  });
+}
+
+test("Review S9. Copy the text keeps all 3,000 characters and the closing fence in drafts and saved posts", { skip }, async () => {
+  const rig = await start();
+  try {
+    const text = "abcde ".repeat(500).trim();
+    const draft = await compose(rig, { text, when: "tomorrow 9am" });
+    const copied = await press(rig, draft, "copy"); ok(copied);
+    assert.ok(says(copied).endsWith(`\n\`\`\`\n${text}\n\`\`\``)); assert.equal((lastMessage(copied) as { ephemeral: boolean }).ephemeral, true);
+    ok(await press(rig, draft, "send"));
+    const saved = await rig.click("announce:p:1:copy"); ok(saved); assert.ok(says(saved).endsWith(`\n\`\`\`\n${text}\n\`\`\``));
+  } finally { rig.close(); }
+});
+
+test("Review S10, N9. A bad picture keeps the other fields through every edit; underscores and non-Latin hosts work", { skip }, async () => {
+  const rig = await start();
+  try {
+    const draft = await compose(rig, { text: "Keep the whole announcement", title: "Title", when: "tomorrow 9am", picture: "imgur.com/typo" });
+    assert.match(says(draft.run), /Keep the whole announcement/); assert.match(says(draft.run), /picture link must be a web address that starts with https\./);
+    assert.equal(JSON.parse(String(rig.query("select data from announce_drafts")[0]!.data)).picture, "");
+    ok(await press(rig, draft, "change", { fields: { picture: "https://my_bucket.s3.amazonaws.com/x.png" } }));
+    const changed = await press(rig, draft, "change", { fields: { text: "New text", title: "New title", picture: "bad" } }); ok(changed);
+    assert.match(says(changed), /New text/); assert.match(says(changed), /picture link must/);
+    ok(await press(rig, draft, "send")); assert.equal(post(rig)!.picture, "https://my_bucket.s3.amazonaws.com/x.png");
+    const saved = await rig.click("announce:p:1:change", { fields: { text: "Saved text", picture: "bad" } }); ok(saved);
+    assert.equal(post(rig)!.body, "Saved text"); assert.match(says(saved), /picture link must/);
+    assert.equal(post(rig)!.picture, "https://my_bucket.s3.amazonaws.com/x.png");
+    ok(await rig.click("announce:p:1:now"));
+    const edited = await rig.click("announce:p:1:edit", { fields: { text: "Edited sent text", picture: "bad" } }); ok(edited);
+    assert.equal(post(rig)!.body, "Edited sent text"); assert.match(says(edited), /picture link must/);
+    assert.match(textOf(edits(edited)[0]!.message), /Edited sent text/);
+    for (const picture of ["https://my_bucket.s3.amazonaws.com/x.png", "https://пример.рф/a.png"]) {
+      const good = await compose(rig, { text: "Picture", picture }); assert.doesNotMatch(says(good.run), /picture link must/);
+    }
+  } finally { rig.close(); }
+});
+
+test("Review S11. Draft numbers cannot return after a newer draft is saved and deleted", { skip }, async () => {
+  const rig = await start();
+  try {
+    const first = await compose(rig, { text: "FIRST", when: "tomorrow 9am" });
+    const second = await compose(rig, { text: "SECOND", when: "tomorrow 9am" }); ok(await press(rig, second, "send"));
+    const third = await compose(rig, { text: "THIRD", when: "tomorrow 9am" });
+    assert.ok(Number(third.draft) > Number(second.draft));
+    const stale = await press(rig, first, "send"); ok(stale);
+    assert.equal(says(stale), "You started a newer post, so this one was dropped. Use the newest one.");
+    assert.deepEqual(rig.query("select body from announce_posts"), [{ body: "SECOND" }]);
+  } finally { rig.close(); }
+});
+
+test("Review S12, N13. Queued actions explain busy retries and unknown edit/delete failures use plain reasons", { skip }, async () => {
+  const rig = await start();
+  try {
+    await schedule(rig, { text: "Later", when: "tomorrow 9am" });
+    rig.refuse.set(IDS.general, "slow down: too fast");
+    const now = await rig.click("announce:p:1:now"); ok(now);
+    assert.match(says(now), /Discord is busy\. The bot tries again in a minute\./); assert.doesNotMatch(says(now), /slow down/);
+    assert.equal(rig.query("select * from core_queue where kind = 'post-now'").length, 1);
+    rig.refuse.clear(); await queued(rig);
+    const message = String(post(rig)!.last_message_id);
+    rig.refusals.set(`edit:${message}`, "slow down: edit");
+    assert.match(says(await rig.click("announce:p:1:edit", { fields: { text: "Changed" } })), /Discord is busy\. The bot tries again in a minute\./);
+    rig.refusals.clear(); await queued(rig);
+    rig.refusals.set("delete", "slow down: delete");
+    assert.match(says(await rig.click("announce:p:1:unpost")), /Discord is busy\. The bot tries again in a minute\./);
+    rig.refusals.set(`edit:${message}`, "raw edit failure");
+    const failedEdit = await rig.click("announce:p:1:edit", { fields: { text: "Words" } }); ok(failedEdit);
+    assert.match(says(failedEdit), /Discord said no without saying why\./); assert.doesNotMatch(says(failedEdit), /raw edit/);
+    rig.refusals.set("delete", "raw delete failure");
+    const failedDelete = await rig.click("announce:p:1:unpost"); ok(failedDelete);
+    assert.match(says(failedDelete), /Discord said no without saying why\./); assert.doesNotMatch(says(failedDelete), /raw delete/);
+  } finally { rig.close(); }
+});
+
+test("Review S13-S15. Unknown check refusals stop; refused Post now clears its problem; names cannot mention roles", { skip }, async () => {
+  const rig = await start();
+  try {
+    const draft = await compose(rig, { text: "Now" }); rig.refuse.set(IDS.general, "Missing Permissions (50013)");
+    ok(await press(rig, draft, "send")); assert.equal(post(rig), undefined);
+    assert.equal(rig.query("select * from core_problems where module = 'announce'").length, 0);
+    rig.refuse.clear(); setSettings(rig, "announce", { alertChannel: ALERTS });
+    await schedule(rig, { text: `<@&${IDS.roleA}> News`, when: "tomorrow 9am" }, NEWS);
+    rig.refuse.set(NEWS, "Missing Permissions (50013)");
+    const refused = await fire(rig, "post", "2");
+    const alert = textOf(sends(refused, ALERTS)[0]!.message); assert.match(alert, /@role News/); assert.doesNotMatch(alert, /<@&/);
+    rig.refusals.set("fetchMessages", "slow down: check");
+    const checkDraft = await compose(rig, { text: "Check" }); ok(await press(rig, checkDraft, "chan", { values: [ALERTS] }));
+    assert.ok(timer(rig, "check", ALERTS));
+    rig.refusals.set("fetchMessages", "Missing Permissions (50013)"); await fire(rig, "check", ALERTS);
+    assert.equal(timer(rig, "check", ALERTS), undefined);
+  } finally { rig.close(); }
+});
+
+test("Review S16. A member's post preview hides and rejects the server zone select", { skip }, async () => {
+  const { files } = await assembleTemplate(["announce"]);
+  files["lib/announce/config.ts"] = files["lib/announce/config.ts"]!.replace('HOSTS = ["manageMessages"] as const', 'HOSTS = [] as const');
+  const rig = await start(files);
+  try {
+    setSettings(rig, "core", {});
+    const draft = await compose(rig, { text: "Member post", when: "tomorrow 9am" }, { user: cy });
+    assert.match(says(draft.run), /The server's owner sets it in \/settings\./);
+    assert.ok(!components(lastMessage(draft.run)).some(c => /:zone$/.test(String(c.customId))));
+    ok(await press(rig, draft, "zone", { user: cy, values: ["Asia/Tokyo"] }));
+    assert.deepEqual(rig.query("select value from core_settings where module = 'core'"), [{ value: "{}" }]);
+    const owner = await compose(rig, { text: "Owner", when: "tomorrow 9am" });
+    assert.ok(components(lastMessage(owner.run)).some(c => /:zone$/.test(String(c.customId))));
+    ok(await press(rig, owner, "zone", { values: ["Asia/Tokyo"] }));
+    assert.match(String(rig.query("select value from core_settings where module = 'core'")[0]!.value), /Asia\/Tokyo/);
+  } finally { rig.close(); }
+});
+
+test("Review S17, N10. Preview ping copy follows the actual list and outgoing everyone mentions stay quiet in composed bots", { skip }, async () => {
+  const { files } = await assembleTemplate(["announce"]);
+  files["lib/probe/index.ts"] = 'import { defineModule } from "../core/index.ts"; export default defineModule({ id: "probe", title: "Probe", manifest: { mentionEveryone: true } });';
+  files["bot.ts"] = botTs(["announce", "probe"]);
+  const rig = await start(files);
+  try {
+    const text = `Hello @everyone @here <@&${IDS.roleA}>`;
+    const empty = await compose(rig, { text });
+    assert.match(says(empty.run), /Nobody is on the ping list yet/);
+    assert.match(says(empty.run), /Role mentions show as @role and don't notify anyone\./);
+    assert.match(says(empty.run), /@everyone and @here show, but don't notify anyone\./);
+    assert.doesNotMatch(says(empty.run), /People on the 🔔 ping list are pinged/);
+    ok(await rig.click("announce:bell", { user: bo }));
+    const full = await compose(rig, { text });
+    assert.equal((says(full.run).match(/People on the 🔔 ping list are pinged\./g) ?? []).length, 1);
+    const off = await press(rig, full, "ping"); ok(off); assert.doesNotMatch(says(off), /People on the 🔔 ping list are pinged/);
+    const sent = await press(rig, full, "send"); ok(sent);
+    assert.equal(rig.version.manifest.mentionEveryone, true);
+    const posted = textOf(sends(sent)[0]!.message); assert.match(posted, /@\u200beveryone @\u200bhere/); assert.doesNotMatch(posted, /@(everyone|here)\b/);
+    const denied = await rig.click("announce:p:1:pause", { user: cy }); ok(denied);
+    assert.equal(says(denied), `Only <@${IDS.ada}> or the server's staff can change this post. The server's owner picks staff roles in /settings.`);
+    const settings = await rig.click("core:s:go", { values: ["announce"] }); ok(settings);
+    assert.match(says(settings), /Off stops new reminders and repeating ones\. Reminders set to go off once still do\./);
+  } finally { rig.close(); }
+});
+
+test("Review S17, N14. Busy check copy matches its controls and reminders give actionable past suggestions", { skip }, async () => {
+  const rig = await start();
+  try {
+    await schedule(rig, { text: "Daily", when: "every day 9am" }); ok(await rig.click("announce:p:1:pause"));
+    rig.refusals.set("fetchMessages", "slow down: check");
+    assert.match(says(await rig.click("announce:p:1:resume")), /It tries again in a minute\./);
+    const reminder = await rig.command("remind", { when: "in 2 hours", what: "Oven" }); ok(reminder);
+    assert.match(says(reminder), /Try again in a minute\./); assert.doesNotMatch(says(reminder), /Press Check again/);
+    rig.refusals.clear(); rig.exec("delete from core_cooldowns");
+    const past = await rig.command("remind", { when: "today 12:01am", what: "Oven" }); ok(past);
+    assert.match(says(past), /Did you mean <t:\d+:F>\? Type it that way to use it\./);
+  } finally { rig.close(); }
+});
+
+test("Review N11-N12. Successful posts clear missed notes and list repair cannot replace a daily continuation", { skip }, async () => {
+  const { files } = await assembleTemplate(["announce"]);
+  files["lib/announce/posts.ts"] = files["lib/announce/posts.ts"]!.replace('core.callsLeft() < 80', 'core.callsLeft() < 10000');
+  const rig = await start(files);
+  try {
+    await schedule(rig, { text: "Daily", when: "every day 9am" });
+    rig.exec("update announce_posts set missed_at = ? where id = 1", Date.now() - 86_400_000);
+    await fire(rig, "post", "1"); assert.equal(post(rig)!.missed_at, null);
+    const past = Date.now() - 20 * 60_000;
+    rig.exec("update announce_posts set next_at = ? where id = 1", past);
+    const data = JSON.stringify({ at: Date.now(), daily: true, stage: 1 });
+    rig.exec("insert into core_timers (module, guild, kind, key, due, data, tries) values ('announce', '', 'sweep', 'next', ?, ?, 0)", Date.now() + 86_400_000, data);
+    ok(await rig.command("posts"));
+    assert.ok(timer(rig, "sweep", "list")); assert.equal(timer(rig, "sweep", "next")!.data, data);
   } finally { rig.close(); }
 });

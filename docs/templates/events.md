@@ -102,10 +102,8 @@ lack; an event can link to a Discord event that staff made, so members can also 
 Added with no setup, it works:
 
 - `/… events post` opens the composer. The post goes to the channel it was written in. While the server has no time
-  zone, times are UTC and the composer asks for one right there (one select). That sets the server's time zone, which
-  core keeps (also in `/settings` > General). Writing General's time zone from a module waits on core v2 (seams.md,
-  section 11); until then the composer's line says "Set the server's time zone in /settings, General page." and the
-  time stays UTC.
+  zone, times are UTC and the composer asks staff for one right there (one select). That sets the server's time zone,
+  which core keeps (also in `/settings` > General). Other members see the line directing them to the server's owner.
 - `/… events remind` reminds a member in the channel where they set it, pinging them there. Where the bot can't post
   later, it says so instead of saving a reminder that can't arrive.
 - `/… events plan` posts an event card where it was planned, with Going, Maybe and Can't go, and pings those going 30
@@ -160,11 +158,17 @@ accent `COLORS.muted`:
 - `**Posts in** #news · **When** <t:X:F> (<t:X:R>)` and, when it repeats, ` · **Repeats** every Monday at 9:00 AM`.
 - `-# New York time. On your own clock that's <t:X:t>.` While the server has no time zone instead:
   `-# Times are in UTC because this server has no time zone yet. Pick yours below. It becomes the server's time zone.`
+  Staff see the select. Other members see `-# Times are in UTC because this server has no time zone yet. The
+  server's owner sets it in /settings.`
   Picking one reads When again in that zone (6 PM stays 6 PM, now New York's).
 - The check line (§5.2.3): `✅ The bot can post in #news.`, or the problem. With the 🔔 list on:
-  `🔔 Pings the 12 people on the ping list.`
-- When the text has a role or @everyone mention: `-# Role and @everyone mentions show, but don't notify anyone. People
-  on the 🔔 ping list are pinged.`
+  `🔔 Pings the 12 people on the ping list.` With nobody on it: `🔔 Nobody is on the ping list yet. Members join
+  it with 🔔 Ping me for posts.`
+- With a role ping on: `📣 Pings the role set in /settings.`
+- With role mentions and role pings off: `-# Role mentions show as @role and don't notify anyone.`
+  With @everyone or @here and everyone pings off: `-# @everyone and @here show, but don't notify anyone.`
+  When this post pings a non-empty list, once: `-# People on the 🔔 ping list are pinged.`
+  With role pings on, role mentions instead say `-# Role mentions in the text ping those roles.`
 - When it repeats: `-# Tip. To post something different each time, put a line with only --- between the messages.`
   With variants instead: `-# Message 1 of 7 shown. Each post uses the next one, then starts again.`
 - A picture link to Discord's own files on a post more than 20 hours away or repeating:
@@ -236,9 +240,13 @@ its first words. Opening the list also repairs this server's posts that missed t
 **A post's card** (private, in place): the post as it will look, then:
 
 - `**Post #3** · 🔁 Every Monday at 9:00 AM, New York time · next <t:X:F> (<t:X:R>)`
+  While paused: `**Post #3** · 🔁 Every Monday at 9:00 AM, New York time` with no next time.
 - `Posts in #news. Made by @ada <t:X:R>. Posted 12 times, last <t:X:R>.` (and `Changed by @bo <t:X:R>.` after edits)
 - When paused or failed, the reason in its own line: `⏸️ Paused <t:X:R>. The bot isn't added to #news.`
-- A skipped occurrence: `-# Missed <t:X:R>. The bot couldn't run then.`
+  A pause by hand says only `Paused.` in the list, and `⏸️ Paused <t:X:R>. It won't post until someone presses
+  Resume.` on the card.
+  A missed post says `⚠️ Missed <t:X:R>. The bot couldn't run then, so it wasn't posted late.`
+- A skipped occurrence: `-# Missed <t:X:R>. The bot couldn't run then.` The next successful post clears it.
 - Row: **Change**, **Pause** or **Resume**, **Post now**, **Copy the text**, **Delete**. Row: a channel select. Row:
   **◀ Back**.
 - A sent one-off post instead: **Edit the message** (form `events-edit`; edits the posted message in place; a When
@@ -266,7 +274,9 @@ reminder), the bot checks the channel (§8.4):
 - `⚠️ The bot can't see #news. Give its role View Channel there, then press Check again.`
 - `⚠️ That channel was deleted. Pick another one.`
 - The check couldn't finish (Discord busy): `-# The bot couldn't check #news just now. Press Check again in a minute.`
-  Saving waits; a timer checks again.
+  Saving waits; only a truly busy refusal sets a check timer. Other unknown refusals save nothing and do not retry.
+  Where there is no Check again button: `-# The bot couldn't check #news just now. Try again in a minute.`
+  Resume sets a timer and says `-# The bot couldn't check #news just now. It tries again in a minute.`
 
 **When a post fails later** (§8.5), one alert per post and failure goes to the staff alerts channel (setting), or else
 to the channel where the post was made when that is a bot channel and not the failing one. Later tries edit that same
@@ -282,14 +292,17 @@ alert. Accent `COLORS.bad`:
 - A deleted channel goes straight to the third, with `That channel was deleted.` and a channel select "Post it
   somewhere else".
 - A later try works: `✅ Post #3 went out in #news after all. Nothing to do.` (accent `COLORS.good`, no Post now
-  button). Success and Resume clear both alert ids, so the next failure sends a new notification.
+  button). Success clears both alert ids. Pause, Delete, a new time in Change, and a successful Resume close the old
+  alert with `Post #3 was changed, so this alert is closed.` (muted, no buttons) and clear both ids. The next
+  failure sends a new notification.
 - Missed while the bot was down (one-off, more than 2 hours late): `⚠️ <@author> Post #5 (“Movie night poster”) was
   due <t:X:R>, but the bot couldn't run then. It wasn't posted late.` **Post now**.
 
 At most 3 new alerts a server an hour (`ALERTS_PER_HOUR`); past that, one more says `⚠️ More posts couldn't go out.
 Open /… events posts to see them.` and the rest of that hour adds none. Every failure also shows in `/settings`
 (purpose `post-<id>`) with Recheck, and the next `post` or `posts` command shows `⚠️ 1 post is paused. Open /… events
-posts to fix it.`
+posts to fix it.` A pause by hand does not show this warning. Recheck on a failed or missed post says
+`This post has stopped trying. Use Post now in /… events posts to send it.`
 
 The reason is one sentence per refusal kind, in `TEXT`, so it says what to fix: `The bot isn't added there.` · `It
 can't see that channel.` · `Its role needs Send Messages and Embed Links there.` · `That channel was deleted.` ·
@@ -363,7 +376,8 @@ optional in the form, and code asks for Name and When on a new event):
 
 A new event without them: `Give the event a name.` · `Say when it is, like “fri 8pm”.`, each with **Try again**
 (opens the form). Two hours long when no length is given. A repeat other than weekly: `Events can repeat weekly. For
-other repeats, plan each one or use a repeating post.`
+other repeats, plan each one or use a repeating post.` A past-time suggestion without a button (events and reminders)
+keeps `That time has already passed. Did you mean <t:X:F>?` and adds ` Type it that way to use it.`
 
 **The preview** (private): the card as it will look, then `**Posts in** #events · **Reminder** 30 minutes before` (and
 `· **Repeats** every Friday at 8:00 PM. Next week's card posts when this one ends.`), the same time-zone and check
@@ -386,11 +400,13 @@ Bring snacks. We start with a drawing game.
 🤔 **Maybe** (2) · @d, @e
 ⏳ **Waiting list** (1) · @f
 [✅ Going] [🤔 Maybe] [❌ Can't go] [👥 Who's going] [Discord event ↗]
--# Hosted by @host · Weekly · Reminder 30 minutes before · Event #4
+-# Hosted by Ada · Weekly · Reminder 30 minutes before · Event #4
 ```
 
 - Up to 30 names in each line (mentions; edits never ping). Empty lines are left out; with nobody yet:
-  `Nobody's going yet. Be the first.`
+  `Nobody's going yet. Be the first.` A limit with nobody going also shows `Spots 20`, including in the preview.
+- The footer names the host in words and never mentions them. Store their name if the row has none. The
+  preview has no event number.
 - **Discord event ↗** is a link button, shown when Where has a Discord event link (`discord.com/events/<server>/<id>`
   or an invite with `?event=`). The Where line then shows the rest of the text, or is left out.
 - States: on at the start (`🟢 Happening now.` under the time; the buttons stay so late people can join), over
@@ -401,7 +417,8 @@ Bring snacks. We start with a drawing game.
 
 Each press edits the card (through the click) and answers privately:
 
-- Going: `You're going. I'll ping you 30 minutes before it starts.` (`You're going.` with no reminder).
+- Going: `You're going. I'll ping you 30 minutes before it starts.` (`You're going.` with no reminder, after
+  the last reminder time, or while live).
 - Full: `It's full, so you're on the waiting list, number 2. If a spot opens up, you're in and I'll ping you.`
 - Already going: `You're already going. Press Can't go if you can't make it.`
 - Maybe: `Marked as maybe. Only people going are pinged.` · Can't go: `Got it. You're not going.`
@@ -416,10 +433,12 @@ list (numbered), and `❌ 3 can't go`. For the host or the server's owner it add
 (weekly ones), and **Post the card again** (when the card was deleted).
 
 - Change on a weekly event, when the time changed: `Game night is weekly. Move only this one, or every week from now
-  on?` **Only this one** / **Every week**.
+  on?` **Only this one** / **Every week**. Every week is offered only for a one-day rule. A multi-day rule
+  says `Game night is weekly. Move only this one?` with only that button.
 - Cancel asks: `Cancel Game night on <t:S:F>? Everyone going is pinged that it's off.` **Cancel it** / **Keep it**. A
   weekly one: **Cancel this one** / **Cancel and stop repeating** / **Keep it**. Cancelling only this one still posts
-  next week's card on time.
+  next week's card on time. A one-off or Cancel and stop repeating clears its next step and time. A stale
+  start timer cannot revive it.
 - Stop repeating: `Game night won't repeat after <t:S:F>.`
 
 #### 5.4.3 Before, at and after
@@ -433,10 +452,16 @@ list (numbered), and `❌ 3 can't go`. For the host or the server's owner it add
 - **Host ping cooldown**: `PING_COOLDOWN`, 5 minutes per event. Its text posts separately from the mentions; queued
   pages of 80 mention everyone going. Reminder pings retain the 400-person cap. Busy retries only the unfinished page.
 - **Weekly moves**: Only this one keeps the original series slot and zone for the next occurrence. Every week updates
-  the weekly day and hour even when the typed time has no “every”.
+  the weekly day and hour even when the typed time has no “every”. Only this one may change this event's
+  length; next week keeps the series length.
+  Moving a live event into the future makes it scheduled and arms reminders again. A length change re-arms its
+  end without a move ping.
 - **Moved**: the card changes and `🕒 **Game night** moved to <t:S:F>.` pings those going. **Cancelled**:
   `❌ **Game night** is cancelled.` pings them. **Ping everyone going**: `📣 From the host of **Game night**` then the
-  message, then the mentions.
+  message, then the mentions. The answer is `Pinged everyone going.` With nobody going it is
+  `Nobody is going yet, so nobody was pinged.` A cooldown says `You can ping everyone going again <t:X:R>.
+  Your message wasn't sent. Here it is to copy.`
+  followed by the typed message in a code block. Ended and cancelled events refuse stale host actions.
 - **A card someone deleted**: the event goes on (reminders still post). The next edit finds it gone, stops editing,
   and alerts the host once (staff alerts channel, else the event's channel): `⚠️ <@host> The card for **Game night** in
   #events was deleted, so nobody can sign up. Press Post the card again to put it back.` **Post the card again** (host
@@ -447,16 +472,16 @@ list (numbered), and `❌ 3 can't go`. For the host or the server's owner it add
 - **`upcoming`** (private): `## Coming up`, then up to 10: `**Game night** · <t:S:F> · ✅ 12 going · [Open](link)`.
   Empty: `Nothing planned yet.`
 - **`posts` > Events** (staff): upcoming and the last 7 days, 🔁 on weekly ones, with a select to open one; the
-  event's card has the host's buttons above, for any staff.
+  event's card has the host's buttons above, for any staff. Upcoming events come first, nearest first, before
+  past events.
 
 ### 5.5 Time zones
 
 The server's zone is core v2's (one setting, `/settings` > General, unset until someone picks one; UTC meanwhile),
-which staff type as a zone or a city. The select is events' own (core has none): 25 zones, each labelled with its
+which staff type as a zone or a city. Core's panel.ts supplies the shared list of 25 zones, each labelled with its
 places and its time right now, so people pick the time they see on their own clock (`New York · 3:15 PM`), checked
-with core's `canonicalZone`. This module shows that select in the composer and the event
-preview while the server has none, and saves a pick through core (once core v2 lets a module write General's time
-zone; until then it points to /settings, as §4 says). A server that picked UTC on purpose isn't asked again.
+with core's `canonicalZone`. Both previews show that select only to staff while the server has no zone, and check
+`core.isStaff` before saving a pick through `core.setGeneral`. A server that picked UTC on purpose isn't asked again.
 
 Members' own zones, for their reminders only, are kept here (`events_people.zone`) and picked with the same select.
 Other zones: typed in the time (`9am UTC+3:30`), or added to core's list by the builder.
@@ -474,10 +499,11 @@ Buttons have no `requires`. `core.isStaff` (General's staff roles, or the owner)
 - The composer keeps drafts per author. Every post-panel press and select checks the post's author or
   `core.isStaff`, even under a private command. Private visibility grants no permissions.
 - Public staff buttons (an alert's **Resume**, **Post now** or channel select): the post's author or the server's
-  staff (`core.isStaff`). Others: `Only <@author> or the server's staff can do that here. Staff can also use /…
-  events posts.`
+  staff (`core.isStaff`). Others: `Only <@author> or the server's staff can change this post. The server's
+  owner picks staff roles in /settings.`
 - An event's host buttons (under Who's going, and the card-gone alert): the host or the server's staff, checked on
-  every press; staff also use `posts` > Events.
+  every press; staff also use `posts` > Events. Others: `Only the host or the server's staff can do that. The
+  server's owner picks staff roles in /settings.`
 - RSVP and 🔔 buttons: anyone. Reminder buttons: the reminder's owner; staff can stop any reminder.
 
 ## 6. Settings
@@ -491,14 +517,16 @@ In `/settings` > Events (`settings.ts`), in this order. The time zone is core's 
 | `alertChannel` | channel | none ("Where the post was made") | "Staff alerts". "Where the bot says when a post couldn't go out." | Failures must reach a person. |
 | `reminderChannel` | channel | none ("Where they set it") | "Reminders channel". "Used when the bot can't post where a reminder was set." | Members often run commands where the bot isn't. |
 | `eventReminder` | choice | `30m` | "Event reminder". none, 15m, 30m, 1h, 1d, 1d1h as in §5.4. | Long enough to get ready, short enough to remember. |
-| `reminders` | toggle | on | "Members' reminders". "Off stops new reminders and repeats. One-offs already set still go off." | A server may not want them. |
+| `reminders` | toggle | on | "Members' reminders". "Off stops new reminders and repeating ones. Reminders set to go off once still do." | A server may not want them. |
 | `pingList` | toggle | on | "🔔 Ping list". "A Ping me button on posts, so members can choose to be pinged." | The only way to ping many people here. |
 | `postStyle` | choice | `card` | "Post look". `card` "A card with a coloured bar", `plain` "A plain message". | Some want it to read like a person wrote it. |
 
 **In code** (`config.ts`), what camel-builder changes:
 
-- `ROLE_PINGS = false`: hides Ping a role and its composer toggle. Only an actual ping mentions a role; previews and
-  settings use “the selected role”.
+- `ROLE_PINGS = false`: hides Ping a role and its composer toggle. Only an actual ping mentions a role; the
+  settings lines use “The selected role”. The preview says `📣 Pings the role set in /settings.`
+  The settings lines start `⚠️ The selected role can't be pinged, because the server doesn't let everyone mention it.`
+  and `-# The selected role is pinged only if the server lets everyone mention it (Server Settings > Roles).`
 - `TEXT`: every sentence above, in one object (translate the bot here).
 - `DMS = false`: true adds `messages: true` (servers then grant Manage Messages), the `privately` option on `remind`,
   and DMs for reminders. Off by default because of that permission.
@@ -524,10 +552,10 @@ statement; these unreleased template shapes have no compatibility migrations.
 | Table | Key | Columns | Kept |
 |---|---|---|---|
 | `events_posts` | guild_id, id | channel_id, home_channel_id (where it was made), author_id, title, body, picture, style, rule (JSON, §8.2), zone, next_at, ping_list, state (`scheduled`, `paused`, `sent`, `missed`, `failed`, `deleted` for code posts), reason, fails (refusals in a row), retry_at (when to retry), retry_for (the failed occurrence), posts (times posted), variant, last_at, last_message_id, last_channel_id, alert_id, alert_channel_id, code_key, created_at, updated_at, updated_by | Repeating and paused ones until deleted; one-offs 30 days after `last_at` (sent), or `updated_at` (missed or failed); a deleted code post's row, without its text, while its key is in `CODE_POSTS`. Index (guild_id, state, next_at). |
-| `events_drafts` | guild_id, user_id, kind (`post`, `event`, `move`) | id (the draft's number), data (JSON: the form's values, channel, time, the check), expires_at | A day. A new draft of the same kind replaces the old one. |
+| `events_drafts` | guild_id, user_id, kind (`post`, `event`, `move`) | id (Date.now(), never a reused row count), data (JSON: the form's values, channel, time, the check), expires_at | A day. A new draft of the same kind replaces the old one. |
 | `events_reminders` | guild_id, id | user_id, channel_id (where to post), text, rule, zone, due_at, state (`pending`, `fired`, `done`, `undelivered`), message_id, told, created_at, done_at | Pending ones until they go off (a year at most); then **7 days** (for snoozing), and the text with it. Index (guild_id, user_id, state) and (state, due_at). |
 | `events_people` | guild_id, user_id | zone, pings (on the 🔔 list), updated_at | Until they change it; a row with no zone and pings off is deleted. |
-| `events_events` | guild_id, id | channel_id, message_id, home_channel_id, host_id, title, details, place, starts_at, ends_at, zone, spots, remind (choice), rule (weekly JSON, or null), series_id (the first event's id), series_at and series_zone (the original slot when only one occurrence moves), next_step (`r1`, `r2`, `start`, `end`), next_at, state (`scheduled`, `live`, `ended`, `cancelled`, `paused`), card_gone, alert_id, created_at, updated_at | 30 days after it ends or is cancelled, with its sign-ups. |
+| `events_events` | guild_id, id | channel_id, message_id, home_channel_id, host_id, host_name, title, details, place, starts_at, ends_at, zone, spots, remind (choice), rule (weekly JSON, or null), series_id (the first event's id), series_at, series_zone and series_len (the original slot, zone and length when only one occurrence moves), next_step (`r1`, `r2`, `start`, `end`), next_at, state (`scheduled`, `live`, `ended`, `cancelled`, `paused`), card_gone, alert_id, created_at, updated_at | 30 days after it ends or is cancelled, with its sign-ups. |
 | `events_rsvps` | guild_id, event_id, user_id | name, status (`going`, `maybe`, `no`, `waiting`), at, went (ever going) | With its event. Index (guild_id, event_id, status, at). |
 | `events_checks` | guild_id, channel_id | result (`ok` or a problem kind), at | Trusted 10 minutes (Check again ignores it); deleted after a day. |
 
@@ -565,7 +593,9 @@ zone words) and a few rules, about 300 lines; English only, and `ctx.ai` reads t
 | (empty), `now` | now |
 | `in 10 minutes`, `10m`, `in an hour`, `in half an hour`, `in 1h 30m`, `in 2 days` | from now (core's `parseDuration` after "in") |
 | `5pm`, `at 17:00`, `5:30 pm`, `noon`, `midnight` | today if still ahead, else tomorrow |
-| `tomorrow`, `tomorrow 9am`, `tonight` (8 PM) | |
+| `tomorrow`, `tomorrow 9am`, `tonight` (8 PM), `tomorrow night` (8 PM) | |
+| `24h`, `36h`, `48h`, `1h30` | lengths from now; bare Nh and NhMM are clocks only for hours 5-23 |
+| `every night at 9`, `nightly 9` | daily at 9 PM |
 | `fri`, `friday 8pm`, `next friday 8pm` | the coming Friday ("next": the same, with a **One week later** button) |
 | `nov 15`, `15 nov`, `November 15th 3pm`, `2026-11-15 18:00`, `15/11` (a part over 12) | that date, 9:00 when no time |
 | `every day 9am`, `daily at 9` | rule `daily` |
@@ -643,10 +673,13 @@ refusals and fits the message to Discord's limits. Purposes: `post-<id>`, `event
 - The problem post() saved under the same purpose is what `/settings` shows, so the module doesn't overwrite it with
   `core.problem` (which would reset post()'s count). **Resume, Recheck and a good post clear it**
   (`core.problem(guild, "post-<id>", null)`), so post() doesn't keep answering `stopped` for its 6 hours after staff
-  fixed the channel.
+  fixed the channel. Events Resume also clears `event-<id>` before posting, and returns the actual refusal reason.
 - **Recheck** in `/settings` (core v2's `recheck(guild, purpose)` hook): `post-<id>` and `event-<id>` check the
   channel and resume when it passes, else keep the problem with today's reason; `reminders-<channel>` checks and
-  clears; `staff-alerts` clears.
+  clears; `staff-alerts` clears. A refused composer Post now or event Post it clears the problem beside the deleted row.
+- **Busy copy** for queued Post now, sent-message edits and deletes, event Resume and repost: `Discord is
+  busy. The bot tries again in a minute.`
+  Event Post it saves nothing and says `Discord is busy. Press Check again in a minute.`
 - A paused post has no timer: it costs nothing until someone presses Resume or Recheck.
 - **Alerts** go to the alerts channel, then the home channel; if both refuse, the post's state, `/settings` and the
   posts list still say it. An alert's later steps edit it; an edit that fails sends a new one.
@@ -682,7 +715,9 @@ never starts without time to finish and other events run between bursts. What th
   weekly event's next card always posts (for the next occurrence still ahead).
 - **The hourly sweep** (core v2's `sweep` hook, bot-wide, over events' own tables; it has its own schedule, so it
   runs even when core's timer alarm is lost; about 5 queries):
-  1. Makes and updates `CODE_POSTS` (by `code_key`; a deleted one stays deleted). A new one's channel is checked
+  1. Makes and updates `CODE_POSTS` (by `code_key`; a deleted one stays deleted while its key remains). After
+  the walk, removes rows, timers and problems whose guild and key left `CODE_POSTS`, continuing when the call
+  budget is low. A new one's channel is checked
      first: one the bot can't post in is saved paused with its reason, and staff are alerted, within the hour.
   2. Repairs: a `scheduled` post, `pending` reminder or upcoming event step more than 10 minutes past its time gets
      its timer set again for a second from now (the same kind and key, so never a second one; this also re-arms core's
@@ -779,9 +814,12 @@ birthdays (the later `birthdays` module, §14).
 - **Variants**: 50 at most; a variant that's empty after `---` is dropped.
 - **Picture links**: validate an HTTP or HTTPS web address before saving or changing a post. The platform accepts
   HTTPS images only, so an HTTP picture is displayed as a link. Invalid: `⚠️ The picture link must be a web address
-  that starts with http or https.`
+  that starts with https.` The other fields are kept, and a bad picture keeps the old picture (or none in a new draft).
+  Hosts may contain underscores or non-Latin characters.
 - **A picture link that dies**: Discord shows no image; the post still goes. The composer warns about Discord file
   links.
+- **Role mentions in names**: post names, saved event titles and host ping text replace `<@&id>` with `@role`.
+  With everyone pings off, posts defuse @everyone and @here even when another module enables them.
 - **An event's host leaves**: the server's owner and staff still manage it.
 - **A reminder is public**: the confirmation says so. Members who want private ones need `DMS` (§9).
 - **Previews**: the composer and forms run as live; timers fire by hand (`core:timer`), and the sweep by name
@@ -852,7 +890,8 @@ the server, Bo is staff, Cy is a member.
    `fails` is 0, and the alert says "went out after all".
 9. **Resume.** Given that paused post and the channel fixed. When Ada (the author) presses Resume on the alert, then
    the check passes, the next occurrence is set, the core problem is cleared, and the next due post is sent (not
-   `stopped`). Cy pressing it gets "Only … or the server's owner".
+   `stopped`). Cy pressing it gets `Only <@author> or the server's staff can change this post. The server's
+   owner picks staff roles in /settings.`
 10. **Recheck.** Given that paused post, when Recheck is pressed in `/settings`, then with the channel fixed the post is
     scheduled again; with it still refused the post stays paused and `/settings` shows today's reason.
 11. **Busy is retried.** Given a send that throws "slow down" once. Then its `post <id>` timer runs a minute later and

@@ -62,8 +62,8 @@ export function parseWhen(typed: string, now: number, zone: string, options: Whe
   // "9h", "20h" or "20h30" (how 24-hour clocks are written in much of the world); "in 9h" is from now.
   const relative = /^ (in )?(.+?) $/.exec(s)!;
   const clockLike = /^(\d{1,2})h(\d{2})?$/.exec(relative[2]!);
-  if (relative[1] || (/^\d[\d.]* ?[a-z]/.test(relative[2]!) && !(clockLike && (clockLike[2] || +clockLike[1]! >= 5)))) {
-    const ms = parseDuration(relative[2]!.replace(/ and /g, " "));
+  if (relative[1] || (/^\d[\d.]* ?[a-z]/.test(relative[2]!) && !(clockLike && +clockLike[1]! >= 5 && +clockLike[1]! <= 23))) {
+    const ms = parseDuration(relative[2]!.replace(/ and /g, " ").replace(/h(\d{2})$/, "h$1m"));
     if (ms !== null) return ms <= 0 ? fail("unknown") : ms > YEAR_MS ? fail("far") : { at: now + ms, zone };
   }
 
@@ -134,7 +134,7 @@ export function parseWhen(typed: string, now: number, zone: string, options: Whe
   // The time: noon, midnight, 9pm, 21:00, at 9, or a range (2-5pm, 8pm until 11pm) that also gives the length. "9h",
   // "20h30" and "8.30" are written as 09:00, 20:30 and 8:30 first ("h" is a 24-hour clock, so 9h is 9 AM).
   s = s.replace(/\b(\d{1,2})h(\d{2})?\b/g, (_, hour: string, minute?: string) => `${hour.padStart(2, "0")}:${minute ?? "00"}`).replace(/\b(\d{1,2})\.(\d{2})(?!\d)/g, "$1:$2");
-  const evening = near === "tonight";
+  const evening = near === "tonight" || !!take("\\b(?:night|nightly)\\b") || /\b(?:every|each) night\b|\bnightly\b/.test(typed.toLowerCase());
   let clock: Clock | null | undefined;
   let end: Clock | null | undefined;
   const range = take(`\\b${CLOCK} ?(?:-|–|to|until|till) ?${CLOCK}`);
@@ -177,7 +177,7 @@ export function parseWhen(typed: string, now: number, zone: string, options: Whe
       at = dayAt(0, hour, year, date.month, date.day);
       if (at <= now) return fail("past", date.year ? undefined : dayAt(0, hour, year + 1, date.month, date.day));
     } else if (near) {
-      at = dayAt(near === "today" || evening ? 0 : 1, hour);
+      at = dayAt(near === "today" || near === "tonight" ? 0 : 1, hour);
       if (at <= now) return fail("past", dayAt(1, hour));
     } else if (days.length) {
       const ahead = (days[0]! - today.weekday + 7) % 7;

@@ -12,6 +12,7 @@ import { draftClick, openDraft } from "./composer.ts";
 import { bellClick, listClick, postClick, postJob, postsList } from "./posts.ts";
 import { reminderClick, reminderTimer, remindCommand, remindersCard, remindersClick } from "./reminders.ts";
 import { sweep } from "./sweep.ts";
+import { named } from "./views.ts";
 
 const staffOnly = HOSTS.length ? { requires: [...HOSTS] } : {};
 const COMMANDS: Command[] = [
@@ -101,10 +102,10 @@ export default defineModule({
     const post = /^post-(\d+)$/.exec(purpose);
     if (post) {
       const found = await getRow<PostRow>(ctx, "announce_posts", guild, Number(post[1]));
-      return found?.state === "paused" ? (await resumePost(ctx, core, found)).text : undefined;
+      return found?.state === "paused" ? (await resumePost(ctx, core, found)).text : found && ["failed", "missed"].includes(found.state) ? named(core, TEXT.gaveUp) : undefined;
     }
     const reminders = /^reminders-(\d+)$/.exec(purpose);
-    if (reminders) return checkLine(await checkChannel(ctx, core, guild, reminders[1]!, true), reminders[1]!);
+    if (reminders) return checkLine(await checkChannel(ctx, core, guild, reminders[1]!, true), reminders[1]!, TEXT.checkLater);
   },
 
   async job(job, ctx, core) {
@@ -128,10 +129,10 @@ export default defineModule({
     if (!ROLE_PINGS || !role || EVERYONE) return "";
     try {
       const found = (await ctx.discord.listRoles(guild)).find(entry => entry.id === role);
-      return found && !found.mentionable ? TEXT.roleNotMentionable.replace("{role}", "the selected role") : "";
+      return found && !found.mentionable ? TEXT.roleNotMentionable : "";
     } catch (error) {
       if (isBusy(error)) throw error;
-      return TEXT.roleMaybe.replace("{role}", "the selected role");
+      return TEXT.roleMaybe;
     }
   },
 });

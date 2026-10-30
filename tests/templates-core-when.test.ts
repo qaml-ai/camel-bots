@@ -261,3 +261,25 @@ test("every other week without a weekday and every 2 days across spring DST keep
   assert.deepEqual([daily.at, next].map(t => local(t)), ["2027-03-13 09:00", "2027-03-15 09:00"]);
   assert.equal(next - daily.at, 47 * HOUR);
 });
+
+test("Review N1. Bare hour lengths outside 5-23 and short NhMM stay durations", () => {
+  for (const [text, hours] of [["24h", 24], ["36h", 36], ["48h", 48], ["1h30", 1.5], ["4h30", 4.5]] as const) {
+    assert.equal(read(text).at, NOW + hours * HOUR, text);
+  }
+  for (const text of ["5h", "9h", "20h30", "23h"]) {
+    const when = read(text), p = zonedParts(when.at, NY);
+    assert.equal(p.hour, parseInt(text, 10));
+    assert.equal(p.minute, text.endsWith("30") ? 30 : 0);
+  }
+});
+
+test("Review N2. Night and nightly use evening clocks in posts and tomorrow night", () => {
+  for (const text of ["every night at 9", "nightly 9"]) {
+    const when = read(text, { ampm: "am" });
+    assert.equal(local(when.at), "2026-11-04 21:00");
+    assert.equal(when.ambiguous, undefined);
+    assert.deepEqual(when.repeat, { kind: "daily", time: "21:00" });
+  }
+  assert.equal(at("tomorrow night"), "2026-11-05 20:00");
+  assert.equal(at("tomorrow night at 9", { ampm: "am" }), "2026-11-05 21:00");
+});
