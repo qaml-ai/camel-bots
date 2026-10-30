@@ -1,8 +1,8 @@
 // /settings: a private panel with a page for each module that has settings. Channel and role settings are pickers that
 // start on their current values; choices a select; toggles buttons that flip; numbers, times and text a button that
 // opens a form (a form can't start filled in, so the panel's text says each current value). A module's problems
-// (post.ts) show at the top of its page with a Recheck button, and how often it failed today (guard.ts). Every click
-// edits the panel in place; a change runs the modules' settingsChanged hooks.
+// (post.ts) show at the top of its page with a Recheck button, and how often it failed today (guard.ts). An allowed
+// click edits the panel in place; a change runs the modules' settingsChanged hooks.
 import type { InteractionEvent, LayoutComponent, LayoutContainer, LayoutMessage, Modal, Row } from "camel-bots";
 import type { Scope } from "./scope.ts";
 import { STOP_AFTER, clearProblem, listProblems } from "./post.ts";
@@ -11,7 +11,8 @@ import type { AnyModule, GeneralKey, Setting } from "./module.ts";
 import { COLORS, privately } from "./ui.ts";
 import { fitText, plural, timestamp } from "./text.ts";
 import { coreFor } from "./core.ts";
-import { BUSY, FAILED, failuresToday, isolated } from "./guard.ts";
+import { BUSY, FAILED, failuresToday, isBusy, isolated } from "./guard.ts";
+import { isStaff } from "./people.ts";
 
 /** The forms the panel's buttons open: a short value (numbers, times) and a longer text. */
 export const SETTINGS_MODALS: Record<string, Modal> = {
@@ -218,6 +219,18 @@ export async function settingsCommand(scope: Scope, guild: string | null): Promi
 export async function settingsClick(scope: Scope, event: InteractionEvent): Promise<void> {
   const guild = event.guild;
   if (!guild) return;
+  let allowed: boolean;
+  try {
+    allowed = await mayChangeSettings(scope, guild, event.user.id);
+  } catch (error) {
+    if (!isBusy(error)) throw error;
+    await scope.ctx.reply(privately("Discord is busy. Try again in a moment."));
+    return;
+  }
+  if (!allowed) {
+    await scope.ctx.reply(privately("Only people with Manage Server can change these settings."));
+    return;
+  }
   const [, , action, moduleId = "", ...rest] = event.customId.split(":");
   const module = settingsModules(scope).find(found => found.id === (action === "go" ? event.values?.[0] ?? moduleId : moduleId));
   const key = rest.join(":");
@@ -232,6 +245,17 @@ export async function settingsClick(scope: Scope, event: InteractionEvent): Prom
   const panel = await settingsPanel(scope, guild, { ...(module ? { module: module.id } : {}), ...(page !== undefined ? { page } : {}), ...(setting ? { key } : {}), ...(notice ? { notice } : {}) });
   if (event.message) await scope.ctx.discord.edit(event.message.id, panel);
   else await scope.ctx.reply({ ...panel, ephemeral: true });
+}
+
+/** Buttons have no requires. Without permission lookup, use the server's owner and staff roles. */
+async function mayChangeSettings(scope: Scope, guild: string, user: string): Promise<boolean> {
+  try {
+    const permissions = await scope.ctx.discord.memberPermissions(guild, user);
+    if (permissions) return permissions.includes("manageServer") || permissions.includes("administrator");
+  } catch (error) {
+    if (isBusy(error)) throw error;
+  }
+  return isStaff(scope, guild, user);
 }
 
 /** Apply one click or form to a setting: what to tell them. */

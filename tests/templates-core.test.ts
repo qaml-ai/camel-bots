@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { addModules, assembleTemplate, botTs, templatesCoreVersion } from "../src/templates/assemble.ts";
 import { planTemplate } from "../src/templates/draft.ts";
@@ -88,7 +89,7 @@ export default defineModule({
   },
   async interaction(event, ctx, core) { core.log("button", event.customId, event.dmOpened === true); },
   settingsChanged(guild, changed, ctx, core) { core.log("changed", changed.join(",")); },
-  async recheck(guild, purpose, ctx, core) { return "Alpha resumed " + purpose + "."; },
+  async recheck(guild, purpose, ctx, core) { core.log("rechecked", purpose); return "Alpha resumed " + purpose + "."; },
   async sweep(sweep, ctx, core) { core.log("swept", sweep.daily); },
   async timer(timer, ctx, core) {
     if ((timer.data as { busy?: boolean } | null)?.busy && !(await ctx.kv.get("busy-once"))) {
@@ -210,6 +211,112 @@ test("General page: a time zone typed or by city, settingsChanged for every modu
     const rechecked = await rig.click("core:s:recheck:alpha:posts", { messageId: id });
     assert.match(textOf(lastMessage(rechecked)), /Alpha resumed posts\./);
     assert.deepEqual(rig.query("select purpose from core_problems"), []);
+  } finally { rig.close(); }
+});
+
+test("settings controls: Bo cannot change, submit a form, Recheck or navigate; the owner and fallback staff still can", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { alpha: ALPHA }), pool);
+  try {
+    assert.equal(rig.version.manifest.roles, undefined);
+    assert.equal(rig.version.manifest.moderation, undefined);
+    const id = rig.lastMessageId(await rig.command("settings"));
+    rig.exec("insert into core_problems (guild, module, purpose, channel_id, failures, kind, detail, at) values (?, 'alpha', 'posts', ?, 3, 'not_added', 'The bot isn''t added there.', ?)", IDS.guildA, IDS.levels, Date.now());
+    const settings = rig.query("select * from core_settings");
+    const problems = rig.query("select * from core_problems");
+    const clicks: Array<[string, Parameters<TemplateRig["click"]>[1]]> = [
+      ["core:s:flip:alpha:loud", {}],
+      ["core:s:set:alpha:channel", { values: [IDS.levels] }],
+      ["core:s:ask:core:timezone", { modal: "core-value", fields: { value: "new york" } }],
+      ["core:s:recheck:alpha:posts", {}],
+      ["core:s:go", { values: ["alpha"] }],
+      ["core:s:go:alpha:1", {}],
+    ];
+    for (const [customId, options] of clicks) {
+      const refused = await rig.click(customId, { ...options, user: bo, messageId: id });
+      ok(refused);
+      assert.equal(textOf(lastMessage(refused)), "Only people with Manage Server can change these settings.", customId);
+      assert.deepEqual(refused.actions.map(action => action.type), ["reply"], "the panel is not edited");
+      assert.ok(refused.actions.every(action => action.type === "reply" && action.message.ephemeral === true));
+      assert.ok(refused.calls.some(call => call.method === "memberPermissions"));
+      assert.ok(refused.calls.some(call => call.method === "getServer"), "missing capability falls back to isStaff");
+      assert.deepEqual(rig.query("select * from core_settings"), settings);
+      assert.deepEqual(rig.query("select * from core_problems"), problems);
+      assert.deepEqual(logged(refused, /changed|rechecked/), []);
+      assert.ok(!refused.sql.some(sql => /core_problems/.test(sql)), "no panel or Recheck reads");
+    }
+    // Ada owns the server; the same controls work through the fallback.
+    for (const [customId, options] of clicks) {
+      const allowed = await rig.click(customId, { ...options, messageId: id });
+      ok(allowed);
+      assert.deepEqual(allowed.actions.map(action => action.type), ["edit"]);
+      if (customId.includes(":recheck:")) assert.deepEqual(logged(allowed, /rechecked/), ["info: [alpha] rechecked posts"]);
+    }
+    assert.deepEqual(rig.query("select module, value from core_settings order by module"), [
+      { module: "alpha", value: JSON.stringify({ loud: true, channel: IDS.levels }) },
+      { module: "core", value: JSON.stringify({ timezone: "America/New_York" }) },
+    ]);
+    assert.deepEqual(rig.query("select * from core_problems"), []);
+    await rig.click("core:s:set:core:staffRoles", { messageId: id, values: [IDS.roleB] });
+    rig.roles.set(IDS.bo, new Set([IDS.roleB]));
+    const staff = await rig.click("core:s:flip:alpha:loud", { user: bo, messageId: id });
+    ok(staff);
+    assert.match(textOf(lastMessage(staff)), /Saved: Loud/);
+  } finally { rig.close(); }
+});
+
+test("settings permissions: Manage Server and Administrator allow a non-owner; null falls back, an explicit denial does not", { skip, timeout: 60_000 }, async t => {
+  const original = RecordingDiscordHost.prototype.memberPermissions;
+  let permissions: Array<"manageServer" | "administrator"> | null = ["manageServer"];
+  // The rig has no role with Manage Server: supply that permission after the real capability check.
+  t.mock.method(RecordingDiscordHost.prototype, "memberPermissions", async function (this: RecordingDiscordHost, guild: string, user: string, channel: string | null) {
+    const found = await original.call(this, guild, user, channel);
+    return user === IDS.bo ? permissions : found;
+  });
+  const rig = await TemplateRig.start(await withProbes([], { alpha: ALPHA.replace("manifest: { dmChat: true", "manifest: { roles: true, dmChat: true") }), pool);
+  try {
+    const id = rig.lastMessageId(await rig.command("settings"));
+    for (const permission of ["manageServer", "administrator"] as const) {
+      permissions = [permission];
+      const changed = await rig.click("core:s:flip:alpha:loud", { messageId: id, user: bo });
+      ok(changed);
+      assert.match(textOf(lastMessage(changed)), /Saved: Loud/);
+      assert.deepEqual(changed.calls.map(call => call.method), ["memberPermissions", "edit"], "no staff fallback");
+    }
+    // Configured staff may act when the lookup returns null, but not when it gives no permission.
+    await rig.click("core:s:set:core:staffRoles", { messageId: id, values: [IDS.roleB] });
+    rig.roles.set(IDS.bo, new Set([IDS.roleB]));
+    permissions = null;
+    const fallback = await rig.click("core:s:flip:alpha:loud", { messageId: id, user: bo });
+    ok(fallback);
+    assert.match(textOf(lastMessage(fallback)), /Saved: Loud/);
+    permissions = [];
+    const before = rig.query("select * from core_settings");
+    const refused = await rig.click("core:s:flip:alpha:loud", { messageId: id, user: bo });
+    ok(refused);
+    assert.equal(textOf(lastMessage(refused)), "Only people with Manage Server can change these settings.");
+    assert.deepEqual(refused.calls.map(call => call.method), ["memberPermissions", "reply"]);
+    assert.deepEqual(rig.query("select * from core_settings"), before);
+  } finally { rig.close(); }
+});
+
+test("settings permissions: a busy permission lookup or staff fallback stops even the owner, without editing the panel", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { alpha: ALPHA }), pool);
+  try {
+    const id = rig.lastMessageId(await rig.command("settings"));
+    await rig.click("core:s:set:core:staffRoles", { messageId: id, values: [IDS.roleB] });
+    const settings = rig.query("select * from core_settings");
+    for (const method of ["memberPermissions", "fetchMember", "getServer"]) {
+      rig.refusals.set(method, "Discord is rate limited: try it again later");
+      const busy = await rig.click("core:s:flip:alpha:loud", { messageId: id });
+      ok(busy);
+      assert.equal(textOf(lastMessage(busy)), "Discord is busy. Try again in a moment.", method);
+      assert.ok(busy.actions.every(action => action.type === "reply" && action.message.ephemeral === true));
+      assert.deepEqual(busy.actions.map(action => action.type), ["reply"]);
+      assert.equal(busy.calls.at(-2)?.method, method, "no further permission or staff lookup");
+      assert.deepEqual(rig.query("select * from core_settings"), settings);
+      assert.deepEqual(logged(busy, /changed|rechecked/), []);
+      rig.refusals.delete(method);
+    }
   } finally { rig.close(); }
 });
 
