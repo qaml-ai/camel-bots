@@ -97,6 +97,18 @@ export async function gates(core: WelcomeCore, guild: string, use: Use): Promise
   };
 }
 
+const hasPowers = (role: GuildRole) => role.permissions.some(permission => POWERS.includes(permission));
+const powerLine = (id: string) => `${roleMention(id)} can moderate or change the server, so I left it out.`;
+
+/**
+ * Why a role already in a menu may not be given any more because it has gained staff powers since (Kick, Ban, Admin…),
+ * else null. One listRoles call, made at a press that gives the role. Throws when Discord says wait.
+ */
+export async function gainedPowers(ctx: Ctx, guild: string, id: string): Promise<string | null> {
+  const role = (await ctx.discord.listRoles(guild)).find(found => found.id === id);
+  return role && hasPowers(role) ? powerLine(id) : null;
+}
+
 /**
  * What staff picked, checked: the roles kept, and a line for each left out. Roles the bot just made (a preset's) skip
  * the order check, since they have no permissions. One listRoles and the registry's reads.
@@ -113,7 +125,7 @@ export async function checkPicks(ctx: Ctx, core: WelcomeCore, guild: string, sta
     if (!role || id === guild) continue;
     const why = role.managed ? `${roleMention(id)} belongs to Discord or a bot. Nobody can give it, so I left it out.`
       : !owner && !made.has(id) && role.position >= top ? "You can only pick roles below your own highest role."
-      : barred(id) ?? (role.permissions.some(permission => POWERS.includes(permission)) ? `${roleMention(id)} can moderate or change the server, so I left it out.` : null);
+      : barred(id) ?? (hasPowers(role) ? powerLine(id) : null);
     if (why === null) kept.push(id);
     else if (!said.includes(why)) said.push(why);
   }

@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { DECIDE_TOO_SLOW, DECIDE_UNAVAILABLE } from "../src/app/ai.ts";
-import type { GuildMember } from "../src/types.ts";
+import type { GuildMember, GuildRole } from "../src/types.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
@@ -24,10 +24,16 @@ const who = (n: number, name: string): Who => ({ id: `3000000000000002${String(n
 
 // ---- The test server, as each test sets it ----
 
-const world = { members: 300, systemChannel: WELCOME as string | null, joinedAt: new Map<string, number>() };
+const world = { members: 300, systemChannel: WELCOME as string | null, joinedAt: new Map<string, number>(), powers: new Map<string, string[]>() };
 {
   const host = RecordingDiscordHost.prototype as unknown as Record<string, (...args: never[]) => Promise<unknown>>;
-  const original = { getServer: host.getServer!, fetchMember: host.fetchMember! };
+  const original = { getServer: host.getServer!, fetchMember: host.fetchMember!, listRoles: host.listRoles! };
+  // Roles a test gives permissions to are in the server with them (the preview's own roles have none).
+  host.listRoles = async function (this: unknown, ...args: never[]) {
+    const listed = await original.listRoles.apply(this, args) as GuildRole[];
+    const given = [...world.powers].map(([id, permissions]): GuildRole => ({ id, name: `Role ${id.slice(-2)}`, color: 0, position: 5, hoist: false, mentionable: false, managed: false, permissions }));
+    return [...listed.filter(found => !world.powers.has(found.id)), ...given];
+  };
   host.getServer = async function (this: unknown, ...args: never[]) {
     const server = await original.getServer.apply(this, args) as Record<string, unknown>;
     return { ...server, name: "Server A", members: world.members, systemChannel: world.systemChannel, icon: null };
@@ -66,6 +72,7 @@ async function fire(rig: TemplateRig, ...kinds: string[]): Promise<Run> {
 async function open(from: string[] | Record<string, string> = ["welcome"]): Promise<TemplateRig> {
   Object.assign(world, { members: 300, systemChannel: WELCOME });
   world.joinedAt.clear();
+  world.powers.clear();
   const rig = await TemplateRig.start(from, pool);
   assert.equal((await rig.command("help")).outcome.ok, true);
   return rig;
@@ -350,5 +357,67 @@ test("N3: a regular whose only row is the quiet one from agreeing in a raid gets
     const gone = await rig.member("leave", { user: waiting });
     assert.deepEqual(sent(gone, WELCOME), []);
     assert.equal(stateOf(rig).count, 49);
+  } finally { rig.close(); }
+});
+
+// ---- N4, N8: a menu role that has gained staff powers is not given, and staff are told plainly ----
+
+const bo: Who = { id: IDS.bo, name: "Bo" };
+const roleHeld = (rig: TemplateRig, user: string, role: string) => rig.roles.get(user)?.has(role) === true;
+
+test("N4, N8: a role that gained Kick, Ban or Admin since it went into a menu is taken out at the next press, not given (taking one off still works); staff read what was done first", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    const menu = await newMenu(rig, "empty");
+    const data = () => JSON.parse(rig.query<{ data: string }>("select data from welcome_menus where menu_id = ?", Number(menu.id))[0]!.data);
+    const roles = [IDS.roleA, IDS.roleB, IDS.roleC];
+    rig.exec("update welcome_menus set data = ? where menu_id = ?", JSON.stringify({ ...data(), roles: roles.map((id, at) => ({ id, name: `Pick ${at}`, ...(id === IDS.roleA ? { emoji: "🎨" } : {}) })), title: "Colors" }), Number(menu.id));
+    const posted = sentIds(await rig.click(`welcome:mb:${menu.id}:post`, { messageId: menu.panel, channel: START }), START)[0]!;
+    const press = (role: string, user: Who = cy) => {
+      rig.exec("delete from welcome_clicks");
+      return rig.click(`welcome:r:${menu.id}:${role}`, { messageId: posted, user });
+    };
+    const ids = () => data().roles.map((found: { id: string }) => found.id);
+    const problems = () => rig.query<{ detail: string }>("select detail from core_problems where module = 'welcome' and purpose = 'role-menu'")[0]?.detail ?? "";
+
+    // As it was put in, a role is given (one listRoles call checks it).
+    const first = await press(IDS.roleA, bo);
+    assert.match(reply(first), /Added/);
+    assert.equal(roleHeld(rig, bo.id, IDS.roleA), true);
+    assert.equal(called(first, "listRoles").length, 1);
+
+    // Now it can Ban: the next press gives nothing, takes it out of the menu and its post, and the staff are told.
+    world.powers.set(IDS.roleA, ["ban"]);
+    const refused = await press(IDS.roleA);
+    assert.match(reply(refused), /That role isn't in this menu any more\./);
+    assert.equal(roleHeld(rig, cy.id, IDS.roleA), false);
+    assert.deepEqual(ids(), [IDS.roleB, IDS.roleC]);
+    const edit = called(refused, "edit").find(found => found.args[1] === posted);
+    assert.ok(edit && !JSON.stringify(edit.args[2]).includes(`welcome:r:${menu.id}:${IDS.roleA}`), "the posted menu loses its button");
+    assert.equal(problems(), `I took <@&${IDS.roleA}> out of the menu "Colors". <@&${IDS.roleA}> can moderate or change the server, so I left it out.`);
+
+    // Taking a role off is never refused: bo may still let go of the one they have, with no powers check.
+    rig.exec("update welcome_menus set data = ? where menu_id = ?", JSON.stringify({ ...data(), roles: [{ id: IDS.roleA, name: "Pick 0" }] }), Number(menu.id));
+    const off = await press(IDS.roleA, bo);
+    assert.match(reply(off), /Took off/);
+    assert.equal(roleHeld(rig, bo.id, IDS.roleA), false);
+    assert.equal(called(off, "listRoles").length, 0);
+
+    // Kick and Admin are the same, and a wait from Discord for the check is a wait for the member, not a refusal.
+    for (const power of ["kick", "administrator"]) {
+      world.powers.set(IDS.roleB, [power]);
+      rig.exec("update welcome_menus set data = ? where menu_id = ?", JSON.stringify({ ...data(), roles: [{ id: IDS.roleB, name: "Pick 1" }] }), Number(menu.id));
+      assert.match(reply(await press(IDS.roleB)), /That role isn't in this menu any more\./);
+      assert.equal(roleHeld(rig, cy.id, IDS.roleB), false, power);
+    }
+    world.powers.clear();
+    rig.exec("update welcome_menus set data = ? where menu_id = ?", JSON.stringify({ ...data(), roles: [{ id: IDS.roleC, name: "Pick 2" }] }), Number(menu.id));
+    rig.refusals.set("listRoles", "rate limited by Discord for 2000 ms (try it again later)");
+    assert.match(reply(await press(IDS.roleC)), /Lots of people are changing roles right now\. Try again in a minute\./);
+    assert.equal(roleHeld(rig, cy.id, IDS.roleC), false);
+    assert.deepEqual(ids(), [IDS.roleC], "still in the menu");
+    rig.refusals.delete("listRoles");
+    assert.match(reply(await press(IDS.roleC)), /Added/);
+    assert.equal(roleHeld(rig, cy.id, IDS.roleC), true);
   } finally { rig.close(); }
 });

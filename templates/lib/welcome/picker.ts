@@ -3,12 +3,12 @@
 // your roles, and the roles command: every menu they may use, a step each). A press is one fetchMember, the role
 // change (two for a swap) and one edit; nothing is queued, so the picker always shows what they really have.
 import type { Button, CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
-import { errorText, escapeMarkdown, fillTemplate, fitMessage, fitText, formatNumber, roleMention } from "../core/index.ts";
+import { errorText, escapeMarkdown, fillTemplate, fitMessage, fitText, formatNumber, isBusy, roleMention } from "../core/index.ts";
 import { CLICKS_A_MINUTE, CLICK_GAP_MS, COPY, MAX_ROLE_BUTTONS } from "./config.ts";
 import type { WelcomeCore } from "./settings.ts";
 import { getMenu, getState, listMenus, pressAllowed, saveMenu, type Menu, type MenuRole } from "./store.ts";
 import { answer, box, button, row, say, text } from "./cards.ts";
-import { changeRole, gates, type Outcome } from "./roles.ts";
+import { changeRole, gainedPowers, gates, type Outcome } from "./roles.ts";
 import { refreshStart } from "./start.ts";
 import { isWait, orLater } from "./later.ts";
 
@@ -105,10 +105,17 @@ async function applyPress(ctx: Ctx, core: WelcomeCore, guild: string, menu: Menu
     return { line: fillTemplate(COPY.tookOff, { role: roleText(role) }), held: held.filter(id => id !== role.id) };
   }
   if (menu.mode === "upto" && mine.length >= menu.max) return unchanged(fillTemplate(COPY.overLimit, { n: formatNumber(menu.max) }));
-  // A role put in the menu may have become one it must not give since (the agreeing role, a staff role, a reward).
-  const why = (await gates(core, guild, "menu"))(role.id);
+  // A role put in the menu may have become one it must not give since (the agreeing role, a staff role, a reward, or one
+  // that has gained staff powers: that is the one check that asks Discord).
+  let why = (await gates(core, guild, "menu"))(role.id);
+  if (!why) {
+    try { why = await gainedPowers(ctx, guild, role.id); } catch (error) {
+      if (isBusy(error)) return unchanged(COPY.busy);
+      throw error;
+    }
+  }
   if (why) {
-    await takeOut(ctx, core, guild, menu, role, `${why} It had been in the menu "${fitText(menu.title, 60)}".`);
+    await takeOut(ctx, core, guild, menu, role, `I took ${roleMention(role.id)} out of the menu "${fitText(menu.title, 60)}". ${why}`);
     return unchanged(COPY.notInMenu);
   }
   // The new role first: in a swap, the old one goes only once it is given.
