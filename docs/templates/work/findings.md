@@ -429,3 +429,50 @@ Branch `worktree-agent-ab24e5b74d4c8e0df`. S1-S4, N1-N10 verified. Repros: `crit
   and a stopped draw doesn't say "nobody could win".
 - A total cap on skips per round (about 2,000) with the same stop message. 20 winners at 0.5% eligible can make about
   4,000 member reads in a round.
+
+## moderation + logs: round 2 (Opus, 2026-10-29): ship after the fixes below
+Branch `worktree-agent-adb149df2276f4729`. Every round-1 item verified; the fixer's partial items (punycode, DM builders,
+the correction DM) and its raid-sign change are accepted. Repro: `critic/moderation-r2/critic-r2.test.ts` (output
+`out.txt`); W1, W3b, W4 and W8 must flip. Size: the fixes add about +345 B against 662 spare, so no cut is needed. The
+core half of blocker 3 is done on the templates branch (9a556248): merge it first.
+
+**Blockers**
+1. **The spaced-letter join punishes ordinary sentences** (checks.ts:126). With "shit, penis" as the server's words, "let's
+   hit the boss" and "my pen is out of ink" are deleted with a strike (W1). Lead's call: allow separators only when every
+   gap has one ("s h i t", "s.h.i.t"), as a second pattern (about +70 B).
+2. **A raid over "hi"** (raid.ts:49). Five say "hi" in a minute, three on 10-20-day-old accounts (W4): raid mode, three
+   one-day timeouts, the owner pinged. The same-text sign also needs substance: a link, invite or mention, or 20 letters
+   or more (about +60 B). Update the spec's raid-sign line to match.
+3. **The batch passes camel's 200 calls an event** (config.ts:56, respond.ts:210). 30 hits in 30 channels from members
+   with a strike make 212 calls (W3b); the last timeouts fail and set a false "drag the bot's role" problem. Set
+   `hits: 24`; optionally core.member in cardFor (about +10 B).
+
+**Should fix**
+- **A busy read after the delete loses the case** (respond.ts:119): `orNull` rethrows after the delete, so the case,
+  strike and timeout roll back, and the message stays deleted with no case (W2). `.catch(() => null)` there.
+- **A false DM to owners when the AI budget runs out** (status.ts:49). The pause card calls alertsChannel, so quiet servers
+  get a #mod-alerts made, and without Manage Channels the owner is DMed "I removed a message…" when nothing was (W5). Post
+  only to settings.alertChannel; the problem shows either way.
+- **Undo after a step's ban leaves them banned** (buttons.ts:36-60, respond.ts:278; W8). Lead's call: keep the step's ban
+  case on the strike case and unban on Undo (about +180 B), with copy that says they're unbanned.
+- **Undo on a merged card sends one DM per case** (buttons.ts:56; C3). Queue one DM after the loop with the combined `done`.
+- **Anyone who may press can unban** (commands.ts:167, appeals.ts:120). Undo on a staff ban card, or Accept on a ban
+  appeal, needs `mayDo(…, "ban")`, as the card's Ban does.
+- **A refused "Remove it" adds a case each press** (buttons.ts:170; W9). `dropCase(done.caseId)` before reopening.
+- **The batch's flood card has a broken Why line** (copy.ts:143): "They sent  messages in 8 seconds." (W6). Fall back to
+  `${rule} caught it.` when found is empty.
+- **A lowercase "the" after Undo** (copy.ts:152): "Undone by you. the strike is gone." (W7). Capitalise the first item.
+- **The first message is never gentle** (automod.ts:49): "started" is saved but not put in server.rows (W10).
+  `server.rows.set("started", now)`.
+- **Rules past 24 can't be opened** (rules.ts:50, :152, :191). Also cap at 24 rules in all.
+- **@everyone or @here alone is a hit** (checks.ts:196): "is anyone @here up for ranked?" is deleted. Lead's call: count
+  them only toward the mention limit (about −150 B), and update spec scenario 13.10 to match.
+
+**Nice to have**
+- Hits past the batch cap go back to wait without their verdict, so the AI judges them again. Keep the verdict.
+- Logs: a message refused as "other" stays first in the buffer and blocks later entries (entries.ts:137).
+- "nobans" refuses an appeal over any later ban (appeals.ts:34): match only the step's own ban.
+- Flagged counts an Unsure case and its Remove-it case twice (cases.ts:66).
+- README:80 still says the first three migrations are an older version's.
+- Undo of a timeout-only case doesn't say the timeout was lifted.
+- staffCantSee's "Open its settings" is ambiguous: name the channel.
