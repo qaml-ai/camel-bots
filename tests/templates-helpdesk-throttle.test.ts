@@ -372,6 +372,19 @@ test("order. a thread under a help channel gets the help channel's crisis handli
   } finally { rig.close(); }
 });
 
+test("order. Discord too busy to say which channel a thread is in: the message is not lost, the words of danger are taken as maybe a help thread's", { skip, timeout: 120_000 }, async () => {
+  const rig = await start({ probes: { probe: CHANNELS_PROBE } });
+  try {
+    await pause(rig);
+    rig.refusals.set("getChannel", BUSY);
+    safe(await rig.message(CRISIS, { user: bo, channel: UNDER_HELP }), "busy lookup");
+    // Ordinary talk never asks.
+    const talk = await rig.message("anyone up for a game tonight?", { user: cy, channel: UNDER_HELP });
+    quiet(talk, "ordinary talk");
+    assert.equal(lookups(talk).length, 0);
+  } finally { rig.close(); }
+});
+
 test("order. a bot that may not read channels can't tell a thread's channel: words in an unknown channel are passed over without trouble; THREAD_CRISIS asks for the permission", { skip, timeout: 120_000 }, async () => {
   const rig = await start();
   try {

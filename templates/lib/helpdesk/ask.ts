@@ -86,13 +86,11 @@ export async function askCommand(event: CommandEvent, ctx: Ctx, core: HelpdeskCo
 /**
  * Whether `channel` is a thread under a help channel, which is the help channel's. A message names only its thread, so
  * Discord is asked, and only for words of danger. That needs `channels` (THREAD_CRISIS): without it the thread stays unknown.
+ * Discord too busy to say: maybe, since a message is not tried again and these words must not be lost.
  */
 async function inHelpThread(ctx: Ctx, helpChannels: readonly string[], channel: string): Promise<boolean> {
-  const found = await ctx.discord.getChannel(channel).catch(error => {
-    if (isBusy(error)) throw error;
-    return null;
-  });
-  return found?.type === "thread" && helpChannels.includes(found.category ?? "");
+  const found = await ctx.discord.getChannel(channel).catch(error => (isBusy(error) ? "busy" : null));
+  return found === "busy" || (found?.type === "thread" && helpChannels.includes(found.category ?? ""));
 }
 
 /** Whether they got the safety reply, or the staff an alert about them, in the last CRISIS_EVERY_MS. */
