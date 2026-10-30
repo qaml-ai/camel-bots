@@ -559,3 +559,39 @@ test("P4 permissions: a member a moderator tuned out, in the call's channel, can
     assert.deepEqual(result(await fromText(rig, "leave_call", {}, cy)), { left: true });
   } finally { rig.close(); }
 });
+
+// ---- Nice to have. A quiet call it can't leave for a reason other than "wait" is logged and tried again, not dropped.
+
+/** camel refuses to let the bot leave with `message` until the returned function is called. */
+function refusedLeave(rig: TemplateRig, message: string): () => void {
+  const real = rig.calls;
+  (rig as unknown as { calls: Map<string, unknown> }).calls = new (class extends Map<string, unknown> { override delete(_key: string): boolean { throw new Error(message); } })([...real]);
+  return () => { (rig as unknown as { calls: Map<string, unknown> }).calls = real; };
+}
+
+test("quiet timer: a leave camel refuses for another reason is logged and the timer set again, every time; when it can leave it does, once", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    rig.inVoice.set(IDS.ada, IDS.lounge);
+    ok(await rig.command("voice join", {}, { user: ada }));
+    rig.exec("update core_timers set data = ? where module = 'voice' and kind = 'quiet'", JSON.stringify({ from: Date.now() - 16 * MINUTE }));
+    inCall(rig, IDS.lounge, Date.now() - 16 * MINUTE);
+    const fix = refusedLeave(rig, "Missing Permissions: the bot can't disconnect from that channel");
+    // Six refusals in a row: more than the five a failing timer is given.
+    for (let n = 1; n <= 6; n++) {
+      const refused = await fireTimers(rig, "quiet");
+      assert.deepEqual(sends(refused), [], "nothing said while it is still in the call");
+      assert.ok(refused.logs.some(line => /couldn't leave the quiet call/.test(line)), `try ${n}: ${refused.logs.join(" | ")}`);
+      const [row] = rig.query<{ due: number; tries: number }>("select due, tries from core_timers where module = 'voice' and kind = 'quiet'");
+      assert.ok(row, `try ${n}: the timer is still there`);
+      assert.equal(row.tries, 0, `try ${n}: not counted as a failure`);
+      assert.ok(row.due > Date.now() + 4 * MINUTE && row.due <= Date.now() + 5 * MINUTE, `try ${n}: about five minutes later`);
+    }
+    assert.equal(rig.calls.has(IDS.guildA), true);
+    fix();
+    const out = await fireTimers(rig, "quiet");
+    assert.deepEqual(sends(out, IDS.lounge).map(call => call.args[1]), ["I'll head out, since nobody has talked to me for a while. Use `/join` to bring me back."]);
+    assert.equal(rig.calls.has(IDS.guildA), false);
+    assert.deepEqual(timers(rig, "quiet"), [], "done");
+  } finally { rig.close(); }
+});

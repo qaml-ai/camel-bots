@@ -48,6 +48,8 @@ export const CRISIS_EVERY_MS = HOUR;
 export const CRISIS_RETRY_MS = 15_000;
 /** Members tuned out of a call at most (camel's ignore list holds 50, other bots included). */
 export const IGNORE_MAX = 40;
+/** A quiet call it could not leave (camel refused for a reason other than "wait") is tried again this much later. */
+export const QUIET_RETRY_MS = 5 * MINUTE;
 /** `voice join` won't move it away from a call where someone spoke this recently. */
 export const BUSY_CALL_MS = 5 * MINUTE;
 /** `voice forget` resets this many text chats in a run (each is a platform call; a run may make 1,000), the rest in timers. */

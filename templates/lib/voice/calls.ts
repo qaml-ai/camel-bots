@@ -2,9 +2,9 @@
 // server, tuning people out of it, posting in its chat). camel does the call itself: joining, its notice, leaving by
 // itself and saying why.
 import type { CommandEvent, Ctx, Message, ToolCall, VoiceCall } from "camel-bots";
-import { errorText, privately, type Timer } from "../core/index.ts";
+import { errorText, isBusy, privately, type Timer } from "../core/index.ts";
 import { commandWords } from "./commands.ts";
-import { BUSY_CALL_MS, CLOCK_SKEW_MS, GREET_EVERY_MS, GREET_ON_JOIN, JOIN_COOLDOWN_MS, TALKS } from "./config.ts";
+import { BUSY_CALL_MS, CLOCK_SKEW_MS, GREET_EVERY_MS, GREET_ON_JOIN, JOIN_COOLDOWN_MS, QUIET_RETRY_MS, TALKS } from "./config.ts";
 import { CALL, JOIN, resting, TOOL } from "./copy.ts";
 import { fromCall } from "./people.ts";
 import type { VoiceCore } from "./settings.ts";
@@ -142,7 +142,14 @@ export async function quietTimer(timer: Timer, ctx: Ctx, core: VoiceCore): Promi
   const lastTalk = Math.max(from, stored?.channel_id === live.channel ? stored.last_addressed_at : 0);
   // Judged by when it was due (a preview fires timers early), not the clock.
   if (timer.due - lastTalk < idleLeave) return armQuiet(core, guild, lastTalk, idleLeave);
-  // Out first, then say so, and only if it was in: a refusal throws (core runs the timer again, and nothing is said), and
-  // run again after it left, it finds no call and says nothing twice.
-  if (await leaveCall(ctx, guild)) await ctx.discord.send(live.channel, CALL.quiet(commandWords(core))).catch(() => undefined);
+  // Out first, then say so, and only if it was in: camel saying wait throws (core runs the timer again, and nothing is
+  // said), and run again after it left, it finds no call and says nothing twice. Any other refusal would fail the timer
+  // five times and drop it, with the bot still in the call: it is logged and the timer is set again.
+  const left = await leaveCall(ctx, guild).catch(error => {
+    if (isBusy(error)) throw error;
+    core.log("couldn't leave the quiet call:", errorText(error));
+    return null;
+  });
+  if (left === null) return core.timers.set({ guild, kind: QUIET_TIMER, key: "call", when: QUIET_RETRY_MS, data: timer.data });
+  if (left) await ctx.discord.send(live.channel, CALL.quiet(commandWords(core))).catch(() => undefined);
 }
