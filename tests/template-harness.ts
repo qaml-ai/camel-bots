@@ -163,6 +163,8 @@ export class TemplateRig {
   readonly refuse = new Map<string, string>();
   /** Errors Discord gives giving or taking these roles. */
   readonly refuseRoles = new Map<string, string>();
+  /** Discord actions an event may make, as on the live host. Only a test that raises a module's own limit past it lifts this. */
+  discordActionCap = 200;
   /**
    * Errors any ctx.discord call throws, by method ("kick", "ban", "timeout", "deleteMessage", "addRole", "dm",
    * "createThread"…), or by method and one of its ids ("kick:<user>", "send:<channel>", "addRole:<role>"); and
@@ -448,13 +450,14 @@ export class TemplateRig {
     // The live host counts reads too, and shares the 200 actions across all work in this event.
     let discordActions = 0;
     const uncounted = new Set(["keep", "takeResponse", "authorizeLink", "progress", "finalize"]);
+    const actionCap = () => this.discordActionCap;
     const discord = new Proxy(recording, {
       get(target, property) {
         const value = Reflect.get(target, property);
         if (typeof value !== "function") return value;
         return async (...args: unknown[]) => {
           calls.push({ method: String(property), args });
-          if (!uncounted.has(String(property)) && ++discordActions > 200) {
+          if (!uncounted.has(String(property)) && ++discordActions > actionCap()) {
             throw new Error("a handler can make at most 200 Discord actions per event");
           }
           const refusal = refusalFor(String(property), args);
