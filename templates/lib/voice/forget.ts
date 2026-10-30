@@ -36,7 +36,7 @@ export async function forgetMeCommand(event: CommandEvent, ctx: Ctx, core: Voice
   const count = await forgetNotes(ctx, core, guild, event.user.id);
   // What they said in calls, kept as text for call notes, goes too.
   const lines = await dropLinesOf(ctx, guild, event.user.id);
-  return ctx.reply(privately(`${FORGOT.mine(count)}\n${FORGOT.callMemoryStays(lines)}`));
+  return ctx.reply(privately(FORGOT.me(count, lines)));
 }
 
 export async function forgetCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore, guild: string): Promise<unknown> {

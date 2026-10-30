@@ -61,9 +61,16 @@ export const IGNORE = {
   theyAsked: (name: string) => `${named(name)} asked me not to hear them. Only they can undo that.`,
 };
 
+const forgotMine = (count: number) =>
+  (count === 0 ? "I had nothing saved about you." : count === 1 ? "Done. I forgot the one note I'd saved about you." : `Done. I forgot the ${count} notes I'd saved about you.`);
+
 export const FORGOT = {
-  mine: (count: number) => (count === 0 ? "I had nothing saved about you." : count === 1 ? "Done. I forgot the one note I'd saved about you." : `Done. I forgot the ${count} notes I'd saved about you.`),
-  callMemoryStays: (lines: number) => `-# ${lines ? `I also deleted ${plural(lines, "thing")} you said that I'd kept for call notes. ` : ""}What you asked me in calls stays in this server's call memory until staff clear it, or until 30 days pass without a call.`,
+  /** `voice forget-me`: what was deleted first (saved notes, or failing those the call-note lines), then what stays. */
+  me: (notes: number, lines: number) => {
+    const lead = notes === 0 && lines > 0 ? `Done. I deleted ${plural(lines, "thing")} you said that I'd kept for call notes.` : forgotMine(notes);
+    const also = notes > 0 && lines > 0 ? `I also deleted ${plural(lines, "thing")} you said that I'd kept for call notes. ` : "";
+    return `${lead}\n-# ${also}What you asked me in calls stays in this server's call memory until staff clear it, or until 30 days pass without a call.`;
+  },
   calls: "Done. I forgot what was asked in this server's calls and chats.",
   moreChats: "-# There are a lot of chats here. I'm clearing the rest over the next few minutes.",
   leftCall: (words: CommandWords) => `I left the call to start fresh. Use ${words.join} to bring me back.`,
@@ -98,7 +105,7 @@ export const TOOL = {
   sayWhich: "Say which note to forget (a few of its words), or all of them.",
   textChat: "You're in a text chat. Write it in your answer.",
   wait: "Wait a moment before posting again.",
-  noCall: "You're not in a voice call in this server.",
+  noCall: "I'm not in a voice call in this server.",
   onlyInCall: "Only people in the voice call can do that.",
   tunedOut: "A moderator tuned this person out of voice calls here, so they can't do that.",
   noGame: "No game is running. Start one first.",

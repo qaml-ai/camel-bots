@@ -261,7 +261,7 @@ test("S2, leave_call from a text chat: someone not in the call can't send it awa
     assert.deepEqual(result(inside), { left: true });
     assert.deepEqual(voiceCalls(inside, "leave").map(call => call.args[0]), [IDS.guildA]);
     // Not in a call at all.
-    assert.deepEqual(result(await textTool(rig, "leave_call", {}, ada)), { left: false, why: "You're not in a voice call in this server." });
+    assert.deepEqual(result(await textTool(rig, "leave_call", {}, ada)), { left: false, why: "I'm not in a voice call in this server." });
     // From a call, as before.
     inCall(rig);
     assert.deepEqual(result(await callTool(rig, "leave_call")), { left: true });
@@ -295,7 +295,7 @@ test("S2, keep_score from a text chat: an outsider can't start, score or end the
     assert.deepEqual((result(await callTool(rig, "server_info")) as { spokeLately: string[] }).spokeLately, ["Ada"]);
     // No call: nothing to keep a game for.
     rig.calls.delete(IDS.guildA);
-    assert.deepEqual(result(await textTool(rig, "keep_score", { action: "start", game: "x", players: [] }, ada)), { error: "You're not in a voice call in this server." });
+    assert.deepEqual(result(await textTool(rig, "keep_score", { action: "start", game: "x", players: [] }, ada)), { error: "I'm not in a voice call in this server." });
   } finally { rig.close(); }
 });
 
@@ -314,7 +314,7 @@ test("S4, forget-me deletes the lines that person said for call notes (not other
     ok(await rig.speech("sure after school", { user: bo, addressed: false }));
     assert.equal(linesOf(rig).length, 3);
     const forgot = replies(await rig.command("voice forget-me", {}, { user: bo }));
-    assert.deepEqual(forgot, ["I had nothing saved about you.\n-# I also deleted 2 things you said that I'd kept for call notes. What you asked me in calls stays in this server's call memory until staff clear it, or until 30 days pass without a call."]);
+    assert.deepEqual(forgot, ["Done. I deleted 2 things you said that I'd kept for call notes.\n-# What you asked me in calls stays in this server's call memory until staff clear it, or until 30 days pass without a call."]);
     assert.deepEqual(linesOf(rig), ["Ada: we should go to the park"]);
     // With nothing left of theirs, the old sentence.
     assert.deepEqual(replies(await rig.command("voice forget-me", {}, { user: bo })),

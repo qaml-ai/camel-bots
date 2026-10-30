@@ -595,3 +595,33 @@ test("quiet timer: a leave camel refuses for another reason is logged and the ti
     assert.deepEqual(timers(rig, "quiet"), [], "done");
   } finally { rig.close(); }
 });
+
+// ---- Nice to have. Words: forget-me leads with what was deleted; a tool's "no call" is about the bot, not the person.
+
+test("forget-me leads with what it deleted; nothing is 'nothing saved' only when nothing at all went", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    ok(await rig.command("help"));
+    setVoice(rig, { notes: true });
+    inCall(rig);
+    const note = (user: string, id: number) => rig.exec("insert into voice_notes (guild_id, user_id, id, text, at) values (?, ?, ?, 'likes fish', ?)", IDS.guildA, user, id, Date.now());
+    note(ada.id, 1);
+    note(bo.id, 1); note(bo.id, 2);
+    ok(await rig.speech("so anyway", { user: bo, addressed: false }));
+    ok(await rig.speech("so anyway", { user: dee, addressed: false }));
+    const stays = "What you asked me in calls stays in this server's call memory until staff clear it, or until 30 days pass without a call.";
+    const forget = async (user: { id: string; name: string }) => replies(await rig.command("voice forget-me", {}, { user }));
+    assert.deepEqual(await forget(cy), [`I had nothing saved about you.\n-# ${stays}`]);
+    assert.deepEqual(await forget(ada), [`Done. I forgot the one note I'd saved about you.\n-# ${stays}`]);
+    assert.deepEqual(await forget(bo), [`Done. I forgot the 2 notes I'd saved about you.\n-# I also deleted 1 thing you said that I'd kept for call notes. ${stays}`]);
+    assert.deepEqual(await forget(dee), [`Done. I deleted 1 thing you said that I'd kept for call notes.\n-# ${stays}`]);
+  } finally { rig.close(); }
+});
+
+test("a tool that finds the bot in no call says so about itself, not about the person", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    assert.deepEqual(result(await fromText(rig, "leave_call", {}, ada)), { left: false, why: "I'm not in a voice call in this server." });
+    assert.deepEqual(result(await fromText(rig, "keep_score", { action: "start", game: "x", players: [] }, ada)), { error: "I'm not in a voice call in this server." });
+  } finally { rig.close(); }
+});
