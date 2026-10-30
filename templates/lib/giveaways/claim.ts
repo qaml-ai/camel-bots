@@ -1,7 +1,8 @@
 // Claim and Get your prize (one button, `giveaways:claim:<n>`, and `giveaways:claim:<n>:<guild>` in a DM, which has
 // no server), the claim timer that redraws an unclaimed prize, and the DM to winners (GIVEAWAYS_DM). A claim is saved
 // before anything else; with tickets in the bot it then opens a prize ticket through tickets' own seam (`tickets:open`,
-// tickets.md 5.9), never its files. Every claim tells the host, in the staff log or else the giveaway's channel.
+// tickets.md 5.9), never its files. Every claim tells the host, in the staff log or else the giveaway's channel, through
+// the queue (a claim-notice job), so a Discord slow-down only delays it.
 import type { Ctx, InteractionEvent } from "camel-bots";
 import { channelMention, escapeMarkdown, isBusy, privately, userMention, type Job } from "../core/index.ts";
 import { AUTO_REDRAWS, LOG, PRIZE_TYPE, RETRY_MS, TEXT } from "./config.ts";
@@ -26,10 +27,9 @@ export async function claimClick(event: InteractionEvent, ctx: Ctx, core: Giveaw
   const host = escapeMarkdown(g.host_name);
   const prize = escapeMarkdown(g.prize);
   const ticket = core.module("tickets") ? await openTicket(core, g, w, event.user.name) : null;
-  const s = await core.settings(guild);
-  const notice = TEXT.claimNotice(escapeMarkdown(event.user.name), prize, number, userMention(g.host_id));
   const opened = ticket && "opened" in ticket ? channelMention(ticket.opened.channel) : null;
-  await core.post({ guild, channel: s.logChannel ?? g.channel_id, purpose: "claims" }, opened ? `${notice} ${TEXT.noticeTicket(opened)}` : notice);
+  // Through the queue, as the DMs go: if Discord says wait, the notice is tried again and the host is still told.
+  await core.queue.add(guild, "claim-notice", [{ number, name: event.user.name, ticket: opened }], "send");
   if (opened) return say(TEXT.claimedTicket(prize, opened));
   await say(ticket && "refused" in ticket ? TEXT.claimedRefused(prize, ticket.refused, host) : TEXT.claimed(prize, host));
 }
@@ -68,6 +68,18 @@ export async function claimTimer(ctx: Ctx, core: GiveawaysCore, guild: string, n
   if (g.redraws >= AUTO_REDRAWS) await staffLog(core, guild, s, [LOG.nobodyClaimed(number, AUTO_REDRAWS)]);
   else if (!(await poolTickets(ctx, g))) await staffLog(core, guild, s, [LOG.nobodyLeft(names, number)]);
   else await startRedraw(ctx, core, g, expired.map(w => w.user_id), "expired", "");
+}
+
+/** The queued notice to the host of a claim: in the staff log, else the giveaway's channel (`ticket`: their prize ticket). */
+export async function noticeJob(job: Job, ctx: Ctx, core: GiveawaysCore): Promise<void> {
+  const { number, name, ticket } = job.data as { number: number; name: string; ticket: string | null };
+  const g = await getGiveaway(ctx, job.guild, number);
+  if (!g) return;
+  const s = await core.settings(job.guild);
+  const notice = TEXT.claimNotice(escapeMarkdown(name), escapeMarkdown(g.prize), number, userMention(g.host_id));
+  const sent = await core.post({ guild: job.guild, channel: s.logChannel ?? g.channel_id, purpose: "claims" }, ticket ? `${notice} ${TEXT.noticeTicket(ticket)}` : notice);
+  // Discord or camel said wait: the queue tries again, and a refusal that will stay (no permission) is left to core's problem list.
+  if (!sent.ok && sent.problem === "busy") throw new Error(sent.text);
 }
 
 /** The queued DM to a winner (GIVEAWAYS_DM): their prize, the way to it, and a link to the giveaway. */

@@ -103,3 +103,35 @@ test("S2 a busy edit of the ended post is tried again: the post shows the end an
     assert.equal(again.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.general).length, 1, "one announcement of the new winner");
   } finally { rig.close(); }
 });
+
+test("S3 the host's claim notice, slowed down by Discord, is tried again and not lost", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { claimTime: 3_600_000, logChannel: IDS.levels });
+    const { post } = await start(rig, { duration: "1d" });
+    ok(await rig.click("giveaways:join:1", { messageId: post, user: bo }));
+    await rig.command("giveaway end");
+    rig.refusals.set(`send:${IDS.levels}`, BUSY);
+    const claim = await rig.click("giveaways:claim:1", { messageId: post, user: bo });
+    ok(claim);
+    assert.match(said(claim), /^You claimed \*\*Nitro\*\*\. Ada will be in touch\.$/m);
+    assert.equal(winners(rig)[0]!.status, "claimed");
+    assert.equal(queued(rig), 1, "the notice waits in the queue");
+
+    // Discord is still slow: the notice stays queued, uncounted.
+    const slow = await rig.alarm();
+    ok(slow!);
+    assert.equal(sends(slow!).length, 0);
+    assert.equal(queued(rig), 1);
+    assert.equal(rig.query<{ tries: number }>("select tries from core_queue where module = 'giveaways'")[0]!.tries, 0, "being slowed down is no failure");
+
+    // Discord answers: the host is told, in the staff log, once.
+    rig.refusals.delete(`send:${IDS.levels}`);
+    dueNow(rig);
+    const runs = await fireUntil(rig, () => queued(rig) === 0);
+    const told = runs.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.levels);
+    assert.equal(told.length, 1);
+    assert.match(textOf(told[0]!.message), new RegExp(`🎁 Bo claimed \\*\\*Nitro\\*\\* \\(giveaway #1\\)\\. <@${IDS.ada}>, please hand it over\\.`));
+    assert.ok(!sentText(slow!).includes("claimed"));
+  } finally { rig.close(); }
+});

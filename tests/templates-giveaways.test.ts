@@ -72,6 +72,9 @@ async function fireUntil(rig: TemplateRig, done: () => boolean): Promise<Run[]> 
   return runs;
 }
 const ended = (rig: TemplateRig, n = 1) => () => giveaway(rig, n).status !== "running" && giveaway(rig, n).step === "";
+/** Jobs giveaways has queued (claim notices, DMs) and the runs that do them. */
+const queued = (rig: TemplateRig) => rig.query<{ n: number }>("select count(*) as n from core_queue where module = 'giveaways'")[0]!.n;
+const drain = (rig: TemplateRig) => fireUntil(rig, () => queued(rig) === 0);
 
 test("start posts one giveaway with one timer, at its end as a date; Join, Join again, Leave; a rush is batched; the end draws and announces", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["giveaways"], pool);
@@ -666,7 +669,8 @@ test("a claim window: Claim, the host told, a third person refused; the claim ti
     ok(claim);
     assert.match(said(claim), /^You claimed \*\*Nitro\*\*\. Ada will be in touch\.$/m);
     assert.equal(winners(rig).find(w => w.user_id === IDS.bo)!.status, "claimed");
-    const notice = sends(claim).find(send => send.type === "send" && send.channel === IDS.general)!;
+    // The host is told through the queue, in the giveaway's channel (no staff log is set).
+    const notice = (await drain(rig)).flatMap(sends).find(send => send.type === "send" && send.channel === IDS.general)!;
     assert.match(textOf(notice.message), /🎁 Bo claimed \*\*Nitro\*\* \(giveaway #1\)\. <@300000000000000001>, please hand it over\./);
     assert.match(said(await rig.click("giveaways:claim:1", { user: bo })), /^You've claimed it already\.$/m);
     assert.match(said(await rig.click("giveaways:claim:1", { user: person(1) })), /^Only this giveaway's winners can claim it\.$/m);
@@ -718,7 +722,7 @@ test("prize tickets (with tickets in the bot): Get your prize opens one through 
     assert.deepEqual([data.type, data.from, data.ref, data.answer], ["prize", "giveaways", "giveaway:1", false]);
     assert.equal(data.answers[0].value, "Nitro");
     assert.match(said(opened), /^You claimed \*\*Nitro\*\*\. Your prize ticket is <#200000000000000099>\. The staff will help you there\.$/m);
-    assert.match(sentText(opened), /please hand it over\. Their ticket is <#200000000000000099>\./);
+    assert.match(textOf((await drain(rig)).flatMap(sends).map(send => send.message)), /please hand it over\. Their ticket is <#200000000000000099>\./);
     const refused = await rig.click("giveaways:claim:1", { user: cy });
     assert.match(said(refused), /^You claimed \*\*Nitro\*\*\. Prize tickets are closed right now\. Ada will be in touch\.$/m);
     assert.equal(winners(rig).find(w => w.user_id === IDS.cy)!.status, "claimed");

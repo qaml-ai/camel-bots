@@ -9,7 +9,7 @@ import { MIGRATIONS, numbers, sweepOld } from "./store.ts";
 import { startCommand } from "./start.ts";
 import { joinClick, leaveClick, listCommand, refreshTimer, resultsClick } from "./enter.ts";
 import { askCancel, cancelCommand, confirmCancel, endCommand, purgeTimer, rerollCommand, runRound } from "./finish.ts";
-import { claimClick, claimTimer, dmJob } from "./claim.ts";
+import { claimClick, claimTimer, dmJob, noticeJob } from "./claim.ts";
 
 const GIVEAWAY = { name: "giveaway", description: "Its number (newest by default)", type: "integer" } as const;
 
@@ -91,6 +91,7 @@ export default defineModule({
 
   async job(job, ctx, core) {
     if (job.kind === "dm") await dmJob(job, ctx, core);
+    else if (job.kind === "claim-notice") await noticeJob(job, ctx, core);
   },
 
   async panelText(guild, ctx, core) {
