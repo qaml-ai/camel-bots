@@ -754,6 +754,8 @@ test("the intro card, chat quiet, a failing AI service, other bots, voice messag
 // Critic round 1: a test for each blocker and should-fix (numbered as its list).
 
 const CRISIS_LINE = "-# If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.";
+/** The same line as the whole answer, when no answer can come: normal text, not small grey. */
+const CRISIS_PLAIN = CRISIS_LINE.replace(/^-# /, "");
 
 test("critic 1: a note it has already (with 3 there) saves nothing new and throws nothing, from its tool and from the bus", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(await bot([], [], { probe: VOICE }), pool);
@@ -805,21 +807,21 @@ test("critic 2: a message that may be a crisis gets through every limit, never j
     // A crisis turn that ends in an error: the helpline anyway.
     fresh();
     const failed = await rig.agent({ key: `c:${HANGOUT}`, error: { code: "service", message: "the model failed" } });
-    assert.deepEqual(posts(failed, HANGOUT), [CRISIS_LINE]);
+    assert.deepEqual(posts(failed, HANGOUT), [CRISIS_PLAIN]);
     setSettings(rig, {});
 
     // A turn that can't start: the helpline with its line.
     fresh();
     rig.refusals.set("agent.send", "The AI service returned an error");
     const unstarted = await rig.message("mochi i want to end it all", { user: sam, channel: TRY, mentionsBot: true });
-    assert.deepEqual(replies(unstarted), [CRISIS_LINE, "I can't think straight right now. Try me again in a few minutes."]);
+    assert.deepEqual(replies(unstarted), [CRISIS_PLAIN, "I can't think straight right now. Try me again in a few minutes."]);
     rig.refusals.delete("agent.send");
 
     // Resting (the AI budget used): only the helpline.
     fresh();
     rig.exec("insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(Date.now() + HOUR));
     const rest = await rig.message("mochi i don't want to be here anymore", { user: alex, channel: TRY, mentionsBot: true });
-    assert.deepEqual([replies(rest), rest.agentSends.length], [[CRISIS_LINE], 0]);
+    assert.deepEqual([replies(rest), rest.agentSends.length], [[CRISIS_PLAIN], 0]);
     rig.exec("delete from kv where key = 'character:rest'");
 
     // In a DM, past their hour: through.

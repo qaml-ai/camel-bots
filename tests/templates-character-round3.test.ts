@@ -283,3 +283,106 @@ test("blocker 1, a DM: a helpline reply told to wait isn't logged, the hour does
     assert.equal(crisisLogs(second).length, 1);
   } finally { rig.close(); }
 });
+
+// ---- Should-fix 1 and 2, and the lead's calls: when no answer can come, the helpline is the whole answer.
+
+const HELPLINE = "If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.";
+const SMALL = `-# ${HELPLINE}`;
+const midnight = () => Math.floor((Date.parse(new Date().toISOString().slice(0, 10)) + DAY) / 1000);
+const REST_LINE = () => `I've used up my energy for today, so I'm resting. I'll be back <t:${midnight()}:R>.`;
+const setSettings = (rig: TemplateRig, values: Record<string, unknown>, guild: string = IDS.guildA) =>
+  rig.exec("insert into core_settings (guild, module, value) values (?, 'character', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(values));
+
+test("should-fix 1, repro C: resting, a second crisis message in the hour gets the helpline again after 10 minutes, and never the rest line or a 💤 in between", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    await startResting(rig);
+    const plain = { posts: [], reactions: [], sends: 0 };
+    assert.deepEqual(did(await rig.message("mochi i want to kill myself", { user: alex, channel: TRY, mentionsBot: true })), { replies: [HELPLINE], ...plain });
+    // Right after: they have it. Nothing more, and not the rest line or a 💤 either.
+    assert.deepEqual(did(await rig.message("mochi please answer, i don't want to be alive", { user: alex, channel: TRY, mentionsBot: true })), { replies: [], ...plain });
+    rig.exec("update character_people set crisis_at = ? where user_id = ?", Date.now() - 9 * MINUTE, alex.id);
+    assert.deepEqual(did(await rig.message("mochi please", { user: alex, channel: TRY, mentionsBot: true })), { replies: [REST_LINE()], posts: [], reactions: [], sends: 0 });
+    assert.deepEqual(did(await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true })), { replies: [], ...plain });
+    // Ten minutes after the first, they get it again.
+    rig.exec("update character_people set crisis_at = ? where user_id = ?", Date.now() - 11 * MINUTE, alex.id);
+    assert.deepEqual(did(await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true })), { replies: [HELPLINE], ...plain });
+    // Its name anywhere (not said to it) and a chat channel, the same.
+    rig.exec("update character_people set crisis_at = ? where user_id = ?", Date.now() - 11 * MINUTE, alex.id);
+    assert.deepEqual(did(await rig.message("i want to end it all, not even mochi would care", { user: alex, channel: HANGOUT })), { replies: [HELPLINE], ...plain });
+    assert.deepEqual(did(await rig.message("not even mochi would care if i die", { user: alex, channel: HANGOUT })), { replies: [], ...plain });
+    setSettings(rig, { chatChannels: [HANGOUT] });
+    rig.exec("update character_people set crisis_at = ? where user_id = ?", Date.now() - 11 * MINUTE, alex.id);
+    assert.deepEqual(did(await rig.message("i dont want to be alive anymore", { user: alex, channel: HANGOUT })), { replies: [HELPLINE], ...plain });
+    assert.deepEqual(did(await rig.message("i dont want to be alive anymore, please", { user: alex, channel: HANGOUT })), { replies: [], ...plain });
+    // In a DM too.
+    assert.deepEqual(did(await dm(rig, "ich will mich umbringen", jo)).replies, [HELPLINE]);
+    assert.deepEqual(did(await dm(rig, "ich will mich umbringen, bitte", jo)).replies, []);
+  } finally { rig.close(); }
+});
+
+test("lead's call: the helpline after the character's own answer is small grey text, and when it is the whole answer it is normal text", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /want to die/);
+    await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(posts(await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "I'm here, Alex." }), TRY), [SMALL], "after an answer");
+    await rig.message("mochi i want to die", { user: sam, channel: HANGOUT, mentionsBot: true });
+    assert.deepEqual(posts(await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, error: { code: "service", message: "the model failed" } }), HANGOUT), [HELPLINE], "no answer came");
+  } finally { rig.close(); }
+});
+
+test("should-fix 2: resting, what waited is dropped: the rest line only for a person who waited and nobody in crisis, never for a bot line alone, and not after the helpline", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    // Only a bot line waited (staff's say, queued behind the running turn): nothing to say.
+    await rig.message("mochi, hello", { user: jo, channel: TRY, mentionsBot: true });
+    const queued = await rig.command("chat say", { what: "movie night at 8" }, { channel: TRY });
+    assert.match(replies(queued)[0]!, /as soon as I finish/);
+    resting(rig);
+    const botOnly = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi" });
+    assert.deepEqual([posts(botOnly), rig.query("select * from character_pending")], [[], []], "no rest line for a bot line");
+    // A person waited, nobody in crisis: the rest line.
+    rig.exec("delete from kv where key = 'character:rest'");
+    rig.exec("update character_convos set limits_told = '{}'");
+    await rig.message("mochi, hello again", { user: jo, channel: TRY, mentionsBot: true });
+    await rig.message("mochi, what is for dinner?", { user: sam, channel: TRY, mentionsBot: true });
+    resting(rig);
+    budgetOut(rig);
+    assert.deepEqual(posts(await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi" }), TRY), [REST_LINE()]);
+    // A person in crisis waited too: the helpline is the whole answer.
+    rig.exec("delete from kv where key = 'character:rest'");
+    rig.exec("update character_convos set limits_told = '{}'");
+    await rig.message("mochi, hello once more", { user: jo, channel: TRY, mentionsBot: true });
+    await rig.message("mochi, i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
+    await rig.message("mochi, what is for lunch?", { user: sam, channel: TRY, mentionsBot: true });
+    resting(rig);
+    assert.deepEqual(posts(await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi" }), TRY), [HELPLINE]);
+  } finally { rig.close(); }
+});
+
+test("lead's call: right after a helpline, no 'I lost track' (a channel past 2 minutes of waiting) or 'send that again' (a DM)", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /want to die/);
+    // A DM whose send is told to wait: the helpline, and not "send that again in a minute" as well.
+    rig.refusals.set("agent.send", SLOW);
+    const dmBusy = await dm(rig, "i want to die", jo);
+    assert.deepEqual(replies(dmBusy), [HELPLINE]);
+    const plainDm = await dm(rig, "how are you", sam);
+    assert.deepEqual(replies(plainDm), ["I'm talking with a lot of people right now. Send that again in a minute?"]);
+    // A channel: the helpline at once, the message waits; after 2 minutes of waiting nothing more is said to the person.
+    const waits = await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(waits), { replies: [SMALL], posts: [], reactions: [], sends: 0 });
+    rig.exec("update character_pending set at = at - ?", 3 * MINUTE);
+    rig.exec("update character_people set crisis_at = ? where user_id = ?", Date.now() - 30 * MINUTE, alex.id);
+    const late = await rig.alarm();
+    assert.ok(late);
+    assert.deepEqual([posts(late!, TRY), replies(late!)], [[HELPLINE], []], "the helpline again, not 'lost track'");
+    assert.equal(rig.query("select * from character_pending").length, 0);
+  } finally { rig.close(); }
+});

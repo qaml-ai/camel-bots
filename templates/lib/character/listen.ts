@@ -10,7 +10,7 @@ import { SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
 import { DAY, HOUR, MINUTE, convoKey, countPerson, countServer, giveReply, jsonOf, nextMidnight, noteMessage, saveConvo, setStarterNext, type Convo, type Server } from "./store.ts";
-import { answer, checksFor, crisisCheck, crisisLine, flagsOf, limitLine, nouls, restLine, restingUntil, type Place, type Teller } from "./converse.ts";
+import { NO_ANSWER, answer, checksFor, crisisCheck, crisisLine, flagsOf, limitLine, nouls, restLine, restingUntil, type Place, type Teller } from "./converse.ts";
 import { clean, type Heard } from "./turn.ts";
 import { joinIn } from "./chime.ts";
 
@@ -90,7 +90,7 @@ async function judge(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
   const { convo, guild, settings } = place;
   // Resting (ctx.decide would fail too): not for it to answer, but CRISIS_WORDS still gives a helpline, never just a 💤.
   if (await restingUntil(ctx, heard.at)) {
-    if ((await crisisCheck(ctx, heard, false)) > DECIDE.crisis) await crisisLine(ctx, core, convo, [event.user.id], place.helpline);
+    if ((await crisisCheck(ctx, heard, false)) > DECIDE.crisis) await crisisLine(ctx, core, convo, [event.user.id], place.helpline, NO_ANSWER);
     return;
   }
   const lastReply = (convo.last_reply_at ?? 0) > heard.at - 3 * MINUTE ? convo.last_reply : null;
@@ -135,7 +135,7 @@ async function reply(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
   const addressed = event.message.mentionsBot;
   if (!restChecked && (await restingUntil(ctx, now))) {
     // Resting: ctx.decide would fail with the same budget, so CRISIS_WORDS decides. A match gets the helpline, never a 💤.
-    if ((await crisisCheck(ctx, heard, false)) > DECIDE.crisis) await crisisLine(ctx, core, place.convo, [event.user.id], place.helpline);
+    if ((await crisisCheck(ctx, heard, false)) > DECIDE.crisis) await crisisLine(ctx, core, place.convo, [event.user.id], place.helpline, NO_ANSWER);
     else await restLine(ctx, place, now, addressed);
     return;
   }

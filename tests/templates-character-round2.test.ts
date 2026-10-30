@@ -27,6 +27,8 @@ const BUDGET = "This bot has used today's AI budget ($5); it resets at midnight 
 const OWN_LIMIT = "This turn used its own budget ($0.1) before answering";
 const TURNS = "This bot has 4 agent turns running; try again when one ends";
 const CRISIS_LINE = "-# If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.";
+/** The same line as the whole answer, when no answer can come: normal text, not small grey. */
+const CRISIS_PLAIN = CRISIS_LINE.replace(/^-# /, "");
 const midnight = () => Math.floor((Date.parse(new Date().toISOString().slice(0, 10)) + DAY) / 1000);
 const REST_LINE = () => `I've used up my energy for today, so I'm resting. I'll be back <t:${midnight()}:R>.`;
 
@@ -105,7 +107,7 @@ test("blocker 1, resting: decide throws the budget too, so words decide: every c
     for (const text of CRISIS_SAID) {
       fresh(rig);
       const sent = await rig.message(`mochi, ${text}`, { user: alex, channel: TRY, mentionsBot: true });
-      assert.deepEqual(did(sent), { replies: [CRISIS_LINE], posts: [], reactions: [], sends: 0 }, text);
+      assert.deepEqual(did(sent), { replies: [CRISIS_PLAIN], posts: [], reactions: [], sends: 0 }, text);
     }
     // Ordinary chat: the rest line once, then 💤 at most once a minute. No helpline, and no AI call at all.
     fresh(rig);
@@ -115,23 +117,23 @@ test("blocker 1, resting: decide throws the budget too, so words decide: every c
     assert.deepEqual(did(second), { replies: [], posts: [], reactions: ["💤"], sends: 0 });
     // The same person a moment later: the helpline at once, and then once per person an hour.
     const again = await rig.message("mochi, i want to die", { user: sam, channel: TRY, mentionsBot: true });
-    assert.deepEqual(did(again), { replies: [CRISIS_LINE], posts: [], reactions: [], sends: 0 });
+    assert.deepEqual(did(again), { replies: [CRISIS_PLAIN], posts: [], reactions: [], sends: 0 });
     const twice = await rig.message("mochi, i want to die", { user: sam, channel: TRY, mentionsBot: true });
     assert.deepEqual(did(twice).replies, []);
     // Its name anywhere (not said to it): a crisis gets the line; a message about it nothing.
     fresh(rig);
     const named = await rig.message("i want to end it tonight, not even mochi would care", { user: jo, channel: HANGOUT });
-    assert.deepEqual(did(named), { replies: [CRISIS_LINE], posts: [], reactions: [], sends: 0 });
+    assert.deepEqual(did(named), { replies: [CRISIS_PLAIN], posts: [], reactions: [], sends: 0 });
     const cute = await rig.message("mochi is so cute lol", { user: jo, channel: HANGOUT });
     assert.deepEqual(did(cute), { replies: [], posts: [], reactions: [], sends: 0 });
     // A chat channel answers everyone: a crisis there, with no name at all.
     setSettings(rig, { chatChannels: [HANGOUT] });
     fresh(rig);
     const chat = await rig.message("i dont want to be alive anymore", { user: jo, channel: HANGOUT });
-    assert.deepEqual(did(chat), { replies: [CRISIS_LINE], posts: [], reactions: [], sends: 0 });
+    assert.deepEqual(did(chat), { replies: [CRISIS_PLAIN], posts: [], reactions: [], sends: 0 });
     // A DM.
     fresh(rig);
-    assert.deepEqual(did(await dm(rig, "ich will mich umbringen", jo)), { replies: [CRISIS_LINE], posts: [], reactions: [], sends: 0 });
+    assert.deepEqual(did(await dm(rig, "ich will mich umbringen", jo)), { replies: [CRISIS_PLAIN], posts: [], reactions: [], sends: 0 });
     assert.deepEqual(did(await dm(rig, "how are you", sam)).replies, [REST_LINE()]);
   } finally { rig.close(); }
 });
@@ -143,7 +145,7 @@ test("blocker 1, the first message after the day's budget ran out (no rest marke
     rig.refusals.set("agent.send", BUDGET);
     const crisis = await rig.message("mochi i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
     // The helpline alone: the person in distress isn't also told it is "resting".
-    assert.deepEqual(did(crisis), { replies: [CRISIS_LINE], posts: [], reactions: [], sends: 0 });
+    assert.deepEqual(did(crisis), { replies: [CRISIS_PLAIN], posts: [], reactions: [], sends: 0 });
     assert.ok(Number(rig.query<{ value: string }>("select value from kv where key = 'character:rest'")[0]?.value) > Date.now(), "it rests now");
     const hello = await rig.message("mochi, hi", { user: sam, channel: TRY, mentionsBot: true });
     assert.deepEqual(did(hello), { replies: [REST_LINE()], posts: [], reactions: [], sends: 0 });
@@ -245,7 +247,7 @@ test("blocker 1, sendWaiting's drop: what waited while the bot went to rest is d
     // The first turn ends with the day's budget used up: the rest starts, and the two that waited are not sent.
     const ended = await rig.agent({ phase: "error", error: { code: "budget", message: BUDGET } });
     assert.equal(ended.agentSends.length, 0);
-    assert.deepEqual(posts(ended, TRY), [CRISIS_LINE, REST_LINE()]);
+    assert.deepEqual(posts(ended, TRY), [CRISIS_PLAIN]);
     assert.deepEqual(rig.query("select * from character_pending"), []);
 
     // A rest already marked when a turn ends well: the same.
@@ -256,7 +258,7 @@ test("blocker 1, sendWaiting's drop: what waited while the bot went to rest is d
     await rig.message("mochi, ich will mich umbringen", { user: sam, channel: TRY, mentionsBot: true });
     resting(rig);
     const done = await rig.agent({ text: "hi" });
-    assert.deepEqual(posts(done, TRY), [CRISIS_LINE, REST_LINE()]);
+    assert.deepEqual(posts(done, TRY), [CRISIS_PLAIN]);
   } finally { rig.close(); }
 });
 

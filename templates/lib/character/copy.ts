@@ -3,6 +3,9 @@
 // line, emoji) are in persona.ts; ⟦bot⟧ lines are the bot's notes to the character, which people never see.
 import { MEMORIES_OWNER_LINE } from "./config.ts";
 
+/** The helpline line (README.md, "Notes"): two helplines, the US and Canada's, and a list for everywhere else. */
+const HELPLINE = "If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.";
+
 export const SAY = {
   // Limits (README.md, "Limits")
   hourBreak: "Let's take a little break, {name}. I can talk again {time}.",
@@ -11,7 +14,9 @@ export const SAY = {
   cantThink: "I can't think straight right now. Try me again in a few minutes.",
   lostTrack: "Sorry, I lost track of what was said while I was busy. Could you say it again?",
   dmBusy: "I'm talking with a lot of people right now. Send that again in a minute?",
-  crisis: "-# If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.",
+  /** The whole answer, when no answer can come: normal text. After the character's own answer: small grey text. */
+  crisis: HELPLINE,
+  crisisAfter: `-# ${HELPLINE}`,
 
   // DMs
   dmAi: "-# I'm an AI character. Ask me what I remember about you any time.",
