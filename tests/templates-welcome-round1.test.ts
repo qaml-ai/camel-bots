@@ -1115,3 +1115,36 @@ test("B3: a staff action that posts (Post Start here card, Send a test, Post a m
     assert.equal(row.message, sentIds(menuPosted, IDS.general)[0], "the posted menu is recorded");
   } finally { rig.close(); }
 });
+
+// ---- The README's recipes, made the way camel-builder would (the critic's changes probe) ----
+
+test("README recipes: the Cafe's words, a games preset, a DM for new members, and 'delete the welcome after an hour' check clean and work", { skip, timeout: 120_000 }, async () => {
+  const { files } = await assembleTemplate(["welcome"]);
+  const edit = (path: string, from: string, to: string) => {
+    const before = files[path]!;
+    assert.ok(before.includes(from), `${path}: ${from}`);
+    files[path] = before.replace(from, to);
+  };
+  edit("lib/welcome/config.ts", `export const WELCOME_TEXT = "Hi {user}, make yourself at home in **{server}**. We're glad you're here!";`, `export const WELCOME_TEXT = "Welcome to the Cafe, {name}! Grab a coffee.";`);
+  edit("lib/welcome/config.ts", `  {\n    id: "region",`, `  {\n    id: "games", label: "🎮 Games", title: "🎮 What do you play?", text: "Find people to play with.", mode: "any",\n    roles: [{ name: "Minecraft", emoji: "⛏️" }, { name: "Valorant", emoji: "🔫" }],\n  },\n  {\n    id: "region",`);
+  edit("lib/welcome/config.ts", "export const WELCOME_DM: boolean = false;", "export const WELCOME_DM: boolean = true;");
+  edit("lib/welcome/settings.ts", `dm: { kind: "toggle", label: "Welcome DM", default: false,`, `dm: { kind: "toggle", label: "Welcome DM", default: true,`);
+  // The README's recipe: one line after the card is recorded; index.ts's delete timer does the rest.
+  edit("lib/welcome/batch.ts", "  await setCardOf(ctx, guild, now, posted.id);\n", "  await setCardOf(ctx, guild, now, posted.id);\n  await core.timers.set({ guild, kind: \"delete\", key: posted.id, when: 3_600_000, data: { channel } });\n");
+  const checked = await checkBot(files, { pool });
+  assert.deepEqual(checked.problems, []);
+  assert.deepEqual(checked.warnings, []);
+
+  const rig = await open(files);
+  try {
+    const join = await rig.member("join", { user: cy });
+    const card = sentIds(join, WELCOME)[0]!;
+    assert.match(textOf(sent(join, WELCOME)[0]), /Welcome to the Cafe, Cy! Grab a coffee\./);
+    assert.equal(called(join, "dm").length, 1);
+    assert.ok(Math.abs(timers(rig, "delete").find(timer => timer.key === card)!.due - (Date.now() + 3_600_000)) < 5_000);
+    assert.deepEqual(deleted(await fire(rig, "delete")), [card]);
+    const list = await rig.command("welcome menu");
+    const preset = components(lastMessage(list)).find(found => found.customId === "welcome:mn:new");
+    assert.ok(JSON.stringify(preset).includes("🎮 Games"));
+  } finally { rig.close(); }
+});
