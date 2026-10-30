@@ -799,3 +799,39 @@ Command characters 598 of 600: no room for more command text.
 - copy.ts:64-65: "I had nothing saved about you." then "I also deleted 1 thing…": lead with what was deleted.
 - forget.ts:96-104: up to 200 resets before the reply with no `core.timeLeft()` check.
 - voice-character.md:496, :579 and the text-replies section describe the old crisis behaviour.
+
+## welcome: round 2 (Opus, 2026-10-29): ship after B1, S1, S2; no new round
+Branch `worktree-agent-af2c10de4455741f8`. Round 1's 12 probes re-run: all fixed but the outage case below. Every busy
+path traced end to end welcomes once, gives roles once, and leaves no repeating timer. Probe:
+`critic/welcome-r2/decide-failures.test.ts` (3 FINDING lines). After the fixes re-run it and both welcome test files.
+
+**Blocker**
+1. **Most camel outages still post names unchecked** (names.ts:47-51). Only `isBusy` errors and item errors wait; any other
+   `ctx.decide` error is read as an empty budget, so the pattern decides alone: a camel outage or network error ("The
+   decision failed; try again", src/app/ai.ts:454), a timeout (`DECIDE_TOO_SLOW`), decisions down (`DECIDE_UNAVAILABLE`).
+   Fix: in the catch, `if (isBusy(error) || !/AI budget|spending limit|request was refused/i.test(errorText(error)))
+   return "busy";`, the pattern only otherwise. Test the three error texts.
+
+**Should fix**
+- **S1. Wrong raid-end line** (join.ts:105): "I'm giving join roles to the 1 person who waited" when only the I agree role
+  was held, or none exist. Say "The raid is over. I'm giving N people the roles they waited for", counting jobs queued.
+- **S2. Raw Discord errors to owners** (setup.ts:170, start.ts:20, menus.ts:201): "rate limited by Discord for 2000 ms (try
+  it again later)". When `problem === "busy"`, say "Discord asked me to wait. Try again in a minute."
+
+**Nice to have**
+- The per-event cap ("…Discord actions per event") isn't a wait in later.ts:19, :31, start.ts:35, picker.ts:155: a quick
+  leaver's card row is forgotten while the message stays. Lead's call: treat it as a wait in welcome's own `later.ts`
+  check, not in core's `isBusy` (a timer that always passes 200 would retry forever there).
+- names.ts:43: one unanswered name delays the whole card 10 minutes, then the pattern judges everyone. Keep the AI's
+  answers for the rest; fall back (or hide) only the unanswered name.
+- store.ts:87: a regular who agrees in a raid gets a 'quiet' row, so leaving within 7 days gives no goodbye and no
+  count change. In memberLeft treat a row with `joined_at` older than REJOIN_MS as no row.
+- picker.ts:109: a role given Kick, Ban or Admin after it went into a menu stays self-assignable. Check the POWERS list at
+  each press with one `listRoles` call.
+- batch.ts:70, index.ts:189: after the bot leaves a server, the sweep re-arms its batch forever (5 failed runs an hour).
+  Clear `batchDue` when `getServer` fails with an error that isn't a wait.
+- picker.ts:111: "I took @X out of the menu "Colors": it's a staff role."
+- Spec lines to match the code: 277-279 and scenarios 18-19 (member number); 344-346 and 893 (who gets a goodbye);
+  417-420, 733-738 and 897 (I agree in a raid); 797-801 (`named`, `agree_held`); 912-913 and 962 (waits on the name
+  check); 929-930 (timer kinds; `test` is now `delete`); 693 and 697 (Manage Server); 1012-1014 (asking whether joins
+  arrive).
