@@ -185,10 +185,12 @@ test("a missing original is blocked; a file added since the base is recorded and
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
   assert.equal((await w.liveFiles())[path], "export const added = true;\n");
   assert.ok((await readCopies(w.db, BOT)).some(copy => copy.path === path));
-  // A released copy then deleted by its owner is not treated as newly added.
+  // A copy deleted by its owner is theirs once no fix has changed it since: nothing is pending, so nothing happens.
   await w.save(BOT, files);
   await w.bots.release(BOT, undefined, OWNER);
-  assert.equal((await w.service.apply(BOT, { mode: "request", user: OWNER })).status, "blocked");
+  const deleted = await w.service.apply(BOT, { mode: "request", user: OWNER });
+  assert.equal(deleted.status, "nothing");
+  assert.equal((await w.liveFiles())[path], undefined);
 });
 
 test("a failed bundle is recorded once, and a request can retry it", options, async t => {
