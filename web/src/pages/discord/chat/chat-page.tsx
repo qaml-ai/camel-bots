@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { Bot, BuilderChat, BuilderFile, Me } from "@/api";
-import { errorText, useBots } from "@/api/queries";
+import type { Bot, BuilderBudget, BuilderChat, BuilderFile, Me } from "@/api";
+import { errorText, keys, useBots, useBuilderBudget } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
@@ -49,6 +50,22 @@ function useStickToBottom(force: unknown) {
   return { ref, onScroll };
 }
 
+/** Over the box: camel-builder's free AI nearly used up, the server's words, with a link on "buy credits". */
+function FreeLowLine({ text, store }: { text: string; store: string | undefined }) {
+  const [before, after] = text.split("buy credits");
+  return (
+    <p role="status" className="mb-2 text-xs text-muted">
+      {store && after !== undefined ? (
+        <>
+          {before}
+          <a href={store} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">buy credits</a>
+          {after}
+        </>
+      ) : text}
+    </p>
+  );
+}
+
 /** "camel-builder is typing…", and a way to stop it, while it works. */
 function Working({ on, onStop }: { on: boolean; onStop: () => void }) {
   return (
@@ -82,6 +99,16 @@ export function ChatPage({ me }: { me: Me }) {
   const builder = useBuilderState();
   const { chat, snapshot, problem, retry } = useUserChat(list);
   const ui = useChatUi();
+  const budget = useBuilderBudget();
+  const client = useQueryClient();
+  // Its free AI nearly used up: the server says so in one answer a day, shown over the box until their next message.
+  const [freeLow, setFreeLow] = useState<string | null>(null);
+  const toldLow = budget.data?.freeLow;
+  useEffect(() => {
+    if (!toldLow) return;
+    setFreeLow(toldLow);
+    client.setQueryData<BuilderBudget>(keys.builderBudget, (day) => day && { ...day, freeLow: undefined });
+  }, [toldLow, client]);
   const messages = snapshot.messages;
 
   const newest = messages.at(-1)?.id ?? null;
@@ -177,6 +204,7 @@ export function ChatPage({ me }: { me: Me }) {
     const text = masked.text.trim() || !files.length ? masked.text : `(sent ${files.length === 1 ? `a ${pictures ? "picture" : "file"}` : `${files.length} ${pictures ? "pictures" : "files"}`})`;
     if (hidden.length) toast.warning(secretsHiddenNotice(hidden));
     setDraftText("");
+    setFreeLow(null);
     sent.current++;
     try {
       await chat.send(text, { data: { viewing: panel?.id, ...(files.length ? { files: files.map(({ path, name }) => ({ path, name })) } : {}) } });
@@ -194,11 +222,15 @@ export function ChatPage({ me }: { me: Me }) {
   // A message sent while some waited took them along: asked again once camel-builder has answered it.
   const refetchBuilder = builder.refetch;
   const hadTeam = waitingTeam.length > 0;
+  // A turn over: the day read again too, for the free AI's line.
   const wasWorking = useRef(false);
   useEffect(() => {
-    if (wasWorking.current && !working && hadTeam) void refetchBuilder();
+    if (wasWorking.current && !working) {
+      if (hadTeam) void refetchBuilder();
+      void client.invalidateQueries({ queryKey: keys.builderBudget });
+    }
     wasWorking.current = working;
-  }, [working, hadTeam, refetchBuilder]);
+  }, [working, hadTeam, refetchBuilder, client]);
 
   return (
     <div className="flex h-dvh min-w-0">
@@ -271,6 +303,7 @@ export function ChatPage({ me }: { me: Me }) {
           ) : null}
           {/* One bar: the bot's LiveBar (a must-do) wins; an announcement waits for it, and for the chat to say which bot it's about. */}
           <BoxBar bot={panel} bots={list} settled={!!bots.data && snapshot.loaded && !builder.isPending} />
+          {freeLow ? <FreeLowLine text={freeLow} store={me.credits?.store} /> : null}
           <Composer bots={list} value={ui.draft.text} onChange={setDraftText} onSend={(text, files) => void send(text, files)} cue={ui.cue} />
           <Working on={working} onStop={() => void chat?.stop()} />
         </div>

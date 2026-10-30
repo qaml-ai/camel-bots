@@ -203,6 +203,12 @@ export function exhausted(user: EndUser, bucket: string): boolean {
   return !!day && day.allowanceLeft <= 0 && user.available <= 0;
 }
 
+/** Whether a person's free allowance for `bucket` is nearly gone (under `underUsd`, not yet none), with no paid credit behind it. */
+export function freeRunningLow(user: EndUser, bucket: string, underUsd: number): boolean {
+  const day = user.today.buckets.find(entry => entry.bucket === bucket);
+  return !!day && day.allowanceLeft > 0 && day.allowanceLeft < microUsd(underUsd) && user.balance <= 0;
+}
+
 /** A bot's end user and bucket (its owner's, as app_bots has it). */
 export async function botCredit(db: pg.Pool, bot: string): Promise<Credit> {
   const { rows } = await db.query("select owner from app_bots where bot = $1", [bot]);

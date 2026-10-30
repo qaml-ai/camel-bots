@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type DefinitionInput, type Mount, type Tool, type ToolContext } from "@camelai/run";
+import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type DefinitionInput, type EndUser, type Mount, type Tool, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -35,7 +35,7 @@ import { discordLocale, localeLanguage } from "./signup-context.ts";
 import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
-import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, type CreditsOptions, type EndUserCredits } from "../app/credits.ts";
+import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, freeRunningLow, type CreditsOptions, type EndUserCredits } from "../app/credits.ts";
 import { PRODUCT_CREDITS, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, MADE_WITH_PLAN_BOTS } from "../app/credit-skus.ts";
@@ -208,12 +208,17 @@ export const dailyBuilderLimit = (usd: number, now = Date.now()) => `camel-build
 /** camel-builder's free AI used up while paid credits are on: when it comes back, and buying credits keeps it going. */
 export const builderFreeUsed = (now = Date.now()) => `camel-builder's free AI for today is used up. It comes back at midnight UTC (${resetsIn(now)}), or buy credits to keep going.`;
 
+/** camel-builder's free AI nearly used up (FREE_LOW_USD left, no credits): when it comes back, and buying credits keeps it going. */
+export const builderFreeLow = (now = Date.now()) => `About 4 messages of today's free AI left. It comes back at midnight UTC (${resetsIn(now)}), or buy credits to keep going.`;
+
 /** What a person hears when their camel-builder day is used up: the free AI's words while paid credits are on, else the daily limit's. */
 export const builderDayUsed = (paidCredits: PaidCredits | undefined, dailyUsd: number, now = Date.now()) =>
   paidCredits ? builderFreeUsed(now) : dailyBuilderLimit(dailyUsd, now);
 
 /** About what a camel-builder message costs, in USD (docs/paid-credits.md: 4.6¢), for the messages a free day holds. */
 const BUILDER_MESSAGE_USD = 0.05;
+/** Under this much of the day's free AI left, the person is told once (Builder.freeLow): about 4 messages. */
+const FREE_LOW_USD = 4 * BUILDER_MESSAGE_USD;
 const dollars = (usd: number) => Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
 
 /**
@@ -1292,11 +1297,30 @@ export class Builder {
   }
 
   /**
+   * What to tell the person, once a UTC day (builder_agents.free_low_day, whichever of the web and a DM gets there
+   * first), when their free AI is nearly used up and they have no credits: only a message, for them and never the model.
+   * With paid credits off, or what can't be read or written just now, nothing. `known`: their credit, already read.
+   */
+  async freeLow(owner: string, known?: EndUser): Promise<string | null> {
+    if (!this.config.paidCredits) return null;
+    try {
+      const user = known ?? await this.config.credits.today(owner, [BUILDER_BUCKET], AbortSignal.timeout(INPUTS_CALL_MS));
+      if (!freeRunningLow(user, BUILDER_BUCKET, FREE_LOW_USD)) return null;
+      const today = "(now() at time zone 'utc')::date";
+      const { rowCount } = await this.config.db.query(`update builder_agents set free_low_day = ${today} where owner = $1 and free_low_day is distinct from ${today}`, [owner]);
+      return rowCount ? builderFreeLow() : null;
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_free_low_failed", owner, error: clipError(error, 200) }));
+      return null;
+    }
+  }
+
+  /**
    * GET /api/builder/budget: the owner's camel-builder budget today, and what their builder and previews spent of it:
    * their "builder" bucket, as camelRun counts it (previews' part from our rows). camelRun busy after its retries is a
-   * 503 to try again, not a server error.
+   * 503 to try again, not a server error. `tell`: the web chat's read, which takes today's freeLow if it's due.
    */
-  async budget(owner: string): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number }> {
+  async budget(owner: string, tell = false): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number; freeLow?: string }> {
     const [user, previews, drawings] = await Promise.all([
       this.config.credits.today(owner, [BUILDER_BUCKET]).catch(error => {
         const status = (error as { status?: number }).status;
@@ -1306,8 +1330,9 @@ export class Builder {
       previewSpent(this.config.db, owner),
       this.drawingsToday(owner),
     ]);
+    const freeLow = tell ? await this.freeLow(owner, user) : null;
     // Previews' own: today's drawings are on the same row (draw_picture records them there), and are camel-builder's work.
-    return { dailyUsd: bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd, spentUsd: bucketSpent(user, BUILDER_BUCKET), previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6 };
+    return { dailyUsd: bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd, spentUsd: bucketSpent(user, BUILDER_BUCKET), previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6, ...(freeLow ? { freeLow } : {}) };
   }
 
   /** builder_sends kept a day, deleted now and then. */

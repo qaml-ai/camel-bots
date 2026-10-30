@@ -7,6 +7,9 @@ founder on 2026-10-28; the numbers behind it are in the "Why" section.
 
 - **Free, every UTC day**: $1 of camel-builder AI (about 20 messages) and $1 of AI for each bot (`ctx.ai`, agents,
   voice calls; about 5 minutes of a voice call). Free spend comes first.
+- **A warning before camel-builder's free AI runs out**: under $0.20 left and no credits, once a UTC day per person
+  (`builder_agents.free_low_day`), a footnote on a DM's answer or a line over the web chat's box. Only a message:
+  nothing is limited, and the model isn't told.
 - **Credits**: 1 credit = 1 US cent of what we charge. Spent once a free amount is used up, by camel-builder and by
   every bot of the person who holds them. A camel-builder message is about 8 credits.
 - **Packs** (Discord consumables, never expire): 500 credits for $4.99, 1,000 for $9.99, 2,500 for $24.99.
