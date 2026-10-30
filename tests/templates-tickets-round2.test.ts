@@ -500,6 +500,24 @@ test("S7. taking staff access away or giving it: a refusal is shown on the Ticke
   } finally { rig.close(); }
 });
 
+test("S7. Ticket staff changed on the /settings page while Discord is busy: the change is kept (a hook's busy isn't retried by core), and the staff channel follows a minute later", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { state } = await madeStaffChannel(rig);
+    rig.refusals.set("setPermissions", BUSY);
+    const changed = await rig.click("core:s:set:tickets:staffRoles", { values: [IDS.roleB] });
+    ok(changed);
+    assert.match(rig.query<{ value: string }>("select value from core_settings where module = 'tickets'")[0]!.value, new RegExp(IDS.roleB));
+    assert.deepEqual(state(), [IDS.roleA], "nothing is recorded as done");
+    assert.ok(timerDue(rig, IDS.guildA, "sync"));
+    rig.refusals.delete("setPermissions");
+    const later = await fire(rig, IDS.guildA, Date.now(), "sync");
+    assert.deepEqual(called(later, "setPermissions").map(call => [call.args[1], call.args[2] === null]), [[{ role: IDS.roleB }, false], [{ role: IDS.roleA }, true]]);
+    assert.deepEqual(state(), [IDS.roleB]);
+    assert.equal(timerDue(rig, IDS.guildA, "sync"), undefined);
+  } finally { rig.close(); }
+});
+
 test("S7. Move on a channel ticket: the old team's access is taken away, a refusal is shown on the Tickets page, and a busy Discord undoes the move", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {

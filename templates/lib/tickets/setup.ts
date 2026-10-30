@@ -3,7 +3,7 @@
 // click edits that card in place; only the person who ran the command can press its buttons. Also: the staff channel's
 // first message, the staff channel the bot made following Ticket staff, and the Tickets page's lines in /settings.
 import type { ChannelInfo, ChannelPermissions, CommandEvent, Ctx, InteractionEvent, LayoutComponent, LayoutMessage } from "camel-bots";
-import { COLORS, card, channelMention, errorText, fitText, formatNumber, joinList, roleMention, timestamp, userMention } from "../core/index.ts";
+import { COLORS, card, channelMention, errorText, fitText, formatNumber, isBusy, joinList, roleMention, timestamp, userMention, type Timer } from "../core/index.ts";
 import { PANELS, ROLE_PINGS, TEXT, TICKET_TYPES, type Panel } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
 import { countOpen, dropPanel, getFaq, getState, listPanels, pingList, saveFaq, savePanel, saveState, setPings } from "./store.ts";
@@ -151,9 +151,20 @@ export async function panelText(guild: string, ctx: Ctx, core: TicketsCore): Pro
   return [lines.filter(Boolean).join(" "), role].filter(Boolean).join("\n");
 }
 
-/** /settings changed Ticket staff or the staff channel: the channel the bot made follows, a new one gets its first message. */
+/** The `sync` timer: the staff channel follows Ticket staff, after a busy Discord. */
+export const syncTimer = (timer: Timer, ctx: Ctx, core: TicketsCore) => syncStaffChannel(ctx, core, timer.guild);
+
+/**
+ * /settings changed Ticket staff or the staff channel: the channel the bot made follows, a new one gets its first message.
+ * The change is kept whatever happens here, so a busy Discord isn't lost with the hook: a timer does it a minute later.
+ */
 export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: TicketsCore): Promise<void> {
-  if (changed.includes("staffRoles")) await syncStaffChannel(ctx, core, guild);
+  if (changed.includes("staffRoles")) {
+    await syncStaffChannel(ctx, core, guild).catch(async error => {
+      if (!isBusy(error)) throw error;
+      await core.timers.set({ guild, kind: "sync", key: guild, when: 60_000 });
+    });
+  }
   const channel = (await core.settings(guild)).logChannel;
   if (changed.includes("logChannel") && channel) await core.post({ guild, channel, purpose: "staff" }, staffChannelFirst());
 }

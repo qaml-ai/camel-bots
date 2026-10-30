@@ -19,8 +19,9 @@ close themselves politely, and a closed ticket leaves a rating, a reopen window 
   click's saves and Discord would keep the change). So the thread is made, and a busy step after it sets the `staffcard`
   timer: the welcome card, the staff told, the warning about threads (`finishOpen` in `open.ts`; what is done is marked,
   so a timer doesn't say it twice). A move's or a reopen's ping, the bus's ping and the lock on a closed ticket set the
-  `again` timer (`notifyAfter` in `staff.ts`). Both try again in a minute. A last touch (a card edited, an answer given)
-  is `quietly`, and a ping comes before it. Keep to this in any new click.
+  `again` timer (`notifyAfter` in `staff.ts`), and the staff channel following Ticket staff, changed on the /settings
+  page, the `sync` timer. They try again in a minute. A last touch (a card edited, an answer given) is `quietly` or
+  `orBusy`, and a ping comes before it. Keep to this in any new click.
 - **Who hears about it** (`staff.ts`): a ping list per type. Staff join it with **Ping me for new tickets** (on the staff
   channel's first message, on a staff card that pinged the owner, on their first Join or Claim, and in `/… ticket
   queue`). Whoever posts the panel is on it from the start. A type nobody asked for pings the server's owner, so every
