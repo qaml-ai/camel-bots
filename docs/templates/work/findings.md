@@ -755,3 +755,47 @@ tests: `critic/character-final/queued-joke.test.ts` (5) and `dm-wait.test.ts` (2
 - converse.ts:546: every failed send pulls the crisis timer back to due now, defeating core's 30-second retry: keep the
   due time when the row exists.
 - converse.ts:269 and :277: the helpline for people from waiting rows replies to the current writer: post it in the channel.
+
+## voice: ship review (Opus, 2026-10-29): ship after B1-B3 and S1-S2; no new round
+Branch `worktree-agent-a22e29546e19740a4`. Round 2's S1-S8, N1, N2, N5-N7 verified. Probes:
+`critic/voice-ship/ship.test.ts` (P1-P6), output `ship.out`. After the fixes re-run P2, P3, P5 and both voice test files.
+Command characters 598 of 600: no room for more command text.
+
+**Blockers**
+1. **Typed crisis messages can get no helpline** (chat.ts:23, :28-44; P2). With the agent answering, only the model's words
+   go out, no fixed line; "mochi i want to kill myself" within 3 s of "mochi hey" gets nothing; a send refused for another
+   reason (a provider content refusal) is rethrown. Before the 3 s cooldown: `if (mayBeCrisis(c) && await isCrisis(ctx, c)
+   && !(await core.cooldown(guild, user, "crisis", CRISIS_EVERY_MS))) await ctx.reply(CALL.crisis)` (`isCrisis` falls
+   back to the words); skip the rest/busy line when the helpline went.
+2. **A busy call chat loses the spoken crisis line for good** (speech.ts:39-44 run before :59-62; P3). Run the crisis block
+   first, right after the `person.ignored` return (it needs `addressed`). When the crisis reply is busy, `queuePost(...
+   CALL.crisis)` and set `crisis_at` so the next speech posts it. Catch busy on the hint and outbox replies too and queue
+   them again.
+3. **Call notes publish what a teen deleted or disclosed** (notes.ts:17-20, :44-48, :58; speech.ts:58; P5). After a
+   mid-call `voice notes`, Ada's forget-me says it deleted what she said, then the timer posts the kept summary with her
+   "Elm Street 12". "mochi my stepdad hits me and i want to die" is kept and reaches the summary prompt. Fix: in
+   `dropLinesOf`, first `delete from voice_summaries where guild_id=? and posted=0 and started in (select started from
+   voice_lines where guild_id=? and user_id=?)`; skip `keepLine` when `mayBeCrisis`; add to `PROMPT`: "Leave out anything
+   private (health, self-harm, abuse) and anything that could identify or find someone (age, school, address, phone
+   number, full name)."
+
+**Should fix**
+- **S1. Word gaps** (words.ts:44-45, :96-99; safety.ts:39). No check at all for "i want to end myself", "im gonna unalive",
+  "sewerslide", "i took a bunch of pills", "i took too many pills", "i almost suicided"; `CRISIS_NOT` cuts "tired of
+  living with this pain" and "no point in living here anymore" before `mayBeCrisis` runs. `mayBeCrisis` also tests the
+  text before the cut-outs. `CRISIS_WORDS` gains end myself, sewerslide/sewer slide, took too many / a bunch of pills,
+  overdosed, first-person rape ("i was raped", "he/she/they raped me"), and "my <person> touches/touched me" (add brother,
+  sister, step-siblings, grandparents, cousin, teacher, coach to the people list). `CRISIS_MAYBE` gains unaliv*, can't do
+  this anymore, done with life. "kms", "cut myself", "hurt myself", "hits/beats/hurts me", "want to disappear" stay maybe.
+- **S2. A member a moderator tuned out can still control it** (calls.ts:27-32, :102; P4): refuse `ignored = 2` in
+  `whyNotInCall` and `leaveCommand`.
+
+**Nice to have**
+- chat.ts:18-22: with text replies off, in a raid, or in a DM on its own app, a crisis message gets nothing. Run the words
+  check before those returns. (Lead: do this one; it's safety.)
+- calls.ts:143: a non-busy leave refusal fails the timer 5 times and is dropped: log it and re-arm.
+- calls.ts:76/:93: the join and greeting cooldowns are spent even when the join or prompt fails.
+- calls.ts:30: `whyNotInCall` blames the person when the bot is in no call; with no call a typed game can't be kept.
+- copy.ts:64-65: "I had nothing saved about you." then "I also deleted 1 thing…": lead with what was deleted.
+- forget.ts:96-104: up to 200 resets before the reply with no `core.timeLeft()` check.
+- voice-character.md:496, :579 and the text-replies section describe the old crisis behaviour.
