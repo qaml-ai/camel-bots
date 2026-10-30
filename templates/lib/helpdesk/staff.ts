@@ -8,12 +8,14 @@ import {
 } from "../core/index.ts";
 import { COPY, LIMITS, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { closeSameWording, getQuestion, readState, setStaffDown, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question } from "./store.ts";
+import { closeSameWording, endAlert, getQuestion, readState, setStaffDown, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question } from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
 import { saveNote, teach } from "./notes.ts";
 import { named, unansweredCard } from "./views.ts";
 
-export type CardKind = "request" | "unanswered" | "safety";
+/** "safety": someone may need help; "again": they wrote again while the staff already knew. */
+export type CardKind = "request" | "unanswered" | "safety" | "again";
+const alertKind = (kind: CardKind) => kind === "safety" || kind === "again";
 /** A question's cards in the help requests channel, oldest first: each message's id and kind. */
 export const cardsOf = (row: Pick<Question, "cards">) => JSON.parse(row.cards || "[]") as Array<[string, CardKind]>;
 /** A card's state before staff did anything: not done, no lines. The row keeps its newest card's. */
@@ -30,15 +32,15 @@ const canAnswer = (row: Question) => row.mode !== "private" && row.channel_id !=
 function whereLine(core: HelpdeskCore, guild: string, row: Question, kind: CardKind): string {
   const values = { channel: channelMention(row.channel_id), time: timestamp(row.asked_at), link: messageLink(guild, row.channel_id, row.message_id) };
   if (row.mode === "private") return named(core, COPY.askedPrivately);
-  if (row.message_id) return fillTemplate(kind === "safety" ? COPY.safetyIn : COPY.askedIn, values);
+  if (row.message_id) return fillTemplate(alertKind(kind) ? COPY.safetyIn : COPY.askedIn, values);
   return fillTemplate(row.channel_id ? COPY.askedThrough : COPY.askedInVoice, values);
 }
 
 /** A card, from its question's row. `mentions`: the line above its heading, when it's first posted. */
 function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: CardKind, mentions = ""): LayoutMessage {
-  const title = kind === "safety" ? COPY.safetyTitle : kind === "unanswered" ? COPY.unansweredTitle : row.user_id ? COPY.requestTitle : COPY.someoneInVoice;
+  const title = { safety: COPY.safetyTitle, again: COPY.safetyAgainTitle, unanswered: COPY.unansweredTitle, request: row.user_id ? COPY.requestTitle : COPY.someoneInVoice }[kind];
   const texts = [mentions, `## ${fillTemplate(title, { name: escapeMarkdown(row.user_name) })}`, quoted(fitText(row.text, 500))];
-  if (kind !== "safety") texts.push(`${COPY.iSaid}\n${isAnswer(row.mode) && row.answer ? fitText(row.answer, 300) : COPY.iDidntKnow}`);
+  if (!alertKind(kind)) texts.push(`${COPY.iSaid}\n${isAnswer(row.mode) && row.answer ? fitText(row.answer, 300) : COPY.iDidntKnow}`);
   texts.push(whereLine(core, guild, row, kind), (JSON.parse(row.card_lines || "[]") as string[]).join("\n"));
   const button = (action: string, label: string, style: Button["style"], modal?: string): Button =>
     ({ type: "button", customId: `helpdesk:card:${action}`, label, style, ...(modal ? { modal } : {}) });
@@ -124,7 +126,11 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
     if (event.message) await ctx.discord.edit(event.message.id, cardMessage(core, guild, next, kind));
   };
   if (action === "take") return update(row.claimed_by ? [] : [fillTemplate(COPY.onIt, { staff })], row.claimed_by ? {} : { claimed_by: event.user.name });
-  if (action === "done") return update([fillTemplate(COPY.doneBy, { staff })], { card_done: 1 });
+  if (action === "done") {
+    // Done with someone who may need help: what they write next is a new alert.
+    if (alertKind(kind)) await endAlert(ctx, guild, row.user_id);
+    return update([fillTemplate(COPY.doneBy, { staff })], { card_done: 1 });
+  }
   if (action === "dismiss") {
     await closeSameWording(ctx, guild, row.norm, "dismissed");
     return update([fillTemplate(COPY.dismissedBy, { staff })], { card_done: 1, status: "dismissed" });

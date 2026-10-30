@@ -215,10 +215,17 @@ export const CRISIS_FILLER: readonly string[] = [
 
 /**
  * How long after the safety reply (and the alert to the staff) the same person is not answered again: a repeat in that
- * time gets nothing new, and isn't answered from the notes either. Someone else is never held back by it. The AI
+ * time gets no second reply and isn't answered from the notes either. Someone else is never held back by it. The AI
  * character holds its helpline back the same 10 minutes.
  */
 export const CRISIS_EVERY_MS = 10 * 60_000;
+
+/**
+ * In those 10 minutes the staff still hear when the same person writes again, in a danger message (by the words or
+ * the AI), as a "wrote again" card: at most one in this long. Staff pressing Done on a card ends it: the person's next
+ * danger message is a new alert.
+ */
+export const CRISIS_AGAIN_MS = 60_000;
 
 /** "1 note", "3 notes". */
 const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
@@ -288,6 +295,7 @@ export const COPY = {
   requestTitle: "🙋 {name} needs help",
   unansweredTitle: "❓ I couldn't answer {name}",
   safetyTitle: "⚠️ {name} may need help",
+  safetyAgainTitle: "⚠️ {name} wrote again",
   someoneInVoice: "Someone in a voice call asked for a person.",
   iSaid: "**I said**",
   iDidntKnow: "I didn't know.",

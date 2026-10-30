@@ -4,7 +4,7 @@
 // what it found: a written answer (agent.ts), a note as written, or one of the fixed replies (COPY in config.ts).
 import type { Attachment, CommandEvent, ContentMessage, Ctx, MessageEvent } from "camel-bots";
 import { STOP, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, isBusy, userMention, type Stop, type Timer } from "../core/index.ts";
-import { ADDRESSED_ONLY, CHAT_MODULE, COPY, CRISIS_EVERY_MS, LIMITS } from "./config.ts";
+import { ADDRESSED_ONLY, CHAT_MODULE, COPY, CRISIS_AGAIN_MS, CRISIS_EVERY_MS, LIMITS } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import { addQuestion, askerToday, bumpDay, bumpNotes, countCheck, getNote, markSafety, markTold, nextQuestionId, questionBy, safetyLately, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
 import { normalize, search, strongMatch } from "./words.ts";
@@ -102,9 +102,10 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
   }
   // Words of danger get past the limits and past others helping: the AI checks them if it can, else the words decide.
   const worried = crisisWords(q.text);
-  // The same person already got the safety reply lately: nothing new (no AI, no note), but `faq ask` is always answered.
+  // The same person already got the safety reply lately: no AI, no note, no second reply (`faq ask` is always answered),
+  // but the staff hear that they wrote again.
   if (worried && (await safetyLately(ctx, q.guild, q.user.id)).reply_at > Date.now() - CRISIS_EVERY_MS) {
-    if (q.private) await safety(ctx, core, q, settings);
+    await safety(ctx, core, q, settings);
     return true;
   }
   const now = Date.now();
@@ -238,20 +239,25 @@ async function limitReached(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, t
 
 /**
  * Someone may be in danger: the fixed safety reply, never AI-written, and an alert to the staff. The same person gets
- * each at most once in CRISIS_EVERY_MS (a repeat gets nothing, but `faq ask` its private reply, without a second alert).
- * What went is written after it went, so a reply or alert Discord was too busy for leaves the next try free.
+ * the reply at most once in CRISIS_EVERY_MS (`faq ask` its private one every time). In that time the staff still hear
+ * when they write again, in a danger message: a "wrote again" card, at most one in CRISIS_AGAIN_MS. Once the staff
+ * press Done, their next danger message is a new alert. What went is written after it went, so a reply or alert
+ * Discord was too busy for leaves the next try free.
  */
 async function safety(ctx: Ctx, core: HelpdeskCore, q: Asking, settings: HelpdeskSettings): Promise<void> {
   const since = Date.now() - CRISIS_EVERY_MS;
   const lately = await safetyLately(ctx, q.guild, q.user.id);
-  if (lately.reply_at > since && !q.private) return;
+  const held = lately.reply_at > since && !q.private;
   let told = lately.alert_at > since;
-  if (settings.staffChannel && !told) {
-    const { id } = await record(ctx, core, q, { tickets: false, channel: null }, { status: "safety", mode: q.private ? "private" : "" });
-    // Discord busy: the alert goes in 30 s, so the staff are still told.
-    told = (await postCard(ctx, core, q.guild, id, "safety", settings)) !== "refused";
-    if (told) await markSafety(ctx, q.guild, q.user.id, "alert_at");
+  // Told lately: this is a follow-up (at most one a minute). Else an alert; its card notes alert_at when it is posted.
+  if (settings.staffChannel && (!told || (await core.cooldown(q.guild, q.user.id, "again", CRISIS_AGAIN_MS)) === 0)) {
+    const kind = told ? "again" : "safety";
+    const { id } = await record(ctx, core, q, { tickets: false, channel: null }, { status: kind, mode: q.private ? "private" : "" });
+    // Discord busy: the card goes in 30 s, so the staff are still told.
+    const posted = await postCard(ctx, core, q.guild, id, kind, settings);
+    if (kind === "safety" && (told = posted !== "refused")) await markSafety(ctx, q.guild, q.user.id, "alert_at");
   }
+  if (held) return;
   const reply = told ? `${COPY.safety} ${COPY.safetyTold}` : COPY.safety;
   try {
     await say(ctx, core, q, reply);

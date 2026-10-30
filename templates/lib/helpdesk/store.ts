@@ -51,8 +51,9 @@ export interface Note {
 
 /**
  * A question someone asked, from the check to its end. `status`: waiting, answering, answered, quoted, unsure, unknown
- * (those two are the unanswered list), handed (passed to the staff), staff (only they can do it), safety, limited,
- * dismissed, removed. `mode`: what it posted: notes, general, quote, reply (a fixed one), private, agent ("" nothing).
+ * (those two are the unanswered list), handed (passed to the staff), staff (only they can do it), safety (an alert),
+ * again (a "wrote again" note for the staff), limited, dismissed, removed. `mode`: what it posted: notes, general, quote,
+ * reply (a fixed one), private, agent ("" nothing).
  * `quiet`: asked in a help channel without addressing the bot. `cards`: its cards in the help requests channel, as JSON
  * [message id, kind] pairs (staff.ts); `card_lines` and `card_done`: what staff did, shown on each.
  */
@@ -197,6 +198,11 @@ const MARKS = {
 /** The safety reply went to them, or the staff were alerted, now. */
 export async function markSafety(ctx: Ctx, guild: string, user: string, column: keyof typeof MARKS): Promise<void> {
   await ctx.sql.exec(MARKS[column], guild, user, Date.now());
+}
+
+/** The staff are done with them: their next danger message is a new alert, not a "wrote again". */
+export async function endAlert(ctx: Ctx, guild: string, user: string): Promise<void> {
+  await ctx.sql.exec("update helpdesk_people set alert_at = 0 where guild_id = ? and user_id = ?", guild, user);
 }
 
 export interface NewQuestion {
