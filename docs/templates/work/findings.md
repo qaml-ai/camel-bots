@@ -1017,3 +1017,48 @@ Branch `worktree-agent-a00ad22cfc5024721`. Failing test: `critic/helpdesk-thrott
   treat busy as "maybe a help thread" and run the crisis words.
 - Known gaps with `OWNER_DM` and `THREAD_CRISIS` off (the README says so): threads under a help channel aren't watched; if
   the help requests channel breaks, the member gets 988 but staff hear nothing except a /settings problem.
+
+## games: round 2 (Opus, 2026-10-29): no blockers; trivia ships after S1-S3, counting after S1, dice ships
+Branch `worktree-agent-af4c59f613c60052f`. Matcher checked over the whole bank, a 236k-word dictionary and about 110
+adversarial pairs: 0 of 418 typeable questions accept a wrong option. Every trivia busy timer bounded and safe to run twice.
+Probes: `critic/games-r2/` (`matcher.mts`, `dict.mts`, `busytext.mts`).
+
+### trivia
+**Should fix**
+- **S1. Real words one changed letter away are accepted** (judge.ts:41-64): "Manet" for Monet, "Rhone"/"Rhône" for Rhine,
+  "Mouse" for Moose, "Photon" for Proton, "Hindi"/"Hindu", "Athens" for Athena, "Plato" for Pluto, "Iceland"/"Ireland".
+  The bank is clean (only mus06 Bass/Brass, geo44 Volta/Volga); the risk is in typed-only own questions and AI questions.
+  In words of 5-6 letters accept only an added, dropped or swapped letter; a changed letter goes to the AI. Keep the
+  fixer's 16 real-typo examples passing.
+- **S2. The AI writer's busy retry never fires for ctx.ai's own failures** (rounds.ts:230, daily.ts:243 use `isBusy`, which
+  matches only ctx.decide's 429): ctx.ai's 429/5xx after the fallback ("The AI request failed; try again"), its timeout
+  and "The AI run failed" fall straight to the bank (the tests pass only because the rig says "busy"). Use
+  `aiTrouble(error) === "busy"` in both (capped at 2 tries).
+- **S3. Yesterday's daily card is never closed when its edit is busy** (daily.ts:73-76 `.catch(log)`): retry with a timer,
+  as `dpost` does.
+
+**Nice to have**
+- Late points paid twice (rounds.ts:349, 669-683): carry the unpaid user ids in the `pay` timer.
+- The same text as a pending guess is marked wrong at once (rounds.ts:393, `seen.same > 0`): copy the first guess's state.
+- ai.ts:11-19: a lasting "ctx.decide is not available" makes the typed daily say "try again in a minute" forever; "ctx.
+  decide's request was refused" (a 400) reads as the budget. Classify those two apart.
+- judge.ts:16 drops a leading "A" that is part of the answer ("negative" for "A negative", "ha" for "A-ha").
+- editLobby swallows busy (rounds.ts:267). Weekly retries move the champion role again (daily.ts:205).
+
+### counting
+- **S1. A refused reply is reported as a reactions problem** (count.ts:41-48): a separate purpose and line for replies
+  ("Give me Send Messages there").
+- Nice: the edited-count forgiveness clears the last message id (count.ts:119), turning off the late-number guard until
+  the next count.
+
+### dice
+- Ships. Nice: `echo` (index.ts:31) duplicates tickets' `noPings`; later, one in core.
+
+### games.md lines that now differ from the code
+:207, :208, :210, :211 (command descriptions); :225-236 (no rows for topicBusy, aiOffToday, noOwnButtons); :240-241 ("1
+question", own questions with no difficulty words); :255, :1118 (stop includes staff); :317-323 (the busy line); :352
+("stopped the round before the first question"); :398-399 (the busy daily reply); :426 (no-points lines); §8.3 :744-753
+(busy settle and close); §8.4 :767-772 (the per-word typo rule, wrong options, a text already pending); §8.8 :906-910 (2
+busy retries); :983-986 (stickers count as text; counting reads 25 messages first); counting :516-551 (older numbers
+ignored, ❌ only at 0, an edit forgiven once, the cant-react problem); dice :572 (echoes cut to 40/100, mentions); §11
+(posts retried 12 × 10 s).
