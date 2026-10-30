@@ -692,7 +692,7 @@ test("a send told to slow down waits and tries again like a send with all turns 
     // A crisis whose turn is told to wait still gets the helpline now.
     fresh(rig);
     decisions(rig, { crisis: 0.95 });
-    assert.deepEqual(replies(await rig.message("mochi, i want to end it all", { user: sam, channel: TRY, mentionsBot: true })), [CRISIS_LINE]);
+    assert.deepEqual(replies(await rig.message("mochi, i want to end it all", { user: sam, channel: TRY, mentionsBot: true })), [CRISIS_PLAIN], "normal text: the answer may be minutes away");
   } finally { rig.close(); }
 });
 
