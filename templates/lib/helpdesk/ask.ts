@@ -185,8 +185,8 @@ async function goAhead(core: HelpdeskCore, q: Asking): Promise<boolean> {
   return q.addressed || (await core.cooldown(q.guild, q.user.id, "ask", LIMITS.cooldownMs)) === 0;
 }
 
-/** A reply to the question (privately for `faq ask`): its id, or "" when Discord refused (shown in /settings). */
-async function say(ctx: Ctx, core: HelpdeskCore, q: Asking, message: string | ContentMessage): Promise<string> {
+/** A reply to the question (privately for `faq ask`): its id ("" for a private one), or null when Discord refused (shown in /settings). */
+async function say(ctx: Ctx, core: HelpdeskCore, q: Asking, message: string | ContentMessage): Promise<string | null> {
   const content = typeof message === "string" ? { content: fitText(message, 2_000) } : message;
   try {
     return (await ctx.reply({ ...content, ...(q.private ? { ephemeral: true } : {}) })).id ?? "";
@@ -194,7 +194,7 @@ async function say(ctx: Ctx, core: HelpdeskCore, q: Asking, message: string | Co
     // Discord saying wait is no refusal: the event fails, and nothing it wrote is kept.
     if (isBusy(error)) throw error;
     await core.problem(q.guild, "answer", `I can't post in ${channelMention(q.channel)}. ${errorText(error)}`);
-    return "";
+    return null;
   }
 }
 
@@ -213,7 +213,7 @@ async function record(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, reply: 
   const mode = reply.mode ?? (reply.text ? "reply" : "");
   const row = staffRow(id, way);
   const answerId = !reply.text ? ""
-    : await say(ctx, core, q, reply.message && !q.private ? reply.message(id) : { content: fitText(reply.text, 2_000), ...(row ? { components: [row] } : {}) });
+    : (await say(ctx, core, q, reply.message && !q.private ? reply.message(id) : { content: fitText(reply.text, 2_000), ...(row ? { components: [row] } : {}) })) ?? "";
   await addQuestion(ctx, q.guild, id, {
     user: q.user, channel: q.channel, message: q.message, text: q.text, norm: normalize(q.text), status: reply.status,
     mode: q.private && mode ? "private" : mode, quiet: q.inHelp && !q.addressed, notes: reply.notes, answer: reply.text,
@@ -241,27 +241,27 @@ async function limitReached(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, t
  * Someone may be in danger: the fixed safety reply, never AI-written, and an alert to the staff. The same person gets
  * the reply at most once in CRISIS_EVERY_MS (`faq ask` its private one every time). In that time the staff still hear
  * when they write again, in a danger message: a "wrote again" card, at most one in CRISIS_AGAIN_MS. Once the staff
- * press Done, their next danger message is a new alert. What went is written after it went, so a reply or alert
- * Discord was too busy for leaves the next try free.
+ * press Done, their next danger message is a new alert. Only what went is written, and after it went (`alert_at` when
+ * the card posts, `reply_at` when the reply does), so a reply or card Discord was too busy for or refused leaves the
+ * next try free, and the reply says "I've told the staff" only when the staff were told.
  */
 async function safety(ctx: Ctx, core: HelpdeskCore, q: Asking, settings: HelpdeskSettings): Promise<void> {
   const since = Date.now() - CRISIS_EVERY_MS;
   const lately = await safetyLately(ctx, q.guild, q.user.id);
   const held = lately.reply_at > since && !q.private;
   let told = lately.alert_at > since;
-  // Told lately: this is a follow-up (at most one a minute). Else an alert; its card notes alert_at when it is posted.
+  // Told lately: this is a follow-up (at most one a minute). Else an alert. A card Discord is busy for goes in 30 s
+  // (nobody is told until it posts); one it refuses for good is a problem in /settings and the owner is told (staff.ts).
   if (settings.staffChannel && (!told || (await core.cooldown(q.guild, q.user.id, "again", CRISIS_AGAIN_MS)) === 0)) {
     const kind = told ? "again" : "safety";
     const { id } = await record(ctx, core, q, { tickets: false, channel: null }, { status: kind, mode: q.private ? "private" : "" });
-    // Discord busy: the card goes in 30 s, so the staff are still told.
     const posted = await postCard(ctx, core, q.guild, id, kind, settings);
-    if (kind === "safety" && (told = posted !== "refused")) await markSafety(ctx, q.guild, q.user.id, "alert_at");
+    told = told || posted === "posted";
   }
   if (held) return;
   const reply = told ? `${COPY.safety} ${COPY.safetyTold}` : COPY.safety;
   try {
-    await say(ctx, core, q, reply);
-    await markSafety(ctx, q.guild, q.user.id, "reply_at");
+    if ((await say(ctx, core, q, reply)) !== null) await markSafety(ctx, q.guild, q.user.id, "reply_at");
   } catch (error) {
     // Discord too busy to reply: the alert and the row stand, and the same words go to them in the channel in 30 s.
     if (!isBusy(error) || q.private) throw error;

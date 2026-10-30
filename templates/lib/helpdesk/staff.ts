@@ -4,11 +4,11 @@
 // press Ping me are mentioned on new help requests and safety alerts, and so is Ping a role when it's set.
 import type { Button, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import {
-  COLORS, card, channelMention, escapeMarkdown, fillTemplate, fitText, idParts, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
+  COLORS, card, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, idParts, isBusy, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
 } from "../core/index.ts";
-import { COPY, LIMITS, ROLE_PINGS, times } from "./config.ts";
+import { COPY, CRISIS_AGAIN_MS, LIMITS, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { closeSameWording, endAlert, getQuestion, readState, setStaffDown, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question } from "./store.ts";
+import { closeSameWording, endAlert, getQuestion, markSafety, readState, setStaffDown, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question } from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
 import { saveNote, teach } from "./notes.ts";
 import { named, unansweredCard } from "./views.ts";
@@ -59,7 +59,8 @@ function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: Car
 
 /**
  * Post a card for a question in the help requests channel: "posted"; "busy" (Discord said wait: a `card` timer posts it
- * in 30 s); "refused" (no channel, or it refused).
+ * in 30 s); "refused" (no channel, or it refused). A safety card that posts notes `alert_at`, and clears the problem; an
+ * alert or "wrote again" that is refused is a problem in /settings and the owner is told (`unreached`).
  */
 export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: number, kind: CardKind, settings: HelpdeskSettings): Promise<"posted" | "busy" | "refused"> {
   const channel = settings.staffChannel;
@@ -76,6 +77,10 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
     await updateQuestion(ctx, guild, id, { cards: JSON.stringify([...cards, [posted.id, kind]]), ...CLEAN });
     // A person asked for help: the "I couldn't answer" card for the same question has done its job, so its buttons go.
     if (kind !== "unanswered") for (const [message, before] of cards) if (before === "unanswered") await closeCard(ctx, core, guild, channel, message, row);
+    if (kind === "safety") {
+      await markSafety(ctx, guild, row.user_id, "alert_at");
+      await core.problem(guild, "safety-alert", null);
+    }
     return "posted";
   }
   if (posted.problem === "busy") {
@@ -83,7 +88,27 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
     return "busy";
   }
   if (DOWN.includes(posted.problem)) await setStaffDown(ctx, guild, channel);
+  if (alertKind(kind)) await unreached(ctx, core, guild, row, kind, posted.text);
   return "refused";
+}
+
+/**
+ * No one on the staff could be told that someone may need help: a problem in /settings, and the server's owner told in
+ * a DM, once a minute for a person (the bot must be allowed to send DMs: OWNER_DM, or another module asks for it).
+ */
+async function unreached(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, kind: CardKind, why: string): Promise<void> {
+  const name = escapeMarkdown(row.user_name);
+  await core.problem(guild, "safety-alert", `${fillTemplate(COPY.unreached, { name })} ${why}`);
+  if ((await core.cooldown(guild, row.user_id, "owner", CRISIS_AGAIN_MS)) !== 0) return;
+  try {
+    const server = await ctx.discord.getServer(guild);
+    const lines = [fillTemplate(COPY.unreachedOwner, { name, server: escapeMarkdown(server.name) }), quoted(fitText(row.text, 500)), whereLine(core, guild, row, "safety")];
+    await ctx.discord.dm(server.owner, fitText(lines.join("\n"), 2_000));
+  } catch (error) {
+    // Discord too busy for the DM: the card is tried again after the minute, which is refused again and so asks again.
+    if (isBusy(error)) await core.timers.set({ guild, kind: "card", key: `${row.id}-${kind}`, when: CRISIS_AGAIN_MS + 1_000 });
+    else console.warn(`[helpdesk] couldn't tell the owner: ${errorText(error)}`);
+  }
 }
 
 /** An "I couldn't answer" card made moot by a help request: greyed, no buttons. Best effort, since it is only tidying. */

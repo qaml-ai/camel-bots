@@ -44,6 +44,14 @@ export const TICKETS_TYPE: string | null = null;
 export const ROLE_PINGS: boolean = false;
 
 /**
+ * Whether the bot may DM the server's owner when it couldn't tell the staff that someone may need help (the help
+ * requests channel won't take the card). true: the manifest asks for `messages`, so servers are asked for Manage
+ * Messages, which the help desk otherwise never needs. false: no extra permission. The owner is still tried, and is told
+ * when another module in the bot already asks for `messages` (moderation does). Either way /settings shows the problem.
+ */
+export const OWNER_DM: boolean = false;
+
+/**
  * true when another module chats (the AI character): the help desk then keeps help channels only, leaves chat,
  * greetings and mentions elsewhere to it, and Answer when mentioned starts off.
  */
@@ -296,6 +304,8 @@ export const COPY = {
   unansweredTitle: "❓ I couldn't answer {name}",
   safetyTitle: "⚠️ {name} may need help",
   safetyAgainTitle: "⚠️ {name} wrote again",
+  unreached: "I couldn't tell the staff that {name} may need help.",
+  unreachedOwner: "{name} may need help in {server}, and I couldn't tell the staff.",
   someoneInVoice: "Someone in a voice call asked for a person.",
   iSaid: "**I said**",
   iDidntKnow: "I didn't know.",

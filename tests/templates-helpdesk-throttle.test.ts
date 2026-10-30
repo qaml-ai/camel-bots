@@ -150,3 +150,118 @@ test("follow-up. after the staff press Done, a new danger message is a new alert
     assert.equal(agains(await rig.message(CRISIS, { user: bo })).length, 1);
   } finally { rig.close(); }
 });
+
+// ---- Only what went is noted.
+
+const REFUSED = "the bot's Discord app lacks the Send Messages permission here";
+const BUSY = "slow down: Discord is rate limiting this bot";
+const TOLD = /I've told the staff/;
+const HELPLINE = /call or text 988/;
+
+test("stamps. a reply Discord refused for good is not noted: the next message of theirs gets it", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    await pause(rig);
+    rig.refusals.set("reply", REFUSED);
+    const refused = await rig.message(CRISIS, { user: bo });
+    ok(refused);
+    assert.equal(replies(refused).length, 0);
+    assert.equal(alerts(refused).length, 1, "the staff are told");
+    assert.equal(stamps(rig, IDS.bo)!.reply_at, 0, "no reply went, so no stamp for it");
+    assert.ok(stamps(rig, IDS.bo)!.alert_at > 0);
+    rig.refusals.delete("reply");
+    const retry = await rig.message(CRISIS, { user: bo });
+    ok(retry);
+    assert.equal(replies(retry).length, 1, "the retry reaches them");
+    assert.match(text(replies(retry)[0]), TOLD);
+    assert.ok(stamps(rig, IDS.bo)!.reply_at > 0);
+  } finally { rig.close(); }
+});
+
+test("stamps. a card Discord is busy for is not noted, and the member is not told the staff know until it posts", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    await pause(rig);
+    rig.refuse.set(STAFF, BUSY);
+    const busy = await rig.message(CRISIS, { user: bo });
+    ok(busy);
+    assert.equal(replies(busy).length, 1);
+    assert.match(text(replies(busy)[0]), HELPLINE);
+    assert.doesNotMatch(text(replies(busy)[0]), TOLD, "no one is told yet");
+    assert.equal(stamps(rig, IDS.bo)!.alert_at, 0, "no card posted, so no stamp for it");
+    assert.ok(stamps(rig, IDS.bo)!.reply_at > 0);
+    rig.refuse.delete(STAFF);
+    const posted = await nextTimer(rig, "card");
+    assert.equal(alerts(posted).length, 1, "the card goes 30 s later");
+    assert.ok(stamps(rig, IDS.bo)!.alert_at > 0, "noted when it posted");
+    // From then on a repeat is a follow-up for the staff, not a second alert.
+    const again = await rig.message(CRISIS, { user: bo });
+    assert.equal(alerts(again).length, 0);
+    assert.equal(agains(again).length, 1);
+  } finally { rig.close(); }
+});
+
+/** A problem the help desk showed in /settings, by its name. */
+const problems = (rig: TemplateRig, purpose: string) => rig.query<{ detail: string }>("select detail from core_problems where guild = ? and module = 'helpdesk' and purpose = ?", IDS.guildA, purpose);
+const dms = (run: Run) => run.calls.filter(call => call.method === "dm");
+const sentDms = (run: Run) => run.actions.filter(action => action.type === "discord" && action.note.startsWith(`Sent user ${IDS.ada} a DM`));
+
+test("stamps. a card refused for good: no \"I've told the staff\", no stamp, a problem in /settings, and the owner is tried once a minute", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    await pause(rig);
+    rig.refuse.set(STAFF, REFUSED);
+    const refused = await rig.message(CRISIS, { user: bo });
+    ok(refused);
+    assert.equal(replies(refused).length, 1);
+    assert.match(text(replies(refused)[0]), HELPLINE);
+    assert.doesNotMatch(text(replies(refused)[0]), TOLD, "no one was told");
+    assert.equal(stamps(rig, IDS.bo)!.alert_at, 0);
+    const [problem] = problems(rig, "safety-alert");
+    assert.match(problem!.detail, /^I couldn't tell the staff that Bo may need help\. .*Send Messages/);
+    // The owner is tried (this bot may not send DMs: the call is made, and Discord's answer is not the event's problem).
+    assert.equal(dms(refused).length, 1);
+    assert.equal(dms(refused)[0]!.args[0], IDS.ada, "the server's owner");
+    assert.match(String(dms(refused)[0]!.args[1]), /Bo may need help in .*, and I couldn't tell the staff\.\n> i want to kill myself\n-# In <#200000000000000001>/);
+    // Writing again: the staff are tried again, the owner not within the minute.
+    const again = await rig.message(CRISIS, { user: bo });
+    ok(again);
+    assert.equal(dms(again).length, 0, "once a minute");
+    rig.exec("delete from core_cooldowns where name = 'owner'");
+    assert.equal(dms(await rig.message(CRISIS, { user: bo })).length, 1, "a minute on");
+    // The channel works again (staff pressed Recheck, which clears post()'s stop after three refusals): the next card
+    // posts, and the problem is gone.
+    rig.refuse.delete(STAFF);
+    rig.exec("delete from core_problems where purpose = 'safety'");
+    rig.exec("delete from core_cooldowns");
+    assert.equal(alerts(await rig.message(CRISIS, { user: bo })).length, 1);
+    assert.deepEqual(problems(rig, "safety-alert"), []);
+    assert.ok(stamps(rig, IDS.bo)!.alert_at > 0);
+  } finally { rig.close(); }
+});
+
+test("stamps. OWNER_DM asks for the permission to send DMs, and then the owner is told in a DM", { skip, timeout: 120_000 }, async () => {
+  const plain = await start();
+  try { assert.equal(plain.version.manifest.messages, undefined, "off in code: no extra permission"); } finally { plain.close(); }
+  const rig = await start({ config: [["export const OWNER_DM: boolean = false;", "export const OWNER_DM: boolean = true;"]] });
+  try {
+    assert.equal(rig.version.manifest.messages, true);
+    await pause(rig);
+    rig.refuse.set(STAFF, REFUSED);
+    const refused = await rig.message(CRISIS, { user: bo });
+    ok(refused);
+    assert.equal(sentDms(refused).length, 1);
+    assert.match((sentDms(refused)[0] as { note: string }).note, /Bo may need help in .*, and I couldn't tell the staff/);
+    // Discord too busy for the DM: the card is tried again in 30 s, which refuses again and asks again.
+    rig.exec("delete from core_cooldowns");
+    rig.refusals.set("dm", BUSY);
+    const busy = await rig.message(CRISIS, { user: bo });
+    ok(busy);
+    assert.equal(sentDms(busy).length, 0);
+    assert.equal(rig.query("select key from core_timers where module = 'helpdesk' and kind = 'card'").length, 1);
+    rig.refusals.delete("dm");
+    rig.exec("delete from core_cooldowns");
+    const later = await nextTimer(rig, "card");
+    assert.equal(sentDms(later).length, 1);
+  } finally { rig.close(); }
+});
