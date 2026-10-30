@@ -240,6 +240,6 @@ export async function writeDaily(ctx: Ctx, core: TriviaCore, guild: string, trie
   } catch (error) {
     core.log(`couldn't write daily questions about "${settings.dailyTopic}": ${errorText(error)}`);
     // Busy: the same batch again in a few seconds, twice at most. A day's question isn't needed until tomorrow.
-    if (isBusy(error) && tried < AI_BUSY_TRIES) await core.timers.set({ guild, kind: "gen", key: "daily", when: AI_BUSY_WAIT_MS, data: { round: "", again: tried + 1 } });
+    if (aiTrouble(error) === "busy" && tried < AI_BUSY_TRIES) await core.timers.set({ guild, kind: "gen", key: "daily", when: AI_BUSY_WAIT_MS, data: { round: "", again: tried + 1 } });
   }
 }

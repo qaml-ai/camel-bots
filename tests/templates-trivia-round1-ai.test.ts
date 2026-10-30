@@ -96,3 +96,63 @@ test("S5: the daily question's writer is asked again when busy", { skip, timeout
     assert.equal(rig.query("select 1 from trivia_questions where guild_id = '' and topic = 'volcanoes'").length, 4);
   } finally { rig.close(); }
 });
+
+// ctx.ai's own failures, in camel's words (src/app/ai.ts): none of them is ctx.decide's "service is busy".
+const AI_FAILS = ["The AI request failed; try again", "The AI didn't answer in time: ctx.ai stops 5 s before the event ends", "The AI run failed: model_error"];
+
+test("round 2 S2: ctx.ai's own failures are tried again too (twice at most) before the bank; the budget is not", { skip, timeout: 120_000 }, async () => {
+  for (const trouble of AI_FAILS) {
+    const rig = await TemplateRig.start(["trivia"], pool);
+    let wrote = 0;
+    rig.decide = decideWith(0.97);
+    rig.ai = async () => {
+      wrote++;
+      if (wrote <= 2) throw new Error(trouble);
+      return { text: "", json: WRITTEN };
+    };
+    try {
+      await rig.command("trivia play", { topic: "volcanoes", questions: 3 }, { user: bo });
+      ok(await rig.alarm());
+      assert.equal(roundRow(rig)!.state, "writing", trouble);
+      ok(await rig.alarm());
+      ok(await rig.alarm());
+      assert.equal(wrote, 3, trouble);
+      assert.equal(roundRow(rig)!.source, "ai", `${trouble}: the AI's questions play`);
+    } finally { rig.close(); }
+  }
+  // Three failures: the bank. The budget: the bank at once.
+  for (const [trouble, calls] of [[AI_FAILS[0]!, 3], [BUDGET, 1]] as const) {
+    const rig = await TemplateRig.start(["trivia"], pool);
+    let wrote = 0;
+    rig.decide = decideWith(0.97);
+    rig.ai = async () => { wrote++; throw new Error(trouble); };
+    try {
+      await rig.command("trivia play", { topic: "volcanoes", questions: 3 }, { user: bo });
+      await fireUntil(rig, run => edits(run).some(edit => /couldn.t write/.test(textOf(edit.message))), 6);
+      assert.equal(wrote, calls, trouble);
+      assert.equal(roundRow(rig)!.source, "bank");
+    } finally { rig.close(); }
+  }
+});
+
+test("round 2 S2: the daily question's writer is asked again after ctx.ai's own failures too", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["trivia"], pool);
+  let wrote = 0;
+  rig.decide = decideWith(0.97);
+  rig.ai = async () => {
+    wrote++;
+    if (wrote === 1) throw new Error(AI_FAILS[0]!);
+    return { text: "", json: WRITTEN };
+  };
+  try {
+    await rig.command("help");
+    setTrivia(rig, { dailySource: "topic", dailyTopic: "volcanoes" });
+    rig.exec("insert into core_timers (module, guild, kind, key, due, data, tries) values ('trivia', ?, 'gen', 'daily', ?, null, 0)", IDS.guildA, Date.now() - 1);
+    rig.alarms.set("core:timer", Date.now());
+    ok(await rig.alarm());
+    assert.equal(JSON.parse(timers(rig, "gen")[0]!.data).again, 1);
+    ok(await rig.alarm());
+    assert.equal(wrote, 2);
+    assert.equal(rig.query("select 1 from trivia_questions where guild_id = '' and topic = 'volcanoes'").length, 4);
+  } finally { rig.close(); }
+});

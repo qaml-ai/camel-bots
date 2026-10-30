@@ -227,7 +227,7 @@ export async function writeForRound(ctx: Ctx, core: TriviaCore, guild: string, c
       core.log(`couldn't write questions about "${round.topic}": ${errorText(error)}`);
       // Busy (slow down, briefly out): the same batch again in a few seconds, twice at most, before the bank.
       const again = (step.again ?? 0) + 1;
-      if (isBusy(error) && again <= AI_BUSY_TRIES) {
+      if (aiTrouble(error) === "busy" && again <= AI_BUSY_TRIES) {
         if (round.state === "writing") await setRound(ctx, round, { due_at: now + AI_BUSY_WAIT_MS + STUCK_MS / 2 });
         return void (await core.timers.set({ guild, kind: "gen", key: channel, when: AI_BUSY_WAIT_MS, data: { ...step, again } }));
       }
