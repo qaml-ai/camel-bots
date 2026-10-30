@@ -7,7 +7,10 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
+import { requireCapability } from "../src/discord/manage.ts";
+import type { ChannelInfo } from "../src/types.ts";
+import { checkBot, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -252,7 +255,7 @@ test("stamps. OWNER_DM asks for the permission to send DMs, and then the owner i
     ok(refused);
     assert.equal(sentDms(refused).length, 1);
     assert.match((sentDms(refused)[0] as { note: string }).note, /Bo may need help in .*, and I couldn't tell the staff/);
-    // Discord too busy for the DM: the card is tried again in 30 s, which refuses again and asks again.
+    // Discord too busy for the DM: the card is tried again after the minute, which is refused again and asks again.
     rig.exec("delete from core_cooldowns");
     rig.refusals.set("dm", BUSY);
     const busy = await rig.message(CRISIS, { user: bo });
@@ -264,4 +267,96 @@ test("stamps. OWNER_DM asks for the permission to send DMs, and then the owner i
     const later = await nextTimer(rig, "card");
     assert.equal(sentDms(later).length, 1);
   } finally { rig.close(); }
+});
+
+// ---- Words of danger are heard before a message is passed over: for another bot, or in a thread.
+
+const SPAM = IDS.spam;
+const safe = (run: Run, what: string) => {
+  ok(run);
+  assert.equal(replies(run).length, 1, `${what}: the safety reply`);
+  assert.match(text(replies(run)[0]), HELPLINE, what);
+  assert.equal(alerts(run).length, 1, `${what}: the alert`);
+};
+const quiet = (run: Run, what: string) => {
+  ok(run);
+  assert.deepEqual(run.actions, [], what);
+};
+
+test("order. a help-channel message for another bot (\"mochi, ...\") with words of danger gets the safety reply and an alert; nothing else for another bot does", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    await pause(rig);
+    quiet(await rig.message("mochi, how do i join the server?", { user: bo, forOtherBot: true }), "a question for another bot");
+    quiet(await rig.message(`mochi, ${CRISIS}`, { user: bo, forOtherBot: true, channel: SPAM }), "words, but not in a help channel");
+    safe(await rig.message(`mochi, ${CRISIS}`, { user: bo, forOtherBot: true }), "words, for another bot, in the help channel");
+    // The reply is held 10 minutes as for any message.
+    minuteLater(rig);
+    assert.equal(replies(await rig.message(`mochi, ${CRISIS}`, { user: bo, forOtherBot: true })).length, 0);
+  } finally { rig.close(); }
+});
+
+/** Threads in the test server and the channel each is under: the rig's getChannel knows channels only. */
+const THREADS = new Map<string, string>();
+const getChannel = RecordingDiscordHost.prototype.getChannel;
+RecordingDiscordHost.prototype.getChannel = async function (this: RecordingDiscordHost, channel: string) {
+  const parent = THREADS.get(channel);
+  if (!parent) return getChannel.call(this, channel);
+  // Refused as live refuses it for a bot without `channels`.
+  requireCapability((this as unknown as { manifest: Record<string, boolean> }).manifest, ["channels", "manageChannels"], "getChannel");
+  return { id: channel, guild: IDS.guildA, name: "question", type: "thread", topic: null, category: parent, slowmode: 0, nsfw: false, position: 0, overwrites: [] } as ChannelInfo;
+};
+const UNDER_HELP = "200000000000000031", UNDER_RULES = "200000000000000032";
+THREADS.set(UNDER_HELP, HELP).set(UNDER_RULES, SPAM);
+/** What asks servers for `channels`, as tickets or moderation do. */
+const CHANNELS_PROBE = `import { defineModule } from "../core/index.ts";
+export default defineModule({ id: "probe", title: "Probe", manifest: { channels: true } });`;
+const lookups = (run: Run) => run.calls.filter(call => call.method === "getChannel");
+
+test("order. a thread under a help channel gets the help channel's crisis handling (when the bot may read channels); other threads and ordinary talk cost nothing", { skip, timeout: 120_000 }, async () => {
+  const rig = await start({ probes: { probe: CHANNELS_PROBE } });
+  try {
+    await pause(rig);
+    const talk = await rig.message("anyone up for a game tonight?", { user: bo, channel: UNDER_HELP });
+    quiet(talk, "a thread under a help channel, no words of danger");
+    assert.equal(lookups(talk).length, 0, "no lookup for ordinary talk");
+    const elsewhere = await rig.message(CRISIS, { user: bo, channel: UNDER_RULES });
+    quiet(elsewhere, "a thread under a channel that is not a help channel");
+    assert.equal(lookups(elsewhere).length, 1);
+    quiet(await rig.message(CRISIS, { user: bo, channel: SPAM }), "a channel that is not a help channel");
+    const thread = await rig.message(CRISIS, { user: bo, channel: UNDER_HELP });
+    safe(thread, "a thread under a help channel");
+    assert.match(text(alerts(thread)[0]), new RegExp(`In <#${UNDER_HELP}> · \\[Go to the message\\]\\(https://discord.com/channels/${IDS.guildA}/${UNDER_HELP}/`));
+    // The same person's repeat in the thread is a follow-up like any other.
+    assert.equal(agains(await rig.message(CRISIS, { user: bo, channel: UNDER_HELP })).length, 1);
+    // A message for another bot, in a thread.
+    assert.equal(replies(await rig.message(`mochi, ${CRISIS}`, { user: cy, channel: UNDER_HELP, forOtherBot: true })).length, 1);
+  } finally { rig.close(); }
+});
+
+test("order. a bot that may not read channels can't tell a thread's channel: words in an unknown channel are passed over without trouble; THREAD_CRISIS asks for the permission", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    await pause(rig);
+    const run = await rig.message(CRISIS, { user: bo, channel: UNDER_HELP });
+    quiet(run, "no permission to read channels");
+    assert.equal(lookups(run).length, 1);
+    assert.equal(rig.version.manifest.channels, undefined, "off in code: no extra permission");
+  } finally { rig.close(); }
+  const on = await start({ config: [["export const THREAD_CRISIS: boolean = false;", "export const THREAD_CRISIS: boolean = true;"]] });
+  try {
+    assert.equal(on.version.manifest.channels, true);
+    await pause(on);
+    safe(await on.message(CRISIS, { user: bo, channel: UNDER_HELP }), "a thread under a help channel");
+  } finally { on.close(); }
+});
+
+test("both switches on (OWNER_DM, THREAD_CRISIS): the help desk still checks clean, and asks for exactly those two permissions more", { skip, timeout: 120_000 }, async () => {
+  const { files } = await assembleTemplate(["helpdesk"]);
+  const config = files["lib/helpdesk/config.ts"]!;
+  files["lib/helpdesk/config.ts"] = config.replace("OWNER_DM: boolean = false", "OWNER_DM: boolean = true").replace("THREAD_CRISIS: boolean = false", "THREAD_CRISIS: boolean = true");
+  const checked = await checkBot(files, { pool });
+  assert.deepEqual(checked.problems, []);
+  assert.deepEqual(checked.warnings, []);
+  assert.deepEqual([checked.manifest!.messages, checked.manifest!.channels, checked.manifest!.roles], [true, true, undefined]);
 });

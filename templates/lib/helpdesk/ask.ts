@@ -49,12 +49,15 @@ export async function onMessage(event: MessageEvent, ctx: Ctx, core: HelpdeskCor
   if (!guild || message.fromBot) return;
   const settings = await core.settings(guild);
   if (following(settings, event.channel)) await syncPosted(event, ctx);
-  if (message.forOtherBot) return;
-  const inHelp = !ADDRESSED_ONLY && settings.helpChannels.includes(event.channel);
+  // Words of danger come first: heard even in a message for another bot, and in a thread under a help channel.
+  const worried = !ADDRESSED_ONLY && !message.mentionsBot && settings.helpChannels.length > 0 && crisisWords(message.content);
+  let inHelp = !ADDRESSED_ONLY && settings.helpChannels.includes(event.channel);
+  if (worried && !inHelp) inHelp = await inHelpThread(ctx, settings.helpChannels, event.channel);
+  if (message.forOtherBot && !(worried && inHelp)) return;
   if (!message.mentionsBot) {
     if (!inHelp) return;
     // Words of danger are never skipped: not as a reply, not beside a mention of a member, not in a raid.
-    if (!crisisWords(message.content)) {
+    if (!worried) {
       // Members helping each other: a reply to someone else's question makes the bot step back from it.
       if (message.replyTo) return othersHelping(ctx, guild, message.replyTo, event.user.id);
       if (skipped(message.content) || (await core.raid.get(guild))) return;
@@ -77,6 +80,18 @@ export async function askCommand(event: CommandEvent, ctx: Ctx, core: HelpdeskCo
     guild: event.guild!, channel: event.channel, user: { id: event.user.id, name: event.user.name }, text, message: "",
     addressed: true, inHelp: false, private: true, images: [], replyTo: null,
   });
+}
+
+/**
+ * Whether `channel` is a thread under a help channel, which is the help channel's. A message names only its thread, so
+ * Discord is asked, and only for words of danger. That needs `channels` (THREAD_CRISIS): without it the thread stays unknown.
+ */
+async function inHelpThread(ctx: Ctx, helpChannels: readonly string[], channel: string): Promise<boolean> {
+  const found = await ctx.discord.getChannel(channel).catch(error => {
+    if (isBusy(error)) throw error;
+    return null;
+  });
+  return found?.type === "thread" && helpChannels.includes(found.category ?? "");
 }
 
 async function othersHelping(ctx: Ctx, guild: string, replyTo: string, user: string): Promise<void> {
