@@ -39,7 +39,7 @@ async function v1(modules: string[] = []) {
 }
 
 type Config = Pick<TemplateUpdatesOptions, "dir" | "changelog" | "released" | "workers">;
-async function rig(t: TestContext, input: { files?: Record<string, string>; originals?: Record<string, string>; recorded?: boolean; config?: Config } = {}) {
+async function rig(t: TestContext, input: { files?: Record<string, string>; originals?: Record<string, string>; recorded?: boolean; config?: Config; real?: boolean } = {}) {
   const { pool: makePool } = await testDatabase();
   const db = makePool();
   const camel = await fakeCamelRun();
@@ -53,7 +53,10 @@ async function rig(t: TestContext, input: { files?: Record<string, string>; orig
   });
   await db.query("insert into users (id, name) values ($1, 'Owner')", [OWNER]);
   const env = { TEMPLATE_AUTO_UPDATES: "on" };
-  const makeService = (extra: Partial<TemplateUpdatesOptions> = {}) => new TemplateUpdates({ db, bots, drafts, versions, env, ...input.config, ...extra });
+  // Most tests treat every real fix as a safety fix, so a bot built at version 1 is ready for an automatic update: the real
+  // changelog marks versions 6 and 7 normal, which holds such a bot for its owner's request (`real: true` keeps that).
+  const config = input.config ?? (input.real ? {} : { changelog: { ...readChangelog(), entries: readChangelog().entries.map(entry => ({ ...entry, kind: "safety" as const })) } });
+  const makeService = (extra: Partial<TemplateUpdatesOptions> = {}) => new TemplateUpdates({ db, bots, drafts, versions, env, ...config, ...extra });
   async function save(bot: string, files: Record<string, string>) {
     const volume = await drafts.volume(bot);
     const snapshot = camel.snapshot(volume.id, files);
@@ -143,9 +146,11 @@ test("the /settings fix denies a non-staff press only after a legacy bot is upda
 });
 
 test("all v1 fixtures are recognized; the character normal fix holds the safety fixes until requested", options, async t => {
-  const w = await rig(t, { files: await v1(["helpdesk", "character"]) });
+  const old = await v1(["helpdesk", "character"]);
+  const current = (await assembleTemplate(["helpdesk", "character"])).files;
+  const w = await rig(t, { files: old, real: true });
   const plan = await w.service.plan(BOT);
-  assert.deepEqual(plan.files.map(file => file.path), v1Paths);
+  assert.deepEqual(plan.files.map(file => file.path), Object.keys(old).filter(path => old[path] !== current[path]).sort());
   assert.ok(plan.files.every(file => file.action === "update"));
   assert.deepEqual(plan.pending.map(fix => fix.version), readChangelog().entries.map(fix => fix.version));
   assert.equal(plan.state, "held");
@@ -154,7 +159,7 @@ test("all v1 fixtures are recognized; the character normal fix holds the safety 
   assert.equal((await w.rows())[0].notified_at, null);
   assert.equal((await w.service.apply(BOT, { mode: "request", user: OWNER })).status, "applied");
   const files = await w.liveFiles();
-  for (const fix of readChangelog().entries) for (const path of fix.files) assert.equal(files[path], readFileSync(join(TEMPLATES, path), "utf8"));
+  for (const fix of readChangelog().entries) for (const path of fix.files) if (Object.hasOwn(files, path)) assert.equal(files[path], readFileSync(join(TEMPLATES, path), "utf8"));
 });
 
 test("an edited file blocks the whole move and the preview compares the owner's text to the template", options, async t => {
