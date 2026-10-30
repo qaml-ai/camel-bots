@@ -1,49 +1,104 @@
 # Leveling
 
-Members earn XP for chatting, level up, and get reward roles at the levels a server picks. `/… level rank` shows
-someone's level, `/… level leaderboard` the top members (10 a page, with buttons).
+Members earn XP for chatting, level up, and get reward roles at the levels a server picks. `/rank` shows someone's
+level and next reward. `/leaderboard` shows the top members, 10 a page. With another template module, these commands
+are `/level rank` and `/level leaderboard`.
 
 ## How it works
 
-- Each person's message in the bot's channels earns a random 15-25 XP, at most once a minute (the cooldown). Bots'
-  messages earn none; a message addressed to another camel bot still does (it is a person talking here). Leveling
-  answers no message, so it reads every one on purpose. DMs earn nothing.
+- Each person's message in the bot's channels earns a random 15-25 XP, at most once a minute. Bots' messages and DMs
+  earn none. A message addressed to another camel bot still counts. Leveling answers no message, so it reads them all.
+- XP counts only in channels the bot is in. To see every message, add the bot to all channels. Pick All channels on
+  its page at bots.camelai.com. Tell the owner this when setting up a leveling bot.
 - Levels follow MEE6's curve (`xp.ts`): level 1 at 100 XP, 5 at 1,150, 10 at 4,675.
-- A level-up gives the level's reward roles at once and says so (by default in the channel they leveled up in).
-- Most messages cost one query here: the XP upsert, which also checks the cooldown. With bonus or no-XP roles set, a
-  message past its cooldown also reads the member's roles from Discord.
+- A level-up reads real roles when rewards exist, gives missing earned roles and posts where the server chose. In
+  replace mode it gives the highest reward before taking lower ones. A higher reward staff gave by hand stays.
+- Most messages cost one query here, after core's two. Bonus or no-XP roles add a query for the cooldown and cached
+  flags. Their roles refresh from Discord at most once per 15 minutes, after the cooldown. A role change takes up to
+  15 minutes to count. Fresh no-XP flags need no write or Discord read. Role reads for a level-up are separate.
+- Leaving hides someone from the board and ranks but keeps their XP. Joining restores their rewards through a heal
+  timer, unless verification is in the bot. With verification, their next level-up restores missing rewards. The
+  shared Discord app may not have member events; messages also clear the left flag, and absent member reads set it.
 
 ## Commands (group `level`)
 
-- `rank [member]`: a level card. `leaderboard`: the top members, by XP.
-- `xp action member amount` (Manage Server, private): give, take or set XP; Reset with a member resets them, with
-  nobody resets the whole server after a confirm button. Their reward roles follow the new level.
-- `level-reward level [role]` (Manage Roles, private): the role a level gives; no role removes it. Members already past
-  that level get (or lose) it through the queue, 25 a minute (the first 5,000 such members).
+- `rank [member]`: a level card, including the next reward's name. `leaderboard`: the top members, by XP.
+- `xp action member amount` (Manage Server, private): give, take or set XP. Reset with a member resets them; without
+  one, it asks for confirmation before resetting the server. The button checks Manage Server again. Reward roles
+  follow the current level, including removing higher rewards after a staff reduction.
+- `level-reward level [role]` (Manage Roles, private): assign a reward, or leave the role empty to remove it. At most
+  50 rewards. Roles must be below the asker's highest role (unless they own the server), unmanaged, without staff
+  powers, and neither a staff role nor verification's Verified role. The bot still needs Manage Roles and its role
+  above the rewards. The reply explains this.
 
 ## Settings (/settings)
 
-Level-up messages (on/off), level-up message (`{user}` mentions them, `{name}`, `{level}`), XP cooldown, least and
-most XP a message, level-up channel (empty: where they leveled up), reward roles kept (every one, or only the
-highest: a change reaches each member at their next level-up), bonus XP roles and their multiplier, no-XP channels,
-no-XP roles. Reward roles show on the same page.
+Level-up messages (on/off), which levels get a message (every level, every 5, or levels with rewards), message
+(`{user}` mentions them, `{name}`, `{level}`), XP cooldown, least and most XP a message, level-up channel (empty means
+where they leveled up), reward roles kept (every earned reward, or only the highest), bonus roles and their multiplier,
+no-XP channels, no-XP roles. Threads in ignored channels still count. The panel shows rewards and channel coverage.
+A jump across a fifth level or a reward level qualifies for that announcement choice. The bus event always fires.
+
+## Role retries and server walks
+
+- A level-up or staff XP change makes at most 5 role changes directly. Busy changes, overflow and raid holds use one
+  `heal` timer per member, 60-120 seconds later. It reads their current level and real roles. During a raid it waits
+  5 minutes. A refused give leaves their old reward in place and shows `level-roles` on /settings.
+- A reward change, a rewardMode change, or Recheck starts a server walk. It reads members in pages, with no total
+  cap. Each run makes at most 20 role changes or 300 member reads, with call and time budgets too, then waits a minute.
+  Raids pause it for 5 minutes. Busy retries the same member. A refusal ends the timer; fixing the role order and
+  pressing Recheck restarts it. A deleted role is removed from rewards and explained in the panel.
+- Reset zeros 20,000 rows inline, then at most five such batches per timer event. Old levels stay until the walk
+  finishes taking rewards back. Cleanup clears old levels and deletes zero-XP rows in the same batch sizes. A member
+  who earns XP again keeps the new XP and the rewards their current level earns, even during zeroing. The confirmation says
+  whether XP was zeroed or is still being zeroed, plus the role rate. Timers cannot edit that private reply.
+- Walk state is `ctx.kv` at `leveling:walk:<guild>` (phase, reset, from, take, after). A new change merges with a walk
+  in progress and restarts its cursor. A refused walk keeps its state for Recheck. Failed timers retry from the saved
+  cursor; rereading real roles makes repeats safe. No sweep repair is needed.
+- Explicit removals pending a member heal are kept in `leveling:heal:<guild>:<user>`. A `leveling:role-problem:<guild>`
+  flag avoids clearing the same warning on every success. Role work never uses the shared queue. Only busy level-up
+  messages use it, as `say` jobs on the send lane.
 
 ## For other modules
 
-- `core.module("leveling")` (index.ts's `api`): `levelOf(guild, user)` (`{ level, xp }` or null) and
-  `rewardRoles(guild)` (so welcome's menus and others don't hand them out).
-- On the bus: `leveling:level-up` `{ guild, user, name, level, from }` when a message earns a new level (economy pays
-  for it). Staff XP changes emit nothing.
+- `core.module("leveling")`: `levelOf(guild, user)` (`{ level, xp }` or null) and `rewardRoles(guild)`.
+- `leveling:level-up` emits `{ guild, user, name, level, from }` when a message earns a new level. Economy pays for
+  it. Staff XP changes emit nothing. Announcement settings do not change the event.
 
 ## Where to change what
 
-- Defaults, labels and new settings: `settings.ts`.
-- The level curve: `xpToNext` in `xp.ts`. XP a message: `rollXp` in `xp.ts` and `earnXp` in `earn.ts`.
-- What happens on a level-up (an extra reward, a DM): the end of `earnXp` in `earn.ts`.
-- The rank card and leaderboard's look: `views.ts`. Commands: `COMMANDS` in `index.ts`; staff ones in `admin.ts`.
-- Reward roles (stack or replace): `rewards.ts`.
-- Tables (`store.ts`, `MIGRATIONS`): `leveling_members` (guild_id, user_id, name, xp, level, last_at) and
-  `leveling_rewards` (guild_id, level, role_id). Add a column with a new migration at the end of the list.
+| Change | File |
+| --- | --- |
+| Words, limits, timings | `config.ts` (`TEXT`, `MAX_REWARDS`, `DIRECT_ROLES`, walk and reset limits) |
+| Setting defaults or choices | `settings.ts`; labels and help in `config.ts` |
+| Level curve | `xpToNext` in `xp.ts`; cards compute levels from XP |
+| XP per message, announcements, extra level-up hooks | `rollXp` in `xp.ts`, `earnXp` in `earn.ts` |
+| Rank card, board, reward panel | `views.ts` |
+| Command definitions; staff actions | `COMMANDS` in `index.ts`; `admin.ts` |
+| Earned roles, direct changes and heal timers | `rewards.ts` |
+| Server walks and reset phases | `walk.ts` |
+| Queries and schema | `store.ts` |
 
-The bot needs Manage Roles, and its role above every reward role, to give them: a refusal shows on the Leveling page
-of /settings ("level-roles").
+`leveling_members` has guild_id, user_id, name, xp, level, last_at, left_at, was_level, roles_at, no_xp and bonus.
+`leveling_rewards` has guild_id, level, role_id and role_name. The XP index includes only rows with left_at = 0.
+`leveling_resets` keeps guild_id and started_at while a reset is running. The XP upsert uses that timestamp to
+zero old XP before adding new earnings; later zeroing batches leave those earnings alone. This adds no message query.
+These tables have not shipped yet, so their four migrations are defined in place. After release, append a migration
+for schema changes; never edit a released one.
+
+## What to test when
+
+Run `tests/templates-leveling.test.ts` one file at a time with the repository's Node 22 and v8-exec test setup.
+
+| You change | Tests to update or inspect |
+| --- | --- |
+| Copy, settings or command names | Day-one small server, panel in one/two-module bots, reward-pick errors, announceLevels |
+| XP curve, cooldown or role flags | Math, three-query messages, role cache and pinned message query counts, rank/board |
+| Role rule, errors or limits | Every busy wording, refused give, Recheck, mode changes, hand-given roles, overflow heals |
+| Walk or reset | 6,001 members, high reward, raid/lane isolation, busy cursor, call/time/read bounds, 100k/250k resets |
+| Membership handling | Leave/join, verification gate, absent reads, message restoring presence |
+| Public cards or names | Safe names, next reward, computed levels, paging, per-server ranks |
+| Schema | Seeded rows and partial index queries; the migration count in `tests/templates.test.ts` |
+
+Also run `templates`, `templates-core`, `templates-giveaways`, `templates-welcome` and `templates-draft`, separately.
+The assembled bot must check without warnings and stay under the module's bundle budget.

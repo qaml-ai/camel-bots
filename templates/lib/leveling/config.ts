@@ -1,0 +1,89 @@
+// Copy and code limits. Server choices and defaults are in settings.ts.
+export const MAX_XP = 10_000_000;
+export const MAX_REWARDS = 50;
+export const DIRECT_ROLES = 5;
+export const WALK_ROLES_A_RUN = 20;
+export const WALK_READS_A_RUN = 300;
+export const RESET_BATCH = 20_000;
+export const RESET_BATCHES_A_RUN = 5;
+export const ROLES_FRESH_MS = 15 * 60_000;
+export const HEAL_MS = 60_000;
+export const RAID_WAIT_MS = 5 * 60_000;
+export const WALK_MS = 60_000;
+export const WALK_START_MS = 1_000;
+export const MIN_CALLS_LEFT = 100;
+export const MIN_TIME_LEFT_MS = 5_000;
+export const PAGE_SIZE = 10;
+export const POWERS: readonly string[] = ["administrator", "manageServer", "manageRoles", "manageChannels", "manageMessages", "kick", "ban", "timeout", "mentionEveryone", "manageNicknames", "manageThreads"];
+
+export const TEXT = {
+  noGuildXp: "XP is kept per server. Use this in one.",
+  noGuildRewards: "Rewards are per server. Use this in one.",
+  noGuildLevels: "Levels are kept per server. Use this in one.",
+  pickMember: "Pick a member. Reset with nobody picked resets everyone.",
+  botsNoXp: "Bots don't earn XP.",
+  badAmount: "Type a whole number from 0 to {max}.",
+  xpResult: "{user} now has {xp} XP. That's level {level}.",
+  resetTitle: "Reset everyone's XP?",
+  resetText: "Every member of this server goes back to level 0, and reward roles are taken back a few each minute. This can't be undone.",
+  resetDoneTitle: "XP reset",
+  resetDone: "{members} back to level 0.",
+  resetGoing: "{members} are going back to level 0 over the next few minutes.",
+  resetRoles: "Reward roles come off about {rate} a minute.",
+  nobodyToReset: "Nobody had XP to reset.",
+  onlyManageServer: "Only people with Manage Server can do this.",
+  badLevel: "Pick a level from 1 to 1,000.",
+  everyoneRole: "Everyone already has that role. Pick another one.",
+  rewardTaken: "{role} is already the reward for level {level}. Remove it there first.",
+  tooManyRewards: "A server can have {max} role rewards. Remove one first.",
+  belowYours: "You can only pick roles below your own highest role.",
+  managedRole: "{role} belongs to Discord or a bot. Nobody can give it, so pick another role.",
+  powersRole: "{role} has staff powers, so chatting shouldn't earn it. Pick another role.",
+  staffRole: "{role} is a staff role, so chatting shouldn't earn it. Pick another role.",
+  verifiedRole: "{role} is the Verified role, so chatting shouldn't earn it. Pick another role.",
+  busy: "Discord is busy. Try again in a moment.",
+  rewardSet: "Members reaching level {level} get {role}. Keep my role above {role} in Server Settings > Roles, or I can't give it.",
+  rewardCleared: "Level {level} gives no role now.",
+  rewardWalk: "Members already past it are updated about {rate} roles a minute.",
+  cantGive: "I couldn't give {role}. Make sure I have Manage Roles, and move my role above {role} in Server Settings > Roles.",
+  cantTake: "I couldn't take back {role}. Make sure I have Manage Roles, and move my role above {role} in Server Settings > Roles.",
+  rewardGone: "The role for level {level} was deleted, so that level gives no role now.",
+  panelTitle: "**Role rewards**",
+  panelHowTo: "-# Set them with `/{command}`.",
+  panelNone: "None yet.",
+  panelMore: "and {count} more",
+  panelChannels: "XP counts only in channels the bot is in. To see every message, the bot must be in all channels. Pick All channels on its page at bots.camelai.com.",
+  noXpYet: "Chatting in this server earns it.",
+  nextReward: "Next reward: **{name}** at level {level}.",
+  ignoredHelp: "Messages here earn nothing (a spam or bot channel). Threads in those channels still earn XP.",
+  roleMissing: "That role is gone. Pick another one.",
+  // Existing copy, kept here so changing the words needs only this file.
+  recheckPost: "Cleared: the bot tries again next time.",
+  title: "Leveling", description: "XP for chatting, levels, role rewards and a leaderboard.",
+  resetButton: "Reset everyone", thatMember: "That member", member: "member",
+  noRank: "No XP yet", noBoard: "Nobody has XP yet", boardTitle: "Leaderboard",
+  rank: "**Level {level}** · Rank #{rank}", totalXp: "-# {xp} XP in all",
+  progress: "{bar} {into} / {needed} XP", boardLine: "**{place}.** {name} · Level {level} · {xp} XP",
+  memberName: "Member …{id}", boardFooter: "{members} with XP", panelReward: "Level {level}: {role}",
+  giveReason: "Leveling: level reward", takeReason: "Leveling: reward no longer earned",
+  commands: {
+    rank: "Your level and XP, or a member's", member: "Whose rank", leaderboard: "The server's top members by XP",
+    xp: "Give, take, set or reset a member's XP", action: "What to do", give: "Give", take: "Take", set: "Set", reset: "Reset",
+    who: "Who (Reset with nobody: everyone)", amount: "How much XP",
+    reward: "Give a role at a level (no role: that level gives none)", level: "The level", role: "The role it gives",
+  },
+  settings: {
+    announce: "Level-up messages", announceHelp: "Say so when someone reaches a new level.",
+    announceLevels: "Which levels get a message", every: "Every level", five: "Every 5 levels", rewards: "Only levels with a reward role",
+    message: "Level-up message", messageDefault: "🎉 {user} reached **level {level}**!", messageHelp: "{user} mentions them, {name} is their name, {level} the new level.",
+    cooldown: "XP cooldown", cooldownHelp: "After earning XP, how long until a message earns more.",
+    xpMin: "Least XP a message", xpMax: "Most XP a message", channel: "Level-up channel", channelEmpty: "Where they leveled up",
+    channelHelp: "Where level-up messages go. The bot must be added there.", rewardMode: "Reward roles kept",
+    stack: "Every reward role earned", replace: "Only the highest reward role",
+    bonusRoles: "Bonus XP roles", bonusHelp: "Members with one of these earn more XP (server boosters, say).",
+    multiplier: "Bonus XP multiplier", multiplierHelp: "How many times the XP bonus roles earn.",
+    ignoredChannels: "No-XP channels", ignoredRoles: "No-XP roles", ignoredRolesHelp: "Members with one of these earn nothing.",
+  },
+} as const;
+
+export const say = (text: string, values: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (match, key: string) => String(values[key] ?? match));

@@ -1,46 +1,42 @@
-// Leveling: members earn XP for chatting (once per cooldown), level up, get role rewards, and see /rank and a
-// leaderboard. README.md says what to change where.
+// Leveling: chat XP, role rewards, a rank card and a leaderboard. README.md says what to change where.
 import type { Command } from "camel-bots";
-import { defineModule, pageOf, roleMention } from "../core/index.ts";
+import { defineModule, pageOf } from "../core/index.ts";
+import { TEXT, WALK_ROLES_A_RUN, say } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
-import { MIGRATIONS, getMember, listRewards } from "./store.ts";
+import { MIGRATIONS, getMember, listRewards, setLeft } from "./store.ts";
 import { earnXp } from "./earn.ts";
 import { RESET_ALL, resetAll, rewardCommand, xpCommand } from "./admin.ts";
-import { roleJob } from "./rewards.ts";
-import { TOP, leaderboardCard, rankCard } from "./views.ts";
+import { healLater, healMember } from "./rewards.ts";
+import { startWalk, walk } from "./walk.ts";
+import { TOP, leaderboardCard, panelText, rankCard } from "./views.ts";
 
 const COMMANDS: Command[] = [
-  { name: "rank", group: "level", description: "Your level and XP, or a member's", options: [{ name: "member", description: "Whose rank", type: "user" }] },
-  { name: "leaderboard", group: "level", description: "The server's top members by XP" },
+  { name: "rank", group: "level", description: TEXT.commands.rank, options: [{ name: "member", description: TEXT.commands.member, type: "user" }] },
+  { name: "leaderboard", group: "level", description: TEXT.commands.leaderboard },
   {
-    name: "xp", group: "level", description: "Give, take, set or reset a member's XP", requires: ["manageServer"], ephemeral: true,
+    name: "xp", group: "level", description: TEXT.commands.xp, requires: ["manageServer"], ephemeral: true,
     options: [
-      { name: "action", description: "What to do", type: "string", required: true, choices: [{ name: "Give", value: "give" }, { name: "Take", value: "take" }, { name: "Set", value: "set" }, { name: "Reset", value: "reset" }] },
-      { name: "member", description: "Who (Reset with nobody: everyone)", type: "user" },
-      { name: "amount", description: "How much XP", type: "integer" },
+      { name: "action", description: TEXT.commands.action, type: "string", required: true, choices: [{ name: TEXT.commands.give, value: "give" }, { name: TEXT.commands.take, value: "take" }, { name: TEXT.commands.set, value: "set" }, { name: TEXT.commands.reset, value: "reset" }] },
+      { name: "member", description: TEXT.commands.who, type: "user" },
+      { name: "amount", description: TEXT.commands.amount, type: "integer" },
     ],
   },
   {
-    name: "level-reward", group: "level", description: "Give a role at a level (no role: that level gives none)", requires: ["manageRoles"], ephemeral: true,
+    name: "level-reward", group: "level", description: TEXT.commands.reward, requires: ["manageRoles"], ephemeral: true,
     options: [
-      { name: "level", description: "The level", type: "integer", required: true },
-      { name: "role", description: "The role it gives", type: "role" },
+      { name: "level", description: TEXT.commands.level, type: "integer", required: true },
+      { name: "role", description: TEXT.commands.role, type: "role" },
     ],
   },
 ];
 
 export default defineModule({
-  id: "leveling",
-  title: "Leveling",
-  description: "XP for chatting, levels, role rewards and a leaderboard.",
-  migrations: MIGRATIONS,
-  settings: SETTINGS,
-  // `roles`: giving reward roles, and reading members' roles for bonus and no-XP roles.
-  manifest: { roles: true, commands: COMMANDS },
+  id: "leveling", title: TEXT.title, description: TEXT.description,
+  migrations: MIGRATIONS, settings: SETTINGS,
+  manifest: { roles: true, members: true, commands: COMMANDS },
 
   async message(event, ctx, core) {
-    // XP is for people talking here: bots' messages earn none, but one addressed to another camel bot (forOtherBot)
-    // still does. Leveling answers no message, so it reads every one on purpose.
+    // Passive XP counts people talking here, including messages addressed to another camel bot.
     if (event.message.fromBot) return;
     await earnXp(event, ctx, core);
   },
@@ -49,11 +45,11 @@ export default defineModule({
     const guild = event.guild;
     if (event.name === "xp") return xpCommand(event, ctx, core);
     if (event.name === "level-reward") return rewardCommand(event, ctx, core);
-    if (!guild) return ctx.reply({ content: "Levels are kept per server: use this in one.", ephemeral: true });
+    if (!guild) return ctx.reply({ content: TEXT.noGuildLevels, ephemeral: true });
     if (event.name === "leaderboard") return ctx.reply(await leaderboardCard(ctx, guild, 0));
     if (event.name === "rank") {
       const id = typeof event.options.member === "string" ? event.options.member : event.user.id;
-      const who = id === event.user.id ? event.user : event.resolved?.users?.[id] ?? { id, name: "That member" };
+      const who = id === event.user.id ? event.user : event.resolved?.users?.[id] ?? { id, name: TEXT.thatMember };
       return ctx.reply(await rankCard(ctx, guild, who, await getMember(ctx, guild, id)));
     }
   },
@@ -65,12 +61,38 @@ export default defineModule({
     }
   },
 
-  async job(job, ctx, core) {
-    if (job.kind === "role") await roleJob(job, ctx, core);
+  async member(event, ctx, core) {
+    await setLeft(ctx, event.guild, event.user.id, event.action === "leave" ? Date.now() : 0);
+    if (event.action !== "join" || core.has("verification")) return;
+    const member = await getMember(ctx, event.guild, event.user.id);
+    if (member && member.level > 0 && (await listRewards(ctx, event.guild)).length) await healLater(ctx, core, event.guild, event.user.id);
   },
 
-  // What other modules read (core.module("leveling")): collecting gates finds by level, welcome keeps reward roles
-  // out of its menus.
+  async timer(timer, ctx, core) {
+    if (timer.kind === "walk") await walk(ctx, core, timer.guild);
+    if (timer.kind === "heal") await healMember(ctx, core, timer.guild, timer.key);
+  },
+
+  async job(job, ctx, core) {
+    if (job.kind !== "say") return;
+    const { channel, text } = job.data as { channel: string; text: string };
+    const result = await core.post({ guild: job.guild, channel, purpose: "level-up" }, text);
+    if (!result.ok && result.problem === "busy") throw new Error(TEXT.busy);
+  },
+
+  async settingsChanged(guild, changed, ctx, core) {
+    if (!changed.includes("rewardMode")) return;
+    const rewards = await listRewards(ctx, guild);
+    if (rewards.length) await startWalk(ctx, core, guild, { from: rewards[0]!.level, take: [] });
+  },
+
+  async recheck(guild, purpose, ctx, core) {
+    if (purpose !== "level-roles") return TEXT.recheckPost;
+    const rewards = await listRewards(ctx, guild);
+    await startWalk(ctx, core, guild, { from: rewards[0]?.level ?? 0, take: [] });
+    return say(TEXT.rewardWalk, { rate: WALK_ROLES_A_RUN });
+  },
+
   api: (ctx) => ({
     levelOf: async (guild, user) => {
       const member = await getMember(ctx, guild, user);
@@ -78,10 +100,5 @@ export default defineModule({
     },
     rewardRoles: async guild => (await listRewards(ctx, guild)).map(reward => reward.role_id),
   }),
-
-  async panelText(guild, ctx) {
-    const rewards = await listRewards(ctx, guild);
-    const list = rewards.length ? rewards.map(reward => `Level ${reward.level}: ${roleMention(reward.role_id)}`).join(" · ") : "none yet";
-    return `**Role rewards**: ${list}\n-# Set them with \`level level-reward\`.`;
-  },
+  panelText,
 });

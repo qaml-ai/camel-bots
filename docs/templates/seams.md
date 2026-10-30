@@ -479,7 +479,7 @@ for more. `roles` (Manage Roles) is for giving and taking roles, never for staff
 | verification | `roles`, `members` | `CHANNELS`: makes #verify (Manage Channels, Manage Threads, Create Threads); `KICKS`: `moderation` |
 | roblox | `roles`, `members`, `robloxRanks` (with `RANKING`, on: shown on the publish card, asks servers for nothing) | `NICKNAMES`: `moderation` (camel-builder turns it on when the bot already asks for it); `GAME_EVENTS`: `webhooks: [{ name: "roblox" }]` |
 | welcome | `members`, `roles` | `WELCOME_DM`: `messages`; `INVITES`: `invites` (Manage Server) |
-| leveling | `roles` | |
+| leveling | `roles`, `members` | |
 | economy | `roles` (shop roles) | change 11: `voice` (voice coins); later `members` |
 | giveaways | nothing | `GIVEAWAYS_DM`: `messages`; a winner role: `roles` |
 | collecting | nothing | `COMPLETE_ROLE`: `roles` |

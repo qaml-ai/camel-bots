@@ -1,0 +1,99 @@
+// One resumable walk per server. It never puts roles in the shared moderation queue.
+import type { Ctx } from "camel-bots";
+import { isBusy } from "../core/index.ts";
+import { MIN_CALLS_LEFT, MIN_TIME_LEFT_MS, RAID_WAIT_MS, RESET_BATCH, RESET_BATCHES_A_RUN, WALK_MS, WALK_READS_A_RUN, WALK_ROLES_A_RUN, WALK_START_MS } from "./config.ts";
+import type { LevelingCore } from "./settings.ts";
+import { cleanBatch, countPendingXp, endReset, listRewards, setLeft, walkPage, zeroBatch } from "./store.ts";
+import { applyRoles } from "./rewards.ts";
+
+export type Walk = { phase: "zero" | "walk" | "clean"; reset: boolean; from: number; take: string[]; after: string };
+const key = (guild: string) => `leveling:walk:${guild}`;
+const arm = (core: LevelingCore, guild: string, when: number) => core.timers.set({ guild, kind: "walk", key: guild, when });
+const hasRoom = (core: LevelingCore) => core.callsLeft() >= MIN_CALLS_LEFT && core.timeLeft() >= MIN_TIME_LEFT_MS;
+
+export async function startWalk(ctx: Ctx, core: LevelingCore, guild: string, options: { from: number; take: string[]; reset?: boolean }): Promise<void> {
+  const before = await ctx.kv.get<Walk>(key(guild));
+  const reset = options.reset || before?.reset || false;
+  const zero = options.reset ? await countPendingXp(ctx, guild) > 0 : before?.phase === "zero";
+  const take = [...new Set([...(before?.take ?? []), ...options.take])];
+  await ctx.kv.set(key(guild), {
+    phase: zero ? "zero" : options.reset && !take.length ? "clean" : "walk", reset,
+    from: Math.min(options.from, before?.from ?? options.from), take, after: "",
+  } satisfies Walk);
+  await arm(core, guild, WALK_START_MS);
+}
+
+async function save(ctx: Ctx, core: LevelingCore, guild: string, state: Walk, when = WALK_MS): Promise<void> {
+  await ctx.kv.set(key(guild), state);
+  await arm(core, guild, when);
+}
+
+export async function walk(ctx: Ctx, core: LevelingCore, guild: string): Promise<void> {
+  const state = await ctx.kv.get<Walk>(key(guild));
+  if (!state) return;
+  if (await core.raid.get(guild)) {
+    await arm(core, guild, RAID_WAIT_MS);
+    return;
+  }
+  if (state.phase === "zero" || state.phase === "clean") {
+    for (let batch = 0; batch < RESET_BATCHES_A_RUN && hasRoom(core); batch++) {
+      const count = state.phase === "zero" ? await zeroBatch(ctx, guild, true) : await cleanBatch(ctx, guild);
+      if (count === RESET_BATCH) continue;
+      if (state.phase === "clean") {
+        await endReset(ctx, guild);
+        await ctx.kv.delete(key(guild));
+        return;
+      }
+      state.phase = (await listRewards(ctx, guild)).length || state.take.length ? "walk" : "clean";
+      break;
+    }
+    // Keep the zero, walk and clean budgets in separate events.
+    await save(ctx, core, guild, state, WALK_START_MS);
+    return;
+  }
+
+  const rewards = await listRewards(ctx, guild);
+  const settings = await core.settings(guild);
+  let reads = 0, changes = 0;
+  while (reads < WALK_READS_A_RUN && changes < WALK_ROLES_A_RUN && hasRoom(core)) {
+    const rows = await walkPage(ctx, guild, state.after, state.from, WALK_READS_A_RUN - reads);
+    if (!rows.length) {
+      if (state.reset) {
+        state.phase = "clean";
+        await save(ctx, core, guild, state, WALK_START_MS);
+      } else await ctx.kv.delete(key(guild));
+      return;
+    }
+    for (const row of rows) {
+      if (reads >= WALK_READS_A_RUN || changes >= WALK_ROLES_A_RUN || !hasRoom(core)) {
+        await save(ctx, core, guild, state);
+        return;
+      }
+      try {
+        const member = await core.member(guild, row.user_id);
+        reads++;
+        if (!member) await setLeft(ctx, guild, row.user_id, Date.now());
+        else {
+          const result = await applyRoles(ctx, core, guild, row.user_id, row.level, settings.rewardMode, rewards, member.roles, state.take, WALK_ROLES_A_RUN - changes);
+          changes += result.changed;
+          if (result.status === "refused") {
+            // Leave the state for Recheck, but no timer that would repeat the refusal.
+            await ctx.kv.set(key(guild), state);
+            return;
+          }
+          if (result.status !== "done") {
+            // `after` still names the last completed member. The failed member is read again next time.
+            await save(ctx, core, guild, state);
+            return;
+          }
+        }
+      } catch (error) {
+        if (!isBusy(error)) throw error;
+        await save(ctx, core, guild, state);
+        return;
+      }
+      state.after = row.user_id;
+    }
+  }
+  await save(ctx, core, guild, state);
+}
