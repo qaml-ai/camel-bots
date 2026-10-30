@@ -30,6 +30,12 @@ It shapes who the character is, gives its agent tools, and does the text side. T
   the post waits and goes out with the call's next speech ("I'll put it in the chat"), or is dropped after 10 minutes.
 - **Text replies** (`chat.ts`): a message addressed to it gets an answer from the same character, one conversation a
   channel. `messageEvents: "addressed"`, so other messages never reach the bot. 4 queries and one agent send.
+- **Someone in danger** (`safety.ts`, the words in `words.ts`). A line said to it with words that may mean someone will
+  hurt themselves or is being hurt (any of five languages) is checked once with `ctx.decide`, and the call's chat gets
+  a helpline line, once an hour a person. The check shares the bot's AI budget, so when it can't answer (the day's
+  budget used, camel busy) the words decide: `CRISIS_WORDS` send the line on their own, and `CRISIS_MAYBE` ("I cut
+  myself", which chat says in fun) only ask. A typed message that gets no answer for the same reasons, and has
+  `CRISIS_WORDS`, gets the line in place of the rest or busy line. Speech not said to it is not checked.
 - **Call notes** (`notes.ts`), off by default: what people say is kept as text for 7 days, every call starts with a
   line saying so, and 10 minutes after a call its summary is written once and posted in **Where call notes go**.
   People who spoke can read it with `voice notes`. Turning notes off deletes every line.
@@ -90,6 +96,7 @@ the end of `MIGRATIONS`.
 | A listen-only note taker | `TALKS = false` and `AUTO_JOIN = false` in `config.ts`, and `notes` on by default in `settings.ts` |
 | The notes' summary | `PROMPT` in `notes.ts`; the card's words in `copy.ts` (`NOTES`) |
 | Any message, reply or line | `copy.ts` |
+| Words that mean someone may be in danger, or jokes to leave out | `CRISIS_WORDS`, `CRISIS_MAYBE`, `CRISIS_NOT` in `words.ts` (a language, a phrase; keep gaming chat out) |
 | What it says when someone brings it in, or not to say anything | `CALL.greeting` in `copy.ts`; `GREET_ON_JOIN` in `config.ts` |
 | Command names | `NAMES` in `commands.ts`; every line of copy follows. To make them flat beside other modules, drop `group` and prefix the generic ones (`notes` → `call-notes`, `forget` → `forget-calls`). |
 | Voice-only (no text answers) | `TEXT_REPLIES = false` in `config.ts` |

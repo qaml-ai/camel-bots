@@ -53,8 +53,9 @@ export async function onSpeech(event: SpeechEvent, ctx: Ctx, core: VoiceCore): P
   if (person.ignored) return;
   if (settings.notes) await keepLine(ctx, core, event, row.since);
   if (event.addressed && mayBeCrisis(event.text) && now - person.crisis_at >= CRISIS_EVERY_MS && await isCrisis(ctx, event.text)) {
-    await ctx.sql.exec("update voice_people set crisis_at = ? where guild_id = ? and user_id = ?", now, guild, user.id);
+    // The line first: if it can't be posted, the next thing they say tries again.
     await ctx.reply(CALL.crisis);
+    await ctx.sql.exec("update voice_people set crisis_at = ? where guild_id = ? and user_id = ?", now, guild, user.id);
   }
   // A typed trivia round running in this call's chat scores what is said too.
   if (core.module("trivia")) await core.emit("trivia:guess", { guild, channel, user: user.id, name: user.name, text: event.text, at: now, via: "voice" });

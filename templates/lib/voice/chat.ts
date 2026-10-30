@@ -2,10 +2,11 @@
 // same character, its `voice` agent, one conversation per channel. The manifest asks only for addressed messages, so
 // the rest never become events; an addressed one costs a cooldown query and a chat row here, then one agent send.
 import type { Ctx, MessageEvent } from "camel-bots";
-import { errorText } from "../core/index.ts";
+import { errorText, isBusy } from "../core/index.ts";
 import { isBudget } from "./calls.ts";
-import { TEXT_COOLDOWN_MS } from "./config.ts";
-import { nextMidnight, resting, TEXT } from "./copy.ts";
+import { CRISIS_EVERY_MS, TEXT_COOLDOWN_MS } from "./config.ts";
+import { CALL, nextMidnight, resting, TEXT } from "./copy.ts";
+import { crisisWords } from "./safety.ts";
 import type { VoiceCore } from "./settings.ts";
 
 /** The agent conversation of a text channel (`voice forget` resets them). */
@@ -25,10 +26,16 @@ export async function textReply(event: MessageEvent, ctx: Ctx, core: VoiceCore):
   try {
     await ctx.agent(chatKey(channel), "voice").send(message.content, { stream: true, user: { id: event.user.id, name: event.user.name }, ...(audio.length ? { audio } : {}) });
   } catch (error) {
-    if (isBudget(error)) {
-      // The day's AI budget is used: its rest line once a channel until midnight UTC, then nothing.
+    const budget = isBudget(error), turnsBusy = /turns running/i.test(errorText(error));
+    // Nothing answers (the day's budget is used, or camel is busy) and the words may mean they are in danger: the helpline
+    // goes in place of the rest or busy line, once an hour a person.
+    if ((budget || turnsBusy || isBusy(error)) && crisisWords(message.content) && !(await core.cooldown(guild, event.user.id, "crisis", CRISIS_EVERY_MS))) {
+      return void await ctx.reply(CALL.crisis);
+    }
+    if (budget) {
+      // Its rest line once a channel until midnight UTC, then nothing.
       if (!(await core.cooldown(guild, channel, "rest", nextMidnight() - Date.now()))) await ctx.reply(resting());
-    } else if (/turns running/i.test(errorText(error))) {
+    } else if (turnsBusy) {
       // All the turns camel lets a bot run at once are busy.
       await ctx.reply(TEXT.busy);
     } else {
