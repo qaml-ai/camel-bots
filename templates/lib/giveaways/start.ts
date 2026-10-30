@@ -32,6 +32,7 @@ export function readEnd(typed: string, now: number, zone: string): { at: number 
 
 /** The options' problem, in the order staff fix them, or null. */
 function optionProblem(core: GiveawaysCore, guild: string, o: { prize: string; about: string; winners: number; role: string | null; level: number | null }): string | null {
+  if (!o.prize) return TEXT.prizeBlank;
   if (o.prize.length > MAX_PRIZE) return TEXT.prizeLong(MAX_PRIZE);
   if (o.about.length > MAX_ABOUT) return TEXT.aboutLong(formatNumber(MAX_ABOUT));
   if (!Number.isInteger(o.winners) || o.winners < 1 || o.winners > MAX_WINNERS) return TEXT.winnersRange(MAX_WINNERS);

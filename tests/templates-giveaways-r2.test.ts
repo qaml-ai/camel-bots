@@ -185,6 +185,19 @@ test("N4 a start Discord slowed down says so in plain words, and saves nothing",
   } finally { rig.close(); }
 });
 
+test("N5 a blank prize is refused, with nothing posted", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    for (const prize of ["", "   "]) {
+      const refused = await rig.command("giveaway start", { prize, duration: "1d" });
+      ok(refused);
+      assert.equal(said(refused), "Say what they win.");
+      assert.equal(sends(refused).length, 0);
+    }
+    assert.deepEqual(rig.query("select * from giveaways_giveaways"), []);
+  } finally { rig.close(); }
+});
+
 // The draw order of S4's entrants: one entry each, so the draw picks the person at index floor(random() × people left)
 // of those left (user id order), and a resumed or fresh run with the same key picks the same.
 const SEED = "89abcdef0123456789abcdef01234567";

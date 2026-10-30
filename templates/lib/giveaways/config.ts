@@ -91,6 +91,7 @@ export const TEXT = {
   tooLong: (most: string) => `A giveaway runs ${most} at most.`,
   passed: "That time has passed.",
   winnersRange: (most: number) => `Winners must be a whole number from 1 to ${most}.`,
+  prizeBlank: "Say what they win.",
   prizeLong: (most: number) => `Keep the prize under ${most} characters.`,
   aboutLong: (most: string) => `Keep the about text under ${most} characters.`,
   everyone: "Everyone has @everyone. To let everyone enter, leave out the role.",
