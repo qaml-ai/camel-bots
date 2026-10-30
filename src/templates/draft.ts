@@ -3,7 +3,8 @@
  * tool answers. A bot still at the starter bot.ts (or with none) is made from the modules (assembleTemplate); any other
  * gets them added (addModules): new files only, never over one that differs (a conflict, left as it is), and bot.ts
  * rewritten only while it is as generated, else the lines to add. NOTES.md's `## Modules` section is made again for every
- * module the bot then has; the rest of NOTES.md stays. Pure: the caller reads and writes the draft.
+ * module the bot then has; the rest of NOTES.md stays. A plan that would bundle past BUNDLE_LIMITS is refused before
+ * anything is written. Otherwise pure: the caller reads and writes the draft.
  */
 import { BundleError, BUNDLE_LIMITS, builds } from "../runtime/build.ts";
 import { addModules, assembleTemplate, coreVersion, importLine, importName, isOffered, mergeNotes, moduleFacts, modulesSection, readCatalog, resolveModules, takesCoreFile, TEMPLATES, type CatalogEntry } from "./assemble.ts";
