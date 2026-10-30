@@ -149,8 +149,8 @@ export const CARD = {
   staffTitle: (what: string, by: string) => `${what} · by ${by}`,
   handled: { undone: "Undone ·", right: "Right call ·", dismissed: "Dismissed ·", removed: "Removed ·", deleted: "Deleted ·", onIt: "On it ·", accepted: "Accepted ·", kept: "Kept ·" },
   undoneBy: (who: string, at: number, what: Undone, learns: boolean) => {
-    const items = [what.back && "The message is back", what.struck && "the strike is gone"].filter(Boolean);
-    return `Undone by ${who} ${timestamp(at)}.${items.length ? ` ${items.join(", ")}` : ""}${learns ? `${items.length ? ", and the" : " The"} bot will be a little less strict about this rule` : ""}${items.length || learns ? "." : ""}`;
+    const items = [what.back && "the message is back", what.struck && "the strike is gone"].filter(Boolean).join(", ").replace(/^./, first => first.toUpperCase());
+    return `Undone by ${who} ${timestamp(at)}.${items ? ` ${items}` : ""}${learns ? `${items ? ", and the" : " The"} bot will be a little less strict about this rule` : ""}${items || learns ? "." : ""}`;
   },
   handledBy: (who: string, at: number) => `By ${who} ${timestamp(at)}.`,
   already: (who: string) => `Already handled by ${who}.`,

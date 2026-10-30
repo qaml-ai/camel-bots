@@ -138,4 +138,16 @@ test("S7 (W6): a flood the batch catches says 'No flooding caught it.' on its ca
     assert.deepEqual([...new Set(whys)], ["No flooding caught it."]);
   } finally { rig.close(); }
 });
+test("S9 (W7): Undo where only the strike goes starts its list with a capital, on the reply and on the card", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    await message(rig, "you absolute retard", { user: CY, channel: A });
+    const c = cases(rig, IDS.cy)[0]!;
+    rig.refuse.set(A, "Missing Permissions (50013)");
+    const run = await rig.click(`moderation:undo:${c.case_id}`, { messageId: c.card_id, user: ADA });
+    assert.match(replyText(run), /^Undone by you <t:\d+:R>\. The strike is gone\.\n/);
+    assert.match(edits(run).map(edit => field(edit, "Handled")).join("\n"), /^Undone by <@\d+> <t:\d+:R>\. The strike is gone\.$/);
+  } finally { rig.close(); }
+});
 // END
