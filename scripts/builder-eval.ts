@@ -15,15 +15,18 @@
 // (builder_worker_tasks) ended and camel-builder's turn for each notification ended too, before the bot is checked:
 // `seconds` is all of it, `firstReplySeconds` camel-builder's first answer, `workers` what each task took and cost.
 // Each check's warnings are kept (`checkWarnings`): the draft lint adds its own there.
-// The greeter task needs the preview's test server to have red, blue and green roles, tcustom a Booster role: this
-// script sets PREVIEW_EVAL_ROLES=1 (src/app/preview.ts) before it loads the app.
+// The greeter task needs the preview's test server to have red, blue and green roles: this script sets
+// PREVIEW_EVAL_ROLES=1 (src/app/preview.ts) before it loads the app.
 //
 // BUILDER_PROMPT (PR #191's src/api/guides.ts, where it exists): `full` (the default) or `lean`. Each build records `reads`: how many times it
 // called read_guide (and which topics) and read_sdk_reference, to see whether the model reads guides when it should.
 //
-// BUILDER_TEMPLATES (where builder.ts has builderTemplates): `on` (the default) or `off`, for the template tasks' A/B
-// (tmod, tcommunity, tadd, tcustom, tnovel, tlate). Each build records `stats.templates`: the ids it passed, what it
-// changed in the templates after, whether bot.ts still composes them, and whether it edited lib/core.
+// BUILDER_TEMPLATES (where builder.ts has builderTemplates): `on` (the default) or `off`, for the template tasks' A/B:
+// tmod, tcommunity, tadd, tcustom (the offered templates used, added to and changed), twelcome, tlogs, tvoice, tgiveaways,
+// tgames (one for each other template offered), tcharacter and thelpdesk (which also put the bot's safety to the real AI,
+// paid from BUILDER_DAILY_USD: keep it at 1 or more), tnovel and tlate (a bot no template fits). Each build records
+// `stats.templates`: the ids it passed, what it changed in the templates after, whether bot.ts still composes them, and
+// whether it edited lib/core.
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -123,6 +126,10 @@ const node = await createNode({
   web: { publicUrl, clientSecret: "x", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   apps: { vault: new LocalTokenVault(randomBytes(32)) },
   turnsTickMs: 1_000,
+  // As production (VOICE=on): without it a voice bot's join and speech fail in a preview ("VOICE isn't on"), and
+  // camel-builder would see an error that production's previews never give. A preview joins no call and calls no
+  // voice API; the webhook secret is never used.
+  voice: { webhookSecret: "eval" },
 });
 const base = node.url;
 
@@ -531,7 +538,7 @@ const TASKS: Record<string, Task> = {
       return out;
     },
   },
-  ...templateTasks({ call, db }),
+  ...templateTasks({ call }),
 };
 
 /** Waits for a request on the agent, declining any input (questions, approvals) it raises, counting them. */

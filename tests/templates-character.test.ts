@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { commandCharacters } from "../src/discord/commands.ts";
+import { sharedAppWarnings } from "../src/api/bots.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { BotEvent, DecisionItem, DecisionRequest } from "../src/types.ts";
 import { BOT, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
@@ -89,6 +90,19 @@ test("the character alone and with others checks clean: no problems, no warnings
       console.log(JSON.stringify({ commandCharacters: characters }));
       assert.ok(characters < 450, String(characters));
     }
+  }
+});
+
+test("the character catalog bot has no shared-app warning; /memories in DMs is opt-in for its own app", { skip, timeout: 60_000 }, async () => {
+  for (const enabled of [false, true]) {
+    const rig = await TemplateRig.start(enabled ? await bot([
+      ["export const MEMORIES_IN_DMS: boolean = false;", "export const MEMORIES_IN_DMS: boolean = true;"],
+    ]) : ["character"], pool);
+    try {
+      const manifest = rig.version.manifest;
+      assert.equal(manifest.commands!.find(command => command.name === "memories")!.dms, enabled ? true : undefined);
+      assert.deepEqual(sharedAppWarnings(manifest, enabled), [], enabled ? "its own app" : "the shared camel app");
+    } finally { rig.close(); }
   }
 });
 
