@@ -88,7 +88,9 @@ export async function questionsClick(event: InteractionEvent, ctx: Ctx, guild: s
 /** An own question gone for good: its benched, report and seen rows go with it (its id never comes back). */
 async function forgetOwn(ctx: Ctx, guild: string, id: number): Promise<void> {
   await ctx.sql.exec("delete from trivia_questions where guild_id = ? and source = 'own' and id = ?", guild, id);
-  for (const table of ["trivia_benched", "trivia_reports", "trivia_seen"]) await ctx.sql.exec(`delete from ${table} where guild_id = ? and qkey = ?`, guild, `q:${id}`);
+  await ctx.sql.exec("delete from trivia_benched where guild_id = ? and qkey = ?", guild, `q:${id}`);
+  await ctx.sql.exec("delete from trivia_reports where guild_id = ? and qkey = ?", guild, `q:${id}`);
+  await ctx.sql.exec("delete from trivia_seen where guild_id = ? and qkey = ?", guild, `q:${id}`);
 }
 
 /** The Add a trivia question form. */

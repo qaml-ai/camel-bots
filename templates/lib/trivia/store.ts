@@ -22,7 +22,7 @@ export const MIGRATIONS = [
     ai_note integer not null default 0, note text not null default '', blanks integer not null default 0, primary key (guild_id, channel_id))`,
   `create table if not exists trivia_round_questions (guild_id text not null, channel_id text not null, n integer not null, qkey text not null,
     snap text not null, asked_at integer not null default 0, closes_at integer not null default 0, time_ms integer not null default 0,
-    revealed integer not null default 0, primary key (guild_id, channel_id, n))`,
+    revealed integer not null default 0, message_id text not null default '', primary key (guild_id, channel_id, n))`,
   `create table if not exists trivia_answers (guild_id text not null, channel_id text not null, n integer not null, user_id text not null,
     name text not null, pick text not null, correct integer not null, at integer not null, ord text not null default '', points integer not null default 0,
     streak integer not null default 0, awarded integer not null default 0, primary key (guild_id, channel_id, n, user_id))`,

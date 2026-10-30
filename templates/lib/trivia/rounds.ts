@@ -3,10 +3,10 @@
 // timer keyed by the channel, safe to run twice (it checks the round and question it was set for). Answers are timed
 // by Discord's clock (`event.at`, and the question card's id), so the order the bot handles them in never matters.
 import type { Ctx, LayoutMessage } from "camel-bots";
-import { card, channelMention, errorText, escapeMarkdown, joinList, localDate, privately, STOP, type Stop } from "../core/index.ts";
+import { card, channelMention, errorText, escapeMarkdown, isBusy, joinList, localDate, privately, STOP, type Stop, type Timer } from "../core/index.ts";
 import {
   AI_BATCH, AI_BATCHES, AI_CHECKS_A_DAY, AI_CHECKS_A_PERSON, AI_CHECKS_A_QUESTION, AI_MIN, AI_NEEDS_MS, BUSY_AGAIN_MS, CLOSE_EARLY, CLOSE_EARLY_MS, GAP_MS,
-  GRACE_MS, LOBBY_MS, MAX_ROUNDS, POINTS, QUIET_STOP, SETTLE_MS, SPEED_SHARE, STREAK_BONUS, STREAK_FROM, STUCK_MS, TYPED_EXTRA_MS,
+  GRACE_MS, LOBBY_MS, MAX_ROUNDS, POINTS, POST_AGAIN_MS, POST_TRIES, QUIET_STOP, SETTLE_MS, SPEED_SHARE, STREAK_BONUS, STREAK_FROM, STUCK_MS, TYPED_EXTRA_MS,
 } from "./config.ts";
 import { COPY } from "./copy.ts";
 import { endCard, lobbyCard, questionCard, revealLines, type Names, type Result } from "./cards.ts";
@@ -25,7 +25,7 @@ export interface Round {
   ai_note: number; note: string; blanks: number;
 }
 /** A question of a round as stored: what was asked, and when it opened and closes. */
-interface RoundQuestion { n: number; qkey: string; snap: string; asked_at: number; closes_at: number; time_ms: number; revealed: number }
+interface RoundQuestion { n: number; qkey: string; snap: string; asked_at: number; closes_at: number; time_ms: number; revealed: number; message_id: string }
 /** What a round's timers carry: the round and question they were set for. */
 export interface Step { round: string; n?: number; again?: number }
 /** Who starts a round, where, and when (a command, or Play again). */
@@ -39,7 +39,7 @@ export async function getRound(ctx: Ctx, guild: string, channel: string): Promis
 }
 
 async function roundQuestion(ctx: Ctx, round: Round, n: number): Promise<RoundQuestion | null> {
-  const [row] = await ctx.sql.query<RoundQuestion>("select n, qkey, snap, asked_at, closes_at, time_ms, revealed from trivia_round_questions where guild_id = ? and channel_id = ? and n = ?", round.guild_id, round.channel_id, n);
+  const [row] = await ctx.sql.query<RoundQuestion>("select n, qkey, snap, asked_at, closes_at, time_ms, revealed, message_id from trivia_round_questions where guild_id = ? and channel_id = ? and n = ?", round.guild_id, round.channel_id, n);
   return row ?? null;
 }
 
@@ -261,7 +261,7 @@ export async function askNext(ctx: Ctx, core: TriviaCore, guild: string, channel
   const now = Date.now();
   const posted = await core.post({ guild, channel, purpose: "trivia-round" }, questionCard(round, n, asked, { closesAt: now + timeMs }));
   if (!posted.ok) {
-    if (posted.problem === "busy") return void (await core.timers.set({ guild, kind: "ask", key: channel, when: 30_000, data: step }));
+    if (posted.problem === "busy") return void (await askLater(ctx, core, round, step));
     await ctx.sql.exec("delete from trivia_rounds where guild_id = ? and channel_id = ?", guild, channel);
     await clearChannel(ctx, guild, channel);
     if (round.lobby_id) await ctx.discord.edit(round.lobby_id, card({ text: COPY.cantPost(posted.text) }), channel).catch(() => undefined);
@@ -270,7 +270,7 @@ export async function askNext(ctx: Ctx, core: TriviaCore, guild: string, channel
   const askedAt = idTime(posted.id, now);
   const closesAt = askedAt + timeMs;
   await setRound(ctx, round, { n, state: "asking", typed: asked.typed ? 1 : 0, message_id: posted.id, asked_at: askedAt, closes_at: closesAt, due_at: closesAt + GRACE_MS, hinted_at: 0 });
-  await ctx.sql.exec("update trivia_round_questions set asked_at = ?, closes_at = ?, time_ms = ? where guild_id = ? and channel_id = ? and n = ?", askedAt, closesAt, timeMs, guild, channel, n);
+  await ctx.sql.exec("update trivia_round_questions set asked_at = ?, closes_at = ?, time_ms = ?, message_id = ? where guild_id = ? and channel_id = ? and n = ?", askedAt, closesAt, timeMs, posted.id, guild, channel, n);
   const at = { round: round.round_id, n };
   await core.timers.set({ guild, kind: "close", key: channel, when: new Date(closesAt + GRACE_MS), data: at });
   if (asked.typed && asked.a.length > 3) await core.timers.set({ guild, kind: "hint", key: channel, when: new Date(askedAt + timeMs / 2), data: at });
@@ -278,6 +278,17 @@ export async function askNext(ctx: Ctx, core: TriviaCore, guild: string, channel
   if (round.source === "ai" && (await questionCount(ctx, round)) - n < 3 && round.total > n && round.batches < AI_BATCHES) {
     await core.timers.set({ guild, kind: "gen", key: channel, when: 1_000, data: { round: round.round_id }, sooner: true });
   }
+}
+
+/**
+ * Posting a question was busy (Discord said "slow down"): the same step again soon. The round's deadline moves with it, so a
+ * round waiting on Discord isn't taken for stuck; after POST_TRIES it ends as away.
+ */
+async function askLater(ctx: Ctx, core: TriviaCore, round: Round, step: Step): Promise<void> {
+  const again = (step.again ?? 0) + 1;
+  if (again > POST_TRIES) return postEnd(ctx, core, round, "away");
+  await setRound(ctx, round, { due_at: Date.now() + POST_AGAIN_MS });
+  await core.timers.set({ guild: round.guild_id, kind: "ask", key: round.channel_id, when: POST_AGAIN_MS, data: { ...step, again } });
 }
 
 /** A click on an option: one pick a person a question, counted when it was made in time, whenever it is handled. */
@@ -436,12 +447,22 @@ async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Ask
   return "done";
 }
 
-/** The `hint` timer of a typed question: the card shows the answer's shape, and the winner gets half points from now. */
-export async function hint(ctx: Ctx, guild: string, channel: string, step: Step): Promise<void> {
+/**
+ * The `hint` timer of a typed question: the card shows the answer's shape, and the winner gets half points from the
+ * moment it does. Half points start only once the edit went through; Discord saying "slow down" tries it again soon.
+ */
+export async function hint(ctx: Ctx, core: TriviaCore, guild: string, channel: string, step: Step): Promise<void> {
   const open = await openStep(ctx, guild, channel, step);
   if (!open || open.round.hinted_at) return;
+  try {
+    await ctx.discord.edit(open.round.message_id, questionCard(open.round, open.round.n, open.asked, { closesAt: open.round.closes_at, hinted: true }), channel);
+  } catch (error) {
+    core.log(`couldn't show the hint: ${errorText(error)}`);
+    const again = (step.again ?? 0) + 1;
+    if (isBusy(error) && again <= POST_TRIES) await core.timers.set({ guild, kind: "hint", key: channel, when: BUSY_AGAIN_MS, data: { ...step, again } });
+    return;
+  }
   await setRound(ctx, open.round, { hinted_at: Date.now() });
-  await ctx.discord.edit(open.round.message_id, questionCard(open.round, open.round.n, open.asked, { closesAt: open.round.closes_at, hinted: true }), channel).catch(() => undefined);
 }
 
 /** The round and its open question, when they are still the ones a timer was set for (a timer can run twice). */
@@ -467,12 +488,12 @@ async function reveal(ctx: Ctx, core: TriviaCore, round: Round, question: RoundQ
   question.revealed = 1;
   if (asked.typed) {
     // Everyone who guessed answered it; the winner got it right.
-    const guessers = await ctx.sql.query<{ user_id: string; name: string; at: number }>(
-      "select user_id, max(name) as name, min(at) as at from trivia_guesses where guild_id = ? and channel_id = ? and n = ? group by user_id", guild, channel, n);
-    for (const guesser of guessers) {
-      const won = guesser.user_id === winner?.user_id;
-      await ctx.sql.exec("insert into trivia_answers (guild_id, channel_id, n, user_id, name, pick, correct, at, ord) values (?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict do nothing",
-        guild, channel, n, guesser.user_id, guesser.name, won ? winner!.text : "", won ? 1 : 0, won ? winner!.at : guesser.at, won ? winner!.message_id : "");
+    await ctx.sql.exec(
+      `insert into trivia_answers (guild_id, channel_id, n, user_id, name, pick, correct, at, ord)
+       select guild_id, channel_id, n, user_id, max(name), '', 0, min(at), '' from trivia_guesses where guild_id = ? and channel_id = ? and n = ? group by user_id on conflict do nothing`, guild, channel, n);
+    if (winner) {
+      await ctx.sql.exec("update trivia_answers set pick = ?, correct = 1, at = ?, ord = ? where guild_id = ? and channel_id = ? and n = ? and user_id = ?",
+        winner.text, winner.at, winner.message_id, guild, channel, n, winner.user_id);
     }
   }
   await award(ctx, core, round, question, asked);
@@ -487,11 +508,32 @@ async function reveal(ctx: Ctx, core: TriviaCore, round: Round, question: RoundQ
     answered: answers.length, right: right.length, fastest: !asked.typed && right.length >= 2 ? { name: right[0]!.name, ms: right[0]!.at - question.asked_at } : null,
     winner: winner ? { name: winner.name, guess: winner.text, ms: winner.at - question.asked_at, judged: winner.state === "ai" } : null, aiNote: note, unchecked,
   });
-  await ctx.discord.edit(round.message_id, questionCard(round, n, asked, { closesAt: question.closes_at, hinted: round.hinted_at > 0, reveal: lines }), channel).catch(error => core.log(`couldn't reveal question ${n}: ${errorText(error)}`));
+  await showReveal(ctx, core, round, question, asked, lines, round.hinted_at > 0, 0);
   if (quiet >= QUIET_STOP) return postEnd(ctx, core, round, "quiet");
   if (n >= round.total) return postEnd(ctx, core, round, "done");
   await setRound(ctx, round, { state: "between", due_at: Date.now() + GAP_MS });
   await core.timers.set({ guild, kind: "ask", key: channel, when: GAP_MS, data: { round: round.round_id } });
+}
+
+/** The reveal on the question's card. Discord saying "slow down" shows it a little later (the `show` timer), not never. */
+async function showReveal(ctx: Ctx, core: TriviaCore, round: Round, question: RoundQuestion, asked: Asked, lines: string[], hinted: boolean, tries: number): Promise<void> {
+  try {
+    await ctx.discord.edit(question.message_id || round.message_id, questionCard(round, question.n, asked, { closesAt: question.closes_at, hinted, reveal: lines }), round.channel_id);
+  } catch (error) {
+    core.log(`couldn't reveal question ${question.n}: ${errorText(error)}`);
+    if (isBusy(error) && tries < POST_TRIES) {
+      await core.timers.set({ guild: round.guild_id, kind: "show", key: `${round.channel_id}:${question.n}`, when: POST_AGAIN_MS, data: { round: round.round_id, n: question.n, lines, hinted, again: tries + 1 } });
+    }
+  }
+}
+
+/** The `show` timer: a reveal that was busy, edited onto its card again. */
+export async function showAgain(ctx: Ctx, core: TriviaCore, timer: Timer): Promise<void> {
+  const data = (timer.data ?? {}) as { round?: string; n?: number; lines?: string[]; hinted?: boolean; again?: number };
+  const round = await getRound(ctx, timer.guild, timer.key.split(":")[0]!);
+  const question = round && round.round_id === data.round && data.n !== undefined ? await roundQuestion(ctx, round, data.n) : null;
+  if (!round || !question?.revealed || !data.lines) return;
+  await showReveal(ctx, core, round, question, JSON.parse(question.snap) as Asked, data.lines, data.hinted === true, data.again ?? POST_TRIES);
 }
 
 /** Points for a question's answers not yet counted (all at the reveal, or one late in-time click), with streaks. */
@@ -520,7 +562,39 @@ async function award(ctx: Ctx, core: TriviaCore, round: Round, question: RoundQu
 /** End a round and post its end card in its channel (a timer's end; `trivia stop` answers with the card itself). */
 export async function postEnd(ctx: Ctx, core: TriviaCore, round: Round, how: "done" | "quiet" | "away"): Promise<void> {
   const card = await endRound(ctx, core, round, how);
-  if (card) await core.post({ guild: round.guild_id, channel: round.channel_id, purpose: "trivia-round" }, card);
+  if (card) await sendEnd(core, round, card, how, 0);
+}
+
+/** The end card, posted. Discord saying "slow down" posts it again soon (the `end` timer), not never. */
+async function sendEnd(core: TriviaCore, round: Round, card: LayoutMessage, how: "done" | "quiet" | "away", tries: number): Promise<void> {
+  const posted = await core.post({ guild: round.guild_id, channel: round.channel_id, purpose: "trivia-round" }, card);
+  if (!posted.ok && posted.problem === "busy" && tries < POST_TRIES) {
+    await core.timers.set({ guild: round.guild_id, kind: "end", key: round.channel_id, when: POST_AGAIN_MS, data: { round: round.round_id, how, again: tries + 1 } });
+  }
+}
+
+/** The `end` timer: an end card that was busy, built again from the round's rows and posted. */
+export async function endAgain(ctx: Ctx, core: TriviaCore, timer: Timer): Promise<void> {
+  const data = (timer.data ?? {}) as { round?: string; how?: "done" | "quiet" | "away"; again?: number };
+  const round = await getRound(ctx, timer.guild, timer.key);
+  if (!round || round.round_id !== data.round || round.state !== "done" || !data.how) return;
+  await sendEnd(core, round, await endCardOf(ctx, core, round, await roundResults(ctx, round), data.how), data.how, data.again ?? POST_TRIES);
+}
+
+/** A round's players, best first: points, right answers, best streak, time. */
+async function roundResults(ctx: Ctx, round: Round): Promise<Result[]> {
+  return ctx.sql.query<Result>(
+    `select a.user_id, max(a.name) as name, sum(a.points) as points, sum(a.correct) as correct, max(a.streak) as streak,
+       sum(case when a.correct = 1 then a.at - q.asked_at else 0 end) as time
+     from trivia_answers a join trivia_round_questions q on q.guild_id = a.guild_id and q.channel_id = a.channel_id and q.n = a.n
+     where a.guild_id = ? and a.channel_id = ? group by a.user_id order by points desc, correct desc, time asc, a.user_id`,
+    round.guild_id, round.channel_id,
+  );
+}
+
+async function endCardOf(ctx: Ctx, core: TriviaCore, round: Round, results: readonly Result[], how: "done" | "quiet" | "away" | "stopped", by?: string): Promise<LayoutMessage> {
+  const asked = await ctx.sql.query<{ n: number; qkey: string; snap: string }>("select n, qkey, snap from trivia_round_questions where guild_id = ? and channel_id = ? and n <= ? order by n", round.guild_id, round.channel_id, round.n);
+  return endCard(round, results, asked.map(row => ({ n: row.n, key: row.qkey, q: (JSON.parse(row.snap) as Asked).q })), how, namesOf(core), by);
 }
 
 /**
@@ -530,13 +604,7 @@ export async function postEnd(ctx: Ctx, core: TriviaCore, round: Round, how: "do
 export async function endRound(ctx: Ctx, core: TriviaCore, round: Round, how: "done" | "quiet" | "away" | "stopped", by?: string): Promise<LayoutMessage | null> {
   if (round.state === "done") return null;
   await setRound(ctx, round, { state: "done", due_at: 0 });
-  const results = await ctx.sql.query<Result>(
-    `select a.user_id, max(a.name) as name, sum(a.points) as points, sum(a.correct) as correct, max(a.streak) as streak,
-       sum(case when a.correct = 1 then a.at - q.asked_at else 0 end) as time
-     from trivia_answers a join trivia_round_questions q on q.guild_id = a.guild_id and q.channel_id = a.channel_id and q.n = a.n
-     where a.guild_id = ? and a.channel_id = ? group by a.user_id order by points desc, correct desc, time asc, a.user_id`,
-    round.guild_id, round.channel_id,
-  );
+  const results = await roundResults(ctx, round);
   const winner = results.length >= 2 && results[0]!.points > 0 ? results[0]!.user_id : null;
   if (results.length) {
     await ctx.sql.exec(
@@ -546,11 +614,31 @@ export async function endRound(ctx: Ctx, core: TriviaCore, round: Round, how: "d
       round.guild_id, JSON.stringify(results.map(result => ({ user: result.user_id, name: result.name, won: result.user_id === winner ? 1 : 0, streak: result.streak }))),
     );
   }
-  for (const [index, result] of results.entries()) {
+  await payOut(core, round, results, 0);
+  return endCardOf(ctx, core, round, results, how, by);
+}
+
+/** Calls kept for what comes after a round's points go out (its end card, the sweep's next rounds). */
+const PAY_KEEPS = 150;
+
+/**
+ * `trivia:points` for each scorer from `from` on (economy turns them into coins). Short of calls for this event, it stops
+ * and the `pay` timer goes on from there.
+ */
+async function payOut(core: TriviaCore, round: Round, results: readonly Result[], from: number): Promise<void> {
+  for (let index = from; index < results.length; index++) {
+    const result = results[index]!;
+    if (core.callsLeft() < PAY_KEEPS) return void (await core.timers.set({ guild: round.guild_id, kind: "pay", key: round.channel_id, when: 1_000, data: { round: round.round_id, from: index } }));
     if (result.points > 0) await core.emit("trivia:points", { guild: round.guild_id, user: result.user_id, name: result.name, points: result.points, reason: "round", players: results.length, rank: index + 1 });
   }
-  const asked = await ctx.sql.query<{ n: number; qkey: string; snap: string }>("select n, qkey, snap from trivia_round_questions where guild_id = ? and channel_id = ? and n <= ? order by n", round.guild_id, round.channel_id, round.n);
-  return endCard(round, results, asked.map(row => ({ n: row.n, key: row.qkey, q: (JSON.parse(row.snap) as Asked).q })), how, namesOf(core), by);
+}
+
+/** The `pay` timer: a round's points that didn't all go out in its last event, from where it stopped. */
+export async function payAgain(ctx: Ctx, core: TriviaCore, timer: Timer): Promise<void> {
+  const data = (timer.data ?? {}) as { round?: string; from?: number };
+  const round = await getRound(ctx, timer.guild, timer.key);
+  if (!round || round.round_id !== data.round || round.state !== "done") return;
+  await payOut(core, round, await roundResults(ctx, round), data.from ?? 0);
 }
 
 /** `trivia stop`: whoever started the round, staff or the owner end it now. */

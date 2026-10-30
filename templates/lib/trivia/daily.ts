@@ -3,7 +3,7 @@
 // under it), then posts. Answers are private, one try each, with a streak counted by day number.
 import type { Ctx, LayoutMessage, Row } from "camel-bots";
 import { COLORS, card, channelMention, errorText, escapeMarkdown, localDate, nextRepeat, timestamp, userMention, zonedParts, type Timer } from "../core/index.ts";
-import { AI_CHECKS_A_DAY, AI_NEEDS_MS, DAILY_POINTS, NOTIFY_MAX, TRIVIA_CHAMPION } from "./config.ts";
+import { AI_CHECKS_A_DAY, AI_NEEDS_MS, DAILY_POINTS, NOTIFY_MAX, POST_AGAIN_MS, POST_TRIES, TRIVIA_CHAMPION } from "./config.ts";
 import { COPY, DIFFICULTY_NAMES } from "./copy.ts";
 import { aiTrouble, judgeGuesses, writeQuestions } from "./ai.ts";
 import { codeMatches, normalize } from "./judge.ts";
@@ -74,13 +74,30 @@ export async function postDaily(ctx: Ctx, core: TriviaCore, timer: Timer): Promi
     const [tally] = await ctx.sql.query<{ total: number; correct: number }>("select count(*) as total, coalesce(sum(correct), 0) as correct from trivia_daily_answers where guild_id = ? and day = ?", guild, last.day);
     await ctx.discord.edit(last.message_id, yesterdayCard(last, tally?.correct ?? 0, tally?.total ?? 0), last.channel_id).catch(error => core.log(`couldn't close day ${last.day}: ${errorText(error)}`));
   }
-  const notify = await ctx.sql.query<{ user_id: string }>("select user_id from trivia_scores where guild_id = ? and notify = 1 order by user_id limit ?", guild, NOTIFY_MAX);
-  const posted = await core.post({ guild, channel: settings.dailyChannel, purpose: "trivia-daily" }, dailyCard(day, asked, next, notify.map(row => userMention(row.user_id))));
-  if (posted.ok) await ctx.sql.exec("update trivia_daily set message_id = ? where guild_id = ? and day = ?", posted.id, guild, day);
+  await sendDaily(ctx, core, guild, { day, snap: JSON.stringify(asked), channel_id: settings.dailyChannel, closes_at: next }, 0);
   // Questions from AI are written a day ahead, never at post time.
   if (settings.dailySource === "topic" && settings.dailyTopic && (await unseenCount(ctx, guild, { from: "ai", topic: settings.dailyTopic, language: settings.language })) < 3) {
     await core.timers.set({ guild, kind: "gen", key: "daily", when: 2_000 });
   }
+}
+
+/**
+ * Post a day's card (with the Notify me list's mentions) and note its message. Discord saying "slow down" posts the same
+ * card again soon (the `dpost` timer): the day's row is already written, and without a message it would stay unposted.
+ */
+async function sendDaily(ctx: Ctx, core: TriviaCore, guild: string, row: { day: number; snap: string; channel_id: string; closes_at: number }, tries: number): Promise<void> {
+  const notify = await ctx.sql.query<{ user_id: string }>("select user_id from trivia_scores where guild_id = ? and notify = 1 order by user_id limit ?", guild, NOTIFY_MAX);
+  const posted = await core.post({ guild, channel: row.channel_id, purpose: "trivia-daily" }, dailyCard(row.day, JSON.parse(row.snap) as Asked, row.closes_at, notify.map(entry => userMention(entry.user_id))));
+  if (posted.ok) return void (await ctx.sql.exec("update trivia_daily set message_id = ? where guild_id = ? and day = ?", posted.id, guild, row.day));
+  if (posted.problem === "busy" && tries < POST_TRIES) await core.timers.set({ guild, kind: "dpost", key: "", when: POST_AGAIN_MS, data: { day: row.day, again: tries + 1 } });
+}
+
+/** The `dpost` timer: today's question, not posted yet because Discord said "slow down", posted now (while it is still open). */
+export async function postDailyAgain(ctx: Ctx, core: TriviaCore, timer: Timer): Promise<void> {
+  const data = (timer.data ?? {}) as { day?: number; again?: number };
+  const [row] = await ctx.sql.query<Day & { message_id: string }>("select day, date, snap, channel_id, message_id, closes_at from trivia_daily where guild_id = ? and day = ?", timer.guild, data.day ?? 0);
+  if (!row || row.message_id || row.closes_at < Date.now() || (await latestDay(ctx, timer.guild))?.day !== row.day) return;
+  await sendDaily(ctx, core, timer.guild, row, data.again ?? POST_TRIES);
 }
 
 function dailyCard(day: number, asked: Asked, closesAt: number, mentions: string[]): LayoutMessage {
@@ -165,20 +182,34 @@ export async function postWeekly(ctx: Ctx, core: TriviaCore, timer: Timer): Prom
   const zone = await core.timezone(guild);
   await core.timers.set({ guild, kind: "week", key: "", when: new Date(nextWeekly(timer.due + 120_000, zone, settings.dailyHour)) });
   if (!settings.weekly || !settings.dailyChannel) return;
-  const week = periodsAt(timer.due - 86_400_000, zone).week;
+  await sendWeekly(ctx, core, guild, periodsAt(timer.due - 86_400_000, zone).week, 0);
+}
+
+/** The `wpost` timer: last week's results, not posted yet because Discord said "slow down". */
+export async function postWeeklyAgain(ctx: Ctx, core: TriviaCore, timer: Timer): Promise<void> {
+  const data = (timer.data ?? {}) as { week?: string; again?: number };
+  if (data.week) await sendWeekly(ctx, core, timer.guild, data.week, data.again ?? POST_TRIES);
+}
+
+/** A week's top 3 in the daily question's channel, once: the week is marked posted after the post, and a busy one is tried again. */
+async function sendWeekly(ctx: Ctx, core: TriviaCore, guild: string, week: string, tries: number): Promise<void> {
+  const settings = await core.settings(guild);
+  if (!settings.weekly || !settings.dailyChannel) return;
   const [done] = await ctx.sql.query<{ posted: number }>("select posted from trivia_weeks where guild_id = ? and period = ?", guild, week);
   if (done?.posted) return;
   const top = await ctx.sql.query<{ user_id: string; points: number }>("select user_id, points from trivia_periods where guild_id = ? and period = ? and points > 0 order by points desc, user_id limit 3", guild, week);
   const [count] = await ctx.sql.query<{ count: number }>("select count(*) as count from trivia_periods where guild_id = ? and period = ? and points > 0", guild, week);
   const winner = top[0]?.user_id ?? "";
-  await ctx.sql.exec("insert into trivia_weeks (guild_id, period, posted, winner_id) values (?, ?, 1, ?) on conflict (guild_id, period) do update set posted = 1, winner_id = excluded.winner_id", guild, week, winner);
-  if (!top.length) return;
+  const noteWeek = () => ctx.sql.exec("insert into trivia_weeks (guild_id, period, posted, winner_id) values (?, ?, 1, ?) on conflict (guild_id, period) do update set posted = 1, winner_id = excluded.winner_id", guild, week, winner);
+  if (!top.length) return void (await noteWeek());
   const champion = TRIVIA_CHAMPION && settings.championRole ? await moveChampionRole(ctx, core, guild, settings.championRole, week, winner) : null;
   const medals = ["🥇", "🥈", "🥉"];
-  await core.post({ guild, channel: settings.dailyChannel, purpose: "trivia-weekly" }, card({
+  const posted = await core.post({ guild, channel: settings.dailyChannel, purpose: "trivia-weekly" }, card({
     title: COPY.weeklyTitle,
     text: [top.map((row, index) => COPY.weeklyLine(medals[index]!, userMention(row.user_id), row.points)).join("\n"), champion ? COPY.weeklyChampion(userMention(winner), champion) : "", COPY.weeklyFoot(count?.count ?? top.length)],
   }));
+  if (!posted.ok && posted.problem === "busy" && tries < POST_TRIES) return void (await core.timers.set({ guild, kind: "wpost", key: "", when: POST_AGAIN_MS, data: { week, again: tries + 1 } }));
+  await noteWeek();
 }
 
 /** The champion role from last week's holder to the new winner: the role's name (for the post), or null when refused. */

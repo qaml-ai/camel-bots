@@ -6,8 +6,10 @@ import { channelMention, defineModule, localDate, privately, timestamp } from ".
 import { AI_CACHE_MAX, STUCK_MS, TRIVIA_CHAMPION } from "./config.ts";
 import { COPY } from "./copy.ts";
 import { boardCard, statsCard, type Which } from "./boards.ts";
-import { answerDaily, armDaily, nextDaily, postDaily, postWeekly, toggleNotify, writeDaily } from "./daily.ts";
-import { askNext, close, currentQuestion, getRound, hint, postEnd, roundScores, settle, startRound, stopRound, submitGuess, typedMessage, typedQuestion, writeForRound, pick, type Step } from "./rounds.ts";
+import { answerDaily, armDaily, nextDaily, postDaily, postDailyAgain, postWeekly, postWeeklyAgain, toggleNotify, writeDaily } from "./daily.ts";
+import {
+  askNext, close, currentQuestion, endAgain, getRound, hint, payAgain, postEnd, roundScores, settle, showAgain, startRound, stopRound, submitGuess, typedMessage, typedQuestion, writeForRound, pick, type Step,
+} from "./rounds.ts";
 import { SETTINGS } from "./settings.ts";
 import { pointsCommand, questionsCard, questionsClick, report, resetAll } from "./staff.ts";
 import { MIGRATIONS, periodsAt, usageToday } from "./store.ts";
@@ -123,9 +125,14 @@ export default defineModule({
     const step = (timer.data ?? {}) as unknown as Step;
     if (timer.kind === "daily") return postDaily(ctx, core, timer);
     if (timer.kind === "week") return postWeekly(ctx, core, timer);
+    if (timer.kind === "dpost") return postDailyAgain(ctx, core, timer);
+    if (timer.kind === "wpost") return postWeeklyAgain(ctx, core, timer);
+    if (timer.kind === "show") return showAgain(ctx, core, timer);
+    if (timer.kind === "end") return endAgain(ctx, core, timer);
+    if (timer.kind === "pay") return payAgain(ctx, core, timer);
     if (timer.kind === "gen") return timer.key === "daily" ? writeDaily(ctx, core, timer.guild) : writeForRound(ctx, core, timer.guild, timer.key, step);
     if (timer.kind === "ask") return askNext(ctx, core, timer.guild, timer.key, step);
-    if (timer.kind === "hint") return hint(ctx, timer.guild, timer.key, step);
+    if (timer.kind === "hint") return hint(ctx, core, timer.guild, timer.key, step);
     if (timer.kind === "settle") return settle(ctx, core, timer.guild, timer.key, step);
     if (timer.kind === "close") return close(ctx, core, timer.guild, timer.key, step);
   },

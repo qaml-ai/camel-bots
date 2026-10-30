@@ -34,6 +34,9 @@ export const STUCK_MS = 60_000;
 export const SETTLE_MS = 1_000;
 /** The AI was busy (or camel was): ask again this soon. The question's last check is asked once more, then code decides. */
 export const BUSY_AGAIN_MS = 3_000;
+/** A post or an edit Discord said "slow down" to is tried again this soon, up to POST_TRIES times (about 2 minutes). */
+export const POST_AGAIN_MS = 10_000;
+export const POST_TRIES = 12;
 
 /** AI questions: written AI_BATCH at a time, at most AI_BATCHES a round; fewer than AI_MIN good means bank questions. */
 export const AI_BATCH = 7;
