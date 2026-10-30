@@ -474,6 +474,17 @@ test("a timer whose handler throws runs again (its writes undone each time), lat
 /** A template file's exports, run in Node (template code imports only types from camel-bots). */
 const lib = (path: string) => import(new URL(`../templates/lib/${path}`, import.meta.url).href);
 
+test("busy: Discord's and camel's waits, the AI service's 429, and not a refusal", async () => {
+  const { isBusy } = await lib("core/guard.ts");
+  for (const text of ["You are being rate limited.", "slow down: camel allows 200 a minute", "the bot's backlog is full; try it again later",
+    "The AI service is busy; try again in a moment", "Discord request failed: 503", "timed out", "fetch failed"]) {
+    assert.equal(isBusy(new Error(text)), true, text);
+  }
+  for (const text of ["Missing Permissions", "Unknown Member", "You've used today's AI budget", "the turn's budget is spent"]) {
+    assert.equal(isBusy(new Error(text)), false, text);
+  }
+});
+
 test("times in a zone: skipped and doubled local times, repeats by day, week, other week, month and hours, and zones typed or by city", async () => {
   const { canonicalZone, localDate, nextRepeat, zonedParts, zonedTime } = await lib("core/time.ts");
   const ny = "America/New_York";
