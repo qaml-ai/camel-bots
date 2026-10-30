@@ -262,8 +262,9 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
     return named.length === 1 ? named[0] : undefined;
   };
 
-  handlers.command = async (event, ctx) => {
-    const scope = await begin(all, ctx);
+  handlers.command = async (event, raw) => {
+    const scope = await begin(all, raw);
+    const ctx = scope.ctx;
     const route = routeOf(event);
     const module = route?.module;
     if (module === core) {
@@ -282,8 +283,9 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
     await answer(ctx, module, `/${commandPath(route.declared)}`, () => call(module, "command", own, ctx, coreFor(scope, module)));
   };
 
-  handlers.interaction = async (event, ctx) => {
-    const scope = await begin(all, ctx);
+  handlers.interaction = async (event, raw) => {
+    const scope = await begin(all, raw);
+    const ctx = scope.ctx;
     const prefix = event.customId.split(":")[0];
     if (prefix === "core") {
       await answer(ctx, core, "settings", () => settingsClick(scope, event));
@@ -301,8 +303,9 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
     await answer(ctx, module, `${event.customId}`, () => call(module, "interaction", event, ctx, coreFor(scope, module)));
   };
 
-  handlers.schedule = async (event, ctx) => {
-    const scope = await begin(all, ctx);
+  handlers.schedule = async (event, raw) => {
+    const scope = await begin(all, raw);
+    const ctx = scope.ctx;
     if (event.name === TIMER_ALARM) {
       await runTimers(scope, event, (module, timer) => runTimer(scope, module, timer));
       return;
@@ -320,8 +323,9 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
   };
 
   if (all.some(module => typeof module.webhook === "function")) {
-    handlers.webhook = async (event, ctx) => {
-      const scope = await begin(all, ctx);
+    handlers.webhook = async (event, raw) => {
+      const scope = await begin(all, raw);
+      const ctx = scope.ctx;
       const module = webhookOwner(all, event.name);
       if (!module?.webhook || scope.broken.has(module.id)) {
         console.warn(`[core] no module takes the webhook ${event.name}`);
@@ -333,8 +337,9 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
 
   const listening = having("message");
   if (listening.length) {
-    handlers.message = async (event, ctx) => {
-      const scope = await begin(all, ctx);
+    handlers.message = async (event, raw) => {
+      const scope = await begin(all, raw);
+      const ctx = scope.ctx;
       for (const module of listening) {
         if (scope.broken.has(module.id)) continue;
         if (module.manifest?.messageEvents === "addressed" && !event.message.mentionsBot) continue;
@@ -345,8 +350,9 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
   }
 
   if (having("agent").length) {
-    handlers.agent = async (event, ctx) => {
-      const scope = await begin(all, ctx);
+    handlers.agent = async (event, raw) => {
+      const scope = await begin(all, raw);
+      const ctx = scope.ctx;
       const module = all.find(found => found.manifest?.agents?.[event.agent.name] && found.agent);
       if (!module || scope.broken.has(module.id)) return;
       await isolated(scope, module, `agent ${event.agent.name}`, event.guild, () => call(module, "agent", event, ctx, coreFor(scope, module)));
@@ -356,8 +362,9 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
   for (const name of FAN_OUT) {
     const modules = having(name);
     if (!modules.length) continue;
-    (handlers as Record<string, unknown>)[name] = async (event: unknown, ctx: Ctx) => {
-      const scope = await begin(all, ctx);
+    (handlers as Record<string, unknown>)[name] = async (event: unknown, raw: Ctx) => {
+      const scope = await begin(all, raw);
+      const ctx = scope.ctx;
       for (const module of modules) {
         if (!scope.broken.has(module.id)) await isolated(scope, module, name, guildOf(event), () => call(module, name, event, ctx, coreFor(scope, module)));
       }
@@ -381,12 +388,17 @@ async function runTimer(scope: Scope, module: AnyModule, timer: Timer): Promise<
     console.warn(`[${module.id}] a timer (${timer.kind}:${timer.key}) came due, but the module has no timer handler: dropped`);
     return;
   }
-  const again = (when: number, tries: number) => setTimer(scope, module.id, { guild: timer.guild, kind: timer.kind, key: timer.key, when, data: timer.data, sooner: true }, tries);
+  // What a failed timer needs written (to run again, or its problem) never throws out of the failure itself: the run goes
+  // on to the other timers, and a write that can't be made is logged, so that timer is dropped.
+  const quietly = async (what: string, write: () => Promise<unknown>) => {
+    try { await write(); } catch (error) { console.error(`[${module.id}] timer ${timer.kind}:${timer.key}: ${what} couldn't be saved, so it is dropped: ${errorText(error)}`); }
+  };
+  const again = (when: number, tries: number) => quietly("running it again", () => setTimer(scope, module.id, { guild: timer.guild, kind: timer.kind, key: timer.key, when, data: timer.data, sooner: true }, tries));
   const ran = await isolated(scope, module, `timer ${timer.kind}:${timer.key}`, timer.guild, () => call(module, "timer", timer, scope.ctx, coreFor(scope, module)), async error => {
     // Its writes were undone (its own retry with them): core runs it again, later each time, then gives up and says so.
     const tries = timer.tries + 1;
     if (tries < TIMER_TRIES) await again(BUSY_RETRY_MS * 2 ** (tries - 1), tries);
-    else await saveProblem(scope, timer.guild, module.id, `timer:${timer.kind}`, { failures: tries, kind: "other", detail: `Its ${timer.kind} timer (${timer.key}) failed ${tries} times and was dropped: ${errorText(error)}` });
+    else await quietly("its problem", () => saveProblem(scope, timer.guild, module.id, `timer:${timer.kind}`, { failures: tries, kind: "other", detail: `Its ${timer.kind} timer (${timer.key}) failed ${tries} times and was dropped: ${errorText(error)}` }));
   });
   // Discord or camel said wait (a backlog's fail-fast): its writes were undone, so it all runs again in a moment.
   if (ran === BUSY) await again(BUSY_RETRY_MS, timer.tries);
@@ -416,7 +428,7 @@ async function firstSweepToday(scope: Scope): Promise<boolean> {
   return true;
 }
 
-/** Each module's sweep in turn while the run has time; the rest go on from a core timer a second later. */
+/** Each module's sweep in turn while the run has time and calls (scope.ts); the rest go on from a core timer a second later. */
 async function runSweep(scope: Scope, ids: readonly string[], daily: boolean): Promise<void> {
   const sweep: Sweep = { at: Date.now(), daily };
   for (const [index, id] of ids.entries()) {
@@ -447,10 +459,10 @@ function toolsFor(all: readonly AnyModule[]): Tools {
         input: tool.input,
         ...(tool.timeoutMs !== undefined ? { timeoutMs: tool.timeoutMs } : {}),
         ...(tool.cpuMs !== undefined ? { cpuMs: tool.cpuMs } : {}),
-        async run(args, ctx, toolCall) {
-          const scope = await begin(all, ctx);
+        async run(args, raw, toolCall) {
+          const scope = await begin(all, raw);
           if (scope.broken.has(module.id)) throw new Error(`[${module.id}] its tables couldn't be updated (a migration failed: see the logs)`);
-          return tool.run(args, ctx, toolCall, coreFor(scope, module));
+          return tool.run(args, scope.ctx, toolCall, coreFor(scope, module));
         },
       };
     }

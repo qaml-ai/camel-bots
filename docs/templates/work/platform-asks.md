@@ -24,3 +24,4 @@
 20. A way to read the bot's own highest role, so a kick or ban is checked before the DM. (moderation)
 21. A `mentionsEveryone` flag on message events, so a raw "@here" from someone without the permission isn't a hit. (moderation)
 22. Core: a delayed, non-throwing retry for queue jobs (a thrown retry undoes the case). (moderation)
+23. Core: a busy `settingsChanged` hook is swallowed, so a module needs its own retry timer (tickets added `sync`). Retry it. (tickets)

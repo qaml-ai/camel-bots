@@ -34,6 +34,9 @@ Don't edit or commit in the worktree.
    - Discord actions done before a write that then fails.
    - Rate caps.
    - The 30 s and 2 s CPU limits.
+   - The 1,000 platform calls a run may make (every `ctx.sql`, `ctx.kv` and `ctx.discord` call counts; past it the run
+     fails with "Codemode tool call limit exceeded" and its writes are undone). A loop over many rows or members must
+     stop early and go on in a timer. The harness enforces it too.
    - Message, layout and form limits.
    - Ids stored as numbers.
    - Busy errors: every caught Discord or camel call. `isBusy(error)` (core) must stop and retry later, never count as

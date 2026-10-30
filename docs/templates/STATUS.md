@@ -55,8 +55,11 @@ as a commit starting "WIP (<module>)", which may not build.
 - **Done here:**
   - core v2, flat command names for one-template bots, `core.command`, `core.has`;
   - compose for every newer platform part: role pings, Twitch, webhooks, feeds, ER:LC, presence, recording;
+  - core counts a run's platform calls (1,000 at most): alarm runs start no timer, job or sweep step past 600, a failed
+    timer's retry can't throw, and modules get `core.callsLeft()` (dfa9cdfb). Core bundles to 100.6 KB of its 100 KB
+    budget's 102,400 B;
   - `isBusy` and `classifyRefusal` exported, `isBusy` knows the AI service's 429 (81f27b27), and a post over an event's
-    200 Discord actions is busy, not a refusal (9a556248);
+    200 Discord actions, 32 files or 48 MiB is busy, not a refusal (9a556248, d5d6192f);
   - a fast `formatNumber`;
   - the harness's `webhook`, `twitch`, `feed` and `erlc` events.
 - **Platform changes:**
@@ -69,22 +72,23 @@ as a commit starting "WIP (<module>)", which may not build.
   - trivia gets 90 KB of bank data on top;
   - the tier (90/60/45 KB) is the target critics use;
   - the commonest all-in-one must leave 64 KB of the 1 MB.
-- **Merged modules:** leveling (built and reference), plus announce, events and core's `when.ts` (merged before their critic fixes).
+- **Merged modules:** leveling (built and reference), giveaways and tickets (passed their ship reviews), plus announce,
+  events and core's `when.ts` (merged before their critic fixes).
 
 ## Modules
 
 | Module | Branch id | Size | Tests | Where it stands | Next step |
 |---|---|---|---|---|---|
-| moderation + logs | adb149df2276f4729 (was ae7ddddc2d917711d) | 214,378 B of 215,040 (662 spare) | 33 + 10 + 33 | r1 fixed (0b6b8a9b). Critic r2: 3 blockers (spaced letters, a raid over "hi", the 200-call cap) and 11 should-fixes, about +345 B. **Fix r2 running** (Sonnet) | Opus ship review, then merge |
-| tickets | a1d7a78dba5f34cc3 (was a3fb922212ee316df) | 126 KB | 18 + 20 | r1 fixed, every item (cc389fb8). Critic r2: no blockers, ship after S1-S9 (busy errors after a Discord change). **Fix r2 running** (Sonnet) | Opus ship review (S1 closely), then merge |
-| character | afaa026c090aaf1ce (was af6462742adf8bb4b, aa745ef6f24026dc7) | 95.4 KB | 19 + 23 + 26 | r3 fixed (9aa3b94e): a busy helpline retried and counted only once sent; crisis words 0 misses of 31, 0 false of 8. **Ship review running** (Opus) | Merge on ship |
+| moderation + logs | a4ba5b4583cd5eb8c (was adb149df2276f4729, ae7ddddc2d917711d) | 212,010 B of 215,040; logs 15.2 KB | 33 + 33 + 19, logs 11 | r2 fixed, every item (e2dd65ad); rules import cut to fit. **Ship review running** (Opus) | Merge on ship; then the spec says rules import is cut and fixes its @everyone row (~379) |
+| tickets | aad723ea6db141858 (was a41abe570d3d44585, a1d7a78dba5f34cc3, a3fb922212ee316df) | 132.0 KB | 18 + 20 + 23 + 10 | **Shipped: merged** (efaecb90), tests pass on the templates branch. N2 left: a busy retry asks the AI for the summary again | In PR 1 |
+| character | af7ae885d615ccc06 (was afaa026c090aaf1ce, af6462742adf8bb4b, aa745ef6f24026dc7) | 100.4 KB | 19 + 23 + 26 + 14 | Focused check: two raid-scale crisis blockers (a queued message never checked; a 1 MiB jam). **Fix running** (Sonnet) | Opus look at the crisis path, then merge |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
-| giveaways | ab24e5b74d4c8e0df (was a2c125bb371661b22) | 74 KB | 23 + 13 | r2 fixed (2a74a8af). Ship review: ship after SF1-SF3 (small), no new round. **Last fixes running** (Sonnet) | Merge |
-| voice | a9fec3989ae1c0976 | 53 KB | 22 | r1 fixed (df247ce8). Critic r2 was stopped | Critic r2 |
+| giveaways | a0786a4499c3d9ad9 (was a30df6377e926a470, ab24e5b74d4c8e0df, a2c125bb371661b22) | ~77 KB | 23 + 13 + 16 | **Shipped: merged** (adc305c9). A draw stops at 100 picks a run (about 415 calls) and goes on in a timer | In PR 1 |
+| voice | a9fec3989ae1c0976, fixes on a new branch | 54.6 KB | 22 | Check r2: r1 fixes verified; new S1-S8 (a crisis can get no helpline, anyone can make it leave, notes rule). **Fix r2 running** (Sonnet) | Opus ship review (safety, permissions), then merge |
 | games (trivia, counting, dice) | a04c72e7464297089 | 116 KB + 85 KB bank, 20, 9 | 19 | Built. Critic r1 was stopped | Critic r1 (check the bank's facts) |
 | economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
-| welcome | a76e09a9d16b4d312 | 102 KB | 18 | Built. Uses `logs.joinLog` | Critic r1; drop prototype migrations |
+| welcome | a76e09a9d16b4d312 | 102 KB | 18 | Built. Uses `logs.joinLog`. **Critic r1 running** (Opus) | Fix r1; drop prototype migrations |
 | roblox | aecaf3db39d30d6cc | 135 KB | 11 | Built (in-game events cut). Critic r1 was stopped | Critic r1 |
 | applications | a70ece05eaed9dc95 | 145 KB | 43 | Built, but over the 135 KB ceiling. Size pass **not started** | Cut the spec's list to about 125 KB, ROLE_PINGS off, then critic r1 |
 | verification | aff6caac73cfbb016 | ? | ? | **First build in progress (WIP)**. Roblox moved to the roblox module | Finish the build |
@@ -107,6 +111,8 @@ These are in the briefs.
 - Remove `LOCKDOWN` from seams.md, welcome.md, verification.md and moderation.md (moderation dropped it in r1).
 - `tests/templates-welcome.test.ts` (around line 230) opens a support ticket without its form.
 - Add the "Voice bots" line in docs/guides.md (text in `work/agent-log.md`).
+- Later: one shared crisis-word list in core, not a copy in the character and voice (core has about 1.8 KB of its
+  budget left now).
 - Builder eval tasks for every template, then one eval session (and stop it after).
 - One PR, a code-review agent, one push. Then the founder merges, which deploys.
 
@@ -114,6 +120,9 @@ These are in the briefs.
 - **Two proposed sessions, as cards:**
   - "Give ctx.decide its own daily allowance" (decision 14, not built). The character's crisis check fails without it.
   - "Bot agents: cap context and pass who asked".
+- **Voice and crisis words:** voice checks crisis words only in speech addressed to it. Should it also check what
+  people say to each other in a call, and post the helpline in the call's text chat (at most once an hour a person)?
+  The lead left it off: it listens in on more, and gamers joke.
 - **Platform asks:** `work/platform-asks.md`. Persona role pings, per-message ping control, and a bot's command prefix
   come first.
 - **Legal (decision 13):** counsel on companion-chatbot laws.
