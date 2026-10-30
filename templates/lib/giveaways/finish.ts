@@ -138,6 +138,7 @@ async function stoppedCap(ctx: Ctx, g: Giveaway, winners: readonly Winner[]): Pr
   return cap && (await poolTickets(ctx, g)) > 0 ? cap : null;
 }
 
+/** Whether a round's draw stopped at either skip cap with people never drawn (stoppedCap). */
 export async function stoppedAtCap(ctx: Ctx, g: Giveaway, winners: readonly Winner[]): Promise<boolean> {
   return (await stoppedCap(ctx, g, winners)) !== null;
 }
