@@ -27,3 +27,4 @@
 23. Core: a busy `settingsChanged` hook is swallowed, so a module needs its own retry timer (tickets added `sync`). Retry it. (tickets)
 24. Core: `core.later(kind, key, act)` to retry a Discord act from a timer (welcome's `orLater`); `core.queue.add` with a
     not-before time. Harness: refuse only the Nth call. (welcome)
+25. Core: a way to give a `core.cooldown` back when the act it guarded failed (voice's join and greeting). (voice)
