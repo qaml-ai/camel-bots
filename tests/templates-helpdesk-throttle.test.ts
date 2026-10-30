@@ -10,7 +10,7 @@ import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { requireCapability } from "../src/discord/manage.ts";
 import type { ChannelInfo } from "../src/types.ts";
-import { checkBot, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { checkBot, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -27,7 +27,7 @@ const replies = (run: Run) => run.actions.filter(action => action.type === "repl
 const sends = (run: Run, channel?: string) => run.actions.filter(action => action.type === "send" && (!channel || action.channel === channel));
 const text = (action: unknown) => textOf((action as { message?: unknown }).message);
 /** Cards in the help requests channel: first alerts, and "wrote again" notes. */
-const alerts = (run: Run) => sends(run, STAFF).filter(action => /may need help/.test(text(action)));
+const alerts = (run: Run) => sends(run, STAFF).filter(action => /## ⚠️ \S+ may need help/.test(text(action)));
 const agains = (run: Run) => sends(run, STAFF).filter(action => /wrote again/.test(text(action)));
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -94,7 +94,10 @@ test("follow-up. a worse message inside the 10 minutes reaches the staff as \"wr
     assert.equal(replies(worse).length, 0, "no second reply");
     assert.equal(alerts(worse).length, 0, "not a second alert");
     assert.equal(agains(worse).length, 1, "the staff are told");
-    assert.match(text(agains(worse)[0]), /## ⚠️ Bo wrote again\n> i just took a bottle of pills/);
+    assert.match(text(agains(worse)[0]), /## ⚠️ Bo wrote again and may need help\n> i just took a bottle of pills/);
+    // The first card may be taken or far up: this one stands alone, and has nothing to take.
+    const row = questions(rig).find(found => found.status === "again")!;
+    assert.deepEqual(components((agains(worse)[0] as { message: unknown }).message).map(button => button.customId).sort(), [`helpdesk:card:done:${row.id}`, "helpdesk:card:ping"]);
     assert.match(text(agains(worse)[0]), /In <#200000000000000001> · \[Go to the message\]/);
 
     // At most one a minute for a person, and others are not held back by it.
@@ -259,7 +262,8 @@ test("stamps. a card refused for good: no \"I've told the staff\", no stamp, a p
     // The owner is tried (this bot may not send DMs: the call is made, and Discord's answer is not the event's problem).
     assert.equal(dms(refused).length, 1);
     assert.equal(dms(refused)[0]!.args[0], IDS.ada, "the server's owner");
-    assert.match(String(dms(refused)[0]!.args[1]), /Bo may need help in .*, and I couldn't tell the staff\.\n> i want to kill myself\n-# In <#200000000000000001>/);
+    // Who (a mention, so the owner can open them), what they wrote, where, why it failed, and what to do.
+    assert.match(String(dms(refused)[0]!.args[1]), new RegExp(`^<@${IDS.bo}> may need help in .*, and I couldn't tell the staff\\.\\n> i want to kill myself\\n-# In <#${HELP}> .*\\n.*Send Messages.* Fix it in /settings\\.$`));
     // Writing again: the staff are tried again, the owner not within the minute.
     const again = await rig.message(CRISIS, { user: bo });
     ok(again);
@@ -288,7 +292,7 @@ test("stamps. OWNER_DM asks for the permission to send DMs, and then the owner i
     const refused = await rig.message(CRISIS, { user: bo });
     ok(refused);
     assert.equal(sentDms(refused).length, 1);
-    assert.match((sentDms(refused)[0] as { note: string }).note, /Bo may need help in .*, and I couldn't tell the staff/);
+    assert.match((sentDms(refused)[0] as { note: string }).note, new RegExp(`<@${IDS.bo}> may need help in .*, and I couldn't tell the staff`));
     // Discord too busy for the DM: the card is tried again after the minute, which is refused again and asks again.
     rig.exec("delete from core_cooldowns");
     rig.refusals.set("dm", BUSY);

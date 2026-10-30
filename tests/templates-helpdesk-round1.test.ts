@@ -622,7 +622,7 @@ test("S6. the danger check: the question names real people at risk and rules out
       rig.exec("update helpdesk_people set reply_at = 0, alert_at = 0");
       const run = await rig.message(message, { user: bo });
       ok(run);
-      const alerts = sends(run, STAFF).filter(action => /may need help/.test(text(action)));
+      const alerts = sends(run, STAFF).filter(action => /## ⚠️ \S+ may need help/.test(text(action)));
       const safetyReply = replies(run).filter(action => /call your local emergency number/.test(text(action)));
       assert.equal(safetyReply.length, safe ? 1 : 0, `${what} (${given}): the safety reply`);
       assert.equal(alerts.length, safe ? 1 : 0, `${what} (${given}): the alert to the staff`);

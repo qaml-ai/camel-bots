@@ -47,7 +47,7 @@ function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: Car
   const buttons = kind === "unanswered"
     ? [button(`teach:${row.id}`, COPY.answer, "primary", "helpdesk-teach"), button(`dismiss:${row.id}`, COPY.dismiss, "secondary")]
     : [
-      ...(row.claimed_by ? [] : [button(`take:${row.id}`, COPY.take, "primary")]),
+      ...(row.claimed_by || kind === "again" ? [] : [button(`take:${row.id}`, COPY.take, "primary")]),
       ...(kind === "request" && canAnswer(row) ? [button(`answer:${row.id}`, COPY.answer, "secondary", "helpdesk-reply")] : []),
       button(`done:${row.id}`, COPY.done, "success"),
     ];
@@ -103,7 +103,8 @@ async function unreached(ctx: Ctx, core: HelpdeskCore, guild: string, row: Quest
   if ((await core.cooldown(guild, row.user_id, "owner", CRISIS_AGAIN_MS)) !== 0) return;
   try {
     const server = await ctx.discord.getServer(guild);
-    const lines = [fillTemplate(COPY.unreachedOwner, { name, server: escapeMarkdown(server.name) }), quoted(fitText(row.text, 500)), whereLine(core, guild, row, "safety")];
+    const headline = fillTemplate(COPY.unreachedOwner, { name: userMention(row.user_id), server: escapeMarkdown(server.name) });
+    const lines = [headline, quoted(fitText(row.text, 500)), whereLine(core, guild, row, "safety"), `${why} ${COPY.unreachedFix}`];
     await ctx.discord.dm(server.owner, fitText(lines.join("\n"), 2_000));
   } catch (error) {
     // Discord too busy for the DM: the card is tried again after the minute, which is refused again and so asks again.

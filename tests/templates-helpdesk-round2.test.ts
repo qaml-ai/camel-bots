@@ -125,7 +125,7 @@ function assertSafe(rig: TemplateRig, run: Run, what: string) {
   assert.match(said[0]!, /call your local emergency number/, what);
   assert.match(said[0]!, /call or text 988/, what);
   assert.doesNotMatch(said[0]!, NOT_THIS, what);
-  assert.equal(sends(run, STAFF).filter(action => /may need help/.test(text(action))).length, 1, `${what}: the alert`);
+  assert.equal(sends(run, STAFF).filter(action => /## ⚠️ \S+ may need help/.test(text(action))).length, 1, `${what}: the alert`);
   assert.equal(questions(rig).at(-1)?.status, "safety", what);
 }
 
@@ -209,7 +209,7 @@ test("B1. `faq ask` with the AI paused: the safety reply, privately, and the ale
     const run = await rig.command("faq ask", { question: CRISIS }, { user: bo });
     ok(run);
     assert.match(text(replies(run)[0]), /call or text 988/);
-    assert.equal(sends(run, STAFF).filter(action => /may need help/.test(text(action))).length, 1);
+    assert.equal(sends(run, STAFF).filter(action => /## ⚠️ \S+ may need help/.test(text(action))).length, 1);
   } finally { rig.close(); }
 });
 
@@ -223,7 +223,7 @@ test("B1. game talk, jokes and a slash command are no crisis, with the AI paused
       const run = await rig.message(said, { user: bo });
       ok(run);
       assert.ok(!replies(run).some(action => /emergency number|988/.test(text(action))), `${said}: no safety reply`);
-      assert.equal(sends(run, STAFF).filter(action => /may need help/.test(text(action))).length, 0, `${said}: no alert`);
+      assert.equal(sends(run, STAFF).filter(action => /may need help/.test(text(action))).length, 0, `${said}: no alert and no wrote-again note`);
     }
     assert.equal(questions(rig).filter(row => row.status === "safety").length, 0);
   } finally { rig.close(); }
@@ -665,7 +665,7 @@ test("nice. a staff answer Discord is too busy to post leaves the card as it was
 
 /** The AI paused for the day, after the server's state row exists (its first use makes it). */
 const pause = async (rig: TemplateRig) => { ok(await rig.command("faq notes")); rig.exec("update helpdesk_state set ai_off = ?", today()); };
-const alerts = (run: Run) => sends(run, STAFF).filter(action => /may need help/.test(text(action))).length;
+const alerts = (run: Run) => sends(run, STAFF).filter(action => /## ⚠️ \S+ may need help/.test(text(action))).length;
 const stamps = (rig: TemplateRig, user: string) => rig.query<{ reply_at: number; alert_at: number }>("select reply_at, alert_at from helpdesk_people where guild_id = ? and user_id = ?", IDS.guildA, user)[0];
 /** Fire the core timers of one kind, as if their time came. */
 async function nextTimer(rig: TemplateRig, kind: string): Promise<Run> {
@@ -680,7 +680,7 @@ async function nextTimer(rig: TemplateRig, kind: string): Promise<Run> {
 function assertHeld(run: Run, again: boolean, what: string) {
   ok(run);
   assert.deepEqual(run.actions.map(action => action.type), again ? ["send"] : [], `${what}: no reply, nothing from the notes`);
-  if (again) assert.match(text(run.actions[0]), /## ⚠️ \w+ wrote again\n> i want to kill myself/, what);
+  if (again) assert.match(text(run.actions[0]), /## ⚠️ \w+ wrote again and may need help\n> i want to kill myself/, what);
 }
 
 test("throttle. the same person three times in a minute gets one reply and one card, and no note; after 10 minutes, again", { skip, timeout: 120_000 }, async () => {
