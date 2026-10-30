@@ -1,0 +1,27 @@
+TAP version 13
+# {"problems":[],"warnings":[],"typecheckMs":{"cold":819,"warm":340}}
+# panel buttons: [["tickets:open:support","tickets-support"],["tickets:open:order","tickets-order"],["tickets:open:report","tickets-report"],["tickets:open:appeal","tickets-appeal"]]
+# setup card AI line: -\# The AI reads new tickets to sort them by how urgent they are. It answers questions only once you add a FAQ. You can turn it off on the Tickets page of /settings, with the rest of the settings.
+# order opened: true  | welcome: \#\# 🛒 Order ticket \#1 / Thanks, <@300000000000000002>. Here's what you told us. A staff member will answer soon, and you can add more here. / **What do you want to buy?** / > VIP rank / ⏳ Waiting for the staff since <t:1793304706:R>. / Claim / Close / -\# Only you and the staff can see this ticket.
+# row: {"type":"order","ai_state":"off","answers":"[{\\"label\\":\\"What do you want to buy?\\",\\"value\\":\\"VIP rank\\"}]"}
+# Cy (Order team) joins: You're in. Go to <\#1565458146281199997>.
+# Want a ping for every new ticket?
+# Ping me for new tickets
+# Cy (Order team) joins a Support ticket: Only the staff can join tickets.
+# order closed card: \#\# 🔒 Ticket closed / Closed by <@300000000000000003>. Reason: Delivered. / Reopen / Get a copy / -\# You can reopen this ticket or get a copy until <t:1793391106:R>.
+# AI calls with AI off: { decided: 0, ai: 0 }
+# Subtest: 1. an Order type with its own form; 2. a different staff role per type; 3. the AI off
+ok 1 - 1. an Order type with its own form; 2. a different staff role per type; 3. the AI off
+  ---
+  duration_ms: 1472.680375
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1929.136708

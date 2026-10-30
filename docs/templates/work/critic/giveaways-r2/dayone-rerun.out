@@ -1,0 +1,346 @@
+TAP version 13
+# === Bo /list before anything (ok=true) sql=22 discord=reply
+# --- reply (private)
+# \#\# Giveaways
+# No giveaways are running. Staff start one with /start.
+# === Bo start (not staff) (ok=true) sql=2 discord=getServer,reply
+# --- reply (private)
+# Only staff can run giveaways. The server's owner can add staff roles in /settings, on the General page.
+# === Ada start date (ok=true) sql=8 discord=getServer,send,reply
+# --- send \#200000000000000001
+# \#\# 🎁 Nitro
+# Ends <t:1796148000:R> (<t:1796148000:f>).
+# **1** winner. Hosted by Ada.
+# No one has entered yet.
+# **Who can enter**
+# • Discord accounts at least 7 days old
+# Join
+# -\# Giveaway \#1
+# [🎉Join|giveaways:join:1]
+# --- reply (private)
+# Posted giveaway \#1 in <\#200000000000000001>. It ends <t:1796148000:R> (<t:1796148000:f>).
+# Wrong time or prize? Cancel it and start again.
+# To ping a role when a giveaway starts, pick it in /settings, on the Giveaways page.
+# Cancel it
+# [Cancel it|giveaways:ask-cancel:1]
+# === Ada start tomorrow (ok=true) sql=8 discord=getServer,send,reply
+# --- send \#200000000000000001
+# \#\# 🎁 Nitro
+# Ends <t:1793383200:R> (<t:1793383200:f>).
+# **1** winner. Hosted by Ada.
+# No one has entered yet.
+# **Who can enter**
+# • Discord accounts at least 7 days old
+# Join
+# -\# Giveaway \#2
+# [🎉Join|giveaways:join:2]
+# --- reply (private)
+# Posted giveaway \#2 in <\#200000000000000001>. It ends <t:1793383200:R> (<t:1793383200:f>).
+# Wrong time or prize? Cancel it and start again.
+# Cancel it
+# [Cancel it|giveaways:ask-cancel:2]
+# === Ada start 1d (ok=true) sql=7 discord=getServer,send,reply
+# --- send \#200000000000000001
+# \#\# 🎁 Nitro
+# Ends <t:1793391509:R> (<t:1793391509:f>).
+# **1** winner. Hosted by Ada.
+# No one has entered yet.
+# **Who can enter**
+# • Discord accounts at least 7 days old
+# Join
+# -\# Giveaway \#3
+# [🎉Join|giveaways:join:3]
+# --- reply (private)
+# Posted giveaway \#3 in <\#200000000000000001>. It ends <t:1793391509:R> (<t:1793391509:f>).
+# Wrong time or prize? Cancel it and start again.
+# Cancel it
+# [Cancel it|giveaways:ask-cancel:3]
+# === Bo join (ok=false Error: [giveaways] giveaways:join:1: Discord refuses this edit: that message is a layout (sent with `layout`, or edited into one), and a layout message can't go back to content and embeds. Edit it with `layout` too) sql=5 discord=edit,reply
+# --- reply (private)
+# Something went wrong with that. Try again in a moment; if it keeps happening, tell the server's staff.
+# === young join (ok=false Error: [giveaways] giveaways:join:1: Discord refuses this edit: that message is a layout (sent with `layout`, or edited into one), and a layout message can't go back to content and embeds. Edit it with `layout` too) sql=3 discord=edit,reply
+# --- reply (private)
+# Something went wrong with that. Try again in a moment; if it keeps happening, tell the server's staff.
+# === Cy join (ok=false Error: [giveaways] giveaways:join:1: Discord refuses this edit: that message is a layout (sent with `layout`, or edited into one), and a layout message can't go back to content and embeds. Edit it with `layout` too) sql=5 discord=edit,reply
+# --- reply (private)
+# Something went wrong with that. Try again in a moment; if it keeps happening, tell the server's staff.
+# === Bo /list (ok=true) sql=4 discord=reply
+# --- reply (private)
+# \#\# Giveaways
+# **\#2 · Nitro** in <\#200000000000000001>. Ends <t:1793383200:R>. 0 entered. [Go to it](<https://discord.com/channels/100000000000000001/200000000000000001/1565459834739834169>)
+# **\#3 · Nitro** in <\#200000000000000001>. Ends <t:1793391509:R>. 0 entered. [Go to it](<https://discord.com/channels/100000000000000001/200000000000000001/1565459834829182073>)
+# **\#1 · Nitro** in <\#200000000000000001>. Ends <t:1796148000:R>. 0 entered. [Go to it](<https://discord.com/channels/100000000000000001/200000000000000001/1565459834643299545>)
+# === Ada reroll while running (ok=true) sql=3 discord=getServer,reply
+# --- reply (private)
+# No giveaway has ended yet.
+# === end alarm 0 (ok=true) sql=65 discord=edit,send,edit,send,edit,send
+# --- edit 1565459834643299545
+# \#\# 🎁 Nitro
+# Ended <t:1793305109:R>. **0** entered.
+# Nobody entered, so nobody won.
+# Results
+# -\# Giveaway \#1
+# [📋Results|giveaways:results:1]
+# --- send \#200000000000000001
+# Nobody entered the giveaway for **Nitro**, so there's no winner.
+# -\# [Giveaway \#1](<https://discord.com/channels/100000000000000001/200000000000000001/1565459834643299545>) · 0 entered
+# --- edit 1565459834739834169
+# \#\# 🎁 Nitro
+# Ended <t:1793305109:R>. **0** entered.
+# Nobody entered, so nobody won.
+# Results
+# -\# Giveaway \#2
+# [📋Results|giveaways:results:2]
+# --- send \#200000000000000001
+# Nobody entered the giveaway for **Nitro**, so there's no winner.
+# -\# [Giveaway \#2](<https://discord.com/channels/100000000000000001/200000000000000001/1565459834739834169>) · 0 entered
+# --- edit 1565459834829182073
+# \#\# 🎁 Nitro
+# Ended <t:1793305109:R>. **0** entered.
+# Nobody entered, so nobody won.
+# Results
+# -\# Giveaway \#3
+# [📋Results|giveaways:results:3]
+# --- send \#200000000000000001
+# Nobody entered the giveaway for **Nitro**, so there's no winner.
+# -\# [Giveaway \#3](<https://discord.com/channels/100000000000000001/200000000000000001/1565459834829182073>) · 0 entered
+# === end alarm 1 (ok=true) sql=6 discord=
+# === end alarm 2 (ok=true) sql=6 discord=
+# === end alarm 3 (ok=true) sql=6 discord=
+# === Bo results (ok=true) sql=3 discord=reply
+# --- reply (private)
+# \#\# Giveaway \#1
+# **Nitro**. 0 people entered.
+# You didn't enter this one.
+# Nobody entered, so nobody won.
+# -\# Drawn <t:1793305109:f>. Every draw and redraw shows here.
+# === Ada results (ok=true) sql=3 discord=reply
+# --- reply (private)
+# \#\# Giveaway \#1
+# **Nitro**. 0 people entered.
+# You didn't enter this one.
+# Nobody entered, so nobody won.
+# -\# Drawn <t:1793305109:f>. Every draw and redraw shows here.
+# === Ada end (none running) (ok=true) sql=3 discord=getServer,reply
+# --- reply (private)
+# There's no running giveaway.
+# === Ada cancel (none running) (ok=true) sql=3 discord=getServer,reply
+# --- reply (private)
+# There's no running giveaway.
+# === Ada cancel 1 (ended) (ok=true) sql=3 discord=getServer,reply
+# --- reply (private)
+# Giveaway \#1 has ended already. To change a winner, use /reroll.
+# === Ada reroll (ok=true) sql=5 discord=getServer,reply
+# --- reply (private)
+# Giveaway \#3 has no winner to replace.
+# === Bo /list after (ok=true) sql=4 discord=reply
+# --- reply (private)
+# \#\# Giveaways
+# No giveaways are running. Staff start one with /start.
+# **Ended recently**
+# **\#3 · Nitro**. Nobody won. [Go to it](<https://discord.com/channels/100000000000000001/200000000000000001/1565459834829182073>)
+# **\#2 · Nitro**. Nobody won. [Go to it](<https://discord.com/channels/100000000000000001/200000000000000001/1565459834739834169>)
+# **\#1 · Nitro**. Nobody won. [Go to it](<https://discord.com/channels/100000000000000001/200000000000000001/1565459834643299545>)
+# Subtest: day one: small server, no setup
+ok 1 - day one: small server, no setup
+  ---
+  duration_ms: 309.082458
+  type: 'test'
+  ...
+# === start with rules (ok=true) sql=31 discord=getServer,send,edit,send,reply
+# --- send \#200000000000000001
+# <@&400000000000000001>
+# \#\# 🎁 Steam key
+# A **cool** game
+# Ends <t:1793312309:R> (<t:1793312309:f>).
+# **3** winners. Hosted by Ada.
+# No one has entered yet.
+# **Who can enter**
+# • Discord accounts at least 7 days old
+# • Members of this server for 24 hours or more
+# Join
+# -\# Giveaway \#1
+# [🎉Join|giveaways:join:1]
+# --- edit 1565459835722698513
+# <@&400000000000000001>
+# \#\# 🎁 Steam key
+# A **cool** game
+# Ends <t:1793312309:R> (<t:1793312309:f>).
+# **3** winners. Hosted by Ada.
+# No one has entered yet.
+# **Who can enter**
+# • Members with <@&400000000000000001>
+# • Discord accounts at least 7 days old
+# • Members of this server for 24 hours or more
+# • Not members with <@&400000000000000003>
+# **Extra entries**
+# • <@&400000000000000002> +2
+# Join
+# -\# Giveaway \#1
+# [🎉Join|giveaways:join:1]
+# --- send \#200000000000000002
+# 🎁 Ada started giveaway \#1 in <\#200000000000000001>. **Steam key**, 3 winners, ending <t:1793312309:f>.
+# --- reply (private)
+# Posted giveaway \#1 in <\#200000000000000001>. It ends <t:1793312309:R> (<t:1793312309:f>).
+# Wrong time or prize? Cancel it and start again.
+# Cancel it
+# [Cancel it|giveaways:ask-cancel:1]
+# === join P1 (ok=true) sql=6 discord=fetchMember,reply,edit
+# --- reply (private)
+# You're in! Good luck.
+# Leave
+# [Leave|giveaways:leave:1]
+# --- edit 1565459835722698513
+# <@&400000000000000001>
+# \#\# 🎁 Steam key
+# A **cool** game
+# Ends <t:1793312309:R> (<t:1793312309:f>).
+# **3** winners. Hosted by Ada.
+# **1** entered.
+# **Who can enter**
+# • Members with <@&400000000000000001>
+# • Discord accounts at least 7 days old
+# • Members of this server for 24 hours or more
+# • Not members with <@&400000000000000003>
+# **Extra entries**
+# • <@&400000000000000002> +2
+# Join
+# -\# Giveaway \#1
+# [🎉Join|giveaways:join:1]
+# === join P2 (ok=true) sql=8 discord=fetchMember,reply
+# --- reply (private)
+# You're in! Good luck.
+# Leave
+# [Leave|giveaways:leave:1]
+# === join P3 (ok=true) sql=7 discord=fetchMember,reply
+# --- reply (private)
+# You're in! Good luck.
+# You have 3 entries, thanks to your roles.
+# Leave
+# [Leave|giveaways:leave:1]
+# === join P5 (ok=true) sql=3 discord=fetchMember,reply
+# --- reply (private)
+# You can't enter giveaways in this server.
+# === Bo join without role (ok=true) sql=3 discord=fetchMember,reply
+# --- reply (private)
+# You need the <@&400000000000000001> role to enter.
+# === end alarm 0 (ok=true) sql=37 discord=fetchMember,fetchMember,fetchMember,edit,send,send
+# --- edit 1565459835722698513
+# \#\# 🎁 Steam key
+# A **cool** game
+# Ended <t:1793305109:R>. **11** entered.
+# 🏆 Won by <@300000000000000112>, <@300000000000000101> and <@300000000000000108>.
+# Results
+# -\# Giveaway \#1
+# [📋Results|giveaways:results:1]
+# --- send \#200000000000000001
+# 🎉 Congratulations <@300000000000000112>, <@300000000000000101> and <@300000000000000108>! You won **Steam key**.
+# Press **Claim** within 1 hour to get your prize, or a new winner is drawn.
+# Claim
+# -\# [Giveaway \#1](<https://discord.com/channels/100000000000000001/200000000000000001/1565459835722698513>) · 11 entered
+# [🎁Claim|giveaways:claim:1]
+# --- send \#200000000000000002
+# 🏁 Giveaway \#1 ended. 11 entered. Won by P12, P1 and P8.
+# giveaway-1-entries.csv
+# === end alarm 1 (ok=true) sql=40 discord=fetchMember,fetchMember,fetchMember,edit,send,send
+# --- edit 1565459835722698513
+# \#\# 🎁 Steam key
+# A **cool** game
+# Ended <t:1793305109:R>. **11** entered.
+# 🏆 Won by <@300000000000000109>, <@300000000000000103> and <@300000000000000104>.
+# Results
+# -\# Giveaway \#1
+# [📋Results|giveaways:results:1]
+# --- send \#200000000000000001
+# 🎉 Congratulations <@300000000000000109>, <@300000000000000103> and <@300000000000000104>! You won **Steam key** in place of P12, P1 and P8. P12, P1 and P8 didn't claim it in time.
+# Press **Claim** within 1 hour to get your prize, or a new winner is drawn.
+# Claim
+# -\# [Giveaway \#1](<https://discord.com/channels/100000000000000001/200000000000000001/1565459835722698513>) · 11 entered
+# [🎁Claim|giveaways:claim:1]
+# --- send \#200000000000000002
+# ⏰ P12, P1 and P8 didn't claim giveaway \#1 in 1 hour. P9, P3 and P4 were drawn instead.
+# === end alarm 2 (ok=true) sql=40 discord=fetchMember,fetchMember,fetchMember,edit,send,send
+# --- edit 1565459835722698513
+# \#\# 🎁 Steam key
+# A **cool** game
+# Ended <t:1793305109:R>. **11** entered.
+# 🏆 Won by <@300000000000000102>, <@300000000000000106> and <@300000000000000107>.
+# Results
+# -\# Giveaway \#1
+# [📋Results|giveaways:results:1]
+# --- send \#200000000000000001
+# 🎉 Congratulations <@300000000000000102>, <@300000000000000106> and <@300000000000000107>! You won **Steam key** in place of P9, P3 and P4. P9, P3 and P4 didn't claim it in time.
+# Press **Claim** within 1 hour to get your prize, or a new winner is drawn.
+# Claim
+# -\# [Giveaway \#1](<https://discord.com/channels/100000000000000001/200000000000000001/1565459835722698513>) · 11 entered
+# [🎁Claim|giveaways:claim:1]
+# --- send \#200000000000000002
+# ⏰ P9, P3 and P4 didn't claim giveaway \#1 in 1 hour. P2, P6 and P7 were drawn instead.
+# === end alarm 3 (ok=true) sql=38 discord=fetchMember,fetchMember,edit,send,send
+# --- edit 1565459835722698513
+# \#\# 🎁 Steam key
+# A **cool** game
+# Ended <t:1793305109:R>. **11** entered.
+# 🏆 Won by <@300000000000000110> and <@300000000000000111>.
+# Results
+# -\# Giveaway \#1
+# [📋Results|giveaways:results:1]
+# --- send \#200000000000000001
+# 🎉 Congratulations <@300000000000000110> and <@300000000000000111>! You won **Steam key** in place of P2, P6 and P7. P2, P6 and P7 didn't claim it in time.
+# Press **Claim** within 1 hour to get your prize, or a new winner is drawn.
+# Claim
+# -\# [Giveaway \#1](<https://discord.com/channels/100000000000000001/200000000000000001/1565459835722698513>) · 11 entered
+# [🎁Claim|giveaways:claim:1]
+# --- send \#200000000000000002
+# ⏰ P2, P6 and P7 didn't claim giveaway \#1 in 1 hour. P10 and P11 were drawn instead.
+# === end alarm 4 (ok=true) sql=9 discord=send
+# --- send \#200000000000000002
+# Nobody claimed giveaway \#1 after 3 draws.
+# [{"user_id":"300000000000000112","status":"expired","round":1},{"user_id":"300000000000000101","status":"expired","round":1},{"user_id":"300000000000000108","status":"expired","round":1},{"user_id":"300000000000000109","status":"expired","round":2},{"user_id":"300000000000000104","status":"expired","round":2},{"user_id":"300000000000000103","status":"expired","round":2},{"user_id":"300000000000000102","status":"expired","round":3},{"user_id":"300000000000000107","status":"expired","round":3},{"user_id":"300000000000000106","status":"expired","round":3},{"user_id":"300000000000000110","status":"won","round":4},{"user_id":"300000000000000111","status":"won","round":4}]
+# === winner claims (ok=true) sql=6 discord=send,reply
+# --- send \#200000000000000002
+# 🎁 Winner claimed **Steam key** (giveaway \#1). <@300000000000000001>, please hand it over.
+# --- reply (private)
+# You claimed **Steam key**. Ada will be in touch.
+# === Ada reroll pick (ok=true) sql=5 discord=getServer,reply
+# --- reply (private)
+# Giveaway \#1 has 2 winners. Pick which one to replace.
+# === Ada reroll member (ok=true) sql=6 discord=getServer,reply
+# --- reply (private)
+# Everyone who entered has been drawn already, so there's nobody new to draw.
+# === Ada end 1 again (ok=true) sql=3 discord=getServer,reply
+# --- reply (private)
+# Giveaway \#1 has ended already.
+# === after reroll alarm 0 (ok=true) sql=6 discord=
+# === results by winner (ok=true) sql=3 discord=reply
+# --- reply (private)
+# \#\# Giveaway \#1
+# **Steam key**. 11 people entered, with 19 entries.
+# You didn't enter this one.
+# 🏆 Won by <@300000000000000110> and <@300000000000000111>.
+# <@300000000000000110> claimed it.
+# 🔁 <@300000000000000109> was drawn in place of P12, who didn't claim in time.
+# 🔁 <@300000000000000103> was drawn in place of P8, who didn't claim in time.
+# 🔁 <@300000000000000104> was drawn in place of P1, who didn't claim in time.
+# 🔁 <@300000000000000102> was drawn in place of P9, who didn't claim in time.
+# 🔁 <@300000000000000106> was drawn in place of P4, who didn't claim in time.
+# 🔁 <@300000000000000107> was drawn in place of P3, who didn't claim in time.
+# 🔁 <@300000000000000110> was drawn in place of P2, who didn't claim in time.
+# 🔁 <@300000000000000111> was drawn in place of P6, who didn't claim in time.
+# -\# Drawn <t:1793305109:f>. Every draw and redraw shows here.
+# [{"user_id":"300000000000000112","status":"expired","round":1,"reason":"","replaces":null,"out_round":2},{"user_id":"300000000000000101","status":"expired","round":1,"reason":"","replaces":null,"out_round":2},{"user_id":"300000000000000108","status":"expired","round":1,"reason":"","replaces":null,"out_round":2},{"user_id":"300000000000000109","status":"expired","round":2,"reason":"","replaces":"300000000000000112","out_round":3},{"user_id":"300000000000000104","status":"expired","round":2,"reason":"","replaces":"300000000000000101","out_round":3},{"user_id":"300000000000000103","status":"expired","round":2,"reason":"","replaces":"300000000000000108","out_round":3},{"user_id":"300000000000000102","status":"expired","round":3,"reason":"","replaces":"300000000000000109","out_round":4},{"user_id":"300000000000000107","status":"expired","round":3,"reason":"","replaces":"300000000000000103","out_round":4},{"user_id":"300000000000000106","status":"expired","round":3,"reason":"","replaces":"300000000000000104","out_round":4},{"user_id":"300000000000000110","status":"claimed","round":4,"reason":"","replaces":"300000000000000102","out_round":null},{"user_id":"300000000000000111","status":"won","round":4,"reason":"","replaces":"300000000000000106","out_round":null}]
+# Subtest: bigger server: log, claim window, rules, ping role, many entrants
+ok 2 - bigger server: log, claim window, rules, ping role, many entrants
+  ---
+  duration_ms: 391.803833
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1140.134

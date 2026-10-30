@@ -172,8 +172,8 @@ Complaints, ranked (each is a design target in §3):
 
 1. **The server's own rules, in its own words.** One list holds both kinds of rule: code checks and AI rules in plain
    words. Each rule has its own response, how sure the AI must be, the roles and channels it skips, and whether the
-   first time is forgiven. Staff add, edit, test and import rules (from their rules channel) inside Discord, in
-   `/mod rules`.
+   first time is forgiven. Staff add, edit and test rules inside Discord, in `/mod rules` (the import from a rules
+   channel is cut, §5.10).
 2. **The AI never acts on a message alone.** Anything the AI might act on gets a **second look with the conversation
    around it** (the messages before it, what it replies to) before anything happens. Below the bar, it asks staff
    instead of acting. A new server may start **gentle** (founder decision 1), and a new or changed AI rule spends its
@@ -249,8 +249,8 @@ ignore (with gentle start B; under A it would be removed). Cost: about a cent a 
 use a built-in word between themselves; the owner adds it to Words never blocked from Undo's **Allow this word**.
 
 **A community, 2,000 members, the owner spends two minutes in `/mod setup`.** Step 1 keeps #mod-alerts, step 2 picks
-@Mods (and mods press **Ping me for urgent cards**), step 3 imports the rules channel (4 new rules, in trial for 24
-hours), step 4 makes #server-log. That day: 5 to 20 cards, a few Unsure cards an hour at most, one hourly summary when
+@Mods (and mods press **Ping me for urgent cards**), step 3 points to `/mod rules` for the server's own rules (the import is
+cut, §5.10), step 4 makes #server-log. That day: 5 to 20 cards, a few Unsure cards an hour at most, one hourly summary when
 there were small clean-ups. Cost: about 20 cents a day.
 
 **A big server, 50,000 members, 50,000 to 200,000 messages a day.** Cards stop at 30 an hour; the rest go into the
@@ -285,8 +285,8 @@ blocks (every step has a good default). The steps:
 - Text: the rules, one line each: "✅ **Be respectful** · Delete it and give a strike". Then (gentle start B): "The AI
   starts gentle. For 3 days it removes only what it's very sure of and asks you about the rest. Your answers tune
   it." (A: no line. C: "For 3 days the AI's removals are warnings, not strikes. Your answers tune it.")
-- Buttons: **Import from your rules channel**, **Change the rules** (opens the `/mod rules` panel), **Start full
-  protection now** (ends the gentle start; secondary; only while it runs).
+- Buttons: **Change the rules** (opens the `/mod rules` panel), **Start full protection now** (ends the gentle start;
+  secondary; only while it runs). The Import from your rules channel button is cut (§5.10).
 
 **Step 4 of 5. Keep a log?**
 - Text: "A log shows deleted and edited messages, role changes, server changes and new accounts joining. To show
@@ -376,7 +376,7 @@ config.ts holds the choice: `{ days: 3, act: 0.97, strikes: true }` (B), `{ days
 | `links` | Only allowed links | A link to a site not on Allowed sites (Discord's own sites are always fine). | **Off.** Delete it. |
 | `newlinks` | No links from brand-new accounts | A link or invite in one of a member's first 5 messages here, from an account younger than 3 days. | Delete it. |
 | `words` | No blocked words | Built-in slurs (and "kys", too short for the AI check) plus the server's words, whole words, any case, light leetspeak and stretched letters, minus "Words never blocked". | Delete it and give a strike. |
-| `mentions` | No mass mentions | More than "People one message may mention" (5) people or roles, or @everyone or @here. | Delete it and give a strike, first time forgiven. |
+| `mentions` | No mass mentions | More than "People one message may mention" (5) people or roles. @everyone and @here count as one each. | Delete it and give a strike, first time forgiven. |
 | `flood` | No flooding | More than "Messages in 8 seconds" (6) from one member, in any channels. | Time out 5 minutes; deletes the messages past the limit. |
 | `repeats` | No repeating | The same text "Same message this many times" (3) times within 60 seconds, in any channels. | Delete it (the repeats). |
 | `caps` | Not all caps | 80% capitals of a message with 20 or more letters (mentions, emoji, links left out). | **Off.** Delete it. |
@@ -759,7 +759,7 @@ No files or images are kept: file names only.
 | Sign | Needs | Line |
 |---|---|---|
 | Join flood | `members` (Discord's Server Members intent) | "Joins that start a raid" (10) in a minute, and at least 4 times the server's usual minute (its last 7 days' joins). |
-| Same message from many accounts | nothing | The same text from 5 or more different members, when it has a link, invite or mention, or 3 of them are new accounts. (A crowd all typing "LET'S GO" isn't a raid.) |
+| Same message from many accounts | nothing | The same text from 5 or more different members, when 3 of them are new accounts (younger than "New account", 7 days), and the text has a link, invite or mention, or 20 letters or more. (A crowd typing "hi" or "LET'S GO", or established members all wishing someone a happy birthday, isn't a raid.) |
 | New accounts posting at once | nothing | First messages here from 8 or more accounts younger than "New account" (7 days). |
 | Mass mentions from many | nothing | Mass-mention hits from 3 or more members. |
 
@@ -854,7 +854,7 @@ and an entry with nothing in it is noise.
 | Staff actions in Discord | on (with role changes) | `audit` | "Banned in Discord. @Bo, by @Ann, who said 'spamming'." (also kicks, timeouts, unbans). Each is a case too. |
 | Server changes | on | `audit` | One line each: "Channel deleted. #old-chat, by @Ann." "Role created. Helper, by @Ann." "Permissions changed in #general, by @Ann." "Webhook made in #news, by @Ann." "Bot added. Some Bot, by @Ann." |
 
-### 5.10 `/mod rules`: add, edit, import, test (Manage Server, private)
+### 5.10 `/mod rules`: add, edit, test (Manage Server, private). The rules import is cut.
 
 **The rules panel** (a layout; edits in place):
 
@@ -862,8 +862,8 @@ and an entry with nothing in it is noise.
 - **Checked by the AI** then **Built-in checks**, one line each: "✅ **Be respectful** · Delete it and give a strike ·
   3 this week". Off rules show ⬜.
 - A select **Change a rule…** (every rule, then **Strikes and timeouts** last; 22 rules at most, so under 25 options).
-- Buttons: **Add a rule** (opens `moderation-rule`), **Import from your rules channel**, **Test a message** (opens
-  `moderation-test`).
+- Buttons: **Add a rule** (opens `moderation-rule`), **Test a message** (opens `moderation-test`). The Import from
+  your rules channel button is cut (below).
 
 **A rule's page** (from the select). The common changes come first, so an owner who only wants "just delete it" or
 "turn it off" never reads further:
@@ -891,7 +891,9 @@ steps after a ban.
 Balanced, in trial. Refused past 12 AI rules: "This server has 12 AI rules, the most one check can ask. Turn one off or
 delete one first." The answer is the new rule's page with "Added. Press Test a message to try it."
 
-**Import from your rules channel**:
+**Import from your rules channel. CUT (2026-10-29) to fit the bundle: the cut order below, "rules import (add rules by
+hand)". It is not built: there is no button on the rules panel or in setup, and no `ctx.ai` call. What follows is the
+design, kept in case it comes back.**
 
 1. A channel picker "Which channel has your rules?" (skipped if the server's rules channel was picked before). With
    welcome in the bot and rules written there (`core.module("welcome")?.rules(guild)`), the first choice is "Use the
@@ -1209,8 +1211,7 @@ costs a query of its own, it is read only for messages that could be a raid (ste
   pass reads `event.screened` and the inline call goes; the second look stays a call. All of this lives in `ai.ts`'s
   `judge()`, the one place to change. A server's own rules make questions per server, so screening needs per-server
   questions or the default set only; until then the first pass stays here.
-- **`ctx.ai`**: only Import from your rules channel (one `json` call on up to 8,000 characters; an estimate of a
-  fraction of a cent, to confirm in a preview). Nothing on the hot path. No agents.
+- **`ctx.ai`**: none, now the rules import is cut (§5.10). Nothing on the hot path. No agents.
 - **Embeds** for cards and logs (mentions inert). **Layouts** for setup, the rules panel, history and lockdown panels.
   **Forms**: 8 manifest modals. **Pickers** with `defaults` where a value is current.
 - **core.timers**: `ai:batch` (1 s, moved only sooner; needs core's `sooner` option, §11), `notice:<message>` (15 s),
@@ -1238,7 +1239,7 @@ costs a query of its own, it is read only for messages that could be a raid (ste
 `copy.ts` (every text people read), `store.ts` (migrations and queries), `checks.ts` (the code checks: text in, what
 it found out; mostly today's `rules.ts`), `automod.ts` (the message and edit path), `ai.ts` (`judge()`: questions from
 rules, first pass, second look, the budget pause), `act.ts` (doing a response), `strikes.ts` (steps), `cases.ts`
-(cases and cards), `buttons.ts` (card buttons and forms), `rules.ts` (the rules panel, import, test), `raid.ts`,
+(cases and cards), `buttons.ts` (card buttons and forms), `rules.ts` (the rules panel and test), `raid.ts`,
 `appeals.ts` (with `deliverAppeal`), `logs.ts`, `commands.ts`, `setup.ts`, `README.md`. `act.ts` is the only file
 that deletes others' messages, kicks or bans, so the breaker counts live in one place.
 
@@ -1484,7 +1485,7 @@ rig to grow those events. "C" is Mod alerts.
 8. When M posts "you absolute r3tard" (a built-in word), then it is deleted with a strike; given Words never blocked
    contains that word, nothing happens.
 9. When M posts a message mentioning 6 members, then it is deleted with "It mentions too many people." (first time
-   forgiven); @everyone alone counts as a mass mention.
+   forgiven); @everyone and @here count toward that limit, but alone they are no hit ("anyone @here up for ranked?").
 10. When a member whose account is a year old posts a clean message with no link or mention, then exactly 5 queries
     run (2 core, 3 moderation) and no Discord call is made.
 11. Given the owner, a staff role member, or a trusted role member posts a scam link, then nothing is deleted.
@@ -1609,8 +1610,8 @@ rig to grow those events. "C" is Mod alerts.
     server now has rows for all its rules) and the page shows the new value.
 44. When staff submit Change the words with only "What it means" filled, then the name is kept, the meaning changes,
     and the rule starts its 24-hour trial.
-45. When staff press Import from your rules channel and pick #rules, then one `ctx.ai` call is made and the preview
-    lists new, covered and uncheckable rules; Add the new rules adds them in trial.
+45. CUT with the rules import (§5.10). When staff press Import from your rules channel and pick #rules, then one `ctx.ai`
+    call is made and the preview lists new, covered and uncheckable rules; Add the new rules adds them in trial.
 46. When staff submit Test a message with "you're worthless, just quit", then the answer lists the rules above 30%
     and the outcome, and no case or cache row is written.
 46a. When staff set At 3 strikes to Ban on the Strikes and timeouts page, then the `steps` setting reads "2 = 10m,
@@ -1638,7 +1639,7 @@ cards with Undo, Right call, Time out, Kick, Ban and History, and the hourly cap
 put-back embed and bounded learning; the channel note and DMs; appeals by DM with Check my appeal, and the
 `tickets:open` path; raid signs from messages and joins on core's raid state, raid mode and the raid card; the server
 log (deletes, edits, bulk deletes, joins, role, staff and server changes); `/mod setup`, `/mod rules` (add, edit,
-test, import, strikes page) and the 8 other commands, with timed bans; the AI budget pause and saving mode; the
+test, strikes page) and the 8 other commands, with timed bans; the AI budget pause and saving mode; the
 breaker guards; the `sooner` core change.
 
 **Built but off in v1**: lockdown (`LOCKDOWN`), with slowmode for what a lock can't cover.

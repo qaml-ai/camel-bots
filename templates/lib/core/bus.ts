@@ -3,6 +3,7 @@
 // its own savepoint (guard.ts): a throw is logged, counted and undone, and the rest go on. Event names and data are
 // typed in events.ts.
 import type { Scope } from "./scope.ts";
+import { callsLeft } from "./scope.ts";
 import type { AnyModule } from "./module.ts";
 import { coreFor } from "./core.ts";
 import { BUSY, FAILED, isolated } from "./guard.ts";
@@ -23,6 +24,13 @@ export async function emit(scope: Scope, from: string, name: string, data: unkno
   try {
     for (const module of listeners) {
       if (scope.broken.has(module.id)) continue;
+      // The run's platform calls are all but used (camel-bots stops it at 1,000, undoing every write): the listeners
+      // left hear nothing, which costs one delivery and keeps what the emitter did. A listener is part of its emitter's
+      // item, so the 600 an alarm run stops starting items at doesn't cut it short.
+      if (callsLeft(scope) <= 0) {
+        console.error(`[${from}] ${name}: not delivered to ${module.id} or the listeners after it, as this run has used its platform calls`);
+        break;
+      }
       const answer = await isolated(scope, module, `on ${name}`, guild, () => listen(module, name, data, scope));
       if (answer !== undefined && answer !== BUSY && answer !== FAILED) answers.push(answer);
     }

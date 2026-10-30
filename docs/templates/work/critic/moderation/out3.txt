@@ -1,0 +1,25 @@
+## remove jobs: [{"user":"300000000000000002","name":"Bo","action":"ban","case":3,"reason":"3 strikes. The last one was for breaking the rule No blocked words."}]
+## undo reply: Undone by you <t:1793304985:R>. The message is back, the strike is gone.
+Allow this word
+## bans after undo: ["300000000000000002"]
+## dms: ["Your message in Test server was removed.","Your message in Test server was removed.","Your message in Test server was removed.",null,"You were banned from Test server."]
+## ban DM appeal button (nobans set): none
+✔ C14 'ban at 3 strikes': Undo before the queued ban runs; the banned member's appeal (362.657542ms)
+## case: ["unsure","open"]
+## Remove it reply: Deleted. Only a warning this time, so no strike. Told them in the channel.
+## cases after: [[1,"unsure",0,"right"],[2,"remove",0,"open"]]
+## flagged on next card: 4 times in 30 days
+## AI message queries: 20
+✔ C15 Remove it on an Unsure card during the gentle start; flagged count after (171.361875ms)
+## direct timeouts: 6
+## raid counts: [{"counts":"{\"deleted\":0,\"timedOut\":0,\"held\":0,\"banned\":0,\"ban\":0}","raiders":"[]"}]
+## cases: [["invites",1,"-"],["invites",1,"-"],["invites",1,"-"],["invites",1,"-"],["invites",1,"-"],["invites",1,"-"]]
+✔ C16 raid of new accounts posting different invites: the raid card's counts, and double timeouts (181.177625ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1178.053917
