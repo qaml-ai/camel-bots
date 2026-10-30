@@ -496,3 +496,57 @@ test("the AI service's own 429 (core's isBusy): a channel's message waits and go
     assert.match(later!.agentSends[0]!.text, /Alex: mochi, hi/);
   } finally { rig.close(); }
 });
+
+// ---- Should-fix 5: what it tells about the server and people is added while it fits, and only those lines count as told.
+
+const convoRow = (rig: TemplateRig, key: string) => rig.query<{ told: string }>("select told from character_convos where key = ?", key)[0]!;
+
+test("should-fix 5: twelve speakers with full notes and a big overflow: the server and the first people that fit are told, and the rest come in the next turn", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    const people = Array.from({ length: 12 }, (_, n) => ({ id: `3100000000000000${String(n).padStart(2, "0")}`, name: `Person${n}` }));
+    for (const [n, person] of people.entries()) {
+      for (let note = 1; note <= 10; note++) rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, ?, ?, ?)", IDS.guildA, person.id, note, `${person.name} note ${note} ${"x".repeat(100)}`.slice(0, 120), n * 100 + note);
+    }
+    setSettings(rig, { chatChannels: [HANGOUT] });
+    await rig.message("hello all", { user: sam, channel: HANGOUT });
+    // The server's notes changed since the first turn, so they are due again, and come first.
+    setSettings(rig, { chatChannels: [HANGOUT], serverNotes: "The server is about ducks. ".repeat(40).slice(0, 1000) });
+    for (let n = 0; n < 36; n++) await rig.message(`${people[n % 12]!.name} says ${"word ".repeat(450)}`.slice(0, 2000), { user: people[n % 12]!, channel: HANGOUT });
+    const ended = await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "ducks!" });
+    const text = ended.agentSends[0]!.text;
+    assert.ok(text.length < 16_000, String(text.length));
+    assert.match(text, /⟦bot⟧ About this server\./, "the server's notes come first");
+    const aboutLines = text.match(/⟦bot⟧ About Person\d+/g) ?? [];
+    assert.ok(aboutLines.length >= 1 && aboutLines.length < 12, `${aboutLines.length} of 12 people's lines fit`);
+    assert.equal(aboutLines[0], "⟦bot⟧ About Person0");
+    // Told: the server and exactly the people whose line went (the first ones, in the order they spoke).
+    const told = JSON.parse(convoRow(rig, `c:${HANGOUT}`).told) as Record<string, unknown>;
+    assert.ok("place" in told);
+    assert.deepEqual(Object.keys(told).filter(key => key !== "place" && key !== sam.id).sort(), people.slice(0, aboutLines.length).map(person => person.id));
+    // The last person's line didn't fit, so it comes with their next message, and the others' don't come again.
+    await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "ok" });
+    const next = await rig.message("Person11 here again", { user: people[11]!, channel: HANGOUT });
+    assert.match(next.agentSends[0]!.text, /⟦bot⟧ About Person11\. .*Person11 note 10/);
+    assert.doesNotMatch(next.agentSends[0]!.text, /⟦bot⟧ About Person0\./, "what was told isn't told again");
+    assert.doesNotMatch(next.agentSends[0]!.text, /⟦bot⟧ About this server/, "nor the server's notes");
+  } finally { rig.close(); }
+});
+
+test("should-fix 5: a send that fails tells nothing, so the server's notes and a person's line come with the next one", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, 1, 'plays the cello', 1)", IDS.guildA, alex.id);
+    setSettings(rig, { serverNotes: "The server is about ducks." });
+    rig.refusals.set("agent.send", "The AI service returned an error");
+    const failed = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    assert.equal(failed.agentSends.length, 0);
+    assert.equal(convoRow(rig, `c:${TRY}`).told, "{}");
+    rig.refusals.delete("agent.send");
+    const sent = await rig.message("mochi, hello?", { user: alex, channel: TRY, mentionsBot: true });
+    assert.match(sent.agentSends[0]!.text, /⟦bot⟧ About this server\. The server is about ducks\./);
+    assert.match(sent.agentSends[0]!.text, /⟦bot⟧ About Alex\. plays the cello\./);
+  } finally { rig.close(); }
+});

@@ -41,31 +41,40 @@ export function contentLine(settings: CharacterSettings): string {
   return PICTURES ? `${content} ${settings.pictures ? BOT.picturesOn : BOT.picturesOff}` : content;
 }
 
+/** What a conversation's agent was told, and when: "place" is the server's notes, the others are people's (revision, at). */
+export type Told = Record<string, [number, number]>;
+
+/** A ⟦bot⟧ line before the said text. `mark` is what is noted in `told` once the line is sent (not for a line that is cut). */
+export interface ContextLine { text: string; mark?: [string, [number, number]] }
+
 /**
  * The ⟦bot⟧ lines about the server and the speakers that are due in this conversation (one notes query, only when an
- * About line is), and `convo.told` brought up to date. `people` are the speakers' rows (memory off: no About line).
+ * About line is), and what it was told so far with those due and having nothing to say added. A line is told once it is
+ * sent: its `mark` goes into `told` then. `people` are the speakers' rows (memory off: no About line).
  */
-export async function contextLines(ctx: Ctx, convo: Convo, settings: CharacterSettings, people: readonly Person[], speakers: ReadonlyArray<{ id: string; name: string }>, now: number): Promise<string[]> {
+export async function contextLines(ctx: Ctx, convo: Convo, settings: CharacterSettings, people: readonly Person[], speakers: ReadonlyArray<{ id: string; name: string }>, now: number): Promise<{ lines: ContextLine[]; told: Told }> {
   // What it was told over 2 hours ago may be summarised away by now: told again.
-  const told: Record<string, [number, number]> = Object.fromEntries(Object.entries(jsonOf<Record<string, [number, number]>>(convo.told, {})).filter(([, [, at]]) => at > now - 2 * HOUR));
-  const lines: string[] = [];
+  const told: Told = Object.fromEntries(Object.entries(jsonOf<Told>(convo.told, {})).filter(([, [, at]]) => at > now - 2 * HOUR));
+  const lines: ContextLine[] = [];
   const notes = settings.serverNotes.trim();
   if (notes && told.place?.[0] !== hash(notes)) {
-    lines.push(fillTemplate(BOT.server, { notes: clean(notes, 1000) }));
-    told.place = [hash(notes), now];
+    lines.push({ text: fillTemplate(BOT.server, { notes: clean(notes, 1000) }), mark: ["place", [hash(notes), now]] });
   }
   const due = settings.memory ? people.filter(person => !person.memory_off && told[person.user_id]?.[0] !== person.notes_rev) : [];
   const found = due.length ? await recentNotes(ctx, convo.guild_id, due.map(person => person.user_id)) : [];
   for (const person of due) {
-    told[person.user_id] = [person.notes_rev, now];
+    const mark: [string, [number, number]] = [person.user_id, [person.notes_rev, now]];
     const theirs = found.filter(row => row.user_id === person.user_id).slice(0, 10).reverse().map(row => clean(row.text, 120).replace(/([^.!?…])$/, "$1."));
-    if (!theirs.length && person.days <= 1) continue;
+    // Nothing to tell about them: told at once. Otherwise when their line is sent.
+    if (!theirs.length && person.days <= 1) {
+      told[mark[0]] = mark[1];
+      continue;
+    }
     const talked = person.days > 1 ? fillTemplate(BOT.talked, { days: plural(person.days, "day"), date: shortDate(person.first_at) }) : BOT.firstDay;
     const name = speakers.find(who => who.id === person.user_id)?.name ?? "them";
-    lines.push(fillTemplate(BOT.about, { name: clean(name, 80), notes: [...theirs, talked].join(" ") }));
+    lines.push({ text: fillTemplate(BOT.about, { name: clean(name, 80), notes: [...theirs, talked].join(" ") }), mark });
   }
-  convo.told = JSON.stringify(told);
-  return lines;
+  return { lines, told };
 }
 
 /** People's notes, newest first: in a server, that server's; in DMs, one person's from every place memory is on. */

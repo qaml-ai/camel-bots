@@ -551,11 +551,12 @@ test("a turn's text stays under camel's 16,000 characters with the longest serve
     assert.ok(text.length < 16_000, String(text.length));
     assert.ok(text.startsWith("⟦bot⟧ Content here."), "the content line first");
     assert.match(text, /Person19 says word word/, "the newest message");
-    assert.doesNotMatch(text, /⟦bot⟧ About Person/, "20 people's notes didn't fit");
-    // Too long with the notes: they were told to no one, so the next, short turn carries them.
+    assert.match(text, /⟦bot⟧ About Person0\./, "the lines that fit are in");
+    assert.doesNotMatch(text, /⟦bot⟧ About Person19\./, "20 people's notes didn't all fit");
+    // The ones that didn't fit were told to no one, so the next, short turn carries them.
     await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "ok" });
-    const next = await rig.message("Person3 here again", { user: people[3]!, channel: HANGOUT });
-    assert.match(next.agentSends[0]!.text, /⟦bot⟧ About Person3\. .*Person3 note 10/);
+    const next = await rig.message("Person19 here again", { user: people[19]!, channel: HANGOUT });
+    assert.match(next.agentSends[0]!.text, /⟦bot⟧ About Person19\. .*Person19 note 10/);
   } finally { rig.close(); }
 });
 

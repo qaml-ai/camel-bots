@@ -16,7 +16,7 @@ import {
   DAY, HOUR, MINUTE, addPending, claimTurn, dropPending, findConvo, givePicture, jsonOf, linesOf, listPending, markCrisis, nextMidnight, oldestWaiting,
   peopleRows, recordTurn, saveConvo, takePicture, utcDay, type Convo, type Pending, type Person,
 } from "./store.ts";
-import { clean, contentLine, contextLines, hash, linesBefore, saidText, type Flags, type Heard } from "./turn.ts";
+import { clean, contentLine, contextLines, hash, linesBefore, saidText, type ContextLine, type Flags, type Heard } from "./turn.ts";
 
 export const AGENT = "character";
 /** A turn's busy mark older than this counts as free (camel ends a turn after 90 seconds). */
@@ -135,10 +135,10 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
   const people = [...known, ...(await peopleRows(ctx, guild, speakers.filter(who => !known.some(row => row.user_id === who.id)).map(who => who.id)))];
 
   const chatChannel = guild !== "" && settings.chatChannels.includes(convo.channel_id);
-  const context = await contextLines(ctx, convo, settings, people, speakers, now);
+  const { lines: context, told } = await contextLines(ctx, convo, settings, people, speakers, now);
   const ids = new Set(said.flatMap(heard => (heard.id ? [heard.id] : [])));
   // What was said just before, where it didn't see everything (not in DMs or chat channels).
-  if (guild && turn.kind === "reply" && !chatChannel) context.push(...linesBefore(convo, ids, now, true));
+  if (guild && turn.kind === "reply" && !chatChannel) context.push(...linesBefore(convo, ids, now, true).map(text => ({ text })));
   // The checks' lines: the safety ones first (they're kept whatever the length), then hush and pictures.
   const crisis = crisisIn(said);
   const checks = speakers.filter(who => crisis.includes(who.id)).map(who => fillTemplate(BOT.safety, { name: clean(who.name, 80) }));
@@ -157,8 +157,8 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
     }
   }
   const text = turnText(contentLine(settings), context, [...checks, ...(turn.extra ?? [])], saidText(said));
-  // Too long with what it would tell about the server and people: told none of it, so it all comes next time.
-  if (!text.context) convo.told = restart ? "{}" : before.told;
+  // Only the lines that fit are told, so what was left out comes in a later turn.
+  convo.told = JSON.stringify(Object.fromEntries([...Object.entries(told), ...text.kept.flatMap(line => (line.mark ? [line.mark] : []))]));
   const last = said.filter(heard => heard.user).pop()?.user;
   const images = said.flatMap(heard => heard.images).slice(0, 4), audio = said.flatMap(heard => heard.audio).slice(0, 5);
   const options: AgentSendOptions = {
@@ -197,14 +197,21 @@ const crisisIn = (said: readonly Heard[]) => [...new Set(said.filter(heard => he
 
 /**
  * A turn's text under camel's 16,000 characters: the content line, what it's told about the server and people, the
- * checks' lines, then what was said. When that is too long, the server and people are left out (`context` false), and
- * past that the checks' last lines; the content and safety lines and what was said always go.
+ * checks' lines, then what was said. The content and safety lines and what was said always go (past that, the checks'
+ * last lines are cut). The server and people lines are added in order while they fit, and `kept` says which did.
  */
-function turnText(content: string, context: readonly string[], checks: readonly string[], said: string): { text: string; context: boolean } {
+function turnText(content: string, context: readonly ContextLine[], checks: readonly string[], said: string): { text: string; kept: ContextLine[] } {
   const room = MAX_TEXT - said.length - 1;
-  const full = [content, ...context, ...checks].join("\n");
-  const head = full.length <= room ? full : fitText([content, ...checks].join("\n"), room);
-  return { text: [head, said].filter(Boolean).join("\n"), context: full.length <= room };
+  const always = [content, ...checks].join("\n");
+  const kept: ContextLine[] = [];
+  let left = room - always.length;
+  for (const line of context) {
+    if (line.text.length + 1 > left) continue;
+    kept.push(line);
+    left -= line.text.length + 1;
+  }
+  const head = [content, ...kept.map(line => line.text), ...checks].join("\n");
+  return { text: [head.length <= room ? head : fitText(head, room), said].filter(Boolean).join("\n"), kept };
 }
 
 /** The day's AI budget used up, in camel's words: a turn stopped by its own limit ("This turn used its own budget") isn't. */
