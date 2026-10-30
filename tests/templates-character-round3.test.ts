@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import type { BotEvent, DecisionItem, DecisionRequest } from "../src/types.ts";
-import { BOT, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BOT, IDS, TemplateRig, lastMessage, textOf, type Run } from "./template-harness.ts";
 import { crisisWords } from "../templates/lib/character/crisis.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -591,5 +591,83 @@ test("should-fix 6: a DM's message queued behind a running turn gets no timer (a
     const second = await dm(rig, "are you there?", jo);
     assert.equal(second.agentSends.length, 0);
     assert.deepEqual(rig.query("select * from core_timers where kind = 'drain'"), []);
+  } finally { rig.close(); }
+});
+
+// ---- Nice to have: a preview's budget wording, the panel's resting line, a Memory toggle, and a note saved twice.
+
+test("a preview's 'camel-builder's own daily limit is used up' rests the character like a live bot's day budget; a turn's own limit still rests nothing", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    const PREVIEW = "camel-builder's own daily limit ($5, separate from your bots' AI budget), which pays for AI in previews, is used up. It resets in 3 hours.";
+    rig.refusals.set("agent.send", PREVIEW);
+    const first = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(replies(first), [REST_LINE()], "not 'I can't think straight'");
+    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 1);
+    // A turn that ends with it also rests; one that reached its own limit doesn't.
+    rig.exec("delete from kv where key = 'character:rest'");
+    rig.refusals.delete("agent.send");
+    await rig.message("mochi, hello", { user: alex, channel: HANGOUT, mentionsBot: true });
+    await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, error: { code: "budget", message: "This turn used its own budget ($0.1) before answering" } });
+    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 0);
+    await rig.message("mochi, hello again", { user: alex, channel: HANGOUT, mentionsBot: true });
+    await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, error: { code: "budget", message: PREVIEW } });
+    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 1);
+  } finally { rig.close(); }
+});
+
+test("the panel says when it is resting", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    const panel = await rig.command("settings", {}, { channel: TRY });
+    const open = textOf(lastMessage(await rig.click("core:s:go", { messageId: rig.lastMessageId(panel), values: ["character"], channel: TRY })));
+    assert.doesNotMatch(open, /resting/);
+    resting(rig);
+    const shown = textOf(lastMessage(await rig.click("core:s:go", { messageId: rig.lastMessageId(panel), values: ["character"], channel: TRY })));
+    assert.match(shown, /It is resting\. Today's AI budget is used up, and it will be back <t:\d+:R>\./);
+    assert.match(shown, /It has answered/);
+  } finally { rig.close(); }
+});
+
+test("a server's Memory toggle tells again only the DM conversations of people who have notes in that server", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    const day = new Date().toISOString().slice(0, 10);
+    for (const user of [alex, jo]) rig.exec("insert into character_people (guild_id, user_id, first_at, last_at, last_day) values ('', ?, ?, ?, ?)", user.id, Date.now(), Date.now(), day);
+    rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, 1, 'plays the cello', 1)", IDS.guildA, alex.id);
+    const panel = await rig.command("settings", {}, { channel: TRY });
+    const panelId = rig.lastMessageId(panel);
+    await rig.click("core:s:go", { messageId: panelId, values: ["character"], channel: TRY });
+    const flipped = await rig.click("core:s:flip:character:memory", { messageId: panelId, channel: TRY });
+    assert.equal(flipped.outcome.ok, true, flipped.outcome.error);
+    const revs = Object.fromEntries(rig.query<{ user_id: string; notes_rev: number }>("select user_id, notes_rev from character_people where guild_id = ''").map(row => [row.user_id, row.notes_rev]));
+    assert.deepEqual(revs, { [alex.id]: 1, [jo.id]: 0 });
+  } finally { rig.close(); }
+});
+
+const toolCall = (rig: TemplateRig, name: string, args: Record<string, unknown>, at: { turn: string | null; guild?: string | null; user?: { id: string; name: string }; key?: string }) =>
+  run(rig, { kind: "tool", name, args, guild: at.guild === undefined ? IDS.guildA : at.guild, channel: at.guild === null ? DM : TRY, user: at.user ?? alex, call: { id: newId(), agent: { name: "character", key: at.key ?? `c:${TRY}` }, turn: at.turn } });
+
+test("a note saved twice with the same words in a language SQLite's lower() can't fold ('CAFÉ', 'café') is kept once, and the second changes nothing: nobody is told again", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    const sent = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    const turn = sent.agentSends[0]!.turn;
+    const save = (text: string) => toolCall(rig, "remember_note", { person: "Alex", note: text }, { turn });
+    const rev = () => rig.query<{ notes_rev: number }>("select notes_rev from character_people where guild_id = ? and user_id = ?", IDS.guildA, alex.id)[0]!.notes_rev;
+    const notes = () => rig.query<{ text: string }>("select text from character_notes where guild_id = ? and user_id = ? order by id", IDS.guildA, alex.id).map(row => row.text);
+    assert.equal((await save("Loves CAFÉ au lait")).outcome.ok, true);
+    assert.deepEqual(notes(), ["Loves CAFÉ au lait"]);
+    const before = rev();
+    await save("loves café au lait");
+    await save("  LOVES  CAFÉ AU LAIT ");
+    assert.deepEqual(notes(), ["Loves CAFÉ au lait"], "kept once");
+    assert.equal(rev(), before, "nothing was saved, so nobody is told again");
+    await save("Has a dog named Bean");
+    assert.deepEqual(notes(), ["Loves CAFÉ au lait", "Has a dog named Bean"]);
+    assert.equal(rev(), before + 1);
   } finally { rig.close(); }
 });

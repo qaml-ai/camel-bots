@@ -2,15 +2,15 @@
 // conversations there, joins in rarely, remembers people (who can see and clear it), chats in DMs, makes pictures, and
 // keeps to its safety rules and daily limits. README.md says what to change where.
 import type { AgentConfig } from "camel-bots";
-import { defineModule, fillTemplate, formatNumber, joinList, plural } from "../core/index.ts";
+import { defineModule, fillTemplate, formatNumber, joinList, plural, timestamp } from "../core/index.ts";
 import { DM_CHAT, EXTRA_TOOLS, HEAR_BOTS, NOTE_LIMITS, PICTURES, TURN_LIMITS, WEB, WELCOMES } from "./config.ts";
 import { BOT } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
 import { SETTINGS } from "./settings.ts";
-import { DAY, MIGRATIONS, sweepTables, utcDay } from "./store.ts";
+import { DAY, MIGRATIONS, nextMidnight, sweepTables, utcDay } from "./store.ts";
 import { TOOLS, forgetNotes, notesForDms, notesOf, saveNote, whyNoMemory } from "./memory.ts";
-import { AGENT, crisisTimer, drain, turnEnded } from "./converse.ts";
+import { AGENT, crisisTimer, drain, restingUntil, turnEnded } from "./converse.ts";
 import { armStarter, listen } from "./listen.ts";
 import { starterTimer } from "./starter.ts";
 import { say } from "./say.ts";
@@ -80,8 +80,8 @@ export default defineModule({
          on conflict (guild_id) do update set memory_off_at = case when excluded.memory_off_at is null then null else coalesce(character_servers.memory_off_at, excluded.memory_off_at) end`,
         guild, utcDay(Date.now()), settings.memory ? null : Date.now(),
       );
-      // Everyone's DM conversation uses the notes of every place that has Memory on: told again.
-      await ctx.sql.exec("update character_people set notes_rev = notes_rev + 1 where guild_id = ''");
+      // A DM conversation uses the notes of every place that has Memory on: told again, for those with notes here.
+      await ctx.sql.exec("update character_people set notes_rev = notes_rev + 1 where guild_id = '' and user_id in (select user_id from character_notes where guild_id = ?)", guild);
     }
     if (changed.includes("chatChannels") || changed.includes("starter")) await armStarter(core, ctx, guild, settings, null, Date.now());
   },
@@ -95,7 +95,9 @@ export default defineModule({
     const [week] = await ctx.sql.query<{ n: number; back: number | null }>("select count(*) as n, sum(first_at < ?) as back from character_people where guild_id = ? and last_at > ?", weekAgo, guild, weekAgo);
     const [kept] = await ctx.sql.query<{ n: number }>("select count(distinct user_id) as n from character_notes where guild_id = ?", guild);
     const people = week?.n ?? 0;
+    const restingTill = await restingUntil(ctx, Date.now());
     return [
+      ...(restingTill ? [`It is resting. Today's AI budget is used up, and it will be back ${timestamp(nextMidnight(Date.now()))}.`] : []),
       `It has answered ${plural(today?.replies ?? 0, "time")} here today, out of ${formatNumber(settings.dailyReplies)}.`,
       people ? `${plural(people, "person", "people")} talked with it this week. ${formatNumber(week?.back ?? 0)} of them had talked with it before.` : "Nobody talked with it this week.",
       `It keeps notes about ${plural(kept?.n ?? 0, "person", "people")} here.`,

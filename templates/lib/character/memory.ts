@@ -55,11 +55,13 @@ export async function saveNote(ctx: Ctx, core: CharacterCore, guild: string, use
   // One line, its spaces tidied, NOTE_LIMITS.characters at most; the same words (case and spaces aside) aren't kept twice.
   const note = fitText(text.replace(/[⟦⟧]/g, "").replace(/\s+/g, " ").trim(), NOTE_LIMITS.characters);
   if (!note) return { saved: false, why: "That note is empty." };
+  // The same words (case aside, in any language: compared here, since SQLite's lower() leaves "É" alone) aren't kept twice,
+  // and nothing changed means nobody is told again.
+  const kept = await ctx.sql.query<{ text: string }>("select text from character_notes where guild_id = ? and user_id = ?", guild, user);
+  if (kept.some(row => row.text.toLowerCase() === note.toLowerCase())) return { saved: true };
   await ctx.sql.exec(
-    `insert into character_notes (guild_id, user_id, id, text, at)
-select ?, ?, (select coalesce(max(id), 0) + 1 from character_notes where guild_id = ? and user_id = ?), ?, ?
-where not exists (select 1 from character_notes where guild_id = ? and user_id = ? and lower(text) = lower(?))`,
-    guild, user, guild, user, note, Date.now(), guild, user, note,
+    "insert into character_notes (guild_id, user_id, id, text, at) select ?, ?, coalesce(max(id), 0) + 1, ?, ? from character_notes where guild_id = ? and user_id = ?",
+    guild, user, note, Date.now(), guild, user,
   );
   await ctx.sql.exec(
     "delete from character_notes where guild_id = ? and user_id = ? and id <= (select id from character_notes where guild_id = ? and user_id = ? order by id desc limit 1 offset ?)",
