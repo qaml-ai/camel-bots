@@ -591,3 +591,30 @@ S5). Probes: `critic/voice-r2/r2.test.ts`, `r2b.test.ts`. 22/22 tests, checkBot 
 - N6. With another module's `mentionRoles`, streamed replies (chat.ts:26) and the notes card (notes.ts:80-81) can carry a
   role mention: a zero-width space on cards, and a README line.
 - N7. A failed text-channel scoreboard is queued to an outbox that only a call speech drains: it never posts.
+
+## character: focused check (Sonnet, 2026-10-29): two raid-scale blockers, then an Opus look
+Branch `worktree-agent-af7ae885d615ccc06`, checked merged onto the templates branch (with core's call-limit fix). B1, B2,
+repros 2, 3 and 5 pass (repro 5: the helpline goes in the second alarm, about a minute per 50 due timers). The checker's
+probes are untracked in `.claude/worktrees/agent-af5e4275679fe6618/tests/zz-*` (read them there).
+
+**Blockers**
+1. **A message queued behind a running turn is never crisis-checked** (converse.ts:90-95 `answer()`). The turn reads the
+   newest 150, and `dropPending` (:195) deletes older rows unread: the first of 151 ("i want to kill myself") gets no
+   helpline and no safety line (`zz-check2.test.ts`, "GAP 151"). Fix: in `answer()`, before `addPending`, `if (heard.user &&
+   crisisWords(heard.text)) await crisisLine(ctx, core, convo, [heard.user.id], place.helpline, BEFORE_ANSWER)`.
+2. **B3 isn't worst-case safe** (store.ts:202, 150 rows by count). 150 rows of 2,000 `"`, `\` or control characters pass
+   1 MiB (the JSON is escaped twice). The turn end throws, `busy_turn` stays set, and the next crisis message only queues,
+   until the hourly sweep (`zz-check3.test.ts`). Also cap `listPending` by total length (a window
+   `sum(length(heard)) <= 200000`, or what fits under 1 MiB escaped).
+
+**Should fix**
+- **S3 is partial.** It holds at listen.ts:140, but the rest line still goes to someone helped 5 minutes earlier at
+  converse.ts:265 (a turn failing on budget) and :441 (`sendWaiting` while resting) (`zz-check4.test.ts`).
+- Repro 1's "FINDING 1b" assertion is stale (it expects a held turn; the turn now goes with "Safety. Jo"). Update the copy
+  in the module's tests (`zz-check1.test.ts`).
+- Fallback-only misses: "i really deserve to die", "i probably should just die", "im going to jump off a bridge", "no
+  point in living on this earth", "je pense à me faire du mal". Allow a word or two between "i" and the verb where it
+  stays first person.
+
+**Nice to have**
+- In a backlog the crisis timer waits behind older due timers (about a minute per 50). Make it due as soon as core allows.
