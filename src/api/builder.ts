@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { Agents, InputRequired, endUserCredit, publishTool, schema, tool, type AgentInput, type CreditReason, type DefinitionInput, type Mount, type ToolContext } from "@camelai/run";
+import { Agents, InputRequired, endUserCredit, publishTool, schema, tool, type AgentInput, type CreditReason, type DefinitionInput, type Mount, type Tool, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -20,12 +20,14 @@ import { failureGroups } from "../ops/heal.ts";
 import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/heal-builder.ts";
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
-import { LEAN_BUILDER_INSTRUCTIONS, TOPICS, guideDoc, readGuide, type PromptMode } from "./guides.ts";
-import { DraftProject, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
+import { TEMPLATE_LINE, guideDoc, leanBuilderInstructions, readGuide, topicNames, withoutTemplates, type PromptMode } from "./guides.ts";
+import { offeredCatalog } from "../templates/assemble.ts";
+import { planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
+import { DraftProject, DraftWriteError, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
-import { type Bots, type DeletedBot } from "./bots.ts";
+import { TEMPLATE, type Bots, type DeletedBot } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import { discordLocale, localeLanguage } from "./signup-context.ts";
 import * as S from "./schemas.ts";
@@ -61,13 +63,15 @@ export const BUILDER_INSTRUCTIONS = [
 /** The prompt's line on web_search and web_fetch: left out with them (BUILDER_WEB=off). */
 const WEB_LINE = /^- Unsure of an outside API or fact: `web_search`.*\n/m;
 if (!WEB_LINE.test(BUILDER_INSTRUCTIONS)) throw new Error("docs/builder.md has no web_search line");
+if (!TEMPLATE_LINE.test(BUILDER_INSTRUCTIONS)) throw new Error("docs/builder.md has no use_template line");
 /** The prompt's line on Twitch: left out where Twitch isn't set up (src/app/twitch.ts). */
 const TWITCH_LINE = /^- Twitch: .*\n/m;
 if (!TWITCH_LINE.test(BUILDER_INSTRUCTIONS)) throw new Error("docs/builder.md has no Twitch line");
-/** The full prompt, with or without its web line and its Twitch line. */
-export const builderInstructions = (web: boolean, twitch = true) => {
+/** The full prompt, with or without its web line, its Twitch line and its lines on templates (BUILDER_TEMPLATES). */
+export const builderInstructions = (web: boolean, twitch = true, templates = true) => {
   const prompt = web ? BUILDER_INSTRUCTIONS : BUILDER_INSTRUCTIONS.replace(WEB_LINE, "");
-  return twitch ? prompt : prompt.replace(TWITCH_LINE, "");
+  const withTwitch = twitch ? prompt : prompt.replace(TWITCH_LINE, "");
+  return templates ? withTwitch : withoutTemplates(withTwitch);
 };
 /**
  * docs/builder.md's words that the made-with line is always there ("Settings", in the full prompt and the `settings`
@@ -84,6 +88,16 @@ export function builderWeb(value: string | undefined): boolean {
   if (!value || value === "on") return true;
   if (value === "off") return false;
   throw new Error(`BUILDER_WEB is on or off: not "${value}"`);
+}
+/**
+ * BUILDER_TEMPLATES as a switch: on (the default) unless `off`; an error for anything else. Off, camel-builder and its
+ * workers have no use_template, create_bot takes no `templates`, and their prompts and guides say nothing of templates
+ * (for the eval's A/B on one checkout).
+ */
+export function builderTemplates(value: string | undefined): boolean {
+  if (!value || value === "on") return true;
+  if (value === "off") return false;
+  throw new Error(`BUILDER_TEMPLATES is on or off: not "${value}"`);
 }
 
 /** The thinking levels BUILDER_THINKING takes: camelRun's (a model's catalog entry says which of them it has). */
@@ -162,6 +176,11 @@ export interface BuilderConfig {
    * and facts. On unless false.
    */
   web?: boolean;
+  /**
+   * BUILDER_TEMPLATES: use_template and create_bot's `templates` (templates/, src/templates/), for camel-builder and its
+   * workers, with their prompt lines and the `templates` guide. On unless false.
+   */
+  templates?: boolean;
   /** Twitch for bots is set up here (src/app/twitch.ts): the prompt keeps its line on it, else leaves it out. */
   twitch?: boolean;
   /** A bot's hello at its go-live (src/api/first-users.ts): post_hello, and request_install's offer of it. */
@@ -516,6 +535,7 @@ export class Builder {
       db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
       tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), ...(config.model ? { model: config.model } : {}),
       ...(config.thinking ? { thinking: config.thinking } : {}), ...(config.prompt ? { prompt: config.prompt } : {}),
+      ...(config.templates === false ? { templates: false } : {}),
     });
     this.chat = createAgentHandler({
       apiKey: config.camelRun.apiKey,
@@ -758,12 +778,13 @@ export class Builder {
 
   private async upsertDefinition(): Promise<{ id: string; revision: number }> {
     const web = this.config.web !== false;
+    const templates = this.config.templates !== false;
     const body: BuilderDefinition = {
       name: "camel-builder",
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
       // Paid credits on: what it says of free AI and credits follows (creditsNote), so it never promises free AI it can't give;
       // and a bot's made-with line can be taken off (withMadeWithSwitch).
-      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : builderInstructions(web, this.config.twitch === true), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true)}\n`] : [])].join(""),
+      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, this.config.twitch === true, templates), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true)}\n`] : [])].join(""),
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
@@ -1983,6 +2004,24 @@ export class Builder {
   }
 
   /**
+   * use_template (and create_bot's `templates`): template modules written into the bot's draft by camel-bots itself, as
+   * src/templates/draft.ts plans them from the draft as read. Each file is written only while it is as read (a new one
+   * only while it isn't there), so a change the agent makes meanwhile is never overwritten: it is a conflict instead.
+   * The caller has checked the bot is the agent's to change (openBot: at its /bot, held by no worker).
+   */
+  private async useTemplate(bot: { id: string; name: string }, ids: readonly string[]) {
+    const { draft, versions } = await this.drafts.readVersions(bot.id);
+    if (draft.problems.length) throw new Error(`The draft can't be read whole (${draft.problems.map(problem => `${problem.file ? `${problem.file}: ` : ""}${problem.message}`).join("; ")}): fix that first`);
+    const plan = await planTemplate(draft.files, ids, { starter: TEMPLATE });
+    const outcome = await this.drafts.write(bot.id, Object.entries(plan.writes).map(([path, content]) => ({ path, content, version: versions[path] ?? 0 }))).catch((error: unknown) => {
+      if (error instanceof DraftWriteError) console.log(JSON.stringify({ type: "builder_template_stopped", bot: bot.id, mode: plan.mode, asked: templateIds(ids), failed: error.path, written: error.written.length, notWritten: error.notWritten.length }));
+      throw error;
+    });
+    console.log(JSON.stringify({ type: "builder_template", bot: bot.id, mode: plan.mode, asked: templateIds(ids), added: plan.added, written: outcome.written.length, conflicts: plan.conflicts.length + outcome.changed.length }));
+    return { bot, ...await templateAnswer(plan, outcome) };
+  }
+
+  /**
    * work_on_bot: hand a task on one of the owner's bots to its worker (src/api/bot-workers.ts), which camelRun starts as
    * a background sub-agent of this camel-builder (the spawn directive answered here); its answer comes back as a
    * notification. Under the owner's lock: one worker per bot at a time, MAX_WORKERS at once per person, and the bot
@@ -2440,6 +2479,24 @@ export class Builder {
     const { bots, db } = this.config;
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
     const botId = schema.String({ description: "The bot's id (list_bots), like b1f2e3d4c5b6a7980" });
+    // BUILDER_TEMPLATES: the catalog as it is when the tools are made (templates/catalog/*.json, without the ones marked
+    // "offered": false), in use_template's description, which stays whole however long the conversation (a summary never
+    // takes tool definitions).
+    const templates = this.config.templates !== false;
+    const catalog = templates ? offeredCatalog() : [];
+    const templateList = schema.Array(schema.String(), { description: `Template ids: ${catalog.map(entry => entry.id).join(", ")}` });
+    const useTemplate: Record<string, Tool> = templates ? {
+      use_template: tool({
+        description: templateToolDescription(catalog),
+        input: schema.Object({ bot, templates: templateList }),
+        timeoutMs: 120_000,
+        execute: async (args, context) => {
+          const opened = await this.openBot(context.identity, args.bot);
+          if ("heal" in opened && opened.heal) throw new Error("A self-healing attempt changes no bot's draft");
+          return this.useTemplate(opened.bot, args.templates);
+        },
+      }),
+    } : {};
     return {
       search_voices: tool({
         description: "Find real voices by sound or character. Use returned IDs only; show 2–3 preview links or choose if asked. Save name, previewUrl and publicOwnerId.",
@@ -2505,16 +2562,17 @@ export class Builder {
       // `full`'s holds docs/builder.md and docs/bot-authoring.md but not docs/guides.md (voice, limits, messages…),
       // and names the guide where it matters ("`read_guide` voice").
       read_guide: tool({
-        description: `One of camel-bots' guides, by topic (${Object.keys(TOPICS).join(", ")}): how a part of a bot or of camel-bots works, and its rules. Read one when its moment comes, and always when your instructions name it (voice before building a voice bot); an unknown topic answers with the index.`,
+        description: `One of camel-bots' guides, by topic (${topicNames(templates).join(", ")}): how a part of a bot or of camel-bots works, and its rules. Read one when its moment comes, and always when your instructions name it (voice before building a voice bot); an unknown topic answers with the index.`,
         input: schema.Object({ topic: schema.String({ description: "The guide's topic, as the index names it" }) }),
         resultFormat: "content",
         execute: async (args, context) => {
           const actor = await this.actor(context.identity);
           const worker = actor.bot;
           await this.sdkRead(actor);
-          return { content: [{ type: "text", text: withMadeWithSwitch(readGuide(args.topic.trim().toLowerCase(), worker ? "worker" : "builder"), this.config.madeWithOff === true) }] };
+          return { content: [{ type: "text", text: withMadeWithSwitch(readGuide(args.topic.trim().toLowerCase(), worker ? "worker" : "builder", templates), this.config.madeWithOff === true) }] };
         },
       }),
+      ...useTemplate,
       check: tool({
         description: "Bundle and typecheck the open bot's draft (/bot): its manifest and handlers, or the problems (file, line, message) that stop it from building, loading or typechecking",
         input: schema.Object({ bot }),
@@ -2706,15 +2764,22 @@ export class Builder {
 
       // Settings: camel-builder changes them itself, and says what it did.
       create_bot: tool({
-        description: "Make a new bot from the template, and open it. On the camel app give `name` (its slash command: 1-32 lowercase letters, digits, - or _, not one of the person's other bots' names, nor a well-known bot's like mee6, Discord's or Camel's own: Discord's rules don't allow it, so ask for a different one); under one of the person's own Discord apps give `app` instead (list_apps: ready, and running no other bot), and it is named after the app. Then build it as asked.",
+        description: `Make a new bot from the template, and open it. On the camel app give \`name\` (its slash command: 1-32 lowercase letters, digits, - or _, not one of the person's other bots' names, nor a well-known bot's like mee6, Discord's or Camel's own: Discord's rules don't allow it, so ask for a different one); under one of the person's own Discord apps give \`app\` instead (list_apps: ready, and running no other bot), and it is named after the app.${templates ? " `templates`: it starts from those (use_template's), when the request matches them." : ""} Then build it as asked.`,
         input: schema.Object({
           description: schema.String({ description: "What it does, in a sentence (at most 100 characters)" }),
           name: schema.Optional(schema.String({ description: "On the camel app: its name" })),
           emoji: schema.Optional(schema.String({ description: "Its emoji, like 🎲" })),
           app: schema.Optional(schema.String({ description: "Only under one of the person's own Discord apps: the app's id (list_apps). Leave it out for a bot on the camel app" })),
+          ...(templates ? { templates: schema.Optional(templateList) } : {}),
         }),
+        // Its templates are up to about 160 files written to camelRun, as use_template's are.
+        ...(templates ? { timeoutMs: 120_000 } : {}),
         execute: async (args, context) => {
           const caller = await this.caller(context.identity);
+          // Ids checked before the bot is made: a wrong one makes no bot.
+          const asked = templates ? templateIds((args as { templates?: string[] }).templates ?? []) : [];
+          const unknown = asked.filter(id => !catalog.some(entry => entry.id === id));
+          if (unknown.length) throw new Error(`templates: no ${unknown.map(id => `"${id}"`).join(", ")}; the templates are ${catalog.map(entry => entry.id).join(", ")}`);
           // A model that means a camel-app bot sometimes puts its name (or "camel", "null") in `app`, and resends the same
           // call whatever the error says (2026-10-14 eval: up to 391 times; #361, DeepSeek 1017: 17 times, then it told
           // the person the platform was broken). So the call is taken as meant: an own app's name is that app, a
@@ -2749,8 +2814,19 @@ export class Builder {
             return { bot: { id: created.id, name: created.name }, emoji: created.avatarEmoji, app: created.app && { id: created.app.id, name: created.app.name, status: created.app.status } };
           }, async kept => {
             const how = read ? { read } : {};
-            try { return { created: true, ...kept, ...how, opened: true, ...await this.open(caller.owner, caller.agent, kept.bot, context.signal) }; }
-            catch (error) { return { created: true, ...kept, ...how, opened: false, openError: `${(error as Error).message}. It is made: open it with open_bot.` }; }
+            // Its templates go in before it is opened, so what opening shows (its files, NOTES.md) is the bot they make.
+            // Made again (the same call's key), they are there already and nothing is written twice.
+            let made: { template?: Record<string, unknown> } = {};
+            if (asked.length) {
+              try { const { bot: _, ...template } = await this.useTemplate(kept.bot, asked); made = { template }; }
+              catch (error) {
+                // A write that stopped part way leaves some of the template's files: the answer says which.
+                const message = (error as Error).message;
+                made = { template: { error: error instanceof DraftWriteError ? `The bot is made. ${message}` : `${message.replace(/\.$/, "")}. The bot is made, from the starter: call use_template once that is fixed` } };
+              }
+            }
+            try { return { created: true, ...kept, ...how, opened: true, ...await this.open(caller.owner, caller.agent, kept.bot, context.signal), ...made }; }
+            catch (error) { return { created: true, ...kept, ...how, opened: false, openError: `${(error as Error).message}. It is made: open it with open_bot.`, ...made }; }
           });
         },
       }),

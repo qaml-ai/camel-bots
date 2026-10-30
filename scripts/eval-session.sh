@@ -48,9 +48,14 @@ start() {
   mkdir -p $dir $logs
   chmod 700 $dir
   # The key: the eval tenant's operator token, straight into a 0600 file.
-  ( cd $run_repo && source infra/config.sh && umask 077 && \
+  if ! ( cd $run_repo && source infra/config.sh && umask 077 && \
     aws --region "$REGION" secretsmanager get-secret-value --secret-id "$SECRET_PREFIX/operator-token/$tenant" \
-      --query SecretString --output text > $key.tmp ) && mv $key.tmp $key && chmod 600 $key
+      --query SecretString --output text > $key.tmp ); then
+    rm -f $key.tmp
+    echo "could not read the eval key: use AWS credentials that can read camelRun's Secrets Manager (AWS_PROFILE=…); no tunnels started" >&2
+    exit 1
+  fi
+  mv $key.tmp $key && chmod 600 $key
   echo "key file ready ($key)"
   : > $urls
   for port in $ports; do

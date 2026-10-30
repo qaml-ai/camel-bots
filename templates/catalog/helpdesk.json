@@ -1,0 +1,8 @@
+{
+  "id": "helpdesk",
+  "title": "AI help desk",
+  "summary": "Answers members' questions from the staff's notes (a form, imports from #rules or #faq that stay in sync, a file), in help channels and when mentioned, with its source under each answer, \"I don't know\" instead of guessing, ratings, Ask the staff (a help requests channel or a ticket), and the questions it couldn't answer for staff to teach it.",
+  "needs": [],
+  "kind": "module",
+  "order": 78
+}

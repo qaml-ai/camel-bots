@@ -1,0 +1,8 @@
+{
+  "id": "dice",
+  "title": "Dice",
+  "summary": "Dice rolls with notation (2d6+3, 4d6kh3, adv), coin flips and random picks, each with a do-again button.",
+  "needs": [],
+  "kind": "module",
+  "order": 68
+}

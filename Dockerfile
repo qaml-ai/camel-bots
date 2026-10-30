@@ -61,6 +61,8 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 COPY src ./src
+# Templates: code camel-builder copies into new bots (src/templates/assemble.ts reads them).
+COPY templates ./templates
 COPY migrations ./migrations
 # Maintenance scripts (scripts/release.ts, ...), run in a task with ECS Exec: they use the task's own
 # environment (DATABASE_URL, CAMELRUN_API_KEY). See infra/terraform/README.md, "Maintenance scripts".

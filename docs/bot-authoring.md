@@ -8,7 +8,7 @@ Values go in `?` parameters, never in the text. Await each call before the next:
 ## How events and your writes fit together
 
 - Each handler run is one event, and all its SQL one unit: saved when the handler returns, none when it throws.
-  Transactions don't nest.
+  Transactions nest (savepoints).
 - Messages reach a bot only with a `message` handler. In its channels it gets every message; one answering only when
   addressed sets `messageEvents: "addressed"` and gets only those (`mentionsBot`: its mention, name or prefix, a reply
   to it, a DM). A server's staff can add it to every channel and thread there its app can view.

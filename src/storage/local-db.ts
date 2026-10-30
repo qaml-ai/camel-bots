@@ -40,6 +40,10 @@ export interface Position { seq: number; hash: Uint8Array }
 /** The table in each bot's database of the events (inbox keys, agent turns) delivered to it, kept 30 days. */
 const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
 const DELIVERIES_KEPT_MS = 30 * 24 * 3600_000;
+/** How deep a bot's transactions nest (lib/core runs each module's part of an event in one, and modules nest theirs). */
+const MAX_TRANSACTIONS = 16;
+/** Why an event whose transactions ended out of order can only abort: what it wrote may be in the wrong one. */
+const OUT_OF_ORDER = "ctx.sql: a transaction ended out of order (two ran side by side, or one wasn't awaited), so this event's writes are undone: run transactions one after another, each awaited";
 
 interface EventState {
   steps: Step[];
@@ -47,8 +51,11 @@ interface EventState {
   session?: Session;
   /** sqlite_sequence as the event began, to see whether AUTOINCREMENT counters moved. */
   sequences: string;
-  /** The bot's open transaction (a savepoint), and how many steps there were when it began. */
-  transaction?: { mark: number };
+  /**
+   * The bot's open transactions (savepoints), outermost first: how many steps there were when each began. A nested one
+   * is a savepoint inside the one around it, so its rollback undoes only its own writes.
+   */
+  transactions: number[];
   /** Set once SQLite rolled the event's transaction back by itself (an interrupt, a full disk): it can only abort. */
   broken?: Error;
 }
@@ -126,7 +133,7 @@ export class LocalDatabase {
   begin() {
     if (this.event) throw new Error("An event is already open");
     this.open.trusted(db => db.exec("begin immediate"));
-    this.event = { steps: [], sequences: this.sequences(), session: this.open.db.createSession() };
+    this.event = { steps: [], sequences: this.sequences(), session: this.open.db.createSession(), transactions: [] };
   }
 
   /**
@@ -139,7 +146,7 @@ export class LocalDatabase {
     const event = this.current();
     // A transaction the handler left open is rolled back, as closing a connection would; the delivery is written after,
     // so that rollback never takes it.
-    if (event.transaction) this.undo(event);
+    while (event.transactions.length) this.undo(event);
     // The handler's run of row changes ends here, before the delivery's row: whether it holds rows is whether the
     // handler wrote. A schema change alone, an AUTOINCREMENT counter, or rows changed back aren't rows changed. With a
     // delivery, its row is a step of its own after them (as around a schema change), which replay applies in order: the
@@ -236,34 +243,53 @@ export class LocalDatabase {
     });
   }
 
-  beginTransaction() {
+  /** A transaction, or one inside the open one (a nested savepoint): its depth (1 the outermost), 16 at most. */
+  beginTransaction(): number {
     const event = this.current();
-    if (event.transaction) throw new Error("A transaction is already open");
+    if (event.transactions.length >= MAX_TRANSACTIONS) throw new Error(`Transactions nest ${MAX_TRANSACTIONS} deep at most`);
     this.cut(event);
-    this.open.trusted(db => db.exec("savepoint bot_transaction"));
-    event.transaction = { mark: event.steps.length };
+    this.open.trusted(db => db.exec(`savepoint bot_transaction_${event.transactions.length}`));
+    event.transactions.push(event.steps.length);
     event.session = this.open.db.createSession();
+    return event.transactions.length;
   }
 
-  commitTransaction() {
+  /**
+   * The transaction at `depth` (the innermost when left out) ends: its writes join the one around it (or the event's).
+   * Only the innermost can: another depth means they ended out of order, and the event can only abort.
+   */
+  commitTransaction(depth?: number) {
     const event = this.current();
-    if (!event.transaction) throw new Error("No transaction is open");
-    this.open.trusted(db => db.exec("release bot_transaction"));
-    event.transaction = undefined;
+    if (!event.transactions.length && depth === undefined) throw new Error("No transaction is open");
+    if (depth !== undefined && (depth < 1 || depth !== event.transactions.length)) this.outOfOrder(event);
+    this.open.trusted(db => db.exec(`release bot_transaction_${event.transactions.length - 1}`));
+    event.transactions.pop();
   }
 
-  rollbackTransaction() {
+  /**
+   * Undo the transaction at `depth` (the innermost when left out), with any still open inside it. One already undone
+   * (by one around it) means what it wrote since went elsewhere: the event can only abort.
+   */
+  rollbackTransaction(depth?: number) {
     const event = this.current();
-    if (!event.transaction) throw new Error("No transaction is open");
-    this.undo(event);
+    if (!event.transactions.length && depth === undefined) throw new Error("No transaction is open");
+    const level = depth ?? event.transactions.length;
+    if (level < 1 || level > event.transactions.length) this.outOfOrder(event);
+    while (event.transactions.length >= level) this.undo(event);
   }
 
+  private outOfOrder(event: EventState): never {
+    event.broken = new SqlRefused(OUT_OF_ORDER);
+    throw event.broken;
+  }
+
+  /** Undo the innermost open transaction: its rows, its schema changes and its log steps. */
   private undo(event: EventState) {
     event.session?.close();
-    this.open.trusted(db => db.exec("rollback to bot_transaction; release bot_transaction"));
+    const depth = event.transactions.length - 1;
+    this.open.trusted(db => db.exec(`rollback to bot_transaction_${depth}; release bot_transaction_${depth}`));
     // Schema changes made inside it are undone too.
-    event.steps.length = event.transaction!.mark;
-    event.transaction = undefined;
+    event.steps.length = event.transactions.pop()!;
     event.session = this.open.db.createSession();
   }
 

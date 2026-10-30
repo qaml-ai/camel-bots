@@ -1,0 +1,152 @@
+# Templates
+
+Code camel-builder copies into a new bot and then changes to fit what the person asked. Most published bots are a
+common kind, and many are several at once (an "all-in-one" bot), so templates are modules that compose: every bot gets
+`lib/core/`, plus `lib/<module>/` for each feature, put together by a short `bot.ts`:
+
+```ts
+const bot = compose([leveling, custom]);
+export const manifest = bot.manifest satisfies Manifest;
+export default bot.handlers satisfies Bot;
+export const tools = bot.tools satisfies Tools;
+```
+
+Once copied, the code is the bot's own: there is no shared live library, and the builder edits it freely.
+`src/templates/assemble.ts` does the copying: `assembleTemplate(ids)` makes a new bot (files, bot.ts, a NOTES.md
+section); `addModules(files, ids)` adds modules to one, never overwriting a file that differs. camel-builder's
+`use_template` tool (and `create_bot`'s `templates`) writes them into a bot's draft (`src/templates/draft.ts`); its
+description is this catalog's summaries, and BUILDER_TEMPLATES=off takes it out.
+
+## Layout
+
+- `catalog/<id>.json`: one file per module or combo (each template owns its entry): `id`, `title`, `summary` (one line, for the builder's tool
+  description), `needs` (modules it needs), `kind` (`module` or `combo`), `modules` (a combo's), `order` (its place in
+  compose's list, lower first), `offered` (`false`: not reviewed yet, so the builder is not told of it: it is not in
+  `use_template`'s description or list, and `create_bot` and `use_template` refuse it; `assembleTemplate` and the
+  tests still use it). Remove the flag when the module is reviewed.
+- `lib/core/`: copied into every bot. Its README.md is the API modules are written against.
+- `lib/<id>/`: one module. `index.ts` default-exports it (`defineModule`); `README.md` says what to change where.
+
+`lib/` is laid out as a bot's `lib/` is, so relative imports (`../core/index.ts`) are the same here and in a bot, and
+nothing is rewritten on the way. Templates are bot code, outside the repository's `npm run typecheck`: tests check each
+assembled bot with the real pipeline, and `npx tsc -p templates` checks them in place with the bot check's options.
+
+## Adding a module: the checklist
+
+1. **A folder** `lib/<id>/`, the id 1-16 lowercase letters, digits and `-`. `index.ts`:
+   `export default defineModule({ id, title, description, ... })`. Short files, one job each (leveling: settings,
+   store, earn, rewards, views, admin).
+2. **Commands** in the module's own `group` (`group: "level"`): a name is unique within its group, so `mod setup`
+   and `verify setup` can both be (`event.group` says which; compose refuses one group and name in two modules).
+   Staff ones with `requires`, private ones `ephemeral`. Keep the command text small: names, descriptions, options and
+   choices of every module add up to Discord's 8,000 characters, and an all-in-one bot composes eight or more modules.
+   Aim for 600 characters a module (leveling: 386); the catalog test prints each entry's.
+3. **customIds** start `<id>:` and stay under 60 characters (camel prefixes them); carry state in them
+   (`leveling:top:2`). Modals are named `<id>-…`.
+4. **Tables** named `<id>_…`, made by `migrations` (append-only: never edit or reorder one that shipped; add an
+   `alter table`). Every table has a primary key, `guild_id` first (one database serves all of a bot's servers); Discord
+   ids are TEXT; values go in `?` parameters.
+5. **Settings** in a `settings.ts` (`as const satisfies Settings`), read with `await core.settings(guild)`. A channel the
+   module posts in is a `channel` setting; staff change it in /settings.
+6. **Posting** to a channel a server chose goes through `core.post({ guild, channel, purpose }, message)`, never
+   `ctx.discord.send`: it counts refusals, stops, and shows the problem in /settings. Answering the event is `ctx.reply`.
+7. **Later and bulk work**: `core.timers.set` for anything at a time (never `ctx.schedule`: a bot has 200 alarms and
+   25 schedules in all; `sooner: true` for a debounce; a Date for a deadline, as a number over a year throws); a
+   `sweep` hook for hourly tidying (never a manifest schedule of its own); `core.queue.add` with a `job` handler for
+   actions on many members or under a cap (DMs, roles, moderation, deletes). Each timer handler does one short thing:
+   an alarm starts due timers for 8 s, then the rest wait a second. A loop that may run long checks `core.timeLeft()`
+   and `core.callsLeft()` (an event makes 1,000 platform calls at most, and past that every write is undone), stops
+   early, and goes on from a timer.
+8. **The message handler is the hot path**: a bot's events run one at a time across all its servers. Core costs two
+   queries per message; add at most one or two, and no Discord call unless acting on the message. Return `STOP` only
+   when later modules must not see it (it was deleted). A module that answers skips `event.message.forOtherBot`; one
+   that acts only on messages addressed to the bot sets `messageEvents: "addressed"` in its manifest (compose skips it
+   for the rest, and the whole bot asks for only those when every such module does); a passive one (XP, logs) says in a
+   comment why it reads them all.
+9. **Who may**: commands use `requires`; staff buttons and selects (which have no `requires`) check
+   `core.isStaff(guild, user, roles?)` and set `staff: true` on the module; acting on a member checks
+   `core.mayActOn(guild, actor, target, verb)` first. Read members with `core.member(guild, user)` (once per event for
+   every module; no manifest flag), not ctx.discord.fetchMember.
+10. **Flags** the module uses in its `manifest` (`roles`, `messages`, `moderation`, …). compose ORs them and sets the
+    flags a handler needs (`reactions` for a `reaction` handler). On the module: `staff`, `timezone` (it reads
+    `core.timezone`: General shows the server's zone) and `firstAgent` (its agent is the voice persona; one module).
+11. **Other modules**: never import their files. Tell them with `core.emit(name, data)`, listen with `on: { name }`,
+    read them with `core.module(id)` (an `api(ctx, core)` you declare for yours), and add your events, answers and api
+    to `lib/core/events.ts`, the one place they are typed. Shared state is core's: raid mode (`core.raid`), the time
+    zone and the staff roles. React to settings with `settingsChanged`, to /settings' Recheck with `recheck`.
+12. **No state at the top level**: no `let`, `var` or empty `[]`, `{}`, `Map`, `Set` (each event is a fresh sandbox, and
+    draft-lint warns). Constants are fine.
+13. **README.md**: what it does, its commands, settings and tables, and where to change what. The builder reads it.
+14. **catalog/<id>.json**: its entry, with `order` (moderation and filters early, since they can STOP; leveling 50; AI chat
+    late).
+15. **Size**: a module's own bundle (its bot's bundle less core alone's) aims for its tier in docs/templates/seams.md
+    (90, 60 or 45 KB) and may reach 1.5 times it with only must-haves left; moderation, the flagship, has 190 KB. The
+    commonest all-in-one leaves 64 KB of the 1 MB limit for the bot's own code. `tests/templates.test.ts` checks it and
+    prints each.
+16. **Tests** in `tests/templates-<id>.test.ts`, with `tests/template-harness.ts` (below). `tests/templates.test.ts`
+    already checks every catalog entry (bundle, typecheck, draft-lint: no problems and no warnings; command limits;
+    typecheck time; the bundle budget). draft-lint judges each module apart: its `message` handler (and the functions
+    it calls) checks `forOtherBot` or `mentionsBot` if it answers, unless it is a filter (deletes, or returns `STOP`)
+    or its manifest says `messageEvents: "addressed"`; its bans, kicks, timeouts and role changes need a `requires` or
+    `core.isStaff` in its own folder (core's /settings covers no one). Write the spec's acceptance scenarios as tests.
+
+## Testing a module
+
+`TemplateRig` runs a bot through the real runtime as a preview does (v8-exec, Discord recorded and checked as live,
+the database as live keeps it). Ada owns both test servers; Bo and Cy are members. `tests/templates-core.test.ts` uses
+every part.
+
+```ts
+const rig = await TemplateRig.start(["tickets"], pool);   // catalog ids, or a bot's files
+try {
+  const run = await rig.command("ticket panel");          // a name, or "group name"
+  const id = rig.lastMessageId(run);
+  await rig.click("tickets:open:support", { messageId: id, user: { id: IDS.bo, name: "Bo" } });
+} finally { rig.close(); }
+```
+
+- **Events**: `message(text, { user, channel, mentionsBot, fromBot, forOtherBot, replyTo })`, `command(name, options,
+  { user, channel, guild, permissions })`, `click(customId, { messageId, values, modal, fields, user })`,
+  `member("join" | "leave", { user })`, `agent({ key, text, phase, error, data })` (a turn ending), `tool(name, args,
+  { user, agent })` (`outcome.result` is its return), `speech(text, { user, addressed })`, `voiceChange("join" |
+  "leave" | "move", { user, channel })`, `alarm()` (core's timer, at its time), `schedule("core:sweep")`.
+- **What it did**: each returns a `Run`: `outcome` (ok, error, logs), `actions` (replies, sends, edits, what Discord
+  would be asked), `calls` (every ctx.discord call), `sql`, `logs`, `agentSends` (`ctx.agent().send`) and `voice`
+  (`ctx.voice` calls). `rig.agentSends` keeps them all. `textOf`, `components` and `lastMessage` read messages.
+- **As Discord does**: a command with `requires` is refused Bo and Cy without the `permissions` given (`outcome.reason`
+  "refused", nothing ran); with the manifest's `messageEvents: "addressed"`, a message that isn't addressed is never
+  delivered ("not_delivered"). `getServer`'s owner is Ada.
+- **Discord saying no**: `rig.refuse.set(channel, text)` for sends, `rig.refuseRoles.set(role, text)`, and
+  `rig.refusals.set("kick", text)` for any ctx.discord method (or `"kick:<user>"`, `"addRole:<role>"`), and
+  `"agent.send"` for agents. Use camel-bots' words: "slow down: …" is a cap, "rate limited … (try it again later)" a
+  backlog.
+- **The server**: `rig.roles` (who holds which role), `rig.history` and `rig.addHistory(channel, text)` (what
+  fetchMessages reads back), `rig.inVoice` (who is in which voice channel), `rig.ai` and `rig.decide` (the AI's
+  answers), `rig.query` and `rig.exec` on the bot's database between events, `rig.update(files)` for a new version.
+- **Size**: `bundleSize(ids, pool)` and `BUNDLE_BUDGET`; `checkBot(files, { pool })` is camel-builder's check, timed.
+
+## What a composed bot costs
+
+Measured on this machine (tests/templates.test.ts prints them): typecheck in a worker, cold (new worker) and warm.
+
+| Bot | Files | Code | Bundle | Typecheck cold / warm | Command characters |
+|---|---|---|---|---|---|
+| core alone | 24 | 145 KB | 77 KB | 0.57 s / 0.17 s | 156 of 8,000 |
+| core + leveling | 33 | 159 KB | 94 KB | 0.58 s / 0.17 s | 592 of 8,000 |
+| core + tickets | 34 | 171 KB | 101 KB | 0.59 s / 0.18 s | 394 of 8,000 |
+| core + welcome | 32 | 157 KB | 90 KB | 0.59 s / 0.17 s | 389 of 8,000 |
+| core + moderation | 36 | 189 KB | 112 KB | 0.60 s / 0.19 s | 721 of 8,000 |
+| every module at once (before the full builds) | | | 184 KB (35% of the old 512 KB) | 0.15 s warm | |
+
+Core v2 (the bus, raid mode, the time helpers, failures, the General page) added 20 KB to every bot's bundle and no
+measurable typecheck time (warm, before and after: core 0.12/0.09 s, the four modules at once 0.16/0.15 s). A bundle
+is parsed again by every event, at about 1.5 ms of CPU per 100 KB on this machine: a 400 KB bot spends about 12 ms of
+its 2 s.
+
+`satisfies` in bot.ts costs about 10 ms of a typecheck. The check's limits: 15 s, 384 MB, 2 workers a node.
+
+A message event in a core + leveling bot runs three queries (core's migration check, the server's settings, leveling's
+XP upsert) and no Discord call, unless someone levels up. Each module's part runs in its own savepoint, which costs two
+ctx calls more and no query. With moderation first, a clean message runs four (its
+repeats row) and one `ctx.decide` (its AI check), and no Discord call unless a rule catches it. With hearBots set by any module, every module's message
+handler gets bots' messages too (`event.message.fromBot`): skip them unless the module wants them.

@@ -764,7 +764,11 @@ declare module "camel-bots" {
     exec(sql: string, ...params: Array<SqlValue | boolean>): Promise<{ changes: number; lastInsertRowid: number | null }>;
     /** Rows of one statement; name their shape: `query<{ name: string; points: number }>(...)`. */
     query<T extends object = SqlRow>(sql: string, ...params: Array<SqlValue | boolean>): Promise<T[]>;
-    /** All or nothing: a throw inside rolls back what `fn` wrote. One at a time; no nesting. */
+    /**
+     * All or nothing: a throw inside rolls back what `fn` wrote. One inside another is a savepoint: its throw undoes
+     * only its own writes (16 deep at most). Run them one after another, each awaited: two side by side (Promise.all)
+     * are refused, and one left running past the one around it fails the event.
+     */
     transaction<T>(fn: (sql: Sql) => Promise<T>): Promise<T>;
   }
 
@@ -986,7 +990,7 @@ declare module "camel-bots" {
   export interface DiscordMessages {
     /** Post in one of the bot's channels (or the event's). */
     send(channel: Snowflake, message: Message): Promise<{ id: Snowflake }>;
-    /** Edit one of the bot's own messages (anyone else's throws): on a component's event, `edit(event.message.id, …)` updates its message. */
+    /** Edit one of the bot's own messages (anyone else's throws): on a component's event, `edit(event.message.id, …)` updates its message. `ephemeral` is ignored: a message stays as private as it was sent. */
     edit(messageId: Snowflake, message: Message, channel?: Snowflake): Promise<void>;
     /**
      * Delete one of the bot's own messages: `delete(event.message.id)` removes a component's message. Anyone else's,
@@ -1101,7 +1105,7 @@ declare module "camel-bots" {
 
   /** ctx.discord's moderation (kick, ban, timeout, nicknames), roles and a member's permissions. */
   export interface DiscordMembers {
-    // Moderation needs `moderation: true`, roles `roles: true` (listRoles and fetchMember either). Only in the bot's
+    // Moderation needs `moderation: true`, roles `roles: true` (listRoles either; fetchMember nothing). Only in the bot's
     // servers (`event.guild`), and as Discord's role hierarchy allows: its app's highest role must be above the
     // member's (and above any role it gives, takes or edits), and nobody can act on the server's owner. 30 a minute
     // per bot; each is in the server's audit log as "camel bot <name> (<id>): <reason>" and in the bot's logs, and a
@@ -1137,7 +1141,10 @@ declare module "camel-bots" {
     deleteRole(role: Snowflake): Promise<void>;
     /** The server's roles, highest first (@everyone, whose id is the server's, last). */
     listRoles(guild: Snowflake): Promise<GuildRole[]>;
-    /** A member's roles and when they joined; null when they aren't in the server. */
+    /**
+     * A member's roles and when they joined; null when they aren't in the server. Needs nothing in the manifest (no
+     * permission, no Server Members intent): a staff check by role (`roles.some(…)`) asks servers for nothing.
+     */
     fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
     /**
      * A member's permissions by name, in the server or in one of its `channel`s (its overwrites applied; a thread's

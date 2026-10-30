@@ -38,7 +38,7 @@ test("an event's writes are durable once commitEvent resolves, and a new owner s
   assert.equal(dump(file(b.dir, "counter")), dump(file(a.dir, "counter")));
 });
 
-test("savepoints: a bot's rollback undoes its rows and schema changes; commit keeps them", async () => {
+test("savepoints: a bot's rollback undoes its rows and schema changes; commit keeps them; nested ones undo only their own", async () => {
   const { a, b, takeover } = await single();
   const db = await a.store.open("bot");
   await event(db, async () => {
@@ -53,16 +53,59 @@ test("savepoints: a bot's rollback undoes its rows and schema changes; commit ke
     await db.exec("create table kept (id integer primary key)");
     await db.commit();
     await assert.rejects(db.commit(), /No transaction is open/);
+    // Nested: an inner rollback undoes only the inner writes; an outer rollback undoes an inner commit too.
     await db.begin();
-    await assert.rejects(db.begin(), /already open/);
-    // Left open: rolled back at the event's end.
+    await db.exec("insert into t (v) values ('outer kept')");
+    await db.begin();
+    await db.exec("insert into t (v) values ('inner rolled back')");
+    await db.exec("create table inner_gone (id integer primary key)");
+    await db.rollback();
+    await db.begin();
+    await db.exec("insert into t (v) values ('inner kept')");
+    await db.commit();
+    await db.exec("insert into t (v) values ('outer after')");
+    await db.commit();
+    await db.begin();
+    await db.begin();
+    await db.exec("insert into t (v) values ('inner of rolled back')");
+    await db.commit();
+    await db.rollback();
+    // By depth: rolling back the outer one undoes the one inside it too.
+    assert.equal(await db.begin(), 1);
+    assert.equal(await db.begin(), 2);
+    await db.exec("insert into t (v) values ('inner of outer rolled back')");
+    await db.rollback(1);
+    for (let depth = 1; depth <= 16; depth++) assert.equal(await db.begin(), depth);
+    await assert.rejects(db.begin(), /nest 16 deep at most/);
+    // Left open (all sixteen): rolled back at the event's end.
     await db.exec("insert into t (v) values ('left open')");
   });
   const local = dump(file(a.dir, "bot"));
   assert.match(local, /kept/);
-  assert.doesNotMatch(local, /rolled back|left open|"gone"/);
+  assert.match(local, /outer kept[\s\S]*inner kept[\s\S]*outer after/);
+  assert.doesNotMatch(local, /rolled back|left open|"gone"|inner_gone|inner of rolled back|inner of outer/);
   await takeover("bot");
   assert.equal(dump(file(b.dir, "bot")), local);
+});
+
+test("transactions ended out of order (by depth: not the innermost, or one already undone) fail the event: it can only abort", async () => {
+  const { a } = await single();
+  const db = await a.store.open("bot");
+  await event(db, async () => {
+    await db.exec("create table t (id integer primary key, v text)");
+  });
+  for (const misuse of [
+    async () => { await db.begin(); await db.begin(); await db.commit(1); },
+    async () => { await db.begin(); await db.begin(); await db.rollback(1); await db.rollback(2); },
+  ]) {
+    await assert.rejects(event(db, async () => {
+      await db.exec("insert into t (v) values ('lost')");
+      await misuse().catch(error => assert.match(String(error), /ended out of order/));
+      // Every later statement says so too, and the event can't commit.
+      await db.exec("insert into t (v) values ('after')");
+    }), /ended out of order/);
+  }
+  assert.doesNotMatch(dump(file(a.dir, "bot")), /lost|after/);
 });
 
 test("schema changes, triggers, foreign key actions and AUTOINCREMENT counters replay exactly", async () => {

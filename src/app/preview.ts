@@ -55,12 +55,13 @@ export type PreviewHistory = (channel: Snowflake, options: FetchOptions & { limi
 export const PREVIEW_ROLES: readonly GuildRole[] = Object.freeze([
   { id: "100000000000000011", name: "Moderator", color: 0x3498db, position: 2, hoist: true, mentionable: true, managed: false, permissions: ["manageMessages", "manageNicknames", "kick", "ban", "timeout"] },
   { id: "100000000000000012", name: "Member", color: 0, position: 1, hoist: false, mentionable: false, managed: false, permissions: [] },
-  // PREVIEW_EVAL_ROLES=1, for scripts/builder-eval.ts only (its greeter task): the colour roles its person says their
-  // server has. Read once, at load; production never sets it.
+  // PREVIEW_EVAL_ROLES=1, for scripts/builder-eval.ts only: the roles its tasks' people say their server has (greeter's
+  // colours, tcustom's Booster). Read once, at load; production never sets it.
   ...(process.env.PREVIEW_EVAL_ROLES === "1" ? [
     { id: "100000000000000013", name: "red", color: 0xe74c3c, position: 3, hoist: false, mentionable: false, managed: false, permissions: [] },
     { id: "100000000000000014", name: "blue", color: 0x3498db, position: 4, hoist: false, mentionable: false, managed: false, permissions: [] },
     { id: "100000000000000015", name: "green", color: 0x2ecc71, position: 5, hoist: false, mentionable: false, managed: false, permissions: [] },
+    { id: "100000000000000016", name: "Booster", color: 0xf47fff, position: 6, hoist: false, mentionable: false, managed: false, permissions: [] },
   ] : []),
 ]);
 
@@ -95,6 +96,8 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly manifest: PreviewManifest;
   /** The test server's people (the person, Alex and Sam): what listMembers gives. */
   private readonly people: Array<{ id: Snowflake; name: string }>;
+  /** Who owns the test server: the person (`owner`), whoever the event is from; else the first of its people. */
+  private readonly owner: Snowflake | null;
   private readonly history: PreviewHistory | null;
   /** What notes call the test channel's channels and people (`#try`, `Alex`), and the channels made in this event. */
   private readonly labels: Map<Snowflake, string>;
@@ -121,6 +124,8 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly ownApp: boolean;
   constructor(event: BotEvent, options: {
     manifest?: PreviewManifest; history?: PreviewHistory; labels?: Record<Snowflake, string>; people?: Array<{ id: Snowflake; name: string }>;
+    /** The person whose preview it is: the test server's owner, in Alex's and Sam's events too. */
+    owner?: Snowflake;
     live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>; sent?: (messageId: Snowflake) => Promise<boolean>;
     warn?: (message: string) => void;
     /** A shared-app bot's name line (src/discord/dm-line.ts): its DMs keep room for it, as live. */
@@ -157,6 +162,7 @@ export class RecordingDiscordHost implements DiscordHost {
     for (const [user, roles] of Object.entries(state?.members ?? {})) this.memberRoles.set(user, new Set(roles));
     const people = options.people ?? [];
     this.people = event.user && event.user.name && !people.some(p => p.id === event.user!.id) ? [{ id: event.user.id, name: event.user.name }, ...people] : people;
+    this.owner = options.owner ?? this.people[0]?.id ?? null;
     // As live: through someone's own install (a `userInstall` command), every call but answering is refused.
     if (inUserContext(event)) return answeringOnly(this, ["keep", "voiceNote"]);
   }
@@ -711,7 +717,6 @@ export class RecordingDiscordHost implements DiscordHost {
 
   /** A test person (or anyone): in the server a month, with the roles the bot gave them. */
   async fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember> {
-    requireCapability(this.manifest, ["roles", "moderation"], "fetchMember");
     snowflake(guild, "guild");
     const id = snowflake(user, "user");
     return { id, name: this.person(id), avatar: avatarUrl({ id }), bot: false, roles: this.rolesOf(id), joinedAt: Date.now() - 30 * 86_400_000 };
@@ -728,7 +733,8 @@ export class RecordingDiscordHost implements DiscordHost {
     if (channel !== null && channel !== undefined && !this.channelType(snowflake(channel, "channel"))) {
       throw new HostError(`that channel doesn't exist: ${channel} isn't a channel of the test server (#try, #general, voice channels Lounge and Games, or one the bot made)`);
     }
-    const owner = this.people[0]?.id;
+    // The person owns the test server in Alex's and Sam's events too (`this.owner`): their event's user comes first among the people.
+    const owner = this.owner;
     const roles = [...PREVIEW_ROLES, ...this.roles].filter(role => this.rolesOf(id).includes(role.id));
     const has = new Set<CommandPermission>([...PREVIEW_EVERYONE, ...roles.flatMap(role => role.permissions)]);
     if (id === owner || has.has("administrator")) return [...COMMAND_PERMISSIONS];
@@ -747,7 +753,9 @@ export class RecordingDiscordHost implements DiscordHost {
     const id = guild === undefined || guild === null ? (this.event.guild ?? "") : snowflake(guild, "guild");
     if (!id) throw new HostError("ctx.discord.getServer: pass the server (this event has none)");
     const systemChannel = [...this.labels.keys()].find(channel => this.testChannel(channel)) ?? this.event.channel ?? null;
-    return { id, name: "Test server", icon: null, owner: this.people[0]?.id ?? id, members: this.people.length, online: this.people.length, boosts: 0, level: 0, systemChannel, createdAt: Date.now() - 365 * 86_400_000 };
+    // Its owner counts as a member when the event is someone else's (their name isn't known here).
+    const members = this.people.length + (this.owner && !this.people.some(p => p.id === this.owner) ? 1 : 0);
+    return { id, name: "Test server", icon: null, owner: this.owner ?? id, members, online: members, boosts: 0, level: 0, systemChannel, createdAt: Date.now() - 365 * 86_400_000 };
   }
 
   /** The test server's people, by id, as Discord pages them. */
@@ -774,7 +782,7 @@ export class RecordingDiscordHost implements DiscordHost {
     requireCapability(this.manifest, "invites", "listInvites");
     if (guild !== undefined && guild !== null) snowflake(guild, "guild");
     const now = Date.now();
-    return [{ code: "testinv", inviter: this.people[0]?.id ?? null, channel: this.event.channel ?? null, uses: 2, maxUses: 0, expiresAt: null, createdAt: now - 7 * 86_400_000 }];
+    return [{ code: "testinv", inviter: this.owner, channel: this.event.channel ?? null, uses: 2, maxUses: 0, expiresAt: null, createdAt: now - 7 * 86_400_000 }];
   }
 
   /** Described, never done: the member moved to one of the test server's voice channels, or disconnected. */

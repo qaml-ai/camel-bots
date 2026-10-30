@@ -255,9 +255,10 @@ export class BotDatabase implements BotStorage, BotSql {
 
   exec(sql: string, params: SqlValue[] = []): Promise<{ changes: number; lastInsertRowid: number | null }> { return this.call("exec", sql, params); }
   query(sql: string, params: SqlValue[] = []): Promise<SqlRow[]> { return this.call("query", sql, params); }
-  begin(): Promise<void> { return this.call("beginTransaction"); }
-  commit(): Promise<void> { return this.call("commitTransaction"); }
-  rollback(): Promise<void> { return this.call("rollbackTransaction"); }
+  /** A transaction (nested in the open one): its depth, which commit and rollback name. */
+  begin(): Promise<number> { return this.call("beginTransaction"); }
+  commit(depth?: number): Promise<void> { return this.call("commitTransaction", depth); }
+  rollback(depth?: number): Promise<void> { return this.call("rollbackTransaction", depth); }
 
   /**
    * Write a snapshot to object storage and drop the log records it covers. The worker takes the copy (`VACUUM INTO`,

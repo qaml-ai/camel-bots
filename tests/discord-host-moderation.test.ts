@@ -122,7 +122,7 @@ const refused = (pattern: RegExp) => (e: unknown) => e instanceof HostError && p
 const writes = () => fake.requests.filter((r) => r.method !== "GET");
 const reason = (r: RecordedRequest) => decodeURIComponent(String(r.headers["x-audit-log-reason"]));
 
-test("without the manifest's capability nothing reaches Discord: moderation for kicks and bans, roles for roles, either to read them", async () => {
+test("without the manifest's capability nothing reaches Discord: moderation for kicks and bans, roles for roles, either to list roles; one member needs none", async () => {
   const none = host(messageEvent(), { capabilities: { channels: true } });
   await assert.rejects(none.kick(GUILD, BO, {}), refused(/kick needs `moderation: true` in the bot's manifest/));
   await assert.rejects(none.ban(GUILD, BO, {}), refused(/moderation: true/));
@@ -130,14 +130,13 @@ test("without the manifest's capability nothing reaches Discord: moderation for 
   await assert.rejects(none.addRole(GUILD, BO, STAFF, {}), refused(/addRole needs `roles: true`/));
   await assert.rejects(none.createRole({ name: "x" }), refused(/roles: true/));
   await assert.rejects(none.listRoles(GUILD), refused(/listRoles needs `roles: true` or `moderation: true`/));
-  await assert.rejects(none.fetchMember(GUILD, ANA), refused(/`roles: true` or `moderation: true`/));
   // Overwrites need both channels and roles.
   await assert.rejects(host(messageEvent(), { capabilities: { roles: true } }).setPermissions(BOUND, { user: ANA }, null), refused(/setPermissions needs `channels: true`/));
   await assert.rejects(none.setPermissions(BOUND, { user: ANA }, null), refused(/setPermissions needs `roles: true`/));
   assert.equal(fake.requests.length, 0);
-  // Either capability reads roles and members.
+  // Either capability lists roles. One member needs no capability (Discord asks no permission or intent for it).
   assert.equal((await host(messageEvent(), { capabilities: { moderation: true } }).listRoles(GUILD)).length, 3);
-  assert.ok(await host(messageEvent(), { capabilities: { roles: true } }).fetchMember(GUILD, ANA));
+  assert.deepEqual((await host(messageEvent(), { capabilities: {} }).fetchMember(GUILD, BO))?.roles, [STAFF]);
 });
 
 test("kick, ban, unban and timeout: Discord's calls, the bot and its reason in the audit log, and its logs", async () => {

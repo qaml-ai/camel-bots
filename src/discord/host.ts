@@ -1701,8 +1701,11 @@ export class DiscordBotHost implements DiscordHost {
     return roles.map(guildRole).sort((a, b) => b.position - a.position);
   }
 
+  /**
+   * One member: needs no manifest flag. Discord asks no permission or privileged intent for Get Guild Member (only
+   * listing members needs the Server Members intent), and anyone in the server sees the same roles and join date.
+   */
   async fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null> {
-    requireCapability(this.#capabilities, ["roles", "moderation"], "fetchMember");
     const where = await this.#guild(guild);
     const member = snowflake(user, "user");
     this.#take();

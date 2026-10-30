@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { S3Client } from "@aws-sdk/client-s3";
-import { builderThinking as thinkingLevel, builderWeb } from "../api/builder.ts";
+import { builderTemplates, builderThinking as thinkingLevel, builderWeb } from "../api/builder.ts";
 import { promptMode } from "../api/guides.ts";
 import { mailFromEnv } from "../api/mail.ts";
 import { bioTestFromEnv, breakerLimits, vaultFromEnv } from "../discord/index.ts";
@@ -155,7 +155,7 @@ const node = await createNode({
     ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
     gateway: shards(env.DISCORD_SHARDS),
   },
-  camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: Number(env.AI_DAILY_USD ?? 1), ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}), ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}), ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}), ...(builderThinking ? { builderThinking } : {}), builderPrompt, builderWeb: builderWeb(env.BUILDER_WEB), ...(env.BUILDER_DAILY_USD ? { builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD) } } : {}) },
+  camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: Number(env.AI_DAILY_USD ?? 1), ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}), ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}), ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}), ...(builderThinking ? { builderThinking } : {}), builderPrompt, builderWeb: builderWeb(env.BUILDER_WEB), builderTemplates: builderTemplates(env.BUILDER_TEMPLATES), ...(env.BUILDER_DAILY_USD ? { builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD) } } : {}) },
   // The web app's API, when PUBLIC_URL is set.
   ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET"),
     ...(env.BOT_JOURNEY_ENABLED === "true" ? { journey: {

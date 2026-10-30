@@ -1,0 +1,8 @@
+{
+  "id": "moderation",
+  "title": "Moderation",
+  "summary": "The server's rules in its own words: built-in checks (scam links, invites, slurs, flooding) and AI rules, each with its own response. Deletes and says why, strikes that climb timeouts and fade, staff cards with Undo, Time out, Kick and Ban, appeals, raid protection, /mod setup and /mod rules.",
+  "needs": [],
+  "kind": "module",
+  "order": 10
+}

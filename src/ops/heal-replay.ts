@@ -105,8 +105,8 @@ function replayHost(input: ReplayInput, event: BotEvent, slot: ReturnType<Sqlite
       exec: (sql, params) => slot.call("exec", sql, params),
       query: (sql, params) => slot.call("query", sql, params),
       begin: () => slot.call("beginTransaction"),
-      commit: () => slot.call("commitTransaction"),
-      rollback: () => slot.call("rollbackTransaction"),
+      commit: depth => slot.call("commitTransaction", depth),
+      rollback: depth => slot.call("rollbackTransaction", depth),
     },
     fetch: async (url, init) => {
       const method = (init.method ?? "GET").toUpperCase();

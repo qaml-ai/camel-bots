@@ -1,4 +1,4 @@
-// ctx.decide end to end: the moderation bot docs/guides.md teaches camel-builder ("Deciding with ctx.decide"), released
+// ctx.decide end to end: the moderation bot docs/guides.md once held, now examples/decide-moderation/bot.ts, released
 // on real Postgres, v8-exec and SQLite, with Discord faked at its HTTP boundary and camelRun's POST /v1/decisions faked
 // (tests/camelrun.ts: a noul is 0.97 when its state says "spam"). A message the decision model scores high is deleted
 // and logged to the mod log, a clean one is left; the cost is on the bot's day; a preview's logs show each answer's
@@ -22,17 +22,14 @@ const CHANNEL = "200000000000000001";
 const MOD_LOG = "200000000000000002";
 const USER = { id: "300000000000000001", name: "Ana" };
 
-/** The guide's moderation bot, as camel-builder would write it, with its mod log channel filled in. */
+/** The example moderation bot, as camel-builder would write it, with its mod log channel filled in. */
 function guideBot(): string {
-  const guide = readFileSync(new URL("../docs/guides.md", import.meta.url), "utf8");
-  const section = guide.split(/^## /m).find(part => part.startsWith("Deciding with ctx.decide"));
-  const code = /```ts\n([\s\S]*?)```/.exec(section ?? "")?.[1];
-  assert.ok(code, "the guide has a moderation bot");
+  const code = readFileSync(new URL("../examples/decide-moderation/bot.ts", import.meta.url), "utf8");
   assert.match(code, /<mod-log channel id>/);
   return code.replace("<mod-log channel id>", MOD_LOG);
 }
 
-test("the guide's moderation bot deletes a message the decision model scores high, logs it, and leaves a clean one; a preview shows the probabilities", { skip, timeout: 120_000 }, async () => {
+test("the example moderation bot deletes a message the decision model scores high, logs it, and leaves a clean one; a preview shows the probabilities", { skip, timeout: 120_000 }, async () => {
   const rest = await new FakeRest().start();
   rest.handler = req => (req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined);
   const camelRun = await fakeCamelRun();

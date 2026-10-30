@@ -37,6 +37,8 @@ await directory.setManifest("mochi1", {
     { name: "purge", description: "Mods only", requires: ["manageMessages"] },
     { name: "report", description: "Mods' form", requires: ["kick"], modal: { title: "Report", fields: [{ id: "x", label: "X" }] } },
     { name: "apply", description: "Apply", modal: "apply" },
+    { name: "setup", description: "Set up moderation", group: "mod" },
+    { name: "setup", description: "Set up verification", group: "verify" },
   ],
   modals: {
     apply: { title: "Apply", fields: [
@@ -257,6 +259,19 @@ test("unknown commands and missing subcommands get an immediate ephemeral answer
   const noSub = await post({ ...command("mochi", "x"), data: { name: "mochi", type: 1, options: [] } });
   assert.equal(noSub.body.type, 4);
   assert.equal(dispatched.length, 0);
+});
+
+test("a command in a group carries its group, so two groups' commands of one name are told apart", async () => {
+  const interaction = { ...command("mochi", "x"), data: { id: "600000000000000001", name: "mochi", type: 1, options: [{ type: 2, name: "verify", options: [{ type: 1, name: "setup", options: [] }] }] } };
+  await post(interaction);
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as CommandEvent;
+  assert.deepEqual([event.name, event.group], ["setup", "verify"]);
+  // Ungrouped commands have none.
+  await post(command("mochi", "roll"));
+  await until(() => dispatched.length === 2);
+  assert.equal((dispatched[1] as CommandEvent).group, undefined);
+  assert.equal(Object.hasOwn(dispatched[1]!, "group"), false);
 });
 
 test("a button round-trip: the bot's id comes back without its namespace; reply follows up; edit updates the message", async () => {

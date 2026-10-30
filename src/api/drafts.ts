@@ -72,6 +72,37 @@ async function listAll(volume: VolumeHandle): Promise<Array<{ path: string; size
 /** A draft as it was before a version's code was brought back into it (Drafts.bringBack), and how many are kept. */
 const BEFORE_RESTORE = "before-restore:";
 const RESTORE_KEEP = 5;
+/** Files Drafts.write sends to camelRun at once (a template is 20 to 60 files). */
+const WRITES_AT_ONCE = 8;
+/** Which of Drafts.write's passes a file goes in: 0 module files, 1 a module's index.ts, 2 bot.ts and NOTES.md. */
+const WRITE_PASS = (path: string) => path === "bot.ts" || path === "NOTES.md" ? 2 : /^lib\/[^/]+\/index\.ts$/.test(path) ? 1 : 0;
+
+/** A write into the draft that stopped at a file camelRun refused: what was written, and what was not. */
+export class DraftWriteError extends Error {
+  readonly path: string;
+  readonly written: string[];
+  readonly notWritten: string[];
+  constructor(path: string, reason: string, written: string[], notWritten: string[]) {
+    const some = (paths: string[]) => paths.length <= 6 ? paths.join(", ") : `${paths.slice(0, 6).join(", ")} and ${paths.length - 6} more`;
+    // A module whose index.ts is written counts as there: use_template adds nothing to a bot that has it, so a bot.ts or
+    // NOTES.md that did not follow it is the builder's to finish by hand when use_template says the modules are there.
+    const modules = written.some(path => WRITE_PASS(path) === 1);
+    const advice = modules && notWritten.includes("bot.ts")
+      ? "The modules' files are there but bot.ts doesn't compose them yet. Call use_template again with the same templates; if it says the modules are already there, add them to bot.ts by hand."
+      : modules && notWritten.join() === "NOTES.md"
+        ? "The modules' files are there, but NOTES.md doesn't list them yet: add them to its ## Modules section by hand."
+        : "Call use_template again with the same templates: it writes what is missing.";
+    super([
+      `Writing the draft stopped at ${path}: ${reason.replace(/\.$/, "")}.`,
+      written.length ? `Written: ${some(written)}.` : "Nothing was written.",
+      `Not written: ${some(notWritten)}.`,
+      advice,
+    ].join(" "));
+    this.path = path;
+    this.written = written;
+    this.notWritten = notWritten;
+  }
+}
 
 export interface Draft {
   /** Every file that can be part of the bot (sources and notes), by path. */
@@ -221,6 +252,49 @@ export class Drafts {
       files: async () => draftOf((await reach(() => volume.readAll())).files).files,
       remove: () => volume.delete().catch((error: { status?: number }) => { if (error.status !== 404) throw error; }),
     };
+  }
+
+  /** The draft as `read` has it, and each of its files' versions: what `write` takes to change only files left as read. */
+  async readVersions(bot: string): Promise<{ draft: Draft; versions: Record<string, number> }> {
+    const volume = await this.volume(bot);
+    const read = await reach(() => volume.readAll());
+    return { draft: draftOf(read.files), versions: Object.fromEntries(read.files.map(file => [file.path.replace(/^\//, ""), file.version])) };
+  }
+
+  /**
+   * Write files into the draft (camel-bots' own writes, as use_template's), each only while it is as read: `version` the
+   * version `readVersions` gave, 0 for a file that must not be there yet. A few at a time, in three passes so that a
+   * stop leaves a draft a retry can finish: the files of the modules, then each module's index.ts (a module is there
+   * once its index.ts is), then bot.ts and NOTES.md, which say what the bot is made of. The paths written, and those
+   * changed meanwhile (by the agent's file tools, say), which are left as they are. Past that, a file camelRun
+   * refuses stops the write: no file is taken after it, and a DraftWriteError says what was and wasn't written.
+   */
+  async write(bot: string, files: ReadonlyArray<{ path: string; content: string; version: number }>): Promise<{ written: string[]; changed: string[] }> {
+    for (const file of files) filePath(file.path);
+    const volume = await this.volume(bot);
+    const written: string[] = [], changed: string[] = [];
+    let failure: { path: string; error: unknown } | undefined;
+    for (const pass of [0, 1, 2]) {
+      const queue = files.filter(file => WRITE_PASS(file.path) === pass);
+      const writeNext = async (): Promise<void> => {
+        for (let file = queue.shift(); file && !failure; file = queue.shift()) {
+          try {
+            await reach(() => volume.write(file!.path, file!.content, { version: file!.version, contentType: "text/plain; charset=utf-8" }));
+            written.push(file.path);
+          } catch (error) {
+            if ((error as { status?: number }).status === 412) changed.push(file.path);
+            else failure ??= { path: file.path, error };
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(WRITES_AT_ONCE, queue.length) }, writeNext));
+      if (failure) break;
+    }
+    if (failure) {
+      const done = new Set([...written, ...changed]);
+      throw new DraftWriteError(failure.path, (failure.error as Error).message, written.sort(), files.map(file => file.path).filter(path => !done.has(path)).sort());
+    }
+    return { written: written.sort(), changed: changed.sort() };
   }
 
   /** The draft as of one change number, read at once. */

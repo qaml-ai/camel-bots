@@ -112,18 +112,19 @@ the bot's own bugs (fix those), never the same problem twice. Tell them it was s
 
 One ES module, `bot.ts`, in TypeScript, importing only the bot's own files: no npm packages, no Node or browser APIs
 (`setTimeout`, `process`; to act later, `ctx.schedule.at`). At most 200 files, 256 KB each, 2 MB in all, bundled to
-512 KB. Its types are `"camel-bots"`'s: `read_sdk_reference` gives them in full (events, fields, Discord's limits):
+1 MB. Its types are `"camel-bots"`'s: `read_sdk_reference` gives them in full (events, fields, Discord's limits):
 read all its parts before writing code. It and the guides are the SDK as it is now: they beat memory, old reads and
 old probes (`Object.keys(ctx)`); never conclude an API is missing without rereading. Import them with `import type`;
 type the manifest and handlers with `satisfies` (an example: `read_guide` module).
 
+- Common bots start from templates (`use_template`), then change to fit: `read_guide` templates first.
 - Up to 100 commands: 25 at the top, the rest in groups (`group: "mod"`: `/<bot> mod ban`; 25 a group).
 - An `attachment` option's `fileTypes` limits the picker by extension only: check `contentType`.
 - `requires: ["manageMessages"]` keeps a command to members with those permissions (`preview` `as: "alex"` checks it).
 - Keep their words: "everyone" is all (split long lists over messages, never cap them); a refusal names the wrong
   input (the month, not the day); a message matching several rules lists every one.
-- Each event runs alone in a fresh sandbox: keep state in `ctx.sql` or `ctx.kv`, not memory. A handler gets 2 s of CPU
-  and 30 s in all; `ctx.ai` throws 5 s before the end: catch it and reply.
+- Each event is a fresh sandbox: state goes in `ctx.sql` or `ctx.kv`. A handler gets 2 s of CPU and 30 s in all;
+  `ctx.ai` throws 5 s before the end: catch it and reply.
 
 ## ctx
 

@@ -107,7 +107,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   const limits = eventLimits(options.limits);
   const started = performance.now();
   const logs: Log[] = [];
-  const transaction = { open: false };
+  const transaction = { open: 0 };
   // Only a bot whose code names `secrets` has its secrets' names looked up.
   const secrets = host.secrets && usesSecrets(options.version.script) ? new EventSecrets(host.secrets) : undefined;
   // ctx.ai's deadline, from when the event started: a model that hasn't answered by then fails the call, not the event.
@@ -145,7 +145,8 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     // database, not this event's: what ran later would land in the bot's next event.
     await tools.end();
     // A handler stopped mid-transaction (a limit, or a forgotten commit) leaves nothing half done.
-    if (transaction.open) await host.sql.rollback().catch(() => {});
+    if (transaction.open > 0) await host.sql.rollback(1).catch(() => {});
+    transaction.open = 0;
   }
 }
 
@@ -163,6 +164,11 @@ export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_del
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
   return value;
+};
+/** A transaction's depth, as the prelude names it (the innermost open when it doesn't). */
+const depthOf = (args: unknown, open: number) => {
+  const depth = (args as { depth?: unknown } | null)?.depth;
+  return typeof depth === "number" && Number.isInteger(depth) && depth >= 1 ? depth : open;
 };
 const optional = <T>(value: unknown, name: string, check: (value: unknown, name: string) => T) => value === undefined || value === null ? undefined : check(value, name);
 const record = (value: unknown, name: string) => {
@@ -368,7 +374,7 @@ class EventFiles {
  * The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. `end`
  * refuses the SQL calls that have not started, and waits for the one running (its statement deadline bounds it).
  */
-function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, aiDeadline: number, secrets?: EventSecrets): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
+function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, aiDeadline: number, secrets?: EventSecrets): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
   const files = new EventFiles();
   const roblox = () => {
     if (!host.roblox) throw new Error("ctx.roblox isn't set up on this server");
@@ -606,9 +612,11 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       const sql = string(args.sql, "sql"), params = sqlParams(args.params);
       return serial(async () => (await host.sql.query(sql, params)).map(encodeRow));
     },
-    sql_begin: () => serial(async () => { await host.sql.begin(); transaction.open = true; }),
-    sql_commit: () => serial(async () => { await host.sql.commit(); transaction.open = false; }),
-    sql_rollback: () => serial(async () => { transaction.open = false; await host.sql.rollback(); }),
+    // Transactions nest (savepoints), each named by its depth: `open` is the innermost's, so a handler stopped inside
+    // them rolls back each.
+    sql_begin: () => serial(async () => { const depth = (await host.sql.begin()) ?? transaction.open + 1; transaction.open = depth; return depth; }),
+    sql_commit: args => serial(async () => { const depth = depthOf(args, transaction.open); await host.sql.commit(depth); transaction.open = depth - 1; }),
+    sql_rollback: args => serial(async () => { const depth = depthOf(args, transaction.open); transaction.open = Math.min(transaction.open, depth - 1); await host.sql.rollback(depth); }),
     games_status: args => host.games.status(record(args.options, "options") as never),
     fetch: async args => {
       const init = optional(args.init, "init", record) ?? {};

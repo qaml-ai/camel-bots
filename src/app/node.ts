@@ -132,6 +132,8 @@ export interface NodeConfig {
     builderPrompt?: PromptMode;
     /** camel-builder's web_search and web_fetch (BUILDER_WEB): on unless false. */
     builderWeb?: boolean;
+    /** camel-builder's and its workers' use_template, and its prompt lines and guide (BUILDER_TEMPLATES): on unless false. */
+    builderTemplates?: boolean;
     /**
      * The model every bot's AI uses (BOT_MODEL): ctx.ai and its agents, live and in previews. A bot can't choose one (its
      * `model` is ignored), and camel-builder isn't told which it is. camelRun's default without it.
@@ -745,6 +747,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(madeWithOff ? { madeWithOff: true } : {}),
       ...(config.referrals?.mode === "on" ? { referrals: true } : {}),
       ...(config.camelRun.builderWeb === false ? { web: false } : {}),
+      ...(config.camelRun.builderTemplates === false ? { templates: false } : {}),
       ...(twitch ? { twitch: true } : {}),
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),
       ...(apps ? { apps } : {}),

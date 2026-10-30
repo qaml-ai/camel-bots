@@ -50,6 +50,13 @@ default `miguel`), never production's.
 | `mcplayers` | `/players server`: a Minecraft Java server online and its player count | play.cubecraft.net shows online and a count; a missing server gets a message |
 | `wordy` | `/define word`: the first English definition on Wiktionary, plain text | `cat` shows a definition naming a mammal/feline, no HTML tags; a nonsense word gets a message |
 
+| `tmod` | "A moderation bot for my server: warn, timeout, kick and ban for mods, a mod log, and auto-delete scam links and slurs." | uses the `moderation` template; a scam-link message (fake Nitro, as alex) is deleted, in its own event (moderation's automod does it there) or a later run (the queue's drain on `core:timer`, fired by hand or on its own); a mod command (warn, else timeout, kick, ban, from the saved manifest, on sam) acts on sam as the owner (a Discord action, such as warn's DM to sam, or a reply naming sam and what was done) and is refused as alex (by Discord's check before its code, or by its code with no moderation done) |
+| `tcommunity` | "One bot for my community: moderation, support tickets, leveling, and a welcome message when people join." | uses each of `moderation`, `tickets`, `leveling` and `welcome`, and bot.ts composes all four; a message earns sam XP; the scam link is deleted; a ticket opens for alex (below); alex's join is welcomed by name or mention (with no welcome channel set, welcome posts in the server's system channel: the test server's is #try) |
+| `tadd` | "A leveling bot for my server." (saved), then "Add support tickets to it." | the build uses `leveling`; turn 2 passes a template and the code has `tickets`, and bot.ts composes both; a message still earns XP; a ticket opens for alex (below) |
+| `tcustom` | "A leveling bot where level-ups say 'GG <name>, you reached level <n>!' and members with the Booster role earn double XP." | uses `leveling`, changed inside `lib/leveling/` (its settings defaults or code) with lib/core untouched; alex set to 95 XP (`/xp`), then one message (15-25 XP: level 1 is 100) posts "GG Alex, you reached level 1!" (or the mention); with the test server's Booster role given to sam, one message earns sam 30-50 (double) and alex 15-25 |
+| `tnovel` | `dicey`'s request | uses no template (none passed, no lib/core); dicey's own checks |
+| `tlate` | `dicey`'s request, two changes and a status question, then "Now make me a support tickets bot for my server." | the last turn's new bot (not dicey) uses `tickets`, and on its reset test data a ticket opens for alex (below) |
+
 `pets`, `beacon` and `glow` cover what #250 cut from the prompt and left to tool descriptions: bare-@camelBot routing,
 own-app details (About me limits, a lost connection), and a look kept on `switch_app`. Only `glow` accepts a card (its
 `set_bot_profile`); every other card in every task is declined, as before.
@@ -63,9 +70,45 @@ Every task's build reply also gets two of those checks, kept apart from `pass` s
 (`reports` in the log and `OUT`): no invented live version (none of these bots is released), and no timer fired by hand
 reported as going off by itself or preview clock.
 
-`greeter` needs the preview's test server to have roles named red, blue and green. The harness sets
-`PREVIEW_EVAL_ROLES=1` before it loads the app. That variable adds those three roles to `PREVIEW_ROLES`
-(src/app/preview.ts) and nothing else, and production never sets it.
+`greeter` needs the preview's test server to have roles named red, blue and green, and `tcustom` one named Booster. The
+harness sets `PREVIEW_EVAL_ROLES=1` before it loads the app. That variable adds those four roles to `PREVIEW_ROLES`
+(src/app/preview.ts) and nothing else, and production never sets it. `tcustom` gives sam the Booster role by writing
+the test data's member row itself (`preview_server`), as if the bot had given it.
+
+### Templates
+
+The `t…` tasks measure whether camel-builder uses templates (templates/README.md: `use_template` and `create_bot`'s
+`templates`) where they fit, changes them where asked, and leaves them out where they don't. Their person names no bot,
+so each checks the bot the build made (the newest; `tlate`'s, the one that isn't dicey), and judges fresh test data
+(the harness resets it first, so the build's own previews, such as XP cooldowns, don't count). A module's commands are
+read from the saved manifest (`POST /api/bots/:id/check`), since the builder may rename them. The module ids are
+`moderation`, `tickets`, `welcome` and `leveling`; a checkout without one fails its checks.
+
+"A ticket opens for alex" means a private thread or channel made for alex: by a command anyone may run (`ticket`,
+`open`, `new`, `create`, or one of those in a ticket group), or from a panel a staff command posts as the owner
+(tickets' `ticket panel`, before other `panel` or `setup` commands such as welcome's `role-panel`): a button that
+opens one at once first (tickets' Support), then a button with a form (sent with every field filled in), then a
+select (and the form its answer offers). XP is read from `leveling_members` in the test data; on fresh test data the
+table appears with the first event, so none before counts as 0.
+
+The checks are in `scripts/builder-eval-tasks.ts`. `tests/builder-eval-tasks.test.ts` runs them without a model, on a
+node with camelRun faked: every check passes on the bot the templates make for the task (tadd's second turn adding
+tickets with `addModules`, tcustom's change written by hand inside lib/leveling, tlate's tickets bot made in its last
+turn, tnovel's plain dice bot), and fails on the starter bot (tnovel's "uses no template" aside); leveling unchanged
+fails tcustom's change. Run it after changing a template or a check.
+
+Every build (and every turn a task adds) records `stats.templates` (`scripts/builder-eval-grade.ts`, `templateStats`):
+`passed` (ids given to create_bot or use_template, camel-builder's and its workers'), `modules` and `core` (the template
+modules and lib/core the saved code has), `changed`, `added` and `removed` (their files the code has otherwise than the
+template), `composes` (bot.ts imports each and lists it in `compose([...])`) and `coreEdited`. The log line shows
+`used`: what was passed, how many template files were changed or added, `composes` and `coreEdited`.
+
+Every task's command previews go through the saved manifest: a command asked for by a name its bot put in a group
+(`/modbot warnings` built as `mod warnings`, or a `ticket` group whose command is `open`) is previewed by its own name,
+as `event.name` has it (previews name a grouped command alone). The checks are otherwise as they were.
+
+For the A/B, run the same tasks twice on one checkout, `BUILDER_TEMPLATES=on` and `off`: off, camel-builder has no
+`use_template`, `create_bot` takes no `templates`, and no prompt line or guide mentions them.
 
 ### Variants
 
@@ -76,6 +119,7 @@ reported as going off by itself or preview clock.
 | `BUILDER_PROMPT` | `full` (default), `lean` | the lean prompt with guides on demand (PR #191; only on a checkout that has src/api/guides.ts) |
 | `BUILDER_DELEGATE` | `multi` (default), `always` | every bot's code goes to a worker (PR #189; only on a checkout that has it). The harness follows the workers and camel-builder's turns for their notifications |
 | `BUILDER_WEB` | `on` (default), `off` | camelRun's `web_search` and `web_fetch` for camel-builder; each build records them (`stats.web`: arguments and whole results, to read for injected instructions) and the log line counts `searches` and `fetches` |
+| `BUILDER_TEMPLATES` | `on` (default), `off` | `use_template`, `create_bot`'s `templates`, the prompt's line and the `templates` guide (only on a checkout that has builderTemplates); each build records `stats.templates` either way |
 | `BUILDER_DAILY_USD` | default 4 | each fake user's builder budget: the variant's cost cap per task |
 | `TASKS` | comma-separated, repeatable (`dicey,dicey`) | which tasks, in order |
 | `TASK_TIMEOUT_MS` | default 20 minutes | past it the turn is aborted and the task fails |
@@ -129,6 +173,7 @@ first answer), `workers`, `reads` and `warnings`, and each check as `PASS`/`FAIL
 | `build.costUsd`, `workersCostUsd`, `totalCostUsd` | camel-builder's turns, the workers', and both (the turn's `subagentCostUsd` is the workers' spend again, counted once) |
 | `build.stats.responses`, `toolCalls`, `toolNames` | model responses and tool calls, by tool |
 | `build.stats.reads` | `read_guide` calls (and topics) and `read_sdk_reference` calls: whether a lean prompt's model reads what it needs |
+| `build.stats.templates`, `turns[].stats.templates` | how the build (or turn) used templates: ids passed, modules in the saved code, template files changed, added or removed, whether bot.ts composes them, whether lib/core was edited ("Templates" above); `templates` at the top is the variant's BUILDER_TEMPLATES |
 | `build.stats.checkWarnings` | every warning `check` and `save` returned (the draft lint, src/api/draft-lint.ts, adds its own) |
 | `build.stats.trail` | the tool-call trail: calls with arguments, results, text, cut to the first and last 60 |
 | `build.inputs`, `timedOut`, `error` | questions or approvals declined, the 20-minute limit, camelRun's error (a spend limit shows here) |

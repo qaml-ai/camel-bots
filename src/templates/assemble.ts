@@ -1,0 +1,313 @@
+/**
+ * Templates (templates/README.md): code camel-builder copies into a bot and then makes its own. A bot gets lib/core/
+ * (always) and lib/<id>/ for each module it uses (and the modules those need), put together by a short bot.ts
+ * (`compose([...])`), and a NOTES.md section saying what each module is and where to change it. Once copied the code is
+ * the bot's: nothing here changes a bot later. templates/lib/ is laid out as a bot's lib/ is, so a template's relative
+ * imports are the same in both.
+ *
+ * - `assembleTemplate(ids)`: a new bot's files from catalog entries (modules or combos).
+ * - `addModules(files, ids)`: the files that add modules to a bot, never overwriting one that differs (each is a
+ *   conflict), and the bot.ts lines to add (bot.ts itself is rewritten only when it is still as generated).
+ */
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { posix } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { BUNDLE_LIMITS } from "../runtime/build.ts";
+
+/** What a templates/catalog/<id>.json holds: a module (lib/<id>/), or a combo of modules. */
+export interface CatalogEntry {
+  id: string;
+  title: string;
+  /** One line, for the builder's tool description. */
+  summary: string;
+  /** Modules it needs besides lib/core (copied and composed before it). */
+  needs: string[];
+  kind: "module" | "combo";
+  /** A combo's modules. */
+  modules?: string[];
+  /** Where it goes in compose's list (lower first): a module that can STOP a message (moderation) comes early. */
+  order?: number;
+  /**
+   * `false`: the builder is not told of it (not in use_template's description or list, and create_bot and use_template
+   * refuse it), until it has been reviewed. Tests and assembleTemplate still use it.
+   */
+  offered?: boolean;
+}
+
+/** A module's settings and commands as its code declares them (its default export), for NOTES.md. */
+export interface ModuleFacts {
+  title: string;
+  description?: string;
+  settings: Array<{ key: string; label: string }>;
+  commands: string[];
+}
+
+export interface Assembled {
+  /** Bot files by path: bot.ts, NOTES.md, lib/core/…, lib/<id>/… */
+  files: Record<string, string>;
+  /** The modules composed, in bot.ts's order. */
+  modules: string[];
+  problems: string[];
+}
+
+export interface Added {
+  /** Files to write: new ones, and bot.ts when it was still as generated. */
+  files: Record<string, string>;
+  /** Template files the bot has changed (or has from an older template): left as they are. */
+  conflicts: string[];
+  /** The modules added (needs included), in compose order. */
+  added: string[];
+  /** bot.ts: rewritten (in `files`), or the lines the builder adds by hand. */
+  botTs: { rewritten: boolean; imports: string[]; compose: string[] };
+  /** NOTES.md lines about the added modules, to append. */
+  notes: string;
+  /**
+   * lib/core's version in the bot (null: before versions, 1) and in the templates. A bot's older core explains its
+   * lib/core conflicts (the templates' core changed since); the same version means the builder changed those files.
+   */
+  core: { bot: number | null; templates: number };
+  problems: string[];
+}
+
+/** templates/ in this checkout (and in the image: Dockerfile copies it). */
+export const TEMPLATES = fileURLToPath(new URL("../../templates/", import.meta.url));
+
+const BOT_FILE = /\.(m?[tj]s|json|md)$/;
+
+/** templates/catalog/<id>.json, one entry a file (each template owns its own), sorted by id. */
+export function readCatalog(dir = TEMPLATES): CatalogEntry[] {
+  const folder = posix.join(dir, "catalog");
+  return readdirSync(folder).filter(name => name.endsWith(".json")).sort()
+    .map(name => JSON.parse(readFileSync(posix.join(folder, name), "utf8")) as CatalogEntry);
+}
+
+/** Whether the builder is told of a catalog entry: all but the ones marked `"offered": false`. */
+export const isOffered = (entry: CatalogEntry) => entry.offered !== false;
+
+/** The catalog as the builder sees it (use_template's list, create_bot's check): readCatalog's without the unoffered. */
+export const offeredCatalog = (dir = TEMPLATES): CatalogEntry[] => readCatalog(dir).filter(isOffered);
+
+/** A template's files (lib/<id>/…) as a bot has them, by path. */
+export function templateFiles(id: string, dir = TEMPLATES): Record<string, string> {
+  const root = posix.join(dir, "lib", id);
+  const files: Record<string, string> = {};
+  const walk = (at: string) => {
+    for (const name of readdirSync(posix.join(root, at)).sort()) {
+      const path = at ? `${at}/${name}` : name;
+      if (statSync(posix.join(root, path)).isDirectory()) walk(path);
+      else if (BOT_FILE.test(name)) files[`lib/${id}/${path}`] = readFileSync(posix.join(root, path), "utf8");
+    }
+  };
+  if (existsSync(root)) walk("");
+  return files;
+}
+
+/** The modules `ids` come to (combos opened, needs added), needs first, then by `order`; and what is wrong. */
+export function resolveModules(ids: readonly string[], catalog: readonly CatalogEntry[]): { modules: CatalogEntry[]; problems: string[] } {
+  const byId = new Map(catalog.map(entry => [entry.id, entry]));
+  const problems: string[] = [];
+  const wanted = new Map<string, CatalogEntry>();
+  const visit = (id: string, path: string[]) => {
+    const entry = byId.get(id);
+    if (!entry) {
+      problems.push(`No template "${id}"${path.length ? ` (needed by ${path.at(-1)})` : ""}: the catalog has ${catalog.map(e => e.id).join(", ")}`);
+      return;
+    }
+    if (path.includes(id)) {
+      problems.push(`Templates need each other in a loop: ${[...path, id].join(" → ")}`);
+      return;
+    }
+    if (entry.kind === "combo") {
+      for (const part of entry.modules ?? []) visit(part, [...path, id]);
+      return;
+    }
+    if (wanted.has(id)) return;
+    for (const need of entry.needs) visit(need, [...path, id]);
+    wanted.set(id, entry);
+  };
+  for (const id of ids) visit(id, []);
+  // By order, then id; a module never before what it needs.
+  const sorted = [...wanted.values()].sort((a, b) => (a.order ?? 50) - (b.order ?? 50) || a.id.localeCompare(b.id));
+  const placed: CatalogEntry[] = [];
+  const placing = new Set<CatalogEntry>();
+  const place = (entry: CatalogEntry) => {
+    // A loop was a problem above: placing stops at it.
+    if (placed.includes(entry) || placing.has(entry)) return;
+    placing.add(entry);
+    for (const need of entry.needs) { const found = wanted.get(need); if (found) place(found); }
+    placed.push(entry);
+  };
+  sorted.forEach(place);
+  return { modules: placed, problems };
+}
+
+/** lib/core's version in a version.ts's text (`export const CORE_VERSION = 2`), or null without one. */
+export function coreVersion(versionTs: string | undefined): number | null {
+  const found = /\bCORE_VERSION\s*=\s*(\d+)/.exec(versionTs ?? "");
+  return found ? Number(found[1]) : null;
+}
+
+/** The templates' lib/core version. */
+export function templatesCoreVersion(dir = TEMPLATES): number {
+  return coreVersion(readFileSync(posix.join(dir, "lib", "core", "version.ts"), "utf8")) ?? 1;
+}
+
+/** A module id as a name in bot.ts: "ai-helpdesk" → aiHelpdesk. */
+export function importName(id: string): string {
+  return id.replace(/-([a-z0-9])/g, (_, letter: string) => letter.toUpperCase());
+}
+
+export const importLine = (id: string) => `import ${importName(id)} from "./lib/${id}/index.ts";`;
+
+/** bot.ts for these modules, in this order. */
+export function botTs(ids: readonly string[]): string {
+  return [
+    "// This bot is put together from modules in lib/ (NOTES.md lists them; lib/core/README.md says how they work).",
+    "// The bot's own features go in a module of their own, last in the list (lib/core/README.md, \"This bot's own code\").",
+    'import type { Bot, Manifest, Tools } from "camel-bots";',
+    'import { compose } from "./lib/core/index.ts";',
+    ...ids.map(importLine),
+    "",
+    `const bot = compose([${ids.map(importName).join(", ")}]);`,
+    "",
+    "export const manifest = bot.manifest satisfies Manifest;",
+    "export default bot.handlers satisfies Bot;",
+    "export const tools = bot.tools satisfies Tools;",
+    "",
+  ].join("\n");
+}
+
+/** A module's own facts, from its default export (template code runs nothing at load but defineModule). */
+export async function moduleFacts(id: string, dir = TEMPLATES): Promise<ModuleFacts | null> {
+  try {
+    const module = (await import(pathToFileURL(posix.join(dir, "lib", id, "index.ts")).href)).default as {
+      title: string; description?: string; settings?: Record<string, { label: string }>; manifest?: { commands?: Array<{ name: string; group?: string }> };
+    };
+    return {
+      title: module.title, ...(module.description ? { description: module.description } : {}),
+      settings: Object.entries(module.settings ?? {}).map(([key, setting]) => ({ key, label: setting.label })),
+      commands: (module.manifest?.commands ?? []).map(command => (command.group ? `${command.group} ${command.name}` : command.name)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** NOTES.md's lines for these modules. */
+export async function notesFor(modules: readonly CatalogEntry[], dir = TEMPLATES): Promise<string> {
+  const lines: string[] = [];
+  for (const entry of modules) {
+    const facts = await moduleFacts(entry.id, dir);
+    lines.push(`- **${facts?.title ?? entry.title}** (\`lib/${entry.id}/\`): ${facts?.description ?? entry.summary}`);
+    if (facts?.commands.length) lines.push(`  Commands: ${facts.commands.map(command => `\`${command}\``).join(", ")}.`);
+    if (facts?.settings.length) lines.push(`  Settings (/settings): ${facts.settings.map(setting => setting.label).join(", ")}.`);
+    lines.push(`  What to change where: \`lib/${entry.id}/README.md\`.`);
+  }
+  return lines.join("\n");
+}
+
+const notesHead = (version: number) => [
+  "## Modules",
+  "",
+  "This bot is put together from modules (`lib/`), listed in `bot.ts`'s `compose([...])`; messages go through them in that",
+  "order. Each module's README.md says what it does and where to change it; `lib/core/README.md` says how modules work",
+  "(settings, posting, timers, the queue, the bus). Staff change settings with `/settings`; `/help` lists the commands.",
+  "The bot's own features go in a module of their own, last in the list.",
+  `lib/core is version ${version} (\`lib/core/version.ts\`): modules added later expect at least that.`,
+  "",
+].join("\n");
+
+/**
+ * NOTES.md's `## Modules` section for these modules (what each is, where to change it), ending with a newline.
+ * `coreVersion`: the bot's lib/core's (the templates' by default, as in a new bot).
+ */
+export async function modulesSection(modules: readonly CatalogEntry[], dir = TEMPLATES, coreVersion = templatesCoreVersion(dir)): Promise<string> {
+  return `${notesHead(coreVersion)}${await notesFor(modules, dir)}\n`;
+}
+
+/**
+ * The templates' lib/core files a bot lacks may be written into it, but never version.ts into a bot that has a
+ * lib/core already: its other files may be older ones (conflicts left alone), and version.ts would claim they aren't.
+ */
+export const takesCoreFile = (existing: Readonly<Record<string, string>>, path: string) => path !== "lib/core/version.ts" || !Object.hasOwn(existing, "lib/core/index.ts");
+
+/**
+ * NOTES.md with `section` (modulesSection's) in place of its `## Modules` section, the rest kept as it is; added at the
+ * end when it has none, and a new NOTES.md when there is none.
+ */
+export function mergeNotes(notes: string | undefined, section: string): string {
+  const own = section.trimEnd();
+  if (!notes?.trim()) return `# Notes\n\n${own}\n`;
+  const start = /^## Modules[ \t]*$/m.exec(notes);
+  if (!start) return `${notes.trimEnd()}\n\n${own}\n`;
+  const after = start.index + start[0].length;
+  const next = /^## /m.exec(notes.slice(after));
+  return next ? `${notes.slice(0, start.index)}${own}\n\n${notes.slice(after + next.index)}` : `${notes.slice(0, start.index)}${own}\n`;
+}
+
+/** A new bot's files from catalog entries: lib/core, its modules, bot.ts and NOTES.md. */
+export async function assembleTemplate(ids: readonly string[], options: { dir?: string; catalog?: CatalogEntry[] } = {}): Promise<Assembled> {
+  const dir = options.dir ?? TEMPLATES;
+  const catalog = options.catalog ?? readCatalog(dir);
+  const { modules, problems } = resolveModules(ids, catalog);
+  const files: Record<string, string> = { ...templateFiles("core", dir) };
+  if (!files["lib/core/index.ts"]) problems.push("templates/lib/core/index.ts is missing");
+  for (const entry of modules) {
+    const own = templateFiles(entry.id, dir);
+    if (!own[`lib/${entry.id}/index.ts`]) problems.push(`templates/lib/${entry.id}/index.ts is missing`);
+    Object.assign(files, own);
+  }
+  const order = modules.map(entry => entry.id);
+  files["bot.ts"] = botTs(order);
+  files["NOTES.md"] = `# Notes\n\n${await modulesSection(modules, dir)}`;
+  problems.push(...sizeProblems(files));
+  return { files, modules: order, problems };
+}
+
+/** The files that add modules to a bot made from templates, and what the builder still has to do by hand. */
+export async function addModules(existing: Readonly<Record<string, string>>, ids: readonly string[], options: { dir?: string; catalog?: CatalogEntry[] } = {}): Promise<Added> {
+  const dir = options.dir ?? TEMPLATES;
+  const catalog = options.catalog ?? readCatalog(dir);
+  const has = (id: string) => Object.hasOwn(existing, `lib/${id}/index.ts`);
+  const present = catalog.filter(entry => entry.kind === "module" && has(entry.id));
+  const { modules, problems } = resolveModules(ids, catalog);
+  const added = modules.filter(entry => !has(entry.id));
+  const files: Record<string, string> = {};
+  const conflicts: string[] = [];
+  const offer = (template: Record<string, string>) => {
+    for (const [path, content] of Object.entries(template)) {
+      if (!Object.hasOwn(existing, path)) files[path] = content;
+      else if (existing[path] !== content) conflicts.push(path);
+    }
+  };
+  offer(Object.fromEntries(Object.entries(templateFiles("core", dir)).filter(([path]) => takesCoreFile(existing, path))));
+  for (const entry of added) offer(templateFiles(entry.id, dir));
+  // bot.ts as generated for the modules it has is safe to generate again with the new ones; one the builder changed
+  // gets the lines to add instead.
+  const before = resolveModules(present.map(entry => entry.id), catalog).modules.map(entry => entry.id);
+  const after = resolveModules([...before, ...added.map(entry => entry.id)], catalog).modules.map(entry => entry.id);
+  const rewritten = existing["bot.ts"] === botTs(before);
+  if (rewritten && added.length) files["bot.ts"] = botTs(after);
+  problems.push(...sizeProblems({ ...existing, ...files }));
+  return {
+    files, conflicts, added: added.map(entry => entry.id), problems,
+    core: { bot: Object.hasOwn(existing, "lib/core/index.ts") ? coreVersion(existing["lib/core/version.ts"]) ?? 1 : null, templates: templatesCoreVersion(dir) },
+    botTs: { rewritten: rewritten && added.length > 0, imports: added.map(entry => importLine(entry.id)), compose: added.map(entry => importName(entry.id)) },
+    notes: await notesFor(added, dir),
+  };
+}
+
+/** What a bot's files break of camel-bots' limits (src/runtime/build.ts, BUNDLE_LIMITS). */
+function sizeProblems(files: Record<string, string>): string[] {
+  const problems: string[] = [];
+  const paths = Object.keys(files);
+  if (paths.length > BUNDLE_LIMITS.files) problems.push(`${paths.length} files: a bot has ${BUNDLE_LIMITS.files} at most`);
+  let total = 0;
+  for (const path of paths) {
+    const bytes = Buffer.byteLength(files[path]!);
+    if (bytes > BUNDLE_LIMITS.fileBytes) problems.push(`${path} is ${bytes} bytes: a file is ${BUNDLE_LIMITS.fileBytes} at most`);
+    total += bytes;
+  }
+  if (total > BUNDLE_LIMITS.totalBytes) problems.push(`The files add up to ${total} bytes: a bot's are ${BUNDLE_LIMITS.totalBytes} at most`);
+  return problems;
+}

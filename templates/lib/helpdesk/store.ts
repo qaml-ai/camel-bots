@@ -1,0 +1,279 @@
+// The help desk's tables, and the queries most files share. Every key starts with guild_id; Discord ids are TEXT; times
+// are epoch ms. The word index (helpdesk_terms) is written by words.ts.
+import type { Ctx } from "camel-bots";
+import { errorText, isBusy } from "../core/index.ts";
+
+export const MIGRATIONS = [
+  `create table if not exists helpdesk_notes (guild_id text not null, id integer not null, title text not null, body text not null,
+    also text not null default '', source text not null default 'staff', source_channel text not null default '',
+    source_message text not null default '', source_file text not null default '', author_id text not null default '',
+    author_name text not null default '', created_at integer not null, updated_at integer not null, uses integer not null default 0,
+    helpful integer not null default 0, unhelpful integer not null default 0, primary key (guild_id, id))`,
+  "create index if not exists helpdesk_notes_message on helpdesk_notes (guild_id, source_message)",
+  `create table if not exists helpdesk_state (guild_id text not null primary key, notes integer not null default 0,
+    chars integer not null default 0, next_note integer not null default 1, seeded integer not null default 0,
+    server_name text not null default '', name_at integer not null default 0, staff_down text not null default '',
+    next_question integer not null default 1, ai_off text not null default '')`,
+  `create table if not exists helpdesk_terms (guild_id text not null, term text not null, note_id integer not null,
+    weight real not null, learned integer not null default 0, primary key (guild_id, term, note_id))`,
+  "create index if not exists helpdesk_terms_note on helpdesk_terms (guild_id, note_id)",
+  `create table if not exists helpdesk_questions (guild_id text not null, id integer not null, user_id text not null,
+    user_name text not null, channel_id text not null, message_id text not null default '', text text not null,
+    norm text not null, status text not null, mode text not null default '', quiet integer not null default 0,
+    notes text not null default '[]', best integer not null default 0, best_conf real not null default 0,
+    answer_id text not null default '', answer text not null default '',
+    prompt text not null default '', rating integer not null default 0, cards text not null default '[]',
+    card_lines text not null default '[]', card_done integer not null default 0,
+    claimed_by text not null default '', staff_answer text not null default '', people_at integer not null default 0,
+    handed_at integer not null default 0, handoff_at integer not null default 0, asked_at integer not null, answered_at integer not null default 0,
+    primary key (guild_id, id))`,
+  "create index if not exists helpdesk_questions_message on helpdesk_questions (guild_id, message_id)",
+  "create index if not exists helpdesk_questions_answer on helpdesk_questions (guild_id, answer_id)",
+  "create index if not exists helpdesk_questions_user on helpdesk_questions (guild_id, user_id, asked_at)",
+  "create index if not exists helpdesk_questions_status on helpdesk_questions (guild_id, status, asked_at)",
+  "create index if not exists helpdesk_questions_line on helpdesk_questions (status, asked_at)",
+  "create table if not exists helpdesk_pings (guild_id text not null, user_id text not null, primary key (guild_id, user_id))",
+  // A person's day: the checks run for them on `day`, and `told` (a day) when they were last told they had asked too much.
+  // `reply_at`, `alert_at`: when they last got the safety reply, and when the staff were last alerted about them (CRISIS_EVERY_MS).
+  `create table if not exists helpdesk_people (guild_id text not null, user_id text not null, day text not null default '',
+    checks integer not null default 0, told text not null default '', reply_at integer not null default 0,
+    alert_at integer not null default 0, primary key (guild_id, user_id))`,
+  `create table if not exists helpdesk_days (guild_id text not null, day text not null, checked integer not null default 0,
+    asked integer not null default 0, written integer not null default 0, quoted integer not null default 0,
+    unsure integer not null default 0, unknown integer not null default 0, handed integer not null default 0,
+    helpful integer not null default 0, unhelpful integer not null default 0, primary key (guild_id, day))`,
+];
+
+export interface Note {
+  id: number; title: string; body: string; also: string; source: string; source_channel: string; source_message: string;
+  source_file: string; author_name: string; uses: number; helpful: number; unhelpful: number;
+}
+
+/**
+ * A question someone asked, from the check to its end. `status`: waiting, answering, answered, quoted, unsure, unknown
+ * (those two are the unanswered list), handed (passed to the staff), staff (only they can do it), safety (an alert),
+ * again (a "wrote again" note for the staff), limited, dismissed, removed. `mode`: what it posted: notes, general, quote,
+ * reply (a fixed one), private, agent ("" nothing).
+ * `quiet`: asked in a help channel without addressing the bot. `cards`: its cards in the help requests channel, as JSON
+ * [message id, kind] pairs (staff.ts); `card_lines` and `card_done`: what staff did, shown on each.
+ */
+export interface Question {
+  id: number; user_id: string; user_name: string; channel_id: string; message_id: string; text: string; norm: string;
+  status: string; mode: string; quiet: number; notes: string; best: number; best_conf: number; answer_id: string;
+  answer: string; prompt: string; rating: number; cards: string; card_lines: string; card_done: number;
+  claimed_by: string; staff_answer: string; people_at: number; handed_at: number; handoff_at: number; asked_at: number;
+}
+
+/**
+ * A server's state row with today's counts. `ai_off`: the day (UTC) the bot's AI allowance ran out, so no AI is used
+ * until the next one; it is set in every server's row at once, since the allowance is the bot's.
+ */
+export interface State { notes: number; chars: number; seeded: number; server_name: string; name_at: number; staff_down: string; ai_off: string; written: number; checked: number }
+
+export const utcDay = (at = Date.now()) => new Date(at).toISOString().slice(0, 10);
+/** The ids in a JSON list (a question's notes). */
+export const idList = (json: string): number[] => (JSON.parse(json || "[]") as unknown[]).map(Number).filter(Number.isInteger);
+const first = <T>(rows: T[]): T | null => rows[0] ?? null;
+
+/**
+ * A catch for a Discord call that may fail harmlessly (a message gone, a channel closed): logged. Discord or camel
+ * saying wait is thrown instead, so core tries the event again later rather than taking it as a no.
+ */
+export const unlessBusy = (what: string) => (error: unknown) => {
+  if (isBusy(error)) throw error;
+  console.warn(`[helpdesk] ${what}: ${errorText(error)}`);
+};
+
+export async function readState(ctx: Ctx, guild: string): Promise<State | null> {
+  return first(await ctx.sql.query<State>(
+    `select s.*, coalesce(d.written, 0) as written, coalesce(d.checked, 0) as checked
+     from helpdesk_state s left join helpdesk_days d on d.guild_id = s.guild_id and d.day = ? where s.guild_id = ?`, utcDay(), guild));
+}
+
+/** Note count and size, kept with every change to the notes. */
+export async function refreshCounts(ctx: Ctx, guild: string): Promise<void> {
+  await ctx.sql.exec(
+    `update helpdesk_state set notes = (select count(*) from helpdesk_notes where guild_id = ?),
+     chars = (select coalesce(sum(length(title) + length(body) + length(also)), 0) from helpdesk_notes where guild_id = ?) where guild_id = ?`,
+    guild, guild, guild);
+}
+
+/** The help requests channel that stopped working ("" when it works): answers stop offering it. */
+export async function setStaffDown(ctx: Ctx, guild: string, channel: string): Promise<void> {
+  await ctx.sql.exec("update helpdesk_state set staff_down = ? where guild_id = ?", channel, guild);
+}
+
+export function allNotes(ctx: Ctx, guild: string): Promise<Note[]> {
+  return ctx.sql.query<Note>("select * from helpdesk_notes where guild_id = ? order by id", guild);
+}
+
+export async function getNote(ctx: Ctx, guild: string, id: number): Promise<Note | null> {
+  return first(await ctx.sql.query<Note>("select * from helpdesk_notes where guild_id = ? and id = ?", guild, id));
+}
+
+/** Notes by id, in the order given. */
+export async function notesById(ctx: Ctx, guild: string, ids: readonly number[]): Promise<Note[]> {
+  const rows = ids.length ? await ctx.sql.query<Note>("select * from helpdesk_notes where guild_id = ? and id in (select value from json_each(?))", guild, JSON.stringify(ids)) : [];
+  return ids.flatMap(id => rows.filter(row => row.id === id));
+}
+
+export function notesFromMessage(ctx: Ctx, guild: string, message: string): Promise<Note[]> {
+  return ctx.sql.query<Note>("select * from helpdesk_notes where guild_id = ? and source_message = ? order by id", guild, message);
+}
+
+const BUMP = {
+  uses: "update helpdesk_notes set uses = uses + 1 where guild_id = ? and id in (select value from json_each(?))",
+  helpful: "update helpdesk_notes set helpful = helpful + 1 where guild_id = ? and id in (select value from json_each(?))",
+  unhelpful: "update helpdesk_notes set unhelpful = unhelpful + 1 where guild_id = ? and id in (select value from json_each(?))",
+} as const;
+
+/** Add to notes' use and rating counts. */
+export async function bumpNotes(ctx: Ctx, guild: string, ids: readonly number[], column: keyof typeof BUMP): Promise<void> {
+  if (ids.length) await ctx.sql.exec(BUMP[column], guild, JSON.stringify(ids));
+}
+
+export async function getQuestion(ctx: Ctx, guild: string, id: number): Promise<Question | null> {
+  return first(await ctx.sql.query<Question>("select * from helpdesk_questions where guild_id = ? and id = ?", guild, id));
+}
+
+const BY = {
+  message_id: "select * from helpdesk_questions where guild_id = ? and message_id = ?",
+  answer_id: "select * from helpdesk_questions where guild_id = ? and answer_id = ?",
+} as const;
+
+/** The question a message asked (`message_id`), or whose answer it is (`answer_id`). */
+export async function questionBy(ctx: Ctx, guild: string, column: keyof typeof BY, message: string): Promise<Question | null> {
+  return first(await ctx.sql.query<Question>(BY[column], guild, message));
+}
+
+/** The oldest question waiting for a turn, across every server. */
+export async function oldestWaiting(ctx: Ctx): Promise<(Question & { guild_id: string }) | null> {
+  return first(await ctx.sql.query<Question & { guild_id: string }>("select * from helpdesk_questions where status = 'waiting' order by asked_at, id limit 1"));
+}
+
+export interface Asker {
+  /** Their questions today it replied to (perPerson). */
+  replied: number;
+  /** Checks run for them today (checksPerPerson), and whether they were told today that they had asked too much. */
+  checks: number; told: boolean;
+  /** Whether they got the safety reply, or the staff an alert about them, since `crisisSince` (epoch ms). */
+  crisis: boolean;
+  /** Their newest question since `since`. */
+  last: Question | null;
+}
+
+/** Who is asking, in one query. */
+export async function askerToday(ctx: Ctx, guild: string, user: string, since: number, crisisSince: number): Promise<Asker> {
+  const [row] = await ctx.sql.query<Question & { replied: number; checks: number; told: number; crisis: number }>(
+    `select (select count(*) from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? and mode <> '') as replied,
+       coalesce((select checks from helpdesk_people where guild_id = ? and user_id = ? and day = ?), 0) as checks,
+       coalesce((select told = ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as told,
+       coalesce((select max(reply_at, alert_at) > ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as crisis, q.*
+     from (select 1) left join (select * from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? order by asked_at desc, id desc limit 1) q`,
+    guild, user, Date.parse(utcDay()), guild, user, utcDay(), utcDay(), guild, user, crisisSince, guild, user, guild, user, since);
+  return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, crisis: row!.crisis === 1, last: row!.id === null ? null : row! };
+}
+
+/** One more check run for them today. */
+export async function countCheck(ctx: Ctx, guild: string, user: string): Promise<void> {
+  await ctx.sql.exec(
+    `insert into helpdesk_people (guild_id, user_id, day, checks) values (?, ?, ?, 1) on conflict (guild_id, user_id)
+     do update set checks = case when day = excluded.day then checks + 1 else 1 end, day = excluded.day`, guild, user, utcDay());
+}
+
+/** They were told today that they had asked too much. */
+export async function markTold(ctx: Ctx, guild: string, user: string): Promise<void> {
+  await ctx.sql.exec(
+    "insert into helpdesk_people (guild_id, user_id, told) values (?, ?, ?) on conflict (guild_id, user_id) do update set told = excluded.told", guild, user, utcDay());
+}
+
+/** When they last got the safety reply and when the staff were last alerted (epoch ms; 0: never). */
+export async function safetyLately(ctx: Ctx, guild: string, user: string): Promise<{ reply_at: number; alert_at: number }> {
+  const [row] = await ctx.sql.query<{ reply_at: number; alert_at: number }>("select reply_at, alert_at from helpdesk_people where guild_id = ? and user_id = ?", guild, user);
+  return row ?? { reply_at: 0, alert_at: 0 };
+}
+
+const MARKS = {
+  reply_at: "insert into helpdesk_people (guild_id, user_id, reply_at) values (?, ?, ?) on conflict (guild_id, user_id) do update set reply_at = excluded.reply_at",
+  alert_at: "insert into helpdesk_people (guild_id, user_id, alert_at) values (?, ?, ?) on conflict (guild_id, user_id) do update set alert_at = excluded.alert_at",
+} as const;
+
+/** The safety reply went to them, or the staff were alerted, now. */
+export async function markSafety(ctx: Ctx, guild: string, user: string, column: keyof typeof MARKS): Promise<void> {
+  await ctx.sql.exec(MARKS[column], guild, user, Date.now());
+}
+
+/** The staff are done with them: their next danger message is a new alert, not a "wrote again". */
+export async function endAlert(ctx: Ctx, guild: string, user: string): Promise<void> {
+  await ctx.sql.exec("update helpdesk_people set alert_at = 0 where guild_id = ? and user_id = ?", guild, user);
+}
+
+export interface NewQuestion {
+  user: { id: string; name: string }; channel: string; message: string; text: string; norm: string; status: string; mode: string;
+  quiet?: boolean; notes?: readonly number[]; best?: number; bestConf?: number; answer?: string; answerId?: string; handedAt?: number;
+}
+
+/**
+ * The next question's id: 1, 2, 3… per server, never used twice (a card in the help requests channel names its
+ * question by id, so a deleted question's id must not come back). The server's state row must exist.
+ */
+export async function nextQuestionId(ctx: Ctx, guild: string): Promise<number> {
+  const [next] = await ctx.sql.query<{ id: number }>("update helpdesk_state set next_question = next_question + 1 where guild_id = ? returning next_question - 1 as id", guild);
+  return next!.id;
+}
+
+/** A new question row, with the id nextQuestionId gave. */
+export async function addQuestion(ctx: Ctx, guild: string, id: number, q: NewQuestion): Promise<void> {
+  await ctx.sql.exec(
+    `insert into helpdesk_questions (guild_id, id, user_id, user_name, channel_id, message_id, text, norm, status, mode, quiet, notes, best, best_conf, answer, answer_id, handed_at, asked_at)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    guild, id, q.user.id, q.user.name, q.channel, q.message, q.text, q.norm, q.status, q.mode, q.quiet ? 1 : 0,
+    JSON.stringify(q.notes ?? []), q.best ?? 0, q.bestConf ?? 0, q.answer ?? "", q.answerId ?? "", q.handedAt ?? 0, Date.now());
+}
+
+export type QuestionChange = Partial<Omit<Question, "id" | "user_id" | "user_name" | "channel_id" | "message_id" | "text" | "norm" | "asked_at">> & { answered_at?: number };
+
+/** Change a question's row. The column names are the typed keys its callers wrote, never people's input. */
+export async function updateQuestion(ctx: Ctx, guild: string, id: number, change: QuestionChange): Promise<void> {
+  const keys = Object.keys(change);
+  if (!keys.length) return;
+  const sql = `update helpdesk_questions set ${keys.map(key => `${key} = ?`).join(", ")} where guild_id = ? and id = ?`;
+  await ctx.sql.exec(sql, ...keys.map(key => (change as Record<string, string | number>)[key]!), guild, id);
+}
+
+const DAY = ["checked", "asked", "written", "quoted", "unsure", "unknown", "handed", "helpful", "unhelpful"] as const;
+/** Today's counts, added to. */
+export type DayCounts = Partial<Record<(typeof DAY)[number], number>>;
+
+export async function bumpDay(ctx: Ctx, guild: string, counts: DayCounts): Promise<void> {
+  if (!DAY.some(column => counts[column])) return;
+  await ctx.sql.exec(
+    `insert into helpdesk_days (guild_id, day, checked, asked, written, quoted, unsure, unknown, handed, helpful, unhelpful)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict (guild_id, day) do update set checked = checked + excluded.checked,
+     asked = asked + excluded.asked, written = written + excluded.written, quoted = quoted + excluded.quoted, unsure = unsure + excluded.unsure,
+     unknown = unknown + excluded.unknown, handed = handed + excluded.handed, helpful = helpful + excluded.helpful, unhelpful = unhelpful + excluded.unhelpful`,
+    guild, utcDay(), ...DAY.map(column => counts[column] ?? 0));
+}
+
+/** The last 7 days (the weekly summary, the settings page). */
+export async function weekCounts(ctx: Ctx, guild: string): Promise<{ asked: number; answered: number; helpful: number; unhelpful: number; unanswered: number }> {
+  const since = Date.now() - 7 * 86_400_000;
+  const [week] = await ctx.sql.query<{ asked: number; answered: number; helpful: number; unhelpful: number; unanswered: number }>(
+    `select coalesce(sum(asked), 0) as asked, coalesce(sum(written + quoted), 0) as answered, coalesce(sum(helpful), 0) as helpful,
+     coalesce(sum(unhelpful), 0) as unhelpful, (select count(*) from helpdesk_questions where guild_id = ? and status in ('unknown', 'unsure')
+     and asked_at >= ?) as unanswered from helpdesk_days where guild_id = ? and day >= ?`, guild, since, guild, utcDay(since));
+  return week!;
+}
+
+/** The unanswered questions since `since`, one per wording (the newest), with how often each was asked. */
+export function unansweredGroups(ctx: Ctx, guild: string, since: number): Promise<Array<Question & { times: number }>> {
+  return ctx.sql.query<Question & { times: number }>(
+    `select * from (select *, count(*) over (partition by norm) as times, row_number() over (partition by norm order by asked_at desc, id desc) as place
+     from helpdesk_questions where guild_id = ? and status in ('unknown', 'unsure') and asked_at >= ?) where place = 1 order by asked_at desc, id desc`,
+    guild, since);
+}
+
+/** Close the unanswered questions worded the same way. */
+export async function closeSameWording(ctx: Ctx, guild: string, norm: string, status: "answered" | "dismissed"): Promise<void> {
+  await ctx.sql.exec("update helpdesk_questions set status = ? where guild_id = ? and norm = ? and status in ('unknown', 'unsure')", status, guild, norm);
+}

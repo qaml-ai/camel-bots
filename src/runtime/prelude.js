@@ -64,6 +64,9 @@
   });
 
   let kvTable = false;
+  // The innermost open ctx.sql.transaction's depth (0: none), and whether one is beginning now.
+  let transactions = 0;
+  let beginning = false;
   const kvReady = async () => {
     if (!kvTable) await sql.exec("create table if not exists kv (key text primary key not null, value text not null)");
     kvTable = true;
@@ -75,17 +78,32 @@
   const sql = Object.freeze({
     exec: (statement, ...params) => call("sql_exec", { sql: statement, params: params.map(encode) }),
     query: async (statement, ...params) => (await call("sql_query", { sql: statement, params: params.map(encode) })).map(decodeRow),
+    // Transactions nest: one begun inside another's function is a savepoint, whose throw undoes only its own writes.
+    // Each is ended by its depth, and must end before the one around it. One begun while another is still beginning
+    // (a Promise.all) is side by side: refused, as their statements would land in each other's.
     transaction: async fn => {
-      await call("sql_begin", {});
+      if (beginning) throw new Error("ctx.sql.transaction: two started side by side (a Promise.all?): run them one after another, each awaited");
+      beginning = true;
+      let depth;
+      try { depth = (await call("sql_begin", {})) ?? transactions + 1; } finally { beginning = false; }
+      transactions = depth;
       let result;
       try { result = await fn(sql); }
       catch (error) {
         // The kv table may have been created in it.
         kvTable = false;
-        await call("sql_rollback", {}).catch(() => {});
+        transactions = depth - 1;
+        await call("sql_rollback", { depth }).catch(() => {});
         throw error;
       }
-      await call("sql_commit", {});
+      if (transactions !== depth) {
+        // One begun inside it is still open (not awaited): this one can't end around it. Undone, with that one.
+        transactions = depth - 1;
+        await call("sql_rollback", { depth }).catch(() => {});
+        throw new Error("ctx.sql.transaction: it ended while one begun inside it was still open (not awaited): await each transaction");
+      }
+      transactions = depth - 1;
+      await call("sql_commit", { depth });
       return result;
     },
   });

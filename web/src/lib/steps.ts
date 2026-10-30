@@ -121,6 +121,8 @@ export const STEPS: Record<string, Step> = {
     const name = typeof args.name === "string" && args.name.trim() ? args.name.trim().replace(/^@/, "") : "a bot";
     return same(`Making ${name}`, `Made ${name}`, `Couldn't make ${name}`);
   },
+  // Ready-made parts (templates: moderation, tickets…) written into the bot's code by camel-bots.
+  use_template: (args) => same(`Adding ready-made parts to ${botOf(args) ?? "the bot"}`, `Added ready-made parts to ${botOf(args) ?? "the bot"}`, `Couldn't add ready-made parts to ${botOf(args) ?? "the bot"}`),
   update_bot: same("Changing its settings", "Changed its settings"),
   save_file: same("Saving a file", "Saved a file", "Couldn't save a file"),
   draw_picture: (args) => (args.kind === "banner" ? same("Drawing a banner", "Drew a banner", "Didn't draw a banner") : same("Drawing an image", "Drew an image", "Didn't draw an image")),
@@ -208,7 +210,7 @@ function safeJson(text?: string): unknown {
 }
 
 /** Steps that change the bot's code. */
-const CHANGES = new Set(["write", "edit", "save", "create_bot"]);
+const CHANGES = new Set(["write", "edit", "save", "create_bot", "use_template"]);
 const writesCode = (part: ToolPart) => CHANGES.has(toolName(part.name)) && !scratch(part.args ?? {});
 
 /**

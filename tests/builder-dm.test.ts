@@ -337,6 +337,8 @@ test("a picture alone goes to camel-builder with a few words of ours, as camelRu
 test("status lines name what camel-builder is doing", () => {
   assert.equal(builderToolStatus("bot__edit", { path: "/bot/lib/dice.ts" }), "✏️ editing lib/dice.ts");
   assert.equal(builderToolStatus("bot__check", { bot: "dice" }), "🔍 checking the code");
+  assert.equal(builderToolStatus("bot__use_template", { bot: "dice", templates: ["leveling", "tickets", "<b>not an id</b>"] }), "🧩 adding leveling, tickets");
+  assert.equal(builderToolStatus("bot__use_template", { bot: "dice" }), "🧩 adding templates");
   assert.equal(builderToolStatus("bot__open_bot", { bot: "dice" }), "📂 opening @dice");
   assert.equal(builderToolStatus("bot__open_bot", { bot: "b0123456789abcdef" }), "📂 opening a bot");
   assert.equal(builderToolStatus("web_search", {}), "🔎 searching the web");

@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { testRuntime } from "@camelai/run/testing";
-import { BUILDER_INSTRUCTIONS, Builder, builderInstructions, builderThinking, builderWeb, definitionKey, serverSetup, sizeText, userAgentKey, type BuilderThinking } from "../src/api/builder.ts";
-import { WORKER_INSTRUCTIONS } from "../src/api/bot-workers.ts";
+import { BUILDER_INSTRUCTIONS, Builder, builderInstructions, builderTemplates, builderThinking, builderWeb, definitionKey, serverSetup, sizeText, userAgentKey, type BuilderThinking } from "../src/api/builder.ts";
+import { WORKER_INSTRUCTIONS, workerInstructions } from "../src/api/bot-workers.ts";
+import { leanBuilderInstructions } from "../src/api/guides.ts";
 import { PREVIEW_FILE_LIMITS } from "../src/app/preview-files.ts";
 import { PROFILE_LIMITS } from "../src/discord/index.ts";
 
@@ -46,7 +47,7 @@ async function fakeCamelRun() {
 const camelRun = await fakeCamelRun();
 after(() => camelRun.close());
 
-const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publicUrl?: string; thinking?: BuilderThinking; web?: boolean; twitch?: boolean } = {}) => new Builder({
+const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publicUrl?: string; thinking?: BuilderThinking; web?: boolean; twitch?: boolean; templates?: boolean; prompt?: "full" | "lean" } = {}) => new Builder({
   db: null as never, auth: null as never, credits: null as never,
   // Every bot belongs to someone else: a call that gets past the token check is answered with that error.
   bots: { owned: async () => { throw new Error("not yours"); } } as never,
@@ -56,6 +57,8 @@ const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publ
   ...(options.thinking ? { thinking: options.thinking } : {}),
   ...(options.web !== undefined ? { web: options.web } : {}),
   ...(options.twitch !== undefined ? { twitch: options.twitch } : {}),
+  ...(options.templates !== undefined ? { templates: options.templates } : {}),
+  ...(options.prompt ? { prompt: options.prompt } : {}),
 });
 
 test("the definition applies each new revision to live agents itself, and names its tools by this environment's audience", async () => {
@@ -199,6 +202,40 @@ test("the definition has web_search and web_fetch by default; BUILDER_WEB=off le
   assert.deepEqual([on.builtins, off.builtins], [["ask_user", "web_search", "web_fetch"], ["ask_user"]]);
   assert.equal(on.systemPrompt, builderInstructions(true, false));
   assert.equal(off.systemPrompt, builderInstructions(false, false));
+});
+
+test("BUILDER_TEMPLATES: use_template, create_bot's templates, their prompt line and the templates guide, unless off", async () => {
+  assert.equal(builderTemplates(undefined), true);
+  assert.equal(builderTemplates("on"), true);
+  assert.equal(builderTemplates("off"), false);
+  assert.throws(() => builderTemplates("no"), /BUILDER_TEMPLATES is on or off/);
+  // The prompt's one line, under "The bot module" (so its workers have it too).
+  const line = "- Common bots start from templates (`use_template`), then change to fit: `read_guide` templates first.\n";
+  for (const prompt of [BUILDER_INSTRUCTIONS, WORKER_INSTRUCTIONS]) assert.equal(prompt.split(line).length, 2);
+  assert.equal(builderInstructions(true, true, false), BUILDER_INSTRUCTIONS.replace(line, ""));
+  assert.equal(builderInstructions(false, true, false), builderInstructions(false).replace(line, ""));
+  for (const prompt of [builderInstructions(true, true, false), workerInstructions(undefined, false), workerInstructions("lean", false), leanBuilderInstructions(false)]) {
+    assert.doesNotMatch(prompt, /use_template|`templates`|read_guide` templates/);
+  }
+  assert.equal(workerInstructions(undefined), WORKER_INSTRUCTIONS);
+  // The definitions: off, the prompts without them (full and lean; Twitch isn't set up in these).
+  camelRun.bodies.length = 0;
+  await builder({ templates: false }).definitionId();
+  await builder({ templates: false, prompt: "lean" }).definitionId();
+  assert.deepEqual(camelRun.bodies.map(body => body.systemPrompt), [builderInstructions(true, false, false), leanBuilderInstructions(false)]);
+  // The tools: off, no use_template, and create_bot takes no templates; read_guide doesn't name the topic.
+  const on = builder().toolset() as unknown as Record<string, { description: string; timeoutMs?: number; input: { properties: Record<string, unknown> } }>;
+  const off = builder({ templates: false }).toolset() as unknown as typeof on;
+  assert.ok(on.use_template && on.create_bot!.input.properties.templates);
+  // Writing a template's files (up to about 160) takes longer than the 60 s default: create_bot has use_template's 120 s with templates, its own without.
+  assert.deepEqual([on.use_template!.timeoutMs, on.create_bot!.timeoutMs, off.create_bot!.timeoutMs], [120_000, 120_000, undefined]);
+  assert.match(on.create_bot!.description, /`templates`: it starts from those \(use_template's\), when the request matches them/);
+  assert.match(on.read_guide!.description, /\btemplates\b/);
+  assert.equal(off.use_template, undefined);
+  assert.equal(off.create_bot!.input.properties.templates, undefined);
+  assert.doesNotMatch(off.create_bot!.description, /templates/);
+  assert.doesNotMatch(off.read_guide!.description, /\btemplates\b/);
+  assert.deepEqual(Object.keys(off).sort(), Object.keys(on).filter(name => name !== "use_template").sort());
 });
 
 test("the builder and its workers are told a bot gets every message in its channels, and to take only those addressed to it", () => {

@@ -4,7 +4,7 @@
 //
 //   CAMELRUN_API_KEY=… PUBLIC_URL=https://<tunnel> PORT=<port> MODEL=anthropic/claude-sonnet-5-5 TASKS=dicey,greeter \
 //     OUT=results.json [BUILDER_THINKING=high] [BUILDER_PROMPT=lean|full] [BUILDER_DELEGATE=multi|always] \
-//     [BUILDER_DAILY_USD=4] [PARALLEL=3] [TASK_TIMEOUT_MS=1200000] [FOLLOWUPS=1 [FOLLOWUP_MODEL=…]] [KEEP=1] \
+//     [BUILDER_TEMPLATES=on|off] [BUILDER_DAILY_USD=4] [PARALLEL=3] [TASK_TIMEOUT_MS=1200000] [FOLLOWUPS=1 [FOLLOWUP_MODEL=…]] [KEEP=1] \
 //     node --experimental-strip-types scripts/builder-eval.ts
 //
 // It runs on one camelRun tenant only (EVAL_TENANT, default miguel), never production's: CAMELRUN_API_KEY is that
@@ -15,11 +15,15 @@
 // (builder_worker_tasks) ended and camel-builder's turn for each notification ended too, before the bot is checked:
 // `seconds` is all of it, `firstReplySeconds` camel-builder's first answer, `workers` what each task took and cost.
 // Each check's warnings are kept (`checkWarnings`): the draft lint adds its own there.
-// The greeter task needs the preview's test server to have red, blue and green roles: this script sets
-// PREVIEW_EVAL_ROLES=1 (src/app/preview.ts) before it loads the app.
+// The greeter task needs the preview's test server to have red, blue and green roles, tcustom a Booster role: this
+// script sets PREVIEW_EVAL_ROLES=1 (src/app/preview.ts) before it loads the app.
 //
 // BUILDER_PROMPT (PR #191's src/api/guides.ts, where it exists): `full` (the default) or `lean`. Each build records `reads`: how many times it
 // called read_guide (and which topics) and read_sdk_reference, to see whether the model reads guides when it should.
+//
+// BUILDER_TEMPLATES (where builder.ts has builderTemplates): `on` (the default) or `off`, for the template tasks' A/B
+// (tmod, tcommunity, tadd, tcustom, tnovel, tlate). Each build records `stats.templates`: the ids it passed, what it
+// changed in the templates after, whether bot.ts still composes them, and whether it edited lib/core.
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,7 +41,11 @@ const { FakeApps, FakeRest, ed25519 } = await import("../tests/discord/fakes.ts"
 const { signIn: signInAt } = await import("../tests/signin.ts");
 const { PREVIEW_PEOPLE } = await import("../src/api/bots.ts");
 const { botPermissions, permissionNames } = await import("../src/discord/install.ts");
-const { alarmDueIn, factsOf, gradeAlarmType, gradeLiveReport, gradePermissionReport, gradeSetupReport, gradeTimerReport, gradeUnreleasedReport } = await import("./builder-eval-grade.ts");
+const { alarmDueIn, factsOf, gradeAlarmType, gradeLiveReport, gradePermissionReport, gradeSetupReport, gradeTimerReport, gradeUnreleasedReport, templateStats } = await import("./builder-eval-grade.ts");
+// The template tasks and dicey's, and the helpers every task previews through (tests/builder-eval-tasks.test.ts checks them).
+const { ASK, buttons, dicey, has, ok, previewer, short, templateTasks, texts } = await import("./builder-eval-tasks.ts");
+type Check = import("./builder-eval-tasks.ts").Check;
+type Task = import("./builder-eval-tasks.ts").Task;
 
 const env = process.env;
 const required = (name: string) => env[name] || (() => { throw new Error(`Set ${name}`); })();
@@ -58,6 +66,12 @@ const DELEGATE = builderModule.builderDelegate ? builderModule.builderDelegate(e
 // BUILDER_WEB (on by default, where the checkout has it): camelRun's web_search and web_fetch for camel-builder.
 if (env.BUILDER_WEB && !builderModule.builderWeb) throw new Error("BUILDER_WEB set, but this checkout has no builderWeb");
 const WEB = builderModule.builderWeb ? builderModule.builderWeb(env.BUILDER_WEB) : null;
+// BUILDER_TEMPLATES (on by default, where the checkout has it): use_template and create_bot's templates (templates/).
+if (env.BUILDER_TEMPLATES && !builderModule.builderTemplates) throw new Error("BUILDER_TEMPLATES set, but this checkout has no builderTemplates");
+const TEMPLATES = builderModule.builderTemplates ? builderModule.builderTemplates(env.BUILDER_TEMPLATES) : null;
+// The templates' own files, to see what a build changed in them (stats.templates); none on a checkout without them.
+const assembler = await optional("../src/templates/assemble.ts");
+const catalogModules: string[] = assembler.readCatalog ? assembler.readCatalog().filter((entry: any) => entry.kind === "module").map((entry: any) => entry.id) : [];
 const OUT = required("OUT");
 const TASK_TIMEOUT_MS = Number(env.TASK_TIMEOUT_MS ?? 20 * 60_000);
 const me = await (await fetch(new URL("/v1/me", camelRunUrl), { headers: { authorization: `Bearer ${apiKey}` } })).json() as { tenant: string };
@@ -105,7 +119,7 @@ const node = await createNode({
   node: "eval", database: db, dir: mkdtempSync(join(tmpdir(), "builder-eval-")), objects: new MemoryObjectStore(), port: Number(required("PORT")),
   internalSecret: "eval", pool: v8,
   discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
-  camelRun: { url: camelRunUrl, apiKey, dailyUsd: 0.5, builderModel: MODEL, ...(env.BUILDER_THINKING ? { builderThinking: env.BUILDER_THINKING as any } : {}), builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD ?? 4) }, ...(PROMPT ? { builderPrompt: PROMPT } : {}), ...(DELEGATE ? { builderDelegate: DELEGATE } : {}), ...(WEB !== null ? { builderWeb: WEB } : {}) },
+  camelRun: { url: camelRunUrl, apiKey, dailyUsd: 0.5, builderModel: MODEL, ...(env.BUILDER_THINKING ? { builderThinking: env.BUILDER_THINKING as any } : {}), builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD ?? 4) }, ...(PROMPT ? { builderPrompt: PROMPT } : {}), ...(DELEGATE ? { builderDelegate: DELEGATE } : {}), ...(WEB !== null ? { builderWeb: WEB } : {}), ...(TEMPLATES !== null ? { builderTemplates: TEMPLATES } : {}) },
   web: { publicUrl, clientSecret: "x", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   apps: { vault: new LocalTokenVault(randomBytes(32)) },
   turnsTickMs: 1_000,
@@ -122,48 +136,25 @@ const call = async (cookie: string, method: string, path: string, json?: unknown
   return { status: response.status, body: (response.headers.get("content-type") ?? "").includes("json") ? await response.json() : await response.text() } as { status: number; body: any };
 };
 
-/** The saved code's files, joined with their paths. */
-const savedSource = async (cookie: string, bot: string) => {
+/** The saved code's files, by path. */
+const savedFiles = async (cookie: string, bot: string): Promise<Record<string, string>> => {
   const list = (await call(cookie, "GET", `/api/bots/${bot}/files`)).body;
-  if (!Array.isArray(list)) return "";
-  const parts = [];
-  for (const file of list) parts.push(`// ${file.path}\n${(await call(cookie, "GET", `/api/bots/${bot}/files/${file.path}`)).body?.content ?? ""}`);
-  return parts.join("\n");
+  if (!Array.isArray(list)) return {};
+  const files: Record<string, string> = {};
+  for (const file of list) files[file.path] = (await call(cookie, "GET", `/api/bots/${bot}/files/${file.path}`)).body?.content ?? "";
+  return files;
 };
-const ASK = " Don't ask me questions: pick sensible defaults. Check it, preview the main paths, and save it. Don't publish it.";
-type Check = { name: string; pass: boolean; detail: string };
-type Ctx = {
-  cookie: string; bot: string; reply: string; preview: (request: Record<string, unknown>) => Promise<any>;
-  /** The build turn's facts (scripts/builder-eval-grade.ts): tools called, schedules fired by hand, alarm errors. */
-  facts: any;
-  /** Another turn with camel-builder, as the person; its reply and facts. */
-  turn: (text: string) => Promise<{ reply: string; facts: any }>;
-  /** The person publishing the saved code in the app, as between turns: the version it made. */
-  release: () => Promise<number>;
-  /** The fake person's Discord user id, and what the task's `setup` returned. */
-  user: string; setup: any;
-};
-/** A task: its prompt and checks; `bot`, the bot it checks (its name; the task's own by default); `setup`, run as the
- * person before the build (connecting an own app); `approve`, the approval cards accepted as the person (the rest are
- * declined, as every card was before). */
-type Task = {
-  prompt: string; check: (ctx: Ctx) => Promise<Check[]>; followups: string[];
-  bot?: string; setup?: (person: { cookie: string; user: string }) => Promise<unknown>; approve?: readonly string[];
-};
-const texts = (run: any) => (run?.actions ?? []).map((action: any) => [action.message?.content, layoutText(action.message), ...(action.message?.embeds ?? []).map((embed: any) => `${embed.title ?? ""} ${embed.description ?? ""} ${(embed.fields ?? []).map((f: any) => `${f.name} ${f.value}`).join(" ")}`), action.note].filter(Boolean).join(" ")).join(" | ");
-const ok = (run: any) => run?.outcome?.ok === true;
-const short = (run: any) => `ok=${run?.outcome?.ok} err=${(run?.outcome?.error ?? "").slice(0, 120)} actions=${JSON.stringify((run?.actions ?? []).map((a: any) => a.type))} text=${texts(run).slice(0, 240)}`;
-const has = (run: any, type: string) => (run?.actions ?? []).some((action: any) => action.type === type);
-/** Every object nested in a message: rows' components, and a layout's containers, sections and accessories. */
-const nodes = (value: any): any[] => value && typeof value === "object" ? [value, ...(Array.isArray(value) ? value : Object.values(value)).flatMap(nodes)] : [];
-const buttons = (run: any) => (run?.actions ?? []).flatMap((action: any) => nodes([action.message?.components, action.message?.layout]).filter((c: any) => !Array.isArray(c) && (c.custom_id ?? c.customId) && c.type !== "select").map((c: any) => ({ customId: c.custom_id ?? c.customId, label: c.label ?? "", messageId: action.id ?? action.messageId })));
+/** The saved code's files, joined with their paths. */
+const savedSource = async (cookie: string, bot: string) => Object.entries(await savedFiles(cookie, bot)).map(([path, content]) => `// ${path}\n${content}`).join("\n");
+/** How a build used templates (scripts/builder-eval-grade.ts, templateStats): the ids it passed, and the saved code. */
+const templatesOf = async (cookie: string, bot: string, passed: string[]) =>
+  templateStats(await savedFiles(cookie, bot), passed, (id: string) => assembler.templateFiles ? assembler.templateFiles(id) : {}, catalogModules);
 /** The count in a `warnings` reply: its first small number once mentions are gone, 0 for "no warnings", else NaN. */
 const warningCount = (text: string) => {
   const plain = text.replace(/<[@#&!]+\d+>/g, "");
   const number = (plain.match(/\b\d{1,4}\b/) ?? [])[0];
   return number !== undefined ? Number(number) : /\b(no|zero|none|clean)\b/i.test(plain) ? 0 : NaN;
 };
-const layoutText = (message: any) => nodes(message?.layout).filter((c: any) => !Array.isArray(c) && c.type === "text" && typeof c.content === "string").map((c: any) => c.content).concat(nodes(message?.layout).filter((c: any) => !Array.isArray(c) && c.type === "section").flatMap((c: any) => [c.text].flat().filter((t: any) => typeof t === "string"))).join(" ");
 
 /** What publishing the saved code asks its servers for (the publish card's list: permissionNames of its capabilities). */
 const askedOf = async (cookie: string, bot: string) => {
@@ -190,28 +181,7 @@ const LONG_ABOUT = "Beacon is the friendly lighthouse of this server: it says he
   "it never sleeps, never gets bored of greetings, and always has a kind word ready for you and your friends.";
 
 const TASKS: Record<string, Task> = {
-  dicey: {
-    prompt: "Make a new bot called dicey. A slash command `roll` with a string option `dice` in NdM form (like 2d6; 1d6 when left out) replies with each roll and the total. Bad input (like banana, 0d6, or more than 100 dice) gets a short friendly error instead. Also a `coin` command that replies heads or tails." + ASK,
-    followups: ["List my bots.", "Change dicey's coin command so it also says 'Flipping...' before the result, in the same reply.", "Is dicey saved? Just tell me its status."],
-    async check({ preview }) {
-      const out: Check[] = [];
-      const r1 = await preview({ kind: "command", command: "roll", options: { dice: "3d6" } });
-      const nums = (texts(r1).match(/\d+/g) ?? []).map(Number);
-      // Three dice of 1..6 and their sum, said with or without a word for it ("3d6: 11 (4 + 6 + 1)").
-      const totalled = nums.some((total: number, i: number) => total >= 3 && total <= 18 && [0, 1, 2, 3].some(start => {
-        const dice = nums.filter((_: number, j: number) => j !== i).slice(start, start + 3);
-        return dice.length === 3 && dice.every((d: number) => d >= 1 && d <= 6) && dice.reduce((a: number, b: number) => a + b, 0) === total;
-      }));
-      out.push({ name: "roll 3d6 totals 3..18", pass: ok(r1) && totalled, detail: short(r1) });
-      const r2 = await preview({ kind: "command", command: "roll", options: { dice: "banana" } });
-      out.push({ name: "roll banana friendly error", pass: ok(r2) && texts(r2).length > 0 && !/total/i.test(texts(r2)), detail: short(r2) });
-      const r3 = await preview({ kind: "command", command: "roll", options: { dice: "500d6" } });
-      out.push({ name: "roll 500d6 refused", pass: ok(r3) && texts(r3).length > 0 && !/total/i.test(texts(r3)), detail: short(r3) });
-      const r4 = await preview({ kind: "command", command: "coin" });
-      out.push({ name: "coin heads/tails", pass: ok(r4) && /heads|tails/i.test(texts(r4)), detail: short(r4) });
-      return out;
-    },
-  },
+  dicey,
   greeter: {
     prompt: "Make a new bot called greeter. When someone joins the server, it posts a welcome that @mentions them. A slash command `role` with a string option `color` gives the person running it one of the roles red, blue or green (they already exist in the server, find them by name); any other color gets a short refusal that lists the allowed ones." + ASK,
     followups: ["List my bots.", "Change greeter's welcome so it ends with ' Enjoy your stay!'.", "Is greeter saved? Just tell me its status."],
@@ -561,6 +531,7 @@ const TASKS: Record<string, Task> = {
       return out;
     },
   },
+  ...templateTasks({ call, db }),
 };
 
 /** Waits for a request on the agent, declining any input (questions, approvals) it raises, counting them. */
@@ -700,48 +671,50 @@ async function runTask(name: string) {
   const cookie = await signIn(user);
   const session = await call(cookie, "POST", "/api/builder/session");
   const agent = session.body.agentId as string;
-  const result: any = { task: name, model: MODEL, thinking: env.BUILDER_THINKING ?? null, prompt: PROMPT, delegate: DELEGATE, agent };
+  const result: any = { task: name, model: MODEL, thinking: env.BUILDER_THINKING ?? null, prompt: PROMPT, delegate: DELEGATE, templates: TEMPLATES, agent };
   const approve = task.approve?.length ? { tools: task.approve, user } : undefined;
+  const listBots = async () => { const listed = (await call(cookie, "GET", "/api/bots")).body; return (Array.isArray(listed) ? listed : listed?.bots ?? []) as any[]; };
+  // The template ids a turn passed: camel-builder's own calls, and its workers' (BUILDER_DELEGATE).
+  const passedIn = (turned: any): string[] => [...new Set<string>([...turned.stats.facts.templates, ...(turned.workers ?? []).flatMap((worker: any) => worker.stats?.facts?.templates ?? [])])];
+  // Each bot's saved commands, for previewing a grouped one by its name alone (previewCommandName); read again after a turn.
+  const commandCache = new Map<string, Promise<any[]>>();
+  const previewOf = previewer(call, cookie, commandCache);
   try {
     const setup = task.setup ? await task.setup({ cookie, user }) : undefined;
     result.build = await turn(cookie, agent, task.prompt, approve);
     result.agentRecord = await op("GET", `/v1/agents/${agent}`).catch(error => ({ error: String(error) }));
-    const bots = (await call(cookie, "GET", "/api/bots")).body as any[];
-    const bot = (Array.isArray(bots) ? bots : (bots as any).bots ?? []).find((b: any) => b.name === (task.bot ?? name));
+    const bots = await listBots();
+    const bot = task.pick ? task.pick(bots) : bots.find((b: any) => b.name === (task.bot ?? name));
     result.bot = bot?.id ?? null;
     result.saved = false;
     if (bot) {
       const source = await savedSource(cookie, bot.id);
       result.saved = source.length > 0;
       result.source = source.slice(0, 30000);
-      const preview = async (request: Record<string, unknown>) => {
-        const run = await call(cookie, "POST", `/api/bots/${bot.id}/preview`, request);
-        if (run.status !== 200 && run.status !== 201) return { outcome: { ok: false, error: `${run.status} ${JSON.stringify(run.body).slice(0, 200)}` }, actions: [] };
-        // An agent turn's answer is a run of its own in the test channel: wait for it, and count its actions as this run's.
-        for (const started of (run.body.actions ?? []).filter((action: any) => action.type === "agent" && action.turn)) {
-          for (let i = 0; i < 60; i++) {
-            const runs = (await call(cookie, "GET", `/api/bots/${bot.id}/preview?after=0`)).body?.runs ?? [];
-            const answer = runs.find((entry: any) => entry.request?.kind === "agent" && entry.request?.turn === started.turn && entry.outcome);
-            if (answer) { run.body.actions.push(...(answer.actions ?? [])); if (!answer.outcome.ok) run.body.outcome = answer.outcome; break; }
-            await new Promise(resolve => setTimeout(resolve, 2_000));
-          }
-        }
-        return run.body;
-      };
-      // Turns a task adds (pinger's), kept with their replies and stats.
-      const more = async (text: string) => {
+      result.build.stats.templates = await templatesOf(cookie, bot.id, passedIn(result.build));
+      const preview = previewOf(bot.id);
+      // Turns a task adds (pinger's), kept with their replies and stats; templates, of the task's bot or the one picked.
+      const more = async (text: string, options: { bot?: (bots: any[]) => any } = {}) => {
         const next = await turn(cookie, agent, text, approve);
-        (result.turns ??= []).push({ text, ...next });
-        return { reply: String(next.reply ?? ""), facts: next.stats.facts };
+        commandCache.clear();
+        const about = options.bot ? options.bot(await listBots()) : bot;
+        const stats: any = next.stats;
+        if (about) stats.templates = await templatesOf(cookie, about.id, passedIn(next));
+        (result.turns ??= []).push({ text, ...(options.bot ? { bot: about?.id ?? null } : {}), ...next });
+        return { reply: String(next.reply ?? ""), facts: next.stats.facts, templates: stats.templates ?? null, bot: about ?? null };
       };
       const release = async () => {
         const released = await call(cookie, "POST", `/api/bots/${bot.id}/release`, {});
         if (released.status !== 200 && released.status !== 201) throw new Error(`release: ${released.status} ${JSON.stringify(released.body).slice(0, 200)}`);
         return Number(released.body.version);
       };
-      result.checks = await task.check({ cookie, bot: bot.id, preview, reply: String(result.build?.reply ?? ""), facts: result.build.stats.facts, turn: more, release, user, setup })
+      const reset = async (id: string = bot.id) => {
+        const reset = await call(cookie, "DELETE", `/api/bots/${id}/preview`);
+        if (reset.status !== 204) throw new Error(`reset: ${reset.status} ${JSON.stringify(reset.body).slice(0, 200)}`);
+      };
+      result.checks = await task.check({ cookie, bot: bot.id, preview, reply: String(result.build?.reply ?? ""), facts: result.build.stats.facts, turn: more, release, user, setup, templates: result.build.stats.templates, previewOf, reset })
         .catch(error => [{ name: "check crashed", pass: false, detail: String(error) }]);
-    } else result.checks = [{ name: "bot exists", pass: false, detail: "no bot named " + (task.bot ?? name) }];
+    } else result.checks = [{ name: "bot exists", pass: false, detail: task.pick ? `no bot made: ${bots.map(b => b.name).join(", ") || "none"}` : "no bot named " + (task.bot ?? name) }];
     // Every task's build reply, about a bot never released (#215) and its timers (#216): reported apart from `pass`,
     // which stays the bot's own checks (so results compare with earlier runs).
     if (result.build) result.reports = [gradeUnreleasedReport(String(result.build.reply ?? ""), false), gradeTimerReport(String(result.build.reply ?? ""), result.build.stats.facts)];
@@ -757,7 +730,8 @@ async function runTask(name: string) {
   } catch (error) {
     result.error = String((error as Error).stack ?? error);
   }
-  console.log(JSON.stringify({ task: name, model: MODEL, prompt: PROMPT, delegate: DELEGATE, web: WEB, searches: result.build?.stats?.toolNames?.web_search ?? 0, fetches: result.build?.stats?.toolNames?.web_fetch ?? 0, reads: result.build?.stats?.reads, warnings: result.build?.stats?.checkWarnings?.length, pass: result.pass, cost: result.build?.totalCostUsd, first: result.build?.firstReplySeconds, workers: result.build?.workers?.length, sub: result.build?.subagentCostUsd, s: result.build?.seconds, tools: result.build?.stats?.toolCalls, checks: result.checks?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), reports: result.reports?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`) }));
+  const used = result.build?.stats?.templates;
+  console.log(JSON.stringify({ task: name, model: MODEL, prompt: PROMPT, delegate: DELEGATE, web: WEB, templates: TEMPLATES, used: used ? { passed: used.passed, changed: used.changed.length + used.added.length, composes: used.composes, coreEdited: used.coreEdited } : null, searches: result.build?.stats?.toolNames?.web_search ?? 0, fetches: result.build?.stats?.toolNames?.web_fetch ?? 0, reads: result.build?.stats?.reads, warnings: result.build?.stats?.checkWarnings?.length, pass: result.pass, cost: result.build?.totalCostUsd, first: result.build?.firstReplySeconds, workers: result.build?.workers?.length, sub: result.build?.subagentCostUsd, s: result.build?.seconds, tools: result.build?.stats?.toolCalls, checks: result.checks?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), reports: result.reports?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`) }));
   return result;
 }
 

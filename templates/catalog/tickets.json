@@ -1,0 +1,8 @@
+{
+  "id": "tickets",
+  "title": "Tickets",
+  "summary": "Private help tickets from a panel posted by one command: ticket types with forms, private threads or channels, staff pinged by name (Ping me, the owner otherwise), claim, notes, move, an AI first answer only from the server's FAQ, reminders and polite quiet close, ratings, reopen, transcripts with a summary, a staff queue with stats; other modules open tickets on the bus.",
+  "needs": [],
+  "kind": "module",
+  "order": 60
+}

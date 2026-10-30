@@ -1,0 +1,8 @@
+{
+  "id": "voice",
+  "title": "Voice character",
+  "summary": "A character that talks in voice calls: joins by itself, answers when named, short spoken answers, web look-ups, notes people ask it to keep, word games with a scoreboard, posts in the call's chat, opt-outs, optional call notes.",
+  "needs": [],
+  "kind": "module",
+  "order": 65
+}

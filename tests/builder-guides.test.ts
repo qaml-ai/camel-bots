@@ -7,8 +7,9 @@ import { readFileSync } from "node:fs";
 import { BUILDER_INSTRUCTIONS } from "../src/api/builder.ts";
 import { WORKER_INSTRUCTIONS, guideSections } from "../src/api/bot-workers.ts";
 import { lintDraft } from "../src/api/draft-lint.ts";
-import { GUIDES, LEAN_BUILDER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS, INDEX_LINE_MAX, INDEX_MAX, TOPICS, buildGuideIndex, bulletsOf, guideDoc, guideIndex, promptMode, readGuide, sectionsOf } from "../src/api/guides.ts";
+import { GUIDES, LEAN_BUILDER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS, INDEX_LINE_MAX, INDEX_MAX, TOPICS, buildGuideIndex, bulletsOf, guideDoc, guideIndex, leanBuilderInstructions, leanWorkerInstructions, promptMode, readGuide, sectionsOf, topicNames } from "../src/api/guides.ts";
 import { SDK_LINE } from "../src/api/sdk-version.ts";
+import { assembleTemplate, botTs, readCatalog } from "../src/templates/assemble.ts";
 
 const rawDoc = (name: string) => readFileSync(new URL(`../docs/${name}`, import.meta.url), "utf8");
 const doc = guideDoc;
@@ -306,6 +307,123 @@ export default {
     await ctx.discord.timeout(event.guild!, event.message.content.split(" ")[1]!, 600);`, ADDRESSED)), []);
   // Deleting one message (a filter) is no moderation of a member.
   assert.deepEqual(warned(bot("    if (/spam/.test(event.message.content)) await ctx.discord.deleteMessage(event.message.id);")), []);
+});
+
+// A bot made from templates (templates/), with modules of the test's own.
+const composed = async (extra: Record<string, string>, ids = ["leveling"], own: string[] = []) => {
+  const { files, modules } = await assembleTemplate(ids);
+  const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+  return { ...code, ...(own.length ? { "bot.ts": botTs([...modules, ...own]) } : {}), ...extra };
+};
+const module = (id: string, body: string) => `import { defineModule } from "../core/index.ts";\nexport default defineModule({\n  id: "${id}", title: "${id}",\n${body}\n});\n`;
+const HANDLERS = ["message", "command", "interaction", "schedule"];
+
+test("a bot made from templates checks clean; each module's message handler is judged as a plain bot's is", async () => {
+  assert.deepEqual(lintDraft(await composed({}), HANDLERS), []);
+  assert.deepEqual(lintDraft(await composed({}, []), HANDLERS), []);
+  // A module that answers every message, behind leveling's (which reads them all on purpose): warned at its own line.
+  const chatty = module("chatty", "  async message(event, ctx) {\n    await ctx.reply(\"I heard you\");\n  },");
+  const warnings = lintDraft(await composed({ "lib/chatty/index.ts": chatty }, ["leveling"], ["chatty"]), HANDLERS);
+  assert.deepEqual(warnings.filter(warning => /mentionsBot/.test(warning)).map(warning => warning.split(":")[0]! + ":" + warning.split(":")[1]), ["lib/chatty/index.ts:4"]);
+  // Its own manifest takes only addressed messages (compose skips it for the rest): no warning, though leveling reads all.
+  const addressed = module("chatty", "  manifest: { messageEvents: \"addressed\" },\n  async message(event, ctx) {\n    await ctx.reply(\"I heard you\");\n  },");
+  assert.deepEqual(lintDraft(await composed({ "lib/chatty/index.ts": addressed }, ["leveling"], ["chatty"]), HANDLERS), []);
+  // One that returns unless addressed is told to say so in its own manifest, whatever leveling does.
+  const guarded = module("chatty", "  async message(event, ctx) {\n    if (!event.message.mentionsBot) return;\n    await ctx.reply(\"I heard you\");\n  },");
+  const hinted = lintDraft(await composed({ "lib/chatty/index.ts": guarded }, ["leveling"], ["chatty"]), HANDLERS);
+  assert.equal(hinted.length, 1);
+  assert.match(hinted[0]!, /^lib\/chatty\/index\.ts:4: The `message` handler returns at once unless `event\.message\.mentionsBot`: add `messageEvents: "addressed"`/);
+  // One handler in a helper file two modules name: judged by each module's own manifest, so the one without
+  // messageEvents "addressed" is warned, whichever comes first.
+  const shared = "export async function onMessage(event: any, ctx: any) {\n  await ctx.reply(\"hi\");\n}\n";
+  const naming = (id: string, manifest: string) => `import { defineModule } from "../core/index.ts";\nimport { onMessage } from "../shared/chat.ts";\nexport default defineModule({ id: "${id}", title: "${id}", ${manifest} message: onMessage });\n`;
+  const both = lintDraft(await composed({ "lib/shared/chat.ts": shared, "lib/quiet/index.ts": naming("quiet", 'manifest: { messageEvents: "addressed" },'), "lib/loud/index.ts": naming("loud", "") }, ["leveling"], ["quiet", "loud"]), HANDLERS);
+  assert.deepEqual(both.map(warning => warning.split(": ")[0]), ["lib/shared/chat.ts:1"]);
+  assert.deepEqual(lintDraft(await composed({ "lib/shared/chat.ts": shared, "lib/quiet/index.ts": naming("quiet", 'manifest: { messageEvents: "addressed" },') }, ["leveling"], ["quiet"]), HANDLERS), []);
+  // Skipping other bots' messages (a module that answers its whole channel), or a filter that STOPs: no warning.
+  const answering = module("chatty", "  async message(event, ctx) {\n    if (event.message.forOtherBot) return;\n    await ctx.reply(\"I heard you\");\n  },");
+  assert.deepEqual(lintDraft(await composed({ "lib/chatty/index.ts": answering }, ["leveling"], ["chatty"]), HANDLERS), []);
+  const filter = `import { defineModule, STOP } from "../core/index.ts";\nexport default defineModule({ id: "filter", title: "Filter",\n  async message(event, ctx) {\n    if (!/scam/.test(event.message.content)) return;\n    await ctx.reply("Removed a scam link.");\n    return STOP;\n  },\n});\n`;
+  assert.deepEqual(lintDraft(await composed({ "lib/filter/index.ts": filter }, ["leveling"], ["filter"]), HANDLERS), []);
+  // Its handler a function of another file (as leveling's earnXp is): followed there, and warned where it is.
+  const named = `import { defineModule } from "../core/index.ts";\nimport { onMessage } from "./chat.ts";\nexport default defineModule({ id: "chat", title: "Chat", message: onMessage });\n`;
+  const chat = "export async function onMessage(event: any, ctx: any) {\n  await answer(event, ctx);\n}\nasync function answer(event: any, ctx: any) {\n  await ctx.reply(\"hi\");\n}\n";
+  assert.match(lintDraft(await composed({ "lib/chat/index.ts": named, "lib/chat/chat.ts": chat }, ["leveling"], ["chat"]), HANDLERS).join("\n"), /^lib\/chat\/chat\.ts:1: The `message` handler answers without checking/m);
+  // A plain bot's handler calling a helper that answers is the same answer.
+  assert.match(one({ "bot.ts": 'import type { Bot } from "camel-bots";\nasync function hello(ctx) {\n  await ctx.reply("hi");\n}\nexport default {\n  async message(event, ctx) { await hello(ctx); },\n} satisfies Bot;\n' }, /mentionsBot/), /^bot\.ts:6: /);
+});
+
+test("a bot made from templates: moderation one module does goes unchecked by another's checks, or core's /settings", async () => {
+  // A module of its own banning from a button, nothing checking who pressed it: lib/core's requires and leveling's
+  // don't cover it.
+  const bans = module("guard", "  manifest: { moderation: true },\n  async interaction(event, ctx) {\n    await ctx.discord.ban(event.guild!, event.customId.split(\":\")[2]!);\n  },");
+  const warned = lintDraft(await composed({ "lib/guard/index.ts": bans }, ["leveling"], ["guard"]), HANDLERS);
+  assert.deepEqual(warned.filter(warning => /nothing checks who asked/.test(warning)).map(warning => warning.slice(0, warning.indexOf(": "))), ["lib/guard/index.ts:6"]);
+  // Checked with core.isStaff (a staff button), or a command's requires: quiet.
+  const staff = module("guard", "  manifest: { moderation: true }, staff: true,\n  async interaction(event, ctx, core) {\n    if (!await core.isStaff(event.guild!, event.user.id)) return;\n    await ctx.discord.ban(event.guild!, event.customId.split(\":\")[2]!);\n  },");
+  assert.deepEqual(lintDraft(await composed({ "lib/guard/index.ts": staff }, ["leveling"], ["guard"]), HANDLERS), []);
+  // In bot.ts: each defineModule is judged apart; the one that checks covers itself only, its helpers with it.
+  const inline = `import type { Bot, Manifest, Tools } from "camel-bots";
+import { compose, defineModule } from "./lib/core/index.ts";
+import { kickAll } from "./lib/kick.ts";
+const ban = defineModule({ id: "ban", title: "Ban", manifest: { moderation: true, commands: [{ name: "ban", group: "mod", description: "Ban", requires: ["ban"] }] },
+  async command(event, ctx) { await ctx.discord.ban(event.guild!, String(event.options.user)); } });
+const kick = defineModule({ id: "kick", title: "Kick", manifest: { moderation: true },
+  async interaction(event, ctx) { await kickAll(ctx, event.guild!); } });
+const bot = compose([ban, kick]);
+export const manifest = bot.manifest satisfies Manifest;
+export default bot.handlers satisfies Bot;
+export const tools = bot.tools satisfies Tools;
+`;
+  const helper = "export async function kickAll(ctx: any, guild: string) {\n  await ctx.discord.kick(guild, \"1\");\n}\n";
+  const inlineWarnings = lintDraft(await composed({ "bot.ts": inline, "lib/kick.ts": helper }, []), HANDLERS).filter(warning => /nothing checks who asked/.test(warning));
+  assert.deepEqual(inlineWarnings.map(warning => warning.slice(0, warning.indexOf(": "))), ["lib/kick.ts:2"]);
+});
+
+test("the templates guide is the module contract for changing a composed bot; off, no topic, and no line names use_template", () => {
+  const guide = readGuide("templates");
+  assert.match(guide, /^# templates\n\n## Templates: bots made of modules\n/);
+  const flat = guide.replace(/\s+/g, " ");
+  for (const said of [/defineModule\(\{ id, title, manifest, settings, migrations, message, command, interaction, \.\.\. \}\)/, /until one returns `STOP`/,
+    /a preview names a grouped command alone \(`command: "panel"`, not "ticket panel"\)/, /changed in that module: its `settings\.ts` defaults, then its code/,
+    /`defineModule\(\{ id: "custom", \.\.\. \}\)` in bot\.ts, or `lib\/<custom>\/index\.ts`/, /`await core\.settings\(guild\)`/, /`core\.post\(\{ guild, channel, purpose \}, message\)`/,
+    /`core\.timers\.set/, /`core\.queue\.add/, /`core\.isStaff\(guild, user\)`/, /`core\.cooldown\(guild, user, name, ms\)`/, /`lib\/core\/` is rarely changed/]) {
+    assert.match(flat, said);
+  }
+  assert.ok(topicNames().includes("templates") && !topicNames(false).includes("templates"));
+  assert.match(readGuide("templates", "builder", false), /^No guide "templates"/);
+  assert.doesNotMatch(guideIndex("builder", false), /templates/);
+  assert.match(guideIndex("worker"), /^- `templates`: /m);
+  for (const topic of topicNames(false)) assert.doesNotMatch(readGuide(topic, "worker", false), /use_template/, topic);
+  assert.match(readGuide("module"), /`use_template`/);
+  assert.match(readGuide("ai"), /the `moderation` template \(`use_template`\)/);
+  // The ai guide keeps what ctx.decide needs without its example bot (now examples/decide-moderation): the shapes, its kinds.
+  // And how a moderation bot is made, with templates on or off: the template line is the only one off takes away.
+  const moderation = /A moderation bot is `ctx\.decide` on each message with one `noul` question per rule \(toxic, spam, scam links\) and `messages: true` in its manifest: delete above a threshold, and post to a mod-log channel for the middle\./;
+  for (const who of ["builder", "worker"] as const) {
+    assert.match(readGuide("ai", who, true).replace(/\s+/g, " "), moderation, `${who}, templates on`);
+    assert.match(readGuide("ai", who, false).replace(/\s+/g, " "), moderation, `${who}, templates off`);
+    assert.match(readGuide("ai", who, true), /A moderation bot starts from the `moderation` template \(`use_template`\)/, who);
+    assert.doesNotMatch(readGuide("ai", who, false), /moderation` template|use_template/, who);
+  }
+  const ai = readGuide("ai", "builder", false).replace(/\s+/g, " ");
+  assert.doesNotMatch(ai, /deleteMessage/);
+  for (const said of [/ctx\.decide\(\{ state: "text or JSON", questions: \{/, /type: "noul"/, /type: "choice"/, /type: "score"/, /ctx\.decide\(\{ items: \[/, /Thresholds \(delete above 0\.9, flag 0\.5 to 0\.9\)/]) assert.match(ai, said);
+  assert.ok(leanBuilderInstructions(false).length < LEAN_BUILDER_INSTRUCTIONS.length && leanWorkerInstructions(false).length < LEAN_WORKER_INSTRUCTIONS.length);
+});
+
+test("nothing the builder reads names a template marked \"offered\": false (they are not for builders yet)", () => {
+  const unoffered = readCatalog().filter(entry => entry.offered === false).map(entry => entry.id);
+  assert.ok(unoffered.includes("leveling"));
+  const texts = [
+    ...topicNames().flatMap(topic => (["builder", "worker"] as const).map(who => [`guide ${topic} (${who})`, readGuide(topic, who)] as const)),
+    ["prompt", BUILDER_INSTRUCTIONS], ["worker prompt", WORKER_INSTRUCTIONS], ["lean prompt", LEAN_BUILDER_INSTRUCTIONS], ["lean worker prompt", LEAN_WORKER_INSTRUCTIONS],
+  ] as const;
+  for (const id of unoffered) {
+    // As an id: in backticks or quotes, or in a compose([...]) list.
+    const named = new RegExp(`[\`"]${id}[\`"]|compose\\(\\[[^\\]]*\\b${id}\\b`);
+    for (const [name, text] of texts) assert.doesNotMatch(text, named, `${name} names ${id}`);
+  }
 });
 
 test("check warns of mentions capped at a count, and is quiet for a short top list or a cap without mentions", () => {

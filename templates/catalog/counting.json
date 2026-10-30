@@ -1,0 +1,8 @@
+{
+  "id": "counting",
+  "title": "Counting",
+  "summary": "A counting channel: take turns, saves every 100, ties and missed or deleted numbers handled, records and top counters.",
+  "needs": [],
+  "kind": "module",
+  "order": 66
+}

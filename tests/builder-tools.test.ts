@@ -9,6 +9,8 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { resumeId } from "../src/api/builder.ts";
+import { TEMPLATE } from "../src/api/bots.ts";
+import { botTs, readCatalog, templateFiles } from "../src/templates/assemble.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { DiscordApps, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER } from "../src/discord/index.ts";
@@ -616,4 +618,172 @@ test("check and save warn about ElevenLabs access and preserve searched ownershi
     assert.equal(saved.error, false);
     assert.ok(saved.value.warnings.some((warning: string) => warning.includes("checked when the call starts")));
   } finally { voiceLookupDown = false; }
+});
+
+test("use_template, and create_bot's templates: modules written into the open bot's draft, never over a file it changed", async () => {
+  const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
+  const text = async (bot: string, path: string) => (await volume(bot)).files.get(`/${path}`)?.content.toString();
+  const owned = async () => (await db.query("select count(*)::int as n from app_bots where owner = $1", [USERS.ana.id])).rows[0].n;
+  // Its description is the catalog, read when the tools were made; create_bot takes templates too.
+  const listed = (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, asAna))).json()).result.tools as Array<{ name: string; description: string; inputSchema: { required?: string[]; properties: Record<string, unknown> } }>;
+  const use = listed.find(entry => entry.name === "use_template")!;
+  for (const entry of readCatalog()) assert.equal(use.description.includes(`\n- ${entry.id}: ${entry.summary}`), entry.offered !== false, entry.id);
+  assert.deepEqual([...use.inputSchema.required ?? []].sort(), ["bot", "templates"]);
+  const create = listed.find(entry => entry.name === "create_bot")!;
+  assert.ok(create.inputSchema.properties.templates);
+  // The templates marked "offered": false appear nowhere in the tools: not the description, the ids parameter, nor create_bot's.
+  const unoffered = readCatalog().filter(entry => entry.offered === false);
+  assert.ok(unoffered.length >= 3);
+  const offeredIds = readCatalog().filter(entry => entry.offered !== false).map(entry => entry.id).join(", ");
+  assert.equal((use.inputSchema.properties.templates as { description: string }).description, `Template ids: ${offeredIds}`);
+  assert.equal((create.inputSchema.properties.templates as { description: string }).description, `Template ids: ${offeredIds}`);
+  for (const entry of unoffered) assert.ok(!JSON.stringify(listed).includes(entry.summary.slice(0, 40)), entry.id);
+
+  // An id the catalog lacks makes no bot, and nor does one that is not offered (the answer lists the offered ones only).
+  const before = await owned();
+  assert.match((await tool("create_bot", { description: "Rolls", name: "roller-bad", templates: ["dicee"] })).value, /templates: no "dicee"; the templates are ([a-z-]+, )*dice\b/);
+  for (const entry of unoffered) {
+    const refused = await tool("create_bot", { description: "Rolls", name: `no-${entry.id}`, templates: ["dice", entry.id] });
+    assert.equal(refused.error, true, entry.id);
+    assert.equal(refused.value, `Error: templates: no "${entry.id}"; the templates are ${offeredIds}`);
+  }
+  assert.equal(await owned(), before);
+
+  // Made from templates: opened showing their files and NOTES.md.
+  const made = await tool("create_bot", { description: "Rolls", name: "roller", templates: ["dice"] }, { key: "tpl-1" });
+  assert.equal(made.error, false, made.value);
+  const roller = made.value.bot.id;
+  assert.deepEqual([made.value.opened, made.value.template.modules, made.value.template.botTs], [true, ["dice"], "bot.ts composes dice"]);
+  assert.deepEqual(made.value.template.added[0].commands, ["fun roll", "fun coinflip", "fun pick"]);
+  assert.ok(made.value.files.includes("lib/core/index.ts") && made.value.files.includes("lib/dice/README.md"), made.value.files.join());
+  assert.match(made.value.notes, /^# Notes\n\n## Modules\n/);
+  assert.equal(await text(roller, "bot.ts"), botTs(["dice"]));
+  assert.equal(await text(roller, "lib/dice/index.ts"), templateFiles("dice")["lib/dice/index.ts"]);
+  // Made again (the call's key): the same bot, and nothing written twice.
+  const seq = (await volume(roller)).seq;
+  const again = await tool("create_bot", { description: "Rolls", name: "roller", templates: ["dice"] }, { key: "tpl-1" });
+  assert.deepEqual([again.value.bot.id, again.value.template.already, again.value.template.written], [roller, ["dice"], 0]);
+  assert.equal((await volume(roller)).seq, seq);
+
+  // use_template on a bot made from the starter: made from the templates whole. The open bot only.
+  const plain = (await tool("create_bot", { description: "Plain", name: "plainy" })).value.bot.id;
+  assert.match((await tool("use_template", { bot: "roller", templates: ["dice"] })).value, /\/bot holds plainy's draft, not roller's: open_bot "roller" first/);
+  const used = await tool("use_template", { bot: "plainy", templates: ["dice"] });
+  assert.equal(used.error, false, used.value);
+  assert.equal(used.value.botTs, "bot.ts composes dice");
+  assert.equal(await text(plain, "bot.ts"), botTs(["dice"]));
+  // A template that is not offered is refused before anything is written.
+  const seqBefore = (await volume(plain)).seq;
+  for (const entry of unoffered) {
+    const refused = await tool("use_template", { bot: "plainy", templates: [entry.id] });
+    assert.equal(refused.error, true, entry.id);
+    assert.equal(refused.value, `Error: No template "${entry.id}": the catalog has ${offeredIds}`);
+  }
+  assert.equal((await volume(plain)).seq, seqBefore);
+
+  // A bot of its own (not the starter) whose core file the agent changed: the files it lacks are written, bot.ts and
+  // that file are left as they are, and it is told how to compose its own code.
+  const own = (await tool("create_bot", { description: "Own", name: "owny" })).value.bot.id;
+  const draft = await volume(own);
+  const mine = TEMPLATE.replace("Say hello", "Wave");
+  draft.files.set("/bot.ts", { content: Buffer.from(mine), version: ++draft.seq });
+  draft.files.set("/lib/core/text.ts", { content: Buffer.from("// mine\n"), version: ++draft.seq });
+  draft.files.set("/NOTES.md", { content: Buffer.from("# Notes\n\nWaves at people.\n"), version: ++draft.seq });
+  const added = await tool("use_template", { bot: own, templates: ["dice"] });
+  assert.equal(added.error, false, added.value);
+  assert.deepEqual(added.value.conflicts.files, ["lib/core/text.ts"]);
+  assert.match(added.value.botTs.how, /bot\.ts doesn't compose modules yet/);
+  assert.equal(await text(own, "bot.ts"), mine);
+  assert.equal(await text(own, "lib/core/text.ts"), "// mine\n");
+  assert.equal(await text(own, "lib/core/index.ts"), templateFiles("core")["lib/core/index.ts"]);
+  assert.match((await text(own, "NOTES.md"))!, /^# Notes\n\nWaves at people\.\n\n## Modules\n/);
+
+  // A file the agent changes while it is being written (its file tools, at once): its change stays, and it's a conflict.
+  const racing = (await tool("create_bot", { description: "Race", name: "racy" })).value.bot.id;
+  const held = camelRun.hold("PUT", /^\/v1\/volumes\/vol_[0-9a-f]{24}\/files\/bot\.ts$/);
+  const call = tool("use_template", { bot: racing, templates: ["dice"] });
+  await held.arrived;
+  const raced = await volume(racing);
+  raced.files.set("/bot.ts", { content: Buffer.from("// the agent's\n"), version: ++raced.seq });
+  held.release();
+  const result = await call;
+  assert.equal(result.error, false, result.value);
+  assert.ok(result.value.conflicts.files.includes("bot.ts"), JSON.stringify(result.value));
+  assert.match(result.value.botTs.add, /^import dice from "\.\/lib\/dice\/index\.ts";\n\/\/ and in compose\(\[\.\.\.\]\), before the bot's own module: dice$/);
+  assert.equal(await text(racing, "bot.ts"), "// the agent's\n");
+});
+
+test("use_template when camelRun refuses a file: nothing is taken after it, bot.ts and NOTES.md stay as they were, the answer says what was written, and calling again finishes", async () => {
+  const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
+  const text = async (bot: string, path: string) => (await volume(bot)).files.get(`/${path}`)?.content.toString();
+  const template = { ...templateFiles("core"), ...templateFiles("dice") };
+  const refuse = (path: string) => camelRun.fail("PUT", new RegExp(`^/v1/volumes/vol_[0-9a-f]{24}/files/${path.replace(/[./]/g, "\\$&")}$`), 500);
+  const finished = async (bot: string, call: Awaited<ReturnType<typeof tool>>) => {
+    assert.equal(call.error, false, call.value);
+    assert.deepEqual([call.value.modules, call.value.botTs, call.value.conflicts], [["dice"], "bot.ts composes dice", undefined]);
+    assert.equal(await text(bot, "bot.ts"), botTs(["dice"]));
+    for (const [path, content] of Object.entries(template)) assert.equal(await text(bot, path), content, path);
+    assert.match((await text(bot, "NOTES.md"))!, /## Modules\n[\s\S]*\*\*Dice\*\*/);
+  };
+
+  // A module's file refused: no module's index.ts, bot.ts or NOTES.md is written (a module with its index.ts counts as
+  // there, so a retry would never offer its missing file; bot.ts and NOTES.md say what the bot is made of).
+  const half = (await tool("create_bot", { description: "Half", name: "halfway" })).value.bot.id;
+  refuse("lib/dice/notation.ts");
+  const stopped = await tool("use_template", { bot: "halfway", templates: ["dice"] });
+  assert.equal(stopped.error, true);
+  assert.equal(await text(half, "bot.ts"), TEMPLATE);
+  assert.doesNotMatch((await text(half, "NOTES.md")) ?? "", /## Modules/);
+  assert.equal(await text(half, "lib/dice/index.ts"), undefined);
+  assert.equal(await text(half, "lib/dice/notation.ts"), undefined);
+  assert.match(stopped.value, /^Error: Writing the draft stopped at lib\/dice\/notation\.ts: .*\. Written: lib\/core\/.*\. Not written: NOTES\.md, bot\.ts, .*\. Call use_template again with the same templates: it writes what is missing\.$/);
+  // Called again (a bot still at the starter is made from the template whole), it writes what is missing.
+  await finished(half, await tool("use_template", { bot: "halfway", templates: ["dice"] }));
+
+  // bot.ts refused, after every module file: the answer says the modules are not composed.
+  const late = (await tool("create_bot", { description: "Late", name: "latecomer" })).value.bot.id;
+  refuse("bot.ts");
+  const uncomposed = await tool("use_template", { bot: "latecomer", templates: ["dice"] });
+  assert.equal(uncomposed.error, true);
+  assert.match(uncomposed.value, /Not written: bot\.ts\./);
+  assert.match(uncomposed.value, /The modules' files are there but bot\.ts doesn't compose them yet\. Call use_template again with the same templates; if it says the modules are already there, add them to bot\.ts by hand\.$/);
+  assert.equal(await text(late, "bot.ts"), TEMPLATE);
+  assert.equal(await text(late, "lib/dice/index.ts"), template["lib/dice/index.ts"]);
+  await finished(late, await tool("use_template", { bot: "latecomer", templates: ["dice"] }));
+
+  // NOTES.md refused, after the rest: the bot composes the module, and the answer says NOTES.md is the one thing left.
+  const noted = (await tool("create_bot", { description: "Noted", name: "noted" })).value.bot.id;
+  refuse("NOTES.md");
+  const unlisted = await tool("use_template", { bot: "noted", templates: ["dice"] });
+  assert.equal(unlisted.error, true);
+  assert.match(unlisted.value, /Not written: NOTES\.md\. The modules' files are there, but NOTES\.md doesn't list them yet: add them to its ## Modules section by hand\.$/);
+  assert.equal(await text(noted, "bot.ts"), botTs(["dice"]));
+
+  // create_bot's templates: the bot is made, and its answer says what was written.
+  refuse("lib/dice/notation.ts");
+  const made = await tool("create_bot", { description: "Made", name: "madeup", templates: ["dice"] });
+  assert.equal(made.error, false, made.value);
+  assert.equal(made.value.opened, true);
+  assert.match(made.value.template.error, /^The bot is made\. Writing the draft stopped at lib\/dice\/notation\.ts: /);
+  assert.equal(await text(made.value.bot.id, "bot.ts"), TEMPLATE);
+});
+
+test("use_template, and create_bot's templates, refuse modules that would bundle past the 1 MB limit before any file is written", async () => {
+  const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
+  const heavy = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "trivia", "voice"];
+  const refusal = /With these modules the bot would bundle to [\d,]+ bytes, over the 1,048,576 a bot's script may be: check would fail after the files are written\. Nothing is written\. Drop modules that weigh at least [\d,]+ bytes between them\. They weigh about: trivia \(\d+ KB\), /;
+  const bot = (await tool("create_bot", { description: "Heavy", name: "heavyweight" })).value.bot.id;
+  const seq = (await volume(bot)).seq;
+  const over = await tool("use_template", { bot: "heavyweight", templates: heavy });
+  assert.equal(over.error, true);
+  assert.match(over.value, new RegExp(`^Error: ${refusal.source}`));
+  assert.equal((await volume(bot)).seq, seq);
+  assert.equal((await volume(bot)).files.get("/bot.ts")?.content.toString(), TEMPLATE);
+  // Fewer fit, and are written.
+  assert.equal((await tool("use_template", { bot: "heavyweight", templates: heavy.filter(id => id !== "trivia") })).error, false);
+  // create_bot makes the bot (from the starter) and says why its templates were not written.
+  const made = await tool("create_bot", { description: "Heavy", name: "heavier", templates: heavy });
+  assert.equal(made.error, false, made.value);
+  assert.match(made.value.template.error, new RegExp(`${refusal.source}.*\\. The bot is made, from the starter: call use_template once that is fixed$`));
+  assert.equal((await volume(made.value.bot.id)).files.get("/bot.ts")?.content.toString(), TEMPLATE);
 });
