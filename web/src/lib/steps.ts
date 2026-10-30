@@ -123,6 +123,7 @@ export const STEPS: Record<string, Step> = {
   },
   // Ready-made parts (templates: moderation, tickets…) written into the bot's code by camel-bots.
   use_template: (args) => same(`Adding ready-made parts to ${botOf(args) ?? "the bot"}`, `Added ready-made parts to ${botOf(args) ?? "the bot"}`, `Couldn't add ready-made parts to ${botOf(args) ?? "the bot"}`),
+  template_updates: (args) => same(`Checking ${botOf(args) ?? "the bot"} for fixes to its ready-made parts`, `Checked ${botOf(args) ?? "the bot"} for fixes to its ready-made parts`, `Couldn't check ${botOf(args) ?? "the bot"} for fixes`),
   update_bot: same("Changing its settings", "Changed its settings"),
   save_file: same("Saving a file", "Saved a file", "Couldn't save a file"),
   draw_picture: (args) => (args.kind === "banner" ? same("Drawing a banner", "Drew a banner", "Didn't draw a banner") : same("Drawing an image", "Drew an image", "Didn't draw an image")),
@@ -161,6 +162,8 @@ export const STEPS: Record<string, Step> = {
   // Closed without running (not now, a new message) or failed: it didn't happen.
   publish_bot: asks("Waiting for you to publish", "Publishing your bot", "Published your bot", "Didn't publish"),
   rollback_bot: asks("Waiting for you to roll back", "Rolling back", "Rolled back to an earlier version", "Didn't roll back"),
+  update_templates: asks("Waiting for you to update", "Updating your bot's ready-made parts", "Updated your bot's ready-made parts", "Didn't update"),
+  undo_template_update: asks("Waiting for you to undo the update", "Undoing the update", "Undid the update", "Didn't undo the update"),
   uninstall: asks("Waiting for you to remove it", "Removing it from a channel", "Removed it from a channel", "Didn't remove it"),
   remove_app: asks("Waiting for you to remove the app", "Removing the Discord app", "Removed the Discord app", "Didn't remove the app"),
   delete_bot: asks("Waiting for you to delete", "Deleting the bot", "Deleted the bot", "Didn't delete"),
