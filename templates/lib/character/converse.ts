@@ -267,10 +267,11 @@ async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Tur
   if (why === "refused") return { result: "refused", text: errorText(error) };
   // Waited 2 minutes for room, a DM that can't wait, or camel's AI failing as the turn starts.
   const line = why === "later" ? (guild ? SAY.lostTrack : SAY.dmBusy) : SAY.cantThink;
-  // Someone who may be in crisis got the helpline: it is the whole answer, not "I lost track" or "send that again" too.
-  if (why === "later" && crisis.length) return { result: "refused", text: line };
+  if (why === "failed") console.warn(`[character] couldn't start a turn in ${convo.key}: ${errorText(error)}`);
+  // Someone who may be in crisis got the helpline: it is the whole answer, not "I lost track", "send that again" or "I can't
+  // think straight" too. (A line told to wait here would undo this event, and the timer that sends the helpline again.)
+  if (crisis.length) return { result: "refused", text: line };
   if (why === "failed") {
-    console.warn(`[character] couldn't start a turn in ${convo.key}: ${errorText(error)}`);
     const told = jsonOf<Record<string, string | number>>(convo.limits_told, {});
     if (Number(told.think ?? 0) > now - 10 * MINUTE) return { result: "refused", text: line };
     convo.limits_told = JSON.stringify({ ...told, think: now });

@@ -810,11 +810,11 @@ test("critic 2: a message that may be a crisis gets through every limit, never j
     assert.deepEqual(posts(failed, HANGOUT), [CRISIS_PLAIN]);
     setSettings(rig, {});
 
-    // A turn that can't start: the helpline with its line.
+    // A turn that can't start: the helpline is the whole answer, not "I can't think straight" too (ship review, B2).
     fresh();
     rig.refusals.set("agent.send", "The AI service returned an error");
     const unstarted = await rig.message("mochi i want to end it all", { user: sam, channel: TRY, mentionsBot: true });
-    assert.deepEqual(replies(unstarted), [CRISIS_PLAIN, "I can't think straight right now. Try me again in a few minutes."]);
+    assert.deepEqual(replies(unstarted), [CRISIS_PLAIN]);
     rig.refusals.delete("agent.send");
 
     // Resting (the AI budget used): only the helpline.

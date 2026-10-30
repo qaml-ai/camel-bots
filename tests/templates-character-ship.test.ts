@@ -23,6 +23,7 @@ const MINUTE = 60_000, HOUR = 60 * MINUTE;
 const DECIDE_SLOW = "slow down: this bot used its AI decisions for this minute";
 const LATER = "Discord rate limited this channel: not waited for, as the bot's other events are waiting their turn (try it again later)";
 const HELPLINE = "If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.";
+const CANT_THINK = "I can't think straight right now. Try me again in a few minutes.";
 const HELP = /988/;
 
 const replies = (run: Run) => run.actions.filter(action => action.type === "reply").map(action => textOf((action as { message: unknown }).message));
@@ -91,5 +92,37 @@ test("B1, a DM: the AI found a crisis among the newest 20 and the overflow's cal
     assert.equal(ended.agentSends.length, 1, "the turn was sent");
     assert.match(ended.agentSends[0]!.text, /Safety\. Jo/);
     assert.ok(![...replies(ended), ...posts(ended)].some(text => /Send that again/.test(text)));
+  } finally { rig.close(); }
+});
+
+// ---- B2: a turn that fails to start while replies are busy keeps the helpline's retry.
+
+test("B2: a crisis turn fails to start (not budget, not busy) while Discord says wait on replies: the retry timer stays, nothing says 'I can't think straight', and the timer sends the helpline", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /want to die/);
+    rig.refusals.set("agent.send", "camel couldn't start the turn: bad request (400)");
+    rig.refusals.set("reply", LATER);
+    const failed = await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+    assert.ok(failed.outcome.ok, "the event is not undone");
+    assert.deepEqual([replies(failed), posts(failed), crisisLogs(failed)], [[], [], []], "the helpline reply waited, and nothing else is said");
+    assert.deepEqual(timers(rig).map(timer => [timer.kind, timer.key]), [["crisis", TRY]], "a timer sends it");
+    // Discord is back: the timer posts the helpline in the channel, once.
+    rig.refusals.delete("reply");
+    const later = await rig.alarm();
+    assert.ok(later);
+    assert.deepEqual(posts(later!, TRY), [HELPLINE]);
+    assert.equal(crisisLogs(later!).length, 1);
+  } finally { rig.close(); }
+});
+
+test("B2: a failed start without a crisis still says 'I can't think straight', and once in 10 minutes", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    rig.refusals.set("agent.send", "camel couldn't start the turn: bad request (400)");
+    assert.deepEqual(replies(await rig.message("mochi hi", { user: alex, channel: TRY, mentionsBot: true })), [CANT_THINK]);
+    assert.deepEqual(replies(await rig.message("mochi hello?", { user: alex, channel: TRY, mentionsBot: true })), [], "told once already");
   } finally { rig.close(); }
 });
