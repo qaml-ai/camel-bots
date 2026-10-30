@@ -371,8 +371,14 @@ export async function confirmCancel(event: InteractionEvent, ctx: Ctx, core: Giv
   const refused = !g ? TEXT.noSuch(number) : g.status === "cancelled" ? TEXT.wasCancelled(number) : g.status === "ended" ? TEXT.cancelEnded(number, core.command("reroll")) : null;
   if (g && !refused) await cancelGiveaway(ctx, core, g, await core.settings(guild), event.user.name);
   const done = card({ text: refused ?? TEXT.isCancelled(number) });
-  if (event.message) await ctx.discord.edit(event.message.id, done);
-  else await ctx.reply({ ...done, ephemeral: true });
+  try {
+    if (event.message) await ctx.discord.edit(event.message.id, done);
+    else await ctx.reply({ ...done, ephemeral: true });
+  } catch (error) {
+    // The cancel is saved and the post and log say so. A failed event would undo the save (and the giveaway would still
+    // draw), so a card Discord won't change right now (a slow-down, say) is only logged.
+    core.log(`couldn't update the cancel card of giveaway #${number}: ${errorText(error)}`);
+  }
 }
 
 /** 30 days after the end, its entries go (and rerolls with them). The daily sweep (index.ts) repairs lost ones. */

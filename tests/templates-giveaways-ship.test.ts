@@ -293,3 +293,23 @@ test("NH3 the wait for Discord starts over when a step is done, and when staff r
     assert.deepEqual(problems(rig), [], "and nothing says it has waited 10 minutes");
   } finally { rig.close(); }
 });
+
+test("NH4 a slow-down on only the confirm card's edit doesn't undo the cancel: the giveaway stays cancelled", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels });
+    const { post } = await start(rig, { duration: "1d" });
+    ok(await rig.click("giveaways:join:1", { messageId: post, user: bo }));
+    const ask = await rig.command("giveaway cancel");
+    const card = rig.lastMessageId(ask);
+    rig.refusals.set(`edit:${card}`, BUSY);
+    const pressed = await rig.click("giveaways:cancel:1", { messageId: card });
+    // The post and the log were done before the card's edit failed; a failed event would undo the saved cancel.
+    assert.match(textOf(postEdits([pressed], post)[0]!.type === "edit" ? postEdits([pressed], post)[0]!.message : null), cancelledText);
+    assert.match(logLines([pressed]).join("\n"), /🛑 Ada cancelled giveaway #1\. Nobody won\./);
+    ok(pressed);
+    assert.equal(giveaway(rig).status, "cancelled");
+    assert.deepEqual(timers(rig), [], "no end timer is left to draw it");
+    assert.match(said(await rig.click("giveaways:join:1", { messageId: post, user: cy })), /^This giveaway was cancelled\.$/m);
+  } finally { rig.close(); }
+});
