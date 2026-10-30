@@ -26,6 +26,11 @@ export interface CatalogEntry {
   modules?: string[];
   /** Where it goes in compose's list (lower first): a module that can STOP a message (moderation) comes early. */
   order?: number;
+  /**
+   * `false`: the builder is not told of it (not in use_template's description or list, and create_bot and use_template
+   * refuse it), until it has been reviewed. Tests and assembleTemplate still use it.
+   */
+  offered?: boolean;
 }
 
 /** A module's settings and commands as its code declares them (its default export), for NOTES.md. */
@@ -75,6 +80,12 @@ export function readCatalog(dir = TEMPLATES): CatalogEntry[] {
   return readdirSync(folder).filter(name => name.endsWith(".json")).sort()
     .map(name => JSON.parse(readFileSync(posix.join(folder, name), "utf8")) as CatalogEntry);
 }
+
+/** Whether the builder is told of a catalog entry: all but the ones marked `"offered": false`. */
+export const isOffered = (entry: CatalogEntry) => entry.offered !== false;
+
+/** The catalog as the builder sees it (use_template's list, create_bot's check): readCatalog's without the unoffered. */
+export const offeredCatalog = (dir = TEMPLATES): CatalogEntry[] => readCatalog(dir).filter(isOffered);
 
 /** A template's files (lib/<id>/…) as a bot has them, by path. */
 export function templateFiles(id: string, dir = TEMPLATES): Record<string, string> {

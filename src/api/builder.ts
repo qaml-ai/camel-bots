@@ -21,7 +21,7 @@ import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/h
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
 import { TEMPLATE_LINE, guideDoc, leanBuilderInstructions, readGuide, topicNames, withoutTemplates, type PromptMode } from "./guides.ts";
-import { readCatalog } from "../templates/assemble.ts";
+import { offeredCatalog } from "../templates/assemble.ts";
 import { planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
 import { DraftProject, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
@@ -2476,10 +2476,11 @@ export class Builder {
     const { bots, db } = this.config;
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
     const botId = schema.String({ description: "The bot's id (list_bots), like b1f2e3d4c5b6a7980" });
-    // BUILDER_TEMPLATES: the catalog as it is when the tools are made (templates/catalog/*.json), in use_template's
-    // description, which stays whole however long the conversation (a summary never takes tool definitions).
+    // BUILDER_TEMPLATES: the catalog as it is when the tools are made (templates/catalog/*.json, without the ones marked
+    // "offered": false), in use_template's description, which stays whole however long the conversation (a summary never
+    // takes tool definitions).
     const templates = this.config.templates !== false;
-    const catalog = templates ? readCatalog() : [];
+    const catalog = templates ? offeredCatalog() : [];
     const templateList = schema.Array(schema.String(), { description: `Template ids: ${catalog.map(entry => entry.id).join(", ")}` });
     const useTemplate: Record<string, Tool> = templates ? {
       use_template: tool({

@@ -627,38 +627,59 @@ test("use_template, and create_bot's templates: modules written into the open bo
   // Its description is the catalog, read when the tools were made; create_bot takes templates too.
   const listed = (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, asAna))).json()).result.tools as Array<{ name: string; description: string; inputSchema: { required?: string[]; properties: Record<string, unknown> } }>;
   const use = listed.find(entry => entry.name === "use_template")!;
-  for (const entry of readCatalog()) assert.ok(use.description.includes(`\n- ${entry.id}: ${entry.summary}`), entry.id);
+  for (const entry of readCatalog()) assert.equal(use.description.includes(`\n- ${entry.id}: ${entry.summary}`), entry.offered !== false, entry.id);
   assert.deepEqual([...use.inputSchema.required ?? []].sort(), ["bot", "templates"]);
-  assert.ok(listed.find(entry => entry.name === "create_bot")!.inputSchema.properties.templates);
+  const create = listed.find(entry => entry.name === "create_bot")!;
+  assert.ok(create.inputSchema.properties.templates);
+  // The templates marked "offered": false appear nowhere in the tools: not the description, the ids parameter, nor create_bot's.
+  const unoffered = readCatalog().filter(entry => entry.offered === false);
+  assert.ok(unoffered.length >= 3);
+  const offeredIds = readCatalog().filter(entry => entry.offered !== false).map(entry => entry.id).join(", ");
+  assert.equal((use.inputSchema.properties.templates as { description: string }).description, `Template ids: ${offeredIds}`);
+  assert.equal((create.inputSchema.properties.templates as { description: string }).description, `Template ids: ${offeredIds}`);
+  for (const entry of unoffered) assert.ok(!JSON.stringify(listed).includes(entry.summary.slice(0, 40)), entry.id);
 
-  // An id the catalog lacks makes no bot.
+  // An id the catalog lacks makes no bot, and nor does one that is not offered (the answer lists the offered ones only).
   const before = await owned();
-  assert.match((await tool("create_bot", { description: "Levels", name: "lvl-bad", templates: ["levelling"] })).value, /templates: no "levelling"; the templates are ([a-z-]+, )*leveling\b/);
+  assert.match((await tool("create_bot", { description: "Rolls", name: "roller-bad", templates: ["dicee"] })).value, /templates: no "dicee"; the templates are ([a-z-]+, )*dice\b/);
+  for (const entry of unoffered) {
+    const refused = await tool("create_bot", { description: "Rolls", name: `no-${entry.id}`, templates: ["dice", entry.id] });
+    assert.equal(refused.error, true, entry.id);
+    assert.equal(refused.value, `Error: templates: no "${entry.id}"; the templates are ${offeredIds}`);
+  }
   assert.equal(await owned(), before);
 
   // Made from templates: opened showing their files and NOTES.md.
-  const made = await tool("create_bot", { description: "Levels", name: "lvl", templates: ["leveling"] }, { key: "tpl-1" });
+  const made = await tool("create_bot", { description: "Rolls", name: "roller", templates: ["dice"] }, { key: "tpl-1" });
   assert.equal(made.error, false, made.value);
-  const lvl = made.value.bot.id;
-  assert.deepEqual([made.value.opened, made.value.template.modules, made.value.template.botTs], [true, ["leveling"], "bot.ts composes leveling"]);
-  assert.deepEqual(made.value.template.added[0].commands, ["level rank", "level leaderboard", "level xp", "level level-reward"]);
-  assert.ok(made.value.files.includes("lib/core/index.ts") && made.value.files.includes("lib/leveling/README.md"), made.value.files.join());
+  const roller = made.value.bot.id;
+  assert.deepEqual([made.value.opened, made.value.template.modules, made.value.template.botTs], [true, ["dice"], "bot.ts composes dice"]);
+  assert.deepEqual(made.value.template.added[0].commands, ["fun roll", "fun coinflip", "fun pick"]);
+  assert.ok(made.value.files.includes("lib/core/index.ts") && made.value.files.includes("lib/dice/README.md"), made.value.files.join());
   assert.match(made.value.notes, /^# Notes\n\n## Modules\n/);
-  assert.equal(await text(lvl, "bot.ts"), botTs(["leveling"]));
-  assert.equal(await text(lvl, "lib/leveling/index.ts"), templateFiles("leveling")["lib/leveling/index.ts"]);
+  assert.equal(await text(roller, "bot.ts"), botTs(["dice"]));
+  assert.equal(await text(roller, "lib/dice/index.ts"), templateFiles("dice")["lib/dice/index.ts"]);
   // Made again (the call's key): the same bot, and nothing written twice.
-  const seq = (await volume(lvl)).seq;
-  const again = await tool("create_bot", { description: "Levels", name: "lvl", templates: ["leveling"] }, { key: "tpl-1" });
-  assert.deepEqual([again.value.bot.id, again.value.template.already, again.value.template.written], [lvl, ["leveling"], 0]);
-  assert.equal((await volume(lvl)).seq, seq);
+  const seq = (await volume(roller)).seq;
+  const again = await tool("create_bot", { description: "Rolls", name: "roller", templates: ["dice"] }, { key: "tpl-1" });
+  assert.deepEqual([again.value.bot.id, again.value.template.already, again.value.template.written], [roller, ["dice"], 0]);
+  assert.equal((await volume(roller)).seq, seq);
 
   // use_template on a bot made from the starter: made from the templates whole. The open bot only.
   const plain = (await tool("create_bot", { description: "Plain", name: "plainy" })).value.bot.id;
-  assert.match((await tool("use_template", { bot: "lvl", templates: ["leveling"] })).value, /\/bot holds plainy's draft, not lvl's: open_bot "lvl" first/);
-  const used = await tool("use_template", { bot: "plainy", templates: ["leveling"] });
+  assert.match((await tool("use_template", { bot: "roller", templates: ["dice"] })).value, /\/bot holds plainy's draft, not roller's: open_bot "roller" first/);
+  const used = await tool("use_template", { bot: "plainy", templates: ["dice"] });
   assert.equal(used.error, false, used.value);
-  assert.equal(used.value.botTs, "bot.ts composes leveling");
-  assert.equal(await text(plain, "bot.ts"), botTs(["leveling"]));
+  assert.equal(used.value.botTs, "bot.ts composes dice");
+  assert.equal(await text(plain, "bot.ts"), botTs(["dice"]));
+  // A template that is not offered is refused before anything is written.
+  const seqBefore = (await volume(plain)).seq;
+  for (const entry of unoffered) {
+    const refused = await tool("use_template", { bot: "plainy", templates: [entry.id] });
+    assert.equal(refused.error, true, entry.id);
+    assert.equal(refused.value, `Error: No template "${entry.id}": the catalog has ${offeredIds}`);
+  }
+  assert.equal((await volume(plain)).seq, seqBefore);
 
   // A bot of its own (not the starter) whose core file the agent changed: the files it lacks are written, bot.ts and
   // that file are left as they are, and it is told how to compose its own code.
@@ -668,7 +689,7 @@ test("use_template, and create_bot's templates: modules written into the open bo
   draft.files.set("/bot.ts", { content: Buffer.from(mine), version: ++draft.seq });
   draft.files.set("/lib/core/text.ts", { content: Buffer.from("// mine\n"), version: ++draft.seq });
   draft.files.set("/NOTES.md", { content: Buffer.from("# Notes\n\nWaves at people.\n"), version: ++draft.seq });
-  const added = await tool("use_template", { bot: own, templates: ["leveling"] });
+  const added = await tool("use_template", { bot: own, templates: ["dice"] });
   assert.equal(added.error, false, added.value);
   assert.deepEqual(added.value.conflicts.files, ["lib/core/text.ts"]);
   assert.match(added.value.botTs.how, /bot\.ts doesn't compose modules yet/);
@@ -680,7 +701,7 @@ test("use_template, and create_bot's templates: modules written into the open bo
   // A file the agent changes while it is being written (its file tools, at once): its change stays, and it's a conflict.
   const racing = (await tool("create_bot", { description: "Race", name: "racy" })).value.bot.id;
   const held = camelRun.hold("PUT", /^\/v1\/volumes\/vol_[0-9a-f]{24}\/files\/bot\.ts$/);
-  const call = tool("use_template", { bot: racing, templates: ["leveling"] });
+  const call = tool("use_template", { bot: racing, templates: ["dice"] });
   await held.arrived;
   const raced = await volume(racing);
   raced.files.set("/bot.ts", { content: Buffer.from("// the agent's\n"), version: ++raced.seq });

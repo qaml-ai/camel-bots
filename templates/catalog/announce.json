@@ -4,5 +4,6 @@
   "summary": "Posts staff write in Discord with a preview (now, later, daily, weekdays, weekly, monthly or every few hours, in the server's time zone), checked before saving, with an alert and a pause if Discord refuses; posts written in code (a daily fact); a 🔔 ping list and an optional role ping; members' reminders with snooze and repeats.",
   "needs": [],
   "kind": "module",
-  "order": 69
+  "order": 69,
+  "offered": false
 }

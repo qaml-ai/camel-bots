@@ -3,11 +3,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TEMPLATE } from "../src/api/bots.ts";
-import { assembleTemplate, botTs, mergeNotes, readCatalog, templateFiles, type CatalogEntry } from "../src/templates/assemble.ts";
+import { assembleTemplate, botTs, mergeNotes, offeredCatalog, readCatalog, templateFiles, type CatalogEntry } from "../src/templates/assemble.ts";
 import { isStarter, planTemplate, templateAnswer, templateIds, templateToolDescription } from "../src/templates/draft.ts";
 
-const plan = (files: Record<string, string>, ids: string[]) => planTemplate(files, ids, { starter: TEMPLATE });
+// Leveling is the rig for these tests but is not offered to the builder yet ("offered": false), so they plan with a
+// catalog that offers every entry. The test of what the builder is refused uses the real one.
+const everything = readCatalog().map(({ offered: _, ...entry }): CatalogEntry => entry);
+const plan = (files: Record<string, string>, ids: string[]) => planTemplate(files, ids, { starter: TEMPLATE, catalog: everything });
 const core = () => templateFiles("core");
+const UNOFFERED = ["announce", "events", "leveling"];
 
 test("a bot still at the starter bot.ts is made from the templates whole: core, the modules, bot.ts, NOTES.md", async () => {
   assert.equal(isStarter({ "bot.ts": TEMPLATE }, TEMPLATE), true);
@@ -32,11 +36,35 @@ test("a bot still at the starter bot.ts is made from the templates whole: core, 
 });
 
 test("unknown ids, or none, are refused naming the catalog", async () => {
-  const ids = readCatalog().map(entry => entry.id).join(", ");
+  const ids = everything.map(entry => entry.id).join(", ");
   assert.match(ids, /\bleveling\b/);
   await assert.rejects(plan({ "bot.ts": TEMPLATE }, ["levelling"]), { message: `No template "levelling": the catalog has ${ids}` });
   await assert.rejects(plan({ "bot.ts": TEMPLATE }, [" "]), { message: `templates: one or more of ${ids}` });
   assert.deepEqual(templateIds([" Leveling", "leveling", "", "Tickets "]), ["leveling", "tickets"]);
+});
+
+test("templates marked \"offered\": false are not offered: left out of the list, refused when asked for, and still assembled", async () => {
+  const offered = offeredCatalog().map(entry => entry.id);
+  assert.deepEqual(readCatalog().map(entry => entry.id).filter(id => !offered.includes(id)), UNOFFERED);
+  assert.ok(offered.includes("tickets"));
+  // The tool's description lists the offered ones only, even given the whole catalog.
+  const description = templateToolDescription(readCatalog());
+  for (const id of UNOFFERED) assert.doesNotMatch(description, new RegExp(`\\n- ${id}:`), id);
+  for (const id of offered) assert.match(description, new RegExp(`\\n- ${id}: `), id);
+  // Asked for, they are refused as an unknown id is, and the message names the offered ones only.
+  const real = (files: Record<string, string>, ids: string[]) => planTemplate(files, ids, { starter: TEMPLATE });
+  const names = offered.join(", ");
+  for (const id of UNOFFERED) {
+    await assert.rejects(real({ "bot.ts": TEMPLATE }, [id]), { message: `No template "${id}": the catalog has ${names}` }, id);
+    await assert.rejects(real({ "bot.ts": TEMPLATE }, ["tickets", id]), { message: `No template "${id}": the catalog has ${names}` }, `tickets and ${id}`);
+  }
+  // Adding to a bot made from templates is refused the same, and an empty ask lists the offered ones.
+  const { files } = await assembleTemplate([]);
+  await assert.rejects(real(files, ["leveling"]), { message: `No template "leveling": the catalog has ${names}` });
+  await assert.rejects(real({ "bot.ts": TEMPLATE }, [" "]), { message: `templates: one or more of ${names}` });
+  // What is offered still plans, and the others still assemble (the rig for their own tests).
+  assert.equal((await real({ "bot.ts": TEMPLATE }, ["tickets"])).mode, "new");
+  for (const id of UNOFFERED) assert.deepEqual((await assembleTemplate([id])).problems, [], id);
 });
 
 test("a bot made from templates gets modules added: new files only, bot.ts rewritten only while it is as generated", async () => {
@@ -110,6 +138,6 @@ test("use_template's description is the catalog, one line each, with when to use
   assert.match(description, /\n- leveling: XP and levels\.\n- community: All of it\.$/);
   assert.match(description, /A new bot whose request matches templates starts from them \(create_bot's `templates` does both\), then is changed to fit what was asked; one matching none \(a dice roller, an API lookup\) is written without\./);
   assert.match(description, /Adding a feature a template covers to an existing bot adds its module\./);
-  for (const entry of readCatalog()) assert.ok(templateToolDescription().includes(`- ${entry.id}: ${entry.summary}`), entry.id);
+  for (const entry of offeredCatalog()) assert.ok(templateToolDescription().includes(`- ${entry.id}: ${entry.summary}`), entry.id);
   assert.ok(templateToolDescription(catalog).length < 900);
 });

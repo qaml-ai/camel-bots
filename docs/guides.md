@@ -406,15 +406,15 @@ Other voice bots, the same way:
 ## Templates: bots made of modules
 <!-- index: templates: before changing a bot made from templates (bot.ts composing lib/ modules): modules, core's helpers -->
 
-- A bot made from templates is `bot.ts` composing modules (`compose([moderation, leveling, custom])`, from
+- A bot made from templates is `bot.ts` composing modules (`compose([moderation, tickets, custom])`, from
   `lib/core/index.ts`), each `lib/<id>/` with an `index.ts` that default-exports `defineModule({ id, title, manifest,
   settings, migrations, message, command, interaction, ... })`. `NOTES.md` lists them; a module's `README.md` says what
   to change where (read it first); `lib/core/README.md` is the API they are written against.
 - A `message` goes through the modules in compose's order until one returns `STOP` (it deleted the message: later
   modules must not see it). A command goes to the module that declares it, by group and name (`event.group`): a
-  preview names a grouped command alone (`command: "rank"`, not "level rank") unless two groups have one of that name
-  ("verify setup"). A bot of one template module registers its commands without the group (`/rank`); adding a
-  second module groups them (`/level rank`), so tell the person the new names. Buttons go by customId prefix (`<id>:`).
+  preview names a grouped command alone (`command: "panel"`, not "ticket panel") unless two groups have one of that name
+  ("verify setup"). A bot of one template module registers its commands without the group (`/panel`); adding a
+  second module groups them (`/ticket panel`), so tell the person the new names. Buttons go by customId prefix (`<id>:`).
 - What the person asked for that a module does otherwise (a message's words, a number, a role that earns more) is
   changed in that module: its `settings.ts` defaults, then its code. Keep its files and names; staff change settings
   per server in `/settings`, so a default is what every server starts with.

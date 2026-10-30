@@ -9,7 +9,7 @@ import { WORKER_INSTRUCTIONS, guideSections } from "../src/api/bot-workers.ts";
 import { lintDraft } from "../src/api/draft-lint.ts";
 import { GUIDES, LEAN_BUILDER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS, INDEX_LINE_MAX, INDEX_MAX, TOPICS, buildGuideIndex, bulletsOf, guideDoc, guideIndex, leanBuilderInstructions, leanWorkerInstructions, promptMode, readGuide, sectionsOf, topicNames } from "../src/api/guides.ts";
 import { SDK_LINE } from "../src/api/sdk-version.ts";
-import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
+import { assembleTemplate, botTs, readCatalog } from "../src/templates/assemble.ts";
 
 const rawDoc = (name: string) => readFileSync(new URL(`../docs/${name}`, import.meta.url), "utf8");
 const doc = guideDoc;
@@ -385,7 +385,7 @@ test("the templates guide is the module contract for changing a composed bot; of
   assert.match(guide, /^# templates\n\n## Templates: bots made of modules\n/);
   const flat = guide.replace(/\s+/g, " ");
   for (const said of [/defineModule\(\{ id, title, manifest, settings, migrations, message, command, interaction, \.\.\. \}\)/, /until one returns `STOP`/,
-    /a preview names a grouped command alone \(`command: "rank"`, not "level rank"\)/, /changed in that module: its `settings\.ts` defaults, then its code/,
+    /a preview names a grouped command alone \(`command: "panel"`, not "ticket panel"\)/, /changed in that module: its `settings\.ts` defaults, then its code/,
     /`defineModule\(\{ id: "custom", \.\.\. \}\)` in bot\.ts, or `lib\/<custom>\/index\.ts`/, /`await core\.settings\(guild\)`/, /`core\.post\(\{ guild, channel, purpose \}, message\)`/,
     /`core\.timers\.set/, /`core\.queue\.add/, /`core\.isStaff\(guild, user\)`/, /`core\.cooldown\(guild, user, name, ms\)`/, /`lib\/core\/` is rarely changed/]) {
     assert.match(flat, said);
@@ -402,6 +402,20 @@ test("the templates guide is the module contract for changing a composed bot; of
   assert.doesNotMatch(ai, /deleteMessage/);
   for (const said of [/ctx\.decide\(\{ state: "text or JSON", questions: \{/, /type: "noul"/, /type: "choice"/, /type: "score"/, /ctx\.decide\(\{ items: \[/, /Thresholds \(delete above 0\.9, flag 0\.5 to 0\.9\)/]) assert.match(ai, said);
   assert.ok(leanBuilderInstructions(false).length < LEAN_BUILDER_INSTRUCTIONS.length && leanWorkerInstructions(false).length < LEAN_WORKER_INSTRUCTIONS.length);
+});
+
+test("nothing the builder reads names a template marked \"offered\": false (they are not for builders yet)", () => {
+  const unoffered = readCatalog().filter(entry => entry.offered === false).map(entry => entry.id);
+  assert.ok(unoffered.includes("leveling"));
+  const texts = [
+    ...topicNames().flatMap(topic => (["builder", "worker"] as const).map(who => [`guide ${topic} (${who})`, readGuide(topic, who)] as const)),
+    ["prompt", BUILDER_INSTRUCTIONS], ["worker prompt", WORKER_INSTRUCTIONS], ["lean prompt", LEAN_BUILDER_INSTRUCTIONS], ["lean worker prompt", LEAN_WORKER_INSTRUCTIONS],
+  ] as const;
+  for (const id of unoffered) {
+    // As an id: in backticks or quotes, or in a compose([...]) list.
+    const named = new RegExp(`[\`"]${id}[\`"]|compose\\(\\[[^\\]]*\\b${id}\\b`);
+    for (const [name, text] of texts) assert.doesNotMatch(text, named, `${name} names ${id}`);
+  }
 });
 
 test("check warns of mentions capped at a count, and is quiet for a short top list or a cap without mentions", () => {

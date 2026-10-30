@@ -21,7 +21,9 @@ description is this catalog's summaries, and BUILDER_TEMPLATES=off takes it out.
 
 - `catalog/<id>.json`: one file per module or combo (each template owns its entry): `id`, `title`, `summary` (one line, for the builder's tool
   description), `needs` (modules it needs), `kind` (`module` or `combo`), `modules` (a combo's), `order` (its place in
-  compose's list, lower first).
+  compose's list, lower first), `offered` (`false`: not reviewed yet, so the builder is not told of it: it is not in
+  `use_template`'s description or list, and `create_bot` and `use_template` refuse it; `assembleTemplate` and the
+  tests still use it). Remove the flag when the module is reviewed.
 - `lib/core/`: copied into every bot. Its README.md is the API modules are written against.
 - `lib/<id>/`: one module. `index.ts` default-exports it (`defineModule`); `README.md` says what to change where.
 

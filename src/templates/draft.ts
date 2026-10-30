@@ -5,7 +5,7 @@
  * rewritten only while it is as generated, else the lines to add. NOTES.md's `## Modules` section is made again for every
  * module the bot then has; the rest of NOTES.md stays. Pure: the caller reads and writes the draft.
  */
-import { addModules, assembleTemplate, coreVersion, mergeNotes, moduleFacts, modulesSection, readCatalog, resolveModules, takesCoreFile, TEMPLATES, type CatalogEntry } from "./assemble.ts";
+import { addModules, assembleTemplate, coreVersion, isOffered, mergeNotes, moduleFacts, modulesSection, readCatalog, resolveModules, takesCoreFile, TEMPLATES, type CatalogEntry } from "./assemble.ts";
 
 export interface TemplatePlan {
   /** `new`: the bot was the starter, and is made from the modules; `add`: they are added to the bot it is. */
@@ -33,12 +33,16 @@ export const isStarter = (files: Readonly<Record<string, string>>, starter: stri
 /** The template ids asked for, as written: trimmed, lowercase, once each. */
 export const templateIds = (ids: readonly string[]) => [...new Set(ids.map(id => id.trim().toLowerCase()).filter(Boolean))];
 
-/** What writing `ids` into a bot with these files takes. Throws, saying why, for an unknown id or a bot past its limits. */
+/** What writing `ids` into a bot with these files takes. Throws, saying why, for an unknown or unoffered id or a bot past its limits. */
 export async function planTemplate(files: Readonly<Record<string, string>>, ids: readonly string[], options: { starter: string; dir?: string; catalog?: CatalogEntry[] }): Promise<TemplatePlan> {
   const dir = options.dir ?? TEMPLATES;
   const catalog = options.catalog ?? readCatalog(dir);
   const wanted = templateIds(ids);
-  if (!wanted.length) throw new Error(`templates: one or more of ${catalog.map(entry => entry.id).join(", ")}`);
+  // An entry marked "offered": false is not in the catalog as far as the asker can tell.
+  const offered = catalog.filter(isOffered).map(entry => entry.id);
+  if (!wanted.length) throw new Error(`templates: one or more of ${offered.join(", ")}`);
+  const unknown = wanted.filter(id => !offered.includes(id));
+  if (unknown.length) throw new Error(unknown.map(id => `No template "${id}": the catalog has ${offered.join(", ")}`).join("; "));
   const resolved = resolveModules(wanted, catalog);
   if (resolved.problems.length) throw new Error(resolved.problems.join("; "));
   const byId = new Map(catalog.map(entry => [entry.id, entry]));
@@ -112,6 +116,6 @@ export function templateToolDescription(catalog: readonly CatalogEntry[] = readC
     "Start a bot from templates, or add one to it: tested modules copied into its draft (lib/core/, lib/<id>/ each, composed in bot.ts), then the bot's own code to change.",
     "A new bot whose request matches templates starts from them (create_bot's `templates` does both), then is changed to fit what was asked; one matching none (a dice roller, an API lookup) is written without.",
     "Adding a feature a template covers to an existing bot adds its module. Never overwrites a file the bot changed. Templates:",
-    ...catalog.map(entry => `- ${entry.id}: ${entry.summary}`),
+    ...catalog.filter(isOffered).map(entry => `- ${entry.id}: ${entry.summary}`),
   ].join("\n");
 }
