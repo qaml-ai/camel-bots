@@ -226,6 +226,13 @@ test("not_added names its channel, shares the owner rate limit across bots, and 
   await n.deliverNotAdded(); assert.equal(dms.length, 3);
 });
 
+test("not_added tells the owner at the first try, and of a schedule that runs daily", async () => {
+  const id = await bot(); await runs(id, 1, error, "refresh", 20);
+  await notices().deliverNotAdded();
+  assert.equal(dms.length, 1);
+  assert.match(dms[0], /#feeds/);
+});
+
 test("not_added ignores a channel now added or a failure before the latest release", async () => {
   const id = await bot(); await runs(id, 3, error);
   await db.query("insert into discord_bindings (bot, guild, channels) values ($1, 'guild', $2)", [id, [channel]]);

@@ -246,6 +246,11 @@ export const PERMISSION_LIMITS = Object.freeze({
   channelDays: 7,
   /** Channels named in one notice. */
   channels: 3,
+  /**
+   * A bot trying a channel it isn't added to: told from the first try in the last day. It won't pass by itself, as a
+   * permission can, and a schedule that runs hourly or daily never had 3 in an hour.
+   */
+  notAddedWindowMin: 24 * 60,
 });
 
 /**
@@ -315,7 +320,7 @@ export function refusedCall(error: string): { channel: string | null; permission
 
 /** Bots whose sends were refused for Missing Permissions in the last `windowMin` (unpaused bots that have an owner), most refused first. */
 export async function permissionProblems(db: Db, kind: "missing_permissions" | "not_added" = "missing_permissions"): Promise<PermissionProblem[]> {
-  const { windowMin } = PERMISSION_LIMITS;
+  const windowMin = kind === "not_added" ? PERMISSION_LIMITS.notAddedWindowMin : PERMISSION_LIMITS.windowMin;
   const { rows } = await db.query(`
     select e.bot, d.name as bot_name, b.owner, a.name as app_name, e.channel, e.error, e.at, r.released_at
     from bot_events e join discord_bots d using (bot) join app_bots b using (bot) left join discord_apps a on a.application_id = d.app left join bot_releases r on r.bot = e.bot
@@ -363,7 +368,7 @@ export const notAddedProblems = (db: Db) => permissionProblems(db, "not_added");
 export function notAddedNotice(problem: Pick<PermissionProblem, "bot" | "botName" | "channels">, publicUrl: string): Notice {
   const where = problem.channels.slice(0, PERMISSION_LIMITS.channels).map(channel => channel.name ? `#${channel.name}` : `channel ${channel.id}`).join(", ");
   const subject = `Add @${problem.botName} to ${where}`;
-  const words = `Your bot @${problem.botName} keeps trying to post in ${where}, but it isn't added there. Add it to that channel, or ask camel-builder to post in one of its own channels.`;
+  const words = `Your bot @${problem.botName} tried to post in ${where}, but it isn't added there. Add it to that channel, or ask camel-builder to post in one of its own channels.`;
   const url = new URL(`/bots/${problem.bot}/add`, publicUrl).toString();
   return problemNotice(subject, words, problem.botName, url, "Add to channel", publicUrl);
 }
@@ -748,9 +753,9 @@ export async function appNews(db: Db, owner: string, publicUrl: string): Promise
     join app_bots b using (bot) join discord_bots d using (bot) where b.owner = $1 and p.resumed_at is null`, [owner]);
   for (const pause of pauses) items.push({ key: `schedule_paused:${pause.bot}:${pause.name}:${pause.paused_at.toISOString()}`,
     line: `@${name(pause.bot_name)}: schedule ${name(pause.name)} was paused after ${pause.failures} identical failures in 24 hours with no success: ${name(failureSignature(pause.signature))}. Other features still run. Fix its code and release it to resume, or use update_bot with resumeSchedule=${JSON.stringify(name(pause.name))}. The owner can Resume on ${new URL(`/bots/${pause.bot}?fix=schedules`, publicUrl)}.` });
-  for (const problem of (await notAddedProblems(db)).filter(problem => problem.owner === owner && permissionDue(problem))) {
+  for (const problem of (await notAddedProblems(db)).filter(problem => problem.owner === owner)) {
     for (const channel of problem.channels) items.push({ key: `not_added:${problem.bot}:${channel.id}:${problem.releasedAt!.toISOString()}`,
-      line: `@${name(problem.botName)}: it keeps posting in ${channel.name ? `#${name(channel.name)}` : channel.id}, where it isn't added. Add it there with request_install, or change its code to use its own channels. ${new URL(`/bots/${problem.bot}/add`, publicUrl)}` });
+      line: `@${name(problem.botName)}: it tried to post in ${channel.name ? `#${name(channel.name)}` : channel.id}, where it isn't added. Add it there with request_install, or change its code to use its own channels. ${new URL(`/bots/${problem.bot}/add`, publicUrl)}` });
   }
   // Each bot once: told it's live with nowhere to answer, the person adds it or decides not to.
   for (const problem of await placementProblems(db, { owner })) items.push({ key: `unplaced:${problem.bot}`, line: placementNews(problem, name, publicUrl) });
@@ -1109,7 +1114,7 @@ export class OwnerNotices {
   private async dueNotAdded(): Promise<BotNoticeDue[]> {
     const due: BotNoticeDue[] = [];
     for (const problem of await notAddedProblems(this.options.db)) {
-      if (!permissionDue(problem) || (await this.options.db.query(RECENT_OTHER_NOTICE, [problem.owner, PERMISSION_LIMITS.quietHours])).rowCount) continue;
+      if ((await this.options.db.query(RECENT_OTHER_NOTICE, [problem.owner, PERMISSION_LIMITS.quietHours])).rowCount) continue;
       const told = await this.toldOf(problem.bot, "not_added");
       if (told.lately) continue;
       const channels = problem.channels.filter(channel => !told.named.includes(channel.id)).slice(0, PERMISSION_LIMITS.channels);
