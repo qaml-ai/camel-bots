@@ -46,7 +46,10 @@ export async function onMessage(event: MessageEvent, ctx: Ctx, core: ModCore): P
   const message = caughtOf(event);
   if (!message.text.trim() && !message.files.length && !event.message.mentionsBot) return emptyMessage(ctx, core, server);
   if (rowOf<number>(server.rows, "empty", 0) > 0) await clearEmpty(ctx, core, server);
-  if (!server.rows.has("started")) await saveRow(ctx, guild, "started", Date.now());
+  if (!server.rows.has("started")) {
+    await saveRow(ctx, guild, "started", Date.now());
+    server.rows.set("started", Date.now());
+  }
   if (server.rows.has("pause_card")) await aiResumed(ctx, core, server);
   const deleted = await check(ctx, core, server, settings, message, { lagMs: Date.now() - event.at });
   return deleted ? STOP : undefined;

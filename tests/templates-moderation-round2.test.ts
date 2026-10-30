@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
   A, ADA, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, DAY, edits, field, fireTimers, HOUR, jobs, message, newAccount,
-  notes, pastStrike, pool, replyText, rigWith, rowValue, send, setRow, skip,
+  notes, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, skip,
 } from "./templates-moderation-rig.ts";
 
 const raidOn = (rig: TemplateRig) => rig.exec("insert into core_settings (guild, module, value) values (?, 'core.raid', ?) on conflict (guild, module) do update set value = excluded.value",
@@ -148,6 +148,20 @@ test("S9 (W7): Undo where only the strike goes starts its list with a capital, o
     const run = await rig.click(`moderation:undo:${c.case_id}`, { messageId: c.card_id, user: ADA });
     assert.match(replyText(run), /^Undone by you <t:\d+:R>\. The strike is gone\.\n/);
     assert.match(edits(run).map(edit => field(edit, "Handled")).join("\n"), /^Undone by <@\d+> <t:\d+:R>\. The strike is gone\.$/);
+  } finally { rig.close(); }
+});
+test("S10 (W10): the very first message in a server nobody set up is already in the gentle start: the AI's first removal is a warning, not a strike", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["moderation"], pool);
+  try {
+    await rig.command("help");
+    setMod(rig, {});
+    decideWith(rig, { respect: 0.95 });
+    assert.equal(rowValue(rig, IDS.guildA, "started"), undefined);
+    const run = await message(rig, "gg you're trash at this game lol", { user: BO });
+    assert.equal(deletedIds(run).length, 1);
+    assert.equal(typeof rowValue(rig, IDS.guildA, "started"), "number");
+    assert.deepEqual(cases(rig, IDS.bo).map(c => [c.rule_id, c.strikes]), [["respect", 0]], "a warning, no strike");
+    assert.match(notes(run)[0] ?? "", /only a warning/);
   } finally { rig.close(); }
 });
 // END
