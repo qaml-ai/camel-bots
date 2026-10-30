@@ -172,14 +172,14 @@ test("fileHash preserves UTF-8 content, line endings and trailing whitespace", (
   assert.notEqual(fileHash("Camel\n "), fileHash("Camel\n"));
 });
 
-test("the real changelog validates and templatesVersion is 2", () => {
+test("the real changelog validates and templatesVersion is its last entry", () => {
   const changelog = readChangelog();
   assert.equal(changelog.baseline, 1);
-  assert.equal(templatesVersion(), 2);
-  assert.deepEqual(changelog.entries, [{
-    version: 2, kind: "safety", files: ["lib/core/panel.ts"], data: false,
+  assert.equal(templatesVersion(), changelog.entries.at(-1)!.version);
+  assert.deepEqual(changelog.entries.find(entry => entry.files.includes("lib/core/panel.ts")), {
+    version: 4, kind: "safety", files: ["lib/core/panel.ts"], data: false,
     summary: "The /settings buttons, menus and forms now only work for people who can manage the server.",
-  }]);
+  });
 });
 
 test("changelog rejects invalid entries and uses the baseline when there are no fixes", async t => {

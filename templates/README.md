@@ -36,8 +36,9 @@ assembled bot with the real pipeline, and `npx tsc -p templates` checks them in 
 Every change to an already released file under `templates/lib/` after #570 needs an entry in `changelog.json`.
 A feature or new module is not an entry. Add the next version (one higher, newest last), `kind` (`safety` or `normal`),
 the changed files as bot paths (`lib/...`), and one plain sentence for bot owners. Set `data` to true if the fix changes
-a bot's data or tables; such fixes must never be automatic updates. Version 1 is #570 (3cbee36b); version 2 is the
-/settings permission fix in #575 (231ad1f4).
+a bot's data or tables; such fixes must never be automatic updates. Version 1 is #570 (3cbee36b); versions 2 to 4 are the
+help desk's crisis line (6b6e5168), the character's /memories in DMs (7b88b841) and the /settings permission fix in #575
+(231ad1f4).
 
 Bots' copies are recorded in `bot_template_files`: each copied file's original hash and templates version.
 Source lives in camelRun, so a table keeps the record outside the files the builder can see and edit.
