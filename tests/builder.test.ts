@@ -212,10 +212,8 @@ test("BUILDER_TEMPLATES: use_template, create_bot's templates, their prompt line
   // The prompt's one line, under "The bot module" (so its workers have it too).
   const line = "- Common bots start from templates (`use_template`), then change to fit: `read_guide` templates first.\n";
   for (const prompt of [BUILDER_INSTRUCTIONS, WORKER_INSTRUCTIONS]) assert.equal(prompt.split(line).length, 2);
-  const updateLine = BUILDER_INSTRUCTIONS.split("\n").find(line => line.includes("`template_updates`"))! + "\n";
-  assert.match(updateLine, /`use_template`/);
-  assert.equal(builderInstructions(true, true, false), BUILDER_INSTRUCTIONS.replace(line, "").replace(updateLine, ""));
-  assert.equal(builderInstructions(false, true, false), builderInstructions(false).replace(line, "").replace(updateLine, ""));
+  assert.equal(builderInstructions(true, true, false), BUILDER_INSTRUCTIONS.replace(line, ""));
+  assert.equal(builderInstructions(false, true, false), builderInstructions(false).replace(line, ""));
   for (const prompt of [builderInstructions(true, true, false), workerInstructions(undefined, false), workerInstructions("lean", false), leanBuilderInstructions(false)]) {
     assert.doesNotMatch(prompt, /use_template|template_updates|update_templates|undo_template_update|`templates`|read_guide` templates/);
   }
