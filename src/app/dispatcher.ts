@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
 import { DiscordBotHost, HostError, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
-import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
+import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { decisionLines, type Ai } from "./ai.ts";
 import { joinOptions, personAsked, recordOptions, RECORDING, type VoiceJoinOptions } from "./voice-options.ts";
@@ -460,7 +460,7 @@ export class Dispatcher {
    * The event's Discord host: with the shared app's token, or its bot's own app's (throws AppUnavailable when that can't
    * be used), and what the running version's manifest lets it do.
    */
-  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"], rateWaitMs?: () => number): Promise<{ host: DiscordBotHost; shared: boolean }> {
+  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"], clock: EventClock, rateWaitMs?: () => number): Promise<{ host: DiscordBotHost; shared: boolean }> {
     const { directory, apps } = this.options.discord;
     const profile = await directory.bot(event.bot);
     const app = profile?.app;
@@ -473,7 +473,7 @@ export class Dispatcher {
       scheduledEvents: manifest.scheduledEvents === true, manageEvents: manifest.manageEvents === true,
     };
     // A create past the bot's rate waits for room until shortly before the handler is stopped.
-    const deadline = Date.now() + (event.kind === "tool" ? toolLimits(manifest, event.name).wallMs : EVENT_LIMITS.defaults.wallMs);
+    const deadline = () => clock.callEnd();
     const modals = Object.keys(manifest.modals ?? {});
     // Its moderation and role actions go in its logs, with the handler's own, and so does what the host did other than
     // asked so the event could go on (as warnings).
@@ -582,7 +582,13 @@ export class Dispatcher {
     const hostLogs: EventOutcome["logs"] = [];
     // A background event's Discord calls don't wait long on a rate limit while its bot is backlogged.
     const rateWaitMs = eventLane(event) === "background" ? () => database.backlog >= BACKLOGGED ? BACKLOGGED_RATE_WAIT_MS : Infinity : undefined;
-    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, rateWaitMs);
+    // Its time counts from its turn. A background event stops waiting on slow calls while its bot's others wait, as its
+    // Discord calls do on a rate limit: a flood's events go by at the usual pace.
+    const clock = new EventClock({
+      wallMs: event.kind === "tool" ? toolLimits(version.manifest, event.name).wallMs : EVENT_LIMITS.defaults.wallMs, maxMs: EVENT_LIMITS.defaults.waitingWallMs,
+      mayWait: () => eventLane(event) !== "background" || database.backlog < BACKLOGGED,
+    });
+    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
     // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again.
     if (event.kind === "schedule" && !(await schedules.take(event))) return { ran: false, reason: "the alarm was cancelled, replaced or claimed again" };
@@ -666,7 +672,7 @@ export class Dispatcher {
     }
     let outcome: EventOutcome;
     try {
-      outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
+      outcome = await runEvent({ version, event, host, clock, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();
       throw error;

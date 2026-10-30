@@ -72,6 +72,9 @@ before the bot runs:
   turn's time went: `turnMs`, `handlerMs`, `cpuMs`, `discordCalls`, `discordMs` (`discordSentMs` of it was Discord
   answering, the rest waits), `slowestRoute`, `slowestMs`, `limiterMs` (the bot's own create and moderation rates) and
   `aiFetchMs`. No message content or user ids.
+  An event's 30 s (a tool's `timeoutMs`) count from its turn, and stop while it waits on `ctx.ai`, `transcribe`,
+  `decide` or `images.generate`, up to 120 s in all (`EventClock`, src/runtime/event-clock.ts). A background event of a
+  bot with 10 or more waiting keeps to its 30 s. A drain waits for those: a deploy's Fargate stop is at 120 s.
 - Discord sends from a retried handler: `ctx.reply` to a message and `ctx.discord.send` carry a `nonce` derived from
   the delivery and the action's index, with `enforce_nonce`, so Discord returns the first message rather than posting
   it again. Edits and reactions are idempotent already. An interaction's reply edits `@original` (idempotent);

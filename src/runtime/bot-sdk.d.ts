@@ -915,7 +915,7 @@ declare module "camel-bots" {
     games: Games;
     /**
      * A language model's answer, billed to the bot's owner within a daily budget. It throws when the model hasn't
-     * answered 5 s before the event's time limit (30 s), leaving time to catch it and reply.
+     * answered 5 s before the event's longest time (120 s; a backlogged bot's background event, 30 s), leaving time to catch it and reply.
      */
     ai(request: string | AiRequest): Promise<{ text: string; json?: unknown }>;
     /**

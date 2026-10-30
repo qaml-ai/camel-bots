@@ -120,9 +120,9 @@ export interface DiscordHostOptions {
   createLimiter?: SendLimiter;
   /**
    * When the event's handler is stopped (epoch ms): a create waits for room, and a Discord call on its rate limits,
-   * until a few seconds before it.
+   * until a few seconds before it. A function is asked again as they wait: an event's time can grow (EventClock).
    */
-  deadline?: number;
+  deadline?: number | (() => number);
   /**
    * How long a Discord call may wait now, on Discord's rate limits or the bot's create rate (ms; Infinity: as long as
    * it otherwise would), asked again as it waits: a background event's is short while its bot is backlogged
@@ -281,7 +281,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #capabilities: Partial<Record<Capability, boolean>>;
   readonly #modals: ReadonlySet<string> | undefined;
   readonly #createLimiter: SendLimiter;
-  readonly #deadline: number | null;
+  readonly #deadline: (() => number) | null;
   readonly #rateWaitMs: () => number;
   readonly #moderationLimiter: SendLimiter;
   readonly #deleteLimiter: SendLimiter;
@@ -329,8 +329,10 @@ export class DiscordBotHost implements DiscordHost {
 
   constructor(options: DiscordHostOptions) {
     // A wait on Discord's rate limits ends in time for the handler to answer: past that, the call fails, not the event.
-    const waitBy = options.deadline === undefined ? undefined : options.deadline - WAIT_ROOM_MS;
-    this.#rest = options.rest.within({ ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy !== undefined ? { waitBy } : {}), observe: this.#observe });
+    const deadline = options.deadline;
+    const eventEnd = deadline === undefined ? null : typeof deadline === "function" ? deadline : () => deadline;
+    const waitBy = eventEnd && (() => eventEnd() - WAIT_ROOM_MS);
+    this.#rest = options.rest.within({ ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy ? { waitBy } : {}), observe: this.#observe });
     this.#app = options.applicationId;
     this.#ownApp = options.ownApp === true;
     this.#directory = options.directory;
@@ -342,7 +344,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#capabilities = options.capabilities ?? {};
     this.#modals = options.modals && new Set(options.modals);
     this.#createLimiter = options.createLimiter ?? createLimiter();
-    this.#deadline = options.deadline ?? null;
+    this.#deadline = eventEnd;
     this.#rateWaitMs = options.rateWaitMs ?? (() => Infinity);
     this.#moderationLimiter = options.moderationLimiter ?? moderationLimiter();
     this.#deleteLimiter = options.deleteLimiter ?? deleteLimiter();
@@ -432,7 +434,7 @@ export class DiscordBotHost implements DiscordHost {
    * for the rest), and as long as `rateWaitMs` lets it wait.
    */
   async #roomToCreate(): Promise<void> {
-    const left = this.#deadline === null ? 0 : this.#deadline - Date.now() - 5_000;
+    const left = this.#deadline === null ? 0 : this.#deadline() - Date.now() - 5_000;
     const started = performance.now();
     try { await this.#createLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs()))); }
     finally { this.#spent.limiterMs += performance.now() - started; }
@@ -1460,7 +1462,7 @@ export class DiscordBotHost implements DiscordHost {
   async #moderationRoom(): Promise<void> {
     const own = await this.#ownLimits();
     if (!own?.queue) return this.#moderationLimiter.take(this.#bot, own?.moderationPerMinute);
-    const left = this.#deadline === null ? 0 : this.#deadline - Date.now() - 5_000;
+    const left = this.#deadline === null ? 0 : this.#deadline() - Date.now() - 5_000;
     const started = performance.now();
     try { await this.#moderationLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs())), own.moderationPerMinute); }
     finally { this.#spent.limiterMs += performance.now() - started; }

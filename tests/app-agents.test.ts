@@ -208,7 +208,7 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
   assert.equal(definition.body.codeMode, false);
   assert.deepEqual(definition.body.mcpServers, [{
     name: "bot", url: `${PUBLIC_URL}/agents/mcp/support`, auth: { type: "runtime" }, audience: toolsAudience("test", "support", PUBLIC_URL),
-    allowTools: ["lookup_order"], exposure: "direct", timeoutMs: 20_000,
+    allowTools: ["lookup_order"], exposure: "direct", timeoutMs: 130_000,
   }]);
 
   // The turn: some text, a web search, the bot's lookup tool, then the answer. The search starts once the reply is

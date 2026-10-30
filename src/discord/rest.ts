@@ -59,9 +59,10 @@ export interface RequestOptions {
   /**
    * The latest a wait on a rate limit, or for the requests ahead of it in its route, may end (epoch ms): a wait past it
    * fails at once (RateLimitedError, `impatient`). A bot's calls', a few seconds before its event's time limit, so a
-   * slow bucket fails the call while its handler can still answer, rather than the whole event.
+   * slow bucket fails the call while its handler can still answer, rather than the whole event. A function is asked
+   * again as it waits: an event's time can grow (EventClock).
    */
-  waitBy?: number;
+  waitBy?: number | (() => number);
   /** Told when the request ends, however it ends: its route, how long it took in all (waits, retries), and how much of that was Discord answering. */
   observe?: (call: { route: string; ms: number; sentMs: number }) => void;
 }
@@ -72,6 +73,7 @@ const UPLOAD_TIME = 3;
 type Patience = Pick<RequestOptions, "maxWaitMs" | "waitBy" | "observe">;
 /** How often a wait with `maxWaitMs` asks it again. */
 const PATIENCE_TICK_MS = 250;
+const timeOf = (at: number | (() => number) | undefined) => typeof at === "function" ? at() : at;
 /** Tries again of an interaction webhook Discord doesn't know yet (250, 500 and 1000 ms apart). */
 const UNKNOWN_WEBHOOK_RETRIES = 3;
 
@@ -298,7 +300,8 @@ export class DiscordRest {
       const wait = at - Date.now();
       if (wait <= 0) return;
       if (at > deadline) throw new RateLimitedError(route, wait, global);
-      if (waitBy !== undefined && at > waitBy) throw new RateLimitedError(route, wait, global, "late");
+      const by = timeOf(waitBy);
+      if (by !== undefined && at > by) throw new RateLimitedError(route, wait, global, "late");
       if (maxWaitMs && wait > maxWaitMs()) throw new RateLimitedError(route, wait, global, true);
       await sleep(maxWaitMs ? Math.min(wait, PATIENCE_TICK_MS) : wait);
     }
@@ -311,8 +314,9 @@ export class DiscordRest {
     for (;;) {
       const now = Date.now();
       const waited = now - started;
-      if (waitBy !== undefined && now >= waitBy) throw new RateLimitedError(route, waited, false, "late");
-      const left = Math.min(maxWaitMs ? maxWaitMs() - waited : Infinity, waitBy !== undefined ? waitBy - now : Infinity);
+      const by = timeOf(waitBy);
+      if (by !== undefined && now >= by) throw new RateLimitedError(route, waited, false, "late");
+      const left = Math.min(maxWaitMs ? maxWaitMs() - waited : Infinity, by !== undefined ? by - now : Infinity);
       if (left < 0) throw new RateLimitedError(route, waited, false, true);
       if (await Promise.race([done, sleep(Math.min(left, PATIENCE_TICK_MS) + 1, false)])) return;
     }

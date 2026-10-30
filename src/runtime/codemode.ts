@@ -99,14 +99,17 @@ function guestResult(value: any, maxOutputCharacters: number): CodeResult {
 export async function executeCode(options: {
   code: string; bridge: ToolBridge; signal?: AbortSignal;
   timeoutMs?: number; cpuMs?: number; maxOutputCharacters?: number;
+  /** When the time is up, if it can be later than `timeoutMs`, asked again when it passes (epoch ms); never past `maxTimeoutMs`. */
+  until?: () => number; maxTimeoutMs?: number;
   onEvent?: (event: { type: "output"; text: string }) => void;
   /** Where to run: by default this process's v8-exec runner (`v8Exec`). */
   pool?: CodeExecutor;
 }): Promise<CodeResult> {
   const timeoutMs = options.timeoutMs ?? SANDBOX_LIMITS.timeoutMs;
+  const maxTimeoutMs = Math.max(timeoutMs, options.maxTimeoutMs ?? timeoutMs);
   const cpuMs = options.cpuMs ?? SANDBOX_LIMITS.cpuMs;
   const maxOutputCharacters = options.maxOutputCharacters ?? SANDBOX_LIMITS.outputCharacters;
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > SANDBOX_LIMITS.maxTimeoutMs) throw new Error(`timeoutMs must be 1..${SANDBOX_LIMITS.maxTimeoutMs}`);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || maxTimeoutMs > SANDBOX_LIMITS.maxTimeoutMs) throw new Error(`timeoutMs must be 1..${SANDBOX_LIMITS.maxTimeoutMs}`);
   if (!Number.isInteger(cpuMs) || cpuMs < 1 || cpuMs > SANDBOX_LIMITS.maxCpuMs) throw new Error(`cpuMs must be 1..${SANDBOX_LIMITS.maxCpuMs}`);
   if (!Number.isInteger(maxOutputCharacters) || maxOutputCharacters < 1 || maxOutputCharacters > SANDBOX_LIMITS.maxOutputCharacters) throw new Error(`maxOutputCharacters must be 1..${SANDBOX_LIMITS.maxOutputCharacters}`);
   if (typeof options.code !== "string" || options.code.length > SANDBOX_LIMITS.codeCharacters) throw new Error("Invalid or oversized code");
@@ -129,7 +132,12 @@ export async function executeCode(options: {
   };
   const abort = () => stop("Codemode aborted; any external tool side effects may already have completed");
   const waiting = () => `Codemode timed out after ${timeoutMs}ms waiting for a sandbox worker`;
-  const timer = setTimeout(() => stop(guest?.dispatched ? timedOut() : waiting()), timeoutMs);
+  const expire = () => {
+    const left = options.until ? options.until() - Date.now() : 0;
+    if (left <= 0) return stop(guest?.dispatched ? timedOut() : waiting());
+    timer = setTimeout(expire, Math.max(left, 50));
+  };
+  let timer = setTimeout(expire, timeoutMs);
   options.signal?.addEventListener("abort", abort, { once: true });
   if (options.signal?.aborted) abort();
   try {
@@ -185,13 +193,13 @@ export async function executeCode(options: {
     };
     // Rounded up, so the guest's own deadline never falls before this side's timer: its
     // answer at that moment is a wall-clock failure, which should read as the timeout.
-    const remainingMs = Math.max(1, Math.ceil(timeoutMs - (performance.now() - started)));
+    const remainingMs = Math.max(1, Math.ceil(maxTimeoutMs - (performance.now() - started)));
     const result = await channel.request("execute", { code: options.code, tools: options.bridge.names, maxOutputCharacters, timeoutMs: remainingMs, cpuMs });
     return guestResult(result, maxOutputCharacters);
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason;
     // The guest's own deadline can report just before this side's timer fires.
-    if (performance.now() - started >= timeoutMs) throw new Error(timedOut());
+    if (performance.now() - started >= maxTimeoutMs) throw new Error(timedOut());
     throw error;
   } finally {
     clearTimeout(timer);

@@ -8,6 +8,7 @@ import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withT
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
 import { BUILDER_BUCKET, botBucket, botSubject, creditRefused } from "./credits.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
+import { EVENT_LIMITS } from "../runtime/index.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
 import { DATA_POLICY } from "./camelrun.ts";
@@ -250,7 +251,6 @@ export class BotAgents {
   private definitionInput(bot: string, botName: string, name: string, config: BotAgentConfig, manifest: BotManifest, tenant: string): DefinitionInput {
     const builtins = new Set(config.builtins ?? []);
     const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
-    const longest = Math.max(0, ...tools.map(tool => tool.timeoutMs ?? 30_000));
     if (config.model) modelIgnored(bot, `agent:${name}`);
     return {
       name: `${botName}: ${name}`.slice(0, 100),
@@ -267,7 +267,8 @@ export class BotAgents {
         name: "bot", url: new URL(toolsPath(bot), this.options.publicUrl).toString(), auth: { type: "runtime" as const },
         audience: toolsAudience(tenant, bot, this.options.publicUrl),
         allowTools: tools.map(tool => tool.name), exposure: builtins.has("code") ? "both" as const : "direct" as const,
-        timeoutMs: longest + 10_000,
+        // A tool's event can run past its timeoutMs while it waits on the AI (EventClock), up to this and the time to answer.
+        timeoutMs: EVENT_LIMITS.defaults.waitingWallMs + 10_000,
       }] : [],
     };
   }
