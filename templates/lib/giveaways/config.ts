@@ -1,7 +1,7 @@
 // What camel-builder changes in code: limits, switches and every sentence giveaways says. Settings servers change
 // themselves are in settings.ts. A text that takes values is a small function; the values come in already formatted
 // (names escaped, times as Discord timestamps, lengths as words).
-import { joinList, plural, timestamp } from "../core/index.ts";
+import { formatNumber, joinList, plural, timestamp } from "../core/index.ts";
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
@@ -236,7 +236,7 @@ export const TEXT = {
 export const LOG = {
   started: (staff: string, n: number, channel: string, prize: string, winners: number, ends: number) => `🎁 ${staff} started giveaway #${n} in ${channel}. **${prize}**, ${plural(winners, "winner")}, ending ${F(ends)}.`,
   ended: (n: number, people: number, names: string[]) => `🏁 Giveaway #${n} ended. ${people} entered. ${names.length ? `Won by ${joinList(names)}.` : "Nobody won."}`,
-  firstOf: (rows: number, people: number) => `-# The first ${rows.toLocaleString("en-US")} of ${people.toLocaleString("en-US")} entries.`,
+  firstOf: (rows: number, people: number) => `-# The first ${formatNumber(rows)} of ${formatNumber(people)} entries.`,
   late: (n: number, late: string) => `⏰ Giveaway #${n} ended ${late} late because the bot couldn't run. Entries closed on time.`,
   skippedLeft: (name: string) => `Skipped ${name}, who had left the server.`,
   skippedRole: (name: string) => `Skipped ${name}, who no longer had the giveaway's role.`,

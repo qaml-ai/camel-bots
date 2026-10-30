@@ -2,7 +2,7 @@
 // one timer, the end, as a date. A typed time is read by when.ts in the server's time zone and echoed as a Discord
 // timestamp, which shows in the staff member's own zone, so a mistake shows before anyone enters.
 import type { CommandEvent, Ctx } from "camel-bots";
-import { channelMention, escapeMarkdown, fitText, privately } from "../core/index.ts";
+import { channelMention, escapeMarkdown, fitText, formatNumber, privately } from "../core/index.ts";
 import { LEVEL_RULE, LOG, ROLE_PINGS, MAX_ABOUT, MAX_DURATION, MAX_LEVEL, MAX_PRIZE, MAX_RUNNING, MAX_WINNERS, MIN_DURATION, TEXT } from "./config.ts";
 import type { GiveawaySettings, GiveawaysCore } from "./settings.ts";
 import { insertGiveaway, numbers, type Giveaway } from "./store.ts";
@@ -33,11 +33,11 @@ export function readEnd(typed: string, now: number, zone: string): { at: number 
 /** The options' problem, in the order staff fix them, or null. */
 function optionProblem(core: GiveawaysCore, guild: string, o: { prize: string; about: string; winners: number; role: string | null; level: number | null }): string | null {
   if (o.prize.length > MAX_PRIZE) return TEXT.prizeLong(MAX_PRIZE);
-  if (o.about.length > MAX_ABOUT) return TEXT.aboutLong(MAX_ABOUT.toLocaleString("en-US"));
+  if (o.about.length > MAX_ABOUT) return TEXT.aboutLong(formatNumber(MAX_ABOUT));
   if (!Number.isInteger(o.winners) || o.winners < 1 || o.winners > MAX_WINNERS) return TEXT.winnersRange(MAX_WINNERS);
   if (o.role === guild) return TEXT.everyone;
   if (o.level !== null && !core.module("leveling")) return TEXT.noLeveling;
-  if (o.level !== null && (!Number.isInteger(o.level) || o.level < 1 || o.level > MAX_LEVEL)) return TEXT.levelRange(MAX_LEVEL.toLocaleString("en-US"));
+  if (o.level !== null && (!Number.isInteger(o.level) || o.level < 1 || o.level > MAX_LEVEL)) return TEXT.levelRange(formatNumber(MAX_LEVEL));
   return null;
 }
 

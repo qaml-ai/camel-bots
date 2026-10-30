@@ -159,6 +159,17 @@ test("N3 the Cancel buttons check for staff: a member sending their ids is refus
   } finally { rig.close(); }
 });
 
+test("N2 numbers are formatted with core's formatNumber, never toLocaleString, and still read '1,000'", { skip, timeout: 120_000 }, async () => {
+  const { files: made } = await assembleTemplate(["giveaways"]);
+  const using = Object.entries(made).filter(([path, text]) => path.startsWith("lib/giveaways/") && /toLocale/.test(text)).map(([path]) => path);
+  assert.deepEqual(using, []);
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    const refused = await rig.command("giveaway start", { prize: "Nitro", duration: "1d", about: "x".repeat(1001) });
+    assert.match(said(refused), /^Keep the about text under 1,000 characters\.$/m);
+  } finally { rig.close(); }
+});
+
 // The draw order of S4's entrants: one entry each, so the draw picks the person at index floor(random() × people left)
 // of those left (user id order), and a resumed or fresh run with the same key picks the same.
 const SEED = "89abcdef0123456789abcdef01234567";

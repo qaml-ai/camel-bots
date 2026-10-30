@@ -1,7 +1,7 @@
 // Everything giveaways shows: the post (running, ended, cancelled), the announcement, Results, the list, the cancel
 // confirm and the private Join replies. Change the look here; the words are in config.ts.
 import type { ContentMessage, LayoutMessage, Row } from "camel-bots";
-import { COLORS, card, channelMention, escapeMarkdown, fillTemplate, formatDuration, joinList, roleMention, userMention } from "../core/index.ts";
+import { COLORS, card, channelMention, escapeMarkdown, fillTemplate, formatDuration, formatNumber, joinList, roleMention, userMention } from "../core/index.ts";
 import { BUTTONS, ENTRIES_KEPT_MS, LATE_NOTE_MS, TEXT } from "./config.ts";
 import type { GiveawaySettings } from "./settings.ts";
 import type { Giveaway, Winner } from "./store.ts";
@@ -11,7 +11,7 @@ const DAY = 86_400_000;
 
 /** A length of time in words, rounded down: "7 days", "24 hours", "1 hour", "90 minutes" (days from 2 days up). */
 export function lengthWords(ms: number): string {
-  const unit = (count: number, word: string) => `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
+  const unit = (count: number, word: string) => `${formatNumber(count)} ${word}${count === 1 ? "" : "s"}`;
   if (ms >= 2 * DAY) return unit(Math.floor(ms / DAY), "day");
   if ((ms >= HOUR && ms % HOUR === 0) || ms >= 3 * HOUR) return unit(Math.floor(ms / HOUR), "hour");
   return unit(Math.max(1, Math.floor(ms / 60_000)), "minute");
