@@ -477,9 +477,9 @@ test("ai: a stop or refusal says which: the bot's daily budget (camelRun's end-u
     // Cut at the line by the end user's credit, or refused for it (402 END_USER_CREDIT): the bot's daily budget.
     const cut = stopped(0.4);
     replies.push({ ...cut, body: { ...cut.body as object, error: { code: "end_user_credit", message: "This end user has used today's allowance" } } });
-    await assert.rejects(ai.run("d", { prompt: "hi" }), /^HostError: This bot has used today's AI budget \(\$1\); it resets at midnight UTC$/);
+    await assert.rejects(ai.run("d", { prompt: "hi" }), /^HostError: This bot has used today's AI budget; it resets at midnight UTC$/);
     replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:d", code: "END_USER_CREDIT" } });
-    await assert.rejects(ai.run("d", { prompt: "hi" }), /used today's AI budget \(\$1\)/);
+    await assert.rejects(ai.run("d", { prompt: "hi" }), /used today's AI budget/);
     // A spend limit (a run has none of its own): the service's.
     replies.push(stopped(1));
     await assert.rejects(ai.run("s", { prompt: "hi" }), (e: Error) => /AI service's spending limit/.test(e.message) && !/today/.test(e.message));
@@ -707,7 +707,7 @@ test("ai: transcription through camelRun (ctx.transcribe, and audio in ctx.ai), 
 
     // The day's budget is camelRun's: its refusal (402 END_USER_CREDIT) in the bot's words.
     replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:b", code: "END_USER_CREDIT" } });
-    await assert.rejects(ai.transcribe("b", { url }), /used today's AI budget \(\$1\)/);
+    await assert.rejects(ai.transcribe("b", { url }), /used today's AI budget/);
   } finally { console.error = errors; server.close(); }
 });
 
@@ -753,7 +753,7 @@ test("ai: images through camelRun (ctx.images.generate), billed to the bot's day
 
     // The day's budget is camelRun's: its refusal (402 END_USER_CREDIT) in the bot's words.
     replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:b", code: "END_USER_CREDIT" } });
-    await assert.rejects(ai.image("b", { prompt: "x" }), /used today's AI budget \(\$1\)/);
+    await assert.rejects(ai.image("b", { prompt: "x" }), /used today's AI budget/);
   } finally { console.error = errors; server.close(); }
 });
 
@@ -907,6 +907,6 @@ test("camel-builder's daily limit says what it is and when it starts again, in h
   assert.equal(resetsIn(at(19, 1)), "in 5 hours");
   assert.equal(resetsIn(at(23, 30)), "in about an hour");
   assert.equal(resetsIn(at(0)), "in 24 hours");
-  assert.equal(dailyBuilderLimit(2, at(19)), "camel-builder's own daily limit ($2, separate from your bots' AI budget) is used up. It resets in 5 hours.");
-  assert.equal(previewBudgetUsed(2, at(22)), "camel-builder's own daily limit ($2, separate from your bots' AI budget), which pays for AI in previews, is used up. It resets in 2 hours.");
+  assert.equal(dailyBuilderLimit(2, at(19)), "camel-builder's own daily limit (separate from your bots' AI budget) is used up. It resets in 5 hours.");
+  assert.equal(previewBudgetUsed(2, at(22)), "camel-builder's own daily limit (separate from your bots' AI budget), which pays for AI in previews, is used up. It resets in 2 hours.");
 });

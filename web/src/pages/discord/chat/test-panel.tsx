@@ -18,7 +18,8 @@ import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { AddToDiscord } from "../../bot/add/add-to-discord";
 import { CAMEL_APP, type PreviewAuthor } from "../../bot/preview/author";
-import { DiscordMessage, dollars } from "../../bot/preview/discord-message";
+import { aiTodayLine, costInCredits } from "@/lib/credits";
+import { DiscordMessage } from "../../bot/preview/discord-message";
 import { PreviewNames } from "../../bot/preview/discord-text";
 import { EditDialog } from "../../bot/preview/edit-dialog";
 import { SlashInput } from "../../bot/preview/slash-input";
@@ -247,11 +248,11 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
           <Tooltip>
             <TooltipTrigger asChild>
               <span tabIndex={0} className="rounded-sm text-xs whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                AI today: {dollars(budget.data.spentUsd)} of {dollars(budget.data.dailyUsd)}
+                {aiTodayLine(budget.data)}
               </span>
             </TooltipTrigger>
             <TooltipContent className="max-w-[260px]">
-              AI in tests here (answers, images, voice) is real, and comes out of your daily camel-builder budget, with camel-builder's own work. Tests have used {dollars(budget.data.previewsUsd)} of it today. It resets at midnight UTC.
+              AI in tests here (answers, images, voice) is real, and comes out of your daily camel-builder budget, with camel-builder's own work. Tests have used {costInCredits(budget.data.previewsUsd)} of it today. It resets at midnight UTC.
             </TooltipContent>
           </Tooltip>
         ) : null}

@@ -1,3 +1,4 @@
+import { InviteShare } from "@/components/discord/invite-share";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, ApiError, type ReferralInvite, type Referrals } from "@/api";
@@ -25,10 +26,11 @@ export function ReferralsView({ data }: { data: Referrals }) {
       <Button asChild><a href="/">{copy.bots}</a></Button>
     </> : <>
       <p>{copy.lead}</p>
+      <InviteShare link={data.link!} trigger="referrals" preview />
       <section className="grid gap-3 rounded-lg border border-input p-4">
         <label htmlFor="referral-link" className="font-medium">{copy.link}</label>
         <input id="referral-link" className="w-full rounded border border-input bg-background p-2" value={data.link ?? ""} readOnly />
-        <Button onClick={async () => {
+        <Button variant="grey" onClick={async () => {
           try { await navigator.clipboard.writeText(data.link!); setCopied(true); setFailed(false); }
           catch { setFailed(true); }
         }}>{copied ? copy.copied : copy.copy}</Button>

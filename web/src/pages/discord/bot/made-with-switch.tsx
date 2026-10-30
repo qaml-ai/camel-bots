@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId } from "react";
 import { ApiError, api, type Bot } from "@/api";
 import { errorText, keys, storeBot } from "@/api/queries";
+import { openPaywall } from "@/lib/paywall";
 import { Switch } from "@/components/ui/switch";
 import { madeWithNote, withoutStoreAddress } from "@/lib/made-with";
 
@@ -21,6 +22,7 @@ export function MadeWithSwitch({ bot }: { bot: Bot }) {
     mutationFn: (shown: boolean) => api.setMadeWith(bot.id, shown, shown ? undefined : bot.madeWith?.price),
     onSuccess: (fresh) => storeBot(client, fresh),
     onError: (error) => {
+      if (error instanceof ApiError && error.code === "credits_short") openPaywall("made_with");
       if (error instanceof ApiError && error.code === "price_changed") void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
     },
   });
@@ -51,9 +53,9 @@ export function MadeWithSwitch({ bot }: { bot: Bot }) {
           {short ? (
             <>
               {" "}
-              <a href={madeWith.storeUrl} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">
-                Open the store
-              </a>
+              <button type="button" onClick={() => openPaywall("made_with")} className="text-dc-link hover:underline">
+                Get credits
+              </button>
             </>
           ) : null}
         </p>

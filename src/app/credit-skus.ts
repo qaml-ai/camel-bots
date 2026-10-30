@@ -7,16 +7,15 @@
 import { ComponentType } from "../discord/api.ts";
 import { DiscordApiError } from "../discord/rest.ts";
 
-export const CREDIT_PRODUCTS = ["pack500", "pack1000", "pack2500", "plan"] as const;
-export type CreditProduct = (typeof CREDIT_PRODUCTS)[number];
+import { CREDIT_OFFERS, CREDIT_PRODUCTS, type CreditProduct, CREDIT_MARKUP_BPS } from "../shared/paywall.ts";
+export { CREDIT_PRODUCTS, type CreditProduct } from "../shared/paywall.ts";
 
 /** What each grants: a pack once, the plan each month. */
-export const PRODUCT_CREDITS: Readonly<Record<CreditProduct, number>> = Object.freeze({ pack500: 500, pack1000: 1_000, pack2500: 2_500, plan: 1_250 });
+export const PRODUCT_CREDITS: Readonly<Record<CreditProduct, number>> = Object.freeze(Object.fromEntries(CREDIT_PRODUCTS.map(product => [product, CREDIT_OFFERS[product].credits])) as Record<CreditProduct, number>);
 
 /** A credit in camelRun's balance units (charged micro-USD): 1 credit = 1 cent of what we charge. */
 export const CREDIT_MICRO_USD = 10_000;
-/** Paid spend's markup over raw cost (camelRun's markupBps): cost +75%. */
-export const CREDIT_MARKUP_BPS = 7_500;
+export { CREDIT_MARKUP_BPS };
 /** The most a person's paid spend may be in a UTC day, in credits, so a runaway bot can't empty a balance. */
 export const CREDIT_DAILY_LIMIT = 500;
 

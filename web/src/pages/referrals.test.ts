@@ -15,7 +15,7 @@ const plain = (html: string) => html.replace(/&#x27;|&#39;/g, "'").replace(/&amp
 
 test("referrals show counts, link, every status, cap reset and terms", () => {
   const html = plain(render({ thisMonth: 10 }));
-  for (const text of ["Invite friends", "You get $5 too when they sign up", "Earned this month: 10 of 10", "Earned in total: 2000 credits", "Earned you 500 credits", "Earned (added next month)", "Past this month's 10", "November 1", "https://camelai.com/bot/referral-terms"]) expect(html).toContain(text);
+  for (const text of ["Invite friends", "You get 500 too when they sign up", "Friends this month: 10 of 10", "Earned in total: 2000 credits", "Earned you 500 credits", "Earned (added next month)", "Past this month's 10", "November 1", "https://camelai.com/bot/referral-terms"]) expect(html).toContain(text);
 });
 test("disabled view shows only the neutral message, and ineligible/empty views use approved copy", () => {
   expect(plain(render({ enabled: false }))).toBe("<main class=\"p-6\">Invites aren't open yet.</main>");

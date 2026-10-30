@@ -122,7 +122,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   // camel-builder's, not the previews'.
   assert.equal(await owed(), 0.0132);
   assert.equal(await day(), 0.2632);
-  assert.deepEqual((await api("GET", "/api/builder/budget")).body, { dailyUsd: 5, spentUsd: 0.2632, previewsUsd: 0 });
+  assert.deepEqual((await api("GET", "/api/builder/budget")).body, { dailyUsd: 5, spentUsd: 0.2632, previewsUsd: 0, dayLimitReached: false });
 
   // A banner is wide, and drawn at low quality (Discord shows about 600×240 of it; medium comes close to 700 KB).
   const banner = (await call("draw_picture", { prompt: "Dice tumbling across a green table", kind: "banner" })).value;
@@ -267,7 +267,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   const spent = bucket().spent.builder;
   bucket().spent.builder = 5_000_000;
   const refused = await quietly(() => call("draw_picture", { prompt: "Over budget", kind: "picture" }));
-  assert.match(String(refused.value), /^Error: camel-builder's own daily limit \(\$5, separate from your bots' AI budget\) is used up\. It resets in (about an hour|\d+ hours)\. No more pictures until then\./);
+  assert.match(String(refused.value), /^Error: camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\. It resets in (about an hour|\d+ hours)\. No more pictures until then\./);
   assert.equal((await db.query("select count(*)::int as n from builder_calls where owner = $1 and result is null", [USERS.ana.id])).rows[0].n, 0);
   bucket().spent.builder = spent;
 

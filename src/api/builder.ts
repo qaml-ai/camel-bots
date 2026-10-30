@@ -34,7 +34,8 @@ import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
 import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, type CreditsOptions, type EndUserCredits } from "../app/credits.ts";
-import { CREDIT_DAILY_LIMIT, PRODUCT_CREDITS, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
+import { creditsOfCostUsd } from "../shared/paywall.ts";
+import { CREDIT_DAILY_LIMIT, microOfCredits, PRODUCT_CREDITS, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, MADE_WITH_PLAN_BOTS } from "../app/credit-skus.ts";
 import type { Outbound } from "../app/outbound.ts";
@@ -201,7 +202,7 @@ export interface BuilderLimits { dailyUsd: number; messages: number; windowMs: n
 export const BUILDER_LIMITS: Readonly<BuilderLimits> = Object.freeze({ dailyUsd: 50, messages: 120, windowMs: 10 * 60_000 });
 /** Why a message is refused when the day's spend is used: also what a turn stopped by the limit says. */
 /** camel-builder's own daily limit, used up: what it is, apart from the bots' AI budget, and when it starts again. */
-export const dailyBuilderLimit = (usd: number, now = Date.now()) => `camel-builder's own daily limit ($${usd}, separate from your bots' AI budget) is used up. It resets ${resetsIn(now)}.`;
+export const dailyBuilderLimit = (_usd: number, now = Date.now()) => `camel-builder's own daily limit (separate from your bots' AI budget) is used up. It resets ${resetsIn(now)}.`;
 
 /**
  * Whether camelRun stopped paid AI at the day's cap (its end-user credit's `reason`: daily_limit, or the bucket's own
@@ -224,7 +225,6 @@ export const builderDayUsed = (paidCredits: PaidCredits | undefined, reason: str
 
 /** About what a camel-builder message costs, in USD (docs/paid-credits.md: 4.6¢), for the messages a free day holds. */
 const BUILDER_MESSAGE_USD = 0.05;
-const dollars = (usd: number) => Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
 
 /**
  * What camel-builder is told of free AI and credits while paid credits are on (docs/paid-credits.md), after its
@@ -233,7 +233,7 @@ const dollars = (usd: number) => Number.isInteger(usd) ? `$${usd}` : `$${usd.toF
  */
 export const creditsNote = (applicationId: string, free: { builderUsd: number; botUsd: number }, referrals = false) => [
   "## Free AI and credits",
-  `- Free AI comes every UTC day: ${dollars(free.builderUsd)} of yours (about ${Math.max(1, Math.round(free.builderUsd / BUILDER_MESSAGE_USD))} messages) and ${dollars(free.botUsd)} for each of the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC.`,
+  `- Free AI comes every UTC day: ${Math.round(creditsOfCostUsd(free.builderUsd))} credits of yours (about ${Math.max(1, Math.round(free.builderUsd / BUILDER_MESSAGE_USD))} messages) and ${Math.round(creditsOfCostUsd(free.botUsd))} credits for each of the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC.`,
   `- Past that, credits keep you and all their bots going. They are used after the free AI, and a day uses ${CREDIT_DAILY_LIMIT} credits at most.`,
   `- Credits are bought in Discord: the buy buttons camelBot shows in their DMs, or the store (${storeUrl(applicationId)}). On the web, the account menu (their avatar) has Buy credits. ${PRODUCT_CREDITS.pack1000.toLocaleString("en-US")} credits are $9.99; there are packs of ${PRODUCT_CREDITS.pack500} and ${PRODUCT_CREDITS.pack2500.toLocaleString("en-US")}, and a monthly plan.`,
   ...(referrals ? ["- Anyone with a published bot can also invite friends: `/camel invite` in Discord, or Invite friends in the web's account menu. When a friend makes a new account with their link, both get 500 credits, for up to 10 friends a month."] : []),
@@ -1315,7 +1315,7 @@ export class Builder {
    * their "builder" bucket, as camelRun counts it (previews' part from our rows). camelRun busy after its retries is a
    * 503 to try again, not a server error.
    */
-  async budget(owner: string): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number }> {
+  async budget(owner: string): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number; dayLimitReached: boolean }> {
     const [user, previews, drawings] = await Promise.all([
       this.config.credits.today(owner, [BUILDER_BUCKET]).catch(error => {
         const status = (error as { status?: number }).status;
@@ -1326,7 +1326,7 @@ export class Builder {
       this.drawingsToday(owner),
     ]);
     // Previews' own: today's drawings are on the same row (draw_picture records them there), and are camel-builder's work.
-    return { dailyUsd: bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd, spentUsd: bucketSpent(user, BUILDER_BUCKET), previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6 };
+    return { dailyUsd: bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd, spentUsd: bucketSpent(user, BUILDER_BUCKET), previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6 , dayLimitReached: user.today.paidSpent >= microOfCredits(CREDIT_DAILY_LIMIT) * 0.99 };
   }
 
   /** builder_sends kept a day, deleted now and then. */

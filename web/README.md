@@ -18,6 +18,8 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
   expired; `bounce@…` can't be sent one, `limit@example.com` has had too many). `?mockHelp=fail` fails the first help
   request, `?mockHelp=limited` all of them, and `?mockHelp=changed` answers the first with a 409 request_changed (the app
   sends it again as a new request); what's sent is in `window.mockHelp`. `?mockTeam=help` is a team reply to one.
+  `?mockCredits=<n>` gives the account n credits and product links; `?mockCredits=plan` adds camelBot Plus; `?mockBuyArrives` has a click on a product give its credits, as a purchase would; `?mockDayLimit` with `?mockBudget` is the day's cap of paid spend.
+  `?mockBudget=<fraction>` uses that fraction of a $1 builder day; `?mockOutOfAi` refuses chat sends with `free_ai_used`.
   In every seeded state, Dice Goblins also has another person's camel bot (goblin-gm) with a look of its own, so a
   bot's Settings show a shared server's identity (Look in Discord).
   "Use your own Discord app" offers a sample

@@ -65,7 +65,7 @@ export function useBot(id: string) {
   });
 }
 /** Today's camel-builder budget: what the builder and the previews' AI spent of it. */
-export const useBuilderBudget = () => useQuery({ queryKey: keys.builderBudget, queryFn: () => api.builderBudget(), retry: false });
+export const useBuilderBudget = (enabled = true) => useQuery({ queryKey: keys.builderBudget, queryFn: () => api.builderBudget(), retry: false, enabled, refetchOnWindowFocus: true });
 /** The schedules and alarms a bot set in its test channel. */
 export const usePreviewSchedules = (id: string) => useQuery({ queryKey: keys.previewSchedules(id), queryFn: () => api.previewSchedules(id) });
 /** The draft's commands (for the preview's autocomplete) and any problems. */

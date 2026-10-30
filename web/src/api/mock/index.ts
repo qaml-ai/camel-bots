@@ -9,7 +9,8 @@ import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
 import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
-import { mockSetMadeWith } from "./made-with";
+import { mockSetMadeWith, mockPurchaseArrives } from "./made-with";
+import { CREDIT_OFFERS } from "@shared/paywall";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting, waitInDm } from "./user-builder";
 import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockHelp, mockMe } from "./help";
@@ -337,7 +338,13 @@ const help = mockHelp(state, latency, () => mockMe(state, { ops: onTeam }), wind
  */
 let termsFailNext = new URLSearchParams(window.location.search).get("mockTerms");
 
+export const paywallEvents: Parameters<Api["paywallEvent"]>[0][] = [];
+
 export const mockApi: Api = {
+  async paywallEvent(body) {
+    paywallEvents.push(body);
+    if (body.action === "buy" && body.product) mockPurchaseArrives(CREDIT_OFFERS[body.product].credits);
+  },
   ...apps,
   ...help,
   mode: "mock",
@@ -888,7 +895,8 @@ export const mockApi: Api = {
   },
   async builderBudget() {
     await latency();
-    return mockRuns.budget();
+    const fraction = new URLSearchParams(window.location.search).get("mockBudget");
+    return fraction === null ? mockRuns.budget() : { dailyUsd: 1, spentUsd: Number(fraction) || 0, previewsUsd: 0, dayLimitReached: new URLSearchParams(window.location.search).has("mockDayLimit") };
   },
   async stopWorker() {
     await latency();

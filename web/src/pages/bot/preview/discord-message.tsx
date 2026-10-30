@@ -1,3 +1,4 @@
+import { costInCredits } from "@/lib/credits";
 import { CornerUpLeft, CornerUpRight, Eye, Pencil, Reply, SmilePlus, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Me } from "@/api";
@@ -30,14 +31,11 @@ function CodeTag({ code }: { code: "saved" | "draft" }) {
   );
 }
 
-/** Dollars as people read them: cents, or a fraction of one. */
-export const dollars = (usd: number) => `$${usd >= 0.01 ? usd.toFixed(2) : usd.toFixed(4)}`;
-
 /** What a run's AI cost, from the person's camel-builder budget. */
 function CostTag({ usd }: { usd: number }) {
   return (
     <span title="AI this cost (ctx.ai, images, transcription), from your camel-builder budget" className="text-[10px] text-dc-muted tabular-nums">
-      AI {dollars(usd)}
+      AI {costInCredits(usd)}
     </span>
   );
 }

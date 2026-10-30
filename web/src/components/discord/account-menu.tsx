@@ -1,13 +1,14 @@
 import { REFERRAL_COPY as referralCopy } from "@shared/referral-copy";
 import { referralNotice } from "@/lib/referral-notice";
 import { Link } from "@tanstack/react-router";
-import { ChartColumn, Coins, LifeBuoy, LogOut, Mail } from "lucide-react";
+import { ChartColumn, Coins, Gift, LifeBuoy, LogOut, Mail } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Me } from "@/api";
 import { useReferrals, useUpdateMe } from "@/api/queries";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { UserAvatar, useSignOut } from "@/components/user-menu";
+import { openPaywall } from "@/lib/paywall";
 import { creditsLine, planLine } from "@/lib/credits";
 import { CAMELAI_INVITE } from "@/lib/help";
 import { PRIVACY_URL, TERMS_URL } from "@/lib/legal";
@@ -21,7 +22,7 @@ const initial = "text-[0.42em] font-bold text-white";
 
 /**
  * Your avatar at the bottom of the rail, and the only account-level things: who you're signed in as, while paid credits
- * are on your credits ("Credits: 1,240", your monthly plan, and Buy credits: Discord's store in a new tab), your email ("Your
+ * are on your credits ("Credits: 1,240", your monthly plan, and Buy credits: the paywall, with Invite friends directly under it), your email ("Your
  * email": help replies and bot alerts go there), whether you're told when a bot has a problem: offline, or Discord refusing its sends for Missing Permissions (PATCH /api/me; still `notifyOffline`), whether you get tips for getting your bots used (`notifyTips`: a bot's day-3 follow-up, its first user besides you), the
  * camelAI Discord (a new tab), the team's dashboard for the team, Sign out (POST /auth/logout), and under it the privacy
  * policy and terms (new tabs). It opens beside the rail, from the avatar up.
@@ -66,17 +67,15 @@ export function AccountMenu({ me }: { me: Me }) {
                   {plan ? <span className="text-xs text-muted-foreground">{plan}</span> : null}
                 </DropdownMenuLabel>
               ) : null}
-              <DropdownMenuItem asChild className="gap-2.5">
-                <a href={credits.store} target="_blank" rel="noreferrer">
-                  <Coins />
-                  Buy credits
-                </a>
+              <DropdownMenuItem onSelect={() => openPaywall("menu", avatar.current)} className="gap-2.5">
+                <Coins />
+                Buy credits
               </DropdownMenuItem>
-              <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
             </>
           ) : null}
-          {referrals?.enabled ? <DropdownMenuItem asChild><Link to="/referrals">{referralCopy.menu}</Link></DropdownMenuItem> : null}
+          {referrals?.enabled ? <DropdownMenuItem onSelect={() => openPaywall("gift", avatar.current)} className="gap-2.5"><Gift />{referralCopy.menu}</DropdownMenuItem> : null}
           {referrals?.invitedBy?.credits === "deferred" ? <DropdownMenuLabel className="whitespace-normal text-xs font-normal">{referralNotice(referrals.invitedBy)}</DropdownMenuLabel> : null}
+          {credits || referrals?.enabled ? <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" /> : null}
           <DropdownMenuItem onSelect={() => setEmail(true)} className="gap-2.5">
             <Mail />
             {me.email ? (

@@ -312,6 +312,7 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
         </Card>
       </div>
 
+
       <Card
         title="From running out of free AI to buying"
         note={`People who ran out of free AI in the last ${s?.funnel.days ?? 14} days. camel-builder turned them away for the day, or one of their bots used its free AI. Bought counts a purchase within ${s?.funnel.within_days ?? 7} days after they first ran out.`}
@@ -338,10 +339,23 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
           <Empty>Nobody ran out of free AI in the last {s?.funnel.days ?? 14} days.</Empty>
         )}
         <Hint>
-          Discord tells us only about purchases, so we can't see who opens the store or presses a buy button. camel-builder's refusals don't record whether
-          they went to Discord with the buy buttons or to the website with a link to the store. These events are kept 14 days.
+          Discord tells us only about purchases. These events are kept 14 days.
         </Hint>
       </Card>
+
+      <Card title="Saw the paywall" query={query}>
+        {s?.funnel.paywall ? (
+          <>
+            <HBars label="Saw the paywall" max={s.funnel.paywall.shown || 1} unit="people" items={[
+              { key: "shown", label: "Saw the paywall", value: s.funnel.paywall.shown },
+              { key: "clicked", label: "Clicked buy", value: s.funnel.paywall.clicked },
+              { key: "bought", label: `Bought within ${s.funnel.within_days} days`, value: s.funnel.paywall.bought },
+            ]} />
+            <Hint>{s.funnel.paywall.invited} people copied or shared an invite from it.</Hint>
+          </>
+        ) : null}
+      </Card>
+
 
       {/* Test Mode's, and the team's own (Discord gives the app's team its products at $0): never sales. */}
       {s && s.tests + (s.team ?? 0) ? (

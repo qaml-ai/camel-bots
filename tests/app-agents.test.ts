@@ -167,12 +167,12 @@ test("how a turn reads: its end from the request's record, its text and status f
   assert.deepEqual(turnEnd(record({ reply: "so far", stopped: "turn_limit", code: "turn_limit" }), 0.25, 1), { phase: "done", text: "so far", stopped: "time", costUsd: 0 });
   // A spend stop at the turn's own budget is the turn's; short of it, the service's monthly cap.
   assert.equal(turnEnd(record({ reply: "x", code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).stopped, "budget");
-  assert.deepEqual(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).error, { code: "budget", message: "This turn used its own budget ($0.25) before answering" });
+  assert.deepEqual(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).error, { code: "budget", message: "This turn used its own budget before answering" });
   assert.equal(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.01 } }), 0.25, 1).error!.code, "service");
   // camelRun's end-user credit stopped it at the end of the day's budget, whatever it cost.
   const credit = { stopped: "spend_limit", code: "end_user_credit", limit: "end_user", reason: "balance", usage: { costUsd: 0.01 } };
   assert.deepEqual(turnEnd(record({ ...credit, reply: "so far" }), 0.25, 1), { phase: "done", text: "so far", stopped: "budget", costUsd: 0.01 });
-  assert.deepEqual(turnEnd(record(credit), 0.25, 1).error, { code: "budget", message: "This bot has used today's AI budget ($1); it resets at midnight UTC" });
+  assert.deepEqual(turnEnd(record(credit), 0.25, 1).error, { code: "budget", message: "This bot has used today's AI budget; it resets at midnight UTC" });
   assert.equal(turnEnd(record({ code: "aborted" }), 0.25, 1).error!.code, "stopped");
   assert.equal(turnEnd(record({ error: "overloaded" }), 0.25, 1).error!.code, "failed");
   assert.equal(turnEnd({ id: "t", state: "completed", outcome: { error: "lost", uncertain: true } }, 0.25, 1).error!.code, "failed");
@@ -689,7 +689,7 @@ test("end-user credits: a turn spends from its owner's bot bucket, camelRun refu
   camelRun.state.refusePrompt = 402;
   camelRun.state.refuseCode = "END_USER_CREDIT";
   camelRun.state.refuseError = "This end user has used today's allowance";
-  await assert.rejects(agents.send({ bot: BOT, event: env.message("more"), name: null, key: CHANNEL, text: "more", options: {} }), /This bot has used today's AI budget \(\$1\); it resets at midnight UTC/);
+  await assert.rejects(agents.send({ bot: BOT, event: env.message("more"), name: null, key: CHANNEL, text: "more", options: {} }), /This bot has used today's AI budget; it resets at midnight UTC/);
   assert.equal((await env.turnRows()).length, turns);
   // The tenant's cap (402 without that code) is still the service's.
   camelRun.state.refuseCode = "";

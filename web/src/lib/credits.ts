@@ -1,4 +1,5 @@
 import type { MeCredits } from "@/api/types";
+import { creditsOfCostUsd } from "@shared/paywall";
 
 /**
  * Paid AI credits as the web app shows them (the server's docs/paid-credits.md): bought in Discord's store, a link
@@ -26,14 +27,17 @@ export function planLine(credits: NonNullable<MeCredits>): string | null {
   return `Monthly plan: ${plan.left.toLocaleString("en-US")} left${when}`;
 }
 
-/** Opens Discord's store, where credits are bought, in a new tab. */
-export const openStore = (store: string) => void window.open(store, "_blank", "noopener");
+const whole = (n: number) => Math.round(n).toLocaleString("en-US");
 
-/**
- * The toast's Buy credits for a message camel-builder turned away because its free AI is used up (the server's 429
- * `free_ai_used`, sent only while paid credits are on); none for anything else, the day's cap (`credit_day_limit`) too.
- */
-export function buyCreditsAction(error: unknown, credits: MeCredits): { action: { label: string; onClick: () => void } } | undefined {
-  const code = typeof error === "object" && error && "code" in error ? (error as { code?: unknown }).code : undefined;
-  return credits && code === "free_ai_used" ? { action: { label: "Buy credits", onClick: () => openStore(credits.store) } } : undefined;
+/** AI at raw cost as people read it, never as money: "3 credits", "under 1 credit", "0 credits". */
+export function costInCredits(usd: number): string {
+  const credits = creditsOfCostUsd(usd);
+  if (credits <= 0) return "0 credits";
+  if (credits < 1) return "under 1 credit";
+  return Math.round(credits) === 1 ? "1 credit" : `${whole(credits)} credits`;
+}
+
+/** The test channel's line: "AI today: 12 of 175 credits"; past the free amount, what the day has used. */
+export function aiTodayLine(budget: { spentUsd: number; dailyUsd: number }): string {
+  return budget.spentUsd > budget.dailyUsd ? `AI today: ${whole(creditsOfCostUsd(budget.spentUsd))} credits` : `AI today: ${whole(creditsOfCostUsd(budget.spentUsd))} of ${whole(creditsOfCostUsd(budget.dailyUsd))} credits`;
 }

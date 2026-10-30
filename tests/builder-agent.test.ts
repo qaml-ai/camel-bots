@@ -573,7 +573,7 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   // together), the previews' part from our own row.
   const day = camelRun.endUser(USERS.ana.id);
   day.spent.builder = 1_520_000;
-  assert.deepEqual((await call(ana, "GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 1.52, previewsUsd: 0.02 });
+  assert.deepEqual((await call(ana, "GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 1.52, previewsUsd: 0.02, dayLimitReached: false });
   // camelRun busy: a 503 to try again, not a server error.
   camelRun.down("GET", /^\/v1\/end-users\//);
   const busy = await call(ana, "GET", "/api/builder/budget");
@@ -583,7 +583,7 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   // message is refused before camelRun runs it.
   day.spent.builder = 10_000_000;
   const refused = (await tool("preview", { bot: "counter-bot", kind: "command", command: "ask" })).value;
-  assert.match(refused.outcome.error, /camel-builder's own daily limit \(\$10, separate from your bots' AI budget\), which pays for AI in previews, is used up\. It resets in /);
+  assert.match(refused.outcome.error, /camel-builder's own daily limit \(separate from your bots' AI budget\), which pays for AI in previews, is used up\. It resets in /);
   const blocked = await send(ana, CHAT_PATH, "why did it stop?");
   assert.deepEqual([blocked.status, blocked.body.error.code], [429, "builder_limit"]);
   // The agent itself has no limit of its own: the bucket is the day.

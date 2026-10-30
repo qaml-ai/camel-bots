@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CREDIT_PRODUCTS, PAYWALL_ACTIONS, PAYWALL_TRIGGERS } from "../shared/paywall.ts";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { CREATE_FLOW_STEPS, START_SCREEN_SLUG } from "../shared/create-flow-steps.ts";
 import { APP_ERROR_REASONS, APP_ERROR_STAGES, APP_PAGES } from "../shared/app-start.ts";
@@ -43,7 +44,7 @@ export const Me = z.object({
     botId: z.string().describe("Their first live bot: the card is on its page"),
     bucket: z.enum(["shown", "holdout"]).describe("shown: the card shows; holdout: it never does (the A/B test's other half)"),
   }).nullable().describe(`The camelAI community card (src/api/community-card.ts): for ${COMMUNITY_CARD_DAYS} days after their first bot went live (its first version), until they join or dismiss it; null: none`),
-  announcements: z.array(z.enum(ANNOUNCEMENTS)).describe("The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"),
+  announcements: z.array(z.enum(ANNOUNCEMENTS)).describe("The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"),
   credits: z.object({
     balance: z.number().int().nullable().describe("Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down)"),
     plan: z.object({
@@ -52,6 +53,7 @@ export const Me = z.object({
       endsAt: z.string().nullable().describe("When the plan ends (ISO time), once cancelled"),
     }).nullable().describe("Their monthly plan while it lasts; null: none, or not read just now"),
     store: z.string().describe("camelBot's store in Discord's App Directory, where credits are bought"),
+    products: z.object({ pack500: z.string(), pack1000: z.string(), pack2500: z.string(), plan: z.string() }).optional().describe("Each product in Discord's store; absent from older servers"),
   }).optional().describe("Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset)"),
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
@@ -72,6 +74,11 @@ export const AgreeToTerms = z.object({
 export const CommunityCardEvent = z.object({
   action: z.enum(COMMUNITY_CARD_ACTIONS).describe("eligible: their first live bot's page opened while they have the card (either bucket); shown: it showed; join_clicked: Join the camelAI Discord; dismissed: its ×. Join and dismiss close it for good"),
 }).meta({ id: "CommunityCardEvent" });
+export const PaywallEvent = z.object({
+  action: z.enum(PAYWALL_ACTIONS),
+  trigger: z.enum(PAYWALL_TRIGGERS),
+  product: z.enum(CREDIT_PRODUCTS).optional(),
+}).meta({ id: "PaywallEvent" });
 export const AnnouncementEvent = z.object({
   announcement: z.enum(ANNOUNCEMENTS).describe("Which announcement (one of the signed-in user's announcements)"),
   action: z.enum(ANNOUNCEMENT_ACTIONS).describe("shown: the bar showed; tried: its button (Try it); dismissed: its ×. Try it and × close it for good"),
@@ -479,6 +486,7 @@ export const BuilderBudget = z.object({
   dailyUsd: z.number().describe("The day's budget (UTC)"),
   spentUsd: z.number().describe("What the builder's turns and the previews' AI spent of it today"),
   previewsUsd: z.number().describe("What the previews' AI spent of it today"),
+  dayLimitReached: z.boolean().describe("At the day's cap of paid spend (docs/paid-credits.md), within 1%: buying credits wouldn't help until midnight UTC"),
 }).meta({ id: "BuilderBudget" });
 
 export const TeamMessage = z.object({
@@ -634,7 +642,7 @@ export const TokenAdded = z.object({
   answered: z.boolean().describe("Whether camel-builder was told; when false, accept its input from the chat"),
 }).meta({ id: "TokenAdded" });
 
-export const Ok = z.object({ ok: z.literal(true) });
+export const Ok = z.object({ ok: z.literal(true) }).meta({ id: "Ok" });
 
 export const ReferralInvite = z.object({ referrer: z.object({ name: z.string() }), rewards: z.boolean() }).meta({ id: "ReferralInvite" });
 export const Referrals = z.object({

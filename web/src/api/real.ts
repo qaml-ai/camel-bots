@@ -40,6 +40,7 @@ const rowsOf = <T extends z.ZodType>(row: T) => z.object({ rows: z.array(row) })
 
 export const realApi: Api = {
   mode: "real",
+  async paywallEvent(body) { await request("POST", "/api/me/paywall", body); },
   referrals: () => json(referralsSchema, "GET", "/api/referrals"),
   referralInvite: (code) => json(referralInviteSchema, "GET", `/api/referrals/invite/${enc(code)}`),
   async me() {

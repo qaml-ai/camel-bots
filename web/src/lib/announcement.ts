@@ -1,5 +1,5 @@
 import type { Me } from "@/api/types";
-import { announcementRunning, VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
+import { announcementRunning, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
 import type { ChatDraft } from "./chat-draft";
 import type { BotRef } from "./current-bot";
 import type { LiveBarState } from "./live-bar";
@@ -17,39 +17,48 @@ export interface AnnouncementCopy {
   line: string;
   button: string;
   /** About the bot the chat is about, or, with none, a new one. */
-  prompt: (bot: BotRef | null) => string;
+  prompt?: (bot: BotRef | null) => string;
+  opens?: "gift";
 }
-export const ANNOUNCEMENT_COPY: Record<Announcement, AnnouncementCopy> = {
+export const ANNOUNCEMENT_COPY = {
+  [INVITE_ANNOUNCEMENT]: {
+    headline: "Invite friends, get 500 free credits",
+    line: "A friend who signs up with your link gets 500 too.",
+    button: "Get my link",
+    opens: "gift" as const,
+  },
   [VOICE_ANNOUNCEMENT]: {
     headline: "Your bots can talk in voice chat now",
     line: "They join your voice channel, listen, and answer out loud in a voice you pick.",
     button: "Try it",
-    prompt: (bot) =>
+    prompt: (bot: BotRef | null) =>
       bot
         ? `Make @${bot.name} talk in voice chat. It should join our voice channel and answer out loud.`
         : "Make me a voice chat bot. It joins our voice channel and answers out loud when someone says its name.",
   },
-};
+} satisfies Record<Announcement, AnnouncementCopy>;
 
 /** What shows above the message box: the chat's bot's LiveBar, an announcement, or nothing. */
-export type BoxBar = { kind: "live"; bar: LiveBarState } | { kind: "announcement"; announcement: Announcement } | null;
+export type BoxBar = { kind: "live"; bar: LiveBarState } | { kind: "usage"; level: "low" | "out" } | { kind: "announcement"; announcement: Announcement } | null;
 
 /**
  * One bar at a time above the box. The LiveBar of the bot the chat is about (changes not live, in no channel) is a
  * must-do, so it wins. While what it reads is still loading (`settled` false) nothing shows, so an announcement never
- * shows only to give way a moment later. Then the first announcement the person gets that's still running and wasn't
+ * shows only to give way a moment later. Usage comes next, then the first announcement still running that wasn't
  * closed in this tab.
  */
 export function boxBar(input: {
   live: { bar: LiveBarState | null; settled: boolean };
-  me: Pick<Me, "announcements"> | null | undefined;
+  me: Pick<Me, "announcements" | "referrals"> | null | undefined;
+  usage: "low" | "out" | null;
   closed: ReadonlySet<string>;
   now: number;
 }): BoxBar {
-  const { live, me, closed, now } = input;
-  if (live.bar) return { kind: "live", bar: live.bar };
+  const { live, me, usage, closed, now } = input;
   if (!live.settled) return null;
-  const announcement = me?.announcements.find((id) => !closed.has(id) && announcementRunning(id, now));
+  if (live.bar) return { kind: "live", bar: live.bar };
+  if (usage) return { kind: "usage", level: usage };
+  const announcement = me?.announcements.find((id) => !closed.has(id) && announcementRunning(id, now) && (id !== INVITE_ANNOUNCEMENT || me.referrals === true));
   return announcement ? { kind: "announcement", announcement } : null;
 }
 

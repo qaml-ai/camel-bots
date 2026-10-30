@@ -22,6 +22,7 @@ import { APP_ERROR_PER_CLIENT } from "../ops/events.ts";
 import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
+import { CREDIT_PRODUCTS, type CreditProduct } from "../shared/paywall.ts";
 import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { connectionLost, retrying, type Db } from "../db.ts";
@@ -713,16 +714,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const paid = config.paidCredits;
     if (!paid) return null;
     const store = storeUrl(paid.applicationId);
+    const products = Object.fromEntries(CREDIT_PRODUCTS.map(product => [product, storeUrl(paid.applicationId, paid.skus.sku[product])])) as Record<CreditProduct, string>;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const wallet = await Promise.race([
         paid.wallet(user),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${WALLET_WAIT_MS} ms`)), WALLET_WAIT_MS); }),
       ]);
-      return { balance: wallet.credits, plan: wallet.plan, store };
+      return { balance: wallet.credits, plan: wallet.plan, store, products };
     } catch (error) {
       console.error(JSON.stringify({ type: "wallet_read_failed", user, error: (error as Error).message }));
-      return { balance: null, plan: null, store };
+      return { balance: null, plan: null, store, products };
     } finally {
       clearTimeout(timer);
     }
@@ -795,6 +797,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { announcement, action } = await body(request, S.AnnouncementEvent);
     await auth.announcement(user.id, announcement, action);
     return new Response(null, { status: 204 });
+  });
+  route("POST", "/api/me/paywall", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    await auth.paywall(user.id, await body(request, S.PaywallEvent));
+    return ok(S.Ok, { ok: true });
   });
   // camelBot, the shared app's own Discord user: what DMs show, and what a look falls back to (src/api/camel-bot.ts).
   route("GET", "/api/camel-bot", async (_request, _params, context) => {
@@ -1312,6 +1319,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
     method: "POST", path: "/api/me/announcement", body: S.AnnouncementEvent, status: 204,
     summary: "What happened with an announcement above the chat (one of the signed-in user's announcements): each action is kept the first time only; one they don't have now changes nothing. tried and dismissed close it for good. 204",
   },
+  { method: "POST", path: "/api/me/paywall", body: S.PaywallEvent, response: S.Ok, summary: "Record what happened in the signed-in person's paywall: shown, buy or invite, with its trigger and optional product" },
   { method: "GET", path: "/api/camel-bot", summary: "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say", response: S.CamelBot },
   {
     method: "POST", path: "/api/me/email/code", body: S.EmailCodeRequest, response: S.EmailCodeSent,

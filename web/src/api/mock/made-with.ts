@@ -1,4 +1,5 @@
-import { ApiError, type MadeWith } from "../types";
+import { CREDIT_PRODUCTS } from "@shared/paywall";
+import { ApiError, type MadeWith, type MeResponse } from "../types";
 
 /**
  * Paid credits in the mock (docs/paid-credits.md): `?mockCredits=<n>` (this page load) turns them on with n credits,
@@ -16,6 +17,22 @@ const PLAN_BOTS = 3;
 let credits = mode && mode !== "plan" ? Math.max(0, Math.floor(Number(mode)) || 0) : 0;
 const bots = new Map<string, { off: boolean; until: number; plan?: boolean }>();
 const planned = () => [...bots.values()].filter((entry) => entry.off && entry.plan).length;
+
+/** /api/me's wallet, using the same balance as the bot's switch. */
+/** A purchase landing: `?mockBuyArrives` has a click on a product give its credits, as Discord's event would. */
+export function mockPurchaseArrives(gives: number) {
+  if (typeof window !== "undefined" && new URLSearchParams(window.location.search).has("mockBuyArrives")) credits += gives;
+}
+
+export function mockCredits(): MeResponse["credits"] {
+  if (mode === null) return undefined;
+  return {
+    balance: credits,
+    plan: mode === "plan" ? { left: 1250, renewsAt: "2026-11-30T00:00:00Z", endsAt: null } : null,
+    store: STORE,
+    products: Object.fromEntries(CREDIT_PRODUCTS.map((product, index) => [product, `${STORE}/100000000000000050${index + 1}`])) as Record<(typeof CREDIT_PRODUCTS)[number], string>,
+  };
+}
 
 /** A bot's line as the server says it, or undefined while paid credits are off here. */
 export function mockMadeWith(bot: string, now = Date.now()): MadeWith | undefined {

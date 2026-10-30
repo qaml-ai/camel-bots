@@ -175,6 +175,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/paywall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record what happened in the signed-in person's paywall: shown, buy or invite, with its trigger and optional product */
+        post: operations["postApiMePaywall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/camel-bot": {
         parameters: {
             query?: never;
@@ -1351,8 +1368,8 @@ export interface components {
                  */
                 bucket: "shown" | "holdout";
             } | null;
-            /** @description The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
-            announcements: "voice-2026-10"[];
+            /** @description The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
+            announcements: ("invite-2026-10" | "voice-2026-10")[];
             /** @description Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset) */
             credits?: {
                 /** @description Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down) */
@@ -1368,6 +1385,13 @@ export interface components {
                 } | null;
                 /** @description camelBot's store in Discord's App Directory, where credits are bought */
                 store: string;
+                /** @description Each product in Discord's store; absent from older servers */
+                products?: {
+                    pack500: string;
+                    pack1000: string;
+                    pack2500: string;
+                    plan: string;
+                };
             };
         };
         OpsRows: {
@@ -1422,12 +1446,20 @@ export interface components {
              */
             action: "eligible" | "shown" | "join_clicked" | "dismissed";
         };
+        PaywallEvent: {
+            /** @enum {string} */
+            action: "shown" | "buy" | "invite";
+            /** @enum {string} */
+            trigger: "out" | "low" | "menu" | "gift" | "made_with" | "referrals";
+            /** @enum {string} */
+            product?: "pack500" | "pack1000" | "pack2500" | "plan";
+        };
         AnnouncementEvent: {
             /**
              * @description Which announcement (one of the signed-in user's announcements)
              * @enum {string}
              */
-            announcement: "voice-2026-10";
+            announcement: "invite-2026-10" | "voice-2026-10";
             /**
              * @description shown: the bar showed; tried: its button (Try it); dismissed: its ×. Try it and × close it for good
              * @enum {string}
@@ -2314,6 +2346,8 @@ export interface components {
             spentUsd: number;
             /** @description What the previews' AI spent of it today */
             previewsUsd: number;
+            /** @description At the day's cap of paid spend (docs/paid-credits.md), within 1%: buying credits wouldn't help until midnight UTC */
+            dayLimitReached: boolean;
         };
         TeamMessage: {
             id: string;
@@ -2641,6 +2675,10 @@ export interface components {
             app: components["schemas"]["DiscordApp"];
             /** @description Whether camel-builder was told; when false, accept its input from the chat */
             answered: boolean;
+        };
+        Ok: {
+            /** @enum {boolean} */
+            ok: true;
         };
         ReferralInvite: {
             referrer: {
@@ -3008,6 +3046,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiMePaywall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaywallEvent"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
             };
             /** @description An error */
             default: {

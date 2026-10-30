@@ -1,10 +1,12 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { Volume2, X } from "lucide-react";
+import { Gift, Volume2, X } from "lucide-react";
 import { type MouseEvent, useEffect, useId, useState } from "react";
 import { api, type Bot, type Me } from "@/api";
-import { keys, useMe } from "@/api/queries";
+import { keys, useMe, useBuilderBudget } from "@/api/queries";
 import { Button } from "@/components/ui/button";
-import { ANNOUNCEMENT_COPY, boxBar, withPrompt } from "@/lib/announcement";
+import { ANNOUNCEMENT_COPY, boxBar, withPrompt, type AnnouncementCopy } from "@/lib/announcement";
+import { openPaywall, usageLevel, usePaywall, utcDay } from "@/lib/paywall";
+import { UsageBar } from "./usage-bar";
 import type { LiveBarState } from "@/lib/live-bar";
 import { cn } from "@/lib/utils";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
@@ -46,8 +48,12 @@ function BotBars({ bot, bots, settled }: { bot: Bot; bots: readonly Bot[]; settl
 
 function Bars({ bot, bots, live }: { bot: Bot | null; bots: readonly Bot[]; live: { bar: LiveBarState | null; settled: boolean } }) {
   const me = useMe().data;
-  const bar = boxBar({ live, me, closed: closedHere, now: Date.now() });
+  const budget = useBuilderBudget(!!me?.credits);
+  const { outOn, lowClosedOn } = usePaywall();
+  const usage = usageLevel({ budget: budget.data, budgetDay: budget.dataUpdatedAt ? utcDay(budget.dataUpdatedAt) : null, credits: me?.credits ?? null, outOn, lowClosedOn });
+  const bar = boxBar({ live, me, usage, closed: closedHere, now: Date.now() });
   if (bar?.kind === "live") return bot ? <LiveBar key={bot.id} bot={bot} bar={bar.bar} /> : null;
+  if (bar?.kind === "usage") return <UsageBar level={bar.level} />;
   return bar ? <AnnouncementBar announcement={bar.announcement} bot={bot} bots={bots} /> : null;
 }
 
@@ -62,7 +68,7 @@ const RING = "focus-visible:outline-white";
 export function AnnouncementBar({ announcement, bot, bots }: { announcement: Announcement; bot: Bot | null; bots: readonly Bot[] }) {
   const id = useId();
   const client = useQueryClient();
-  const copy = ANNOUNCEMENT_COPY[announcement];
+  const copy: AnnouncementCopy = ANNOUNCEMENT_COPY[announcement];
   const [enter] = useState(() => !entered);
   useEffect(() => {
     entered = true;
@@ -75,7 +81,8 @@ export function AnnouncementBar({ announcement, bot, bots }: { announcement: Ann
   };
   const tryIt = () => {
     close("tried");
-    fillBox(withPrompt(chatUi().draft, copy.prompt(bot), bots));
+    if (copy.opens) openPaywall(copy.opens);
+    else if (copy.prompt) fillBox(withPrompt(chatUi().draft, copy.prompt(bot), bots));
   };
   const dismiss = (event: MouseEvent<HTMLButtonElement>) => {
     // From the keyboard, the focus goes on to the box; a tap on a phone doesn't open its keyboard.
@@ -91,7 +98,7 @@ export function AnnouncementBar({ announcement, bot, bots }: { announcement: Ann
       <div className="flex items-center gap-3 rounded-lg bg-[linear-gradient(100deg,#5865f2_0%,#6656ea_50%,#7e45d8_100%)] py-2.5 pr-2 pl-3 text-white shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)] @max-lg:gap-2 @max-lg:py-2 @max-lg:pr-1.5 @max-lg:pl-2.5">
         {/* A speaker, Discord's voice-channel icon: bots that speak (the test channel's mic is for recording). */}
         <span aria-hidden className="grid size-10 flex-none place-items-center rounded-full bg-white/15 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.22)] @max-lg:hidden">
-          <Volume2 className="size-5" />
+          {copy.opens ? <Gift className="size-5" /> : <Volume2 className="size-5" />}
         </span>
         <div className="mr-2 min-w-0 flex-1 @max-lg:mr-0">
           <h2 className="text-[15px] leading-5 font-semibold text-pretty text-white @max-lg:text-[13.5px] @max-lg:leading-[18px]">

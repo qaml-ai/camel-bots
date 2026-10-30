@@ -104,7 +104,7 @@ export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: numb
   if (stopped === "spend_limit" || code === "spend_limit") {
     // camelRun says the same for either limit: the turn's own (its maxUsd, or a share of the day's) stops it once spent;
     // stopped short of it, the tenant's monthly cap did.
-    if (costUsd >= budgetUsd * 0.99) return text ? { phase: "done", text, stopped: "budget", costUsd } : failed("budget", `This turn used its own budget ($${budgetUsd}) before answering`);
+    if (costUsd >= budgetUsd * 0.99) return text ? { phase: "done", text, stopped: "budget", costUsd } : failed("budget", "This turn used its own budget before answering");
     return failed("service", SERVICE_LIMIT);
   }
   if (code === "aborted" || code === "cancelled") return failed("stopped", "The turn was stopped");

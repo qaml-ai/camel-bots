@@ -1,18 +1,19 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Bot, BuilderChat, BuilderFile, Me } from "@/api";
-import { errorText, useBots } from "@/api/queries";
+import { errorText, keys, useBots } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { maskSecrets, secretsHiddenNotice } from "@shared/secrets";
 import { cardPrompt, typedApprovalOf } from "@/lib/cards";
-import { waitingCard } from "@/lib/chat-rows";
-import { buyCreditsAction } from "@/lib/credits";
+import { creditStopped, waitingCard } from "@/lib/chat-rows";
 import { chatBot, panelBot } from "@/lib/current-bot";
 import { KICKOFF_WAIT_MS, kickoff, kickoffWaitsUntil, sessionStore } from "@/lib/kickoff";
 import { faceOf } from "@/lib/rail";
+import { outOfFreeAi, setPaywallRetry } from "@/lib/paywall";
 import { cn } from "@/lib/utils";
 import { splitPreviewNews } from "@/lib/preview-news";
 import { ChatLog, TeamMessage } from "./chat-log";
@@ -77,6 +78,7 @@ function Working({ on, onStop }: { on: boolean; onStop: () => void }) {
  * test channel over it.
  */
 export function ChatPage({ me }: { me: Me }) {
+  const client = useQueryClient();
   const bots = useBots();
   const list = useMemo(() => bots.data ?? [], [bots.data]);
   const builder = useBuilderState();
@@ -182,10 +184,18 @@ export function ChatPage({ me }: { me: Me }) {
       await chat.send(text, { data: { viewing: panel?.id, ...(files.length ? { files: files.map(({ path, name }) => ({ path, name })) } : {}) } });
     } catch (error) {
       setDraftText(text);
-      // camel-builder's free AI used up, with paid credits on: Buy credits opens Discord's store.
-      toast.error(errorText(error), buyCreditsAction(error, me.credits));
+      toast.error(errorText(error));
     }
   };
+  // A message refused because camel-builder's free AI is used up. The chat client doesn't throw for it: it marks the
+  // message failed, with the server's code. The paywall opens for it, and once credits arrive it can be sent again.
+  const refused = me.credits ? (messages.findLast((message) => message.role === "user" && message.status === "failed" && message.error?.code === "free_ai_used")?.id ?? null) : null;
+  useEffect(() => {
+    if (!refused || !chat) return;
+    outOfFreeAi();
+    setPaywallRetry(() => void chat.retry(refused));
+    return () => setPaywallRetry(null);
+  }, [refused, chat]);
   const working = snapshot.status === "submitted" || snapshot.status === "streaming";
   // The camel team's messages waiting for the next message (which takes them to camel-builder), at the end of the chat;
   // once one went with a message, it shows just before that message instead.
@@ -196,9 +206,18 @@ export function ChatPage({ me }: { me: Me }) {
   const hadTeam = waitingTeam.length > 0;
   const wasWorking = useRef(false);
   useEffect(() => {
-    if (wasWorking.current && !working && hadTeam) void refetchBuilder();
+    if (wasWorking.current && !working) {
+      if (hadTeam) void refetchBuilder();
+      void client.invalidateQueries({ queryKey: keys.builderBudget });
+      if (me.credits) {
+        // What they hold after this turn, and a purchase made meanwhile.
+        void client.invalidateQueries({ queryKey: keys.me });
+        const last = messages.at(-1);
+        if (me.credits.balance !== null && me.credits.balance <= 0 && last?.role === "assistant" && last.stopReason === "error" && creditStopped(last.error)) outOfFreeAi();
+      }
+    }
     wasWorking.current = working;
-  }, [working, hadTeam, refetchBuilder]);
+  }, [working, hadTeam, refetchBuilder, client, me.credits, messages]);
 
   return (
     <div className="flex h-dvh min-w-0">

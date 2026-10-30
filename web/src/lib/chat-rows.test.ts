@@ -214,18 +214,19 @@ describe("a turn the model provider refused", () => {
     expect(blocks(chatRows([message], bots)).map((block) => block.kind === "text" && block.text)).toEqual(["Half of it", DAILY_LIMIT_MESSAGE]);
   });
 
-  it("with paid credits on: its AI for today is used up, with a link to buy credits, whatever they hold (the history doesn't say why)", () => {
-    const store = "https://discord.com/application-directory/1/store";
+  it("keeps credit-stopped history plain and offers the paywall only on its last message with no credits", () => {
     const stopped = (id: string) => ({ ...refused("This end user has used today's allowance for builder, and their balance is $0.00"), id, parts: [text(`${id}-t`, "Half of it")] });
-    const said = (messages: AssistantChatMessage[], credits: { store: string }) =>
-      blocks(chatRows(messages, bots, credits)).flatMap((block) => (block.kind === "text" && block.key.endsWith("-limit") ? [block.text] : []));
-    const buy = `camel-builder's AI for today is used up. It comes back at midnight UTC, or [buy credits](${store}) to keep going.`;
-    expect(said([stopped("a1")], { store })).toEqual([buy]);
-    expect(said([stopped("a1"), stopped("a2")], { store })).toEqual([buy, buy]);
-    // /api/me's credits as they come (a balance and plan beside the store): the same words.
-    const me = { balance: 40, plan: null, store };
-    expect(blocks(chatRows([stopped("a1")], bots, me)).flatMap((block) => (block.kind === "text" && block.key.endsWith("-limit") ? [block.text] : []))).toEqual([buy]);
-    expect(freeAiUsedMessage({ store })).toBe(buy);
+    const limits = (balance: number | null) => blocks(chatRows([stopped("a1"), stopped("a2")], bots, { balance })).filter(block => block.kind === "text" && block.key.endsWith("-limit"));
+    for (const balance of [0, -10, null]) {
+      expect(limits(balance)).toEqual([
+        { kind: "text", key: "a1-limit", text: freeAiUsedMessage(), streaming: false },
+        { kind: "text", key: "a2-limit", text: freeAiUsedMessage(), streaming: false, paywall: true },
+      ]);
+    }
+    expect(limits(40).every(block => block.kind === "text" && !block.paywall)).toBe(true);
+    expect(freeAiUsedMessage()).toBe("camel-builder's AI for today is used up. It comes back at midnight UTC.");
+    const after = blocks(chatRows([stopped("a1"), user("u1", "continue", at)], bots, { balance: 0 }));
+    expect(after.every(block => block.kind !== "text" || !block.paywall)).toBe(true);
   });
 });
 

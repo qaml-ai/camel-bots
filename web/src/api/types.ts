@@ -77,6 +77,7 @@ export const meSchema = z
         balance: z.number().nullable(),
         plan: z.object({ left: z.number(), renewsAt: z.string().nullable(), endsAt: z.string().nullable() }).nullable(),
         store: z.string(),
+        products: z.object({ pack500: z.string(), pack1000: z.string(), pack2500: z.string(), plan: z.string() }).nullable().optional().transform(value => value ?? null),
       })
       .nullable()
       .optional()
@@ -336,7 +337,10 @@ export const opsMoneySchema = z.object({
     /** Balances now, from the watcher's last read of camelRun; null: never read. */
     held: z.object({ credits: z.number(), people: z.number(), cost_usd: z.number(), owed_credits: z.number(), owing_people: z.number(), read_at: z.string() }).nullable(),
     made_with: z.object({ plan_people: z.number(), plan_bots: z.number(), paid_bots: z.number() }),
-    funnel: z.object({ days: z.number(), within_days: z.number(), ran_out: z.number(), builder: z.number(), bots: z.number(), buttons: z.number(), bought: z.number() }),
+    funnel: z.object({ days: z.number(), within_days: z.number(), ran_out: z.number(), builder: z.number(), bots: z.number(), buttons: z.number(), bought: z.number(), paywall: z.object({
+      shown: z.number(), clicked: z.number(), invited: z.number(), bought: z.number(),
+      by_trigger: z.array(z.object({ trigger: z.string(), shown: z.number(), buy: z.number(), invite: z.number() })),
+    }).optional() }),
     tests: z.number(), team: z.number().optional(),
     processing: z.object({ events_waiting: z.number(), events_failing: z.number(), unconsumed: z.number(), skus_wrong_at: z.string().nullable() }),
   }),
@@ -1132,7 +1136,7 @@ export type WorkerToken = z.infer<typeof workerTokenSchema>;
 
 /** The person's camel-builder chat: its route, its agent (null until it first opens), and the bot whose draft it has open. */
 /** The person's camel-builder budget today (UTC): what their builder's turns and their previews' AI spent of it. */
-export const builderBudgetSchema = z.object({ dailyUsd: z.number(), spentUsd: z.number(), previewsUsd: z.number() });
+export const builderBudgetSchema = z.object({ dailyUsd: z.number(), spentUsd: z.number(), previewsUsd: z.number(), dayLimitReached: z.boolean().optional() });
 export type BuilderBudget = z.infer<typeof builderBudgetSchema>;
 
 /** A message from the camel team to the person, not yet given to camel-builder: the chat shows it as the team's. */
