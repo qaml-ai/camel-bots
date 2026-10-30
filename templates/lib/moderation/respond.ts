@@ -13,7 +13,7 @@ import { accountMadeAt } from "./checks.ts";
 import type { Verdict } from "./ai.ts";
 import { auditReason, byChannel, deleteMessages, deletesNow, removeMember, removalsNow, tell, timeoutMember, type Refusal } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor, type Step } from "./strikes.ts";
-import { armSummary, describe, dropCase, flaggedCount, getCase, messageLink, newCase, noteOnCard, postCard, serverFacts, type Case, type CardKind, type CardNotes } from "./cases.ts";
+import { armSummary, describe, dropCase, flaggedCount, getCase, messageLink, newCase, noteOnCard, postCard, serverFacts, setCaseNotes, type Case, type CardKind, type CardNotes } from "./cases.ts";
 import { messagesOf } from "./store.ts";
 import { noteRaider } from "./raid.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
@@ -277,6 +277,8 @@ async function stepRemoval(ctx: Ctx, core: ModCore, server: Server, data: StepJo
   let own = data.own ?? 0;
   if (!own) {
     own = await newCase(ctx, guild, { user_id: data.user, user_name: data.name, kind: data.action, rule_id: strike?.rule_id ?? "", reason: data.reason, status: "right" });
+    // The strike keeps the ban's case, so Undo on its card lifts the ban too.
+    if (ban && strike?.notes) await setCaseNotes(ctx, guild, strike.case_id, { ...(JSON.parse(strike.notes) as CardNotes), ban: own });
     const appeal = ban ? appealFor(await core.settings(guild), guild, own, true) : null;
     await tell(ctx, data.user, removalDm((await serverFacts(ctx, server)).name, data.action, { reason: data.reason, by: "bot", appeal }), true);
   }

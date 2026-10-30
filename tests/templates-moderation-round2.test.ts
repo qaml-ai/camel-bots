@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
   A, ADA, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, DAY, edits, field, fireTimers, HOUR, jobs, message, newAccount,
-  notes, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, skip,
+  notes, ok, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip,
 } from "./templates-moderation-rig.ts";
 
 const raidOn = (rig: TemplateRig) => rig.exec("insert into core_settings (guild, module, value) values (?, 'core.raid', ?) on conflict (guild, module) do update set value = excluded.value",
@@ -164,7 +164,7 @@ test("S10 (W10): the very first message in a server nobody set up is already in 
     assert.match(notes(run)[0] ?? "", /only a warning/);
   } finally { rig.close(); }
 });
-test("S11: a server holds 24 rules at most, so every one opens from the Rules select; Add a rule and Import stop there", { skip, timeout: 60_000 }, async () => {
+test("S11: a server holds 24 rules at most, so every one opens from the Rules select; Add a rule stops there", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
     const panel = await rig.command("mod rules");
@@ -176,12 +176,102 @@ test("S11: a server holds 24 rules at most, so every one opens from the Rules se
     assert.equal(customs(), 6, "18 built-in and 6 of its own, 24 in all: the 7th was refused");
     const full = await rig.click("moderation:rules:add", { messageId: id, modal: "moderation-rule", fields: { name: "Too many", meaning: "One more." } });
     assert.match(replyText(full), /^This server has 24 rules, the most the list can hold\./);
-    setRow(rig, IDS.guildA, "import", { rules: [{ name: "Be kind", meaning: "Be kind." }, { name: "No politics", meaning: "No politics." }] });
-    const imported = await rig.click("moderation:rules:imadd", { messageId: id, user: ADA });
-    assert.match(JSON.stringify(imported.actions), /Added 0 rules/);
     assert.equal(customs(), 6);
     const shown = JSON.stringify((await rig.command("mod rules")).actions);
     for (const rule of ["scam", "caps", "respect", "selfharm", "custom-1", "custom-6", "strikes"]) assert.match(shown, new RegExp(`"value":"${rule}"`), rule);
+  } finally { rig.close(); }
+});
+const dmMessages = (rig: TemplateRig) => jobs(rig, "dm").map(job => JSON.parse(job.data).message as string);
+
+test("S3 (W8): Undo on the strike card of a strike step's ban unbans them, says so on the card and the reply, and the one apology says they're unbanned", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { steps: "2 = ban" });
+  try {
+    decideWith(rig, {});
+    pastStrike(rig, IDS.cy, 2, 500);
+    await message(rig, "you absolute retard", { user: CY, channel: A });
+    const strike = cases(rig, IDS.cy).find(c => c.case_id !== 500)!;
+    const drained = all(await fireTimers(rig, "queue"));
+    assert.deepEqual(calls(drained, "ban").map(call => call.args[1]), [IDS.cy]);
+    rig.exec("delete from core_queue");
+    const run = await rig.click(`moderation:undo:${strike.case_id}`, { messageId: strike.card_id, user: ADA });
+    assert.deepEqual(calls(run, "unban").map(call => call.args[1]), [IDS.cy]);
+    assert.match(replyText(run), /^Undone by you <t:\d+:R>\. The message is back, the strike is gone, they're unbanned\./);
+    assert.match(edits(run).map(edit => field(edit, "Handled")).join(""), /The message is back, the strike is gone, they're unbanned\./);
+    assert.deepEqual(cases(rig, IDS.cy).map(c => [c.case_id, c.kind, c.status]), [[500, "remove", "open"], [strike.case_id, "remove", "undone"], [strike.case_id + 1, "ban", "undone"]]);
+    assert.equal(dmMessages(rig).length, 1);
+    assert.match(dmMessages(rig)[0]!, /Staff put it back, and the strike is gone\. You're unbanned\. You can join again with an invite\.$/);
+    // Pressed again, nothing is unbanned twice.
+    const again = await rig.click(`moderation:undo:${strike.case_id}`, { messageId: strike.card_id, user: ADA });
+    assert.deepEqual(calls(again, "unban"), []);
+  } finally { rig.close(); }
+});
+
+test("S4 (C3): Undo on a card of three removals sends the member one apology", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    for (let i = 1; i <= 9; i++) await message(rig, `msg ${i} about the game tonight`, { channel: i % 2 ? A : B });
+    const mine = cases(rig, IDS.bo);
+    assert.equal(mine.length, 3);
+    assert.equal(jobs(rig, "dm").length, 3, "a DM for each removal");
+    rig.exec("delete from core_queue");
+    ok(await rig.click(`moderation:undo:${mine[0]!.case_id}`, { messageId: mine[0]!.card_id, user: ADA }));
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.status), ["undone", "undone", "undone"]);
+    assert.equal(dmMessages(rig).length, 1, "one apology");
+    assert.match(dmMessages(rig)[0]!, /^Sorry about that\. Your message in \*\*Test server\*\* was removed by mistake\. Staff put it back\.$/);
+  } finally { rig.close(); }
+});
+
+test("S5: Undo on a staff ban card and Accept on a ban appeal need Ban Members, as the card's Ban does; an owner may", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { appeals: "on" });
+  try {
+    decideWith(rig, {});
+    setStaff(rig, [IDS.roleA]);
+    const sam = newAccount(400, "Sam");
+    rig.roles.set(sam.id, new Set([IDS.roleA]));
+    ok(await rig.command("mod ban", { member: IDS.cy, reason: "spam" }));
+    const ban = cases(rig, IDS.cy).find(c => c.kind === "ban")!;
+    const refused = await rig.click(`moderation:sundo:${ban.case_id}`, { messageId: ban.card_id, user: sam });
+    assert.match(replyText(refused), /You need Discord's Ban Members permission to unban from a card\./);
+    assert.deepEqual([calls(refused, "unban").length, cases(rig, IDS.cy).find(c => c.kind === "ban")!.status], [0, "right"]);
+
+    ok(await rig.click(`moderation:appeal:${IDS.guildA}:${ban.case_id}`, { user: CY, modal: "moderation-appeal", fields: { what: "I was joking", why: "sorry" } }));
+    const noAccept = await rig.click(`moderation:acc:${ban.case_id}`, { user: sam, modal: "moderation-answer", fields: { note: "" } });
+    assert.match(replyText(noAccept), /You need Discord's Ban Members permission to unban from a card\./);
+    assert.deepEqual([calls(noAccept, "unban").length, cases(rig, IDS.cy).find(c => c.kind === "ban")!.status], [0, "right"]);
+
+    const accepted = await rig.click(`moderation:acc:${ban.case_id}`, { user: ADA, modal: "moderation-answer", fields: { note: "welcome back" } });
+    assert.deepEqual(calls(accepted, "unban").map(call => call.args[1]), [IDS.cy], "the appeal was still open for someone who may");
+    assert.equal(cases(rig, IDS.cy).find(c => c.kind === "ban")!.status, "accepted");
+  } finally { rig.close(); }
+
+  const second = await rigWith(["moderation"]);
+  try {
+    decideWith(second, {});
+    setStaff(second, [IDS.roleA]);
+    const sam = newAccount(400, "Sam");
+    second.roles.set(sam.id, new Set([IDS.roleA]));
+    ok(await second.command("mod ban", { member: IDS.cy, reason: "spam" }));
+    const ban = cases(second, IDS.cy).find(c => c.kind === "ban")!;
+    const undone = await second.click(`moderation:sundo:${ban.case_id}`, { messageId: ban.card_id, user: ADA });
+    assert.deepEqual(calls(undone, "unban").map(call => call.args[1]), [IDS.cy]);
+    assert.match(replyText(undone), /They're unbanned\./);
+  } finally { second.close(); }
+});
+
+test("S6 (W9): Remove it where the bot can't delete adds no case each press, and the card stays open", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, { respect: 0.8 });
+    await message(rig, "honestly you are kind of an idiot sometimes", { user: CY, channel: A });
+    const c = cases(rig, IDS.cy)[0]!;
+    assert.deepEqual([c.kind, c.status], ["unsure", "open"]);
+    rig.refusals.set("deleteMessage", "Missing Permissions (50013)");
+    for (let i = 0; i < 3; i++) {
+      const run = await rig.click(`moderation:rm:${c.case_id}`, { messageId: c.card_id, user: ADA });
+      assert.match(replyText(run), /^Couldn't delete it\. The bot needs Manage Messages in /);
+    }
+    assert.deepEqual(cases(rig, IDS.cy).map(one => [one.case_id, one.kind, one.status]), [[c.case_id, "unsure", "open"]]);
   } finally { rig.close(); }
 });
 // END

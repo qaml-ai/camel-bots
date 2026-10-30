@@ -8,8 +8,8 @@ import { COLORS, channelMention, escapeMarkdown, fitText, privately, userMention
 import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
-import { auditReason, deleteMessages, orNull, timeoutMember } from "./act.ts";
-import { cardCases, getCase, handle, markCard, noteOnCard, serverFacts, slash, type Case, type CardNotes } from "./cases.ts";
+import { auditReason, deleteMessages, orNull, removeMember, timeoutMember } from "./act.ts";
+import { cardCases, dropCase, getCase, handle, markCard, noteOnCard, serverFacts, slash, type Case, type CardNotes } from "./cases.ts";
 import { cachedMessages } from "./store.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
 import { mayDo, mayPress } from "./exempt.ts";
@@ -32,30 +32,34 @@ export async function learn(ctx: Ctx, server: Server, rule: Rule | undefined, mo
  * the bot's timeouts gone, the message put back, an apology queued, and (`learns`) the rule taught. Null when someone
  * handled it first; `lost` lists the texts that couldn't go back, for staff.
  */
-export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string }): Promise<{ back: boolean; struck: boolean; learned: boolean; lost: string[] } | null> {
+export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string }): Promise<{ back: boolean; struck: boolean; unbanned: boolean; learned: boolean; lost: string[] } | null> {
   // A case merged onto a card: the card's own case and all of its cases, whichever of their buttons was pressed.
   const cases = options.merged ? await cardCases(ctx, server.guild, c.card_case || c.case_id) : [c];
   if (!(await handle(ctx, server.guild, cases.map(one => one.case_id), ["open", "right"], options.to ?? "undone", by.id))) return null;
   const { name } = await serverFacts(ctx, server);
-  const done = { back: false, struck: false, learned: false, lost: [] as string[] };
+  const done = { back: false, struck: false, unbanned: false, learned: false, lost: [] as string[] };
   for (const one of cases) {
-    // Only what was true is said: a strike given, a timeout the bot set, a message put back.
-    const was = { back: false, struck: one.strikes > 0 && !one.cleared };
+    // Only what was true is said: a strike given, a timeout the bot set, a message put back, a ban its step made.
+    done.struck ||= one.strikes > 0 && !one.cleared;
     if (one.timed_out_until > Date.now()) {
       // Only the bot's own timeout: one staff changed since is theirs to keep.
       const now = (await orNull(core.member(server.guild, one.user_id)))?.timedOutUntil;
       if (now === undefined || Math.abs(now - one.timed_out_until) < 60_000) await timeoutMember(ctx, server.guild, { id: one.user_id, name: one.user_name }, 0, auditReason("Undone", by.name, one.case_id));
     }
+    const ban = (JSON.parse(one.notes || "{}") as CardNotes).ban;
+    if (ban && (await handle(ctx, server.guild, [ban], ["right"], options.to ?? "undone", by.id))) {
+      const refused = await removeMember(ctx, server, "unban", { id: one.user_id, name: one.user_name }, auditReason("Undone", by.name, ban));
+      if (refused) done.lost.push(refused.text); else done.unbanned = true;
+    }
     const back = await putBack(ctx, one);
-    was.back = back === true;
-    done.back ||= was.back;
-    done.struck ||= was.struck;
+    done.back ||= back === true;
     if (typeof back === "string") done.lost.push(back);
     done.lost.push(...(await putBackSwept(ctx, one)));
-    if ((one.kind === "remove" || one.kind === "urgent") && settings.dm) {
-      await core.queue.add(server.guild, "dm", [{ user: one.user_id, message: DM.undone(name, was), at: Date.now() }], "dm");
-    }
     if (options.learns && !one.by_id) done.learned = (await learn(ctx, server, server.rules.find(rule => rule.id === one.rule_id), LEARN.undo, { text: one.text, by: by.id, byName: by.name })) || done.learned;
+  }
+  // One apology for the card, with all it did (a card of several removals is one member).
+  if (settings.dm && cases.some(one => one.kind === "remove" || one.kind === "urgent")) {
+    await core.queue.add(server.guild, "dm", [{ user: c.user_id, message: DM.undone(name, done), at: Date.now() }], "dm");
   }
   return done;
 }
@@ -167,7 +171,10 @@ async function caseButton(event: InteractionEvent, ctx: Ctx, core: ModCore, serv
     const message = { id: c.message_id, channel: c.channel_id, user: { id: c.user_id, name: c.user_name, ...(c.user_avatar ? { avatar: c.user_avatar } : {}) }, text: c.text, files: c.files ? JSON.parse(c.files) as string[] : [], replyTo: c.reply_to, at: c.at, young: false, first: false };
     const forced = { ...rule, response: rule.response === "watch" ? "strike" as const : rule.response, firstFree: false };
     const done = await respond(ctx, core, server, settings, { rule: forced, message, verdict: { rule: forced, sure: c.score, act: true, before: 0 } }, null, undefined, { noCard: true });
-    if (!done.deleted) return reopen(done.done.join(" ") || "Couldn't remove it.");
+    if (!done.deleted) {
+      await dropCase(ctx, server.guild, done.caseId);
+      return reopen(done.done.join(" ") || "Couldn't remove it.");
+    }
     [said, prefix, line] = [done.done.join(" ") || "Removed.", CARD.handled.removed, `${handled} ${done.done.join(" ")}`];
   }
   if (c.kind === "unsure") await learn(ctx, server, rule, LEARN.right);

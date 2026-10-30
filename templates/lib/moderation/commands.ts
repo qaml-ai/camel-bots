@@ -8,6 +8,7 @@ import { COLORS, card, channelMention, escapeMarkdown, fitText, pager, parseDura
 import { BREAKER } from "./config.ts";
 import { CARD, DM, REPLY, agoWords, lengthWords, nextStepSentence, quoted, timeoutWords } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
+import { mayDo } from "./exempt.ts";
 import { auditReason, deleteMessages, deletesNow, removalsNow, removeMember, tell, timeoutMember } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor } from "./strikes.ts";
 import { actRow, dropCase, getCase, handle, markCard, newCase, postCard, ruleNameOf, serverFacts, type Case } from "./cases.ts";
@@ -161,6 +162,8 @@ async function staffCard(ctx: Ctx, core: ModCore, server: Server, settings: ModS
 
 /** Undo a staff action from its card: lift the timeout, unban, or take the strike back. */
 export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case, by: Person): Promise<string> {
+  // Unbanning takes the presser's own Ban Members, as the card's Ban does.
+  if (c.kind === "ban" && !(await mayDo(ctx, server, by.id, "ban"))) return REPLY.noPermission("Ban Members", "unban");
   if (!(await handle(ctx, server.guild, [c.case_id], ["right"], "undone", by.id))) return CARD.already(c.handled_by ? userMention(c.handled_by) : "someone");
   const who = { id: c.user_id, name: c.user_name };
   const reason = auditReason("Undone", by.name, c.case_id);

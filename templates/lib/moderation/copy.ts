@@ -69,7 +69,7 @@ export function nextStepSentence(next: { at: number; kind: string; ms: number } 
 }
 
 /** What an Undo did, for the words that say so. */
-export interface Undone { back: boolean; struck: boolean }
+export interface Undone { back: boolean; struck: boolean; unbanned: boolean }
 export const DM = {
   removedTitle: (server: string) => `Your message in ${server} was removed.`,
   strikes: (n: number, lasts: number) => `You have ${plural(n, "strike")} now. Each one goes away ${lengthWords(lasts)} after it was given.`,
@@ -91,7 +91,7 @@ export const DM = {
   notRemoved: (server: string, ban: boolean) => `Sorry. You were not ${ban ? "banned from" : "removed from"} **${server}** after all.`,
   strikeRemoved: (server: string, n: number) => `A strike in **${server}** was removed. You have ${n} now.`,
   /** The apology after Undo: only what was true (a strike given, a message put back). */
-  undone: (server: string, what: Undone) => `Sorry about that. Your message in **${server}** was removed by mistake.${what.back ? " Staff put it back" : ""}${what.struck ? `${what.back ? ", and the" : " The"} strike is gone` : ""}${what.back || what.struck ? "." : ""}${what.back ? "" : " You can post it again."}`,
+  undone: (server: string, what: Undone) => `Sorry about that. Your message in **${server}** was removed by mistake.${what.back ? " Staff put it back" : ""}${what.struck ? `${what.back ? ", and the" : " The"} strike is gone` : ""}${what.back || what.struck ? "." : ""}${what.back ? "" : " You can post it again."}${what.unbanned ? " You're unbanned. You can join again with an invite." : ""}`,
   supportTitle: (server: string) => `Someone in ${server} wanted to check on you.`,
   support: ["If you're going through something hard, you don't have to handle it alone.", "You can talk to someone for free, any time. findahelpline.com lists a helpline in your country.", "If you might be in danger right now, call your local emergency number."],
 };
@@ -149,7 +149,7 @@ export const CARD = {
   staffTitle: (what: string, by: string) => `${what} · by ${by}`,
   handled: { undone: "Undone ·", right: "Right call ·", dismissed: "Dismissed ·", removed: "Removed ·", deleted: "Deleted ·", onIt: "On it ·", accepted: "Accepted ·", kept: "Kept ·" },
   undoneBy: (who: string, at: number, what: Undone, learns: boolean) => {
-    const items = [what.back && "the message is back", what.struck && "the strike is gone"].filter(Boolean).join(", ").replace(/^./, first => first.toUpperCase());
+    const items = [what.back && "the message is back", what.struck && "the strike is gone", what.unbanned && "they're unbanned"].filter(Boolean).join(", ").replace(/^./, first => first.toUpperCase());
     return `Undone by ${who} ${timestamp(at)}.${items ? ` ${items}` : ""}${learns ? `${items ? ", and the" : " The"} bot will be a little less strict about this rule` : ""}${items || learns ? "." : ""}`;
   },
   handledBy: (who: string, at: number) => `By ${who} ${timestamp(at)}.`,

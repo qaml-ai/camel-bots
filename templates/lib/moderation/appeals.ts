@@ -7,11 +7,12 @@
 import type { Ctx, InteractionEvent, Row } from "camel-bots";
 import { COLORS, fitText, privately, userMention } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
-import { APPEAL, CARD, DM, quoted } from "./copy.ts";
+import { APPEAL, CARD, DM, REPLY, quoted } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
 import { alertsChannel, getCase, handle, ruleNameOf, serverFacts, setCaseNotes, type Case, type CardNotes } from "./cases.ts";
 import { auditReason, removeMember, tell, timeoutMember } from "./act.ts";
 import { undo } from "./buttons.ts";
+import { mayDo } from "./exempt.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
 interface Appeal { what: string; why: string; at: number; dm: string; gone: boolean; ticket?: number; answer?: "accepted" | "kept"; note?: string }
@@ -116,6 +117,8 @@ export async function answerAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
   if (appeal.answer) return void (await ctx.reply(privately(CARD.already(c.handled_by ? userMention(c.handled_by) : "someone"))));
   const by = { id: event.user.id, name: event.user.name };
   const note = (event.fields?.note ?? "").trim();
+  // Unbanning takes the answerer's own Ban Members, as the card's Ban does.
+  if (accept && c.kind === "ban" && !(await mayDo(ctx, server, by.id, "ban"))) return void (await ctx.reply(privately(REPLY.noPermission("Ban Members", "unban"))));
   if (accept) {
     if (c.kind === "ban") await removeMember(ctx, server, "unban", { id: c.user_id, name: c.user_name }, auditReason("Appeal accepted", by.name, c.case_id));
     else if (c.kind === "timeout") await timeoutMember(ctx, guild, { id: c.user_id, name: c.user_name }, 0, auditReason("Appeal accepted", by.name, c.case_id));
