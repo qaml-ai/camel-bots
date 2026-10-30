@@ -1,89 +1,50 @@
-// Strikes: warnings add up. Each warning (a moderator's /mod warn, or automod's on a rule set to "Delete it and warn
-// them") is kept; the member's active ones (newer than "Warnings last", 30 days by default) climb the ladder, and the
-// highest step they reach is taken: by default 3 → a 1-hour timeout, 5 → a kick. A step is taken again on each warning
-// past it (a 4th warning times them out again).
+// Strikes and the steps they climb. A strike is part of a case (1 or 2); a member's active strikes are those of the
+// last "Strikes last" (30 days) not undone or removed. The "Strike steps" setting ("2 = 10m, 3 = 1h, 4 = 1d, 5 = 7d")
+// says what each number brings: a time is a timeout, or kick or ban. The highest step reached is taken, on every
+// strike past it; steps past the top repeat the top.
 import type { Ctx } from "camel-bots";
-import { fillTemplate, formatDuration, plural } from "../core/index.ts";
-import { MESSAGES } from "./config.ts";
-import type { ModerationCore, ModerationSettings } from "./settings.ts";
-import { addWarning, countActive } from "./store.ts";
-import { auditReason, punish, serverName, tell, type Person } from "./actions.ts";
+import { parseDuration } from "../core/index.ts";
+import { lengthWords } from "./copy.ts";
 
-/** A step of the ladder: at `at` active warnings or more, this. */
-export type Step = { at: number } & ({ action: "timeout"; ms: number } | { action: "kick" } | { action: "ban" });
+export type Step = { at: number; kind: "timeout" | "kick" | "ban"; ms: number };
 
-/** The ladder from a server's settings, highest step first. Add a step here (a longer timeout at 4, say). */
-export function ladder(settings: ModerationSettings): Step[] {
-  const steps: Step[] = [
-    { at: settings.banAt, action: "ban" },
-    { at: settings.kickAt, action: "kick" },
-    { at: settings.timeoutAt, action: "timeout", ms: settings.timeoutFor },
-  ];
-  return steps.filter(step => step.at > 0).sort((a, b) => b.at - a.at);
-}
-
-/** The step `count` active warnings reach (the highest), or null. */
-export function stepFor(count: number, steps: readonly Step[]): Step | null {
-  return steps.find(step => count >= step.at) ?? null;
-}
-
-/** When warnings still counting began (0: all count, "Warnings last" is 0s). */
-export function activeSince(settings: ModerationSettings, now = Date.now()): number {
-  return settings.warnExpiry > 0 ? now - settings.warnExpiry : 0;
-}
-
-/** "timed out for 1h", "kicked", "banned". */
-export function stepText(step: Step): string {
-  return step.action === "timeout" ? `timed out for ${formatDuration(step.ms)}` : step.action === "kick" ? "kicked" : "banned";
-}
-
-export interface Struck {
-  /** The warning's number in the server. */
-  number: number;
-  /** The member's active warnings, this one included. */
-  active: number;
-  step: Step | null;
-  /** Why Discord refused the step (refusalText), or null. */
-  refused: string | null;
-}
-
-/**
- * Warn a member: keep the warning, take the ladder's step, and tell them by DM (before a kick or ban, while they can
- * still get it; after a timeout, once it's done). The caller logs it (strikeNote) and answers.
- */
-export async function strike(ctx: Ctx, core: ModerationCore, guild: string, settings: ModerationSettings, input: { member: Person; by: Person | null; reason: string; rule: string }): Promise<Struck> {
-  const now = Date.now();
-  const number = await addWarning(ctx, guild, { user: input.member.id, moderator: input.by?.id ?? "", reason: input.reason, rule: input.rule }, now);
-  const active = await countActive(ctx, guild, input.member.id, activeSince(settings, now));
-  const step = stepFor(active, ladder(settings));
-  const tellThem = async (withStep: boolean) => {
-    if (!settings.dmMembers) return;
-    const server = await serverName(ctx, guild);
-    const lines = [fillTemplate(MESSAGES.warned, { server, reason: input.reason, warnings: plural(active, "active warning") })];
-    if (step && withStep) lines.push(stepMessage(step, server, plural(active, "warning")));
-    await tell(ctx, input.member.id, lines.join("\n"));
-  };
-  const takeStep = (taken: Step) => punish(ctx, guild, input.member, taken, auditReason(`${plural(active, "warning")}, the last: ${input.reason}`, input.by));
-  let refused: string | null = null;
-  if (step?.action === "timeout") {
-    refused = await takeStep(step);
-    await tellThem(!refused);
-  } else {
-    await tellThem(step !== null);
-    if (step) refused = await takeStep(step);
+/** The steps a setting says, lowest first, and the parts it couldn't read. */
+export function parseSteps(text: string): { steps: Step[]; bad: string[] } {
+  const steps: Step[] = [], bad: string[] = [];
+  for (const part of text.split(/[,;\n]/).map(entry => entry.trim()).filter(Boolean)) {
+    const match = /^(\d{1,3})\s*(?:=|:|→|->)\s*(.+)$/.exec(part);
+    const what = match?.[2]!.trim().toLowerCase() ?? "";
+    const ms = what === "kick" || what === "ban" ? 0 : parseDuration(what);
+    if (!match || ms === null || (what !== "kick" && what !== "ban" && (ms < 60_000 || ms > 28 * 86_400_000))) { bad.push(part); continue; }
+    steps.push({ at: Number(match[1]), kind: what === "kick" ? "kick" : what === "ban" ? "ban" : "timeout", ms });
   }
-  if (refused) core.log(`warning #${number} reached a step (${step!.action}) that Discord refused: ${refused}`);
-  return { number, active, step, refused };
+  return { steps: steps.sort((a, b) => a.at - b.at), bad };
 }
 
-/** What a member is told of a step. */
-function stepMessage(step: Step, server: string, reason: string): string {
-  if (step.action === "timeout") return fillTemplate(MESSAGES.timedOut, { server, reason, duration: formatDuration(step.ms) });
-  return fillTemplate(step.action === "kick" ? MESSAGES.kicked : MESSAGES.banned, { server, reason });
+/** The step `count` active strikes reach (the highest), or null. */
+export const stepFor = (count: number, steps: readonly Step[]): Step | null => [...steps].reverse().find(step => count >= step.at) ?? null;
+
+/** The next step above `count`, or null at the top. */
+export const nextStep = (count: number, steps: readonly Step[]): Step | null => steps.find(step => step.at > count) ?? null;
+
+/** Steps as a setting writes them: "2 = 10m, 3 = 1h, 6 = ban". */
+export function stepsText(steps: readonly Step[]): string {
+  return steps.map(step => `${step.at} = ${step.kind === "timeout" ? shortLength(step.ms) : step.kind}`).join(", ");
 }
 
-/** A strike in one line, for the mod log: "Warning #3 · 3 active · timed out for 1h". */
-export function strikeNote(struck: Struck): string {
-  const step = struck.step ? (struck.refused ? ` · couldn't be ${stepText(struck.step)}: ${struck.refused}` : ` · ${stepText(struck.step)}`) : "";
-  return `Warning #${struck.number} · ${struck.active} active${step}`;
+const shortLength = (ms: number) => (ms % 86_400_000 === 0 ? `${ms / 86_400_000}d` : ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : `${Math.round(ms / 60_000)}m`);
+
+/** "timeouts of 10 minutes at 2, 1 hour at 3 and 1 day at 4", for the Moderation page. */
+export function stepsWords(steps: readonly Step[]): string {
+  if (!steps.length) return "nothing more than strikes";
+  const parts = steps.map(step => (step.kind === "timeout" ? `${lengthWords(step.ms)} at ${step.at}` : `a ${step.kind} at ${step.at}`));
+  return `timeouts of ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}`.replace("timeouts of a ", "a ");
+}
+
+/** A member's active strikes. */
+export async function activeStrikes(ctx: Ctx, guild: string, user: string, lasts: number, now = Date.now()): Promise<number> {
+  const [row] = await ctx.sql.query<{ n: number | null }>(
+    "select sum(strikes) as n from moderation_cases where guild_id = ? and user_id = ? and at > ? and strikes > 0 and cleared = 0 and status not in ('undone', 'accepted')",
+    guild, user, now - lasts);
+  return row?.n ?? 0;
 }

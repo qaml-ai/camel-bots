@@ -40,6 +40,13 @@ export interface Events {
 
   // moderation (moderation.md 5.2)
   "moderation:case": { guild: string; user: string; case: number; rule: string; kind: string };
+  /** People's messages deleted (not by the bot), as moderation's message cache had them: the server log's. */
+  "moderation:deleted": { guild: string; channel: string; messages: Array<{ id: string; user: string; name: string; text: string; at: number }> };
+  /** A person's message edited, its text changed: before and after, from moderation's cache. */
+  "moderation:edited": { guild: string; channel: string; message: string; user: string; name: string; before: string; after: string };
+
+  // logs: another module's setup picks the server log's channel (moderation's /mod setup makes #server-log).
+  "logs:use-channel": { guild: string; channel: string };
 
   // verification (verification.md 12). `newHere`: false for members from before setup and people coming back.
   "verification:verified": { guild: string; user: Person; via: string; newHere: boolean };
@@ -113,6 +120,8 @@ export interface Events {
 
 /** What a listener may answer, for the events that ask (`emit` gives the answers back, in compose order). */
 export interface Answers {
+  /** Whether it took the channel. */
+  "logs:use-channel": boolean;
   /** Whether it let them in. */
   "verification:grant": boolean;
   "economy:reward": { balance: number };
@@ -137,8 +146,14 @@ export interface Answers {
 /** What a module lets others read (`core.module(id)`): its `api(ctx, core)` returns this. Reads only: writes are events. */
 export interface Apis {
   moderation: {
-    /** Which joins and leaves its server log shows: "off" with no log channel. */
+    /** A member's active strikes here (0 when none). */
+    activeStrikes(guild: string, user: string): Promise<number>;
+  };
+  logs: {
+    /** Which joins and leaves the server log shows: "off" with no log channel. */
     joinLog(guild: string): Promise<"all" | "new" | "off">;
+    /** The server log's channel, or null. */
+    channel(guild: string): Promise<string | null>;
   };
   verification: {
     /** The role that opens the server, or null before setup. */

@@ -1,0 +1,8 @@
+{
+  "id": "logs",
+  "title": "Logs",
+  "summary": "A server log in a channel staff pick: deleted messages with what they said, bulk deletes as a .txt, edits before and after, joins and leaves, role changes, staff's bans and timeouts, server changes.",
+  "needs": [],
+  "kind": "module",
+  "order": 12
+}
