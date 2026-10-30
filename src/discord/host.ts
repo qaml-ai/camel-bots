@@ -237,6 +237,8 @@ type DiscordHost = BotHost["discord"];
 
 /** What a Discord call's waits on rate limits leave of the event's time, for its handler to answer (as ctx.ai's). */
 const WAIT_ROOM_MS = 5_000;
+/** How long before its event ends a call to Discord gives up, so the handler sees the error rather than being stopped. */
+const SEND_ROOM_MS = 1_000;
 
 /** A request's files, when its message has any. */
 const uploading = (files: DiscordMessagePayload["files"]) => (files?.length ? { files } : {});
@@ -332,7 +334,7 @@ export class DiscordBotHost implements DiscordHost {
     const deadline = options.deadline;
     const eventEnd = deadline === undefined ? null : typeof deadline === "function" ? deadline : () => deadline;
     const waitBy = eventEnd && (() => eventEnd() - WAIT_ROOM_MS);
-    this.#rest = options.rest.within({ ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy ? { waitBy } : {}), observe: this.#observe });
+    this.#rest = options.rest.within({ ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy && eventEnd ? { waitBy, sendBy: () => eventEnd() - SEND_ROOM_MS } : {}), observe: this.#observe });
     this.#app = options.applicationId;
     this.#ownApp = options.ownApp === true;
     this.#directory = options.directory;

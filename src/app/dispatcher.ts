@@ -583,10 +583,11 @@ export class Dispatcher {
     // A background event's Discord calls don't wait long on a rate limit while its bot is backlogged.
     const rateWaitMs = eventLane(event) === "background" ? () => database.backlog >= BACKLOGGED ? BACKLOGGED_RATE_WAIT_MS : Infinity : undefined;
     // Its time counts from its turn. A background event stops waiting on slow calls while its bot's others wait, as its
-    // Discord calls do on a rate limit: a flood's events go by at the usual pace.
+    // Discord calls do on a rate limit: a flood's events go by at the usual pace. So does any event on a draining node,
+    // which Fargate stops 120 s after the drain began.
     const clock = new EventClock({
       wallMs: event.kind === "tool" ? toolLimits(version.manifest, event.name).wallMs : EVENT_LIMITS.defaults.wallMs, maxMs: EVENT_LIMITS.defaults.waitingWallMs,
-      mayWait: () => eventLane(event) !== "background" || database.backlog < BACKLOGGED,
+      mayWait: () => !this.draining && (eventLane(event) !== "background" || database.backlog < BACKLOGGED),
     });
     const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It

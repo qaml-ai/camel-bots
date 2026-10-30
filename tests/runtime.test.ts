@@ -1256,6 +1256,19 @@ test("wall: a background event of a backlogged bot doesn't wait on the AI past i
   assert.ok(deadline! <= started + 400, "it gives up before the event's own end");
 });
 
+test("wall: time in a slow Discord call isn't the event's", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = {};
+    export default { async message(event, ctx) { await ctx.discord.deleteChannel("c9"); await ctx.reply("gone"); } };
+  `);
+  const { host, calls } = fakeHost();
+  const { deleteChannel } = host.discord;
+  host.discord.deleteChannel = async (...args) => { await new Promise(resolve => setTimeout(resolve, 700)); return deleteChannel.apply(host.discord, args); };
+  const outcome = await run(bot, events.message, host, { wallMs: 300 });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls.at(-1), ["reply", "message", "gone"]);
+});
+
 test("memory: a handler past the heap limit ends with reason memory", { skip, timeout: 60_000 }, async () => {
   const bot = await version(`export default { async message() { const keep = []; for (;;) keep.push(new Array(1e6).fill(Math.random())); } };`);
   const outcome = await run(bot, events.message, fakeHost().host, { cpuMs: 10_000 });

@@ -15,6 +15,16 @@ const C1 = "200000000000000001";
 const C2 = "200000000000000002";
 type ObservedCall = Parameters<NonNullable<RequestOptions["observe"]>>[0];
 
+test("a request Discord is slow to answer fails by sendBy, not at the attempt's timeout; past it, none is sent", async () => {
+  fake.handler = async () => { await new Promise(resolve => setTimeout(resolve, 2_000)); return { body: {} }; };
+  const started = Date.now();
+  await assert.rejects(rest().within({ sendBy: () => started + 200 }).delete(`/channels/${C1}`), /timed out after/);
+  assert.ok(Date.now() - started < 1_500, `${Date.now() - started} ms`);
+  const sent = fake.requests.length;
+  await assert.rejects(rest().within({ sendBy: () => Date.now() - 1 }).delete(`/channels/${C2}`), RateLimitedError);
+  assert.equal(fake.requests.length, sent);
+});
+
 test("routes keep the major parameter and collapse other ids and reaction emoji", () => {
   assert.deepEqual(routeOf("POST", `/channels/${C1}/messages`), { route: `POST /channels/${C1}/messages`, major: C1, interaction: false });
   assert.equal(routeOf("PATCH", `/channels/${C1}/messages/123456789012345678`).route, `PATCH /channels/${C1}/messages/:id`);

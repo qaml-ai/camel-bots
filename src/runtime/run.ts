@@ -36,8 +36,9 @@ const MAX_OUTPUT_CHARACTERS = 128_000;
 export const TOOL_RESULT_CHARACTERS = 64_000;
 /** A webhook body's text per webhook_body call: prelude.js reads parts of this size until a shorter one. */
 const WEBHOOK_BODY_PART = 16_384;
-/** Tools that wait on something slow: the event's clock stops while one runs (EventClock). */
-const WAITING_TOOLS: ReadonlySet<string> = new Set(["ai", "images_generate", "transcribe", "decide"]);
+/** Tools that wait on something slow: the event's clock stops while one runs (EventClock). Discord's calls are slow at times. */
+const AI_TOOLS: ReadonlySet<string> = new Set(["ai", "images_generate", "transcribe", "decide"]);
+const waits = (tool: string) => AI_TOOLS.has(tool) || tool.startsWith("discord_");
 
 function eventLimits(limits: Partial<EventLimits> = {}): EventLimits {
   const resolved = { ...EVENT_LIMITS.defaults, ...limits };
@@ -883,7 +884,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, c
     async call(name, args) {
       // The host's errors reach the bot as their message alone.
       const call = () => tools[name as keyof typeof tools](args) as Promise<unknown>;
-      try { return (await (WAITING_TOOLS.has(name) ? clock.slow(call) : call())) ?? null; }
+      try { return (await (waits(name) ? clock.slow(call) : call())) ?? null; }
       catch (error) { throw new Error(errorText(error).slice(0, 2000)); }
     },
     async end() {

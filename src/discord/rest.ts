@@ -63,6 +63,8 @@ export interface RequestOptions {
    * again as it waits: an event's time can grow (EventClock).
    */
   waitBy?: number | (() => number);
+  /** The latest a request may still be with Discord (epoch ms): past it, it fails with DiscordTimeoutError, so its handler can catch that rather than be stopped with it. */
+  sendBy?: () => number;
   /** Told when the request ends, however it ends: its route, how long it took in all (waits, retries), and how much of that was Discord answering. */
   observe?: (call: { route: string; ms: number; sentMs: number }) => void;
 }
@@ -70,7 +72,7 @@ export interface RequestOptions {
 /** An upload's attempt gets this many times the client's per-attempt time (still within the request's deadline). */
 const UPLOAD_TIME = 3;
 /** The wait bounds and observer a view supplies for each request (RequestOptions). */
-type Patience = Pick<RequestOptions, "maxWaitMs" | "waitBy" | "observe">;
+type Patience = Pick<RequestOptions, "maxWaitMs" | "waitBy" | "sendBy" | "observe">;
 /** How often a wait with `maxWaitMs` asks it again. */
 const PATIENCE_TICK_MS = 250;
 const timeOf = (at: number | (() => number) | undefined) => typeof at === "function" ? at() : at;
@@ -356,7 +358,9 @@ export class DiscordRest {
       if (bucket && bucket.remaining <= 0) await this.#waitUntil(bucket.resetAt, deadline, route, false, options);
       if (bucket && bucket.remaining > 0) bucket.remaining--;
 
-      const timeout = Math.min(this.#timeoutMs * (upload ? UPLOAD_TIME : 1), deadline - Date.now());
+      const sendBy = options.sendBy?.() ?? Infinity;
+      if (sendBy <= Date.now()) throw new RateLimitedError(route, 0, false, "late");
+      const timeout = Math.min(this.#timeoutMs * (upload ? UPLOAD_TIME : 1), deadline - Date.now(), sendBy - Date.now());
       if (timeout <= 0) throw new RateLimitedError(route, 0);
       let response: Response;
       let text: string;

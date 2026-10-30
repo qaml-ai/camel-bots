@@ -244,7 +244,7 @@ test("creates past the bot's pace wait for room while the event has time, and sa
   assert.ok(Date.now() - started >= 250, "the third waited for room");
   assert.equal(fake.requests.filter((r) => r.method === "POST").length, 3);
   // No time left in the event: refused at once, saying how to go on.
-  const hurried = host({ channels: true }, { createLimiter: pace(), deadline: Date.now() + 1_000 });
+  const hurried = host({ channels: true }, { createLimiter: pace(), deadline: Date.now() + 2_000 });
   await hurried.createChannel({ name: "d" });
   await hurried.createChannel({ name: "e" });
   await assert.rejects(hurried.createChannel({ name: "f" }), refused(/slow down: a bot can make 2 threads, channels and roles per 0.3 s \(go on from an alarm\)/));
