@@ -73,8 +73,8 @@ as a commit starting "WIP (<module>)", which may not build.
   - trivia gets 90 KB of bank data on top;
   - the tier (90/60/45 KB) is the target critics use;
   - the commonest all-in-one must leave 64 KB of the 1 MB.
-- **Merged modules:** leveling (built and reference), moderation + logs, tickets, the character, giveaways and voice
-  (passed their ship reviews), plus announce, events and core's `when.ts` (merged before their critic fixes).
+- **Merged modules:** leveling (built and reference), moderation + logs, tickets, welcome, the character, giveaways
+  and voice (passed their ship reviews), plus announce, events and core's `when.ts` (merged before their critic fixes).
 
 ## Modules
 
@@ -89,7 +89,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | voice | a66861cd8cc9bce58 (was a22e29546e19740a4, a9fec3989ae1c0976) | 73.7 KB | 22 + 22 + 20 | **Shipped: merged** (1eec4c37); tests pass on the templates branch. Unaddressed speech unchecked (founder question) | In PR 1 |
 | games (trivia, counting, dice) | a04c72e7464297089 | 116 KB + 85 KB bank, 20, 9 | 19 | **Critic r1 running** (Opus; samples 150+ bank questions) | Fix r1 |
 | economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
-| welcome | af2c10de4455741f8 (was a76e09a9d16b4d312) | 109.6 KB | 18 + 34 | Critic r2: ship after B1 (a camel outage posts names unchecked), S1, S2; no new round. **Last fixes running** (Sonnet), with the spec brought up to date | Re-run the probe; merge |
+| welcome | a6cf23a8814ffa2f3 (was af2c10de4455741f8, a76e09a9d16b4d312) | 109 KB | 18 + 34 + 13 | **Shipped: merged** (a576be8d); tests pass on the templates branch. Spec matches the code | In PR 1 |
 | roblox | aecaf3db39d30d6cc | 135 KB | 11 | Built (in-game events cut). Critic r1 was stopped | Critic r1 |
 | applications | a70ece05eaed9dc95 | 145 KB | 43 | Built, but over the 135 KB ceiling. Size pass **not started** | Cut the spec's list to about 125 KB, ROLE_PINGS off, then critic r1 |
 | verification | aff6caac73cfbb016 | ? | ? | **First build in progress (WIP)**. Roblox moved to the roblox module | Finish the build |
@@ -110,7 +110,6 @@ These are in the briefs.
   - announce and events: the rows from their builder's report.
 - Merge the `events.ts` lines from moderation, welcome, roblox and applications.
 - Remove `LOCKDOWN` from seams.md, welcome.md, verification.md and moderation.md (18 mentions; moderation dropped it in r1).
-- `tests/templates-welcome.test.ts` (around line 230) opens a support ticket without its form.
 - Add the "Voice bots" line in docs/guides.md (text in `work/agent-log.md`).
 - Later: one shared crisis-word list, not a copy in the character, voice and maybe the help desk. Core has about
   1.7 KB of its budget left, so it needs a bigger core budget or a small shared module.
