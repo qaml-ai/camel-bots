@@ -60,6 +60,7 @@ as a commit starting "WIP (<module>)", which may not build.
     budget's 102,400 B;
   - `isBusy` and `classifyRefusal` exported, `isBusy` knows the AI service's 429 (81f27b27), and a post over an event's
     200 Discord actions, 32 files or 48 MiB is busy, not a refusal (9a556248, d5d6192f);
+  - Discord's DM-opening limit (40003) is busy (5d0fa205);
   - a fast `formatNumber`;
   - the harness's `webhook`, `twitch`, `feed` and `erlc` events.
 - **Platform changes:**
@@ -88,7 +89,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | voice | a22e29546e19740a4 (was a9fec3989ae1c0976) | ~69 KB | 22 + 22 | Ship review: ship after B1-B3 (typed and busy crisis lines, notes keep what a teen deleted), S1-S2; no new round. **Last fixes running** (Sonnet) | Re-run P2, P3, P5; merge |
 | games (trivia, counting, dice) | a04c72e7464297089 | 116 KB + 85 KB bank, 20, 9 | 19 | Built. Critic r1 was stopped | Critic r1 (check the bank's facts) |
 | economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
-| welcome | a76e09a9d16b4d312, fixes on a new branch | 99.5 KB | 18 | Critic r1: 3 blockers (role pings on, an unchecked name when busy, a lost join when busy) and 10 should-fixes. **Fix r1 running** (Sonnet) | Focused critic r2 on the busy paths |
+| welcome | af2c10de4455741f8 (was a76e09a9d16b4d312) | 110 KB | 18 + 34 | r1 fixed, every blocker and should-fix (7d4b913e); busy waits held or retried from timers (`later.ts`). **Critic r2 running** (Opus, the busy paths) | Ship, or fix r2; then the spec matches the code |
 | roblox | aecaf3db39d30d6cc | 135 KB | 11 | Built (in-game events cut). Critic r1 was stopped | Critic r1 |
 | applications | a70ece05eaed9dc95 | 145 KB | 43 | Built, but over the 135 KB ceiling. Size pass **not started** | Cut the spec's list to about 125 KB, ROLE_PINGS off, then critic r1 |
 | verification | aff6caac73cfbb016 | ? | ? | **First build in progress (WIP)**. Roblox moved to the roblox module | Finish the build |

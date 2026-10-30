@@ -25,3 +25,5 @@
 21. A `mentionsEveryone` flag on message events, so a raw "@here" from someone without the permission isn't a hit. (moderation)
 22. Core: a delayed, non-throwing retry for queue jobs (a thrown retry undoes the case). (moderation)
 23. Core: a busy `settingsChanged` hook is swallowed, so a module needs its own retry timer (tickets added `sync`). Retry it. (tickets)
+24. Core: `core.later(kind, key, act)` to retry a Discord act from a timer (welcome's `orLater`); `core.queue.add` with a
+    not-before time. Harness: refuse only the Nth call. (welcome)
