@@ -549,6 +549,33 @@ test("S6: no lockdown: its settings, manifest asks and promises are gone, and th
   } finally { rig.close(); }
 });
 
+test("S6: ROLE_PINGS is off: no mention of roles in the manifest, no Ping a role setting, and an urgent card pings people only; flipped on, it all comes back", { skip, timeout: 120_000 }, async () => {
+  const { files } = await assembleTemplate(["moderation"]);
+  const pages = async (rig: TemplateRig) => {
+    const shown = [];
+    for (let page = 0; page < 4; page++) shown.push(JSON.stringify((await rig.click(`core:s:go:moderation:${page}`, { user: ADA })).actions));
+    return shown.join("");
+  };
+  const urgent = async (rig: TemplateRig) => {
+    setMod(rig, { pingRole: MODERATOR });
+    decideWith(rig, { minors: 0.97 });
+    return cards(await message(rig, "something about a kid that's really wrong", { user: CY }))[0]!.content ?? "";
+  };
+  const off = await rigWith();
+  try {
+    assert.doesNotMatch(await pages(off), /Ping a role/);
+    assert.equal(await urgent(off), `<@${IDS.ada}>, this needs someone now.`);
+  } finally { off.close(); }
+  const config = files["lib/moderation/config.ts"]!.replace("export const ROLE_PINGS = false;", "export const ROLE_PINGS = true;");
+  assert.notEqual(config, files["lib/moderation/config.ts"]);
+  const on = await rigWith({ ...files, "lib/moderation/config.ts": config });
+  try {
+    assert.match(await pages(on), /Ping a role/);
+    assert.equal(await urgent(on), `<@${IDS.ada}> and <@&${MODERATOR}>, this needs someone now.`);
+    assert.equal((await checkBot({ ...files, "lib/moderation/config.ts": config }, { pool })).manifest!.mentionRoles, true);
+  } finally { on.close(); }
+});
+
 const RAID_LINE = "free robux for the first 100 members https://robux-free.example/join";
 const raidRows = (rig: TemplateRig) => rig.query<{ state: string; raiders: string }>("select state, raiders from moderation_raids");
 

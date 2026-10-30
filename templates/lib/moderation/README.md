@@ -54,8 +54,9 @@ they have no group (`/setup`, `/warn`). Copy that names one uses `slash(core, "s
    any language.
 10. **Appeals as tickets**: on when the Tickets module is in the bot (`APPEALS_AS_TICKETS` in `config.ts`). A
     `/report` command for members would be a new command in `commands.ts` that makes an Unsure case.
-11. **Ping a role on urgent cards**: /settings, Ping a role (`pingRole`). To ping on every card, `postCard` in
-    `cases.ts` adds `pingLine` to removal cards too.
+11. **Ping a role on urgent cards**: set `ROLE_PINGS = true` in `config.ts`. The bot then asks to mention roles, and
+    /settings shows Ping a role (`pingRole`). Off, urgent cards ping the people on the list only. To ping on every
+    card, `postCard` in `cases.ts` adds `pingLine` to removal cards too.
 12. **The founder's decisions**: `GENTLE`, `MINORS_DELETE_AT_ONCE` and `PINGS_START_WITH_OWNER` at the top of
     `config.ts`, one line each.
 

@@ -1,8 +1,9 @@
 // Moderation: the server's rules in its own words (built-in checks and AI rules, each with its own response), cards
 // for staff with one-click Undo, Time out, Kick and Ban, strikes that add up to timeouts and fade, appeals, raid
-// protection and a server log. README.md says what to change where.
+// protection. A server log is the Logs module's. README.md says what to change where.
 import type { Manifest, Modal } from "camel-bots";
 import { defineModule, idParts, privately } from "../core/index.ts";
+import { ROLE_PINGS } from "./config.ts";
 import { CARD, RESPONSES } from "./copy.ts";
 import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS } from "./store.ts";
@@ -51,16 +52,17 @@ const MODALS: Record<string, Modal> = {
 // `moderation`: timeouts, kicks and bans; `messages`: deleting anyone's messages, and DMs; `channels`: making
 // #mod-alerts and #server-log, and reading a channel's age restriction; `history`: purge and importing rules; `edits`:
 // edited and deleted messages; `members`: joins (where Discord allows it); `audit`: role and server changes, staff's
-// own actions; `mentionRoles`: "Ping a role" on urgent cards.
+// own actions; `mentionRoles` (ROLE_PINGS in config.ts, off): "Ping a role" on urgent cards.
 const MANIFEST: Manifest = {
-  moderation: true, messages: true, channels: true, history: true, edits: true, members: true, audit: true, mentionRoles: true,
+  moderation: true, messages: true, channels: true, history: true, edits: true, members: true, audit: true,
+  ...(ROLE_PINGS ? { mentionRoles: true } : {}),
   commands: COMMANDS, modals: MODALS,
 };
 
 export default defineModule({
   id: "moderation",
   title: "Moderation",
-  description: "The server's rules, cards for staff with Undo and Ban, strikes, appeals, raids and a server log.",
+  description: "The server's rules, cards for staff with Undo and Ban, strikes, appeals and raid protection.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
   // Staff buttons check mayPress (exempt.ts); "today" and the summary's times follow the server's time zone.
@@ -124,6 +126,8 @@ export default defineModule({
 
   // What other modules may read: a member's active strikes (and, by its being there, that moderation is in the bot).
   api: (ctx, core) => ({ activeStrikes: async (guild, user) => activeStrikes(ctx, guild, user, (await core.settings(guild)).strikesLast) }),
+
+  hidden: () => (ROLE_PINGS ? [] : ["pingRole"]),
 
   async panelText(guild, ctx, core) {
     return panelText(ctx, core, await readServer(ctx, guild), await core.settings(guild));

@@ -24,7 +24,7 @@ test("the catalog entry checks clean alone and with leveling: no problems, no wa
     assert.ok(checked.commands!.characters <= checked.commands!.limits.characters);
     const manifest = checked.manifest!;
     assert.equal(manifest.manageChannels, undefined, "35a: no Manage Channels and Manage Roles: the bot doesn't lock channels");
-    assert.equal(manifest.mentionRoles, true);
+    assert.equal(manifest.mentionRoles, undefined, "ROLE_PINGS is off: the bot never asks to mention roles");
     console.log(JSON.stringify({ template: ids.join("+"), bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: checked.commands }));
   }
 });

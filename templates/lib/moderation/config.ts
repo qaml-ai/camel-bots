@@ -18,6 +18,8 @@ export const PINGS_START_WITH_OWNER = true;
 
 // ── Switches ──
 
+/** Urgent cards ping a role as well (the "Ping a role" setting, and the bot asks to mention roles). Off: they ping the people on the list only. */
+export const ROLE_PINGS = false;
 /** Appeals from members still in the server become tickets when the Tickets module is in the bot. */
 export const APPEALS_AS_TICKETS = true;
 
