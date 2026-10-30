@@ -243,3 +243,26 @@ test("NH1 the role lines a start adds by editing the post are tried again when D
     assert.deepEqual(timers(rig).map(timer => timer.kind), ["end"], "only the end timer is left");
   } finally { rig.close(); }
 });
+
+test("NH2 a replaced winner who presses Claim while the redraw is still being drawn is told to try again, then that they were replaced", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { claimTime: 3_600_000 });
+    const { post } = await start(rig, { duration: "1d" });
+    for (const user of [bo, cy]) ok(await rig.click("giveaways:join:1", { messageId: post, user }));
+    ok(await rig.command("giveaway end"));
+    const first = winners(rig)[0]!.user_id;
+    const replaced = first === bo.id ? bo : cy;
+    const other = first === bo.id ? cy : bo;
+    // Staff replace them, and Discord slows the redraw down while it reads the other entrant.
+    rig.refusals.set(`fetchMember:${other.id}`, BUSY);
+    assert.match(said(await rig.command("giveaway reroll")), /^Drawing a new winner for giveaway #1\./m);
+    assert.deepEqual([giveaway(rig).round, giveaway(rig).step], [2, "draw"]);
+    assert.match(said(await rig.click("giveaways:claim:1", { user: replaced })), /^The winners are still being drawn\. Try again in a minute\.$/m);
+    // The redraw finishes: now they hear that they were replaced.
+    rig.refusals.delete(`fetchMember:${other.id}`);
+    await fireUntil(rig, ended(rig));
+    assert.deepEqual(winners(rig).filter(w => w.status === "won").map(w => w.user_id), [other.id]);
+    assert.match(said(await rig.click("giveaways:claim:1", { user: replaced })), /^Staff drew a new winner in your place, so this prize isn't yours to claim\.$/m);
+  } finally { rig.close(); }
+});

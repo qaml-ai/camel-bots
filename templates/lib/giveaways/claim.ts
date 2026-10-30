@@ -20,7 +20,8 @@ export async function claimClick(event: InteractionEvent, ctx: Ctx, core: Giveaw
   const committed = w && g && !(w.round === g.round && ["draw", "post", "commit"].includes(g.step));
   if (!g || !w || w.status === "skipped" || !committed) return say(TEXT.notWinner);
   if (w.status === "claimed") return say(TEXT.claimedAlready);
-  if (w.status === "replaced") return say(TEXT.claimReplaced);
+  // Replaced by a redraw that is still being drawn (its winner isn't known yet): say that, not that someone else won.
+  if (w.status === "replaced") return say(w.out_round === g.round && g.step !== "" ? TEXT.stillDrawing : TEXT.claimReplaced);
   const now = Date.now();
   if (!(await markClaimed(ctx, g, w.user_id, now))) return say(TEXT.claimOver);
 
