@@ -260,6 +260,38 @@ test("two pings asked on the bus while the staff channel is busy both come a min
   } finally { rig.close(); }
 });
 
+// ---- A close asked on the bus while Discord is busy is not lost ---------------------------------------------------
+
+const CLOSER = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "closer", title: "Closer",
+  manifest: { commands: [{ name: "close", group: "closer", description: "Close", options: [{ name: "number", description: "Ticket", type: "string", required: true }] }] },
+  async command(event, ctx, core) {
+    await core.emit("tickets:close", { guild: event.guild ?? "", number: Number(event.options.number), by: "", reason: "Delivered", outcome: "Delivered" });
+    await ctx.reply({ content: "closer: asked", ephemeral: true });
+  },
+});`;
+
+test("a close asked on the bus while Discord is busy leaves the ticket open, and a timer closes it a minute later with the reason and outcome", { skip, timeout: 60_000 }, async () => {
+  const { files, modules } = await assembleTemplate(["tickets"]);
+  const rig = await TemplateRig.start({ ...files, "lib/closer/index.ts": CLOSER, "bot.ts": botTs([...modules, "closer"]) }, pool);
+  try {
+    const { panelId } = await panel(rig);
+    const thread = madeIn(await openSupport(rig, panelId));
+    rig.refusals.set("send", BUSY);
+    ok(await rig.command("closer close", { number: "1" }, { channel: IDS.general }));
+    assert.equal(ticket(rig).status, "open", "the close was undone with the busy send");
+    assert.ok(timerDue(rig, "1:close", "again"), "and asked again by a timer");
+    rig.refusals.delete("send");
+    const closed = await fire(rig, "1:close", Date.now(), "again");
+    assert.equal(ticket(rig).status, "closed");
+    assert.equal(ticket(rig).close_reason, "Delivered");
+    assert.equal(ticket(rig).outcome, "Delivered");
+    assert.match(sends(closed, thread).map(words).join("\n"), /closed/i);
+    assert.equal(timerDue(rig, "1:close", "again"), undefined);
+  } finally { rig.close(); }
+});
+
 // ---- SF3: a rename Discord won't do doesn't stop a Move ----------------------------------------------------------
 
 test("SF3. Move when Discord rate-limits the rename: the old name stays, the ticket is moved and told so, and the next Move may rename", { skip, timeout: 60_000 }, async () => {

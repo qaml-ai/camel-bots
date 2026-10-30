@@ -54,12 +54,14 @@ async function lockClosed(ctx: Ctx, t: Ticket): Promise<void> {
   else for (const user of t.members) await ctx.discord.setPermissions(t.channel_id, { user }, { allow: ["view", "history"], deny: ["send"] }).catch(orNull);
 }
 
-/** The `again` timer: what couldn't be said or done when Discord was busy (`notifyAfter` in staff.ts, the lock on close). */
+/** The `again` timer: what couldn't be said or done when Discord was busy (`notifyAfter` in staff.ts, the lock on close, a close asked on the bus). */
 export async function againTimer(timer: Timer, ctx: Ctx, core: TicketsCore): Promise<void> {
   const t = await getTicket(ctx, timer.guild, Number(timer.key.split(":")[0])), again = timer.data as Again | null;
   if (!t || !again) return;
   if (again.do === "lock") {
     if (t.status === "closed") await lockClosed(ctx, t);
+  } else if (again.do === "close") {
+    if (t.status === "open") await closeTicket(ctx, core, t, { by: again.user ?? "", reason: again.reason ?? "", outcome: again.outcome });
   } else if (t.status === "open") await notify(ctx, core, t, saying(t, again), { claimer: again.do !== "moved" });
 }
 

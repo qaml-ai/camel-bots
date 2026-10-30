@@ -100,8 +100,8 @@ export async function notify(ctx: Ctx, core: TicketsCore, t: Ticket, say: (here:
   await sendIn(ctx, core, t, say(await reach(ctx, core, t, true, claimer, role)));
 }
 
-/** What staff are told, or done, again later from a timer (its data): the bus's ping, a move, a reopen, and the lock on a closed ticket. */
-export interface Again { do: "ping" | "moved" | "reopened" | "lock"; user?: string; old?: string; text?: string }
+/** What staff are told, or done, again later from a timer (its data): the bus's ping and close, a move, a reopen, and the lock on a closed ticket. */
+export interface Again { do: "ping" | "moved" | "reopened" | "lock" | "close"; user?: string; old?: string; text?: string; reason?: string; outcome?: string }
 
 /** The words to staff for an `Again`, for the people they may name. */
 export function saying(t: Ticket, again: Again): (here: Reach) => Message {
