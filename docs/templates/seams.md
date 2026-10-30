@@ -5,7 +5,7 @@ file is where they meet. Each spec says what its module does; this file says wha
 read from each other, which names they use, and who owns what they share. When a spec and this file disagree, this
 file wins and the spec is fixed.
 
-Core v2 (`templates/lib/core/`, `CORE_VERSION` 2) is built: its README is the API modules are written against. Its
+Core v3 (`templates/lib/core/`, `CORE_VERSION` 3) is built: its README is the API modules are written against. Its
 types are in `events.ts` (events, answers, registry) and `module.ts` (`Core`, `Module`); `events.ts` matches this
 file. A module that adds an event or a read adds it in both places.
 
@@ -385,8 +385,8 @@ clash stay renamed (`trivia play`, `trivia scores`, `count stats`, `fun coinflip
 - **Admin commands** have `requires` with a Discord permission, so Discord hides them from members.
 - **Staff-role commands** (core's staff roles, a team, reviewers, hosts) are shown to everyone, refused in code with
   a plain sentence ("Only the staff can see orders."), and their description starts "Staff:".
-- Buttons and selects have no `requires`: every staff button checks in code (`core.isStaff`, or the module's own
-  rule).
+- Buttons, selects and form submits have no `requires`: check `event.permissions` for Discord permissions, or
+  `core.isStaff` for configured staff roles (or the module's own rule).
 
 | Module | Group | Commands (who) | Fallback |
 |---|---|---|---|

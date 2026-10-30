@@ -330,7 +330,7 @@ next check stops managing it.
 | `setup` | Manage Server | `requires` |
 | `update`, whois's Update roles and Let in anyway, Update everyone | staff | `core.isStaff` (`staff: true`) |
 | `rank`, whois's Change rank, the rank card | staff, and members with a Can change ranks role | `canRank` (5.6), when drawing and on every press |
-| In-game page's Show this server's key and Make a new key | Manage Server | the caller id, and `ctx.discord.memberPermissions` on every press |
+| In-game page's Show this server's key and Make a new key | Manage Server | the caller id, and `event.permissions` on every press |
 | Report cards' buttons | staff | `core.isStaff` |
 
 customIds on private cards are checked against the presser anyway: "This isn't yours." Staff refusals: "Only staff
