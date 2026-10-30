@@ -202,6 +202,16 @@ test("a node runs a bot's agent turn, its tool and ctx.ai through camelRun's rea
     const smoked = await runSmoke({ db: node.db, agents: node.agents, ai, bot: BOT, release: "contract-camel-bots-r1", node: "contract" });
     assert.equal(smoked?.state, "ok", JSON.stringify(smoked));
     assert.deepEqual((await (await fetch(`${node.url}/healthz/smoke?release=contract-camel-bots-r1`)).json()).state, "ok");
+
+    // A preview's agent, on its first send (#414): the code's tools are the model's on its very first request.
+    const before = model.bodies.length;
+    await node.agents.sendPreview({
+      bot: BOT, manifest, preview: { owner: "ana", generation: 0, code: "saved", actor: "person" }, event, name: null, key: "preview-first-send",
+      text: "where is my order A-1001?", options: {},
+    });
+    for (let i = 0; i < 600 && model.bodies.length === before; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    const offered = (model.bodies[before]?.tools ?? []).map((entry: any) => entry.function?.name as string);
+    assert.ok(offered.some((name: string) => name.endsWith("lookup_order")), `a preview's first request offers its tool: ${JSON.stringify(offered)}\ncamelRun's log: ${camelRun.logs.slice(-30).join("\n")}`);
   } catch (error) {
     console.error(camelRun.logs.slice(-40).join("\n"));
     throw error;
