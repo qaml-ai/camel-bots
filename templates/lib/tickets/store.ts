@@ -45,6 +45,8 @@ export type Extra = {
   timedOut?: boolean;
   /** Opening's parts done: the staff told, and the staff warned about a parent where members can't write in threads (open.ts, finishOpen). */
   told?: boolean; warned?: boolean;
+  /** The AI's hand-off sent the new ticket's ping before the staff card could be posted: the card then comes without one. */
+  pingSent?: boolean;
   /** It was closed from inside the ticket (by someone who is in it). */
   closedHere?: boolean;
   /** Its thread or channel was deleted by hand: it was closed, and can't be reopened. */

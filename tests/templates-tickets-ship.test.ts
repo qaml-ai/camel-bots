@@ -171,6 +171,61 @@ test("SF2. the staff channel's access problem stays when a Move works, and a ref
   } finally { rig.close(); }
 });
 
+// ---- The new ticket's ping once, when the AI hands off before the staff card is posted ---------------------------
+
+const faq = (rig: TemplateRig) => rig.exec("insert into tickets_faq (guild_id, text) values (?, ?) on conflict (guild_id) do update set text = excluded.text", IDS.guildA, "Q: How do I get verified? A: Press Verify in #welcome.");
+/** The AI hands every ticket off to staff. */
+function handsOff(rig: TemplateRig): void {
+  rig.decide = async (request) => ({ answers: { urgency: { type: "score", score: 1, confidence: 0.9, probabilities: [0, 1, 0, 0] }, ...("answerable" in request.questions ? { answerable: { type: "noul", noul: 0.95 } } : {}) } }) as never;
+  rig.ai = async () => ({ text: "", json: { answer: "", handOff: true } });
+}
+/** The queue's jobs while something is due within a few seconds. */
+async function drain(rig: TemplateRig): Promise<Run[]> {
+  const runs: Run[] = [];
+  for (let i = 0; i < 6; i++) {
+    const at = rig.alarms.get("core:timer");
+    if (at === undefined || at > Date.now() + 5_000) break;
+    const run = await rig.alarm();
+    if (run) { ok(run); runs.push(run); }
+  }
+  return runs;
+}
+const pings = (runs: Run[], channel: string) => runs.flatMap(run => sends(run, channel)).map(words).filter(text => text.includes("🔔"));
+
+test("the new ticket's ping comes once when the AI hands off before the welcome card could be sent (no staff channel)", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { panelId } = await panel(rig);
+    faq(rig);
+    handsOff(rig);
+    rig.refusals.set("send", BUSY);
+    const opened = await openSupport(rig, panelId, bo, "How do I get verified?");
+    const thread = madeIn(opened);
+    rig.refusals.delete("send");
+    const runs = [...(await drain(rig)), await fire(rig, "1", Date.now(), "staffcard")];
+    assert.equal(pings(runs, thread).length, 1, "pinged by the hand-off, and not again by the late welcome");
+    assert.ok(runs.flatMap(run => sends(run, thread)).map(words).some(text => /Support ticket #1/.test(text)), "the welcome card still comes");
+  } finally { rig.close(); }
+});
+
+test("the new ticket's ping comes once when the staff channel was busy and the AI handed off: the staff card comes later without a ping", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { panelId } = await panel(rig);
+    set(rig, { logChannel: STAFF, staffRoles: [IDS.roleA], maxOpen: 5 });
+    rig.roles.set(IDS.cy, new Set([IDS.roleA]));
+    faq(rig);
+    handsOff(rig);
+    rig.refuse.set(STAFF, BUSY);
+    const thread = madeIn(await openSupport(rig, panelId, bo, "How do I get verified?"));
+    rig.refuse.delete(STAFF);
+    const runs = [...(await drain(rig)), await fire(rig, "1", Date.now(), "staffcard")];
+    assert.equal(pings(runs, thread).length + pings(runs, STAFF).length, 1, "one ping in all");
+    assert.equal(sends(runs[runs.length - 1]!, STAFF).length, 1, "the staff card is posted");
+    assert.ok(ticket(rig).staff_message_id);
+  } finally { rig.close(); }
+});
+
 // ---- SF3: a rename Discord won't do doesn't stop a Move ----------------------------------------------------------
 
 test("SF3. Move when Discord rate-limits the rename: the old name stays, the ticket is moved and told so, and the next Move may rename", { skip, timeout: 60_000 }, async () => {

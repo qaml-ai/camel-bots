@@ -73,6 +73,8 @@ export async function handOff(ctx: Ctx, core: TicketsCore, t: Ticket, said: stri
   await save(ctx, t, { ai_state: "off", ...asked });
   // The held first ping is the new ticket's, so it carries the Ping a role mention. A busy Discord throws here, before anything is posted.
   if (ping || held) await pingStaff(ctx, core, t, held && !ping ? TEXT.waiting : TEXT.needsPerson, held ? await rolePing(ctx, t.guild_id, await core.settings(t.guild_id)) : "");
+  // Sent: if the staff card is still to be posted (Discord was busy), it comes without a second ping.
+  if (held) await save(ctx, t, { extra: { ...t.extra, pingSent: true } });
   // After the ping, and never thrown: a busy Discord would undo the save and the ping would come again.
   if (said) await sendIn(ctx, core, t, said).catch(() => null);
   await setCheck(ctx, core, t);

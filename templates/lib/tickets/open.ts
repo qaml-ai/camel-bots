@@ -235,11 +235,11 @@ async function pingedNow(ctx: Ctx, t: Ticket): Promise<{ ids: string[]; owner: b
  * With no staff channel, or one that refuses, the pinged are in the ticket and pinged there. A busy Discord throws.
  */
 async function tellStaff(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettings, pinged: { ids: string[]; owner: boolean }): Promise<void> {
-  const held = (t.ai_state === "waiting" || t.ai_state === "answering") && !t.asked_at;
+  const held = (t.ai_state === "waiting" || t.ai_state === "answering") && !t.asked_at, quiet = held || !!t.extra.pingSent;
   const role = await rolePing(ctx, t.guild_id, s);
   if (s.logChannel) {
     const aiOff = (await getState(ctx, t.guild_id)).ai_off_day === today();
-    const pings = held ? [] : [`🔔 ${mentions(pinged.ids, role)}`, pinged.owner ? fill(TEXT.ownerPinged, { type: t.type_name }) : ""];
+    const pings = quiet ? [] : [`🔔 ${mentions(pinged.ids, role)}`, pinged.owner ? fill(TEXT.ownerPinged, { type: t.type_name }) : ""];
     const posted = await core.post({ guild: t.guild_id, channel: s.logChannel, purpose: "staff" }, staffCard(t, s, { aiOff, pings, pingMe: pinged.owner && !held }));
     if (posted.ok) return void (await save(ctx, t, { staff_message_id: posted.id, staff_channel_id: s.logChannel }));
     // Discord was busy, not refusing: the card is posted again in a minute, as it would have been now.
@@ -259,7 +259,7 @@ async function tellStaff(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettin
     await save(ctx, t, { joined: [...t.joined, ...added] });
   }
   // Inside the ticket, only people who are in it are named (a mention adds someone to a private thread), and no role in a thread.
-  if (!held) await sendIn(ctx, core, t, fill(TEXT.waiting, { people: mentions(pinged.ids.filter(id => isIn(t, id)), t.kind === "thread" ? "" : role) || TEXT.staffWord }));
+  if (!quiet) await sendIn(ctx, core, t, fill(TEXT.waiting, { people: mentions(pinged.ids.filter(id => isIn(t, id)), t.kind === "thread" ? "" : role) || TEXT.staffWord }));
 }
 
 /** The `staffcard` timer: what a new ticket still shows, after a busy Discord. */
