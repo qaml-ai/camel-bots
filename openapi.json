@@ -136,6 +136,72 @@
         }
       }
     },
+    "/api/me/buy-link": {
+      "get": {
+        "summary": "The signed-in person's DM with camelBot, opened without sending a message; null while paid credits or DMs are unavailable",
+        "operationId": "getApiMeBuylink",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuyLink"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/buy-dm": {
+      "post": {
+        "summary": "Send one product's premium buy button in the signed-in person's DM with camelBot, falling back to its store link if Discord refuses buttons; 409 dm_closed; 503 credits_unavailable; 429 rate_limited past 6 sends per account per minute",
+        "operationId": "postApiMeBuydm",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuyDm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me/terms": {
       "post": {
         "summary": "Agree to the Terms of Service and Privacy Policy as they are now (version: their date, src/shared/legal.ts), from the web app's dialog: the user's termsAgreed is then true. Again changes nothing (the first agreement stays). 409 terms_changed for any other version",
@@ -4235,6 +4301,35 @@
         "required": [
           "action",
           "trigger"
+        ]
+      },
+      "BuyLink": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
+      "BuyDm": {
+        "type": "object",
+        "properties": {
+          "product": {
+            "type": "string",
+            "enum": [
+              "pack500",
+              "pack1000",
+              "pack2500",
+              "plan"
+            ]
+          }
+        },
+        "required": [
+          "product"
         ]
       },
       "AnnouncementEvent": {

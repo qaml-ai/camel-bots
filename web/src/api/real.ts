@@ -14,11 +14,11 @@ import {
 
 const enc = encodeURIComponent;
 
-async function request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+async function request(method: string, path: string, body?: unknown, signal?: AbortSignal, keepalive = false): Promise<Response> {
   const headers: Record<string, string> = {};
   if (method !== "GET") headers["X-Requested-With"] = "fetch";
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body), signal });
+  const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body), signal, keepalive });
   if (!response.ok) {
     const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string; retryAfter?: number } };
     const error = typeof value.error === "object" ? value.error : { message: value.error };
@@ -41,6 +41,8 @@ const rowsOf = <T extends z.ZodType>(row: T) => z.object({ rows: z.array(row) })
 export const realApi: Api = {
   mode: "real",
   async paywallEvent(body) { await request("POST", "/api/me/paywall", body); },
+  buyLink: () => json(z.object({ url: z.string().nullable() }), "GET", "/api/me/buy-link"),
+  async buyDm(product) { await request("POST", "/api/me/buy-dm", { product }, undefined, true); },
   referrals: () => json(referralsSchema, "GET", "/api/referrals"),
   referralInvite: (code) => json(referralInviteSchema, "GET", `/api/referrals/invite/${enc(code)}`),
   async me() {

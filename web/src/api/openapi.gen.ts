@@ -56,6 +56,40 @@ export interface paths {
         patch: operations["patchApiMe"];
         trace?: never;
     };
+    "/api/me/buy-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The signed-in person's DM with camelBot, opened without sending a message; null while paid credits or DMs are unavailable */
+        get: operations["getApiMeBuylink"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/buy-dm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send one product's premium buy button in the signed-in person's DM with camelBot, falling back to its store link if Discord refuses buttons; 409 dm_closed; 503 credits_unavailable; 429 rate_limited past 6 sends per account per minute */
+        post: operations["postApiMeBuydm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/terms": {
         parameters: {
             query?: never;
@@ -1454,6 +1488,13 @@ export interface components {
             /** @enum {string} */
             product?: "pack500" | "pack1000" | "pack2500" | "plan";
         };
+        BuyLink: {
+            url: string | null;
+        };
+        BuyDm: {
+            /** @enum {string} */
+            product: "pack500" | "pack1000" | "pack2500" | "plan";
+        };
         AnnouncementEvent: {
             /**
              * @description Which announcement (one of the signed-in user's announcements)
@@ -2826,6 +2867,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiMeBuylink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuyLink"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiMeBuydm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuyDm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
                 };
             };
             /** @description An error */
