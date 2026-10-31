@@ -120,11 +120,8 @@ team's accounts (OPS_MCP_USERS).
   plan, in camelBot's replies when camel-builder's free day is used up, and in the notice to an owner whose bot used
   its free day. A premium button needs a published SKU.
 - **Web**: Buy credits in the account menu opens the in-app paywall. It offers the 500-credit pack and camelBot Plus,
-  with the other packs below; with Plus already active it offers packs alone. On a computer, each opens its own product
-  in Discord's store, in a new tab. On phones, a buy click sends that product's premium button in camelBot's DM and
-  opens Discord on the DM: iOS opens the app for a DM link, but not a store link. The DM link is fetched when the dialog
-  opens, without sending a message, so it is ready for the tap. If opening or sending the DM fails, the fallback is the
-  product's store link. The dialog checks the balance every 5 seconds for up to 15 minutes after a buy click, and when
+  with the other packs below; with Plus already active it offers packs alone. Each opens its own product in Discord's
+  store, in a new tab. The dialog checks the balance every 5 seconds for up to 15 minutes after a buy click, and when
   the window gets focus. It says when the credits arrive. The account menu shows the balance ("Credits: 1,240") and plan.
   The bot's “Made with camelAI” switch opens it on `credits_short`, with Plus first.
 - **ChatGPT app**: a link to the store page, `https://discord.com/application-directory/{app}/store`.
@@ -159,7 +156,7 @@ camelRun holds a call's input before making it (docs/operations/owner-notices.md
 If Discord refuses a message's buy buttons (a 4xx, as while a SKU is unpublished), it goes once more without them,
 with the store's link in its words: camelBot's DMs and the owner notice's DM are never left unsent.
 
-People can buy on a phone. The web app's store links open in the phone's browser, though: Discord's iOS app doesn't claim `/application-directory/*` links (its apple-app-site-association, read 2026-10-30).
+People buy on a phone in its browser. Discord's Premium App FAQ (read 2026-10-30, last updated about two years ago) says buying works on desktop and in a browser, not in the mobile app. So the web app's store links opening in the phone's browser is what we want, and we don't send phones into the app (PR #586 tried that and was undone). Discord's iOS app doesn't claim `/application-directory/*` links (its apple-app-site-association, read 2026-10-30). Android's file lists no paths, so what Android does with them is unchecked. Nobody here has tried a buy button inside the phone app, and the FAQ suggests it won't sell.
 
 ## No "Made with camelAI" line: how it runs
 

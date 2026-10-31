@@ -79,8 +79,6 @@ export const PaywallEvent = z.object({
   trigger: z.enum(PAYWALL_TRIGGERS),
   product: z.enum(CREDIT_PRODUCTS).optional(),
 }).meta({ id: "PaywallEvent" });
-export const BuyLink = z.object({ url: z.string().nullable() }).meta({ id: "BuyLink" });
-export const BuyDm = z.object({ product: z.enum(CREDIT_PRODUCTS) }).meta({ id: "BuyDm" });
 export const AnnouncementEvent = z.object({
   announcement: z.enum(ANNOUNCEMENTS).describe("Which announcement (one of the signed-in user's announcements)"),
   action: z.enum(ANNOUNCEMENT_ACTIONS).describe("shown: the bar showed; tried: its button (Try it); dismissed: its ×. Try it and × close it for good"),

@@ -101,12 +101,6 @@ export const premiumButton = (sku: string) => ({ type: ComponentType.BUTTON, sty
 /** An action row with a premium button for each pack and the plan. */
 export const buyRow = (skus: CreditSkus) => ({ type: ComponentType.ACTION_ROW, components: CREDIT_PRODUCTS.map(name => premiumButton(skus.sku[name])) });
 
-/** The one product someone asked to buy from the web paywall, sent in their DM with camelBot. */
-export function buyDmText(product: CreditProduct): string {
-  const name = product === "plan" ? "camelBot Plus" : `${PRODUCT_CREDITS[product].toLocaleString("en-US")} credits`;
-  return `Here's your buy button for **${name}**. Tap it to pay in Discord.`;
-}
-
 /**
  * Whether Discord refused a message for what is in it (a 4xx that isn't about access, the channel or the rate: 400 and
  * 50035 Invalid Form Body, say). A message with the buy buttons is then sent once more without them (withStoreLink):
