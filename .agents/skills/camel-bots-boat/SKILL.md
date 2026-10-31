@@ -1,6 +1,6 @@
 ---
 name: camel-bots-boat
-description: Run camel-bots tests in a fresh Boat (boat.dev) sandbox instead of the laptop or the sprite pool. For people with the team's Boat API key. Use when running test files or the full suite off the machine.
+description: Run camel-bots tests in a fresh Boat (boat.dev) sandbox instead of the laptop. For people with the team's Boat API key. Use when running test files or the full suite off the machine.
 ---
 
 # camel-bots on Boat

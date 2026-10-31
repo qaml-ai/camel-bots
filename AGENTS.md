@@ -42,6 +42,9 @@ It tests HEAD, unpushed commits included, in its own checkout and Postgres on `c
 exits with the run's status. Run it in the background: a full run comes close to a 10-minute tool timeout. Options and
 how it works: [docs/ci.md](docs/ci.md#devbox-tests). If Tailscale asks for a browser sign-in, stop and ask Miguel.
 
+To run a commit's tests or any command off the laptop in a fresh sandbox, use `scripts/boat-test [ref] [command...]`
+(the `camel-bots-boat` skill).
+
 Iterating locally, or running everything when the devbox is down, needs Node 22 (as CI; under Node 23 node:sqlite
 breaks a test), a C compiler and Rust.
 
