@@ -1124,6 +1124,10 @@ export type LiveMessage = { type: "event"; event: Activity } | { type: "log"; lo
 
 export const builderSessionSchema = z.object({ agentId: z.string(), token: z.string(), expiresAt: z.number(), endpoint: z.string() });
 export type BuilderSession = z.infer<typeof builderSessionSchema>;
+/** What a recording said (POST /api/dictation). */
+export const dictationSchema = z.object({ text: z.string() });
+export type Dictation = z.infer<typeof dictationSchema>;
+
 /** A file attached to a message to camel-builder (POST /api/builder/files), named in the message by its path. */
 export const builderFileSchema = z.object({ path: z.string(), name: z.string(), contentType: z.string(), size: z.number() });
 export type BuilderFile = z.infer<typeof builderFileSchema>;

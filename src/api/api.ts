@@ -43,6 +43,8 @@ export interface ApiConfig {
   ideas: Ideas;
   /** Absent when camelRun is not configured: the builder's routes answer 503. */
   builder?: Builder;
+  /** The web app's dictation (CamelRunAi.dictate): absent when camelRun is not configured, its route answers 503. */
+  dictate?: (audio: Uint8Array, signal: AbortSignal) => Promise<{ text: string; seconds: number }>;
   /** A bot's hello at its go-live (src/api/first-users.ts): absent, none is offered, and its routes answer 503. */
   firstUsers?: FirstUsers;
   directory: PgBotDirectory;
@@ -1152,6 +1154,23 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     });
   });
 
+  // A person's dictation, for anyone signed in: the platform pays. Neither its audio nor its words are kept or logged.
+  route("POST", "/api/dictation", async (request, _params, context) => {
+    const user = signedIn(context).user.id;
+    if (!config.dictate) throw new ApiError(503, "dictation_unavailable", "Dictation isn't set up on this server");
+    const audio = new Uint8Array(await request.arrayBuffer());
+    if (!audio.byteLength) throw badRequest("The recording is empty");
+    const started = Date.now();
+    try {
+      const { text, seconds } = await config.dictate(audio, request.signal);
+      console.log(JSON.stringify({ type: "dictation", user, bytes: audio.byteLength, seconds, ms: Date.now() - started }));
+      return ok(S.Dictation, { text });
+    } catch (error) {
+      const { status, code } = error as { status?: number; code?: string };
+      console.error(JSON.stringify({ type: "dictation_failed", user, bytes: audio.byteLength, status, code, ms: Date.now() - started }));
+      throw new ApiError(502, "dictation_failed", "The recording couldn't be written down. Try again.");
+    }
+  });
   // camel-builder: one chat per user, about all their bots.
   route("GET", "/api/builder", async (_request, _params, context) => ok(S.BuilderState, await builder().state(signedIn(context).user.id)));
   route("GET", "/api/builder/budget", async (_request, _params, context) => ok(S.BuilderBudget, await builder().budget(signedIn(context).user.id, true)));
@@ -1427,6 +1446,10 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/export", summary: "The bot's live SQLite database", produces: "application/vnd.sqlite3" },
   { method: "GET", path: "/api/ideas/{ideaId}", summary: "A new bot's idea the user opened a link with (GET /new?prompt=…&ref=…, which answers /new?idea={ideaId}): its prompt, and the bot made from it if one was. 404 when it is someone else's or a day old", response: S.Idea },
   { method: "POST", path: "/api/ideas/{ideaId}/start", summary: "Make the idea's bot on the camel app, once (named `name`, numbered when taken): 201 with created true; again, 200 with the bot made the first time; 409 idea_starting while the first call is still making it; 410 idea_used once that bot was deleted", body: S.StartIdea, response: S.IdeaStarted, status: 201 },
+  {
+    method: "POST", path: "/api/dictation", response: S.Dictation,
+    summary: "What a recording says, for the web app's microphone button (the request's body: 16 kHz WAV, 10 minutes at most). Nothing is kept. 502 dictation_failed when camelRun can't transcribe it",
+  },
   { method: "GET", path: "/api/builder", summary: "The user's camel-builder chat: its route, its agent (null until the chat first opens) and the bot open in it", response: S.BuilderState },
   { method: "GET", path: "/api/builder/budget", summary: "The user's camel-builder budget today (UTC), and what their builder's turns and their bots' previews (their AI) spent of it", response: S.BuilderBudget },
   {

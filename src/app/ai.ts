@@ -60,6 +60,7 @@ export const HEAL_BUDGET_USED = "The self-healing attempt's AI budget is used";
 
 /** One transcription, waited for past the event's end so its cost is still recorded (camelRun gives up at 5 minutes). */
 const TRANSCRIBE_TIMEOUT_MS = 310_000;
+const DICTATION_HINT = "What someone wants their Discord bot to do. Discord words: server, channel, role, slash command, moderator, ticket, embed, webhook.";
 
 /**
  * The most one image costs on camelRun (gpt-image-2.5-flare at OpenAI's prices, docs/guides/images.md): the larger of
@@ -352,6 +353,17 @@ export class CamelRunAi implements Ai {
     }
     await wallet.record(Number(result.costUsd ?? 0));
     return { text: result.text, language: result.language ?? null, seconds: result.durationSeconds };
+  }
+
+  /**
+   * The web app's dictation (POST /api/dictation): the platform's to pay, so no end user and no budget. camelRun keeps
+   * neither the audio nor the transcript. The hint is the words of Discord that speech alone leaves open ("role", "roll").
+   */
+  async dictate(audio: Uint8Array, signal: AbortSignal): Promise<{ text: string; seconds: number }> {
+    const { text, durationSeconds } = await this.agents.transcriptions.create({
+      file: audio, prompt: DICTATION_HINT, context: { dictation: true }, signal: AbortSignal.any([signal, AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS)]),
+    });
+    return { text, seconds: durationSeconds };
   }
 
   /**

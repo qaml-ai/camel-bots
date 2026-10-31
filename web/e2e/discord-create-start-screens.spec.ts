@@ -208,6 +208,9 @@ test("add-ons work from the keyboard, with a focus ring for the keyboard only", 
   await expect(idea).toHaveCSS("outline-style", "none");
   // A click puts the idea in the box, and focus with it; Tab goes on to the first idea.
   await expect(box(page)).toBeFocused();
+  // The box's microphone, then the ideas.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Speak instead of typing" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(ideas(page).getByRole("button", { name: "Voice helper" })).toBeFocused();
   await expect(ideas(page).getByRole("button", { name: "Voice helper" })).toHaveCSS("outline-style", "solid");

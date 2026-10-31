@@ -3537,6 +3537,34 @@
         }
       }
     },
+    "/api/dictation": {
+      "post": {
+        "summary": "What a recording says, for the web app's microphone button (the request's body: 16 kHz WAV, 10 minutes at most). Nothing is kept. 502 dictation_failed when camelRun can't transcribe it",
+        "operationId": "postApiDictation",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dictation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/builder": {
       "get": {
         "summary": "The user's camel-builder chat: its route, its agent (null until the chat first opens) and the bot open in it",
@@ -7081,6 +7109,18 @@
           "token",
           "expiresAt",
           "endpoint"
+        ]
+      },
+      "Dictation": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "What was said; empty when nothing was"
+          }
+        },
+        "required": [
+          "text"
         ]
       },
       "BuilderFile": {

@@ -1193,6 +1193,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/dictation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What a recording says, for the web app's microphone button (the request's body: 16 kHz WAV, 10 minutes at most). Nothing is kept. 502 dictation_failed when camelRun can't transcribe it */
+        post: operations["postApiDictation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/builder": {
         parameters: {
             query?: never;
@@ -2330,6 +2347,10 @@ export interface components {
             expiresAt: number;
             /** @description The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint }) */
             endpoint: string;
+        };
+        Dictation: {
+            /** @description What was said; empty when nothing was */
+            text: string;
         };
         BuilderFile: {
             /** @description Where camel-builder finds it (/workspace/uploads/web/…): name it in the message's `files` */
@@ -5462,6 +5483,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IdeaStarted"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiDictation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dictation"];
                 };
             };
             /** @description An error */

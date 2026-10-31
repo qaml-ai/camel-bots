@@ -602,6 +602,10 @@ export const mockApi: Api = {
     const name = options.name.replace(/[^\w.-]+/g, "_") || "file";
     return { path: `/workspace/uploads/web/${Math.random().toString(16).slice(2, 10).padEnd(8, "0")}-${name}`, name: options.name, contentType: file.type || "application/octet-stream", size: file.size };
   },
+  async dictate(audio) {
+    await latency();
+    return { text: audio.size > 44 ? "Welcome new members and give them a role." : "" };
+  },
   // The test data, as a kv table of what the mock bot keeps.
   async previewData(id) {
     await latency();

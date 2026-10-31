@@ -1,5 +1,8 @@
 import { Check, Plus } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { DictationButton } from "@/components/dictation-button";
+import { withSpoken } from "@/lib/dictation";
 import { MAX_ASK } from "@/lib/kickoff";
 import { addedIds, toggleAddOn, type StartScreen } from "@/lib/start-screens";
 import { cn } from "@/lib/utils";
@@ -57,6 +60,19 @@ export function DescribeStep({ screen, words, onWords, onNext }: { screen: Start
       watch.disconnect();
     };
   }, [fit]);
+  // What was said goes at the cursor (after any selection, which it leaves), and the cursor after it.
+  const spoken = (text: string) => {
+    const element = box.current;
+    if (!element) return;
+    const next = withSpoken(element.value, element.selectionEnd, text, MAX_ASK);
+    onWords(next.text);
+    if (next.cut) toast.error("That was too long, so some of it was left out.");
+    requestAnimationFrame(() => {
+      element.focus();
+      element.setSelectionRange(next.caret, next.caret);
+      if (next.caret === next.text.length) element.scrollTop = element.scrollHeight;
+    });
+  };
   const now = Date.now();
   // An add-on is on while its sentence is a line of the box, so its check always says what a click will do.
   const added = addedIds(screen, words);
@@ -87,8 +103,9 @@ export function DescribeStep({ screen, words, onWords, onNext }: { screen: Start
             if (event.repeat) return;
             if (words.trim()) onNext();
           }}
-          className="min-h-[6em] w-full resize-none border-0 bg-transparent text-base leading-normal text-foreground outline-none placeholder:text-dc-faint"
+          className="min-h-[6em] w-full resize-none border-0 bg-transparent text-base leading-normal text-foreground outline-none pr-9 placeholder:text-dc-faint max-md:pr-10"
         />
+        <DictationButton onText={spoken} className="absolute right-2 bottom-2" />
       </div>
       {screen.ideas.length ? (
         <>
