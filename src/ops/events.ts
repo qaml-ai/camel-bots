@@ -1,5 +1,6 @@
 import type { Db } from "../db.ts";
 import { redactTokens } from "../discord/apps.ts";
+import { takeDiscordResponses } from "../discord/invalid-requests.ts";
 import { takeLimitHits } from "./limit-hits.ts";
 
 /**
@@ -71,7 +72,10 @@ export type OpsEventKind =
   // camelRun refused a voice call for a bot (src/app/voice.ts): its status and code, for the paying_person_limited check.
   | "voice_session_refused"
   // The limits people hit on a node, a minute's counts by limit and bot or owner (src/ops/limit-hits.ts): the digest's "Limits yesterday".
-  | "limit_hits";
+  | "limit_hits"
+  // Discord's answers that count as invalid requests on a node, a minute's counts with its AZ (src/discord/invalid-requests.ts):
+  // the watcher's discord_invalid_requests.
+  | "discord_invalid_requests";
 
 /**
  * Every kind's events a minute on a node. Twice what the kinds with a limit of their own (KIND_PER_MINUTE) can take
@@ -118,7 +122,7 @@ const kindCount = new Map<OpsEventKind, number>();
  * other kinds at that minute mustn't drop it; the record of the team reading a bot's code, which only the team can
  * cause; and a node's limit hits, one event a minute at most, for the same reason as the first.
  */
-const UNLIMITED = new Set<OpsEventKind>(["mcp_oauth", "ops_code_read", "limit_hits"]);
+const UNLIMITED = new Set<OpsEventKind>(["mcp_oauth", "ops_code_read", "limit_hits", "discord_invalid_requests"]);
 
 /** camelRun refused a run because the tenant has as many agents busy as it allows (429 BUSY_AGENT_LIMIT). */
 export const busyAgentLimit = (error: unknown) => (error as { code?: string }).code === "BUSY_AGENT_LIMIT";
@@ -187,6 +191,16 @@ export async function flushLimitHits(db: Db, node: string | null = null): Promis
 
 export async function pruneOpsEvents(db: Db): Promise<void> {
   await db.query(`delete from ops_events where at < now() - interval '${OPS_EVENTS_RETENTION_DAYS} days'`);
+}
+
+/**
+ * This node's answers from Discord since the last flush: a log line every minute, so a quiet node shows as zero, and an
+ * ops event when any counted as invalid. Never throws, as opsEvent.
+ */
+export async function flushDiscordRequests(db: Db, node: string | null = null, az: string | null = null): Promise<void> {
+  const counts = takeDiscordResponses();
+  console.log(JSON.stringify({ type: "discord_invalid_requests", node, az, ...counts }));
+  if (counts.invalid) await opsEvent(db, "discord_invalid_requests", null, { az, ...counts }, node);
 }
 
 /**

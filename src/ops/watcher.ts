@@ -16,6 +16,7 @@ import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilder
 import { captureCreditDays } from "./money.ts";
 import type { ReferralSettings } from "./referrals-report.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
+import { DISCORD_INVALID_LIMIT, DISCORD_INVALID_WINDOW_MIN } from "../discord/invalid-requests.ts";
 import { raisedText, safetyLimitsFrom, safetyLimitsRaised } from "../shared/safety-limits.ts";
 import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } from "./after-signin.ts";
 import { DEFAULT_LIMITS } from "../storage/local-db.ts";
@@ -72,6 +73,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   paying_person_limited: "platform_fault",
   /** A bot's database near its size cap (src/storage/local-db.ts): at the cap its writes fail. */
   bot_storage: "product_signal",
+  /** Past a fifth of Discord's limit from one address: at the limit Discord restricts every bot sending from it. */
+  discord_invalid_requests: "platform_fault",
   /** Failures the runtime caused (reason `host`) are a platform_fault. */
   bot_failures: "user_fault",
   /** Many owners' bots failing at once: ours, whatever each bot's own finding says. */
@@ -172,6 +175,8 @@ export const THRESHOLDS = Object.freeze({
    * least `rate` of the messages people sent it then (a mistake every fourth message is the builder, not one person).
    */
   builderMistakes: { windowMin: 60, calls: 5, rate: 0.25 },
+  /** Discord's invalid requests from one address: `count` in Discord's own window, a fifth of its limit (src/discord/invalid-requests.ts). */
+  discordInvalidRequests: { windowMin: DISCORD_INVALID_WINDOW_MIN, count: 2_000 },
   /** API 5xx: `count` in `windowMin`. */
   http5xx: { windowMin: 10, count: 5 },
   /** A new user with no builder message (web, DM or MCP) and no bot `afterMin` after signing up (looked at until `untilMin`). */
@@ -371,7 +376,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), payingPersonLimited(db), botStorage(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), discordInvalidRequests(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), payingPersonLimited(db), botStorage(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now)]);
   return results.flat();
 }
 
@@ -669,6 +674,35 @@ async function massModeration(db: Db): Promise<Finding[]> {
     summary: `@${row.name ?? row.bot}: ${[row.n ? `${row.n} moderation actions` : "", row.dms ? `${row.dms} DMs` : ""].filter(Boolean).join(" and ")} in ${windowMin} min (${Object.entries(row.actions ?? {}).map(([action, k]) => `${k} ${action}`).join(", ")}; ${row.guilds} server${row.guilds === 1 ? "" : "s"})`,
     detail: { bot: row.bot, actions: row.actions, guilds: row.guilds },
   }));
+}
+
+/**
+ * Discord's invalid requests per AZ, so per NAT address, from each node's minute counts: far enough under Discord's limit
+ * to look before it restricts the address, which would stop every bot sending from it. Only told: nothing is held back.
+ */
+async function discordInvalidRequests(db: Db): Promise<Finding[]> {
+  const { windowMin, count } = THRESHOLDS.discordInvalidRequests;
+  const { rows } = await db.query(`
+    select detail from ops_events where kind = 'discord_invalid_requests' and at > now() - make_interval(mins => $1)`, [windowMin]);
+  const perAz = new Map<string, { invalid: number; unauthorized: number; forbidden: number; limited: number; routes: Record<string, number> }>();
+  for (const { detail } of rows) {
+    const az = String(detail?.az ?? "unknown");
+    const sum = perAz.get(az) ?? { invalid: 0, unauthorized: 0, forbidden: 0, limited: 0, routes: {} };
+    sum.invalid += Number(detail?.invalid ?? 0);
+    sum.unauthorized += Number(detail?.unauthorized ?? 0);
+    sum.forbidden += Number(detail?.forbidden ?? 0);
+    sum.limited += Number(detail?.limited ?? 0);
+    for (const [route, n] of Object.entries(detail?.routes ?? {})) sum.routes[route] = (sum.routes[route] ?? 0) + Number(n);
+    perAz.set(az, sum);
+  }
+  return [...perAz].filter(([, sum]) => sum.invalid >= count).map(([az, sum]) => {
+    const routes = Object.entries(sum.routes).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    return {
+      key: `discord_invalid_requests:${az}`, check: "discord_invalid_requests", severity: "warn",
+      summary: `Discord's invalid requests from ${az}: ${sum.invalid} in ${windowMin} min, against its limit of ${DISCORD_INVALID_LIMIT} per address (401: ${sum.unauthorized}, 403: ${sum.forbidden}, 429: ${sum.limited}); most on ${routes[0]?.[0] ?? "no route"}`,
+      detail: { az, ...sum, routes: Object.fromEntries(routes), limit: DISCORD_INVALID_LIMIT },
+    };
+  });
 }
 
 /**
@@ -1514,6 +1548,7 @@ export function fixFor(check: string, detail: Record<string, unknown> | null): s
     case "inbox_backlog": case "inbox_retries": case "inbox_dropped": return "scripts/ops.ts inbox";
     case "builder_tool": case "builder_turns": case "builder_mistakes": case "http_5xx": return "scripts/ops.ts errors --since 24h";
     case "ai_calls_failing": case "bots_failing_wide": case "end_user_credits": return "scripts/ops.ts errors --since 1h";
+    case "discord_invalid_requests": return "scripts/ops.ts errors --since 1h";
     case "referral_spike": return "scripts/ops.ts referrals";
     case "heal_errors": return "scripts/ops.ts heal --attempts";
     case "voice_latency": case "voice_errors": return "scripts/ops.ts voice --since 1h";

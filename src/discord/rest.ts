@@ -6,6 +6,7 @@
 
 import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_API_BASE } from "./api.ts";
+import { noteDiscordResponse } from "./invalid-requests.ts";
 
 export interface RestOptions {
   token: string;
@@ -379,7 +380,8 @@ export class DiscordRest {
           }
           throw error;
         }
-        this.#learn(route, major, response.headers);
+        noteDiscordResponse(response.status, response.headers.get("x-ratelimit-scope"), route);
+      this.#learn(route, major, response.headers);
         answered.push(Date.now() - started);
         text = await response.text();
       } finally {

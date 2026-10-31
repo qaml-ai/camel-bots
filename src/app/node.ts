@@ -66,7 +66,7 @@ import { ContactEmails } from "../api/contact-email.ts";
 import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
 import { invitePreview } from "./invite-preview.ts";
-import { clip as clipError, flushLimitHits, opsEvent, routeOf } from "../ops/events.ts";
+import { clip as clipError, flushDiscordRequests, flushLimitHits, opsEvent, routeOf } from "../ops/events.ts";
 import { opsHandler } from "../ops/api.ts";
 import type { BotFiles } from "../ops/bot-code.ts";
 import { OPS_MCP_USERS, createOpsMcp } from "../ops/mcp.ts";
@@ -99,6 +99,8 @@ import { limitHit } from "../ops/limit-hits.ts";
 const PREVIEW_UPLOAD = /^\/api\/(bots\/[^/?]+\/preview|builder)\/files(\?|$)/;
 
 export interface NodeConfig {
+  /** The AZ this node runs in, on ECS: its NAT gateway's, so the address Discord sees (src/discord/invalid-requests.ts). */
+  az?: string;
   /** This node's name in the cluster (ownership, events). */
   node: string;
   /** Postgres: a URL, or a pool (tests pass one on their own schema). */
@@ -1281,6 +1283,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     void oauthCounts.flush();
     void fetchHosts.flush(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_flush_failed", error: (error as Error).message })));
     void flushLimitHits(db, config.node);
+    void flushDiscordRequests(db, config.node, config.az ?? null);
   };
   const aiStatsTimer = setInterval(flushStats, 60_000);
   const journeyTimer = journey ? setInterval(() => { void journey!.safely(() => journey!.retryPending()); }, 60_000) : null;

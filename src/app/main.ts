@@ -45,6 +45,11 @@ const ecsMetadata = env.ECS_CONTAINER_METADATA_URI_V4
   ? await (await fetch(env.ECS_CONTAINER_METADATA_URI_V4)).json() as { Image?: string; ImageID?: string; Networks?: { IPv4Addresses?: string[] }[]; Labels?: Record<string, string> }
   : undefined;
 
+/** On ECS (Fargate), this task's AZ, for the counts of Discord's invalid requests: without it they go under no AZ. */
+const ecsAz = env.ECS_CONTAINER_METADATA_URI_V4
+  ? await fetch(`${env.ECS_CONTAINER_METADATA_URI_V4}/task`).then(response => response.json() as Promise<{ AvailabilityZone?: string }>).then(task => task.AvailabilityZone, () => undefined)
+  : undefined;
+
 /** On ECS (Fargate), how peers reach this task: its private IPv4, from the task metadata endpoint. */
 function ecsInternalUrl(port: number) {
   if (!ecsMetadata) return undefined;
@@ -144,6 +149,7 @@ const creditSkus = parseCreditSkus(env.CREDIT_SKUS);
 if (creditSkus) console.log(JSON.stringify({ type: "paid_credits_on", skus: creditSkus.sku }));
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
+  ...(ecsAz ? { az: ecsAz } : {}),
   database: databaseUrl(required("DATABASE_URL"), env.DATABASE_HOST),
   dir: join(dir, "bots"),
   objects: env.S3_BUCKET ? new S3ObjectStore(new S3Client({}), { bucket: env.S3_BUCKET, prefix: env.S3_PREFIX ?? "snapshots/" }) : new FsObjectStore(join(dir, "objects")),
