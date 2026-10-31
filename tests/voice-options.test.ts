@@ -39,7 +39,7 @@ test("a realtime call's persona: who the bot is, its agent's instructions and th
   assert.equal(persona.instructions, [
     "You are the voice of mochi bot, a Discord bot: A cat. You speak as mochi bot, in its character:",
     "You are Mochi.",
-    "mochi bot's agent (ask_agent) is its brain and does the work behind your voice. It can:\n- search the web\n- roll: Roll dice\nAsk it whenever a request touches any of these, and for any fact you would otherwise guess.\nThese are the agent's tools, not yours: your only tools are ask_agent and stay_silent. When your character says to call or use any other tool, call ask_agent and name it in the request.",
+    "mochi bot's agent (ask_agent) is its brain and does the work behind your voice. It can:\n- search the web\n- roll: Roll dice\nAsk it whenever a request touches any of these, and for any fact you would otherwise guess.",
     "How you speak: Warm.",
   ].join("\n\n"));
   assert.equal(persona.agent, "agt_1");
@@ -52,14 +52,6 @@ test("a realtime call's persona: who the bot is, its agent's instructions and th
   const long = realtimePersona({ name: "x", description: null, instructions: "y".repeat(9_000), agent: "agt_1", abilities: ["search the web"] });
   assert.ok(long.instructions.length <= 8_000);
   assert.match(long.instructions, /- search the web\nAsk it whenever/);
-  // Its only tools are said wherever there is an agent to ask, and no character or style cuts that off; with no agent, no ask_agent to name.
-  const onlyTools = "your only tools are ask_agent and stay_silent";
-  assert.ok(!realtimePersona({ name: "x", description: "A cat", instructions: "Call the roll tool.", style: "Warm.", agent: null }).instructions.includes(onlyTools));
-  assert.ok(realtimePersona({ name: "x", description: null, instructions: "Call the roll tool.", agent: "agt_1" }).instructions.includes(onlyTools));
-  const abilities = Array.from({ length: 22 }, (_, index) => `${"t".repeat(64)}${index}: ${"d".repeat(160)}`);
-  const full = realtimePersona({ name: "n".repeat(32), description: "d".repeat(400), instructions: "y".repeat(9_000), style: "s".repeat(9_000), agent: "agt_1", abilities });
-  assert.equal(full.instructions.length, 8_000);
-  assert.ok(full.instructions.includes(`${onlyTools}. When your character says to call or use any other tool, call ask_agent and name it in the request.`));
 });
 
 test("a call's agent: the bot's first agent with web search added; a bot without agents gets one that answers for it", () => {

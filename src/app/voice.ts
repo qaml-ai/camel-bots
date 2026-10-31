@@ -1563,14 +1563,11 @@ export function realtimePersona(input: { name: string; description: string | nul
     return { agent: null, instructions, ...names };
   }
   const who = `You are the voice of ${name}, a Discord bot${about}. You speak as ${name}${input.instructions ? ", in its character:" : "."}`;
-  // Who the character's words about tools mean: the voice has only these two, whatever the character says to call.
-  const onlyTools = "These are the agent's tools, not yours: your only tools are ask_agent and stay_silent. When your character says to call or use any other tool, call ask_agent and name it in the request.";
   const abilities = input.abilities?.length ? [
     `${name}'s agent (ask_agent) is its brain and does the work behind your voice. It can:`,
     ...input.abilities.map(ability => `- ${ability}`),
     "Ask it whenever a request touches any of these, and for any fact you would otherwise guess.",
-    onlyTools,
-  ].join("\n") : onlyTools;
+  ].join("\n") : "";
   // The character gives way first: the rest says what the call needs.
   const room = 8_000 - [who, abilities, how].join("\n\n\n\n").length;
   const character = (input.instructions ?? "").slice(0, Math.max(0, room));
