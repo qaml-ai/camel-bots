@@ -872,7 +872,7 @@ export class VoiceCalls {
       ...(typeof voice === "string" ? { voice: selectedVoice!.voice } : {}), ...(speak && options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
       // The model answers aloud as the bot's persona, asking its agent; it hears who speaks by name.
       ...(speak && request.realtime ? {
-        brain: "realtime" as const, realtime: { instructions: request.realtime.instructions, ...selectedVoice },
+        brain: "realtime" as const, realtime: { instructions: request.realtime.instructions, ...selectedVoice, ...realtimeModel(bot, selectedVoice?.provider) },
         ...(request.realtime.agent ? { deliver: { agent: request.realtime.agent } } : {}), speakers: this.#speakers(guild, channel),
         ...(request.realtime.names ? { addressing: { names: request.realtime.names } } : {}),
       } : {}),
@@ -892,6 +892,7 @@ export class VoiceCalls {
         delete options.voiceProvider;
         body.realtime = { ...body.realtime, provider: "openai", voice: callVoice(DEFAULT_VOICE) };
         delete body.realtime.publicOwnerId;
+        delete body.realtime.model;
         delete body.voice;
         await this.#fallbackNotice(link, bot, channel, options.voiceName);
         try { session = await this.#camelRun.createVoiceSession(body, AbortSignal.timeout(SESSION_TIMEOUT_MS)); }
@@ -1545,6 +1546,15 @@ async function listening<T, B extends object>(create: (body: B & { brain?: "list
     if ((error as CamelRunError).status !== 400 || (error as CamelRunError).code === "TRANSCRIPTION_UNAVAILABLE") throw error;
     return create(body);
   }
+}
+
+/** The bots whose ElevenLabs calls try claude-haiku-5-5 before it becomes camelRun's default. */
+const HAIKU_CANARY_BOTS: ReadonlySet<string> = new Set([
+  "b737504084278103e", // tina
+]);
+/** A call's realtime model, when it is not camelRun's default for its provider. */
+export function realtimeModel(bot: string, provider: string | undefined): { model?: string } {
+  return provider === "elevenlabs" && HAIKU_CANARY_BOTS.has(bot) ? { model: "claude-haiku-5-5" } : {};
 }
 
 /**

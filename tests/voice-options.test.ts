@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addressNames, joinOptions, names, transcriptionPrompt } from "../src/app/voice-options.ts";
-import { joinsByItself, realtimePersona } from "../src/app/voice.ts";
+import { joinsByItself, realtimeModel, realtimePersona } from "../src/app/voice.ts";
 import { voiceAgentConfig } from "../src/app/agents.ts";
 import { removedVoiceCalls } from "../src/runtime/voice-removed.ts";
 import { BOT_VOICES, DEFAULT_VOICE, OPENAI_VOICES, SAME_AS, VOICE_IDS, botVoice, callVoice, isVoiceName } from "../src/shared/voices.ts";
@@ -143,4 +143,11 @@ test("voice characters: check/save schema and join options accept native IDs and
     assert.throws(() => joinOptions({ voice: character }));
   }
   assert.throws(() => joinOptions({ voice: { provider: "unknown", id: "cat" } }), /voice provider must be openai, gemini, grok or elevenlabs/);
+});
+
+test("a canary bot's ElevenLabs calls ask for claude-haiku-5-5; other bots and providers keep the default", () => {
+  assert.deepEqual(realtimeModel("b737504084278103e", "elevenlabs"), { model: "claude-haiku-5-5" });
+  assert.deepEqual(realtimeModel("b737504084278103e", "openai"), {});
+  assert.deepEqual(realtimeModel("b737504084278103e", undefined), {});
+  assert.deepEqual(realtimeModel("another", "elevenlabs"), {});
 });
