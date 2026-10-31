@@ -339,26 +339,11 @@ const help = mockHelp(state, latency, () => mockMe(state, { ops: onTeam }), wind
 let termsFailNext = new URLSearchParams(window.location.search).get("mockTerms");
 
 export const paywallEvents: Parameters<Api["paywallEvent"]>[0][] = [];
-export const buyDmCalls: Parameters<Api["buyDm"]>[0][] = [];
-(window as unknown as { mockBuyDm: typeof buyDmCalls }).mockBuyDm = buyDmCalls;
 
 export const mockApi: Api = {
   async paywallEvent(body) {
     paywallEvents.push(body);
-    // The same click can send a DM too: let that call supply the purchase, once, only if the send succeeds.
-    const sent = buyDmCalls.length;
-    await Promise.resolve();
-    if (body.action === "buy" && body.product && buyDmCalls.length === sent) mockPurchaseArrives(CREDIT_OFFERS[body.product].credits);
-  },
-  async buyLink() {
-    countCall("buyLink");
-    return { url: "https://discord.com/channels/@me/1000000000000000009" };
-  },
-  async buyDm(product) {
-    buyDmCalls.push(product);
-    await latency();
-    if (new URLSearchParams(window.location.search).has("mockDmClosed")) throw new ApiError(409, "dm_closed", "camelBot couldn't message you.");
-    mockPurchaseArrives(CREDIT_OFFERS[product].credits);
+    if (body.action === "buy" && body.product) mockPurchaseArrives(CREDIT_OFFERS[body.product].credits);
   },
   ...apps,
   ...help,

@@ -9,7 +9,6 @@ import { ApiError, CAMEL_BOT, type Bot, type BotPatch, type CamelBotProfile, typ
 
 export const keys = {
   me: ["me"] as const,
-  buyLink: (user: string) => ["buy-link", user] as const,
   guilds: ["guilds"] as const,
   channels: (guildId: string, botId?: string) => ["guilds", guildId, "channels", botId ?? ""] as const,
   bots: ["bots"] as const,
