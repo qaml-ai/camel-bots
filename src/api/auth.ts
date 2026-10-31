@@ -163,27 +163,31 @@ class DiscordAnswerError extends ApiError {
 
 /**
  * A sign-in with Discord that failed: the person is sent back with its code (an ApiError's, else signin_failed), and
- * operations get the step it failed at, what Discord said and the sign-in's ref once known (Auth.signinFailed).
+ * operations get the step it failed at, what Discord said, and the sign-in's ref and where it was going once known
+ * (Auth.signinFailed).
  */
 export class SigninError extends ApiError {
   readonly stage: SigninStage;
   readonly ref: string | null;
+  /** Where the sign-in was going (SigninTo), once known: not for a state that's used, expired or none of ours. */
+  readonly to: SigninTo | null;
   readonly discordStatus: number | null;
   readonly discordError: string | null;
   /** An error the sign-in didn't expect: its text, clipped (tokens redacted). */
   readonly unexpected: string | null;
 
   /** `error` as a sign-in's failure at `stage`, unless it is one already (which keeps its own stage). */
-  static of(error: unknown, stage: SigninStage, ref: string | null): SigninError {
-    return error instanceof SigninError ? error : new SigninError(error, stage, ref);
+  static of(error: unknown, stage: SigninStage, ref: string | null, to: SigninTo | null = null): SigninError {
+    return error instanceof SigninError ? error : new SigninError(error, stage, ref, to);
   }
 
-  constructor(error: unknown, stage: SigninStage, ref: string | null) {
+  constructor(error: unknown, stage: SigninStage, ref: string | null, to: SigninTo | null = null) {
     const known = error instanceof ApiError ? error : null;
     super(known?.status ?? 500, known?.code ?? "signin_failed", known?.message ?? "The sign-in failed");
     this.name = "SigninError";
     this.stage = stage;
     this.ref = ref;
+    this.to = to;
     this.discordStatus = error instanceof DiscordAnswerError ? error.discordStatus : null;
     this.discordError = error instanceof DiscordAnswerError ? error.discordError : null;
     this.unexpected = known ? null : clip(error);
@@ -317,9 +321,11 @@ export class Auth {
    * asking. A failure is a SigninError with the step it got to.
    */
   async finish(url: URL, request: Request): Promise<({ held: false } & SignedIn) | ({ held: true } & HeldSignin)> {
-    let stage: SigninStage = "callback", ref: string | null = null;
+    let stage: SigninStage = "callback", ref: string | null = null, to: SigninTo | null = null;
     try {
       const state = url.searchParams.get("state"), code = url.searchParams.get("code"), error = url.searchParams.get("error");
+      // Cancelled on Discord's screen: its state stays usable (the browser's Back, then Authorize), so it's only read.
+      if (state && (error || !code)) to = await this.goingTo(state);
       if (error) throw new DiscordAnswerError(400, "signin_cancelled", "The sign-in was cancelled", { error });
       if (!state || !code) throw new ApiError(400, "invalid_callback", "The sign-in callback is missing its code or state");
       stage = "state";
@@ -328,9 +334,10 @@ export class Auth {
       if (!rows[0]) throw new ApiError(400, "signin_expired", "This sign-in expired. Start again.");
       const { verifier, start, ...begun } = rows[0] as Begun & { verifier: string; start: SigninStart | null };
       ref = begun.idea_ref ?? null;
+      to = begun.idea_prompt ? "app" : signinTo(begun.next);
       const finished = browserOf(request.headers.get("user-agent"));
       const path: SigninPath = {
-        to: begun.idea_prompt ? "app" : signinTo(begun.next), started: start?.started ?? null, sameBrowser: this.startedHere(state, request), confirmed: false,
+        to, started: start?.started ?? null, sameBrowser: this.startedHere(state, request), confirmed: false,
         device: finished.device, inApp: finished.inApp, startDevice: start?.device ?? null, startInApp: start?.inApp ?? null,
       };
       stage = "token";
@@ -344,8 +351,14 @@ export class Auth {
       }
       return { held: false, ...await this.save(me, tokens, begun, path, countryOf(request)) };
     } catch (error) {
-      throw SigninError.of(error, stage, ref);
+      throw SigninError.of(error, stage, ref, to);
     }
+  }
+
+  /** Where the sign-in with `state` is going, for its failure's record; null when there's none, or it can't be read. */
+  private async goingTo(state: string): Promise<SigninTo | null> {
+    const { rows } = await this.config.db.query("select next, idea_prompt from oauth_states where state = $1", [state]).catch(() => ({ rows: [] }));
+    return rows[0] ? rows[0].idea_prompt ? "app" : signinTo(rows[0].next) : null;
   }
 
   /** Keep a sign-in that came back to another browser until the person finishes it there (Auth.confirm). */
@@ -374,7 +387,7 @@ export class Auth {
    * else (Cancel) drops the sign-in (null). The country is this request's: the browser the sign-in came back to.
    */
   async confirm(request: Request, form: URLSearchParams): Promise<SignedIn | null> {
-    let stage: SigninStage = "confirm", ref: string | null = null;
+    let stage: SigninStage = "confirm", ref: string | null = null, to: SigninTo | null = null;
     try {
       const token = form.get("hold") ?? "", kept = cookies(request)[HOLD_COOKIE] ?? "";
       if (!token || !same(token, kept)) throw new ApiError(400, "signin_expired", "This sign-in expired. Start again.");
@@ -383,10 +396,11 @@ export class Auth {
       if (form.get("decision") !== "finish") return null;
       const { me, tokens, begun, path } = this.decrypt<{ me: DiscordMe; tokens: Tokens; begun: Begun; path: SigninPath }>(rows[0].data);
       ref = begun.idea_ref ?? null;
+      to = path.to;
       stage = "save";
       return await this.save(me, tokens, begun, { ...path, confirmed: true }, countryOf(request));
     } catch (error) {
-      throw SigninError.of(error, stage, ref);
+      throw SigninError.of(error, stage, ref, to);
     }
   }
 
@@ -544,10 +558,10 @@ export class Auth {
   }
 
   signinFailed(failure: SigninError) {
-    const { code, stage, discordStatus: status, discordError, ref, unexpected: error } = failure;
-    console.error(JSON.stringify({ type: "signin_failed", code, stage, status, discordError, ref, ...(error ? { error } : {}) }));
+    const { code, stage, discordStatus: status, discordError, ref, to, unexpected: error } = failure;
+    console.error(JSON.stringify({ type: "signin_failed", code, stage, status, discordError, ref, to, ...(error ? { error } : {}) }));
     void opsEvent(this.config.db, "signin_failed", code, {
-      stage, ...(status !== null ? { status } : {}), ...(discordError ? { discordError } : {}), ...(ref ? { ref } : {}), ...(error ? { error } : {}),
+      stage, ...(status !== null ? { status } : {}), ...(discordError ? { discordError } : {}), ...(ref ? { ref } : {}), ...(to ? { to } : {}), ...(error ? { error } : {}),
     });
   }
 

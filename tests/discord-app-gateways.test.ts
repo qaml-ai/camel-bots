@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { avatarUrl } from "../src/discord/api.ts";
 import { randomBytes } from "node:crypto";
 import type { MessageEvent } from "../src/types.ts";
-import { AppGateways, DiscordApps, OVER_GATEWAY, appIntents, Intents, LocalTokenVault, MemoryBotDirectory, MemoryGatewayState, PgBotDirectory, routeAppMessage } from "../src/discord/index.ts";
+import { AppGateways, BotRoles, DiscordApps, OVER_GATEWAY, appIntents, Intents, LocalTokenVault, MemoryBotDirectory, MemoryGatewayState, PgBotDirectory, routeAppMessage } from "../src/discord/index.ts";
 import { FakeApps, FakeGateway, FakeRest, snowflake, until } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
 import { recordUnheard } from "../src/discord/reach.ts";
@@ -419,6 +419,46 @@ test("a bot that takes only messages addressed to it gets no event, so no inbox 
   await gateways.handoff();
   assert.deepEqual(inboxed, [{ bot: "mochi", mentionsBot: true }, { bot: "mochi", mentionsBot: true }, { bot: "mochi", mentionsBot: true }]);
   assert.deepEqual(unheard, [["mochi", GUILD, OTHER]]);
+});
+
+test("a bot that takes only messages addressed to it gets one that mentions its role, through the app's own token, and none for another role", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "warden", name: "warden" });
+  await directory.setApp("warden", app.id);
+  await directory.bind("warden", GUILD, [CHANNEL]);
+  await pg!.db.query("insert into bot_versions (bot, version, script, manifest, handlers) values ('warden', 1, '', '{}', $1)", [["message"]]);
+  await pg!.db.query("insert into bot_releases (bot, version) values ('warden', 1)");
+  await directory.setManifest("warden", { messageEvents: "addressed" });
+  const ROLE = "800000000000000001";
+  const MODS = "800000000000000002";
+  const handler = rest.handler;
+  rest.handler = req => req.path === `/guilds/${GUILD}/roles`
+    ? { body: [{ id: ROLE, name: "warden", managed: true, tags: { bot_id: app.botUserId } }, { id: MODS, name: "mods" }] }
+    : handler(req);
+  after(() => { rest.handler = handler; });
+  const inboxed: Array<{ bot: string; mentionsBot: boolean; content: string }> = [];
+  const gateways = new AppGateways({
+    apps, directory, dispatch: () => { throw new Error("the inbox takes them"); },
+    inbox: async (_key, events) => { inboxed.push(...events.map(event => ({ bot: event.bot, mentionsBot: (event as MessageEvent).message.mentionsBot, content: (event as MessageEvent).message.content }))); },
+    bots: { roles: new BotRoles() },
+    intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {},
+  });
+  after(() => gateways.stop());
+  await gateways.reconcile();
+  await gateway.until(() => gateway.connections.some(c => c.received.some(p => p.op === 2 && p.d.token === app.token)));
+  const conn = gateway.connections.find(c => c.received.some(p => p.op === 2 && p.d.token === app.token))!;
+  const send = (fields: object) => gateway.dispatch(conn, gateway.sessionOf(conn)!, "MESSAGE_CREATE", { id: snowflake(), guild_id: GUILD, channel_id: CHANNEL, author: USER, ...fields });
+  send({ content: `<@&${MODS}> not this`, mention_roles: [MODS] });
+  send({ content: `<@&${ROLE}> this`, mention_roles: [ROLE] });
+  await until(() => inboxed.length === 1);
+  await gateways.handoff();
+  assert.deepEqual(inboxed, [{ bot: "warden", mentionsBot: true, content: `<@&${ROLE}> this` }]);
+  const asked = rest.requests.filter(r => r.path === `/guilds/${GUILD}/roles`);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0]!.headers.authorization, `Bot ${app.token}`);
 });
 
 test("a drain hands each app's session off and the next holder resumes it; a token reset without a close goes needs_token", { skip, timeout: 60_000 }, async () => {

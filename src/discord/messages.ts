@@ -7,7 +7,7 @@
  *   ticket's), as its own, when no bot is bound there;
  * - a bot it addresses: its prefix or its name at the start (`m!roll`, `mochi, roll a die`, `Mochi roll`, also after an
  *   @mention), or a reply to a message that bot sent;
- * - for a bare @mention of the shared app user (no bot named, no reply), one bot (`mentionedBot`).
+ * - for a bare @mention of the shared app user or its role (no bot named, no reply), one bot (`mentionedBot`).
  * `mentionsBot` is true for the bot it addresses or a bare mention is for, and only for it: the others that see it (its
  * channel's) get `forOtherBot` instead, so several bots in one channel can each answer only what is theirs.
  * A person's DM goes where `dmRoute` says (docs/discord-ui.md, "DMs with camelBot"): a reply to a bot that chats in DMs
@@ -24,6 +24,7 @@
 
 import type { Attachment, BotManifest, HandlerName, MessageEvent, MessageSticker, ReceivedEmbed, Snowflake } from "../types.ts";
 import { isSnowflake, person, snowflakeTime, type RawMessage } from "./api.ts";
+import type { BotRoles } from "./bot-roles.ts";
 import { hears, type BotDirectory, type BotProfile, type DmTalk, type GuildBot } from "./directory.ts";
 import { botAuthor, byBot, defaultBreaker, fromBotOf, hearsBots, type BotAuthor, type BotChatBreaker } from "./hear-bots.ts";
 import type { DiscordRest } from "./rest.ts";
@@ -31,8 +32,8 @@ import type { ThreadMap } from "./threads.ts";
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** A message's text as names are matched in it: NFC, after any leading @mentions. */
-const textOf = (content: string) => content.normalize("NFC").replace(/^\s*(<@!?\d+>\s*)*/, "");
+/** A message's text as names are matched in it: NFC, after any leading @mentions, of users or roles. */
+const textOf = (content: string) => content.normalize("NFC").replace(/^\s*(<@[!&]?\d+>\s*)*/, "");
 const prefixed = (bot: BotProfile, text: string) => !!bot.prefix && text.toLowerCase().startsWith(bot.prefix.toLowerCase());
 /** After a name: a comma or a colon (as in Latin, CJK or Arabic text), or nothing else. */
 const SEPARATED = "\\s*([,:\u3001\uFF0C\uFF1A\u060C]|$)";
@@ -68,9 +69,9 @@ export function addressesOwnBot(bot: BotProfile, content: string, appName?: stri
 export const hearsMessages = (bot: { handlers?: HandlerName[] }) => !bot.handlers || bot.handlers.includes("message");
 
 /**
- * Whether a bot's manifest takes only messages addressed to it (`messageEvents: "addressed"`): its mention, name or
- * prefix, a reply to it, a DM. It gets no event for any other message, so a busy channel costs it nothing: no inbox
- * row, no turn, no Activity row.
+ * Whether a bot's manifest takes only messages addressed to it (`messageEvents: "addressed"`): a mention of it or its
+ * role, its name or prefix, a reply to it, a DM. It gets no event for any other message, so a busy channel costs it
+ * nothing: no inbox row, no turn, no Activity row.
  */
 export const addressedOnly = (manifest: Pick<BotManifest, "messageEvents"> | null | undefined) => manifest?.messageEvents === "addressed";
 
@@ -140,6 +141,8 @@ function messageOf(message: RawMessage, mentionsBot: boolean, replyTo: Snowflake
 export interface BotMessageOptions {
   breaker?: BotChatBreaker;
   camelUsers?: Snowflake[];
+  /** Which bot a mentioned role is (bot-roles.ts): a mention of an app's own role counts as one of the app. */
+  roles?: BotRoles;
   /** How to wait for a camel message's sender to record it (tests' own). */
   wait?: (ms: number) => Promise<void>;
 }
@@ -290,8 +293,8 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
   // The bots it names or replies to; failing those, a mention's bot. A reply pings the app too: it stays the reply's.
   const addressed = new Set(bots.filter(({ bot }) => repliedBot === bot.id || addresses(bot, message.content)).map(({ bot }) => bot.id));
   const channels = parent ? [message.channel_id, parent] : [message.channel_id];
-  // A bot's bare @camelBot is never for itself.
-  const mentioned = appMentioned && !addressed.size ? await mentionedBot(directory, message.guild_id, channels, author?.camelBot ? bots.filter(({ bot }) => bot.id !== author!.camelBot) : bots, where) : null;
+  // A bot's bare @camelBot is never for itself. Its role only matters, and is only looked up, when nothing else decided.
+  const mentioned = !addressed.size && (appMentioned || (await options.roles?.mentioned(message, appUserId))) ? await mentionedBot(directory, message.guild_id, channels, author?.camelBot ? bots.filter(({ bot }) => bot.id !== author!.camelBot) : bots, where) : null;
   if (mentioned) addressed.add(mentioned);
   const events: MessageEvent[] = [];
   for (const guildBot of bots) {
@@ -305,8 +308,8 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
 /**
  * MESSAGE_CREATE on a bring-your-own app's gateway → its one bot's event. The app has its own Discord user, so the bot
  * sees every message in its bound channels (or, ALL_CHANNELS, every channel the app can view, which are the ones Discord
- * sends it) and the channels it made (and their threads), messages that @mention it, reply to it or address it
- * by prefix or by name (its handle, or `appName`, the app's on Discord, followed by a comma, a colon or nothing:
+ * sends it) and the channels it made (and their threads), messages that @mention it or its role, reply to it or address
+ * it by prefix or by name (its handle, or `appName`, the app's on Discord, followed by a comma, a colon or nothing:
  * `addressesOwnBot`), and every DM to it. `rest` is the app's, for looking a thread's parent up. Bots' and webhooks'
  * messages as routeMessage's: with `hearBots`, never its own, within hear-bots.ts's limits.
  */
@@ -330,7 +333,7 @@ export async function routeAppMessage(
     author = await botAuthor(directory, message, async () => camelUsers.includes(message.author.id) || (await directory.camelSender(message.webhook_id ?? message.author.id)), options.wait);
     if (!author || author.camelBot === bot.id || !hearsBots(manifest, author)) return [];
   }
-  const mentionsBot = await appMessageFor(directory, bot, appUserId, message, threads, rest, appName);
+  const mentionsBot = await appMessageFor(directory, bot, appUserId, message, threads, rest, appName, options.roles);
   if (mentionsBot === null) return [];
   const parent = message.guild_id && threads ? await threads.parentOf(message.channel_id, null) : null;
   const event: MessageEvent = {
@@ -347,7 +350,7 @@ export async function routeAppMessage(
 }
 
 /** Whether a bring-your-own app's bot sees a message: null if not, else whether it addresses the bot (`mentionsBot`). */
-async function appMessageFor(directory: BotDirectory, bot: BotProfile, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap, rest?: DiscordRest, appName?: string): Promise<boolean | null> {
+async function appMessageFor(directory: BotDirectory, bot: BotProfile, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap, rest?: DiscordRest, appName?: string, roles?: BotRoles): Promise<boolean | null> {
   if (!message.guild_id) return true;
   const binding = await directory.binding(bot.id, message.guild_id);
   // Every channel by the install (a voice bot), not its owner: no messages until its owner picks channels.
@@ -355,7 +358,7 @@ async function appMessageFor(directory: BotDirectory, bot: BotProfile, appUserId
   const mentioned =
     (message.mentions ?? []).some((u) => u.id === appUserId) || message.content.includes(`<@${appUserId}>`) || message.content.includes(`<@!${appUserId}>`);
   const replied = message.referenced_message?.author?.id === appUserId;
-  if (mentioned || replied || addressesOwnBot(bot, message.content, appName)) return true;
+  if (mentioned || replied || addressesOwnBot(bot, message.content, appName) || (await roles?.mentioned(message, appUserId, rest))) return true;
   if (!binding) return null;
   if (hears(binding, message.channel_id)) return false;
   if (!binding.channels.length) return null;

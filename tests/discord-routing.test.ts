@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BindingConflict, MemoryBotDirectory, checkCollision } from "../src/discord/directory.ts";
+import { BotRoles } from "../src/discord/bot-roles.ts";
 import { BUILDER, CAMEL, dmRoute, routeAppMessage, routeMessage } from "../src/discord/messages.ts";
 import type { RawMessage } from "../src/discord/api.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
@@ -418,4 +419,158 @@ test("a bot whose manifest takes only messages addressed to it gets those, and n
   // "all", the default: every message it sees.
   await d.setManifest("rex1", { messageEvents: "all" });
   assert.deepEqual(marks(await routeMessage(d, APP_USER, message("hello all", { channel_id: GENERAL }))), ["mochi1", "rex1"]);
+});
+
+const OWN_USER = "700000000000000001";
+const OWN_ROLE = "800000000000000001";
+const SHARED_ROLE = "800000000000000002";
+const MODS = "800000000000000003";
+const NAMED_LIKE_BOT = "800000000000000004";
+const OTHER_BOT_ROLE = "800000000000000005";
+const SERVER_ROLES = [
+  { id: OWN_ROLE, name: "pebble", managed: true, tags: { bot_id: OWN_USER } },
+  { id: SHARED_ROLE, name: "camelBot", managed: true, tags: { bot_id: APP_USER } },
+  { id: MODS, name: "mods" },
+  { id: NAMED_LIKE_BOT, name: "pebble" },
+  { id: OTHER_BOT_ROLE, name: "someone", managed: true, tags: { bot_id: "700000000000000002" } },
+];
+const rolesPath = `/guilds/${GUILD}/roles`;
+
+/** `run` with a fake Discord listing SERVER_ROLES, and what it asked. */
+async function withRoles(run: (roles: BotRoles, rest: DiscordRest, fake: FakeRest) => Promise<void>) {
+  const fake = await new FakeRest().start();
+  fake.handler = req => req.path === rolesPath ? { body: SERVER_ROLES } : undefined;
+  const rest = new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 });
+  try { await run(new BotRoles({ rest }), rest, fake); } finally { await fake.stop(); }
+}
+const roleMention = (role: string, text = "hi", extra: Partial<RawMessage> = {}) => message(`<@&${role}> ${text}`, { mention_roles: [role], ...extra });
+
+async function ownBot(d: MemoryBotDirectory) {
+  await d.upsertBot({ id: "pebble1", name: "pebble" });
+  await d.setApp("pebble1", OWN_USER);
+  await d.bind("pebble1", GUILD, [GENERAL]);
+  return (await d.bot("pebble1"))!;
+}
+
+test("own app: a mention of the app's own role addresses its bot, wherever it is; another role, or one with its name, doesn't", async () => {
+  await withRoles(async (roles, rest) => {
+    const d = await directory();
+    const bot = await ownBot(d);
+    const seen = async (m: RawMessage) => (await routeAppMessage(d, bot, OWN_USER, m, undefined, rest, undefined, { roles })).map(e => e.message.mentionsBot);
+    assert.deepEqual(await seen(roleMention(OWN_ROLE)), [true], "not in its channels");
+    assert.deepEqual(await seen(roleMention(OWN_ROLE, "hi", { channel_id: GENERAL })), [true], "in its channel");
+    assert.deepEqual(await seen(roleMention(MODS)), [], "another role");
+    assert.deepEqual(await seen(roleMention(MODS, "hi", { channel_id: GENERAL })), [false], "another role, in its channel");
+    assert.deepEqual(await seen(roleMention(NAMED_LIKE_BOT)), [], "a role of its name no bot owns");
+    assert.deepEqual(await seen(roleMention(OTHER_BOT_ROLE)), [], "another bot's role");
+    assert.deepEqual(await seen(roleMention(SHARED_ROLE)), [], "the shared app's role");
+    // One of several it mentions is enough.
+    assert.deepEqual(await seen(message("hi", { mention_roles: [MODS, OWN_ROLE] })), [true]);
+    // The role alone in a message's text isn't Discord saying it was mentioned (a role nobody may mention).
+    assert.deepEqual(await seen(message(`<@&${OWN_ROLE}> hi`)), []);
+  });
+});
+
+test("after a leading role mention, a bot's name and prefix still address it", async () => {
+  await withRoles(async (roles, rest) => {
+    const d = await directory();
+    const bot = { ...await ownBot(d), prefix: "p!" };
+    const seen = async (m: RawMessage) => (await routeAppMessage(d, bot, OWN_USER, m, undefined, rest, "Pebble Bot", { roles })).map(e => e.message.mentionsBot);
+    for (const text of ["pebble, roll", "Pebble Bot: roll", "p!roll"]) assert.deepEqual(await seen(roleMention(MODS, text)), [true], text);
+    assert.deepEqual(await routeMessage(d, APP_USER, message(`<@&${MODS}> rex roll`)).then(bots), ["rex1*"], "shared");
+    assert.deepEqual(await routeMessage(d, APP_USER, message(`<@&${MODS}> r!roll`)).then(bots), ["rex1*"], "shared, a prefix");
+  });
+});
+
+test("role lookups: none for a message without role mentions, and one for all of a server's roles", async () => {
+  await withRoles(async (roles, rest, fake) => {
+    const d = await directory();
+    const bot = await ownBot(d);
+    const own = (m: RawMessage) => routeAppMessage(d, bot, OWN_USER, m, undefined, rest, undefined, { roles });
+    await own(message("hi", { channel_id: GENERAL }));
+    await own(message(`<@${OWN_USER}> hi`, { mention_roles: [] }));
+    await routeMessage(d, APP_USER, message("hi", { channel_id: GENERAL }), undefined, { roles });
+    assert.equal(fake.requests.length, 0);
+    // Decided already, by its mention or its name: no lookup either.
+    await own(roleMention(MODS, "hi", { content: `<@${OWN_USER}> hi` }));
+    await routeMessage(d, APP_USER, message("rex roll", { mention_roles: [MODS] }), undefined, { roles });
+    assert.equal(fake.requests.length, 0);
+    await Promise.all([own(roleMention(OWN_ROLE)), own(roleMention(MODS))]);
+    assert.equal(fake.requests.length, 1, "together, one lookup");
+    await own(roleMention(OWN_ROLE));
+    await own(roleMention(NAMED_LIKE_BOT));
+    await routeMessage(d, APP_USER, roleMention(SHARED_ROLE), undefined, { roles });
+    assert.equal(fake.requests.length, 1, "known since");
+    assert.deepEqual(fake.requests.map(r => [r.method, r.path]), [["GET", rolesPath]]);
+    // A role made since is looked up.
+    await own(roleMention("800000000000000099"));
+    assert.equal(fake.requests.length, 2);
+  });
+});
+
+test("a failed role lookup is as if the role wasn't mentioned: the message still routes, and the next one asks again", async () => {
+  await withRoles(async (roles, rest, fake) => {
+    const d = await directory();
+    const bot = await ownBot(d);
+    const errors: unknown[] = [];
+    const logged = console.error;
+    console.error = line => { errors.push(line); };
+    try {
+      fake.handler = () => ({ status: 403, body: { message: "Missing Access", code: 50001 } });
+      const own = (m: RawMessage) => routeAppMessage(d, bot, OWN_USER, m, undefined, rest, undefined, { roles });
+      assert.deepEqual(await own(roleMention(OWN_ROLE)), [], "not in its channel: not addressed, as before");
+      assert.deepEqual((await own(roleMention(OWN_ROLE, "hi", { channel_id: GENERAL }))).map(e => e.message.mentionsBot), [false], "in its channel: it still gets it");
+      assert.deepEqual(marks(await routeMessage(d, APP_USER, roleMention(SHARED_ROLE, "hi", { channel_id: GENERAL }), undefined, { roles })), ["mochi1"]);
+      fake.handler = () => ({ body: { not: "a list" } });
+      assert.deepEqual(await own(roleMention(OWN_ROLE)), [], "an odd answer too");
+      fake.handler = req => req.path === rolesPath ? { body: SERVER_ROLES } : undefined;
+      assert.deepEqual((await own(roleMention(OWN_ROLE))).map(e => e.message.mentionsBot), [true], "not remembered");
+      assert.equal(errors.length, 4);
+      assert.doesNotMatch(String(errors[0]), /hi/);
+    } finally { console.error = logged; }
+  });
+});
+
+test("shared app: a mention of its role routes as a bare @mention does, and no other role does", async () => {
+  await withRoles(async (roles) => {
+    const d = await directory();
+    const route = (m: RawMessage) => routeMessage(d, APP_USER, m, undefined, { roles });
+    const role = (channel: string, text = "hi", extra: Partial<RawMessage> = {}) => roleMention(SHARED_ROLE, text, { channel_id: channel, ...extra });
+    // As each of the bare mention's cases, side by side.
+    const same = async (channel: string, text?: string, extra?: Partial<RawMessage>) =>
+      assert.deepEqual(marks(await route(role(channel, text, extra))), marks(await routeMessage(d, APP_USER, mentionIn(channel, text, extra))), `${channel} ${text}`);
+    await same(GENERAL);
+    await same(OTHER);
+    await d.bind("rex1", GUILD, [GAMES, GENERAL]);
+    await same(GENERAL);
+    assert.deepEqual(marks(await route(role(GENERAL))), ["mochi1*", "rex1-"], "the first added");
+    await d.recordSent("rex1", GENERAL, snowflake());
+    await same(GENERAL);
+    assert.deepEqual(marks(await route(role(GENERAL))), ["mochi1-", "rex1*"], "the last to send");
+    await same(GENERAL, "mochi, roll");
+    assert.deepEqual(marks(await route(role(GENERAL, "mochi, roll"))), ["mochi1*", "rex1-"], "a bot named comes first");
+    const sent = snowflake();
+    await d.recordSent("mochi1", GENERAL, sent);
+    assert.deepEqual(marks(await route(role(GENERAL, "hi", { message_reference: { message_id: sent } }))), ["mochi1*", "rex1-"], "a reply stays the reply's");
+    // Only a bot that answers messages; a bot's own message reaches none without hearBots.
+    d.setHandlers("mochi1", ["command"]);
+    assert.deepEqual(marks(await route(role(GENERAL))), ["rex1*"]);
+    d.setHandlers("mochi1", null);
+    assert.deepEqual(await route(role(GENERAL, "hi", { author: { id: "300000000000000009", username: "b", bot: true } })), []);
+    // Someone else's role, a role named as a bot, an own app's role: nobody's addressed; its channel's bots see it plainly.
+    // mochi, the last to send, is the one its own role mention picks.
+    await d.setManifest("mochi1", { messageEvents: "addressed" });
+    for (const other of [MODS, NAMED_LIKE_BOT, OWN_ROLE]) assert.deepEqual(marks(await route(roleMention(other, "hi", { channel_id: GENERAL }))), ["rex1"], other);
+    assert.deepEqual(marks(await route(role(GENERAL))), ["mochi1*", "rex1-"]);
+    assert.deepEqual(await route(roleMention(MODS, "hi", { channel_id: OTHER })), []);
+  });
+});
+
+test("shared app: a bot that takes only addressed messages gets one its bare role mention picked", async () => {
+  await withRoles(async (roles) => {
+    const d = await directory();
+    await d.setManifest("mochi1", { messageEvents: "addressed" });
+    assert.deepEqual(marks(await routeMessage(d, APP_USER, roleMention(SHARED_ROLE, "hi", { channel_id: GENERAL }), undefined, { roles })), ["mochi1*"]);
+    assert.deepEqual(await routeMessage(d, APP_USER, roleMention(MODS, "hi", { channel_id: GENERAL }), undefined, { roles }), []);
+  });
 });

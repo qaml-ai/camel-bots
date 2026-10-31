@@ -1,8 +1,8 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Check, CircleCheck, ExternalLink, Gift, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { Me, Referrals } from "@/api";
+import { api, type Me, type Referrals } from "@/api";
 import { keys, useMe, useReferrals } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -23,7 +23,7 @@ const ASK_FOR_MS = 15 * 60_000;
 
 /**
  * The paywall: what to buy and how to get credits free, on one screen, mounted once for the whole app (lib/paywall.ts
- * says when it opens). Buying happens in Discord's store, in a new tab (docs/paid-credits.md, "Where people buy"). The
+ * says when it opens). Buying happens in Discord, through a DM on phones or the store (docs/paid-credits.md). The
  * dialog stays open behind it, and says so as soon as the credits arrive. No timers, no fake scarcity, no second offer on
  * the way out: many of these people are young, and all of it is true whenever they read it.
  */
@@ -57,11 +57,16 @@ export function PaywallDialog() {
 function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
   const client = useQueryClient();
   const credits = me.credits;
+  const [phone] = useState(() => window.matchMedia("(pointer: coarse)").matches);
+  // A real link must be ready before the tap for iOS to open Discord. Opening the channel sends no message.
+  const buyLink = useQuery({ queryKey: keys.buyLink(me.id), queryFn: () => api.buyLink(), enabled: phone && !!credits, retry: false, staleTime: 60 * 60_000 });
+  const [failedProduct, setFailedProduct] = useState<CreditProduct | null>(null);
+  const dmUrl = phone && !failedProduct ? buyLink.data?.url ?? null : null;
   const referrals = useReferrals(me.referrals === true).data;
   const invites = referrals?.enabled ? referrals : null;
 
-  // Waiting on Discord's tab: what they held when they left for it, and what they hold once more arrives.
-  const [left, setLeft] = useState<{ balance: number | null; plan: boolean } | null>(null);
+  // Waiting on Discord: what they held when they left for it, and what they hold once more arrives.
+  const [left, setLeft] = useState<{ balance: number | null; plan: boolean; dm: boolean } | null>(null);
   const [arrived, setArrived] = useState<number | null>(null);
   useEffect(() => {
     if (!left) return;
@@ -90,11 +95,12 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
   const buy = (product: CreditProduct) => {
     tellPaywall("buy", trigger, product);
     // Only from a balance we could read: nothing to compare with otherwise.
-    if (credits && credits.balance !== null) setLeft({ balance: credits.balance, plan: !!credits.plan });
+    if (credits && credits.balance !== null) setLeft({ balance: credits.balance, plan: !!credits.plan, dm: !!dmUrl });
+    if (dmUrl) void api.buyDm(product).catch(() => setFailedProduct(product));
   };
   const giftFirst = trigger === "gift";
   const canInvite = !!invites?.eligible && !!invites.link;
-  const buying = credits ? <Buying credits={credits} trigger={trigger} waiting={!!left} onBuy={buy} /> : null;
+  const buying = credits ? <Buying credits={credits} trigger={trigger} waiting={!!left} waitingDm={!!left?.dm} dmUrl={dmUrl} failedProduct={failedProduct} onBuy={buy} /> : null;
   const inviting = invites ? <Inviting invites={invites} trigger={trigger} withHeading={!giftFirst} /> : null;
   const words = giftFirst || trigger === "referrals" ? null : PAYWALL_WORDS[trigger];
   const held = credits ? [creditsLineWhenAny(credits), planLine(credits)].filter(Boolean).join(" ") : "";
@@ -138,20 +144,29 @@ function Divider({ children }: { children: string }) {
   );
 }
 
-function Buying({ credits, trigger, waiting, onBuy }: { credits: NonNullable<Me["credits"]>; trigger: PaywallTrigger; waiting: boolean; onBuy: (product: CreditProduct) => void }) {
+function Buying({ credits, trigger, waiting, waitingDm, dmUrl, failedProduct, onBuy }: { credits: NonNullable<Me["credits"]>; trigger: PaywallTrigger; waiting: boolean; waitingDm: boolean; dmUrl: string | null; failedProduct: CreditProduct | null; onBuy: (product: CreditProduct) => void }) {
   const { cards, more } = paywallOffers(trigger, !!credits.plan);
-  const link = (product: CreditProduct) => credits.products?.[product] ?? credits.store;
+  const storeLink = (product: CreditProduct) => credits.products?.[product] ?? credits.store;
+  const link = (product: CreditProduct) => dmUrl ?? storeLink(product);
+  const external = dmUrl ? {} : { target: "_blank", rel: "noreferrer" };
   return (
     <section aria-label="Buy credits" className="grid gap-2.5">
-      {waiting ? (
+      {failedProduct ? (
+        <p role="alert" className="text-[13px] text-dc-red-text">
+          camelBot couldn't message you.{" "}
+          <a href={storeLink(failedProduct)} target="_blank" rel="noreferrer" onClick={() => onBuy(failedProduct)} className="text-dc-link hover:underline">
+            Buy in Discord's store
+          </a>
+        </p>
+      ) : waiting ? (
         <p role="status" className="flex items-center gap-2 rounded-md bg-dc-embed px-3 py-2 text-[13px] text-dc-text">
           <LoaderCircle aria-hidden className="size-4 flex-none animate-spin text-muted-foreground" />
-          Finish in Discord's tab. Your credits show up here a few seconds after you pay.
+          {waitingDm ? "Finish in Discord. Your credits show up here a few seconds after you pay." : "Finish in Discord's tab. Your credits show up here a few seconds after you pay."}
         </p>
       ) : null}
       <div className="grid gap-2.5 sm:grid-cols-2">
         {cards.map((offer, index) => (
-          <OfferCard key={offer.product} offer={offer} lead={index === 0} href={link(offer.product)} onBuy={onBuy} />
+          <OfferCard key={offer.product} offer={offer} lead={index === 0} href={link(offer.product)} dm={!!dmUrl} onBuy={onBuy} />
         ))}
       </div>
       <p className="text-[13px] text-muted-foreground">
@@ -159,20 +174,20 @@ function Buying({ credits, trigger, waiting, onBuy }: { credits: NonNullable<Me[
         {more.map((offer, index) => (
           <span key={offer.product}>
             {index ? " · " : null}
-            <a href={link(offer.product)} target="_blank" rel="noreferrer" onClick={() => onBuy(offer.product)} className="text-dc-link hover:underline">
+            <a href={link(offer.product)} {...external} onClick={() => onBuy(offer.product)} className="text-dc-link hover:underline">
               {offer.name} for {offer.price}
             </a>
           </span>
         ))}
       </p>
       <p className="text-xs text-muted-foreground">
-        You'll pay in Discord's store, in a new tab. Discord shows your final price and any tax first.
+        {dmUrl ? "camelBot sends you a buy button in Discord. Discord shows your final price and any tax first." : "You'll pay in Discord's store, in a new tab. Discord shows your final price and any tax first."}
       </p>
     </section>
   );
 }
 
-function OfferCard({ offer, lead, href, onBuy }: { offer: Offer; lead: boolean; href: string; onBuy: (product: CreditProduct) => void }) {
+function OfferCard({ offer, lead, href, dm, onBuy }: { offer: Offer; lead: boolean; href: string; dm: boolean; onBuy: (product: CreditProduct) => void }) {
   return (
     <article className={cn("flex flex-col gap-2 rounded-lg border bg-card p-3.5", lead ? "border-brand" : "border-input")}>
       <div className="flex items-center justify-between gap-2">
@@ -191,7 +206,7 @@ function OfferCard({ offer, lead, href, onBuy }: { offer: Offer; lead: boolean; 
         ))}
       </ul>
       <Button asChild variant={lead ? "blurple" : "grey"} className="mt-1 w-full">
-        <a href={href} target="_blank" rel="noreferrer" onClick={() => onBuy(offer.product)}>
+        <a href={href} {...(dm ? {} : { target: "_blank", rel: "noreferrer" })} onClick={() => onBuy(offer.product)}>
           {offer.button}
           <ExternalLink aria-hidden />
         </a>

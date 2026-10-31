@@ -2,13 +2,16 @@ import type { Referrals } from "../app/referrals.ts";
 import type { z } from "zod";
 import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
-import { installPage } from "./install-page.ts";
+import { addLinkPreview, installPage, isDiscordPreview } from "./install-page.ts";
 import type { RobloxLinkClaim, RobloxLinkPages } from "./roblox-link.ts";
 import { AuthorizationError, type AuthorizeClaim, type BotAuthorizations } from "../discord/authorizations.ts";
-import { avatarUrl } from "../discord/api.ts";
+import { avatarUrl, ComponentType } from "../discord/api.ts";
+import { openDm } from "../discord/dm-chat.ts";
+import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
+import { dmUnreachable, ownerNoticeDm } from "../ops/owner-notices.ts";
 import type { AuthorizedEvent } from "../types.ts";
 import { voiceChecklist } from "../shared/next-steps.ts";
-import { SigninError, type Auth, type Session, type SignedIn, type SigninStart } from "./auth.ts";
+import { SigninError, type Auth, type Session, type SignedIn, type SigninStart, type SigninTo } from "./auth.ts";
 import { FINISH_SIGNIN_PATH, finishSigninPage } from "./finish-signin.ts";
 import { browserOf } from "../ops/browser.ts";
 import type { Bots } from "./bots.ts";
@@ -23,7 +26,7 @@ import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
 import { CREDIT_PRODUCTS, type CreditProduct } from "../shared/paywall.ts";
-import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
+import { buyDmText, premiumButton, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { connectionLost, retrying, type Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
@@ -79,6 +82,8 @@ export interface ApiConfig {
    * the store's link (the account menu), and the MCP app says where credits are bought. Absent, /api/me has no credits.
    */
   paidCredits?: PaidCredits;
+  /** The shared camel app's REST client for the paywall's buy DMs; absent, buying uses store links. */
+  buyRest?: DiscordRest;
   referrals?: Referrals;
 }
 
@@ -194,6 +199,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const team = new Set(config.ops?.team ?? []);
   /** Public invite lookups, per client per minute. */
   const referralLookups = new ClientLimit(30);
+  /** Buy DMs, per signed-in account per minute. Opening the DM alone sends nothing. */
+  const buyDms = new ClientLimit(6);
+  const buyDmFailed = (user: string, error: unknown) => console.error(JSON.stringify({ type: "buy_dm_failed", user,
+    ...(error instanceof DiscordApiError ? { status: error.status, code: error.code } : {}) }));
   /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
   const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT);
   const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
@@ -259,8 +268,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return withCookies(new Response(null, { status, headers: { location, "set-cookie": signed.cookie } }), set);
   };
   /** A sign-in that failed: home, saying why (`/?signinError=<code>`). What fails after saving (the idea's bot) is save's. */
-  const signinFailedTo = (error: unknown, ref: string | null, status: 302 | 303, set: Array<string | null>) => {
-    const failure = SigninError.of(error, "save", ref);
+  const signinFailedTo = (error: unknown, ref: string | null, to: SigninTo | null, status: 302 | 303, set: Array<string | null>) => {
+    const failure = SigninError.of(error, "save", ref, to);
     auth.signinFailed(failure);
     return withCookies(new Response(null, { status, headers: { location: `/?signinError=${encodeURIComponent(failure.code)}` } }), set);
   };
@@ -268,7 +277,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // another browser; or signin_failed, with the step it failed at), so a drop in sign-ups can be told from sign-ins
   // failing.
   route("GET", "/auth/discord/callback", async request => {
-    let ref: string | null = null;
+    let ref: string | null = null, to: SigninTo | null = null;
     const url = new URL(request.url), cleared = auth.startCookieCleared(url, request);
     try {
       const finished = await auth.finish(url, request);
@@ -278,16 +287,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         return withCookies(finishSigninPage(finished), [cleared]);
       }
       ref = finished.ref;
+      to = finished.path.to;
       return await signedInto(finished, 302, [cleared]);
     } catch (error) {
-      return signinFailedTo(error, ref, 302, [cleared]);
+      return signinFailedTo(error, ref, to, 302, [cleared]);
     }
   });
   // The held sign-in's page's form (src/api/finish-signin.ts). A page's own form can't send X-Requested-With, so this
   // checks it came from this site itself: its Origin, or without one Sec-Fetch-Site same-origin. Its hold must be this
   // browser's (Auth.confirm). Finish signs in, Cancel goes home signed out as before.
   route("POST", FINISH_SIGNIN_PATH, async request => {
-    let ref: string | null = null;
+    let ref: string | null = null, to: SigninTo | null = null;
     const cleared = auth.holdCookieCleared(request), from = request.headers.get("origin");
     try {
       if (from === null ? request.headers.get("sec-fetch-site") !== "same-origin" : from !== origin) {
@@ -296,9 +306,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const signed = await auth.confirm(request, new URLSearchParams(await request.text()));
       if (!signed) return withCookies(new Response(null, { status: 303, headers: { location: "/" } }), [cleared]);
       ref = signed.ref;
+      to = signed.path.to;
       return await signedInto(signed, 303, [cleared]);
     } catch (error) {
-      return signinFailedTo(error, ref, 303, [cleared]);
+      return signinFailedTo(error, ref, to, 303, [cleared]);
     }
   });
   route("POST", "/auth/logout", async request => new Response(null, { status: 204, headers: { "set-cookie": await auth.logout(request) } }));
@@ -581,12 +592,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
 
   // One click to Discord's one screen for a bot (from a DM, or a card in the chat): signed out, sign in and come back;
-  // a bot under its own app without a client secret goes to its page, which picks the channel.
+  // a bot under its own app without a client secret goes to its page, which picks the channel. Discord fetching the
+  // link for a preview gets the preview, with no sign-in begun: it fetches every link in a DM, even one that shows none.
   route("GET", "/bots/:id/add", async (request, params, context) => {
     const url = new URL(request.url);
     const go = (location: string) => new Response(null, { status: 302, headers: { location } });
     const step = (stage: string, fields: Record<string, unknown> = {}) => console.log(JSON.stringify({ type: "install_link", stage, bot: params.id, ...fields }));
     if (!context.session) {
+      if (isDiscordPreview(request.headers.get("user-agent"))) return addLinkPreview(config.discord.clientId);
       step("signin");
       return go(`/auth/discord?next=${encodeURIComponent(url.pathname + url.search)}`);
     }
@@ -752,6 +765,35 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   // The user.
   route("GET", "/api/me", async (_request, _params, context) => meOf(signedIn(context).user));
+  route("GET", "/api/me/buy-link", async (_request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!config.paidCredits || !config.buyRest) return ok(S.BuyLink, { url: null });
+    try {
+      const channel = await openDm(config.buyRest, user.id);
+      return ok(S.BuyLink, { url: `https://discord.com/channels/@me/${channel}` });
+    } catch (error) {
+      buyDmFailed(user.id, error);
+      return ok(S.BuyLink, { url: null });
+    }
+  });
+  route("POST", "/api/me/buy-dm", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    const { product } = await body(request, S.BuyDm);
+    const paid = config.paidCredits;
+    if (!paid || !config.buyRest) throw new ApiError(503, "credits_unavailable", "Paid credits are not configured on this server");
+    if (!buyDms.take(user.id)) throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    const text = buyDmText(product);
+    const sku = paid.skus.sku[product];
+    try {
+      await ownerNoticeDm(config.buyRest, user.id, text, [{ type: ComponentType.ACTION_ROW, components: [premiumButton(sku)] }],
+        `${text}\n\nBuy it in camelBot's store: ${storeUrl(paid.applicationId, sku)}`);
+    } catch (error) {
+      if (dmUnreachable(error)) throw new ApiError(409, "dm_closed", "camelBot couldn't message you.");
+      buyDmFailed(user.id, error);
+      throw error;
+    }
+    return ok(S.Ok, { ok: true });
+  });
   route("PATCH", "/api/me", async (request, _params, context) => {
     const { user } = signedIn(context);
     return meOf(user, await body(request, S.UpdateMe));
@@ -1299,6 +1341,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/referrals", summary: "The signed-in user's referral link, counts and display names", response: S.Referrals },
   { method: "GET", path: "/api/referrals/invite/{code}", summary: "Public invite lookup; 404 for an unknown, disabled or inactive link; 429 past 30 requests per client per minute", response: S.ReferralInvite },
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
+  { method: "GET", path: "/api/me/buy-link", summary: "The signed-in person's DM with camelBot, opened without sending a message; null while paid credits or DMs are unavailable", response: S.BuyLink },
+  { method: "POST", path: "/api/me/buy-dm", summary: "Send one product's premium buy button in the signed-in person's DM with camelBot, falling back to its store link if Discord refuses buttons; 409 dm_closed; 503 credits_unavailable; 429 rate_limited past 6 sends per account per minute", body: S.BuyDm, response: S.Ok },
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals (each only when given)", body: S.UpdateMe, response: S.Me },
   {
     method: "POST", path: "/api/me/terms", body: S.AgreeToTerms, response: S.Me,

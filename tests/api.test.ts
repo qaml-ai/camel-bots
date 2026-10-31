@@ -223,15 +223,15 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   try { badSecret = await failing(`code=refused:${refusedStart.state}&state=${refusedStart.state}`, refusedStart); }
   finally { console.error = logError; }
   // A wrong client secret, told apart from a bad code by Discord's OAuth error.
-  assert.deepEqual(badSecret, { location: "/?signinError=discord_refused", subject: "discord_refused", detail: { stage: "token", status: 401, discordError: "invalid_client" } });
+  assert.deepEqual(badSecret, { location: "/?signinError=discord_refused", subject: "discord_refused", detail: { stage: "token", status: 401, discordError: "invalid_client", to: "app" } });
   assert.deepEqual(signinLines.filter(line => line.startsWith('{"type":"signin_failed"')).map(line => JSON.parse(line)),
-    [{ type: "signin_failed", code: "discord_refused", stage: "token", status: 401, discordError: "invalid_client", ref: null }]);
+    [{ type: "signin_failed", code: "discord_refused", stage: "token", status: 401, discordError: "invalid_client", ref: null, to: "app" }]);
   const limitedStart = await startSignIn(base);
   assert.deepEqual(await failing(`code=limited:${limitedStart.state}&state=${limitedStart.state}`, limitedStart),
-    { location: "/?signinError=rate_limited", subject: "rate_limited", detail: { stage: "me", status: 429 } });
+    { location: "/?signinError=rate_limited", subject: "rate_limited", detail: { stage: "me", status: 429, to: "app" } });
   const cancelledStart = await startSignIn(base);
   assert.deepEqual(await failing(`error=access_denied&error_description=The+resource+owner+or+authorization+server+denied+the+request&state=${cancelledStart.state}`, cancelledStart),
-    { location: "/?signinError=signin_cancelled", subject: "signin_cancelled", detail: { stage: "callback", discordError: "access_denied" } });
+    { location: "/?signinError=signin_cancelled", subject: "signin_cancelled", detail: { stage: "callback", discordError: "access_denied", to: "app" } });
   assert.deepEqual(await failing("state=no-code"), { location: "/?signinError=invalid_callback", subject: "invalid_callback", detail: { stage: "callback" } });
   assert.deepEqual(await failing("code=ana:never&state=never-started"), { location: "/?signinError=signin_expired", subject: "signin_expired", detail: { stage: "state" } });
   // Older than 10 minutes: expired too.
