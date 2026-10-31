@@ -11,7 +11,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { emailCodeEmail, helpConfirmationEmail, type HelpRow } from "../src/api/help-emails.ts";
 import { escapeHtml } from "../src/api/http.ts";
-import { breakerNotice, hiddenNotice, offlineNotice, permissionNotice, placementNotice, recoveredNotice } from "../src/ops/owner-notices.ts";
+import { breakerNotice, hiddenNotice, offlineNotice, permissionNotice, placementNotice, recoveredNotice, templateUpdateNotice, type TemplateUpdateNoticeKind } from "../src/ops/owner-notices.ts";
+import { readChangelog } from "../src/templates/changelog.ts";
 import { firstUserNotice, followUpNotice } from "../src/ops/first-user-notices.ts";
 
 const args = process.argv.slice(2);
@@ -59,6 +60,11 @@ const emails: Array<{ name: string; label: string; to: string; email: { subject:
   { name: "breaker", label: "Bot's actions stopped (moderation breaker)", to: "To: the bot's owner", email: breakerNotice({ id: "b-toad", name: "trivia-toad" }, { kind: "members", max: 20, until: new Date("2026-10-13T11:12:00.000Z") }, publicUrl) },
   { name: "follow-up", label: "Day-3 follow-up (nobody else used it yet)", to: "To: the bot's owner", email: followUpNotice({ bot: { id: "b-toad", name: "trivia-toad" }, appName: null, text: "Hi, I'm trivia-toad. Here's what I can do:\n- /trivia-toad ask · Ask a trivia question", guild: { id: "1", name: "Pond Trivia Club" }, channel: { id: "2", name: "trivia-night" } }, publicUrl, `${publicUrl}/auth/tips/stop?t=example`).email },
   { name: "first-user", label: "First user besides the owner", to: "To: the bot's owner", email: firstUserNotice({ id: "b-toad", name: "trivia-toad" }, "Someone in Pond Trivia Club just used /trivia-toad ask.", "weekly leaderboards", publicUrl, `${publicUrl}/auth/tips/stop?t=example`).email },
+  ...(["applied", "blocked", "held", "manifest-changed", "draft-waiting", "failed"] as TemplateUpdateNoticeKind[]).map(kind => ({
+    name: `template-update-${kind}`, label: `Template update: ${kind}`, to: "To: the bot's owner",
+    email: templateUpdateNotice({ kind, bot: "b-toad", botName: "trivia-toad", fixes: readChangelog().entries,
+      files: ["lib/core/panel.ts", "lib/helpdesk/settings.ts", "lib/character/history.ts", "lib/character/index.ts"], from: 14, to: 15 }, publicUrl),
+  })),
 ];
 
 mkdirSync(out, { recursive: true });

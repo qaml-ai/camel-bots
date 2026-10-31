@@ -15,6 +15,14 @@ import { ownWords } from "../src/api/team-messages.ts";
 import { bundleBot, V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { Agents } from "@camelai/run";
+import { Drafts } from "../src/api/drafts.ts";
+import { draftKey } from "../src/api/builder.ts";
+import { sourceHash } from "../src/api/bots.ts";
+import { templatesVersion } from "../src/templates/changelog.ts";
+import { assembleTemplate } from "../src/templates/assemble.ts";
+import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
@@ -69,6 +77,7 @@ const node: BotsNode = await createNode({
   issueReports: { to: "support@example.com", from: "camel-bots@mail.example.com", mailer },
   ops: { token: TOKEN, watch: false },
   ownerNotices: { send: true, watch: false },
+  templateUpdates: { enabled: false },
 });
 const notices = node.ownerNotices!;
 after(async () => {
@@ -270,6 +279,55 @@ test("the dry run lists who would be told and how, and sends and writes nothing"
   assert.equal(sent.length, 0);
   assert.equal((await db.query("select count(*)::int as n from app_incidents")).rows[0].n, 0);
   assert.equal(maskEmail("someone.long@example.com"), "s******@example.com");
+});
+
+test("/ops/template-updates requires the token and shows turning on updates without writing or publishing", async () => {
+  assert.equal((await fetch(`${node.url}/ops/template-updates`)).status, 401);
+  assert.equal((await fetch(`${node.url}/ops/template-updates`, { headers: { authorization: "Bearer wrong" } })).status, 401);
+  const without = opsHandler({ db, token: TOKEN });
+  const absent = await without(new Request(`${publicUrl}/ops/template-updates`, { headers: { authorization: `Bearer ${TOKEN}` } }));
+  assert.equal(absent!.status, 404);
+  assert.deepEqual(await absent!.json(), { error: "template updates are off on this node" });
+
+  const bot = "template-dry-run";
+  const { files } = await assembleTemplate([]);
+  files["lib/core/panel.ts"] = readFileSync(new URL("fixtures/templates-v1/lib/core/panel.ts.txt", import.meta.url), "utf8");
+  await db.query("insert into discord_bots (bot, name) values ($1, 'dry-run')", [bot]);
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, USERS.ana.id]);
+  const drafts = new Drafts(db, new Agents({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch }).runtime, bot => draftKey(publicUrl, bot));
+  const volume = await drafts.volume(bot);
+  const snapshot = camelRun.snapshot(volume.id, files);
+  const seq = await drafts.restore(bot, snapshot);
+  await db.query("update app_bots set saved_hash = $2, saved_snapshot = $3, saved_seq = $4 where bot = $1", [bot, sourceHash(files), snapshot, seq]);
+  const version = await node.versions.create(bot, "export default {}", { commands: [] }, { sourceHash: sourceHash(files), snapshot });
+  await node.versions.release(bot, version.version);
+  try {
+    const counts = async () => (await db.query("select (select count(*) from template_updates) as updates, (select count(*) from bot_versions) as versions")).rows[0];
+    const before = await counts(), calls = camelRun.calls.length;
+    const response = await fetch(`${node.url}/ops/template-updates?bot=${bot}`, { headers: { authorization: `Bearer ${TOKEN}` } });
+    assert.equal(response.status, 200);
+    const body = await response.json() as any;
+    assert.equal(body.enabled, false);
+    assert.equal(body.templatesVersion, templatesVersion());
+    assert.equal(body.bots.length, 1);
+    assert.equal(body.next, null);
+    assert.equal(body.bots[0].bot, bot);
+    // The old panel has the safety fixes 4 and 5 pending, with the normal fix 6 (the time zone list) behind them: held for the owner's request.
+    assert.equal(body.bots[0].wouldDo, "notice");
+    assert.equal(body.bots[0].reasonCode, "normal_fix");
+    assert.deepEqual(body.totals, { byWouldDo: { apply: 0, notice: 1, nothing: 0 }, byReason: { normal_fix: 1 } });
+    assert.deepEqual(await counts(), before);
+    assert.ok(camelRun.calls.slice(calls).every(call => call.method === "GET"));
+    assert.equal((await node.templateUpdates!.dryRun({ bot })).bots[0].reasonCode, "auto_off");
+    assert.deepEqual(await node.templateUpdates!.sweep(), []);
+    assert.deepEqual(await counts(), before);
+    assert.equal((await fetch(`${node.url}/ops/template-updates`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}` } })).status, 405);
+  } finally {
+    await db.query("delete from bot_releases where bot = $1", [bot]);
+    await db.query("delete from bot_versions where bot = $1", [bot]);
+    await db.query("delete from app_bots where bot = $1", [bot]);
+    await db.query("delete from discord_bots where bot = $1", [bot]);
+  }
 });
 
 test("with sending off, incidents are kept and nothing is sent", async () => {

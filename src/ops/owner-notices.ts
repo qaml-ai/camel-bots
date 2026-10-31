@@ -16,6 +16,8 @@ import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "./events.ts";
 import type { FirstUserNotices, PlannedTip } from "./first-user-notices.ts";
 import { buyRow, premiumRefused, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
+import { readChangelog, type ChangelogEntry } from "../templates/changelog.ts";
+import type { UpdateRow } from "../templates/update.ts";
 
 /**
  * Telling owners their own app's bot went offline (docs/operations/owner-notices.md). Every few minutes, on whichever
@@ -413,6 +415,29 @@ export function freeAiNotice(bot: { id: string; name: string }, store: string, p
     dm: `${escapeMarkdown(words)}${invite}\n\n${stop}`,
     plainDm: `${escapeMarkdown(words)}${invite}\n\nBuy credits: ${store}\n\n${stop}`,
   };
+}
+
+export type TemplateUpdateNoticeKind = "applied" | "blocked" | "held" | "manifest-changed" | "draft-waiting" | "failed";
+
+export function templateUpdateNotice(update: {
+  kind: TemplateUpdateNoticeKind; bot: string; botName: string; fixes: ChangelogEntry[];
+  files: string[]; from: number | null; to: number | null;
+}, publicUrl: string): Notice {
+  const { kind, botName: bot, from, to } = update;
+  const sum = [...update.fixes].sort((a, b) => Number(b.kind === "safety") - Number(a.kind === "safety")).map(fix => fix.summary).join(" ");
+  const files = update.files.slice(0, 3).join(", ") + (update.files.length > 3 ? ` and ${update.files.length - 3} more` : "");
+  const subject = kind === "applied" ? `@${bot} got a safety fix` : kind === "failed" ? `We couldn't update @${bot}`
+    : kind === "draft-waiting" ? `A safety fix is ready for @${bot}` : `A safety fix is waiting for @${bot}`;
+  const words = kind === "applied"
+    ? `We updated your bot @${bot} with a safety fix. ${sum} We only changed parts of the bot you hadn't edited, checked the new version, and it is live now (version ${to}). If anything looks wrong, ask camel-builder to “undo the update on @${bot}” and it goes back to version ${from}.`
+    : kind === "blocked"
+      ? `There is a safety fix for your bot @${bot}. ${sum} We didn't apply it, because you've changed ${files}. We never overwrite your edits. Ask camel-builder to “update @${bot}” to see exactly what changes and merge it with your edits.`
+      : kind === "held" || kind === "manifest-changed"
+        ? `There is a safety fix for your bot @${bot}. ${sum} ${kind === "manifest-changed" ? "It changes what the bot is allowed to do, so we didn't apply it by ourselves." : "It comes with other updates, so we didn't apply it by ourselves."} Ask camel-builder to “update @${bot}” to see everything that changes and say yes.`
+        : kind === "draft-waiting"
+          ? `There is a safety fix for your bot @${bot}. ${sum} Your bot has work in progress (changes you haven't published, or camel-builder has it open), so we haven't touched anything. Once that's done we'll apply it, or ask camel-builder to “update @${bot}”.`
+          : `We tried to update your bot @${bot} with a safety fix, but the new version didn't pass our checks, so we left your bot exactly as it was. It keeps working as before. We've noted what went wrong and will look into it.`;
+  return problemNotice(subject, words, bot, new URL(`/bots/${update.bot}`, publicUrl).toString(), "Open bot", publicUrl);
 }
 
 /** Names and error text are plain words, not Discord links or HTML. */
@@ -944,7 +969,7 @@ export class OwnerNotices {
     const { down, opened, resolved } = await this.track();
     await pauseFailingSchedules(this.options.db);
     let sent = 0;
-    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverFreeAi() + await this.deliverTips();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverTemplateUpdates() + await this.deliverFreeAi() + await this.deliverTips();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -1254,6 +1279,54 @@ export class OwnerNotices {
     return due;
   }
 
+  /** Decisions are delivered by this poll only. One try per channel, at most ten bot notices a round. */
+  async deliverTemplateUpdates(): Promise<number> {
+    const { db, publicUrl } = this.options;
+    await db.query("update template_updates set notified_at = now() where notified_at is null and created_at < now() - interval '3 days'");
+    const { rows } = await db.query<UpdateRow & { bot_name: string; first_wait: boolean }>(`
+      select u.*, coalesce(d.name, u.bot) as bot_name,
+        not exists (select 1 from template_updates earlier where earlier.bot = u.bot and earlier.to_templates = u.to_templates
+          and earlier.mode = 'auto' and earlier.status = 'skipped' and earlier.detail->>'reasonCode' = 'draft_in_progress' and earlier.id < u.id) as first_wait
+      from template_updates u left join discord_bots d on d.bot = u.bot
+      where u.notified_at is null and u.created_at >= now() - interval '3 days' order by u.id`);
+    if (!rows.length) return 0;
+    const changelog = readChangelog();
+    let sent = 0, tried = 0;
+    for (const row of rows) {
+      const fixes = changelog.entries.filter(fix => row.fixes.includes(fix.version));
+      let kind: TemplateUpdateNoticeKind | undefined;
+      if (row.mode === "auto") {
+        if (row.status === "applied" || row.status === "failed") kind = row.status;
+        else if (row.status === "blocked" && fixes.some(fix => fix.kind === "safety")) kind = "blocked";
+        else if (row.status === "held" && fixes.some(fix => fix.kind === "safety")) {
+          if (row.detail.reasonCode === "normal_fix") kind = "held";
+          else if (row.detail.reasonCode === "manifest_changed") kind = "manifest-changed";
+        } else if (row.status === "skipped" && row.detail.reasonCode === "draft_in_progress" && row.first_wait) kind = "draft-waiting";
+      }
+      if (!kind) {
+        await db.query("update template_updates set notified_at = now() where id = $1 and notified_at is null", [row.id]);
+        continue;
+      }
+      if (tried >= 10) continue;
+      const edited = Array.isArray(row.detail.edited) ? row.detail.edited.filter((path): path is string => typeof path === "string") : row.files;
+      const due: BotNoticeDue = {
+        bot: row.bot, botName: row.bot_name, owner: row.owner, ...await this.ownerOf(row.owner),
+        firstAt: row.created_at, channels: [], permission: null, incident: row.id,
+        notice: templateUpdateNotice({ kind, bot: row.bot, botName: row.bot_name, fixes,
+          files: edited, from: row.from_version, to: row.to_version }, publicUrl),
+      };
+      sent += await this.tellAboutBot(due, "template_update");
+      const { rows: attempts } = await db.query<{ via: string; result: string; detail: string | null }>(
+        "select via, result, detail from permission_notices where kind = 'template_update' and incident = $1 and bot = $2 order by id", [row.id, row.bot]);
+      // No claim means quiet hours: leave it for a later round. An opt-out is a completed attempt.
+      if (!attempts.length) continue;
+      tried++;
+      const notice = attempts.map(attempt => `${attempt.via}: ${attempt.result}${attempt.detail ? ` (${attempt.detail})` : ""}`).join(", ");
+      await db.query("update template_updates set notified_at = now(), notice = $2 where id = $1 and notified_at is null", [row.id, notice]);
+    }
+    return sent;
+  }
+
   /** First real users' tips due now (FirstUserNotices.deliver). How many went; a failure doesn't stop the round. */
   private async deliverTips(): Promise<number> {
     if (!this.options.tips || this.options.sendTips === false) return 0;
@@ -1290,11 +1363,11 @@ export class OwnerNotices {
       const { rows: [user] } = await sql.query("select id, notify_offline from users where id = $1 for update", [owner]);
       if (!user) return [];
       due.optedOut = user.notify_offline === false;
-      if ((kind === "schedule_paused" || kind === "not_added" || kind === "alarm_dropped" || kind === FREE_AI_USED) && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
+      if ((kind === "schedule_paused" || kind === "not_added" || kind === "alarm_dropped" || kind === FREE_AI_USED || kind === "template_update") && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
       if (kind === "schedule_paused" && !(await sql.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and date_trunc('milliseconds', paused_at) = $3 and resumed_at is null", [bot, due.schedule, due.firstAt])).rowCount) return [];
-      // A free-AI notice waits on any notice in the quiet hours; it never holds up a problem notice.
-      const recent = await sql.query("select 1 from permission_notices where user_id = $1 and at > now() - make_interval(hours => $2) and ($3 or kind <> $4) limit 1",
-        [owner, PERMISSION_LIMITS.quietHours, kind === FREE_AI_USED, FREE_AI_USED]);
+      // Free-AI and template-update notices wait on any notice; neither holds up a problem notice.
+      const recent = await sql.query("select 1 from permission_notices where user_id = $1 and at > now() - make_interval(hours => $2) and ($3 or kind not in ($4, $5)) limit 1",
+        [owner, PERMISSION_LIMITS.quietHours, kind === FREE_AI_USED || kind === "template_update", FREE_AI_USED, "template_update"]);
       if (recent.rowCount) return [];
       const claims: Array<{ id: number; via: Channel }> = [];
       skipped = due.optedOut ? "opted out" : due.skip ?? null;
@@ -1327,17 +1400,17 @@ export class OwnerNotices {
   }
 
   /**
-   * What permission_notices says of a bot: whether its owner heard about any bot in `quietHours` (`lately`; a free-AI
-   * notice counts only with `freeAi`: it never holds up a problem notice), and the channels named for this notice kind
+   * What permission_notices says of a bot: whether its owner heard about any bot in `quietHours` (`lately`; free-AI
+   * and template-update notices count only with `freeAi`), and the channels named for this notice kind
    * in `channelDays`.
    */
   private async toldOf(bot: string, kind = "missing_permissions", freeAi = false): Promise<{ lately: boolean; named: string[] }> {
     const { rows: [told] } = await this.options.db.query(`
       select exists (select 1 from permission_notices n join app_bots b on b.owner = n.user_id
-        where b.bot = $1 and n.at > now() - make_interval(hours => $2) and ($5 or n.kind <> $6)) as lately,
+        where b.bot = $1 and n.at > now() - make_interval(hours => $2) and ($5 or n.kind not in ($6, $7))) as lately,
         coalesce(array_agg(distinct c) filter (where c is not null and kind = $4), '{}') as named
       from permission_notices left join lateral unnest(channels) as c on true
-      where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays, kind, freeAi, FREE_AI_USED]);
+      where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays, kind, freeAi, FREE_AI_USED, "template_update"]);
     return { lately: !!told?.lately, named: told?.named ?? [] };
   }
 

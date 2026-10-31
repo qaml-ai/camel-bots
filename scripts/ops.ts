@@ -28,6 +28,7 @@
 //   scripts/ops.ts findings [--waiting]        the watcher's open and recent findings
 //   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, or that Discord refuses its
 //                                              sends for Missing Permissions, by which channel (sends nothing)
+//   scripts/ops.ts template-updates [--bot <id>]   what automatic template fixes would do if turned on (reads only)
 //   scripts/ops.ts heal --dry [--since 3d]     self-healing candidates: failed events by bot and error kind, whether code could
 //                                              fix them, payloads captured, owner idle, and why each would not be attempted
 //   scripts/ops.ts heal --attempts [--since 7d]   self-healing attempts (HEAL_MODE=shadow): how each ended, cost, fix size
@@ -48,6 +49,7 @@ import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "nod
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { healAttemptReport, healAttemptsReport, healReport } from "../src/ops/heal-report.ts";
+import { templateUpdatesReport } from "../src/ops/template-updates-report.ts";
 
 const TOKEN_FILE = join(homedir(), ".config", "camel-bots", "ops-token");
 const SECRET_ID = "camel-bots/OPS_TOKEN";
@@ -70,6 +72,7 @@ const days = flag("days");
 const user = flag("user");
 const attempts = flag("attempts") !== undefined;
 const show = flag("show");
+const bot = flag("bot");
 const version = flag("version");
 const saved = flag("saved") !== undefined;
 const [command, ...rest] = args;
@@ -347,6 +350,18 @@ const commands: Record<string, () => Promise<void> | void> = {
       state: finding.state ?? (finding.resolvedAt ? "resolved" : "open"), class: finding.class, severity: finding.severity, check: finding.check, summary: finding.summary,
       opened: ago(finding.openedAt), seen: ago(finding.lastSeenAt), resolved: ago(finding.resolvedAt), emailed: finding.emailed,
     })), 90);
+  },
+  async "template-updates"() {
+    const result = await templateUpdatesReport(get, bot);
+    if (asJson) return void console.log(JSON.stringify(result, null, 2));
+    console.log(`Automatic template updates: ${result.enabled ? "ON" : "off"}. Templates version ${result.templatesVersion}. Showing what turning them on would do.`);
+    const { apply = 0, notice = 0, nothing = 0 } = result.totals.byWouldDo;
+    console.log(`Would apply: ${apply}; get a notice: ${notice}; nothing: ${nothing}.`);
+    for (const [reason, count] of Object.entries(result.totals.byReason)) console.log(`  ${reason}: ${count}`);
+    for (const row of result.bots) {
+      if (row.state === "current") continue;
+      console.log(`@${row.name} ${row.bot}: ${row.wouldDo}; ${row.reasonCode}; fixes ${row.pending.map((fix: any) => fix.version).join(", ") || "none"}`);
+    }
   },
   async notices() {
     const { sending, sendingTips = sending, sendingWinBack = false, notices, permissions = [], hidden = [], placement = [], schedulePauses = [], notAdded = [], freeAi, tips = [] } = await get("notices");

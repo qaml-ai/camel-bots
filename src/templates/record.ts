@@ -12,7 +12,7 @@ export interface TemplateCopy {
 export const fileHash = (content: string): string => createHash("sha256").update(content, "utf8").digest("hex");
 
 /** Record only verbatim template files that were written, including a write that stopped partway through. */
-export async function recordCopies(db: Db, bot: string, writes: Readonly<Record<string, string>>, written: readonly string[], version: number): Promise<void> {
+export async function recordCopies(db: Pick<Db, "query">, bot: string, writes: Readonly<Record<string, string>>, written: readonly string[], version: number): Promise<void> {
   const paths = [...new Set(written)].filter(path => path.startsWith("lib/") && Object.hasOwn(writes, path));
   if (!paths.length) return;
   await db.query(`

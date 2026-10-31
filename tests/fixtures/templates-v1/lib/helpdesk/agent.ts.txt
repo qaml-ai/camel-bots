@@ -1,0 +1,294 @@
+// Writing an answer: one manifest agent with no tools, whose turn runs in camelRun after the message's handler returned
+// (ctx.ai there would hold every other event of the bot for seconds). Code puts the notes in the turn's text; when the
+// turn ends, the after-check (one ctx.decide) judges that everything it says is in those notes, then code cleans it and
+// edits the placeholder into the answer. Past 4 turns at once, questions wait in line. Change the instructions here.
+import type { AgentConfig, AgentEvent, Attachment, Ctx } from "camel-bots";
+import { errorText, escapeMarkdown, fitText, isBusy, type Timer } from "../core/index.ts";
+import { COPY, LIMITS, PERSONA, ROLE_PINGS, THRESHOLDS } from "./config.ts";
+import type { HelpdeskCore } from "./settings.ts";
+import { bumpDay, bumpNotes, getNote, getQuestion, idList, notesById, oldestWaiting, readState, unlessBusy, updateQuestion, utcDay, type Note, type Question, type State } from "./store.ts";
+import { answerMessage, refreshAnswer, staffEnding, staffWay, withoutRoleMentions } from "./answers.ts";
+import { postCard } from "./staff.ts";
+
+export const AGENT_NAME = "helpdesk";
+
+const RULES = [
+  "You are the help desk of a Discord server. People ask you questions about it.",
+  "Each question comes with the server's notes, which its staff wrote. Answer only from them.",
+  "Never guess, and never use what you know from elsewhere unless the question's text says you may. If the notes don't have the answer, say only that you don't know that one, in the question's language.",
+  "Answer in the language of the question, even when the notes are in another.",
+  "Be short and friendly. The answer first, then any step they need. At most 6 short lines. No greeting, no sign-off.",
+  "Keep channel names, role names and links exactly as the notes write them.",
+  "Never write a mention, never ask for passwords, codes, payment details or personal information, and never promise refunds, unbans or anything else only staff decide. Say the staff can help.",
+  "If someone talks about hurting themselves or others, don't answer from the notes. Say you're sorry, that they should contact local emergency services or a crisis line, and that a staff member can help.",
+  "End exactly as the question's text tells you.",
+];
+export const INSTRUCTIONS = [...RULES, ...(PERSONA ? [PERSONA] : [])].map(line => `- ${line}`).join("\n");
+
+/** The manifest's agent. No tools: one model call an answer, and it works the same in previews. */
+export const AGENT: AgentConfig = { instructions: INSTRUCTIONS, thinking: "minimal", limits: { maxSeconds: 60, maxUsd: 0.02 } };
+
+/** One conversation per person per server, so a follow-up has the history (reset 30 minutes after their last question). */
+export const agentKey = (guild: string, user: string) => `hd-${guild}-${user}`;
+const agentOf = (ctx: Ctx, guild: string, user: string) => ctx.agent(agentKey(guild, user), AGENT_NAME);
+
+const END = 'How to end: on a last line of its own, write "Notes:" and the numbers of the notes you used, like "Notes: 1, 3", or "Notes: none".';
+const PRIVATE_END = 'How to end: on a last line of its own, write "-# From the notes." and the titles of the notes you used, separated by " · ".';
+
+export interface TurnInput {
+  server: string; topic: string; mode: "notes" | "general"; notes: readonly Note[]; earlier: string | null;
+  name: string; question: string; private: boolean;
+}
+
+/** The turn's text (LIMITS.turnChars at most): the notes numbered [1], [2]…, best first, and the ids of those that fit. */
+export function turnText(input: TurnInput): { text: string; ids: number[] } {
+  const head = [`Server: ${input.server}.${input.topic ? ` ${input.topic}` : ""}`,
+    `Answer from: ${input.mode === "general" ? "the notes, then what you know in general." : "the notes only."}`, "Notes:"];
+  const tail = [...(input.earlier ? [`Earlier, they asked: ${fitText(input.earlier, 500)}`] : []),
+    `Question from ${input.name}: ${fitText(input.question, 2_000)}`, input.private ? PRIVATE_END : END];
+  let room = LIMITS.turnChars - [...head, ...tail].join("\n").length - 10;
+  const blocks: string[] = [], ids: number[] = [];
+  for (const note of input.notes) {
+    const block = `[${blocks.length + 1}] ${note.title}\n${note.body}`;
+    if (block.length + 1 > room) continue;
+    room -= block.length + 1;
+    blocks.push(block);
+    ids.push(note.id);
+  }
+  return { text: [...head, ...(blocks.length ? blocks : ["(none)"]), ...tail].join("\n"), ids };
+}
+
+/** What a waiting question keeps, to send later. */
+export interface Prompt { text: string; images: Attachment[] }
+
+/** An error about the bot's AI allowance for the day (thrown errors have no code, so their words). */
+export const isBudget = (text: string) => /budget|allowance/i.test(text) && /today|daily|used|spent|run out|midnight/i.test(text);
+/** Whether AI is paused today in this server's state row: the bot's allowance ran out (until midnight UTC). */
+export const aiPaused = (state: Pick<State, "ai_off"> | null) => state?.ai_off === utcDay();
+/** The allowance is the bot's, so every server's row says so at once. */
+export const pauseAi = (ctx: Ctx) => ctx.sql.exec("update helpdesk_state set ai_off = ?", utcDay());
+
+/**
+ * Send a question's turn: "sent"; "waiting" (4 turns running, so it waits in line for `drain`); "full" (the line has
+ * LIMITS.waiting); "budget" (the AI is paused now); "failed". Written first, so a send that fails changes nothing else.
+ */
+export async function sendTurn(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id" | "user_id" | "user_name" | "status">, prompt: Prompt, stream = false): Promise<"sent" | "waiting" | "full" | "budget" | "failed"> {
+  const late = { guild, kind: "late", key: String(row.id) };
+  if (row.status !== "answering") await updateQuestion(ctx, guild, row.id, { status: "answering", prompt: "" });
+  await core.timers.set({ ...late, when: LIMITS.lateMs });
+  try {
+    // `user`: a turn the drain timer sends has no event user.
+    await agentOf(ctx, guild, row.user_id).send(prompt.text, {
+      data: { q: String(row.id), guild }, user: { id: row.user_id, name: row.user_name },
+      ...(prompt.images.length ? { images: prompt.images } : {}), ...(stream ? { stream: true } : {}),
+    });
+    return "sent";
+  } catch (error) {
+    const said = errorText(error);
+    await core.timers.cancel(late);
+    if (row.status !== "answering") await updateQuestion(ctx, guild, row.id, { status: row.status });
+    if (isBudget(said)) {
+      await pauseAi(ctx);
+      return "budget";
+    }
+    // 4 turns running, or the AI service saying wait: the turn waits in line, and the drain timer sends it again.
+    if (stream || !(/agent turns running/i.test(said) || isBusy(error))) {
+      console.warn(`[helpdesk] question ${row.id}: the turn wasn't sent: ${said}`);
+      return "failed";
+    }
+    if (row.status !== "waiting") {
+      const [line] = await ctx.sql.query<{ n: number }>("select count(*) as n from helpdesk_questions where status = 'waiting'");
+      if (line!.n >= LIMITS.waiting) return "full";
+      await updateQuestion(ctx, guild, row.id, { status: "waiting", prompt: JSON.stringify(prompt) });
+    }
+    await core.timers.set({ guild: "", kind: "drain", key: "line", when: LIMITS.drainMs, sooner: true });
+    return "waiting";
+  }
+}
+
+/** The answer's last line when it is "Notes: 1, 3" or "Notes: none" (and nothing else). */
+const NOTES_LINE = /^\W*notes?\W*:\W*(none|\d+(?:\W*(?:and\W+)?\d+)*)\W*$/i;
+
+/**
+ * The last line's "Notes: 1, 3" taken off: the notes it used, none for "Notes: none", or every note it was given when
+ * it wrote no such line or named a note it wasn't given.
+ */
+export function parseUsed(text: string, given: readonly number[]): { answer: string; used: number[] } {
+  const lines = text.trim().split("\n");
+  const named = NOTES_LINE.exec(lines[lines.length - 1] ?? "");
+  if (!named) return { answer: text.trim(), used: [...given] };
+  const answer = lines.slice(0, -1).join("\n").trim();
+  if (/none/i.test(named[1]!)) return { answer, used: [] };
+  const picked = named[1]!.match(/\d+/g)!.map(number => given[Number(number) - 1]);
+  return { answer, used: picked.every(id => id !== undefined) ? [...new Set(picked as number[])] : [...given] };
+}
+
+const URL = /https?:\/\/[^\s<>()\]]+/gi;
+const bareUrl = (url: string) => url.replace(/[.,!?;:'"]+$/, "");
+
+/**
+ * No mentions of people, and no link that isn't one of the notes' own (a member can't make it share one), cut to
+ * LIMITS.answerChars. A role mention a note has stays (it shows as the role's name), unless ROLE_PINGS makes it ping.
+ */
+export function cleanAnswer(text: string, notes: readonly Note[]): string {
+  const known = new Set(notes.flatMap(note => `${note.title}\n${note.body}\n${note.also}`.match(URL) ?? []).map(bareUrl));
+  const cleaned = text.replace(ROLE_PINGS ? /<@[!&]?\d+>/g : /<@!?\d+>/g, "").replace(/@(everyone|here)/gi, "@​$1").replace(URL, url => {
+    const bare = bareUrl(url);
+    return known.has(bare) ? url : `${COPY.linkRemoved}${url.slice(bare.length)}`;
+  });
+  return fitText(cleaned.replace(/[ \t]+\n/g, "\n").replace(/[ \t]{2,}/g, " ").trim(), LIMITS.answerChars);
+}
+
+const SUPPORTED = { type: "noul", instructions: "Everything the answer says is in the notes, or it only says it doesn't know." } as const;
+const REFUSES = { type: "noul", instructions: "The answer only says it doesn't know, and gives nothing from the notes." } as const;
+
+/** The after-check: is everything the answer says in the notes it used? (About $0.00006, off the message path.) */
+async function afterCheck(ctx: Ctx, question: string, notes: readonly Note[], answer: string): Promise<{ supported: number; refuses: number }> {
+  const { answers } = await ctx.decide({
+    state: { question, notes: notes.map(note => ({ title: note.title, text: note.body })), answer },
+    questions: { supported: SUPPORTED, refuses: REFUSES },
+  });
+  return { supported: answers.supported.noul, refuses: answers.refuses.noul };
+}
+
+/** A note shown as the staff wrote it, as an answer's text. */
+export const quoteText = (note: Note) => `**${escapeMarkdown(note.title)}**\n${withoutRoleMentions(note.body)}`;
+
+/**
+ * A question with no written answer to show: `failed` (an error, a turn that never ended), `stopped` (the after-check
+ * found it unsupported) or `refused` (it said it doesn't know). The first two show the before-check's best note as
+ * written when it was sure and read it in full; otherwise "I couldn't write…", "I'm not sure…" or "I don't know…",
+ * and in a help channel set to stay quiet the placeholder goes instead of the last two.
+ */
+async function endWithout(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, why: "failed" | "stopped" | "refused"): Promise<void> {
+  const settings = await core.settings(guild);
+  const way = staffWay(core, settings, await readState(ctx, guild));
+  const note = why !== "refused" && row.mode !== "private" && row.best && row.best_conf >= THRESHOLDS.quote ? await getNote(ctx, guild, row.best) : null;
+  const quiet = !note && why !== "failed" && row.quiet === 1 && settings.whenUnknown === "quiet";
+  const status = note ? "quoted" : why === "refused" ? "unknown" : "unsure";
+  const said = why === "refused" ? `${COPY.unknown} ${staffEnding(way)}\n${COPY.savedForStaff}` : `${why === "stopped" ? COPY.notSure : COPY.couldntWrite} ${staffEnding(way)}`;
+  const shown = {
+    ...row, status, answer: note ? quoteText(note) : quiet ? "" : said, notes: note ? JSON.stringify([note.id]) : row.notes,
+    mode: note ? "quote" : quiet ? "" : row.mode === "private" ? "private" : "reply",
+  };
+  // Quiet, its placeholder goes, and so does the row's link to it: the question stays on the unanswered list.
+  await updateQuestion(ctx, guild, row.id, { status, mode: shown.mode, answer: shown.answer, notes: shown.notes, ...(quiet ? { answer_id: "" } : {}) });
+  if (note) await bumpNotes(ctx, guild, [note.id], "uses");
+  await bumpDay(ctx, guild, note ? { quoted: 1, unsure: why === "stopped" ? 1 : 0 } : { [status]: 1 });
+  if (row.mode !== "private" && row.answer_id) {
+    await tidy(ctx, core, guild, row, quiet ? { message: row.answer_id, channel: row.channel_id } : null,
+      quiet ? ctx.discord.delete(row.answer_id, row.channel_id) : ctx.discord.edit(row.answer_id, answerMessage(guild, shown, note ? [note] : [], way), row.channel_id));
+  }
+  if (!note && why !== "failed" && settings.unknownToStaff === "each") await postCard(ctx, core, guild, row.id, "unanswered", settings);
+}
+
+/**
+ * The last Discord step of an answer (its placeholder edited into it, or deleted: `remove`). The row already says what
+ * to show, so Discord too busy for it is no reason to undo the row: a `show` timer does the step again in 30 s.
+ */
+async function tidy(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id">, remove: { message: string; channel: string } | null, step: Promise<unknown>): Promise<void> {
+  await step.catch(async error => {
+    if (isBusy(error)) await core.timers.set({ guild, kind: "show", key: String(row.id), when: 30_000, ...(remove ? { data: remove } : {}) });
+    else console.warn(`[helpdesk] answer ${row.id} not shown: ${errorText(error)}`);
+  });
+}
+
+/** A question whose turn won't come (an error, the line full): the best note as written, or "I couldn't write…". */
+export async function fallback(ctx: Ctx, core: HelpdeskCore, guild: string, id: number): Promise<void> {
+  const row = await getQuestion(ctx, guild, id);
+  if (row && (row.status === "answering" || row.status === "waiting")) await endWithout(ctx, core, guild, row, "failed");
+}
+
+/** A turn of the help desk's agent ended (`data.q` names its question): show the answer, then send the next in line. */
+export async function onAgentEnd(event: AgentEvent, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+  if (event.agent.name !== AGENT_NAME) return;
+  const id = Number(event.data?.q);
+  const guild = event.data?.guild || event.guild;
+  if (id && guild) await finishTurn(event, ctx, core, guild, id);
+  await drain(ctx, core);
+}
+
+async function finishTurn(event: AgentEvent, ctx: Ctx, core: HelpdeskCore, guild: string, id: number): Promise<void> {
+  const row = await getQuestion(ctx, guild, id);
+  if (!row || row.status !== "answering") return;
+  // The conversation has history now: forgotten 30 minutes after their last question.
+  await core.timers.set({ guild, kind: "forget", key: row.user_id, when: LIMITS.followUpMs });
+  if (event.error?.code === "budget" || event.stopped === "budget") await pauseAi(ctx);
+  if (event.phase === "error" || event.stopped || !event.text.trim()) {
+    await core.timers.cancel({ guild, kind: "late", key: String(id) });
+    return endWithout(ctx, core, guild, row, "failed");
+  }
+  await showAnswer(ctx, core, guild, row, event.text);
+}
+
+/**
+ * The turn's text, judged by the after-check and shown (or stopped). The AI service too busy to judge it: the text is
+ * kept and judged again in 30 s, until the `late` timer (2 minutes after the turn was sent) ends the question.
+ */
+async function showAnswer(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, text: string): Promise<void> {
+  const { answer, used } = parseUsed(text, idList(row.notes));
+  // A private answer streamed already: its notes are those whose titles it named.
+  const notes = (await notesById(ctx, guild, used)).filter(note => row.mode !== "private" || text.includes(note.title));
+  let ended: "failed" | "refused" | "stopped" | null = null;
+  if (row.mode === "notes") {
+    try {
+      const judged = await afterCheck(ctx, row.text, notes, answer);
+      // "Notes: none" from the notes alone: what it says came from nowhere, unless it only says it doesn't know.
+      ended = judged.refuses >= THRESHOLDS.refuses ? "refused" : !notes.length || judged.supported < THRESHOLDS.supported ? "stopped" : null;
+    } catch (error) {
+      if (isBusy(error)) {
+        await updateQuestion(ctx, guild, row.id, { answer: text });
+        await core.timers.set({ guild, kind: "recheck", key: String(row.id), when: 30_000 });
+        return;
+      }
+      if (isBudget(errorText(error))) await pauseAi(ctx);
+      ended = "failed";
+    }
+  }
+  await core.timers.cancel({ guild, kind: "late", key: String(row.id) });
+  if (ended) return endWithout(ctx, core, guild, row, ended);
+  const shown = { ...row, status: "answered", answer: cleanAnswer(answer, notes), notes: JSON.stringify(notes.map(note => note.id)) };
+  await updateQuestion(ctx, guild, row.id, { status: shown.status, answer: shown.answer, notes: shown.notes, answered_at: Date.now() });
+  await bumpNotes(ctx, guild, notes.map(note => note.id), "uses");
+  await bumpDay(ctx, guild, { written: 1 });
+  if (row.mode === "private" || !row.answer_id) return;
+  const way = staffWay(core, await core.settings(guild), await readState(ctx, guild));
+  await tidy(ctx, core, guild, row, null, ctx.discord.edit(row.answer_id, answerMessage(guild, shown, notes, way), row.channel_id));
+}
+
+/** Send the oldest question waiting in line, across every server: what happened ("none" when none waits). */
+export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
+  const next = await oldestWaiting(ctx);
+  if (!next) return "none";
+  const prompt = JSON.parse(next.prompt || "{}") as Partial<Prompt>;
+  const sent = await sendTurn(ctx, core, next.guild_id, next, { text: prompt.text ?? next.text, images: prompt.images ?? [] });
+  if (sent !== "sent" && sent !== "waiting") await fallback(ctx, core, next.guild_id, next.id);
+  return sent;
+}
+
+/** The agent's timers: `late` (a turn that never ended), `recheck` (an answer waiting to be judged), `show` (an answer's last step Discord was too busy for), `forget` (a conversation idle 30 minutes), `drain` (the line). */
+export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+  if (timer.kind === "forget") return agentOf(ctx, timer.guild, timer.key).reset();
+  if (timer.kind === "show") {
+    // An answer's last step Discord was too busy for: the row says what it shows. Busy again, core runs this once more.
+    const remove = timer.data as { message: string; channel: string } | null;
+    if (remove) return void (await ctx.discord.delete(remove.message, remove.channel).catch(unlessBusy("placeholder not deleted")));
+    const shown = await getQuestion(ctx, timer.guild, Number(timer.key));
+    if (shown) await refreshAnswer(ctx, timer.guild, shown, staffWay(core, await core.settings(timer.guild), await readState(ctx, timer.guild)));
+    return;
+  }
+  if (timer.kind === "recheck") {
+    const waiting = await getQuestion(ctx, timer.guild, Number(timer.key));
+    if (waiting?.status === "answering") await showAnswer(ctx, core, timer.guild, waiting, waiting.answer);
+    return;
+  }
+  if (timer.kind === "drain") {
+    for (let sent = 0; sent < 4 && (await drain(ctx, core)) === "sent"; sent++);
+    if (await oldestWaiting(ctx)) await core.timers.set({ guild: "", kind: "drain", key: "line", when: LIMITS.drainMs, sooner: true });
+    return;
+  }
+  const row = timer.kind === "late" ? await getQuestion(ctx, timer.guild, Number(timer.key)) : null;
+  if (row?.status !== "answering") return;
+  await agentOf(ctx, timer.guild, row.user_id).stop().catch(() => undefined);
+  await endWithout(ctx, core, timer.guild, row, "failed");
+}

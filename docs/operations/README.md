@@ -24,6 +24,7 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 | [roblox.md](roblox.md) | ctx.roblox and the Roblox link page: turning on Roblox's sign-in (its OAuth app and secrets), rate limits, what is kept |
 | [moderation-breaker.md](moderation-breaker.md) | A bot was stopped for mass bans, kicks or deletes (`moderation_breaker` finding), or the limits need changing |
 | [owner-notices.md](owner-notices.md) | Telling owners their own app's bot went offline or that Discord refuses its sends for Missing Permissions, and turning those notices on |
+| [template-updates.md](template-updates.md) | Template safety fixes: dry run, rollout, owner notices and undo |
 | [data-handling.md](data-handling.md) | What we keep of Discord message content and members' presences, where, how long, who reads it, and deletion (the Message Content and Presence intent answers) |
 | [self-heal.md](self-heal.md) | Self-healing bots: the payloads captured with failed events, the fixable-error classes, `scripts/ops.ts heal --dry`; attempts in shadow mode (`HEAL_MODE`), `heal --attempts` |
 | [byob-token-resets.md](byob-token-resets.md) | Many own apps suddenly `needs_token`: why Discord resets tokens |
@@ -173,6 +174,7 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 | `BUILDER_THINKING` | `high` | Their thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (src/api/builder.ts); unset, the model's own default |
 | `BUILDER_WEB` | unset (on) | camelRun's `web_search` and `web_fetch` for camel-builder (not its workers), and the prompt's line on them; `off` takes both out (a new definition revision, applied to live builders at once): the kill switch, set in `var.app_env` |
 | `BUILDER_TEMPLATES` | unset (on) | camel-builder's and its workers' `use_template` (templates/), `create_bot`'s `templates`, the prompts' line on them and the `templates` guide; `off` takes them all out (a new definition revision). For the builder eval's A/B ([builder-eval.md](builder-eval.md)); production leaves it unset |
+| `TEMPLATE_AUTO_UPDATES`, `TEMPLATE_AUTO_UPDATES_BATCH` | unset (off), 20 | `on` enables automatic template safety fixes; anything else is off. Batch is a positive integer per 30-minute pass. Read the [dry run and rollout](template-updates.md) first |
 | `HEAL_MODE` | `on` (since 2026-10-23; `shadow` from 2026-10-22) | Self-healing ([self-heal.md](self-heal.md), "Phase 1"): `shadow` has each bot's heal worker (camel-builder's worker model, `BUILDER_MODEL`) fix a scratch copy of live bots' failures, verifies and records them, never releasing; `on` prompts the owner's idle camel-builder in their chat using their normal builder budget, tools, publish and rollback (phase 1b); `off` attempts nothing; anything else stops the node |
 | `SMOKE_BOT` | mochi (`b38b998981b759286`; pippy until it was deleted on 2026-10-28) | The bot the post-deploy smoke runs on ("Deploys" above; [staged-rollouts.md](staged-rollouts.md), "The smoke bot") |
 

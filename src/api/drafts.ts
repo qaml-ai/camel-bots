@@ -1,4 +1,6 @@
 import { Project, type AgentRuntime, type ProjectFile, type VolumeHandle } from "@camelai/run";
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { Db } from "../db.ts";
 import { BUNDLE_LIMITS } from "../runtime/index.ts";
 import { ENTRY, filePath, sourceHash, TEMPLATE } from "./bots.ts";
@@ -8,7 +10,7 @@ import { ApiError } from "./http.ts";
  * A snapshot made from `files` (camelRun writes them as its own, never touching the live volume), pinned and labelled
  * when asked.
  */
-function withFiles(name: string, files: Record<string, string>, options: { pinned?: boolean; labels?: Record<string, string> }) {
+function withFiles(name: string, files: Record<string, string | Uint8Array>, options: { pinned?: boolean; labels?: Record<string, string> }) {
   return { name, files: Object.fromEntries(Object.entries(files).map(([path, content]) => [`/${path}`, content])), ...options };
 }
 
@@ -187,6 +189,19 @@ export class Drafts {
     return row?.snapshot ? this.snapshotFiles(row.draft_volume, row.snapshot) : null;
   }
 
+  /** Saved and released contents, including files draftOf leaves out. Equal copies may have different snapshot ids. */
+  async savedMatchesVersion(bot: string, version: number): Promise<boolean> {
+    const { rows: [row] } = await this.db.query(`select b.draft_volume, b.saved_snapshot, v.snapshot
+      from app_bots b join bot_versions v using (bot) where b.bot = $1 and v.version = $2`, [bot, version]);
+    if (!row?.saved_snapshot || !row.snapshot) return false;
+    if (row.saved_snapshot === row.snapshot) return true;
+    const volume = this.runtime.volume(row.draft_volume);
+    const hashes = async (snapshot: string) => Object.fromEntries(
+      (await reach(() => volume.readAll({ snapshot }))).files.map(file => [file.path, file.sha256]));
+    const [saved, released] = await Promise.all([hashes(row.saved_snapshot), hashes(row.snapshot)]);
+    return isDeepStrictEqual(saved, released);
+  }
+
   /** Each version's paths, for the versions given that have a snapshot; a version whose listing failed is left out. */
   async versionPaths(bot: string, versions: number[]): Promise<Map<number, string[]>> {
     const { rows } = await this.db.query(
@@ -201,15 +216,31 @@ export class Drafts {
   /**
    * Pin the saved snapshot read for a release. Sending its files again can exceed the SDK's transport limit even
    * within BUNDLE_LIMITS. The immutable snapshot already holds exactly what was checked; the live draft may differ.
-   * Without a saved snapshot (the template), make one from the checked files. The label names its latest release.
+   * Without a saved snapshot (the template), make one from the checked files. A base snapshot keeps every file,
+   * including scratch files and bytes draftOf leaves out, with the supplied files overriding it.
    */
-  async pinRelease(bot: string, version: number, files: Record<string, string>, savedSnapshot?: string | null): Promise<string> {
+  async pinRelease(bot: string, version: number, files: Record<string, string>, savedSnapshot?: string | null | { baseSnapshot: string }): Promise<string> {
     const volume = await this.volume(bot);
-    if (savedSnapshot) {
+    if (typeof savedSnapshot === "string") {
       await reach(() => volume.updateSnapshot(savedSnapshot, { pinned: true, labels: { release: `v${version}` } }));
       return savedSnapshot;
     }
-    const snapshot = await reach(() => volume.snapshot(withFiles(`release:v${version}`, files, { pinned: true, labels: { release: `v${version}` } })));
+    const contents: Record<string, string | Uint8Array> = Object.create(null);
+    const overrides = { ...files };
+    if (savedSnapshot?.baseSnapshot) {
+      const base = await reach(() => volume.readAll({ snapshot: savedSnapshot.baseSnapshot }));
+      for (const file of base.files) {
+        if (file.text === undefined && file.data === undefined) throw new Error(`Snapshot file ${file.path} has no contents`);
+        const path = file.path.replace(/^\//, "");
+        const content = file.text ?? Buffer.from(file.data!, "base64");
+        // A text decoder can drop a BOM. Preserve original bytes whenever text cannot round-trip exactly.
+        contents[path] = createHash("sha256").update(content).digest("hex") === file.sha256 ? content
+          : (await reach(() => volume.read(file.path, { snapshot: savedSnapshot.baseSnapshot }))).data;
+        if (overrides[path] === file.text) delete overrides[path];
+      }
+    }
+    Object.assign(contents, overrides);
+    const snapshot = await reach(() => volume.snapshot(withFiles(`release:v${version}`, contents, { pinned: true, labels: { release: `v${version}` } })));
     return snapshot.id;
   }
 

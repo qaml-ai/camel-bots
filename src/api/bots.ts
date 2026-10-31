@@ -51,6 +51,7 @@ import { joinOptions, namedBy } from "../app/voice-options.ts";
 import type { VoiceCalls } from "../app/voice.ts";
 import { HostError, addressedOnly, userInstallUrl } from "../discord/index.ts";
 import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
+import { sizeProblems } from "../templates/assemble.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
@@ -271,6 +272,28 @@ export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 
 /** A draft's code: its files but its notes. */
 const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+
+/** New manifest values, including entries added to lists and nested settings. Manifests are stored as JSON. */
+function manifestChanges(before: BotManifest, manifest: BotManifest) {
+  const after = JSON.parse(JSON.stringify(manifest)) as BotManifest;
+  function added(before: unknown, after: unknown): unknown {
+    if (isDeepStrictEqual(before, after)) return undefined;
+    if (Array.isArray(after)) {
+      const entries = after.filter(entry => !Array.isArray(before) || !before.some(old => isDeepStrictEqual(old, entry)));
+      return entries.length ? entries : undefined;
+    }
+    if (after && typeof after === "object") {
+      if (before === undefined) return after;
+      const entries = Object.entries(after).flatMap(([key, value]) => {
+        const change = added(before && typeof before === "object" ? (before as Record<string, unknown>)[key] : undefined, value);
+        return change === undefined ? [] : [[key, change]];
+      });
+      return entries.length ? Object.fromEntries(entries) : undefined;
+    }
+    return after;
+  }
+  return { changed: !isDeepStrictEqual(before, after), added: (added(before, after) ?? {}) as Record<string, unknown> };
+}
 
 /** What a member, role, mentionable or channel option or select picks from in the test server. */
 type PickKind = "user" | "role" | "mentionable" | "channel";
@@ -2156,21 +2179,9 @@ export class Bots {
         const reason = await this.checkHealPublish(bot, healBase, saved.files);
         if (reason) throw new Error(reason);
       }
-      const sources = codeOf(saved.files);
-      const bundled = await this.bundle(bot, sources);
-      // Typechecked once it bundles, as check does.
-      const problems = bundled.ok ? await this.types(sources) : bundled.problems;
-      if (!bundled.ok || problems.length) {
-        throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
-      }
-      // Its sources, exactly as bundled, kept as a pinned snapshot of the bot's project (labelled with the number it is
-      // likely to get: a label only).
-      const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
-      const snapshot = await this.deps.drafts.pinRelease(bot, next, saved.files, saved.snapshot);
-      number = (await labelled(label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, {
-        sourceHash: sourceHash(sources), snapshot, handlers: bundled.handlers, ...(user ? { releasedBy: user } : {}), ...(label !== undefined ? { label } : {}),
-      }))).version;
-      warnings = modelWarnings(bundled.manifest, sources);
+      const prepared = await this.prepareRelease(bot, saved.files, { user, label, snapshot: saved.snapshot });
+      number = prepared.version;
+      warnings = prepared.warnings;
     } else {
       const found = await this.deps.versions.get(bot, number);
       if (!found) throw notFound(`No version ${number}`);
@@ -2184,6 +2195,88 @@ export class Bots {
     await this.publish(bot, number, healBase);
     const released = (await this.listVersions(bot)).find(entry => entry.version === number)!;
     return { ...released, ...(warnings.length ? { warnings } : {}) };
+  }
+
+  /** The checks and pinned sources shared by a saved release and a template update. */
+  private async prepareRelease(bot: string, files: Record<string, string>, options: {
+    user?: string; label?: string; snapshot?: string | null | { baseSnapshot: string }; sizes?: boolean;
+    beforePin?: (manifest: BotManifest) => void;
+  }) {
+    const sources = codeOf(files);
+    const sizes = options.sizes ? sizeProblems(files).map(message => ({ message })) : [];
+    const bundled = sizes.length ? { ok: false as const, problems: sizes } : await this.bundle(bot, sources);
+    const problems = bundled.ok ? await this.types(sources) : bundled.problems;
+    if (!bundled.ok || problems.length) {
+      throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
+    }
+    options.beforePin?.(bundled.manifest);
+    const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
+    const snapshot = await this.deps.drafts.pinRelease(bot, next, files, options.snapshot);
+    const made = await labelled(options.label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, {
+      sourceHash: sourceHash(sources), snapshot, handlers: bundled.handlers,
+      ...(options.user ? { releasedBy: options.user } : {}), ...(options.label !== undefined ? { label: options.label } : {}),
+    }));
+    return { version: made.version, warnings: modelWarnings(bundled.manifest, sources) };
+  }
+
+  /** Read-only preview of what explicit sources add to the live manifest. */
+  async sourceManifestChanges(bot: string, files: Record<string, string>, version: number) {
+    const bundled = await this.bundle(bot, codeOf(files));
+    if (!bundled.ok) return null;
+    const { rows: [live] } = await this.deps.db.query("select manifest from bot_versions where bot = $1 and version = $2", [bot, version]);
+    return live ? manifestChanges(live.manifest, bundled.manifest) : null;
+  }
+
+  /**
+   * Release explicit sources without saving them or touching the draft. The expected live version is checked again
+   * after building, then fenced by publish's compare-and-set (also used by heals).
+   */
+  async releaseSources(bot: string, files: Record<string, string>, options: {
+    user?: string; expectedVersion: number; beforePublish?: () => Promise<void>; unchangedManifest?: boolean;
+  }) {
+    const { rows: [base] } = await this.deps.db.query("select snapshot, manifest from bot_versions where bot = $1 and version = $2", [bot, options.expectedVersion]);
+    if (!base?.snapshot) throw new ApiError(503, "source_unavailable", "The live version's source snapshot was not recorded.");
+    let changes!: ReturnType<typeof manifestChanges>;
+    const prepared = await this.prepareRelease(bot, files, { ...options, sizes: true, snapshot: { baseSnapshot: base.snapshot },
+      beforePin: manifest => {
+        changes = manifestChanges(base.manifest, manifest);
+        if (options.unchangedManifest && changes.changed) {
+          throw new ApiError(409, "manifest_changed", "The update changes the bot's manifest and needs the owner's request.");
+        }
+      },
+    });
+    const made = { ...prepared, manifestChanges: changes };
+    await options.beforePublish?.();
+    if ((await this.deps.versions.releasedMetadata(bot))?.version !== options.expectedVersion) {
+      throw new ApiError(409, "changed_meanwhile", "The live version changed meanwhile; nothing was published.");
+    }
+    try { await this.publish(bot, made.version, options.expectedVersion); }
+    catch (error) {
+      // Node.release changes the live pointer before its Discord/agent sync finishes. Keep that release undoable;
+      // reporting it as an unapplied failure would lose both its history and the chance to undo it.
+      const live = (await this.deps.versions.releasedMetadata(bot))?.version;
+      if (live === made.version) return { ...made, publishWarning: (error as Error).message };
+      if (live !== options.expectedVersion) throw new ApiError(409, "changed_meanwhile", "The live version changed meanwhile; the template update was stopped.");
+      throw error;
+    }
+    return made;
+  }
+
+  /** Restore a release's saved sources and draft. A caller can leave a draft that changed meanwhile alone. */
+  async restoreReleased(bot: string, version: number, clean?: () => Promise<boolean>): Promise<boolean> {
+    const { rows: [recorded] } = await this.deps.db.query(`
+      select v.snapshot, v.source_hash, b.saved_seq, b.saved_snapshot, b.saved_hash
+      from bot_versions v join app_bots b using (bot) where v.bot = $1 and v.version = $2`, [bot, version]);
+    if (!recorded?.snapshot) throw new Error(`Version ${version}'s source was not recorded`);
+    if (clean && !await clean()) return false;
+    const seq = await this.deps.drafts.restore(bot, recorded.snapshot);
+    const { rowCount } = await this.deps.db.query(`
+      update app_bots set saved_snapshot = $2, saved_hash = $3, saved_seq = $4, saved_at = now(), updated_at = now()
+      where bot = $1 and saved_seq is not distinct from $5 and saved_snapshot is not distinct from $6
+        and saved_hash is not distinct from $7`,
+      [bot, recorded.snapshot, recorded.source_hash, seq, recorded.saved_seq, recorded.saved_snapshot, recorded.saved_hash]);
+    if (!rowCount) throw new Error("The saved code changed during the draft restore; its saved snapshot was kept.");
+    return true;
   }
 
   private async publish(bot: string, version: number, healBase?: number) {
@@ -2205,7 +2298,7 @@ export class Bots {
    * release is (schedules, commands). History only grows. The saved code becomes those sources, and so does the
    * builder's draft, so the builder starts from what runs.
    */
-  async rollback(bot: string, version: number, user: string) {
+  async rollback(bot: string, version: number, user: string, options: { expectedVersion?: number; beforePublish?: () => Promise<void>; restoreIf?: (version: number) => Promise<boolean> } = {}) {
     const [target, { rows: [recorded] }] = await Promise.all([
       this.deps.versions.get(bot, version),
       this.deps.db.query("select snapshot, source_hash from bot_versions where bot = $1 and version = $2", [bot, version]),
@@ -2222,6 +2315,7 @@ export class Bots {
       handlers = loaded.handlers;
     } catch (error) {
       if (!(error instanceof BundleError)) throw error;
+      if (options.restoreIf) throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots. The draft was left alone; roll back from the versions list instead.`, error.problems);
       // Its code goes into the builder's draft instead (the saved code stays), so camel-builder can fix it.
       const brought = await this.deps.drafts.bringBack(bot, version, recorded.snapshot).then(() => true, failed => {
         console.error(JSON.stringify({ type: "draft_bring_back_failed", bot, version, error: (failed as Error).message }));
@@ -2233,13 +2327,31 @@ export class Bots {
       throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots as it is now (${error.problems.map(problem => problem.message.split("\n")[0]).join("; ")}). ${next}`, error.problems);
     }
     const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version, handlers });
-    await this.publish(bot, copy.version);
-    // Its snapshot is the saved code now, and the draft is restored to it; failing that, the rollback still stands (and
-    // the builder's next save would replace it).
-    await this.deps.db.query("update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now() where bot = $1", [bot, recorded.snapshot, recorded.source_hash]);
-    await this.deps.drafts.restore(bot, recorded.snapshot)
-      .then(seq => this.deps.db.query("update app_bots set saved_seq = $2 where bot = $1", [bot, seq]))
-      .catch(error => console.error(JSON.stringify({ type: "draft_restore_failed", bot, version, error: (error as Error).message })));
+    await options.beforePublish?.();
+    if (options.expectedVersion !== undefined && (await this.deps.versions.releasedMetadata(bot))?.version !== options.expectedVersion) {
+      throw new ApiError(409, "changed_meanwhile", "You've published since; roll back from the versions list instead.");
+    }
+    try { await this.publish(bot, copy.version, options.expectedVersion); }
+    catch (error) {
+      if (options.expectedVersion === undefined) throw error;
+      const live = (await this.deps.versions.releasedMetadata(bot))?.version;
+      if (live !== copy.version) {
+        if (live !== options.expectedVersion) throw new ApiError(409, "published_since", "You've published since; roll back from the versions list instead.");
+        throw error;
+      }
+      console.error(JSON.stringify({ type: "rollback_publish_sync_failed", bot, version: copy.version, error: (error as Error).message }));
+    }
+    // A failed restore does not undo the release. Template undo also leaves a newly edited draft alone.
+    if (options.restoreIf) {
+      await this.restoreReleased(bot, copy.version, () => options.restoreIf!(copy.version))
+        .then(restored => { if (!restored) console.error(JSON.stringify({ type: "rollback_draft_left_alone", bot, version: copy.version })); })
+        .catch(error => console.error(JSON.stringify({ type: "draft_restore_failed", bot, version, error: (error as Error).message })));
+    } else {
+      await this.deps.db.query("update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now() where bot = $1", [bot, recorded.snapshot, recorded.source_hash]);
+      await this.deps.drafts.restore(bot, recorded.snapshot)
+        .then(seq => this.deps.db.query("update app_bots set saved_seq = $2 where bot = $1", [bot, seq]))
+        .catch(error => console.error(JSON.stringify({ type: "draft_restore_failed", bot, version, error: (error as Error).message })));
+    }
     return (await this.listVersions(bot)).find(entry => entry.version === copy.version)!;
   }
 

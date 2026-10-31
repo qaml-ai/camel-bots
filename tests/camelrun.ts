@@ -778,7 +778,9 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     if (rest === "snapshots" && method === "POST") {
       const snapshot = `snap_${randomBytes(4).toString("hex")}`;
       const files = body?.files && typeof body.files === "object"
-        ? new Map(Object.entries(body.files as Record<string, string>).map(([name, content]) => [name, { content: Buffer.from(content), version: volume.seq }]))
+        ? new Map(Object.entries(body.files as Record<string, string | { data: string }>).map(([name, content]) => [name, {
+          content: typeof content === "string" ? Buffer.from(content) : Buffer.from(content.data, "base64"), version: volume.seq,
+        }]))
         : new Map(volume.files);
       const value: FakeSnapshot = { name: body?.name ?? `seq ${volume.seq}`, seq: volume.seq, createdAt: Date.now(), files, ...(body?.pinned ? { pinned: true } : {}), ...(body?.labels ? { labels: body.labels } : {}) };
       volume.snapshots.set(snapshot, value);
@@ -837,7 +839,10 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       volume.files.set(name, { content: raw, version: ++volume.seq });
       return [200, entry(name, volume.files.get(name)!)];
     }
-    const found = volume.files.get(name);
+    const from = method === "GET" ? query.get("snapshot") : null;
+    const at = from === null ? volume : volume.snapshots.get(from);
+    if (!at) return refuse(404, "not_found", "No such snapshot");
+    const found = at.files.get(name);
     if (!found) return refuse(404, "not_found", `${name} does not exist`);
     if (method === "DELETE") { volume.files.delete(name); return [200, { path: name, deleted: true, seq: ++volume.seq }]; }
     // A Range read (bytes=<start>-<end>, end inclusive) answers those bytes.

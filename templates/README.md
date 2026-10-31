@@ -33,15 +33,60 @@ assembled bot with the real pipeline, and `npx tsc -p templates` checks them in 
 
 ## Fixes to templates
 
-Every change to an already released file under `templates/lib/` after #570 needs an entry in `changelog.json`.
-A feature or new module is not an entry. Add the next version (one higher, newest last), `kind` (`safety` or `normal`),
-the changed files as bot paths (`lib/...`), and one plain sentence for bot owners. Set `data` to true if the fix changes
-a bot's data or tables; such fixes must never be automatic updates. Version 1 is #570 (3cbee36b); versions 2 to 4 are the
+Every change to files copied from `templates/lib/` needs a new release, including added files.
+
+1. Change the template files.
+2. Add the next version to `changelog.json` (one higher, newest last), `kind` (`safety` or `normal`), the changed or
+   added files as bot paths (`lib/...`), and one plain sentence for bot owners. Set `data` to true if the fix changes
+   a bot's data or tables; such fixes must never be automatic updates.
+3. Run `npm run templates:released -- --current` to record the exact file hashes in `released.json`.
+
+The guard in `tests/templates-released.test.ts` tells you if you forgot a step. Released versions are history: the
+script refuses to change an existing map without `--force`. Version 1 is #570 (3cbee36b); versions 2 to 4 are the
 help desk's crisis line (6b6e5168), the character's /memories in DMs (7b88b841) and the /settings permission fix in #575
 (231ad1f4).
 
 Bots' copies are recorded in `bot_template_files`: each copied file's original hash and templates version.
 Source lives in camelRun, so a table keeps the record outside the files the builder can see and edit.
+
+### Updating live bots
+
+`src/templates/update.ts` plans from the live version's pinned sources. It changes only current template paths in
+core and installed catalog modules, including unoffered modules. A recorded original hash must match; without a
+record, the exact content must match a released hash. One edited or deleted file in the move blocks the whole move.
+The target is the current tree. `bot.ts`, `NOTES.md`, and files outside that tree stay as released.
+
+`TemplateUpdates({ db, bots, drafts, versions, workers, enabled, dir })` provides `plan`, `preview`, `apply`, `undo`,
+`sweep`, and `dryRun`. Pass `workers: builder.workers` so it can use `BotWorkers.holds`; without it, a bot with a
+known worker waits. `dir`, `changelog`, and `released` can be supplied for tests. `src/templates/update-sweep.ts` runs
+the sweep every 30 minutes on the node that holds the `ops:template-updates` lease. Owners are told by
+`OwnerNotices.deliverTemplateUpdates`, camel-builder has `template_updates`, `update_templates` and
+`undo_template_update`, and `scripts/ops.ts template-updates` is the dry run
+([operations](../docs/operations/template-updates.md)).
+
+`sweep({ limit: 20 })` is for the lease holder. It does nothing unless `autoUpdatesFromEnv(env)` reads exactly
+`TEMPLATE_AUTO_UPDATES=on`. It applies only safety fixes with no data changes. A normal fix holds the whole move
+for `apply(bot, { mode: "request", user })`; a data fix is refused in either mode. `apply` returns a status, reason
+code, plain reason, and any new decision row. A refusal does not release anything. `dryRun({ concurrency: 4 })`
+reads every released bot, including unreadable ones, without writing decisions, taking locks, or writing camelRun.
+
+A draft waits while it is unsaved, saved differently from live (notes and scratch files included), held by a worker, or
+(automatic updates only) opened in the builder in the last 30 minutes. A request ignores the builder signal. Waits are
+recorded once and checked again after six hours; applied, failed, blocked, held, and undone targets are never tried
+automatically again. The exceptions: an applied update whose draft could not be restored (`draftStale`) is decided
+again if a later publish brings the old files back, and a check that stopped on an infrastructure error is retried. Undo uses
+normal rollback and also refuses a dirty draft. It restores the old original hashes for future template versions.
+
+Checks share the normal release's bundle and typecheck. They also check all files against `BUNDLE_LIMITS`: 200 files,
+256 KB each, 2 MB of sources, and a 1 MB bundle. Lint warnings do not prevent a release. A per-bot advisory lock
+serializes updates and undo; the publisher also compares the live version before replacing it.
+
+Two existing APIs limit the guarantees. camelRun's restore has no expected-sequence condition, so an edit between
+the final sequence check and restore can still be overwritten. The node's publisher moves the live pointer before
+finishing Discord and agent synchronization. If that synchronization fails with the new version live, the update is
+recorded as applied with `detail.publishWarning`, keeping it undoable. It is not an untouched-live failure. A process
+or database failure between publishing and recording the decision can also leave a live release without its update
+row. These need changes to the restore and publish APIs before atomicity across those services can be guaranteed.
 
 ## Adding a module: the checklist
 

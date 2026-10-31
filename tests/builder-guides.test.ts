@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BUILDER_INSTRUCTIONS } from "../src/api/builder.ts";
-import { WORKER_INSTRUCTIONS, guideSections } from "../src/api/bot-workers.ts";
+import { WORKER_INSTRUCTIONS, WORKER_TOOLS, guideSections } from "../src/api/bot-workers.ts";
 import { lintDraft } from "../src/api/draft-lint.ts";
 import { GUIDES, LEAN_BUILDER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS, INDEX_LINE_MAX, INDEX_MAX, TOPICS, buildGuideIndex, bulletsOf, guideDoc, guideIndex, leanBuilderInstructions, leanWorkerInstructions, promptMode, readGuide, sectionsOf, topicNames } from "../src/api/guides.ts";
 import { SDK_LINE } from "../src/api/sdk-version.ts";
@@ -446,5 +446,14 @@ test("voice prompts require discovered IDs and preserved library metadata", () =
     assert.match(prompt, /search_voices/);
     assert.match(prompt, /publicOwnerId/);
     assert.match(prompt, /preview/);
+  }
+});
+
+
+test("the template update tools stay with the builder, not its workers or the prompt without templates", () => {
+  for (const name of ["template_updates", "update_templates", "undo_template_update"]) {
+    assert.ok(!(WORKER_TOOLS as readonly string[]).includes(name), name);
+    assert.ok(!WORKER_INSTRUCTIONS.includes(name), name);
+    assert.ok(!leanBuilderInstructions(false).includes(name), name);
   }
 });

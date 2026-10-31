@@ -77,6 +77,8 @@ import { BotProfiler } from "../ops/profiler.ts";
 import { Healer } from "../ops/healer.ts";
 import { HEAL_BUCKET, type HealMode } from "../ops/heal-verdict.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
+import { templateUpdatesOrOff, autoUpdatesFromEnv, type TemplateUpdates } from "../templates/update.ts";
+import { TemplateUpdatesSweep } from "../templates/update-sweep.ts";
 import { MadeWithOff } from "./made-with-off.ts";
 import { FirstUsers, tipsStopUrl } from "../api/first-users.ts";
 import { FirstUserNotices, camelRunIdeas } from "../ops/first-user-notices.ts";
@@ -229,6 +231,8 @@ export interface NodeConfig {
    * false` turns its rounds off (tests run them by hand).
    */
   ownerNotices?: { send?: boolean; tips?: boolean; winBack?: boolean; watch?: boolean; intervalMs?: number };
+  /** Live template fixes. Off unless TEMPLATE_AUTO_UPDATES=on. Settings are read each pass. */
+  templateUpdates?: { enabled?: boolean; batch?: number; intervalMs?: number };
   /** The first-user notice's idea (tests); by default one small run on the bots' model (camelRunIdeas). */
   firstUserIdea?: (bot: import("../ops/first-user-notices.ts").IdeaBot) => Promise<string | null>;
   /**
@@ -321,6 +325,7 @@ export interface BotsNode {
   readonly watcher: OpsWatcher;
   /** Owners told their own app's bot went offline, with own apps. */
   readonly ownerNotices?: OwnerNotices;
+  readonly templateUpdates?: TemplateUpdates;
   /** camel-builder's bug reports and feedback, with the web API. */
   readonly reports?: IssueReports;
   /** Get help's requests, with the web API. */
@@ -694,6 +699,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Made below, once the operator API's camelRun is: the ops tools read it when called (`triage`, `triage_problem`).
   let triage: Triage | undefined;
   let healer: Healer | undefined;
+  let templateUpdates: TemplateUpdates | undefined;
+  let templateUpdatesSweep: TemplateUpdatesSweep | undefined;
   const triageReader = () => triage;
   if (config.web) {
     const staticDir = config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname;
@@ -742,6 +749,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(madeWithOff ? { madeWith: madeWithOff } : {}),
     });
     builder = new Builder({
+      get templateUpdates() { return templateUpdates; },
       db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
@@ -761,6 +769,13 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       drafts, reports, firstUsers: hellos,
       ...(paidCredits ? { paidCredits } : {}),
     });
+    templateUpdates = templateUpdatesOrOff({ db, bots, drafts, versions, workers: builder.workers,
+      enabled: () => config.templateUpdates?.enabled ?? autoUpdatesFromEnv(process.env) });
+    if (templateUpdates) {
+      templateUpdatesSweep = new TemplateUpdatesSweep({ updates: templateUpdates, ownership,
+        ...(config.templateUpdates?.intervalMs ? { intervalMs: config.templateUpdates.intervalMs } : {}),
+        ...(config.templateUpdates?.batch !== undefined ? { batch: () => config.templateUpdates!.batch! } : {}) });
+    }
     previewDeliver = (event, preview, costUsd) => bots.previewAgentEvent(event, preview, costUsd);
     // Previews' alarms set to go off soon go off when due (each claimed once, by whichever node is first).
     fireAlarms = async () => {
@@ -890,7 +905,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
     }
   }
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, referralSettings: referrals.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, referralSettings: referrals.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
@@ -1234,6 +1249,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     : undefined;
   profiler?.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
+  templateUpdatesSweep?.start();
   referrals.start();
   if (config.paid?.watch !== false) purchases?.start();
   madeWithOff?.start();
@@ -1292,6 +1308,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     watcher.stop();
     profiler?.stop();
     ownerNotices?.stop();
+    templateUpdatesSweep?.stop();
     referrals.stop();
     purchases?.stop();
     madeWithOff?.stop();
@@ -1314,7 +1331,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     asks?.stop();
   };
   return {
-    node: config.node, url, db, referrals, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(paidCredits ? { paidCredits } : {}), ...(purchases ? { purchases } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
+    node: config.node, url, db, referrals, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(paidCredits ? { paidCredits } : {}), ...(purchases ? { purchases } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
     async drain() {
       clearTimeout(smokeTimer);
       const started = Date.now();

@@ -786,3 +786,68 @@ test("use_template, and create_bot's templates, refuse modules that would bundle
   assert.match(made.value.template.error, new RegExp(`${refusal.source}.*\\. The bot is made, from the starter: call use_template once that is fixed$`));
   assert.equal((await volume(made.value.bot.id)).files.get("/bot.ts")?.content.toString(), TEMPLATE);
 });
+
+test("template update tools explain manual merges, enforce ownership and use the approval card once", async t => {
+  const made = await tool("create_bot", { name: "template-tools", description: "Template tool checks" }, { key: "template-tools-create" });
+  assert.equal(made.error, false, made.value);
+  const bot = made.value.bot.id;
+  const updates = node.templateUpdates!;
+  const preview = t.mock.method(updates, "preview", async () => ({
+    state: "blocked", pending: [{ version: 4, kind: "safety", summary: "Check who can change settings." }],
+    files: [{ path: "lib/core/panel.ts", action: "edited", manualMerge: true, preview: "--- owner/lib/core/panel.ts\n-owner's text\n+++ templates/lib/core/panel.ts\n+template's text" },
+      { path: "lib/core/deleted.ts", action: "deleted", manualMerge: true, preview: "--- owner/lib/core/deleted.ts\n+++ templates/lib/core/deleted.ts" },
+      { path: "lib/core/other.ts", action: "update", manualMerge: false, preview: "+fix" }],
+    draftInProgress: false, reason: "These files need a manual merge.",
+  } as never));
+  t.mock.method(updates, "lastUpdate", async () => ({ date: new Date("2026-10-30T00:00:00Z"), from: 7, to: 8, canUndo: false }));
+  const before = (await db.query("select count(*)::int as n from template_updates")).rows[0].n;
+  const seen = await tool("template_updates", { bot });
+  assert.equal(seen.error, false, seen.value);
+  assert.deepEqual(seen.value.pending, [{ version: 4, kind: "safety", summary: "Check who can change settings." }]);
+  assert.deepEqual(seen.value.files.map((file: any) => file.whatHappens), ["you edited it", "you deleted it", "will change"]);
+  assert.match(seen.value.files[0].why, /manual merge/);
+  assert.match(seen.value.files[0].preview, /owner's text[\s\S]*template's text/);
+  assert.equal(seen.value.canApply, false);
+  assert.match(seen.value.why, /manual merge/);
+  assert.deepEqual(seen.value.lastUpdate, { date: "2026-10-30T00:00:00.000Z", from: 7, to: 8, canUndo: false });
+  assert.equal((await db.query("select count(*)::int as n from template_updates")).rows[0].n, before);
+  assert.equal((await tool("template_updates", { bot }, { as: asBo })).error, true);
+  assert.equal(preview.mock.callCount(), 1);
+
+  const applied = t.mock.method(updates, "apply", async () => ({ status: "applied", row: { to_version: 9 } } as never));
+  const undone = t.mock.method(updates, "undo", async () => ({ version: 10, restoredVersion: 7 } as never));
+  for (const name of ["update_templates", "undo_template_update"]) {
+    assert.ok((await tool(name, { bot }, { key: `template-${name}` })).inputRequired);
+    assert.match((await tool(name, { bot }, { key: `template-${name}-wrong`, approvedBy: { via: "api", from: USERS.bo.id } })).value, /needs the person's own approval/);
+    assert.equal((await tool(name, { bot }, { as: asBo, key: `template-${name}-other`, approvedBy: { via: "api", from: USERS.bo.id } })).error, true);
+  }
+  assert.equal(applied.mock.callCount(), 0);
+  assert.equal(undone.mock.callCount(), 0);
+  const by = { via: "api", from: USERS.ana.id };
+  const approved = await Promise.all([1, 2].map(() => tool("update_templates", { bot }, { key: "template-apply", approvedBy: by })));
+  assert.equal(applied.mock.callCount(), 1);
+  assert.deepEqual(applied.mock.calls[0].arguments, [bot, { mode: "request", user: USERS.ana.id }]);
+  assert.deepEqual(approved[0].value, approved[1].value);
+  assert.equal(approved[0].value.version, 9);
+  const undo = await tool("undo_template_update", { bot }, { key: "template-undo", approvedBy: by });
+  assert.equal(undo.value.version, 10);
+  assert.equal(undo.value.restoredVersion, 7);
+  assert.deepEqual((await tool("undo_template_update", { bot }, { key: "template-undo", approvedBy: by })).value, undo.value);
+  assert.equal(undone.mock.callCount(), 1);
+  assert.deepEqual(undone.mock.calls[0].arguments, [bot, USERS.ana.id]);
+
+  applied.mock.restore();
+  const results = [
+    { status: "blocked", plan: { files: [{ path: "lib/core/panel.ts", action: "edited" }] }, reason: "Edited files." },
+    { status: "skipped", reason: "The draft is in progress. Publish or discard it first." },
+    { status: "failed", reason: "Type error in lib/core/panel.ts." },
+    { status: "nothing", reason: "The live template files are current." },
+  ];
+  for (const [i, result] of results.entries()) {
+    const call = t.mock.method(updates, "apply", async () => result as never);
+    const answer = await tool("update_templates", { bot }, { key: `template-reason-${i}`, approvedBy: by });
+    assert.equal(answer.error, false, answer.value);
+    assert.match(answer.value.whatHappened, [/manual merge: lib\/core\/panel.ts/, /draft is in progress/, /failed its checks/, /files are current/][i]);
+    call.mock.restore();
+  }
+});
