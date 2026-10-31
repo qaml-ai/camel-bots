@@ -32,9 +32,9 @@ test("/apps/new: each click on Discord's site, the token checked, both intents o
   expect((await apps(page)).map((app) => app.id)).toEqual(["1300000000000000042"]);
   expect(await page.content()).not.toContain(SECRET);
 
-  // Token and endpoint done; both intents off on a new app; Presence never asked for; not in a server yet.
+  // Token and endpoint done; both intents off on a new app; Presence only for a bot that reads statuses; not in a server yet.
   await expect(checks(page)).toContainText("3 of 6 set up");
-  await expect(row(page, "presence")).toContainText("Not needed");
+  await expect(row(page, "presence")).toContainText("Only for a bot that reads members' statuses");
   await expect(row(page, "message-content")).toHaveAttribute("data-state", "todo");
   await expect(row(page, "server-members")).toHaveAttribute("data-state", "todo");
   await page.getByRole("button", { name: "Turn both on" }).click();

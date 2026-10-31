@@ -483,7 +483,7 @@ export function seedState(scenario: string | null): MockState {
     state.dmTokenRequests = ["t1"];
   }
   if (scenario === "apps-full") {
-    const names = ["Marble", "Lantern", "Tinsel", "Pinecone", "Thimble", "Kettle", "Acorn", "Teacup", "Bramble", "Clockwork"];
+    const names = ["Marble", "Lantern", "Tinsel", "Pinecone", "Thimble", "Kettle", "Acorn", "Teacup", "Bramble", "Saffron", "Tamarind", "Dandelion", "Pepper", "Quill", "Harbor", "Sprocket", "Velvet", "Nutmeg", "Willow", "Bobbin", "Compass", "Fennel", "Domino", "Gadget", "Clockwork"];
     names.slice(-MAX_APPS).forEach((name, index, all) => {
       state.apps.push(freeApp(now, `13000000000000001${String(index + 1).padStart(2, "0")}`, name, index === all.length - 1 ? "needs_token" : "ready"));
     });
