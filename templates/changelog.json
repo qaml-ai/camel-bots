@@ -130,6 +130,15 @@
       ],
       "data": false,
       "summary": "The help desk's crisis alert now works in help threads and reaches the owner when no staff channel is set, and parts of the bot now use newer platform features."
+    },
+    {
+      "version": 8,
+      "kind": "normal",
+      "files": [
+        "lib/helpdesk/ask.ts"
+      ],
+      "data": false,
+      "summary": "The help desk now answers when someone mentions the bot's role instead of the bot itself."
     }
   ]
 }
