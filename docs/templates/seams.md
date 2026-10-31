@@ -453,7 +453,7 @@ checks this table before naming a command.
 | Order staff | tickets, store | Tickets' Order team (else Ticket staff) on the Tickets page. |
 | Verified role, join roles, menus | verification, welcome | Join roles and menus refuse the Verified role and leveling's reward roles. |
 | Log channels | every module with one | Each has its own setting. Two may name the same channel. The server log is logs'; moderation's setup picks it through `logs:use-channel`. |
-| The `moderation` queue lane | moderation, verification, welcome, applications | Shared, 25 a minute. Welcome holds join roles during a raid so moderation's raid timeouts go first. |
+| The `moderation` queue lane | moderation, verification, welcome, applications | Shared, 100 a minute. Welcome holds join roles during a raid so moderation's raid timeouts go first. |
 | Nicknames | roblox (`NICKNAMES`), roster (`NICKNAMES`) | With roblox's on, it is the bot's only nickname writer: roster's stays off, and its callsign reaches the name through `{callsign}`. |
 | Roblox accounts | roblox, verification, rp-community | roblox's, from camel's link page. Others read `account`, `namesOf`, `check` and `discordOf`, never its tables. |
 | The gate with Roblox | roblox, verification | With verification, its Verified role opens the server and roblox gives Roblox roles only to verified members; roblox's Role for linked members and panel are hidden. Alone, roblox's Role for linked members. |

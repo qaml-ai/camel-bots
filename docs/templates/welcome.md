@@ -942,7 +942,7 @@ that is why a group card shows at most 4 small ones and a wave card none.
   …)`).
 - **`core.post`** for everything posted in a channel a server chose (welcome, goodbye, join-log, start-here,
   role-menu), so refusals stop after 3 and show in `/settings`. Member replies are `ctx.reply`.
-- **`core.queue`** for join roles under load and held roles after a raid (`moderation` lane, 25 a minute) and DMs
+- **`core.queue`** for join roles under load and held roles after a raid (`moderation` lane, 100 a minute) and DMs
   (`dm` lane, 8). Menu presses are direct: a member is waiting, and "busy" is said to them.
 - **`core.timers`**: `flush` (the batch), `log` (the join log, once a minute at most), `hi` (Say hi's shared edit),
   `role` (a delay), `card` (a quick leaver's card drawn again or deleted), `bye` (a goodbye that waited), `start` and
@@ -991,7 +991,7 @@ When camel is slow or down instead, a card waits up to 10 minutes for the check,
    `/… welcome menu` and pick it. Roles are made if missing. Never build menus in code that bypass the table.
 3. **"Give everyone @Member when they join."** Tell them to pick it in setup. To default it for every server: not
    possible (role ids are per server); the builder explains. "And everyone already here": a staff command that pages
-   `listMembers` and queues the roles (`role` jobs, 25 a minute), in its own file (`bulk.ts`); later scope.
+   `listMembers` and queues the roles (`role` jobs, 100 a minute), in its own file (`bulk.ts`); later scope.
 4. **"A welcome image with their avatar."** The card already shows the avatar; a banner or GIF is the Picture setting.
    A drawn card (name on a background) isn't possible yet (section 11): say so once, offer the layout.
 5. **"DM new members."** WELCOME_DM = true in `config.ts` (servers are then asked for Manage Messages), and the Welcome
@@ -1042,14 +1042,14 @@ boosters" (`boosts: true` and a `boost` handler in its own file).
   moderation's job (it locks no channels: its raid card tells staff how to lock by hand); raid mode starts in moderation and
   verification; the join log's ⚠️ new-account lines help staff spot a raid.
 - **A join rush that isn't a raid** (a streamer's shout-out): the same wave cards, with join roles through the queue
-  (25 a minute). Nobody is pinged, which is what a busy channel wants anyway.
+  (100 a minute). Nobody is pinged, which is what a busy channel wants anyway.
 - **Join-and-leave spam:** a card is deleted when someone leaves within 10 minutes; a rejoin within a week gets no card.
 - **A banned raider:** looks like a leave (section 11). Within 10 minutes there's no goodbye anyway; goodbyes are off
   by default and say "left", never anything warm.
 - **Offensive names:** hidden from cards and shown to staff; a wrong call is undone with "Welcome them by name". An
   offensive name the check missed: staff delete the card (anyone with Manage Messages can).
 - **Many servers, one bot:** every row is per server; the bot's caps are shared (120 role actions a minute, 10 DMs a
-  minute, one event at a time). The queue keeps join roles under 25 a minute, and member presses are slowed per
+  minute, one event at a time). The queue keeps join roles under 100 a minute, and member presses are slowed per
   member so one busy server can't use them all.
 - **Spam-clicking menus:** CLICK_GAP_MS and CLICKS_A_MINUTE per member.
 - **Privilege escalation:** a Manage Roles moderator can't add roles above their own highest role to a menu or join

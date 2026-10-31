@@ -230,18 +230,18 @@ test("timers: unlimited across servers on one alarm, oldest first, the alarm set
 test("the queue does a lane's cap a minute, waits for room, retries a failing job and drops it after 3 tries", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(await withProbe([], TIMER_PROBE), pool);
   try {
-    await rig.command("bulk", { count: 60 });
-    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 60);
+    await rig.command("bulk", { count: 210 });
+    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 210);
     const first = (await rig.alarm())!;
-    assert.equal(logged(first, /\[probe\] job/).length, 25, "the moderation lane's 25 a minute");
-    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 35);
+    assert.equal(logged(first, /\[probe\] job/).length, 100, "the moderation lane's 100 a minute");
+    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 110);
     const waitUntil = rig.alarms.get("core:timer")!;
     assert.ok(waitUntil > Date.now() + 55_000, "waits for room");
     // Fired early (a preview's button), it does nothing: the lane is full.
     assert.equal(logged((await rig.alarm())!, /\[probe\] job/).length, 0);
     // A minute on: room again.
     rig.exec("update core_lanes set recent = '[]'");
-    assert.equal(logged((await rig.alarm())!, /\[probe\] job/).length, 25);
+    assert.equal(logged((await rig.alarm())!, /\[probe\] job/).length, 100);
     rig.exec("update core_lanes set recent = '[]'");
     const last = (await rig.alarm())!;
     assert.equal(logged(last, /\[probe\] job/).length, 10);

@@ -56,7 +56,7 @@ export interface TimerRef { guild: string; kind: string; key: string }
 
 /** Queued work, done a few at a time within Discord's and camel's rate caps (queue.ts). */
 export interface Job { id: number; guild: string; kind: string; data: Json; tries: number }
-/** Which cap a job counts against: DMs (10 a minute per bot), moderation and roles (30), deletes (60), sends, the rest. */
+/** Which cap a job counts against: DMs (10 a minute per bot), moderation and roles (120), deletes (60), sends, the rest. */
 export type Lane = "dm" | "moderation" | "delete" | "send" | "other";
 
 /** Where post() sends: `purpose` names what it is for ("level-up"), so failures are counted and shown per purpose. */

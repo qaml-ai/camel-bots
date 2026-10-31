@@ -495,7 +495,7 @@ reset button is, so no other check is needed).
 > settings stay. This can't be undone.
 > [Export first] [Reset coins and items] [Reset and take back shop roles]
 
-Taking back shop roles goes through the queue (25 a minute), from the bot's own record of roles it gave. Done:
+Taking back shop roles goes through the queue (100 a minute), from the bot's own record of roles it gave. Done:
 `Reset 214 members. Taking back 31 shop roles over the next minutes.` and a line in the log channel.
 
 ### Log channel (when set)
@@ -759,7 +759,7 @@ the plain line.
   setup card asks for a casino channel.
 - **Many servers.** Everything is keyed by server; one server's settings never touch another's.
 - **Rate limits.** Game and shop replies are interaction replies (no send limit). Role grants share the bot's 30 a
-  minute: past that, queued. Reset's take-backs are queued at 25 a minute.
+  minute: past that, queued. Reset's take-backs are queued at 100 a minute.
 - **The bot's own wrong calls.** The real-money check can refuse a fair item ("Gold role"): staff rename or describe
   it and try again; camel-builder can raise the threshold in `shop.ts`. A wrong charge is fixed with `/coins change`
   and Undo; the history shows exactly what happened.

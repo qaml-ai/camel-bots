@@ -1020,7 +1020,7 @@ sweep timer. The `week` timer is armed by a server's first use of the module and
 the `week` timer when **Weeks start on** or the time zone changes.
 
 **The queue**: role changes for many members (Add members, a removed department, suspension roles) in lane
-`moderation` (25 a minute, under camel's 120 role actions a minute per bot); roster panels in lane `send`; without the
+`moderation` (100 a minute, under camel's 120 role actions a minute per bot); roster panels in lane `send`; without the
 members intent, the daily check's `fetchMember` calls in lane `other`, one job per member (60 a minute, so a roster of
 1,000 takes about 17 minutes); nicknames (code switch) in `moderation`.
 
@@ -1160,7 +1160,7 @@ Files, one job each. Roster: `index.ts`, `settings.ts`, `config.ts`, `copy.ts`, 
 - **Many servers.** Everything is keyed by server; the queue and timers are per server; the daily check is spread by
   starting at a random minute per server.
 - **Rate limits.** Camel allows 120 role actions a minute per bot, across all its servers: role changes past one or
-  two go through the queue (25 a minute); Make rank roles (10 creates) fits one event and hands any rest to the
+  two go through the queue (100 a minute); Make rank roles (10 creates) fits one event and hands any rest to the
   queue; pings are 5 messages at most.
 - **Time zones.** Weeks and the `SCHEDULE` vote time follow core v2's server time zone, so a week starting Monday
   stays Monday across daylight saving; until v2, UTC, and the hours card says `Weeks start Monday 00:00 UTC.`

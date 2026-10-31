@@ -149,6 +149,18 @@
       ],
       "data": false,
       "summary": "The raid card now says how fast waiting timeouts really go."
+    },
+    {
+      "version": 10,
+      "kind": "normal",
+      "files": [
+        "lib/core/module.ts",
+        "lib/core/queue.ts",
+        "lib/moderation/copy.ts",
+        "lib/welcome/README.md"
+      ],
+      "data": false,
+      "summary": "Queued timeouts and role changes now go four times as fast, up to 100 a minute."
     }
   ]
 }

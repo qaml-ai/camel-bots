@@ -13,7 +13,7 @@ welcome bot "does nothing".
 ## How it works
 
 - **A join** (`join.ts`): apps get Roles for bots that join, nothing else. Everyone else: join roles (now; after the
-  Wait before giving them delay; into the queue, 25 a minute, while others wait there or a batch waits; held while a
+  Wait before giving them delay; into the queue, 100 a minute, while others wait there or a batch waits; held while a
   raid is on), the welcome (below) when Welcome them says so, a DM (only with `WELCOME_DM`), a join log line. A join
   is never run again, so nothing in it throws a wait (see "When Discord or camel says wait").
 - **The welcome path** (`batch.ts`, one function for joins, I agree, verification and Welcome them by name): the first

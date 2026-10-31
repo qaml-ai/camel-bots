@@ -411,7 +411,7 @@ test("S1: the raid card says when timeouts wait their turn in the queue's lane",
     assert.equal(jobs(rig, "timeout").length, 3);
     const edited = all(await fireTimers(rig, "raidcard"));
     const card = edits(edited).find(sent => sent.embeds?.[0]?.title === "Possible raid")!;
-    assert.match(field(card, "Done so far"), /3 timeouts wait their turn \(25 actions a minute\)\./);
+    assert.match(field(card, "Done so far"), /3 timeouts wait their turn \(100 actions a minute\)\./);
   } finally { rig.close(); }
 });
 

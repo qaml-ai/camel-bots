@@ -258,7 +258,7 @@ hourly summary with **Put one back**. During gentle start B, Unsure cards run at
 cost of that option here. At peaks the bot falls behind inline judging and moves to batches, so a removal can come a
 few seconds after the message. AI cost about $2 a day, up to about $8 on a very busy day, which is past the $5
 default: after about $4 it checks only riskier messages, and the owner can ask camel for a bigger budget. A raid gets
-one card, timeouts at 25 a minute, and (with `members`) holds for new joiners.
+one card, timeouts at 100 a minute, and (with `members`) holds for new joiners.
 
 ### `/mod setup`: two minutes (Manage Server, private)
 
@@ -1227,7 +1227,7 @@ that deletes others' messages, kicks or bans, so the breaker counts live in one 
     minutes, or time them out now."
   - What it can't count: another module of this bot that deletes others' messages (a custom purge). camel-builder
     routes such code through `act.ts`, and the README says so.
-- **Moderation actions** are 120 a minute per bot by default (timeouts, roles, overwrites); the queue's lane takes 25. DMs are 10 a
+- **Moderation actions** are 120 a minute per bot by default (timeouts, roles, overwrites); the queue's lane takes 100. DMs are 10 a
   minute (lane 8).
 - **#552's fail fast**: while 10 or more events wait, a Discord call that would wait over 2 s fails at once. A delete or
   timeout that fails that way is queued (`delete` or `moderation` lane), never dropped.

@@ -1,5 +1,5 @@
 // A queue for work too big or too rate-capped for one event: DMs to every member, roles for a whole server, a purge.
-// camel-bots caps a bot's DMs at 10 a minute, moderation and role changes at 30, deletes of others' messages at 60,
+// camel-bots caps a bot's DMs at 10 a minute, moderation and role changes at 120, deletes of others' messages at 60,
 // and stops bots that go past them in bursts. Jobs are rows in core_queue, done by a core timer a lane's cap at a time
 // (LANE_CAPS, kept under camel's so a module's own direct actions still fit), each by its module's `job` handler.
 import type { Json } from "camel-bots";
@@ -9,7 +9,7 @@ import { setTimer } from "./timers.ts";
 import type { AnyModule, Job, Lane } from "./module.ts";
 
 /** Jobs per minute in each lane. */
-export const LANE_CAPS: Readonly<Record<Lane, number>> = { dm: 8, moderation: 25, delete: 50, send: 30, other: 60 };
+export const LANE_CAPS: Readonly<Record<Lane, number>> = { dm: 8, moderation: 100, delete: 50, send: 30, other: 60 };
 /** Tries before a failing job is dropped (logged). */
 export const JOB_TRIES = 3;
 /** The core timer that drains the queue. */

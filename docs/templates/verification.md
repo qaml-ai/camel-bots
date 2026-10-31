@@ -239,7 +239,7 @@ roles later also lets them see #verify (core's `settingsChanged`).
 
 **Members already here.** With the Server Members intent and under 1,500 members, step 2's card also offers **Give
 @Verified to everyone already here first**, above the steps: "Do this before step 2, so nobody here loses sight of
-the server." It pages `listMembers` into the queue at 25 a minute and shows its progress: "Given to 400 of 1,000.
+the server." It pages `listMembers` into the queue at 100 a minute and shows its progress: "Given to 400 of 1,000.
 About 24 minutes left." Without the intent, or in bigger servers, they press Verify once and get in with one tap, and
 the panel tells them so.
 
@@ -688,7 +688,7 @@ check alone is about $0.000004, an answer with five questions about $0.00002.
 |---|---|---|---|---|
 | 100 members | about 2 | about 2 name checks | under $0.0001 | about 10 |
 | 5,000 members | about 40 | about 40, a few with answers | about $0.0003 | about 200 |
-| 50,000 members | about 400 | about 400, about 100 with answers | about $0.004 | about 2,000; role gives past the queue's 25 a minute wait |
+| 50,000 members | about 400 | about 400, about 100 with answers | about $0.004 | about 2,000; role gives past the queue's 100 a minute wait |
 | A raid of 1,000 accounts | 1,000 | about 2,000 (every one answers, in Stricter) | about $0.03 | most stop before a role |
 
 These are estimates from the per-question price; the people-a-day figures assume about 1% of members join and verify
