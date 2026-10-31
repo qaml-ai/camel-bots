@@ -231,10 +231,11 @@ test("11. Busy is tried again a minute later and posts once, with no alert", { s
   } finally { rig.close(); }
 });
 
-/** Make a post's occurrence (and its timer) `ago` ms in the past. */
+const clockOf = (at: number) => new Intl.DateTimeFormat("en-GB", { timeZone: NY, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
+/** Make a post's occurrence (and its timer) `ago` ms in the past. A repeating one's rule says that time, so its next is a day on at any hour the test runs. */
 function late(rig: TemplateRig, ago: number, id = 1) {
   const at = Date.now() - ago;
-  rig.exec("update announce_posts set next_at = ? where guild_id = ? and id = ?", at, G, id);
+  rig.exec("update announce_posts set next_at = ?, rule = iif(rule is null, null, json_set(rule, '$.time', ?)) where guild_id = ? and id = ?", at, clockOf(at), G, id);
   rig.exec("update core_timers set due = ?, data = ? where module = 'announce' and key = ?", at, JSON.stringify({ at }), String(id));
 }
 
@@ -247,7 +248,7 @@ test("12-13. Late: a daily post 3 hours late is skipped and noted (next one tomo
     const skipped = await rig.schedule("core:timer");
     assert.equal(sends(skipped, NEWS).length, 0);
     assert.ok(post(rig)!.missed_at);
-    assert.equal(post(rig)!.next_at, nextRepeat({ kind: "daily", time: "09:00" }, Date.now(), NY));
+    assert.equal(post(rig)!.next_at, nextRepeat(JSON.parse(String(post(rig)!.rule)), Date.now(), NY));
     late(rig, 90 * 60_000);
     assert.equal(sends(await rig.schedule("core:timer"), NEWS).length, 1);
   } finally { rig.close(); }
@@ -294,8 +295,7 @@ test("15. The sweep repairs: a scheduled post 20 minutes late with no timer gets
   const rig = await start();
   try {
     insertPost(rig, G, 1, NEWS, "Lost");
-    const at = Date.now() - 20 * 60_000;
-    rig.exec("update announce_posts set next_at = ? where id = 1", at);
+    late(rig, 20 * 60_000);
     rig.exec("delete from core_timers where module = 'announce'");
     ok(await rig.schedule("core:sweep"));
     assert.ok(timer(rig, "post", "1"));
