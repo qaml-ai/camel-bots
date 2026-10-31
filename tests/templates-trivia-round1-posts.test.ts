@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
-import { IDS, TemplateRig, components, textOf } from "./template-harness.ts";
+import { IDS, TemplateRig, components, textOf, type Run } from "./template-harness.ts";
 import { periodsAt } from "../templates/lib/trivia/store.ts";
 import {
   BUDGET, SLOW, ada, bo, called, decideWith, dueNow, edits, fireUntil, ok, points, reveals, roundRow, sends, startRound, timers, typedRound,
@@ -128,11 +128,13 @@ test("round 2 S3: yesterday's card is closed later when its edit was busy", { sk
   try {
     const panel = rig.lastMessageId(await rig.command("settings"));
     ok(await rig.click("core:s:set:trivia:dailyChannel", { messageId: panel, values: [IDS.levels] }));
-    const day1 = sends(ok(await rig.alarm())).find(send => send.channel === IDS.levels)!;
+    // Monday's results come a minute before that day's question, between two days' at some hours the test runs.
+    const dayCard = (run: Run) => sends(run).some(send => send.channel === IDS.levels && /Question of the day/.test(textOf(send.message)));
+    const day1 = sends(await fireUntil(rig, dayCard)).find(send => send.channel === IDS.levels)!;
     assert.match(textOf(day1.message), /Day 1 ·/);
     // Day 2 posts, but closing day 1's card is told to slow down.
     rig.refusals.set("edit", SLOW);
-    const day2 = ok(await rig.alarm());
+    const day2 = await fireUntil(rig, dayCard);
     assert.match(textOf(sends(day2).find(send => send.channel === IDS.levels)!.message), /Day 2 ·/);
     assert.deepEqual(timers(rig, "dclose").map(timer => timer.key), ["1"]);
     rig.refusals.delete("edit");
