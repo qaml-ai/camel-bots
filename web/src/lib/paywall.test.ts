@@ -46,18 +46,36 @@ describe("backIn", () => {
 
 describe("paywallOffers", () => {
   for (const trigger of PAYWALL_TRIGGERS) {
-    it(`offers the small pack and Plus for ${trigger}, Plus first for made_with`, () => {
+    it(`offers the biggest pack and Plus for ${trigger}, Plus and the small pack for made_with`, () => {
       const offers = paywallOffers(trigger, false);
-      expect(offers.cards.map(offer => offer.product)).toEqual(trigger === "made_with" ? ["plan", "pack500"] : ["pack500", "plan"]);
-      expect(offers.more.map(offer => offer.product)).toEqual(["pack1000", "pack2500"]);
+      expect(offers.cards.map(offer => offer.product)).toEqual(trigger === "made_with" ? ["plan", "pack500"] : ["pack2500", "plan"]);
+      expect(offers.more.map(offer => offer.product)).toEqual(trigger === "made_with" ? ["pack1000", "pack2500"] : ["pack500", "pack1000"]);
       for (const offer of [...offers.cards, ...offers.more]) expect(offer.price).toBe(`$${CREDIT_OFFERS[offer.product].priceUsd.toFixed(2)}`);
     });
     it(`offers only packs to a person with Plus, from ${trigger}`, () => {
       const offers = paywallOffers(trigger, true);
-      expect(offers.cards.map(offer => offer.product)).toEqual(["pack500", "pack1000"]);
-      expect(offers.more.map(offer => offer.product)).toEqual(["pack2500"]);
+      expect(offers.cards.map(offer => offer.product)).toEqual(["pack2500", "pack1000"]);
+      expect(offers.more.map(offer => offer.product)).toEqual(["pack500"]);
     });
   }
+
+  it("says what a bigger pack gives past the same money in small packs, and keeps Plus the best value", () => {
+    const { cards, more } = paywallOffers("menu", false);
+    const badges = Object.fromEntries([...cards, ...more].map(offer => [offer.product, offer.badge]));
+    expect(badges).toEqual({ pack500: undefined, pack1000: "50 bonus credits", pack2500: "150 bonus credits", plan: "Best value" });
+    const rate = (product: keyof typeof CREDIT_OFFERS) => CREDIT_OFFERS[product].credits / CREDIT_OFFERS[product].priceUsd;
+    for (const product of ["pack500", "pack1000", "pack2500"] as const) expect(rate("plan")).toBeGreaterThan(rate(product));
+  });
+
+  // A person worked this out when the $24.99 pack gave no more than five $4.99 packs.
+  it("never lets smaller packs beat a bigger one for the same money", () => {
+    const { pack500: small, pack1000: middle, pack2500: big } = CREDIT_OFFERS;
+    expect(Math.floor(middle.priceUsd / small.priceUsd) * small.credits).toBeLessThan(middle.credits);
+    for (let middles = 0; middles * middle.priceUsd <= big.priceUsd; middles++) {
+      const smalls = Math.floor((big.priceUsd - middles * middle.priceUsd) / small.priceUsd);
+      expect(middles * middle.credits + smalls * small.credits).toBeLessThan(big.credits);
+    }
+  });
 });
 
 describe("automatic opening", () => {

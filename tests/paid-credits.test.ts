@@ -115,7 +115,7 @@ test("a pack: granted once and consumed, though its event came twice, again chan
   // One no event told us of: the reconciler grants and consumes it.
   const missed = store.buy(IDS.pack2500, "300000000000000101");
   await purchases.reconcile();
-  assert.equal(balance("300000000000000101"), 3_000);
+  assert.equal(balance("300000000000000101"), 3_150);
   assert.equal(consumes(missed.id), 1);
 });
 
@@ -123,7 +123,7 @@ test("a consume Discord refused is tried again; the credit was granted first, on
   store.consumeFails = 1;
   const pack = store.buy(IDS.pack1000, "300000000000000102");
   await quiet(async () => { await purchases.receive("ENTITLEMENT_CREATE", { ...pack }); await tick(); });
-  assert.equal(balance("300000000000000102"), 1_000);
+  assert.equal(balance("300000000000000102"), 1_050);
   let recorded = await row(pack.id);
   assert.deepEqual([recorded.consumed_at, recorded.consume_tries, pack.consumed], [null, 1, false]);
   assert.match(recorded.consume_error, /500/);
@@ -133,7 +133,7 @@ test("a consume Discord refused is tried again; the credit was granted first, on
   await db.query("update credit_purchases set consume_after = now() where entitlement = $1", [pack.id]);
   await tick();
   recorded = await row(pack.id);
-  assert.deepEqual([recorded.consumed_at !== null, consumes(pack.id), pack.consumed, balance("300000000000000102")], [true, 2, true, 1_000]);
+  assert.deepEqual([recorded.consumed_at !== null, consumes(pack.id), pack.consumed, balance("300000000000000102")], [true, 2, true, 1_050]);
 });
 
 test("a plan: its first month granted; a renewal takes what is left of the last month (plan credits first) and grants the next; its end takes the rest", async () => {
@@ -215,14 +215,14 @@ test("a refund takes back what was granted, at most the balance; the rest is owe
   await tick();
   // 700 credits spent.
   camelRun.charge(user, "other", 4_000_000);
-  assert.equal(balance(user), 300);
+  assert.equal(balance(user), 350);
   pack.deleted = true;
   await quiet(async () => { await purchases.receive("ENTITLEMENT_DELETE", { ...pack }); await tick(); });
-  // 300 taken back; the 700 spent are owed: a negative adjustment, the balance below zero.
+  // 350 taken back; the 700 spent are owed: a negative adjustment, the balance below zero.
   assert.equal(balance(user), -700);
   const recorded = await row(pack.id);
-  assert.deepEqual([recorded.deleted, recorded.clawed_back, recorded.unrecovered], [true, "3000000", "7000000"]);
-  assert.deepEqual(ledger(user, "refund").map(entry => [entry.amount, entry.key]), [[-3_000_000, `discord-refund:${pack.id}`]]);
+  assert.deepEqual([recorded.deleted, recorded.clawed_back, recorded.unrecovered], [true, "3500000", "7000000"]);
+  assert.deepEqual(ledger(user, "refund").map(entry => [entry.amount, entry.key]), [[-3_500_000, `discord-refund:${pack.id}`]]);
   assert.deepEqual(ledger(user, "adjustment").map(entry => [entry.amount, entry.key]), [[-7_000_000, `discord-refund-debt:${pack.id}`]]);
   await purchases.reconcile();
   assert.deepEqual([ledger(user, "refund").length, ledger(user, "adjustment").length, balance(user)], [1, 1, -700]);
@@ -231,7 +231,7 @@ test("a refund takes back what was granted, at most the balance; the rest is owe
   const next = store.buy(IDS.pack1000, user);
   await purchases.receive("ENTITLEMENT_CREATE", { ...next });
   await tick();
-  assert.equal(balance(user), 300);
+  assert.equal(balance(user), 350);
 
   // A plan refunded in its first days, seen only by the reconciler: its month's credits taken back.
   const { entitlement } = store.subscribe(IDS.plan, "300000000000000106", new Date(Date.now() - 3_600_000), new Date(Date.now() + 30 * DAY));
@@ -249,7 +249,7 @@ test("Application Test Mode purchases are granted, and recorded as tests; the op
   const pack = store.buy(IDS.pack2500, user, { type: 4 });
   await purchases.receive("ENTITLEMENT_CREATE", { ...pack });
   await tick();
-  assert.equal(balance(user), 2_500);
+  assert.equal(balance(user), 2_650);
   assert.equal((await row(pack.id)).test, true);
   assert.match(ledger(user, "grant")[0]!.reference, /\(test\)$/);
 
@@ -258,14 +258,29 @@ test("Application Test Mode purchases are granted, and recorded as tests; the op
   assert.equal(report.rows.length, 2);
   const today = report.rows.at(-1)!;
   assert.equal(today.day, new Date().toISOString().slice(0, 10));
-  // The earlier tests' sales: packs 500 x2 (one with the plan), 1,000 x3 (one after a refund), 2,500 x1; two plan
+  // The earlier tests' sales: packs 500 x2 (one with the plan), 1,050 x3 (one after a refund), 2,650 x1; two plan
   // starts today (the third was granted two days ago) and two renewals; two refunds, one a plan's month.
   assert.deepEqual([today.pack500, today.pack1000, today.pack2500, today.plan_starts, today.plan_renewals, today.tests], [2, 3, 1, 2, 2, 1]);
   assert.equal(today.gross_usd, Math.round((2 * 4.99 + 3 * 9.99 + 24.99 + 4 * 9.99) * 100) / 100);
   assert.equal(today.refunds, 2);
-  assert.equal(today.credits_clawed_back, 300 + 1_250);
+  assert.equal(today.credits_clawed_back, 350 + 1_250);
   assert.equal(today.credits_unrecovered, 700);
   assert.deepEqual([report.summary.live_plans, report.summary.events_failing, report.summary.unconsumed], [1, 0, 0]);
+});
+
+test("a refund of an older pack takes and names the credits it granted", async () => {
+  const user = "300000000000000115";
+  const pack = store.buy(IDS.pack1000, user, { consumed: true });
+  await db.query(`insert into credit_purchases (entitlement, owner, sku, product, type, test, credits, granted_at, consumed_at)
+    values ($1, $2, $3, 'pack1000', 1, false, 1000, now(), now())`, [pack.id, user, pack.sku_id]);
+  await credits.grant(user, { amount: 10_000_000, key: `discord:${pack.id}`, reference: "1000 credits bought in Discord" });
+  pack.deleted = true;
+  await purchases.receive("ENTITLEMENT_DELETE", { ...pack });
+  await tick();
+  assert.equal(balance(user), 0);
+  assert.deepEqual(ledger(user, "refund").map(entry => [entry.amount, entry.reference]), [[-10_000_000, "Refunded in Discord: 1000 credits"]]);
+  await purchases.reconcile();
+  assert.equal(ledger(user, "refund").length, 1);
 });
 
 test("a spend: taken once per key, refused whole when the balance is short, recorded", async () => {

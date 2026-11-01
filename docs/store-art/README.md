@@ -7,8 +7,8 @@ in docs/paid-credits.md on the `claude/discord-credits` branch.
 | SKU | Image | What it shows |
 |---|---|---|
 | 500 credits, `1565112043063746720` | `tokens/out/pack500.png`, 680 x 240 | the camel token over a small pile |
-| 1,000 credits, `1565112331611021502` | `tokens/out/pack1000.png`, 680 x 240 | the same token over six stacks |
-| 2,500 credits, `1565112515149570258` | `tokens/out/pack2500.png`, 680 x 240 | the same token over a vault that runs off the frame |
+| 1,050 credits, `1565112331611021502` | `tokens/out/pack1000.png`, 680 x 240 | the same token over six stacks |
+| 2,650 credits, `1565112515149570258` | `tokens/out/pack2500.png`, 680 x 240 | the same token over a vault that runs off the frame |
 | camelBot Plus, `1565112639636373534` | `tokens/out/plan.png`, 250 x 250 | the camel under a full moon, the one piece in blue |
 
 - `tokens/render.mjs` draws them, and `node docs/store-art/tokens/render.mjs` redraws them in under a second. It
@@ -40,7 +40,7 @@ After the merge, the deploy, the Test Mode purchases and the `infra/apply.sh` th
 1. Publish each of the four SKUs: Premium Apps → Manage SKUs → the SKU → Publish SKU → **Available via the Store
    and API**. "API only" would leave them off the store page.
 2. Premium Apps → Manage Store → Add SKUs: add camelBot Plus and the three packs, with the packs in the order 500,
-   1,000, 2,500.
+   1,050, 2,650.
 3. Open https://discord.com/application-directory/1556800379226951682/store in Discord on desktop. Check that the
    four images show, that Plus's circle reads, that Plus's two benefits are listed, and that the prices are right.
 4. In camelBot's DM, check that a used-up free day shows the four buy buttons (`style: 6`), which Discord refuses

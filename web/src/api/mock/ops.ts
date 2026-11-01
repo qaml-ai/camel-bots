@@ -799,7 +799,7 @@ const LAUNCHED = 40;
 /**
  * The `money` tool's answer for the last `count` days, as src/ops/money.ts works it out: paid credits on sale since 40
  * days ago (3 test purchases that day), a few packs and plans a day, more as the weeks go, plans renewing from day 30,
- * two refunds (one with credits already spent), and AI spent from balances. The AI bill is the spend tool's meter.
+ * two refunds (one with credits already spent), invite grants and AI spent from balances. The AI bill is the spend tool's meter.
  * `unsold`: none of it, and camelRun's balances not read yet.
  */
 function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
@@ -808,6 +808,7 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
   const launch = SPEND_DAYS - LAUNCHED;
   const starts: number[] = [];
   let held = 0;
+  let inviteCredits = 0;
   const all: OpsMoneyDay[] = ledger.days.map((day, at) => {
     const empty: OpsMoneyDay = {
       day, pack500: 0, pack1000: 0, pack2500: 0, plan_new: 0, plan_renewed: 0, gross_usd: 0, refunds: 0, refunds_usd: 0, kept_usd: 0, buyers: 0, first_buyers: 0,
@@ -837,7 +838,9 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
     row.buyers = Math.max(row.buyers, 0);
     row.first_buyers = Math.round(row.buyers * (0.8 - week * 0.08));
     row.made_with_credits = draw() > 0.5 ? 100 * (1 + Math.floor(draw() * 2)) : 0;
-    const granted = row.pack500 * 500 + row.pack1000 * 1000 + row.pack2500 * 2500 + (row.plan_new + row.plan_renewed) * 1250;
+    const invited = (at - launch) % 3 === 0 ? 1000 : 0;
+    if (at >= start) inviteCredits += invited;
+    const granted = invited + row.pack500 * 500 + row.pack1000 * 1050 + row.pack2500 * 2650 + (row.plan_new + row.plan_renewed) * 1250;
     // Credits pay for a part of the day's AI bill, growing as more people hold them (at cost +75%: 175 credits a dollar).
     const spent = Math.min(held + granted, Math.round(ledger.meter[at] * (0.12 + Math.min(0.25, week * 0.04) + draw() * 0.08) * 17_500) / 100);
     held = Math.max(0, held + granted - spent - row.credits_clawed_back - row.credits_expired - row.made_with_credits);
@@ -854,7 +857,8 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
   const sales = { pack500: sum((row) => row.pack500), pack1000: sum((row) => row.pack1000), pack2500: sum((row) => row.pack2500), plan_new: sum((row) => row.plan_new), plan_renewed: sum((row) => row.plan_renewed) };
   const paidCredits = Math.round(sum((row) => row.paid_credits) * 100) / 100;
   const paidCost = Math.round(sum((row) => row.paid_cost_usd) * 100) / 100;
-  const perCredit = sold ? 0.0072 : null;
+  const paidFrom = sold ? ledger.days[launch] : null;
+  const keptUsd = Math.round(sum((row) => row.kept_usd) * 100) / 100;
   const billed = rows.filter((row) => row.ai_bill_usd !== null);
   const bill = cents(billed.reduce((total, row) => total + (row.ai_bill_usd ?? 0), 0));
   const last = all.at(-1)!;
@@ -864,15 +868,15 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
     rows,
     summary: {
       days: count, keep_share: KEEP, markup_bps: 7500, first_sale_at: sold ? `${ledger.days[launch]}T17:12:00.000Z` : null,
-      gross_usd: Math.round(sum((row) => row.gross_usd) * 100) / 100, kept_usd: Math.round(sum((row) => row.kept_usd) * 100) / 100, sales,
+      gross_usd: Math.round(sum((row) => row.gross_usd) * 100) / 100, kept_usd: keptUsd, sales,
       refunds: sum((row) => row.refunds), refunds_usd: Math.round(sum((row) => row.refunds_usd) * 100) / 100,
       credits_clawed_back: sum((row) => row.credits_clawed_back), credits_unrecovered: sum((row) => row.credits_unrecovered),
       buyers, first_buyers: Math.round(sum((row) => row.first_buyers) * 0.9), active_builders: active, active_buyers: Math.round(buyers * 0.6),
       buyer_share: active ? Math.round(buyers * 0.6) / active : null,
       plans: sold ? { active: 22, cancelling: 3, new: sales.plan_new, renewed: sales.plan_renewed, ended: sum((row) => row.plans_ended) } : { active: 0, cancelling: 0, new: 0, renewed: 0, ended: 0 },
       paid: {
-        read_from: sold ? ledger.days[launch] : null, credits: paidCredits, builder_credits: Math.round(sum((row) => row.builder_paid_credits) * 100) / 100, cost_usd: paidCost,
-        kept_per_credit_usd: perCredit, kept_usd: perCredit === null ? null : cents(paidCredits * perCredit), margin_usd: perCredit === null ? null : Math.round((paidCredits * perCredit - paidCost) * 100) / 100,
+        read_from: paidFrom, credits: paidCredits, builder_credits: Math.round(sum((row) => row.builder_paid_credits) * 100) / 100, cost_usd: paidCost,
+        margin_usd: paidFrom === null ? null : Math.round((keptUsd - paidCost) * 100) / 100, invite_credits: inviteCredits,
         credits_expired: sum((row) => row.credits_expired), made_with_credits: sum((row) => row.made_with_credits),
       },
       ai_bill: { known_from: fresh ? null : ledger.days[0], days: billed.length, usd: Math.round(bill * 100) / 100, unpaid_usd: Math.round(Math.max(0, bill - paidCost) * 100) / 100 },

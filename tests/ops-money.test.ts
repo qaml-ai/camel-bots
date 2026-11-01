@@ -52,7 +52,7 @@ test("with nothing sold, every day is there with zeros; what hasn't been read ye
   assert.equal(summary.first_sale_at, null);
   assert.equal(summary.held, null);
   assert.equal(summary.buyer_share, null);
-  assert.equal(summary.paid.kept_per_credit_usd, null);
+  assert.equal(summary.paid.invite_credits, 0);
   assert.equal(summary.paid.margin_usd, null);
   assert.deepEqual(summary.plans, { active: 0, cancelling: 0, new: 0, renewed: 0, ended: 0 });
   assert.deepEqual(summary.made_with, { plan_people: 0, plan_bots: 0, paid_bots: 0 });
@@ -72,7 +72,7 @@ test("a team account's real purchase is no sale: Discord gives the team its prod
   assert.equal(summary.first_sale_at, null);
   assert.deepEqual(summary.sales, { pack500: 0, pack1000: 0, pack2500: 0, plan_new: 0, plan_renewed: 0 });
   assert.deepEqual(summary.plans, { active: 0, cancelling: 0, new: 0, renewed: 0, ended: 0 });
-  assert.equal(summary.paid.kept_per_credit_usd, null);
+  assert.equal(summary.paid.margin_usd, null);
   assert.equal(summary.paid.made_with_credits, 0);
   // Counted apart: the pack and the plan's month.
   assert.deepEqual({ tests: today.tests, team: today.team }, { tests: 0, team: 2 });
@@ -176,8 +176,7 @@ test("sales, refunds, plans, buyers, the line's bots and the funnel, from our re
   assert.deepEqual(summary.made_with, { plan_people: 1, plan_bots: 2, paid_bots: 1 });
   assert.deepEqual(summary.funnel, { days: 14, within_days: 7, ran_out: 3, builder: 2, bots: 1, buttons: 1, bought: 2, paywall: { shown: 0, clicked: 0, invited: 0, bought: 0, by_trigger: [] } });
   assert.ok(summary.first_sale_at);
-  // What a credit sold brings in: every sale not refunded (Ana's, Cy's packs; four plan months), after Discord's cut.
-  assert.equal(summary.paid.kept_per_credit_usd, Math.round((((4.99 + 9.99 + 4.99) + 4 * 9.99) * KEEP_SHARE / 7000) * 1e5) / 1e5);
+  assert.equal(summary.paid.margin_usd, null, "balances have not been read yet, even with sales");
   assert.equal(summary.ai_bill.usd, 70.5);
   assert.equal(summary.ai_bill.known_from, dayOf(9));
 });
@@ -241,12 +240,46 @@ test("the watcher copies camelRun's balances and paid spend: only balances that 
   assert.equal(summary.paid.read_from, dayOf(1));
   assert.equal(summary.paid.credits, 225);
   assert.equal(summary.paid.cost_usd, 1.29);
-  // What those credits brought in after Discord's cut, less their cost.
-  assert.ok(Math.abs(summary.paid.margin_usd! - (225 * summary.paid.kept_per_credit_usd! - 1.29)) < 0.01);
+  // Sales kept in the window ($39.44), less the AI paid with credits ($1.29).
+  assert.equal(summary.paid.margin_usd, 38.15);
   // The bill less what paid credits paid for ($1.00 and $0.29), on the days the meter knows.
   assert.equal(summary.ai_bill.unpaid_usd, 69.21);
   assert.deepEqual(summary.held && { credits: summary.held.credits, people: summary.held.people, owed: summary.held.owed_credits, cost: summary.held.cost_usd }, { credits: 200, people: 1, owed: 0, cost: 1.14 });
   assert.equal(today.held_credits, 200);
+});
+
+test("invite spend can exceed sales kept: margin uses money, and grants count each side without team pairs", async () => {
+  const db = (await testDatabase()).pool();
+  for (const id of [ANA, BO, CY, EVE, FAY, GIL, TEAM, "pw_inviter"]) {
+    await db.query("insert into users (id, name) values ($1, $1)", [id]);
+  }
+  // Both sides granted this week, even though the claim is older and the friend's credits were refunded.
+  await db.query(`insert into referrals (friend, referrer, code, friend_deferred, state, claimed_at, friend_granted_at, referrer_granted_at, friend_refunded_at, friend_refund_amount) values
+    ($2, $1, 'CODE2345', false, 'void', ${ago(10)}, ${ago(1)}, now(), now(), 5000000),
+    ($3, $7, 'CODE2345', false, 'granted', now(), now(), now(), null, null),
+    ($7, $1, 'CODE2345', false, 'granted', now(), now(), now(), null, null),
+    ($4, 'pw_inviter', 'CODE2345', false, 'granted', now(), now(), now(), null, null),
+    ($5, $1, 'CODE2345', false, 'granted', ${ago(10)}, ${ago(8)}, ${ago(8)}, null, null),
+    ($6, $1, 'CODE2345', false, 'pending', now(), null, null, null, null)`, [ANA, BO, CY, EVE, FAY, GIL, TEAM]);
+  await db.query(`insert into credit_days (owner, day, paid_charged)
+    values ($1, (now() at time zone 'utc')::date, 3500000)`, [ANA]);
+  let report = await moneyReport(db, team, 7);
+  assert.equal(report.summary.first_sale_at, null);
+  assert.equal(report.summary.kept_usd, 0);
+  assert.equal(report.summary.paid.read_from, dayOf(0));
+  assert.equal(report.summary.paid.cost_usd, 2);
+  assert.equal(report.summary.paid.margin_usd, -2, "invite credits can be spent before any sale");
+
+  await db.query(`insert into credit_purchases (entitlement, owner, sku, product, type, test, credits, received_at, granted_at, consumed_at)
+    values ('invite-sale', $1, 'sku', 'pack500', 8, false, 500, now(), now(), now())`, [ANA]);
+  await db.query("update credit_days set paid_charged = 8750000 where owner = $1", [ANA]);
+  report = await moneyReport(db, team, 7);
+  assert.equal(report.summary.kept_usd, 3.94);
+  assert.equal(report.summary.paid.cost_usd, 5);
+  assert.equal(report.summary.paid.margin_usd, -1.06);
+  assert.equal(report.summary.paid.margin_usd, Math.round((report.summary.kept_usd - report.summary.paid.cost_usd) * 100) / 100);
+  assert.equal(report.summary.paid.invite_credits, 1000);
+  assert.equal((await moneyReport(db, team, 1)).summary.paid.invite_credits, 500, "each side counts on its own grant's day");
 });
 
 test("the paywall funnel counts people and trigger events, first shown to purchase within seven days, without team or tests", async () => {

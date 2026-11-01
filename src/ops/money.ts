@@ -1,10 +1,11 @@
 import type { Db } from "../db.ts";
 import { clip } from "./events.ts";
 import { TEAM_SQL } from "./queries.ts";
+import { REFERRAL_TEAM_PAIR_SQL } from "./referrals-report.ts";
 import { USAGE_KEY } from "./spend.ts";
 import { FREE_AI_USED } from "./owner-notices.ts";
 import { LIST_PRICE_USD } from "../app/purchases.ts";
-import { CREDIT_MARKUP_BPS, CREDIT_MICRO_USD, CREDIT_PRODUCTS, type CreditProduct } from "../app/credit-skus.ts";
+import { CREDIT_MARKUP_BPS, CREDIT_MICRO_USD, type CreditProduct } from "../app/credit-skus.ts";
 
 /**
  * What paid credits sell and cost, for the team's dashboard (the ops tool `money`, the /ops Money tab;
@@ -170,7 +171,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
       select owner, granted_at from (select *, row_number() over (partition by subscription order by period_start) = 1 as first from credit_plan_months) m
       where first and ${sale()} and granted_at is not null
     ), firsts as (select owner, min(at) as first_at from buys group by owner)`;
-  const [packs, months, refunds, ended, buyers, totals, expired, spends, paid, bill, held, plans, sold, line, funnel, paywall, triggers, tests, state] = await Promise.all([
+  const [packs, months, refunds, ended, buyers, totals, expired, spends, invites, paid, bill, held, plans, line, funnel, paywall, triggers, tests, state] = await Promise.all([
     db.query(`select ${day("granted_at")} as day, product, count(*)::int as n from credit_purchases
       where product <> 'plan' and ${sale()} and granted_at is not null and ${window("granted_at", "$2")} group by 1, 2`, teamParams),
     db.query(`select ${day("granted_at")} as day, count(*) filter (where first)::int as new, count(*) filter (where not first)::int as renewed
@@ -198,6 +199,9 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
       where expired_at is not null and not clawed_back and ${sale()} and ${window("expired_at", "$2")} group by 1`, teamParams),
     db.query(`select ${day("spent_at")} as day, coalesce(sum(credits), 0)::int as credits from credit_spends
       where ${window("spent_at", "$2")} and ${outside("owner")} group by 1`, teamParams),
+    db.query(`select count(*)::int * 500 as credits from referrals r
+      cross join lateral (values (r.friend_granted_at), (r.referrer_granted_at)) e(at)
+      where ${window("e.at", "$2")} and not ${REFERRAL_TEAM_PAIR_SQL}`, teamParams),
     db.query(`select to_char(day, 'YYYY-MM-DD') as day, sum(paid_charged)::bigint as paid, sum(builder_charged)::bigint as builder from credit_days
       where day > ${today} - $2::int and ${outside("owner")} group by 1`, teamParams),
     db.query(`select to_char(day, 'YYYY-MM-DD') as day, sum(cost) as usd from camelrun_usage_daily where day > ${today} - $1::int group by 1`, params),
@@ -208,10 +212,6 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
         (select max(s.period_end) from credit_subscriptions s where (s.subscription = p.subscription or (p.subscription is null and s.owner = p.owner)) and s.status = 2) as ending_at
       from credit_purchases p where product = 'plan' and ${sale("p.")} and not deleted and ended_at is null and (ends_at is null or ends_at > now())) live
       where not ending or ending_at is null or ending_at > now()`, [team]),
-    // Every sale ever not refunded, for what a credit sold brings in on average.
-    db.query(`select product, count(*)::int as n, coalesce(sum(credits), 0)::bigint as credits from credit_purchases
-      where product <> 'plan' and ${sale()} and not deleted and granted_at is not null group by 1
-      union all select 'plan', count(*)::int, coalesce(sum(credits), 0)::bigint from credit_plan_months where ${sale()} and granted_at is not null and not clawed_back`, [team]),
     // Published bots without the line now (src/discord/made-with-off.ts LINE_OFF_SQL): switched off, and one of the bots
     // its owner's camelBot Plus covers (`plan_at`, MADE_WITH_PLAN_BOTS of them), or else paid for through a time to come.
     db.query(`select count(*) filter (where plan)::int as plan_bots, count(*) filter (where paid and not plan)::int as paid_bots,
@@ -327,13 +327,8 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
 
   const sum = (pick: (row: MoneyDay) => number | null) => list.reduce((total, row) => total + (pick(row) ?? 0), 0);
   const total = totals.rows[0];
-  // What a credit sold brings in, after Discord's cut: packs at about 0.79¢, the plan's at about 0.63¢.
-  const sales = Object.fromEntries(sold.rows.map(row => [row.product, row])) as Record<string, { n: number; credits: string }>;
-  const soldUsd = CREDIT_PRODUCTS.reduce((usd, product) => usd + num(sales[product]?.n) * LIST_PRICE_USD[product], 0);
-  const soldCredits = CREDIT_PRODUCTS.reduce((credits, product) => credits + num(sales[product]?.credits), 0);
-  const perCredit = soldCredits ? (soldUsd * KEEP_SHARE) / soldCredits : null;
-  const paidCredits = sum(row => row.paid_credits);
-  const paidCost = sum(row => row.paid_cost_usd);
+  const keptUsd = cents(sum(row => row.kept_usd));
+  const paidCost = cents(sum(row => row.paid_cost_usd));
   const billDays = list.filter(row => row.ai_bill_usd !== null);
   const paidBillCost = billDays.reduce((usd, row) => usd + (row.paid_cost_usd ?? 0), 0);
   const latest = held.rows.at(-1);
@@ -342,7 +337,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
     rows: list,
     summary: {
       days, keep_share: KEEP_SHARE, markup_bps: CREDIT_MARKUP_BPS, first_sale_at: total.first_sale_at ? new Date(total.first_sale_at).toISOString() : null,
-      gross_usd: cents(sum(row => row.gross_usd)), kept_usd: cents(sum(row => row.kept_usd)),
+      gross_usd: cents(sum(row => row.gross_usd)), kept_usd: keptUsd,
       sales: { pack500: sum(row => row.pack500), pack1000: sum(row => row.pack1000), pack2500: sum(row => row.pack2500), plan_new: sum(row => row.plan_new), plan_renewed: sum(row => row.plan_renewed) },
       refunds: sum(row => row.refunds), refunds_usd: cents(sum(row => row.refunds_usd)),
       credits_clawed_back: cents(sum(row => row.credits_clawed_back)), credits_unrecovered: cents(sum(row => row.credits_unrecovered)),
@@ -350,9 +345,8 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
       buyer_share: total.active_builders ? total.active_buyers / total.active_builders : null,
       plans: { active: plan.renewing + plan.cancelling, cancelling: plan.cancelling, new: sum(row => row.plan_new), renewed: sum(row => row.plan_renewed), ended: sum(row => row.plans_ended) },
       paid: {
-        read_from: paidFrom, credits: cents(paidCredits), builder_credits: cents(sum(row => row.builder_paid_credits)), cost_usd: cents(paidCost),
-        kept_per_credit_usd: perCredit === null ? null : Math.round(perCredit * 1e5) / 1e5,
-        kept_usd: perCredit === null ? null : cents(paidCredits * perCredit), margin_usd: perCredit === null ? null : cents(paidCredits * perCredit - paidCost),
+        read_from: paidFrom, credits: cents(sum(row => row.paid_credits)), builder_credits: cents(sum(row => row.builder_paid_credits)), cost_usd: paidCost,
+        margin_usd: paidFrom === null ? null : cents(keptUsd - paidCost), invite_credits: invites.rows[0].credits,
         credits_expired: cents(sum(row => row.credits_expired)), made_with_credits: sum(row => row.made_with_credits),
       },
       ai_bill: {

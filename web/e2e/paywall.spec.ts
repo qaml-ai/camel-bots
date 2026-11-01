@@ -18,7 +18,8 @@ test("Buy credits opens two cards with a link for each product", async ({ page }
   await expect(dialog(page).getByRole("heading", { name: "Get more AI" })).toBeVisible();
   await expect(dialog(page).getByRole("article")).toHaveCount(2);
   const store = "https://discord.com/application-directory/1000000000000000001/store";
-  for (const [name, sku] of [["Buy 500 credits", "501"], ["Get Plus", "504"], ["1,000 credits for $9.99", "502"], ["2,500 credits for $24.99", "503"]]) {
+  await expect(dialog(page).getByRole("article").first()).toContainText("150 bonus credits");
+  for (const [name, sku] of [["Buy 2,650 credits", "503"], ["Get Plus", "504"], ["500 credits for $4.99", "501"], ["1,050 credits for $9.99", "502"]]) {
     await expect(dialog(page).getByRole("link", { name, exact: true })).toHaveAttribute("href", `${store}/1000000000000000${sku}`);
   }
 });
@@ -100,7 +101,7 @@ test("a purchase landing says so in the dialog and sends the refused message; En
   await page.keyboard.press("Enter");
   await expect(dialog(page).getByRole("button", { name: "Copied" })).toHaveCount(0);
   const tab = context.waitForEvent("page");
-  await dialog(page).getByRole("link", { name: "Buy 500 credits", exact: true }).click();
+  await dialog(page).getByRole("link", { name: "500 credits for $4.99", exact: true }).click();
   await (await tab).close();
   await expect(dialog(page).getByRole("status")).toContainText("Finish in Discord's tab.");
   await expect(dialog(page).getByRole("heading", { name: "Your credits are here" })).toBeVisible({ timeout: 8_000 });

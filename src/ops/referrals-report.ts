@@ -9,7 +9,7 @@ import { DUE_SQL, type ReferralMode } from "../app/referrals.ts";
 import { TEAM_SQL } from "./queries.ts";
 
 export interface ReferralSettings { mode: ReferralMode; monthlyUsd: number }
-export const DEFAULT_REFERRALS: ReferralSettings = { mode: "off", monthlyUsd: 500 };
+export const DEFAULT_REFERRALS: ReferralSettings = { mode: "off", monthlyUsd: 10_000 };
 interface ReferralDetail {
   friend: string; friend_name: string; referrer: string; referrer_name: string; state: string;
   claimed_at: Date; friend_month: string | null; friend_granted_at: Date | null; referrer_month: string | null;
@@ -24,7 +24,7 @@ const MESSAGED_SQL = (f: string) => `(exists (select 1 from builder_daily d wher
 /** Whether friend `f` has a published bot (a version released, as FIRST_LIVE_SQL). */
 const PUBLISHED_SQL = (f: string) => `exists (select 1 from app_bots b join bot_versions v using (bot) where b.owner = ${f})`;
 const empty = () => ({ ...Object.fromEntries(METRICS.map(key => [key, 0])) as Record<typeof METRICS[number], number>, refused_by_reason: {} as Record<string, number> });
-const pairTeam = `(${TEAM_SQL("r.referrer")} or ${TEAM_SQL("r.friend")})`;
+export const REFERRAL_TEAM_PAIR_SQL = `(${TEAM_SQL("r.referrer")} or ${TEAM_SQL("r.friend")})`;
 
 /** Today's UTC bucket is partial. Capped counts on its claim's day (a claim is capped or paid as it's made). */
 export async function referralsReport(db: Db, team: string[], days = 30, settings = DEFAULT_REFERRALS, user?: string, now = new Date()) {
@@ -36,7 +36,7 @@ export async function referralsReport(db: Db, team: string[], days = 30, setting
       select c.created_at as at, ${TEAM_SQL("c.user_id")} as team, 'codes' as kind, 1::bigint as n, null::text as reason from referral_codes c
       union all select e.at, (${TEAM_SQL("e.subject")} or coalesce(${TEAM_SQL("e.detail->>'referrer'")}, false)),
         'refused', 1, coalesce(e.detail->>'reason', 'unknown') from ops_events e where e.kind = 'referral_refused'
-      union all select e.at, ${pairTeam}, e.kind, e.n, null from referrals r cross join lateral (values
+      union all select e.at, ${REFERRAL_TEAM_PAIR_SQL}, e.kind, e.n, null from referrals r cross join lateral (values
         (r.claimed_at, 'claims', 1::bigint),
         (r.friend_granted_at, 'friend_grants', 1),
         (r.referrer_granted_at, 'referrer_grants', 1),

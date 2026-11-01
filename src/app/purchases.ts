@@ -516,7 +516,7 @@ export class Purchases implements PaidCredits {
     const { rows: [decided] } = await db.query("select clawback, unrecovered from credit_purchases where entitlement = $1", [row.entitlement]);
     let amount = Number(decided.clawback);
     let owed = Number(decided.unrecovered ?? 0);
-    const product = row.product === "plan" ? "camelBot Plus" : `${PRODUCT_CREDITS[row.product]} credits`;
+    const product = row.product === "plan" ? "camelBot Plus" : `${row.credits ?? PRODUCT_CREDITS[row.product]} credits`;
     for (let attempt = 0; amount > 0; attempt++) {
       const posted = await credits.refund(row.owner, {
         amount, key: `discord-refund:${row.entitlement}`, reference: `Refunded in Discord: ${product}`,

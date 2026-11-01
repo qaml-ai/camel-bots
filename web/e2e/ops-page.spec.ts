@@ -193,16 +193,17 @@ test("Money: sales and what we keep, buyers, camelBot Plus, paid AI against its 
   await page.goto(`${TEAM}&tab=money`);
   await expect(page.getByRole("tab", { name: "Money" })).toHaveAttribute("aria-selected", "true");
   const figures = page.getByRole("region", { name: "Money figures" });
-  for (const label of ["Sales", "Buyers", "camelBot Plus", "Margin on paid AI", "Credits not spent yet", "Refunds"]) await expect(figures.getByText(label, { exact: true })).toBeVisible();
+  for (const label of ["Sales", "Buyers", "camelBot Plus", "Left after AI", "Credits not spent yet", "Refunds"]) await expect(figures.getByText(label, { exact: true })).toBeVisible();
+  await expect(figures.getByText(/ kept, less \$[\d,.]+ of AI\. Invites gave [\d,]+ credits\.$/)).toBeVisible();
   await expect(figures.getByText(/kept after Discord's cut and refunds\.$/)).toBeVisible();
   // Sales by product, refunds below zero; every chart has its table.
   const sales = card(page, "Sales per day");
-  for (const name of ["500 credits", "1,000 credits", "2,500 credits", "camelBot Plus", "Refunded"]) await expect(sales.getByRole("list", { name: "Legend" }).getByText(name, { exact: true })).toBeVisible();
+  for (const name of ["500 credits", "1,050 credits", "2,650 credits", "camelBot Plus", "Refunded"]) await expect(sales.getByRole("list", { name: "Legend" }).getByText(name, { exact: true })).toBeVisible();
   await expect(sales.getByRole("img", { name: /^Sales per day: \$[\d,.]+ in 30 days, \$[\d,.]+ kept$/ })).toBeVisible();
   await sales.getByText("Table view").click();
   await expect(sales.getByRole("columnheader", { name: "camelBot Plus" })).toBeVisible();
   await expect(card(page, "Who pays for the AI bill").getByText(/paid with credits$/)).toBeVisible();
-  await expect(card(page, "Paid AI: what we keep and what it cost").getByText(/margin in 30 days$/)).toBeVisible();
+  await expect(card(page, "Sales kept and AI paid with credits").getByText(/left after AI in 30 days$/)).toBeVisible();
   await expect(card(page, "Credits people hold").getByRole("img", { name: /^Credits held, by day/ })).toBeVisible();
   await expect(card(page, 'Bots without "Made with camelAI"').getByText("Paid with credits")).toBeVisible();
   await expect(card(page, "Refunds").getByText("Credits taken back")).toBeVisible();
