@@ -11,6 +11,9 @@
 //   scripts/ops.ts errors [--since 1h]         failures by bot and kind, builder tool errors and failed turns, 5xx, gateway
 //   scripts/ops.ts apps                        own Discord apps: status, gateway state, last gateway event
 //   scripts/ops.ts signups [--since 24h]       the funnel: ideas by ref, signups, builder, publish, install
+//   scripts/ops.ts prompts [--days 30] [--samples 10 --reason "<why>"]   the category graph of the ideas `/new?prompt=`
+//                                              links carried: each node's prompts by day, how many the model was unsure fit, and
+//                                              the ideas not read yet. --samples: their words (a reason is required; recorded)
 //   scripts/ops.ts builder <user> [--content --reason "<why>"] [--turns 15] [--messages 60]   recent camel-builder turns (messages only
 //                                              with --content, which is recorded); --turns shows more (latest first), --messages reads
 //                                              more history (10-300 entries) for them to come from
@@ -66,6 +69,7 @@ const as = flag("as");
 const dry = flag("dry") !== undefined;
 const turns = flag("turns");
 const messages = flag("messages");
+const samples = flag("samples");
 const fromDraft = flag("draft") !== undefined;
 const apply = flag("apply") !== undefined;
 const days = flag("days");
@@ -219,6 +223,33 @@ const commands: Record<string, () => Promise<void> | void> = {
       // Without the builder: the furthest create-flow step they reached (an older node's answer has none).
       "flow step": user.builder ? "" : user.flowStep ?? "-",
     })));
+  },
+  async prompts() {
+    const body = await get(`prompt_categories?days=${encodeURIComponent(days || "30")}`);
+    // A reason goes with a sample read, and the read is recorded: ask for it before spending one.
+    if (samples !== undefined) {
+      if (!/^[1-9]\d*$/.test(samples) || Number(samples) > 100) die(`--samples takes a whole number from 1 to 100: not "${samples}"`);
+      if (!reason) die('--samples needs a reason for the read: --reason "reading what people ask for"');
+    }
+    const sampleRows = samples !== undefined
+      ? (await get(`prompt_samples?limit=${samples}&reason=${encodeURIComponent(reason!)}`)).ideas as any[]
+      : [];
+    if (asJson) return void console.log(JSON.stringify({ ...body, ...(samples !== undefined ? { samples: sampleRows } : {}) }, null, 2));
+    kv({ days: body.days, prompts: body.prompts, "unsure (no node fits)": body.unsure, "not read yet": body.uncategorized,
+      spend: `$${body.spend.spent_usd} this month of $${body.spend.cap_usd}` });
+    // Depth-first, a node's own counts first: a parent's are what was put in it, not its children's.
+    const rows: Array<Record<string, unknown>> = [];
+    const walk = (nodes: any[], depth: number) => {
+      for (const node of nodes) {
+        rows.push({ node: `${"  ".repeat(depth)}${depth ? "└ " : ""}${node.label}`, slug: node.slug, prompts: node.prompts, unsure: node.unsure, "avg confidence": node.confidence ?? "-" });
+        walk(node.children, depth + 1);
+      }
+    };
+    walk(body.nodes ?? [], 0);
+    table("what people ask for, by node", rows.filter(row => row.prompts || !String(row.node).startsWith(" ")));
+    if (samples === undefined) return;
+    console.log(`\nlatest ${sampleRows.length} ideas (their words; this read is recorded)`);
+    for (const entry of sampleRows) console.log(`\n--- ${entry.day} · ${entry.slug ?? "(not categorized yet)"}${entry.confidence ? ` ${Number(entry.confidence).toFixed(2)}` : ""}\n${entry.prompt}`);
   },
   async builder() {
     if (!rest[0]) die("usage: scripts/ops.ts builder <user id|name> [--content --reason \"<why>\"] [--turns <n>] [--messages <10-300>]");

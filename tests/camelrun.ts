@@ -473,7 +473,9 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     // `decisionCostUsd` a state, charged to the subject's bucket, refused (402 END_USER_CREDIT) when it is used.
     if (path === "/v1/decisions" && method === "POST") {
       decisions.push(body);
-      const extra = Object.keys(body ?? {}).filter(key => !["state", "questions", "items", "model", "maxUsd", "keyScope", "subject", "context", "actor", "bucket"].includes(key));
+      const extra = Object.keys(body ?? {}).filter(key => !["state", "questions", "items", "model", "maxUsd", "keyScope", "subject", "context", "actor", "bucket", "dataCollection"].includes(key));
+      // The route takes it ("deny" or null), and passes it on as provider.data_collection (src/decision-providers.ts).
+      if (body.dataCollection !== undefined && body.dataCollection !== null && body.dataCollection !== "deny") return refuse(400, "invalid_request", 'dataCollection is "deny" or null');
       if (extra.length) return refuse(400, "invalid_request", `Unknown fields: ${extra.join(", ")}`);
       const replied = settings.decisionReply?.(body);
       if (replied) return replied;
