@@ -98,8 +98,12 @@ check_deployment() {
   [[ "$rollout" != FAILED ]] || { echo "::error::$service rollout failed" >&2; exit 1; }
 }
 
-# Wait for each service's new deployment's tasks to be healthy in the target group, not for old ones to stop.
-tg=$(aws elbv2 describe-target-groups --names "$NAME" --query 'TargetGroups[0].TargetGroupArn' --output text)
+# Wait for each service's new deployment's tasks to be healthy in the target group, not for old ones to stop. The group
+# is read from the service, not looked up by name: it is "${var.name}-mtls" since the retirement of the original load
+# balancer and its name is generated (a name_prefix), and this also follows the group if a deploy changes it.
+tg=$(aws ecs describe-services --cluster "$CLUSTER" --services "${SERVICES[0]}" \
+  --query 'services[0].loadBalancers[0].targetGroupArn' --output text)
+[[ "$tg" == arn:aws:elasticloadbalancing:* ]] || { echo "::error::${SERVICES[0]} registers in no target group ('$tg')" >&2; exit 1; }
 deadline=$((SECONDS + 1800))
 for service in "${SERVICES[@]}"; do
   arn=${revision[$service]}
