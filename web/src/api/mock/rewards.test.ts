@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { REWARDS } from "@shared/rewards";
 import { rewardsSchema } from "../types";
 import { seedState } from "./db";
@@ -6,6 +6,10 @@ import { mockMeResponse } from "./help";
 import { mockRewards, mockRedeemCode } from "./rewards";
 
 afterEach(() => vi.useRealTimers());
+// The mock dates its rows from Date.now(), and these tests compare two calls to it: a millisecond between them made the
+// rows disagree (CI run 41362428530, 2026-11-01: "survive navigation and agree with Me"). The clock is frozen for every
+// test in the file, as the first one already freezes it.
+beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-30T23:59:00Z") }));
 test("rewards mock uses the shared numbers, paid totals and UTC reset, with the newest server first", () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-30T23:59:00Z") });
   const state = seedState("seeded");
