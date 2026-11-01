@@ -18,13 +18,18 @@ The graph's job reads the same opening, one conversation at a time and keeping o
   idea covers — the candidates for a new template.
 
 ```sh
-CAMELRUN_API_KEY=… scripts/builder-prompts.ts --out prompts.jsonl            # every builder, about 0.15 s each
+CAMELRUN_API_KEY=… scripts/builder-prompts.ts --out prompts.jsonl            # every builder, one read at a time
 CAMELRUN_API_KEY=… scripts/builder-prompts.ts --from-file prompts.jsonl --stats
 CAMELRUN_API_KEY=… scripts/builder-prompt-analysis.ts --in prompts.jsonl --show 30
 ```
 
 The key is the tenant's (`CAMELRUN_API_KEY`); the scripts never print it, and neither prints a prompt unless
-`--show`/`--stats` was asked for. The export resumes: an agent already in the file is not read again. `--since 30d`
+`--show`/`--stats` was asked for.
+
+**It is slow on purpose.** Each conversation is a history page camelRun serves from its database, so the export reads one
+at a time, 400 ms apart (`--delay-ms`). At four at once, 1,740 conversations took production's agent-history reads into
+the red (2026-11-01): `--concurrency` goes to 8, and only with the database's load in view. The steady state does not need
+this script: the graph's job reads the same openings at 50 every 15 minutes, through `prompt_agents`' cursor. The export resumes: an agent already in the file is not read again. `--since 30d`
 keeps only openings from the window; `--limit` stops after that many.
 
 ## What this reads, and what it keeps
