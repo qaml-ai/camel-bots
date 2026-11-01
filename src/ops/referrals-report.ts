@@ -9,7 +9,7 @@ import { DUE_SQL, type ReferralMode } from "../app/referrals.ts";
 import { TEAM_SQL } from "./queries.ts";
 
 export interface ReferralSettings { mode: ReferralMode; monthlyUsd: number }
-export const DEFAULT_REFERRALS: ReferralSettings = { mode: "off", monthlyUsd: 500 };
+export const DEFAULT_REFERRALS: ReferralSettings = { mode: "off", monthlyUsd: 10_000 };
 interface ReferralDetail {
   friend: string; friend_name: string; referrer: string; referrer_name: string; state: string;
   claimed_at: Date; friend_month: string | null; friend_granted_at: Date | null; referrer_month: string | null;

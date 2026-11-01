@@ -10,6 +10,7 @@ import { mailFromEnv } from "../api/mail.ts";
 import { bioTestFromEnv, breakerLimits, vaultFromEnv } from "../discord/index.ts";
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
+import { DEFAULT_REFERRALS } from "../ops/referrals-report.ts";
 import { ownerNoticesFromEnv } from "../ops/owner-notices.ts";
 import { autoUpdatesFromEnv, autoUpdatesBatchFromEnv } from "../templates/update.ts";
 import { healMode } from "../ops/heal-verdict.ts";
@@ -127,7 +128,7 @@ if (env.SHARED_PRESENCE && env.SHARED_PRESENCE !== "on" && env.SHARED_PRESENCE !
 // Referrals stay attributed while off; grants are covered by the referrer's rollout group.
 const referralsMode = env.REFERRALS ?? "off";
 if (referralsMode !== "off" && referralsMode !== "team" && referralsMode !== "on") throw new Error('REFERRALS must be "off", "team" or "on"');
-const referralsMonthlyUsd = Number(env.REFERRALS_MONTHLY_USD ?? 500);
+const referralsMonthlyUsd = Number(env.REFERRALS_MONTHLY_USD ?? DEFAULT_REFERRALS.monthlyUsd);
 if (!Number.isFinite(referralsMonthlyUsd) || referralsMonthlyUsd <= 0) throw new Error("REFERRALS_MONTHLY_USD must be positive");
 // Twitch for bots (src/app/twitch.ts): on with TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET and TWITCH_EVENTSUB_SECRET (and
 // PUBLIC_URL, where Twitch posts); off, and said why, while any is missing.

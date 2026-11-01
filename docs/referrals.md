@@ -49,7 +49,7 @@ A claim is `qualified` at once, and both sides are paid then, the friend's first
 
 - **Per-referrer cap**: 10 referrer rewards a UTC month. The 11th and later that month are `capped` and never paid,
   then or later. The friend is still paid.
-- **Program budget**: `REFERRALS_MONTHLY_USD` (default 500, i.e. 50,000 credits) a UTC month, both sides counted.
+- **Program budget**: `REFERRALS_MONTHLY_USD` (default 10000, i.e. 1,000,000 credits) a UTC month, both sides counted.
   A side that doesn't fit waits and is paid in a later month, oldest claim first (a new claim never jumps the queue).
 
 Each side is reserved (`friend_month` / `referrer_month`) under one global advisory lock and the row's lock before

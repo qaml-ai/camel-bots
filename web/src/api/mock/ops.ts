@@ -840,7 +840,7 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
     row.made_with_credits = draw() > 0.5 ? 100 * (1 + Math.floor(draw() * 2)) : 0;
     const invited = (at - launch) % 3 === 0 ? 1000 : 0;
     if (at >= start) inviteCredits += invited;
-    const granted = invited + row.pack500 * 500 + row.pack1000 * 1000 + row.pack2500 * 2500 + (row.plan_new + row.plan_renewed) * 1250;
+    const granted = invited + row.pack500 * 500 + row.pack1000 * 1050 + row.pack2500 * 2650 + (row.plan_new + row.plan_renewed) * 1250;
     // Credits pay for a part of the day's AI bill, growing as more people hold them (at cost +75%: 175 credits a dollar).
     const spent = Math.min(held + granted, Math.round(ledger.meter[at] * (0.12 + Math.min(0.25, week * 0.04) + draw() * 0.08) * 17_500) / 100);
     held = Math.max(0, held + granted - spent - row.credits_clawed_back - row.credits_expired - row.made_with_credits);

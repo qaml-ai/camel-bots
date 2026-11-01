@@ -23,8 +23,8 @@ export const MONEY_VIEW: MoneyView = { days: 30 };
 /** Each product's slot, in order (index.css --chart-*); refunds below zero in the next. */
 const PRODUCTS = [
   { key: "pack500", label: "500 credits", price: 4.99, color: "var(--chart-1)" },
-  { key: "pack1000", label: "1,000 credits", price: 9.99, color: "var(--chart-2)" },
-  { key: "pack2500", label: "2,500 credits", price: 24.99, color: "var(--chart-3)" },
+  { key: "pack1000", label: "1,050 credits", price: 9.99, color: "var(--chart-2)" },
+  { key: "pack2500", label: "2,650 credits", price: 24.99, color: "var(--chart-3)" },
   { key: "plan", label: "camelBot Plus", price: 9.99, color: "var(--chart-4)" },
 ] as const;
 const REFUNDED = { label: "Refunded", color: "var(--chart-5)" };

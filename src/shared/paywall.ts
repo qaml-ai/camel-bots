@@ -11,8 +11,8 @@ export type CreditProduct = (typeof CREDIT_PRODUCTS)[number];
 /** Each product's credits (a pack's once, the plan's each month) and its list price. Discord shows the final price. */
 export const CREDIT_OFFERS: Readonly<Record<CreditProduct, { credits: number; priceUsd: number }>> = Object.freeze({
   pack500: { credits: 500, priceUsd: 4.99 },
-  pack1000: { credits: 1_000, priceUsd: 9.99 },
-  pack2500: { credits: 2_500, priceUsd: 24.99 },
+  pack1000: { credits: 1_050, priceUsd: 9.99 },
+  pack2500: { credits: 2_650, priceUsd: 24.99 },
   plan: { credits: 1_250, priceUsd: 9.99 },
 });
 

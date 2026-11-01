@@ -198,7 +198,7 @@ test("Money: sales and what we keep, buyers, camelBot Plus, paid AI against its 
   await expect(figures.getByText(/kept after Discord's cut and refunds\.$/)).toBeVisible();
   // Sales by product, refunds below zero; every chart has its table.
   const sales = card(page, "Sales per day");
-  for (const name of ["500 credits", "1,000 credits", "2,500 credits", "camelBot Plus", "Refunded"]) await expect(sales.getByRole("list", { name: "Legend" }).getByText(name, { exact: true })).toBeVisible();
+  for (const name of ["500 credits", "1,050 credits", "2,650 credits", "camelBot Plus", "Refunded"]) await expect(sales.getByRole("list", { name: "Legend" }).getByText(name, { exact: true })).toBeVisible();
   await expect(sales.getByRole("img", { name: /^Sales per day: \$[\d,.]+ in 30 days, \$[\d,.]+ kept$/ })).toBeVisible();
   await sales.getByText("Table view").click();
   await expect(sales.getByRole("columnheader", { name: "camelBot Plus" })).toBeVisible();

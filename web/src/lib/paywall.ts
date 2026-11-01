@@ -161,6 +161,9 @@ const number = (n: number) => n.toLocaleString("en-US");
 
 function pack(product: Exclude<CreditProduct, "plan">): Offer {
   const { credits, priceUsd } = CREDIT_OFFERS[product];
+  const small = CREDIT_OFFERS.pack500;
+  // Past what the same money buys in small packs.
+  const bonus = credits - Math.round(priceUsd / small.priceUsd) * small.credits;
   return {
     product,
     name: `${number(credits)} credits`,
@@ -168,6 +171,7 @@ function pack(product: Exclude<CreditProduct, "plan">): Offer {
     per: "one time",
     button: `Buy ${number(credits)} credits`,
     points: [`About ${aboutMessages(credits)} camel-builder messages`, "Your bots can use them too", "They never expire"],
+    ...(bonus > 0 ? { badge: `${number(bonus)} bonus credits` } : {}),
   };
 }
 
@@ -186,11 +190,13 @@ const PLUS: Offer = {
 };
 
 /**
- * What the dialog offers. The small pack leads: the least to decide, and the most kept per credit (22% against the
- * plan's 8%, docs/paid-credits.md). Plus beside it, first when it's the answer (`made_with`), the other packs a line
- * under them. Someone with Plus is offered packs alone.
+ * What the dialog offers. The biggest pack leads: the most credits for the money of any pack, and the one we want people
+ * to buy (docs/paid-credits.md). Plus beside it, the other packs a line under them. Where Plus is the answer (`made_with`)
+ * it goes first, with the small pack beside it, as the line only takes 100 credits a month. Someone with Plus is offered
+ * packs alone.
  */
 export function paywallOffers(trigger: PaywallTrigger, hasPlan: boolean): { cards: Offer[]; more: Offer[] } {
-  if (hasPlan) return { cards: [pack("pack500"), pack("pack1000")], more: [pack("pack2500")] };
-  return { cards: trigger === "made_with" ? [PLUS, pack("pack500")] : [pack("pack500"), PLUS], more: [pack("pack1000"), pack("pack2500")] };
+  if (hasPlan) return { cards: [pack("pack2500"), pack("pack1000")], more: [pack("pack500")] };
+  if (trigger === "made_with") return { cards: [PLUS, pack("pack500")], more: [pack("pack1000"), pack("pack2500")] };
+  return { cards: [pack("pack2500"), PLUS], more: [pack("pack500"), pack("pack1000")] };
 }

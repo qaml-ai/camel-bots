@@ -35,11 +35,11 @@ test("camel-builder is told the free amounts as configured, where credits are bo
   assert.match(note, /175 credits for each of the person's bots/);
   const other = creditsNote(APP, { builderUsd: 2, botUsd: 0.5 });
   assert.match(other, /350 credits of yours \(about 40 messages\) and 88 credits for each of the person's bots/);
-  assert.match(other, /1,000 credits are \$9\.99/);
+  assert.match(other, /1,050 credits are \$9\.99/);
   assert.match(note, /voice calls/);
   assert.ok(note.includes("- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out."));
   assert.ok(note.includes(STORE));
-  assert.match(note, /1,000 credits are \$9\.99/);
+  assert.match(note, /1,050 credits are \$9\.99/);
   assert.match(note, /the account menu \(their avatar\) has Buy credits/);
   assert.match(note, /Never promise free AI you can't give/);
   assert.doesNotMatch(note, /markup|allowance|bucket/i);

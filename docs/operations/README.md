@@ -158,7 +158,7 @@ infra/secrets.sh set <NAME>        # paste the value (hidden) or pipe it in
 Then wire it in and roll it out, as above. The steps for each: manual-secrets.md. Tasks read secrets only when they
 start, so a new value takes a deploy.
 
-Referral settings: `REFERRALS` (`off`, `team`, `on`) and `REFERRALS_MONTHLY_USD` (default $500) use the same
+Referral settings: `REFERRALS` (`off`, `team`, `on`) and `REFERRALS_MONTHLY_USD` (default $10,000) use the same
 settings procedure. Team means `OPS_MCP_USERS` and `pw_` accounts. See [referrals](../referrals.md#settings-and-rollout).
 
 ## Model settings
