@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { splitPreviewNews, teamMessageBlock } from "./preview-news";
+import { splitPreviewNews, splitUserMessage, teamMessageBlock } from "./preview-news";
 
 it("takes the test channel's news off the front of a message", () => {
   expect(splitPreviewNews("<preview-news>\nSince your last message…\n@mochi:\n- #3 the person used /roll\n</preview-news>\n\nit broke")).toEqual({
@@ -74,4 +74,30 @@ it("hides the blocks for camel-builder alone (problems with the person's bots, s
   expect(splitPreviewNews(`${team}\n\n${sdk}\n\n${unpublished}\n\nmake a mod bot`)).toEqual({ team: [{ id: "tm_c3", text: "Hello from the team.", report: null }], news: null, text: "make a mod bot", files: [] });
   // Only at the front: the same words later in a message are the person's.
   expect(splitPreviewNews(`hi\n\n${apps}`).text).toBe(`hi\n\n${apps}`);
+});
+
+it("hides a block whose tag the chat has never named, alone and between known blocks", () => {
+  const block = "<brand-new-note>\nFor camel-builder alone.\n</brand-new-note>";
+  expect(splitPreviewNews(block)).toEqual({ team: [], news: null, text: "", files: [] });
+  expect(splitPreviewNews(`${block}\n\nhello`)).toEqual({ team: [], news: null, text: "hello", files: [] });
+  const note = { id: "tm_new", text: "Hello from the team.", report: null };
+  const team = teamMessageBlock(note);
+  expect(splitPreviewNews(`${team}\n\n<app-news>\napps\n</app-news>\n\n${block}\n\n<preview-news>\nnews\n</preview-news>\n\nhello`)).toEqual({
+    team: [note], news: "news", text: "hello", files: [],
+  });
+  expect(splitPreviewNews(`hello\n\n${block}`).text).toBe(`hello\n\n${block}`);
+  expect(splitPreviewNews("<brand-new-note>\nno close").text).toBe("<brand-new-note>\nno close");
+});
+
+it("splits only the server's copy of a sent message; sending and failed messages stay as typed", async () => {
+  const { attachedBlock } = await import("@shared/attached");
+  const note = { id: "tm_sent", text: "Hello from the team.", report: null };
+  const file = { path: "/workspace/uploads/shot.png", name: "shot.png", contentType: "image/png", size: 2048 };
+  const text = `${teamMessageBlock(note)}\n\n<brand-new-note>\nFor camel-builder alone.\n</brand-new-note>\n\n<preview-news>\nnews\n</preview-news>\n\nhello\n\n${attachedBlock([file], true)}`;
+  expect(splitUserMessage({ text, status: "sent" })).toEqual({
+    team: [note], news: "news", text: "hello", files: [{ path: file.path, name: file.name, contentType: file.contentType }],
+  });
+  for (const status of ["sending", "failed"]) {
+    expect(splitUserMessage({ text, status })).toEqual({ team: [], news: null, text, files: [] });
+  }
 });

@@ -12,7 +12,7 @@ import { UserAvatar } from "@/components/user-menu";
 import { type Block, chatRows, type Row } from "@/lib/chat-rows";
 import { commandText } from "@/lib/commands";
 import { findMentions } from "@/lib/mentions";
-import { splitPreviewNews, type TeamNote } from "@/lib/preview-news";
+import { splitUserMessage, type TeamNote } from "@/lib/preview-news";
 import { liveLine, rowStepLabel, workLine } from "@/lib/steps";
 import { workerLine } from "@/lib/workers";
 import { discordTime } from "@/lib/time";
@@ -304,7 +304,7 @@ export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
 
 function UserText({ message, mentions, onRetry }: { message: UserChatMessage; mentions: ReturnType<typeof withMentions>; onRetry: () => void }) {
   // What the person tried in a test channel went along with it, for camel-builder: folded away under their words.
-  const { news, text, files } = splitPreviewNews(message.text);
+  const { news, text, files } = splitUserMessage(message);
   return (
     <>
       <div className={cn(prose, "whitespace-pre-wrap", message.status === "sending" && "opacity-60")}>{mentions(text, message.id)}</div>
@@ -424,7 +424,7 @@ export function ChatLog({ messages, chat, bots, me, onMention }: { messages: Par
     if (row.kind === "notice") return <NoticeRow key={row.key} row={row} />;
     if (row.kind === "user") {
       // The camel team's messages that went to camel-builder with it: shown as theirs, just before it.
-      const { team } = splitPreviewNews(row.message.text);
+      const { team } = splitUserMessage(row.message);
       return (
         <Fragment key={row.key}>
           {team.map((note) => (

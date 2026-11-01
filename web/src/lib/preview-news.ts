@@ -9,13 +9,12 @@
  * `cardNote`), that they managed no server when they signed up (`<no-server>…</no-server>`, once), and, for a DM
  * to camelBot, how it came and the bots in the picture (`<dm>…</dm>`, src/app/builder-dm.ts `dmBlock`). The chat
  * shows the team's messages as the team's, before the person's words, and the news folded away under them; the rest is
- * camel-builder's alone, never shown. After their words, the files they attached (`<attached>…</attached>`,
- * src/shared/attached.ts), which the chat shows as files.
+ * camel-builder's alone, hidden by its shape (src/shared/lead-block.ts). After their words, the files they attached
+ * (`<attached>…</attached>`, src/shared/attached.ts), which the chat shows as files.
  */
 import { splitAttached } from "@shared/attached";
+import { LEAD_BLOCK } from "@shared/lead-block";
 const NEWS = /^<preview-news>\n([\s\S]*?)\n<\/preview-news>(?:\n\n|$)/;
-/** Blocks for camel-builder alone (the person's own words can't hold one: the server breaks theirs, `ownWords`). */
-const HIDDEN = /^<(deleted-bots|app-news|unpublished|no-server|hello-card|dm|sdk-changed)>\n[\s\S]*?\n<\/\1>(?:\n\n|$)/;
 /** A team message's block: its id, a line for camel-builder, and the message as JSON on its last line. */
 const TEAM = /^<team-message id="([^"\n]+)">\n[^\n]*\n([^\n]*)\n<\/team-message>(?:\n\n|$)/;
 
@@ -45,11 +44,19 @@ export function splitPreviewNews(message: string): { team: TeamNote[]; news: str
       rest = rest.slice(newsBlock[0].length);
       continue;
     }
-    const hidden: RegExpExecArray | null = HIDDEN.exec(rest);
+    const hidden: RegExpExecArray | null = LEAD_BLOCK.exec(rest);
     if (!hidden) break;
     rest = rest.slice(hidden[0].length);
   }
   return { team, news, text: rest, files };
+}
+
+/**
+ * A person's message as the chat shows it. Only the server's copy holds blocks: one on its way, or refused, is what
+ * they typed, which it hasn't made safe yet (ownWords).
+ */
+export function splitUserMessage(message: { text: string; status: string }): ReturnType<typeof splitPreviewNews> {
+  return message.status === "sent" ? splitPreviewNews(message.text) : { team: [], news: null, text: message.text, files: [] };
 }
 
 function teamNote(id: string, json: string): TeamNote | null {
