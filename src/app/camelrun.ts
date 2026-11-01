@@ -295,11 +295,14 @@ export class CamelRun {
   /**
    * A page of the agent's history: at least `limit` messages, in whole turns, oldest first (null when there is no agent).
    * The latest, or the one ending before index `before`: a page's `next` is the older page's `before`, null at the start.
+   * `after` reads forward instead (the first `limit` from there): a forward page's `nextAfter` is the next call's `after`
+   * (camelRun's `after`/`nextAfter`, qaml-ai/run#594), which is how a job reads only what is new.
    */
-  history(agentId: string, limit: number, signal?: AbortSignal, before?: number) {
-    return this.call<{ entries?: Array<{ index: number; message: any }>; next?: number | null; total?: number }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/history?limit=${limit}${before !== undefined ? `&before=${before}` : ""}`, {
-      ok404: true, ...(signal ? { signal } : {}),
-    });
+  history(agentId: string, limit: number, signal?: AbortSignal, before?: number, after?: number) {
+    return this.call<{ entries?: Array<{ index: number; message: any }>; next?: number | null; nextAfter?: number; total?: number; truncated?: true }>(
+      "GET", `/v1/agents/${encodeURIComponent(agentId)}/history?limit=${limit}${before !== undefined ? `&before=${before}` : ""}${after !== undefined ? `&after=${after}` : ""}`, {
+        ok404: true, ...(signal ? { signal } : {}),
+      });
   }
 
   /**

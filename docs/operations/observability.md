@@ -1030,7 +1030,7 @@ everything people ask for. Re-opening a link makes another row, so the same word
 
 - **What it reads**: the idea's text as the link carried it, and nothing else: not who wrote it, not their bot, not their
   conversation. This is the read the founder approved on 2026-11-01 ([data-handling.md](data-handling.md), "Who can read
-  it"); builder conversations are still not read by any job.
+  it"); builder conversations are not read by any job (their analysis is an operator's one-off: [builder-prompts.md](builder-prompts.md)).
 - **The model**: `typesafe/jev-1.14` (TypeSafe's Jev, the first System One model), a typed classifier rather than a chat
   model, through camelRun's `POST /v1/decisions` with `dataCollection: "deny"` and `actor: "ops:categories"`. Two
   questions a prompt: a `choice` over the graph's nodes (each option described by its node's description) and a `noul`

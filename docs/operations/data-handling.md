@@ -73,10 +73,12 @@ it, is the bot owner's responsibility: the publish card says so.
 - **The category graph's job** (src/ops/prompt-categories.ts; the founder's decision, 2026-11-01): it reads the ideas
   that `/new?prompt=` links carried (`bot_ideas.prompt`) in bulk and sends each to the decision model (Jev) to put it in
   a node, keeping the node, its confidence and when, never the text ([observability.md](observability.md), "What people
-  ask for"). Those ideas are typed on our own pages, by our own signed-in users, not in Discord. **No job reads
-  camel-builder conversations**, which do include DMs to camelBot and so are Discord message content: reading them in
-  bulk would need its own decision, and the profiler still never does ([observability.md](observability.md), "What bots
-  do").
+  ask for"). Those ideas are typed on our own pages, by our own signed-in users, not in Discord.
+- **The team's prompt analysis** (builder-prompts.md; the founder's decision, 2026-11-01, extended the same day): an
+  operator may export people's opening messages to camel-builder and send them to the decision model to judge the
+  starting templates. Those conversations include DMs to camelBot, so this is **Discord message content**: it is read by
+  hand, the export is an operator's 0600 file kept only while the analysis runs and never committed or uploaded, and the
+  model is zero data retention. No scheduled job reads builder conversations; that would need its own row here.
 - **The owner's agents** (camel-builder, its workers, and self-healing's heal workers) read a bot's failures with the
   `failures` tool: grouped errors, and up to 2 inputs a group in a safe shape (src/ops/heal.ts `safeInput`): a command's
   options, a button's or form's values and fields, a schedule's name and data, files as name, type and size; a message
