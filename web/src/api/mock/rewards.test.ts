@@ -9,7 +9,8 @@ afterEach(() => vi.useRealTimers());
 test("rewards mock uses the shared numbers, paid totals and UTC reset, with the newest server first", () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-30T23:59:00Z") });
   const state = seedState("seeded");
-  const summary = rewardsSchema.parse(mockRewards(state, ""));
+  expect(mockRewards(state, "").enabled).toBe(false);
+  const summary = rewardsSchema.parse(mockRewards(state, "?mockRewards=on"));
   expect(summary.enabled).toBe(true); expect(summary.live).toBe(true);
   expect(summary.resetsOn).toBe("2026-12-01");
   expect(summary.people).toMatchObject(REWARDS.person); expect(summary.servers).toMatchObject(REWARDS.server);

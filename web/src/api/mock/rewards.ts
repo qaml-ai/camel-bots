@@ -2,11 +2,11 @@ import { REWARDS } from "@shared/rewards";
 import { ApiError, type Rewards } from "../types";
 import { save, type MockState } from "./db";
 
-/** ?mockRewards=on|off|empty|cap|waiting, kept while navigating between mock pages. */
+/** ?mockRewards=on|off|empty|cap|waiting, kept while navigating between mock pages. Off unless asked for, as referrals are. */
 export function mockRewards(state: MockState, search: string): Rewards {
   const requested = new URLSearchParams(search).get("mockRewards");
   if (requested) { state.rewardsMode = requested; save(state); }
-  const mode = state.rewardsMode ?? "on", enabled = mode !== "off";
+  const mode = state.rewardsMode ?? "off", enabled = mode !== "off";
   const live = state.bots.some(entry => entry.bot.releasedVersion !== null);
   const now = new Date(), empty = !enabled || !live || mode === "empty";
   const people = empty ? 0 : mode === "cap" ? REWARDS.person.cap : 37;

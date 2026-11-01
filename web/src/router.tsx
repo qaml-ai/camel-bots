@@ -324,7 +324,7 @@ const freeCredits = createRoute({
 // Its old address: reward DMs and old messages link here.
 const referrals = createRoute({
   getParentRoute: () => root, path: "/referrals",
-  beforeLoad: () => { throw redirect({ to: "/free-credits" }); },
+  beforeLoad: () => { throw redirect({ to: "/free-credits", search: true }); },
 });
 const referralLanding = createRoute({
   getParentRoute: () => root, path: "/r/$code",
