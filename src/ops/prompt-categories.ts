@@ -3,14 +3,15 @@ import type { Claim, Ownership } from "../storage/index.ts";
 import { opsEvent } from "./events.ts";
 
 /**
- * The category graph of what people ask for (docs/operations/observability.md, "What people ask for"): every idea a
- * `/new?prompt=` link carried (`bot_ideas.prompt`) gets one node of a graph, by the decision model (camelRun's
- * `POST /v1/decisions`, TypeSafe's Jev through OpenRouter), and the counts per node and day are the graph's figures.
- * Every 15 minutes, on whichever node holds the `ops:categories` lease, the ideas not categorized yet are asked about in
- * batches (up to 100 states a call).
+ * The category graph of what people ask for (docs/operations/observability.md, "What people ask for"): every starting
+ * prompt gets one node of a graph, by the decision model (camelRun's `POST /v1/decisions`, TypeSafe's Jev through
+ * OpenRouter), and the counts per node and day are the graph's figures. Every 15 minutes, on whichever node holds the
+ * `ops:categories` lease, the prompts not categorized yet are asked about in batches (up to 100 states a call).
  *
- * That is what `bot_ideas` holds: the create flow's own words go to camel-builder as its first message and never here, so
- * this measures link traffic (some of it our own pages' prompts), not everything people ask for.
+ * Two reads make a starting prompt: an idea a `/new?prompt=` link carried (`bot_ideas.prompt`), and the first message a
+ * person sent their camel-builder (`builder_agents`, read forward from `prompt_agents`' cursor: the opening, never the
+ * rest of the conversation). The link ideas alone measure our own pages' prompts; the openings are what people actually
+ * typed into the builder, which is what the templates are judged on.
  *
  * What it reads, as the founder approved (2026-11-01): the idea's text as its link carried it. Nothing else: not who
  * wrote it, nor their bot, nor their conversation, and no job reads builder conversations. The text is sent to the decision model and kept nowhere: a row keeps
@@ -32,6 +33,11 @@ export const CATEGORY_LIMITS = Object.freeze({
   perRound: 500,
   /** Ideas are kept 7 days (src/api/ideas.ts), so a round reads no older ones, and a backlog is at most that. */
   lookbackDays: 7,
+  /** Builder conversations a round opens (one history read each), and pages one may need before it is given up on. */
+  agentsPerRound: 50,
+  agentPages: 3,
+  /** Messages a history page asks for: a first page of whole turns is a handful. */
+  agentPageMessages: 20,
   /** The month's own cap: the decisions are about $0.0001 a prompt, so $5 is tens of thousands of them. */
   monthlyUsd: 5,
   /** How long a row of prompt_categorized is kept once its day's counts are written: it is only how a prompt is not read twice. */
@@ -69,13 +75,17 @@ export interface CategoryOptions {
   fetch?: typeof globalThis.fetch;
   intervalMs?: number;
   perRound?: number;
+  /** Builder conversations a round opens (one history read each); CATEGORY_LIMITS.agentsPerRound without it. */
+  agentsPerRound?: number;
   monthlyUsd?: number;
   /** The clock, in ms (tests move it). */
   now?: () => number;
 }
 
-/** One idea due a category: its ref (how it is never read twice) and its words. */
-interface DueIdea { ref: string; prompt: string; day: string }
+/** One prompt due a category: its ref (how it is never read twice), its words, its day, and which read it came from. */
+export interface DuePrompt { ref: string; prompt: string; day: string; source: "idea" | "builder" }
+/** An idea's turn in that queue. */
+type DueIdea = DuePrompt & { source: "idea" };
 
 /** Whether a slug is a node's (letters, digits, `_`: what the decision model can choose, and an option's name). */
 export const isSlug = (slug: string) => /^[a-z0-9_]{1,64}$/.test(slug);
@@ -123,14 +133,61 @@ async function addSpend(db: Db, month: string, usd: number, capUsd: number) {
  * The ideas not categorized yet, oldest first. `bot_ideas` keeps 7 days; a newer one is due at once, and one whose bot
  * was deleted is still an idea (that is what the person asked for).
  */
-export async function dueIdeas(db: Db, limit: number, now = new Date()): Promise<DueIdea[]> {
+export async function dueIdeas(db: Db, limit: number, now = new Date()): Promise<DuePrompt[]> {
   const { rows } = await db.query(`
     select i.id, i.prompt, to_char(i.created_at at time zone 'utc', 'YYYY-MM-DD') as day
     from bot_ideas i
     where i.created_at > $3::timestamptz - make_interval(days => $2)
       and not exists (select 1 from prompt_categorized c where c.ref = 'idea:' || i.id)
     order by i.created_at, i.id limit $1`, [limit, CATEGORY_LIMITS.lookbackDays, now.toISOString()]);
-  return rows.map(row => ({ ref: `idea:${row.id}`, prompt: String(row.prompt ?? "").slice(0, CATEGORY_LIMITS.stateChars), day: row.day }));
+  return rows.map(row => ({ ref: `idea:${row.id}`, prompt: String(row.prompt ?? "").slice(0, CATEGORY_LIMITS.stateChars), day: row.day, source: "idea" as const }));
+}
+
+/** A builder agent whose opening the job has not read yet, and where to read from: `pages` caps conversations whose own opening is gone. */
+export interface DueAgent { agent: string; cursor: number; pages: number }
+
+/**
+ * The builder conversations still due an opening, the longest-ago read first: from `builder_agents` (every person's
+ * camel-builder), with how far into its history the job already read. A conversation given up on (its own opening is not
+ * in the first `CATEGORY_LIMITS.agentPages` pages: a resumed chat whose earlier history went) is not due again.
+ */
+export async function dueAgents(db: Db, limit: number): Promise<DueAgent[]> {
+  const { rows } = await db.query(`
+    select b.agent, coalesce(p.cursor, 0)::int as cursor, coalesce(p.pages, 0)::int as pages
+    from builder_agents b left join prompt_agents p on p.agent = b.agent
+    where p.found is not true and coalesce(p.pages, 0) < $2
+    order by p.read_at nulls first, b.agent limit $1`, [limit, CATEGORY_LIMITS.agentPages]);
+  return rows.map(row => ({ agent: row.agent, cursor: row.cursor, pages: row.pages }));
+}
+
+/** The notices camelRun writes into a conversation; a person's own message never starts with a tag. */
+const NOTICE = /^<[a-z][a-z0-9-]*>/i;
+
+/** A history message's text, in the shapes camelRun sends it (a string, or parts of them). */
+export function messageText(message: any): string {
+  const content = message?.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.filter((part: any) => part?.type === "text" && typeof part.text === "string").map((part: any) => part.text).join("\n");
+}
+
+/**
+ * The person's opening message in a page of their conversation: the first user message that is their own, skipping the
+ * notices camelRun writes in. `assistantBefore` counts the replies before it (0: the page holds the conversation's
+ * start, which is what the graph keeps).
+ */
+export function openingMessage(entries: Array<{ index: number; message: any }>): { index: number; prompt: string; at: string | null; assistantBefore: number } | null {
+  let assistantBefore = 0;
+  for (const entry of entries) {
+    const message = entry.message;
+    if (message?.role === "assistant") { assistantBefore++; continue; }
+    if (message?.role !== "user") continue;
+    const text = messageText(message).trim();
+    if (!text || NOTICE.test(text)) continue;
+    const at = typeof message.timestamp === "number" && Number.isFinite(message.timestamp) ? new Date(message.timestamp).toISOString() : null;
+    return { index: entry.index, prompt: text.slice(0, CATEGORY_LIMITS.stateChars), at, assistantBefore };
+  }
+  return null;
 }
 
 /**
@@ -190,7 +247,7 @@ export function questions(nodes: Array<{ slug: string; label: string; descriptio
   return {
     category: {
       type: "choice" as const,
-      instructions: "This is an idea a person gave for a Discord bot, in their own words. Pick the option that covers it best.",
+      instructions: "This is what a person asked a Discord bot to be or do, in their own words. Pick the option that covers it best.",
       criteria,
     },
     fits: {
@@ -284,8 +341,8 @@ export class PromptCategorizer {
     await addSpend(db, month, 0, cap);
     let spent = (await categorySpend(db, now)).spent_usd;
     const perRound = this.options.perRound ?? CATEGORY_LIMITS.perRound;
-    const due = await dueIdeas(db, perRound, now);
     this.abort = new AbortController();
+    const due: DuePrompt[] = [...await dueIdeas(db, perRound, now), ...await this.openings(db, this.options.agentsPerRound ?? CATEGORY_LIMITS.agentsPerRound)];
     // The samples' own rows go once a round, not once a batch: the delete is housekeeping, not part of a call.
     if (due.length) await db.query("delete from prompt_categorized where at < now() - make_interval(days => $1)", [CATEGORY_LIMITS.sampleDays]);
     for (let start = 0; start < due.length; start += 100) {
@@ -327,10 +384,53 @@ export class PromptCategorizer {
   }
 
   /**
+   * The openings of the builder conversations due: each person's first message to camel-builder, read from camelRun's
+   * history from where the job got to (`after`), one page a conversation a round. Only the opening is kept: a
+   * conversation whose own opening is not in its first `agentPages` pages is given up on.
+   */
+  private async openings(db: Db, limit: number): Promise<DuePrompt[]> {
+    const kept: DuePrompt[] = [];
+    for (const due of await dueAgents(db, limit)) {
+      if (!this.holding()) break;
+      const page = await this.history(due.agent, due.cursor).catch(error => {
+        this.complain({ type: "prompt_categories_history_failed", agent: due.agent, error: (error as Error).message });
+        return null;
+      });
+      if (!page) continue;
+      const opening = openingMessage(page.entries ?? []);
+      // Forward: the next read starts where this page ended, or at the conversation's end.
+      const next = typeof page.nextAfter === "number" ? page.nextAfter : due.cursor + (page.entries?.length ?? 0);
+      // A page of a conversation that began earlier (a resumed chat): its opening is not here, so the cursor moves on.
+      const pageIsStart = !opening || opening.assistantBefore === 0 ? true : false;
+      await db.query(`insert into prompt_agents (agent, cursor, found, pages, read_at) values ($1, $2, $3, $4, now())
+        on conflict (agent) do update set cursor = excluded.cursor, found = prompt_agents.found or excluded.found,
+          pages = prompt_agents.pages + 1, read_at = now()`,
+        [due.agent, next, !!(opening && pageIsStart), due.pages + 1]);
+      if (!opening || !pageIsStart) continue;
+      kept.push({
+        ref: `builder:${due.agent}:${opening.index}`, prompt: opening.prompt,
+        day: (opening.at ?? new Date(this.now()).toISOString()).slice(0, 10), source: "builder",
+      });
+    }
+    return kept;
+  }
+
+  /** A page of one agent's history going forward from `after` (camelRun's forward page, qaml-ai/run#594). */
+  private async history(agent: string, after: number) {
+    const response = await (this.options.fetch ?? globalThis.fetch)(
+      new URL(`/v1/agents/${encodeURIComponent(agent)}/history?after=${after}&limit=${CATEGORY_LIMITS.agentPageMessages}`, this.options.url), {
+      headers: { authorization: `Bearer ${this.options.apiKey}` },
+      signal: this.abort ? AbortSignal.any([this.abort.signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) throw new Error(`camelRun answered ${response.status} for ${agent}'s history`);
+    return await response.json() as { entries?: Array<{ index: number; message: any }>; nextAfter?: number; total?: number };
+  }
+
+  /**
    * One decision call for a batch: each idea's node, and how sure the model was. A row is written only for an answered
    * idea, so a failed one is read next round; a node the model invented (never the graph's) is `other`.
    */
-  private async ask(batch: DueIdea[], nodes: Array<{ slug: string; label: string; description: string }>) {
+  private async ask(batch: DuePrompt[], nodes: Array<{ slug: string; label: string; description: string }>) {
     const slugs = new Set(nodes.map(node => node.slug));
     // A node the model invented is never the graph's: it goes to `other`, which the graph always has.
     const fallback = nodes.find(node => node.slug === "other")?.slug ?? nodes[0]!.slug;
@@ -354,7 +454,7 @@ export class PromptCategorizer {
       throw new Error(`camelRun answered ${response.status}${why ? ` (${why})` : ""}`);
     }
     const results: any[] = Array.isArray(answer?.results) ? answer.results : [];
-    const kept: Array<{ ref: string; day: string; slug: string; confidence: number | null; fits: number | null }> = [];
+    const kept: Array<{ ref: string; source: "idea" | "builder"; day: string; slug: string; confidence: number | null; fits: number | null }> = [];
     let failed = 0;
     for (const [index, idea] of batch.entries()) {
       const result = results[index];
@@ -365,7 +465,7 @@ export class PromptCategorizer {
       const confidence = Number(choice.confidence ?? choice.probabilities?.[choice.choice]);
       const fits = Number(result.answers?.fits?.noul);
       kept.push({
-        ref: idea.ref, day: idea.day, slug: slugs.has(choice.choice) ? choice.choice : fallback,
+        ref: idea.ref, source: idea.source, day: idea.day, slug: slugs.has(choice.choice) ? choice.choice : fallback,
         confidence: Number.isFinite(confidence) ? confidence : null, fits: Number.isFinite(fits) ? fits : null,
       });
     }
@@ -373,22 +473,23 @@ export class PromptCategorizer {
       // The samples and their day's counts in one statement, so a round that dies between them cannot drop a prompt.
       await this.options.db.query(`
         with kept as (
-          select * from unnest($1::text[], $2::text[], $3::text[], $4::numeric[], $5::numeric[]) as k (ref, day, slug, confidence, fits)
+          select * from unnest($1::text[], $2::text[], $3::date[], $4::text[], $5::numeric[], $6::numeric[])
+            as k (ref, source, day, slug, confidence, fits)
         ), samples as (
           insert into prompt_categorized (ref, source, day, slug, confidence, fits)
-          select ref, 'idea', day::date, slug, confidence, fits from kept
-          on conflict (ref) do nothing returning day, slug, confidence, fits
+          select ref, source, day, slug, confidence, fits from kept
+          on conflict (ref) do nothing returning source, day, slug, confidence, fits
         )
         insert into prompt_category_days (day, slug, source, prompts, unsure, confidence)
-        select day, slug, 'idea', count(*)::int, count(*) filter (where fits < 0.5)::int, avg(confidence)
-        from samples group by day, slug
+        select day, slug, source, count(*)::int, count(*) filter (where fits < 0.5)::int, avg(confidence)
+        from samples group by day, slug, source
         on conflict (day, slug, source) do update set
           prompts = prompt_category_days.prompts + excluded.prompts,
           unsure = prompt_category_days.unsure + excluded.unsure,
           confidence = case when prompt_category_days.confidence is null then excluded.confidence
             else (prompt_category_days.confidence * prompt_category_days.prompts + excluded.confidence * excluded.prompts)
               / (prompt_category_days.prompts + excluded.prompts) end`,
-        [kept.map(k => k.ref), kept.map(k => k.day), kept.map(k => k.slug), kept.map(k => k.confidence), kept.map(k => k.fits)]);
+        [kept.map(k => k.ref), kept.map(k => k.source), kept.map(k => k.day), kept.map(k => k.slug), kept.map(k => k.confidence), kept.map(k => k.fits)]);
       // The bulk read on record, as `builder --content`'s is: what was read, how many, and never the words.
       void opsEvent(this.options.db, "ops_content_read", null, { kind: "prompt_categories", count: kept.length }, null).catch(() => {});
     }

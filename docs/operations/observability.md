@@ -1019,18 +1019,21 @@ summary, the Discord features it uses, and a rare "needs a look". The tool lists
 
 What do people ask us for, and how is that changing? The category graph (src/ops/prompt-categories.ts) answers it from
 the words a link carried: `prompt_categories` (`GET /ops/prompt_categories`, the MCP tool of that name, and
-`scripts/ops.ts prompts`). Each idea a `/new?prompt=` link carried (`bot_ideas.prompt`) gets one node of a graph seeded
+`scripts/ops.ts prompts`). Each starting prompt gets one node of a graph seeded
 in migrations/202611011928_prompt_categories.sql (the profiler's categories, and children under them:
 `moderation_automod`, `support_tickets`, `games_trivia` …), and the counts per node and UTC day are the graph's figures.
 Nothing here is a model's prose: a node, how sure the model was, and when.
 
-**What it measures, exactly.** `bot_ideas` holds only the ideas those links carried: the create flow's own words go to
-camel-builder as its first message and never here, so this is link traffic (much of it our own pages' prompts), not
-everything people ask for. Re-opening a link makes another row, so the same words can be counted twice.
+**Two reads, one graph.** An idea a `/new?prompt=` link carried (`bot_ideas.prompt`, source `idea`), and the first
+message a person sent their camel-builder (source `builder`): the job reads forward from `prompt_agents`' cursor, keeps
+the opening only, and never reads the rest of the conversation. So the graph covers what people actually typed into the
+builder (including the create flow's own words, which become that first message), and the link ideas beside it, some of
+which are our own pages' prompts. Re-opening a link still makes another row, so the same words can be counted twice.
 
-- **What it reads**: the idea's text as the link carried it, and nothing else: not who wrote it, not their bot, not their
-  conversation. This is the read the founder approved on 2026-11-01 ([data-handling.md](data-handling.md), "Who can read
-  it"); builder conversations are not read by any job (their analysis is an operator's one-off: [builder-prompts.md](builder-prompts.md)).
+- **What it reads**: a link idea's text, and the **first message** of each person's camel-builder conversation (never
+  what came after it, never a reply). Not who wrote it, not their bot. Both are the read the founder approved on
+  2026-11-01 ([data-handling.md](data-handling.md), "Who can read it"); the operator's export for judging starting
+  templates is [builder-prompts.md](builder-prompts.md).
 - **The model**: `typesafe/jev-1.14` (TypeSafe's Jev, the first System One model), a typed classifier rather than a chat
   model, through camelRun's `POST /v1/decisions` with `dataCollection: "deny"` and `actor: "ops:categories"`. Two
   questions a prompt: a `choice` over the graph's nodes (each option described by its node's description) and a `noul`
@@ -1042,7 +1045,8 @@ everything people ask for. Re-opening a link makes another row, so the same word
   `prompt_category_days` are kept. A node the model names that the graph doesn't have is `other`, never a node made up
   from its words.
 - **What is not read yet**: `uncategorized` counts the ideas in the job's 7-day window that have no node: a backlog that
-  drains, not a history of failures.
+  drains, not a history of failures. Builder conversations are read by their own cursor (`prompt_agents`), so one never
+  holds a round up.
 - **A missing node**: the `fits` probability under 0.5, or `other` winning, is the signal. Someone writes the node (a row
   in `prompt_categories`, with its parent and a description that says what belongs in it) and the next round uses it;
   nothing adds nodes on its own, so the graph's names stay ours. A node nothing should go in any more is retired

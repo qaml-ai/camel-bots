@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { opsHandler } from "../src/ops/api.ts";
 import { opsTools } from "../src/ops/mcp.ts";
 import {
-  CATEGORY_LIMITS, PromptCategorizer, categories, categoryGraph, categorySpend, dueIdeas, isSlug, promptCategoriesFromEnv, questions,
+  CATEGORY_LIMITS, PromptCategorizer, categories, categoryGraph, categorySpend, dueAgents, dueIdeas, isSlug, openingMessage, promptCategoriesFromEnv, questions,
 } from "../src/ops/prompt-categories.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -17,6 +17,7 @@ after(() => camelRun.close());
 const { pool } = await testDatabase();
 const db = pool();
 const ANA = "300000000000000131";
+const BO = "300000000000000132";
 await db.query("insert into users (id, name) values ($1, 'Ana')", [ANA]);
 
 /** The node's lease, always this one's unless a test takes it away. */
@@ -52,7 +53,7 @@ const defaultReply = (body: any) => {
 camelRun.settings.decisionReply = defaultReply;
 
 beforeEach(async () => {
-  await db.query("truncate bot_ideas, prompt_categorized, prompt_category_days, ops_events cascade");
+  await db.query("truncate bot_ideas, prompt_categorized, prompt_category_days, prompt_agents, builder_agents, ops_events cascade");
   // The graph itself is the migration's seed: keep it, and drop only what a test added.
   await db.query("delete from prompt_categories where not seeded");
   await db.query("delete from ops_state where key = 'prompt_category_spend'");
@@ -245,6 +246,76 @@ test("the samples read shows an idea's words, and records that it did", async ()
   const graph = await (await ask("prompt_categories?days=1"))!.json() as any;
   assert.equal(graph.prompts, 1);
   assert.equal((await db.query("select 1 from ops_events where kind = 'ops_content_read'")).rowCount, 0);
+});
+
+test("a builder's first message is its opening: never a notice, never a reply", () => {
+  const at = Date.UTC(2026, 10, 1, 9);
+  const page = [
+    { index: 0, message: { role: "system", timestamp: at, content: [{ type: "text", text: "You are camel-builder." }] } },
+    { index: 1, message: { role: "user", timestamp: at, content: [{ type: "text", text: "<sdk-changed>\nThe bot SDK changed." }] } },
+    { index: 2, message: { role: "user", timestamp: at, content: [{ type: "text", text: "a ticket bot with a close button" }] } },
+  ];
+  assert.deepEqual(openingMessage(page), { index: 2, prompt: "a ticket bot with a close button", at: new Date(at).toISOString(), assistantBefore: 0 });
+  // A conversation already under way (a resumed chat) says so, so the job does not keep its opening as the start.
+  assert.equal(openingMessage([{ index: 0, message: { role: "assistant", content: "What should it do?" } }, { index: 1, message: { role: "user", content: [{ type: "text", text: "a dice bot" }] } }])?.assistantBefore, 1);
+  assert.equal(openingMessage([{ index: 0, message: { role: "user", content: [{ type: "text", text: "<preview-news> tried a bot" }] } }]), null);
+});
+
+/** A fetch that answers only the history reads (the job's opening), and sends everything else to the fake camelRun. */
+function historyFetch(pages: Map<string, any[]>): typeof globalThis.fetch {
+  return (async (input: any, init?: any) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.pathname.endsWith("/history")) {
+      const agent = url.pathname.split("/")[3]!;
+      const messages = pages.get(agent) ?? [];
+      const after = Number(url.searchParams.get("after") ?? 0);
+      const limit = Number(url.searchParams.get("limit") ?? 20);
+      const to = Math.min(after + limit, messages.length);
+      return new Response(JSON.stringify({ entries: messages.slice(after, to).map((message, index) => ({ index: after + index, message })), nextAfter: to, total: messages.length }),
+        { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return camelRun.fetch(input, init);
+  }) as typeof globalThis.fetch;
+}
+
+test("a round reads each builder conversation's opening once, and gives up on one whose start is gone", async () => {
+  const at = Date.UTC(2026, 10, 1, 9);
+  const user = (text: string) => ({ role: "user", timestamp: at, content: [{ type: "text", text }] });
+  const one = "client_builderone00000000000000000000000";
+  const two = "client_buildertwo00000000000000000000000";
+  const pages = new Map<string, any[]>([
+    [one, [user("a moderation bot with a mod log")]],
+    // A resumed conversation: its first page is a reply, and the pages after it hold no opening either.
+    [two, [{ role: "assistant", content: "Where were we?" }, { role: "assistant", content: "ok" }]],
+  ]);
+  // builder_agents is one row per person: a second conversation is another person's.
+  await db.query("insert into users (id, name) values ($1, 'Bo') on conflict do nothing", [BO]);
+  await db.query("insert into builder_agents (owner, agent, setup) values ($1, $2, 'test'), ($3, $4, 'test')", [ANA, one, BO, two]);
+
+  const done = await categorizer({ perRound: 10, fetch: historyFetch(pages) } as any).run();
+  // Only the first conversation has an opening on its page: the resumed one is read, marked, and kept nowhere.
+  assert.equal(done?.categorized, 1, JSON.stringify(done));
+  const { rows } = await db.query("select ref, source from prompt_categorized order by ref");
+  assert.equal(rows.length, 1);
+  assert.ok(rows.every(row => row.source === "builder"));
+  assert.ok(rows.some(row => row.ref === `builder:${one}:0`));
+  // Both conversations are marked read; the one whose opening is gone is given up on after its pages.
+  const marks = await db.query("select agent, found, pages from prompt_agents order by agent");
+  assert.deepEqual(marks.rows, [{ agent: one, found: true, pages: 1 }, { agent: two, found: false, pages: 1 }]);
+  // The one given up on is not due once its pages are used up; neither is asked about again.
+  await db.query("update prompt_agents set pages = $1 where agent = $2", [CATEGORY_LIMITS.agentPages, two]);
+  assert.deepEqual((await dueAgents(db, 10)).map(agent => agent.agent), []);
+  assert.equal((await categorizer({ perRound: 10, fetch: historyFetch(pages) } as any).run())?.categorized, 0);
+});
+
+test("a builder's opening is counted under source builder, by the day it was written", async () => {
+  const agent = "client_builderthree000000000000000000000000";
+  const at = Date.UTC(2026, 9, 30, 15); // two days before "now"
+  const pages = new Map([[agent, [{ role: "user", timestamp: at, content: [{ type: "text", text: "an anti-raid bot" }] }]]]);
+  await db.query("insert into builder_agents (owner, agent, setup) values ($1, $2, 'test') on conflict do nothing", [ANA, agent]);
+  await categorizer({ fetch: historyFetch(pages) } as any).run();
+  const days = await db.query("select to_char(day, 'YYYY-MM-DD') as day, source, prompts from prompt_category_days where source = 'builder'");
+  assert.deepEqual(days.rows, [{ day: "2026-10-30", source: "builder", prompts: 1 }]);
 });
 
 test("two rounds racing on the same ideas count them once", async () => {

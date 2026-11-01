@@ -3,6 +3,9 @@
 For judging the starting templates, and for the ops category graph. Two scripts, both run by an operator by hand: they
 read people's conversations, so they are not server jobs and they are not scheduled.
 
+The graph's job reads the same opening, one conversation at a time and keeping only its node
+([observability.md](observability.md), "What people ask for"); these two scripts are for reading them by hand.
+
 - **`scripts/builder-prompts.ts`** writes each person's **first message to camel-builder**: the words they opened with.
   It lists the tenant's agents (`GET /v1/agents`), keeps camel-builder's, and reads each one's opening with
   `GET /v1/agents/:id/history?after=0&limit=20` (camelRun's forward page, qaml-ai/run#594), skipping the notices
