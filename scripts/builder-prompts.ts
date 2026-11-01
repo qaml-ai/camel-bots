@@ -24,12 +24,11 @@ import { appendFileSync, existsSync, openSync, closeSync, chmodSync, readFileSyn
 import { fileURLToPath } from "node:url";
 import { CamelRun } from "../src/app/camelrun.ts";
 import type { ListedAgent } from "../src/app/credits.ts";
+import { messageText, openingMessage } from "../src/ops/prompt-categories.ts";
 
 const BUILDER = /^camel-builder-[0-9a-f]{32}$/;
 /** Messages asked for when opening an agent: a first page of whole turns is a handful, and 20 is plenty. */
 const TURN_MESSAGES = 20;
-/** The notices camelRun writes into a conversation; a person's own message never starts with a tag. */
-const NOTICE = /^<[a-z][a-z0-9-]*>/i;
 
 const args = process.argv.slice(2);
 const flag = (name: string) => { const at = args.indexOf(`--${name}`); return at < 0 ? undefined : args[at + 1] && !args[at + 1]!.startsWith("--") ? args[at + 1] : ""; };
@@ -40,32 +39,13 @@ const apiKey = process.env.CAMELRUN_API_KEY;
 /** One person's opening message to camel-builder: what they asked for, and when they first said it. */
 export interface OpeningPrompt { agent: string; at: string | null; turns: number; prompt: string }
 
-/** The text of a history message, in the shapes camelRun sends (a string, or parts of them). */
-export function messageText(message: any): string {
-  const content = message?.content;
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content.filter((part: any) => part?.type === "text" && typeof part.text === "string").map((part: any) => part.text).join("\n");
+/** The opening message as the job reads it, so the export and the graph never disagree on what a person's opening is. */
+export function openingPrompt(entries: Array<{ index: number; message: any }>) {
+  const opening = openingMessage(entries);
+  return opening ? { prompt: opening.prompt, at: opening.at, agentTurnsBefore: opening.assistantBefore } : null;
 }
 
-/**
- * The opening message in a page of history: the first user message that is the person's own, skipping the notices
- * camelRun writes in, and anything before the first assistant reply (a resumed conversation starts further in, so its
- * first page is not the opening: `turns` says how many assistant messages came before it, and is -1 for those).
- */
-export function openingPrompt(entries: Array<{ index: number; message: any }>): { prompt: string; at: string | null; agentTurnsBefore: number } | null {
-  let assistant = 0;
-  for (const entry of entries) {
-    const message = entry.message;
-    if (message?.role === "assistant") { assistant++; continue; }
-    if (message?.role !== "user") continue;
-    const text = messageText(message).trim();
-    if (!text || NOTICE.test(text)) continue;
-    const at = typeof message.timestamp === "number" && Number.isFinite(message.timestamp) ? new Date(message.timestamp).toISOString() : null;
-    return { prompt: text.slice(0, 2_000), at, agentTurnsBefore: assistant };
-  }
-  return null;
-}
+export { messageText };
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 /** A Retry-After (seconds or an HTTP date) in ms; undefined without one. */

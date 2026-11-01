@@ -20,6 +20,7 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 | `bot_ideas` (src/api/ideas.ts) | Yes: the idea a `/new?prompt=` link carried (2,000 characters at most), as plain text. The create flow's own words never come here: they go to camel-builder as its first message | 7 days: a new idea prunes older ones, and one is served for 24 hours after its link was opened | No: deleted with its owner's account |
 | `prompt_categorized` (src/ops/prompt-categories.ts, the category graph) | No: one row per idea the decision model read, as the idea's ref (`idea:<id>`), its node, the choice's confidence, `fits`, and when. The idea's text is not kept | 30 days, then deleted by the job; the day's counts stay in `prompt_category_days` | n/a (no bot owns a row); its ref stops matching an idea once that idea is gone |
 | `prompt_category_days`, `prompt_categories` (the category graph) | No: counts of prompts by node, source and UTC day, and the graph's nodes (a slug, label, parent and description) | No time limit: counts, for the team's figures | n/a (no bot owns a row) |
+| `prompt_agents` (the category graph) | No: per camel-builder agent, how far into its history the job read (a cursor), whether its opening was kept, pages read and when. No text | While the graph reads openings, and after: a cursor, not content | n/a (no bot owns a row) |
 | `bot_event_payloads` (self-heal, [self-heal.md](self-heal.md)) | Yes: failed events, and the first 2 successful events a day per bot, kind and name. Tokens, emails and keys scrubbed; strings cut at 2,000 characters; attachment URLs dropped | Failed: 3 days, to reproduce and fix the failure. A successful message or edit: 24 hours. Other successful samples: 3 days | Yes |
 | `heal_attempts` (self-heal phase 1, [self-heal.md](self-heal.md)) | No message text; the heal worker's prompt and answer, the fix's diff of the bot's code, and each replayed event's error first line (scrubbed of secrets) | 30 days (the watcher's hourly prune) | Yes |
 | `bot_logs` | Only what the bot's own code logs (`console.log`), which may quote messages | 7 days, and the newest 1,000 lines a bot (up to 100 more between trims; src/ops/events.ts `pruneBotLogs`, Dispatcher.record) | Yes |
@@ -78,7 +79,12 @@ it, is the bot owner's responsibility: the publish card says so.
   operator may export people's opening messages to camel-builder and send them to the decision model to judge the
   starting templates. Those conversations include DMs to camelBot, so this is **Discord message content**: it is read by
   hand, the export is an operator's 0600 file kept only while the analysis runs and never committed or uploaded, and the
-  model is zero data retention. No scheduled job reads builder conversations; that would need its own row here.
+  model is zero data retention.
+- **The category graph reads openings too** (src/ops/prompt-categories.ts, the same decision): the job reads each
+  builder's **first message only**, forward from `prompt_agents`' cursor, and keeps its node, the model's confidence and
+  when — never the words. It never reads what came after the opening, never a reply, and it gives up on a conversation
+  whose opening is not in its first three pages. The read is recorded (`ops_content_read`, kind and count). That is a
+  scheduled read of Discord message content, and it is limited to this: the opening, the node, no text.
 - **The owner's agents** (camel-builder, its workers, and self-healing's heal workers) read a bot's failures with the
   `failures` tool: grouped errors, and up to 2 inputs a group in a safe shape (src/ops/heal.ts `safeInput`): a command's
   options, a button's or form's values and fields, a schedule's name and data, files as name, type and size; a message
