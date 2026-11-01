@@ -13,27 +13,16 @@ resource "aws_sns_topic_subscription" "alerts_email" {
 locals {
   alarm_topics = [aws_sns_topic.alerts.arn]
 
-  # The original load balancer (alb.tf) and the target group the nodes register in. It is still one of Cloudflare's
-  # pools while `origin_mtls_original_fallback` is on, so its own 5xx still mean a sick origin; it is no longer where
-  # the traffic is measured.
-  original_ingress = {
-    LoadBalancer = aws_lb.main.arn_suffix
-    TargetGroup  = aws_lb_target_group.main.arn_suffix
-  }
-
-  # The ALB that serves bots.camelai.com. Since the 2026-10-23 cutover Cloudflare sends every request to the parallel
-  # mTLS origin (origin-mtls-parallel.tf), so this is that one; null before it exists, and the original measures then.
+  # The load balancer behind the application's hostnames (origin-mtls-parallel.tf) and the only target group. It took
+  # every request from 2026-10-23, and the retirement deleted the original.
   #
-  # Until 2026-11-01 these alarms measured the original, which by then only answered Cloudflare's health probes (4,316
+  # Until 2026-11-01 these alarms measured that original, which by then only answered Cloudflare's health probes (4,316
   # requests a day, flat, all `Cloudflare-Traffic-Manager`). The 1,770 ELB 5xx on 2026-10-24 raised nothing, and
-  # target_5xx_rate reported "no datapoints were received": the alerting did not follow the traffic when it moved.
-  parallel_ingress = one([
-    for i, lb in aws_lb.origin_mtls_parallel : {
-      LoadBalancer = lb.arn_suffix
-      TargetGroup  = aws_lb_target_group.origin_mtls_parallel[i].arn_suffix
-    }
-  ])
-  serving_ingress = local.parallel_ingress == null ? local.original_ingress : local.parallel_ingress
+  # target-5xx-rate read "no datapoints were received": the alarms did not follow the traffic when it moved.
+  ingress = {
+    LoadBalancer = one(aws_lb.origin_mtls_parallel[*].arn_suffix)
+    TargetGroup  = one(aws_lb_target_group.origin_mtls_parallel[*].arn_suffix)
+  }
 }
 
 resource "aws_cloudwatch_metric_alarm" "unhealthy_hosts" {
@@ -41,7 +30,7 @@ resource "aws_cloudwatch_metric_alarm" "unhealthy_hosts" {
   alarm_description   = "A camel-bots node has failed its /healthz check for 3 minutes"
   namespace           = "AWS/ApplicationELB"
   metric_name         = "UnHealthyHostCount"
-  dimensions          = local.serving_ingress
+  dimensions          = local.ingress
   statistic           = "Maximum"
   period              = 60
   evaluation_periods  = 3
@@ -58,7 +47,7 @@ resource "aws_cloudwatch_metric_alarm" "alb_5xx" {
   alarm_description   = "The load balancer returned 5xx (502/503/504) to clients"
   namespace           = "AWS/ApplicationELB"
   metric_name         = "HTTPCode_ELB_5XX_Count"
-  dimensions          = { LoadBalancer = local.serving_ingress.LoadBalancer }
+  dimensions          = { LoadBalancer = local.ingress.LoadBalancer }
   statistic           = "Sum"
   period              = 300
   evaluation_periods  = 1
@@ -91,7 +80,7 @@ resource "aws_cloudwatch_metric_alarm" "target_5xx_rate" {
     metric {
       namespace   = "AWS/ApplicationELB"
       metric_name = "HTTPCode_Target_5XX_Count"
-      dimensions  = local.serving_ingress
+      dimensions  = local.ingress
       stat        = "Sum"
       period      = 300
     }
@@ -101,65 +90,7 @@ resource "aws_cloudwatch_metric_alarm" "target_5xx_rate" {
     metric {
       namespace   = "AWS/ApplicationELB"
       metric_name = "RequestCount"
-      dimensions  = local.serving_ingress
-      stat        = "Sum"
-      period      = 300
-    }
-  }
-}
-
-# The original load balancer's own 5xx, while it is still a Cloudflare pool. Same shape as the two above; the names
-# say "original" so a reader can tell which origin fired. Delete these with the load balancer (origin-mtls.md).
-resource "aws_cloudwatch_metric_alarm" "original_alb_5xx" {
-  alarm_name          = "${var.name}-original-alb-5xx"
-  alarm_description   = "The original load balancer returned 5xx (502/503/504) to clients"
-  namespace           = "AWS/ApplicationELB"
-  metric_name         = "HTTPCode_ELB_5XX_Count"
-  dimensions          = { LoadBalancer = local.original_ingress.LoadBalancer }
-  statistic           = "Sum"
-  period              = 300
-  evaluation_periods  = 1
-  threshold           = 10
-  comparison_operator = "GreaterThanThreshold"
-  treat_missing_data  = "notBreaching"
-  alarm_actions       = local.alarm_topics
-  ok_actions          = local.alarm_topics
-}
-
-# The original load balancer's nodes' 5xx as a share of its requests: it answers Cloudflare's health probes when the
-# traffic is elsewhere, so a rate here means the probes themselves are failing (the fallback is sick).
-resource "aws_cloudwatch_metric_alarm" "original_target_5xx_rate" {
-  alarm_name          = "${var.name}-original-target-5xx-rate"
-  alarm_description   = "Over 5% of requests to the original load balancer's nodes returned 5xx"
-  evaluation_periods  = 2
-  threshold           = 5
-  comparison_operator = "GreaterThanThreshold"
-  treat_missing_data  = "notBreaching"
-  alarm_actions       = local.alarm_topics
-  ok_actions          = local.alarm_topics
-
-  metric_query {
-    id          = "rate"
-    expression  = "IF(requests >= 20, 100 * errors / requests, 0)"
-    label       = "5xx %"
-    return_data = true
-  }
-  metric_query {
-    id = "errors"
-    metric {
-      namespace   = "AWS/ApplicationELB"
-      metric_name = "HTTPCode_Target_5XX_Count"
-      dimensions  = local.original_ingress
-      stat        = "Sum"
-      period      = 300
-    }
-  }
-  metric_query {
-    id = "requests"
-    metric {
-      namespace   = "AWS/ApplicationELB"
-      metric_name = "RequestCount"
-      dimensions  = local.original_ingress
+      dimensions  = local.ingress
       stat        = "Sum"
       period      = 300
     }

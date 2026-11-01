@@ -261,22 +261,14 @@ resource "aws_ecs_service" "app" {
     security_groups  = [aws_security_group.task.id]
   }
 
+  # One target group. Dropping the original's is what rolls both services in this stage (origin-mtls.md).
   load_balancer {
-    target_group_arn = aws_lb_target_group.main.arn
+    target_group_arn = aws_lb_target_group.origin_mtls_parallel[0].arn
     container_name   = local.container_name
     container_port   = local.app_port
   }
 
-  dynamic "load_balancer" {
-    for_each = var.origin_mtls_parallel_attach ? [aws_lb_target_group.origin_mtls_parallel[0].arn] : []
-    content {
-      target_group_arn = load_balancer.value
-      container_name   = local.container_name
-      container_port   = local.app_port
-    }
-  }
-
-  depends_on = [aws_lb_listener.origin_mtls_parallel, aws_lb_listener.https, aws_iam_role_policy.task_execution_secrets]
+  depends_on = [aws_lb_listener.origin_mtls_parallel, aws_iam_role_policy.task_execution_secrets]
 
   lifecycle {
     # Deploys roll new task definition revisions.
