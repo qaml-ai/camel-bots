@@ -64,6 +64,7 @@ export interface MockTurn {
 export interface MockState {
   signedIn: boolean;
   referralsMode?: string;
+  rewardsMode?: string;
   bots: MockBot[];
   installed: string[];
   seq: number;

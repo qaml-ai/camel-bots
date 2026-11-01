@@ -11,6 +11,8 @@ import { fetchHosts } from "./fetch-hosts.ts";
 import { healAttempt, healAttempts, healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
 import type { TemplateUpdates } from "../templates/update.ts";
+import { rewardsReport } from "./rewards-report.ts";
+import type { RewardsSettings } from "../shared/rewards.ts";
 import { referralsReport, type ReferralSettings } from "./referrals-report.ts";
 import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
@@ -24,7 +26,8 @@ import type { Triage } from "./triage.ts";
  * too (`ops_code_read`, src/ops/bot-code.ts). It reads only, except `POST
  * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent;
  * and `POST /ops/budget`, which sets a person's own daily AI budget for their bots (users.ai_daily_usd); and `POST
- * /ops/definitions`, which deletes the camelRun definitions nothing uses (GET lists them).
+ * /ops/definitions`, which deletes the camelRun definitions nothing uses (GET lists them); referral voids and
+ * reward block/unblock are operator-only credit controls.
  */
 export interface OpsApiConfig {
   db: Db;
@@ -47,6 +50,7 @@ export interface OpsApiConfig {
    */
   credits?: EndUserCredits;
   referralSettings?: ReferralSettings;
+  rewardSettings?: RewardsSettings;
   referrals?: import("../app/referrals.ts").Referrals;
   /** For `definitions`: the camelRun definitions sweep (src/app/agents.ts sweepDefinitions). */
   definitions?: (apply: boolean) => Promise<DefinitionsSweep>;
@@ -83,13 +87,32 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       try { await config.referrals.void(body.friend, body.reason.slice(0, 1000)); return json({ friend: body.friend, state: "void" }); }
       catch { return json({ error: "referral void failed; retry to finish any pending refunds" }, 500); }
     }
+    if (command === "reward" && (rest[0] === "block" || rest[0] === "unblock") && request.method === "POST") {
+      const body = await request.json().catch(() => null) as { user?: unknown; reason?: unknown } | null;
+      if (!body || typeof body.user !== "string" || !body.user || (body.reason !== undefined && typeof body.reason !== "string")) return json({ error: "user and optional reason required" }, 400);
+      const person = await onePerson(body.user);
+      if (person instanceof Response) return person;
+      const blocked = rest[0] === "block";
+      const changed = await db.query("update users set rewards_blocked_at = case when $2 then now() else null end where id = $1 returning rewards_blocked_at", [person.id, blocked]);
+      if (!changed.rowCount) return json({ error: "user deleted" }, 404);
+      await opsEvent(db, blocked ? "reward_blocked" : "reward_unblocked", person.id, { reason: (body.reason as string | undefined)?.slice(0, 1000) ?? "" }, config.node ?? null);
+      return json({ user: person.id, rewards_blocked_at: changed.rows[0].rewards_blocked_at });
+    }
     if (command === "budget" && request.method === "POST") return await setBudget(request);
     if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void and /ops/definitions" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock and /ops/definitions" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
       switch (command) {
+        case "rewards": {
+          const days = Number(query.get("days") ?? 30);
+          if (!Number.isInteger(days) || days < 1 || days > 90) return json({ error: "days must be an integer from 1 to 90" }, 400);
+          const user = query.get("user");
+          const person = user ? await onePerson(user) : undefined;
+          if (person instanceof Response) return person;
+          return json(await rewardsReport(db, config.team ?? [], days, config.rewardSettings, person?.id));
+        }
         case "referrals": {
           const days = Number(query.get("days") ?? 30);
           if (!Number.isInteger(days) || days < 1 || days > 90) return json({ error: "days must be an integer from 1 to 90" }, 400);
@@ -150,7 +173,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
-        default: return json({ error: "unknown command", commands: ["referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);

@@ -171,7 +171,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
       select owner, granted_at from (select *, row_number() over (partition by subscription order by period_start) = 1 as first from credit_plan_months) m
       where first and ${sale()} and granted_at is not null
     ), firsts as (select owner, min(at) as first_at from buys group by owner)`;
-  const [packs, months, refunds, ended, buyers, totals, expired, spends, invites, paid, bill, held, plans, line, funnel, paywall, triggers, tests, state] = await Promise.all([
+  const [packs, months, refunds, ended, buyers, totals, expired, spends, invites, rewards, paid, bill, held, plans, line, funnel, paywall, triggers, tests, state] = await Promise.all([
     db.query(`select ${day("granted_at")} as day, product, count(*)::int as n from credit_purchases
       where product <> 'plan' and ${sale()} and granted_at is not null and ${window("granted_at", "$2")} group by 1, 2`, teamParams),
     db.query(`select ${day("granted_at")} as day, count(*) filter (where first)::int as new, count(*) filter (where not first)::int as renewed
@@ -202,6 +202,8 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
     db.query(`select count(*)::int * 500 as credits from referrals r
       cross join lateral (values (r.friend_granted_at), (r.referrer_granted_at)) e(at)
       where ${window("e.at", "$2")} and not ${REFERRAL_TEAM_PAIR_SQL}`, teamParams),
+    db.query(`select coalesce(sum(credits),0)::int as credits from credit_rewards
+      where granted_at >= ((${today} - ($2::int - 1))::timestamp at time zone 'utc') and ${outside("user_id")}`, teamParams),
     db.query(`select to_char(day, 'YYYY-MM-DD') as day, sum(paid_charged)::bigint as paid, sum(builder_charged)::bigint as builder from credit_days
       where day > ${today} - $2::int and ${outside("owner")} group by 1`, teamParams),
     db.query(`select to_char(day, 'YYYY-MM-DD') as day, sum(cost) as usd from camelrun_usage_daily where day > ${today} - $1::int group by 1`, params),
@@ -346,7 +348,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
       plans: { active: plan.renewing + plan.cancelling, cancelling: plan.cancelling, new: sum(row => row.plan_new), renewed: sum(row => row.plan_renewed), ended: sum(row => row.plans_ended) },
       paid: {
         read_from: paidFrom, credits: cents(sum(row => row.paid_credits)), builder_credits: cents(sum(row => row.builder_paid_credits)), cost_usd: paidCost,
-        margin_usd: paidFrom === null ? null : cents(keptUsd - paidCost), invite_credits: invites.rows[0].credits,
+        margin_usd: paidFrom === null ? null : cents(keptUsd - paidCost), invite_credits: invites.rows[0].credits, earned_credits: rewards.rows[0].credits,
         credits_expired: cents(sum(row => row.credits_expired)), made_with_credits: sum(row => row.made_with_credits),
       },
       ai_bill: {

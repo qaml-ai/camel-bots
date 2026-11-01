@@ -18,6 +18,9 @@
 //                                              unless we gave them their own) and today's spend; with <usd>, give them
 //                                              their own ($50 at most), from their bots' next AI call; default: everyone's.
 //                                              camelRun's count, their balance and ledger
+//   scripts/ops.ts rewards [--days 30] [--user <id|name>]     earned credits, budget and waiting rewards
+//   scripts/ops.ts reward block <user> [reason...]            stop earning and paying (a write)
+//   scripts/ops.ts reward unblock <user>                      resume earning and paying (a write)
 //   scripts/ops.ts referrals [--days 30] [--user <id|name>]   referral grants, budget and review flags
 //   scripts/ops.ts referral void <friend> [reason...]   remove referral credits, at most the available balance
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
@@ -242,6 +245,27 @@ const commands: Record<string, () => Promise<void> | void> = {
     if (content) {
       for (const turn of body.turns) console.log(`\n--- ${turn.at}\n> ${turn.prompt ?? ""}\n${turn.reply ?? ""}`);
     }
+  },
+  async rewards() {
+    const query = new URLSearchParams({ days: days ?? "30", ...(user ? { user } : {}) });
+    const body = await get(`rewards?${query}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    kv({ month: body.month.month, mode: body.month.mode, reserved: `${body.month.reserved_credits}/${body.month.budget_credits} credits` });
+    const daily = (team: boolean) => body.rows.flatMap((row: any) => Object.entries(team ? row.team : row.kinds)
+      .map(([kind, counts]) => ({ day: row.day, kind, ...(counts as object) })));
+    table("earned and paid by UTC day (outside the team)", daily(false));
+    table("team by UTC day", daily(true));
+    const { team: teamWaiting, ...waiting } = body.waiting;
+    table("waiting", [{ group: "outside", ...waiting }, { group: "team", ...teamWaiting }]);
+    table("top earners this month", body.top_earners);
+    table("team earners this month", body.team_top_earners);
+    if (body.user) table(`${body.user.id} rewards`, body.user.rewards);
+    console.log("Earned and paid credits, not sales. Blocked owners keep their unpaid rows.");
+  },
+  async reward() {
+    const [action, user, ...reason] = rest;
+    if ((action !== "block" && action !== "unblock") || !user || (action === "unblock" && reason.length)) die("usage: scripts/ops.ts reward block <user> [reason...] | reward unblock <user>");
+    kv(await get(`reward/${action}`, { method: "POST", body: { user, reason: reason.join(" ") } }));
   },
   async referrals() {
     const query = new URLSearchParams({ days: days ?? "30", ...(user ? { user } : {}) });

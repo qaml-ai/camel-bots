@@ -206,3 +206,9 @@ export function useReferrals(wanted = true) {
   const me = useMe();
   return useQuery({ queryKey: ["referrals", me.data?.id], queryFn: () => api.referrals(), enabled: !!me.data && wanted, staleTime: 30_000 });
 }
+
+/** Earned credits, asked when the page needs them and /api/me covers the owner. */
+export function useRewards(wanted = true) {
+  const me = useMe();
+  return useQuery({ queryKey: ["rewards", me.data?.id], queryFn: () => api.rewards(), enabled: !!me.data?.rewards && wanted, staleTime: 30_000 });
+}

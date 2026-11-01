@@ -32,6 +32,13 @@ import { BotOrder, type Place } from "./bot-order.ts";
 import type { Webhooks } from "./webhooks.ts";
 import { Games } from "../games/status.ts";
 
+/** Only a known human author earns credits; webhook messages can have a user with no bot flag. */
+export function eventPerson(event: BotEvent): boolean | null {
+  if (!event.user) return null;
+  if (event.kind === "message" && event.message.fromBot) return false;
+  return "bot" in event.user && typeof event.user.bot === "boolean" ? !event.user.bot : null;
+}
+
 /** Logs kept per bot: older ones are deleted as new ones come. */
 export const LOGS_PER_BOT = 1_000;
 /**
@@ -1164,8 +1171,8 @@ export class Dispatcher {
     const { db, node } = this.options;
     const { rows } = await db.query(`
       with e as (
-        insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel, acted, guild, worked)
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning id, bot, kind, name, ok, at
+        insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel, acted, guild, worked, user_is_person)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $19) returning id, bot, kind, name, ok, at
       ), captured as (
         insert into bot_event_payloads (event_id, bot, kind, name, ok, payload, at)
         select e.id, e.bot, e.kind, e.name, e.ok, $17::jsonb, e.at from e
@@ -1183,7 +1190,7 @@ export class Dispatcher {
           : event.kind === "twitch" ? `${event.action} ${event.streamer.login}`
           // An ER:LC event's: how many log entries it brought.
           : event.kind === "erlc" ? `${event.entries.length}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
-        JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY]);
+        JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY, eventPerson(event)]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;
     await db.query(`

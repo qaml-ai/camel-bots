@@ -876,7 +876,7 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
       plans: sold ? { active: 22, cancelling: 3, new: sales.plan_new, renewed: sales.plan_renewed, ended: sum((row) => row.plans_ended) } : { active: 0, cancelling: 0, new: 0, renewed: 0, ended: 0 },
       paid: {
         read_from: paidFrom, credits: paidCredits, builder_credits: Math.round(sum((row) => row.builder_paid_credits) * 100) / 100, cost_usd: paidCost,
-        margin_usd: paidFrom === null ? null : Math.round((keptUsd - paidCost) * 100) / 100, invite_credits: inviteCredits,
+        margin_usd: paidFrom === null ? null : Math.round((keptUsd - paidCost) * 100) / 100, invite_credits: inviteCredits, earned_credits: 470,
         credits_expired: sum((row) => row.credits_expired), made_with_credits: sum((row) => row.made_with_credits),
       },
       ai_bill: { known_from: fresh ? null : ledger.days[0], days: billed.length, usd: Math.round(bill * 100) / 100, unpaid_usd: Math.round(Math.max(0, bill - paidCost) * 100) / 100 },

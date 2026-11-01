@@ -1,0 +1,33 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { REWARDS } from "@shared/rewards";
+import { rewardsSchema } from "../types";
+import { seedState } from "./db";
+import { mockMeResponse } from "./help";
+import { mockRewards } from "./rewards";
+
+afterEach(() => vi.useRealTimers());
+test("rewards mock uses the shared numbers, paid totals and UTC reset, with the newest server first", () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-30T23:59:00Z") });
+  const state = seedState("seeded");
+  const summary = rewardsSchema.parse(mockRewards(state, ""));
+  expect(summary.enabled).toBe(true); expect(summary.live).toBe(true);
+  expect(summary.resetsOn).toBe("2026-12-01");
+  expect(summary.people).toMatchObject(REWARDS.person); expect(summary.servers).toMatchObject(REWARDS.server);
+  expect(summary.totalCredits).toBe(summary.people.earnedCredits + summary.servers.earnedCredits);
+  expect(summary.servers.recent[0].at).toBeGreaterThan(summary.servers.recent[1].at);
+});
+test("waiting, cap, empty and off mocks survive navigation and agree with Me", () => {
+  const state = seedState("seeded");
+  const waiting = mockRewards(state, "?mockRewards=waiting");
+  expect(waiting.waitingCredits).toBe(70); expect(mockRewards(state, "")).toEqual(waiting);
+  const cap = mockRewards(state, "?mockRewards=cap");
+  expect(cap.people.thisMonth).toBe(REWARDS.person.cap); expect(cap.servers.thisMonth).toBe(REWARDS.server.cap);
+  expect(mockRewards(state, "?mockRewards=empty").totalCredits).toBe(0);
+  expect(mockRewards(state, "?mockRewards=off").enabled).toBe(false); expect(mockMeResponse(state).rewards).toBe(false);
+  expect(mockRewards(state, "?mockRewards=on").enabled).toBe(true); expect(mockMeResponse(state).rewards).toBe(true);
+});
+test("the real response schema reads ISO times and mock milliseconds the same way", () => {
+  const summary = mockRewards(seedState("seeded"), "");
+  const wire = { ...summary, servers: { ...summary.servers, recent: summary.servers.recent.map(row => ({ ...row, at: new Date(row.at).toISOString() })) } };
+  expect(rewardsSchema.parse(wire)).toEqual(summary);
+});

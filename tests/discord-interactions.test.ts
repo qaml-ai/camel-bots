@@ -156,7 +156,7 @@ test("a slash command round-trip: deferred ack, CommandEvent, reply edits the or
       bot: "mochi1",
       guild: GUILD,
       channel: CHANNEL,
-      user: { id: USER.id, name: "Ana", avatar: avatarUrl(USER) },
+      user: { id: USER.id, bot: false, name: "Ana", avatar: avatarUrl(USER) },
       at: undefined,
       interaction: { id: interaction.id, token: interaction.token, ephemeral: false },
       name: "roll",

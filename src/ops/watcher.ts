@@ -14,6 +14,7 @@ import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 import { refusedAtStart, type EndUserCredits } from "../app/credits.ts";
 import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "./spend.ts";
 import { captureCreditDays } from "./money.ts";
+import type { RewardsSettings } from "../shared/rewards.ts";
 import type { ReferralSettings } from "./referrals-report.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 import { DISCORD_INVALID_LIMIT, DISCORD_INVALID_WINDOW_MIN } from "../discord/invalid-requests.ts";
@@ -111,6 +112,7 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   /** Self-healing attempts failing for our reasons (camelRun, the database, unreadable code), not the fixes' (src/ops/healer.ts). */
   heal_errors: "product_signal",
   referral_spike: "product_signal",
+  reward_spike: "product_signal",
 });
 
 /**
@@ -128,6 +130,7 @@ export const classOf = (finding: Pick<Finding, "check" | "class">): FindingClass
 /** Every threshold, in one place; docs/operations/observability.md explains each. */
 export const THRESHOLDS = Object.freeze({
   referralSpike: { claims: 10, budgetShare: 0.8 },
+  rewardSpike: { credits: 1_000, budgetShare: 0.8 },
   /**
    * Agent turns across all bots and previews failing before they ran (camelRun's record has an error: "The agent could
    * not run this turn"): at least `failures` in `windowMin`, and over `rate` of the turns that ended then.
@@ -372,12 +375,30 @@ export interface Finding {
  * Every check, now. `camelRun` lets the builder check read failed turns from recent builders' histories. `team`: the
  * team's Discord user ids (OPS_MCP_USERS), whose accounts aren't sign-ups.
  */
-export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date; team?: string[]; referrals?: ReferralSettings } = {}): Promise<Finding[]> {
+export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date; team?: string[]; rewards?: RewardsSettings; referrals?: ReferralSettings } = {}): Promise<Finding[]> {
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), discordInvalidRequests(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), payingPersonLimited(db), botStorage(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), discordInvalidRequests(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), payingPersonLimited(db), botStorage(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now), rewardSpike(db, options.rewards, now)]);
   return results.flat();
+}
+
+/** Earned credits are a review signal only. Never blocks or changes a grant. */
+export async function rewardSpike(db: Db, settings?: RewardsSettings, now = new Date()): Promise<Finding[]> {
+  if (!settings || settings.mode === "off") return [];
+  const month = now.toISOString().slice(0, 7) + "-01";
+  const [owners, reserved] = await Promise.all([
+    db.query(`select user_id, sum(credits)::int as credits from credit_rewards
+      where earned_at > $1::timestamptz - interval '24 hours' and earned_at <= $1
+      group by user_id having sum(credits) > $2 order by credits desc, user_id`, [now, THRESHOLDS.rewardSpike.credits]),
+    db.query("select coalesce(sum(credits),0)::int as credits from credit_rewards where month = $1", [month]),
+  ]);
+  const credits = reserved.rows[0].credits, budget = settings.monthlyCredits;
+  if (!owners.rows.length && credits <= budget * THRESHOLDS.rewardSpike.budgetShare) return [];
+  return [{ key: "reward_spike", check: "reward_spike", severity: "warn",
+    summary: `Rewards: ${owners.rows.length} owners above ${THRESHOLDS.rewardSpike.credits} credits in 24 h; ${credits}/${budget} monthly credits reserved`,
+    detail: { owners: owners.rows.slice(0, 20), owner_count: owners.rows.length, month, reserved_credits: credits, budget_credits: budget },
+  }];
 }
 
 /** A referral burst or a nearly reserved monthly budget. Review only; never changes a grant. */
@@ -1549,6 +1570,7 @@ export function fixFor(check: string, detail: Record<string, unknown> | null): s
     case "builder_tool": case "builder_turns": case "builder_mistakes": case "http_5xx": return "scripts/ops.ts errors --since 24h";
     case "ai_calls_failing": case "bots_failing_wide": case "end_user_credits": return "scripts/ops.ts errors --since 1h";
     case "discord_invalid_requests": return "scripts/ops.ts errors --since 1h";
+    case "reward_spike": return "scripts/ops.ts rewards";
     case "referral_spike": return "scripts/ops.ts referrals";
     case "heal_errors": return "scripts/ops.ts heal --attempts";
     case "voice_latency": case "voice_errors": return "scripts/ops.ts voice --since 1h";
@@ -1713,6 +1735,7 @@ export interface WatcherOptions {
   credits?: EndUserCredits;
   /** Paid credits are on (CREDIT_SKUS): people's balances and paid spend are read from `credits` too (captureCreditDays). */
   paid?: boolean;
+  rewards?: RewardsSettings;
   referrals?: ReferralSettings;
   /** The team's Discord user ids (OPS_MCP_USERS): their accounts aren't sign-ups. */
   team?: string[];
@@ -1820,7 +1843,7 @@ export class OpsWatcher {
     this.startSpendCapture();
     this.startBotRollup();
     this.startHeal();
-    const found = await detect(db, { referrals: this.options.referrals, ...(camelRun ? { camelRun } : {}), ...(team ? { team } : {}) });
+    const found = await detect(db, { referrals: this.options.referrals, rewards: this.options.rewards, ...(camelRun ? { camelRun } : {}), ...(team ? { team } : {}) });
     const { opened, resolved } = await reconcile(db, found);
     let emailed = { opened: 0, resolved: 0 };
     try { emailed = await notify(db, this.options.mail, this.options.publicUrl); }

@@ -1,3 +1,5 @@
+import type { Rewards } from "../app/rewards.ts";
+import { REWARDS } from "../shared/rewards.ts";
 import type { Referrals } from "../app/referrals.ts";
 import type { z } from "zod";
 import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
@@ -69,7 +71,7 @@ export interface ApiConfig {
    * of `team` (OPS_MCP_USERS), or a request bearing one of `readTokens` (OPS_READ_TOKEN, src/ops/read-tokens.ts), which
    * opens those routes and nothing else. Absent: those routes answer 404.
    */
-  ops?: { db: Db; team: string[]; readTokens?: OpsReadTokens | null; triage?: OpsToolsOptions["triage"]; referrals?: OpsToolsOptions["referrals"] };
+  ops?: { db: Db; team: string[]; readTokens?: OpsReadTokens | null; triage?: OpsToolsOptions["triage"]; referrals?: OpsToolsOptions["referrals"]; rewards?: OpsToolsOptions["rewards"] };
   /** Get help (src/api/help.ts): absent, POST /api/help answers 503. */
   help?: Help;
   /** Emails people add themselves, confirmed by code (src/api/contact-email.ts): absent, their routes answer 503. */
@@ -82,6 +84,7 @@ export interface ApiConfig {
    */
   paidCredits?: PaidCredits;
   referrals?: Referrals;
+  rewards?: Rewards;
 }
 
 /** How long /api/me waits for a person's wallet (camelRun's balance) before answering without it. */
@@ -198,7 +201,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const referralLookups = new ClientLimit(30);
   /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
   const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT);
-  const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
+  const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
     const session = signedIn(context);
@@ -738,7 +741,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   /** /api/me's answer: the account, and (paid credits on) their credits, read alongside. */
   const meOf = async (user: Session["user"], change?: z.infer<typeof S.UpdateMe>) => {
     const [account, credits] = await Promise.all([auth.account(user.id, change), creditsOf(user.id)]);
-    return ok(S.Me, { ...user, ...account, ops: team.has(user.id), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
+    return ok(S.Me, { ...user, ...account, ops: team.has(user.id), ...(config.rewards?.covered(user.id) ? { rewards: true } : {}), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
   };
 
   route("GET", "/api/referrals/invite/:code", async (request, params) => {
@@ -746,6 +749,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const invite = await config.referrals?.lookup(params.code);
     if (!invite) throw new ApiError(404, "not_found", "This invite link doesn't work any more. You can still sign up, free.");
     return ok(S.ReferralInvite, { referrer: { name: invite.referrer.name }, rewards: config.referrals!.covered(invite.referrer.id) });
+  });
+  route("GET", "/api/rewards", async (_request, _params, context) => {
+    const { user } = signedIn(context);
+    if (config.rewards) return ok(S.Rewards, await config.rewards.summary(user.id));
+    const now = new Date();
+    return ok(S.Rewards, { enabled: false, live: false, totalCredits: 0, waitingCredits: 0,
+      resetsOn: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10),
+      people: { ...REWARDS.person, thisMonth: 0, earnedCredits: 0 },
+      servers: { ...REWARDS.server, thisMonth: 0, earnedCredits: 0, recent: [] } });
   });
   route("GET", "/api/referrals", async (_request, _params, context) => {
     const { user } = signedIn(context);
@@ -1319,6 +1331,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
+  { method: "GET", path: "/api/rewards", summary: "The signed-in user’s paid and waiting earned credits, monthly counts and recent servers", response: S.Rewards },
   { method: "GET", path: "/api/referrals", summary: "The signed-in user's referral link, counts and display names", response: S.Referrals },
   { method: "GET", path: "/api/referrals/invite/{code}", summary: "Public invite lookup; 404 for an unknown, disabled or inactive link; 429 past 30 requests per client per minute", response: S.ReferralInvite },
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
@@ -1358,7 +1371,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, rewards, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
     query: {
       days: "signups_daily and daily: 1 to 365 (90 by default); dms and front_door_daily: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
       hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",

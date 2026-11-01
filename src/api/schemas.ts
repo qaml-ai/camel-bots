@@ -35,6 +35,7 @@ export const Me = z.object({
   emailSource: EmailSource.nullable().optional().describe("Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's"),
   notifyOffline: z.boolean().describe("Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only"),
   notifyReferrals: z.boolean().describe("Whether they get a DM and an email when a friend they invited earns them credits (\"Referral updates\")"),
+  rewards: z.boolean().optional().describe("Whether earned credits are open to them (CREDIT_REWARDS covers them)"),
   referrals: z.boolean().optional().describe("Whether referrals are open to them (REFERRALS covers them): the account menu shows Invite friends and asks GET /api/referrals only then"),
   notifyTips: z.boolean().describe("Whether they get tips for getting their bots used (\"Tips for getting my bots used\", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off"),
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
@@ -654,3 +655,11 @@ export const Referrals = z.object({
   friends: z.array(z.object({ name: z.string(), status: z.enum(["pending", "granted", "waiting_budget", "capped", "expired"]) })),
   invitedBy: z.object({ name: z.string(), credits: z.enum(["granted", "deferred", "waiting"]) }).nullable(),
 }).meta({ id: "Referrals" });
+
+/** Credit totals are paid; waitingCredits is unpaid. thisMonth counts earnings, including unpaid, by UTC month. */
+export const Rewards = z.object({
+  enabled: z.boolean(), live: z.boolean(), totalCredits: z.number().int(), waitingCredits: z.number().int(), resetsOn: z.string(),
+  people: z.object({ credits: z.number().int(), thisMonth: z.number().int(), cap: z.number().int(), earnedCredits: z.number().int() }),
+  servers: z.object({ credits: z.number().int(), minMembers: z.number().int(), thisMonth: z.number().int(), cap: z.number().int(),
+    earnedCredits: z.number().int(), recent: z.array(z.object({ name: z.string(), at: z.string() })) }),
+}).meta({ id: "Rewards" });

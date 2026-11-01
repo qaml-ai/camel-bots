@@ -1,0 +1,220 @@
+/** Earned credits (docs/rewards.md). Postgres keeps earnings and reservations; camelRun keeps the balance. */
+import { createHash } from "node:crypto";
+import { transaction, type Db, type Sql } from "../db.ts";
+import { isSnowflake, snowflakeTime } from "../discord/api.ts";
+import { FIRST_LIVE_SQL } from "../api/community-card.ts";
+import { TEAM_SQL, USAGE_SQL } from "../ops/queries.ts";
+import { clip } from "../ops/events.ts";
+import { limitHit } from "../ops/limit-hits.ts";
+import { REWARDS, REWARD_COPY, type RewardsSettings } from "../shared/rewards.ts";
+import type { Claim, Ownership } from "../storage/index.ts";
+import type { EndUserCredits } from "./credits.ts";
+import { microOfCredits } from "./credit-skus.ts";
+
+export interface RewardsOptions extends RewardsSettings {
+  db: Db; credits: EndUserCredits; team: string[]; now?: () => Date; ownership?: Ownership;
+  // A DM from camelBot only, never email: Discord's OAuth address cannot be used for this (as in referrals.ts).
+  notices?: { publicUrl: string; dm: (user: string, text: string) => Promise<void> };
+}
+interface Reward {
+  key: string; user_id: string; kind: string; credits: number; bot: string; earned_at: Date;
+  month: string | null; granted_at: Date | null;
+}
+interface Event {
+  id: string; bot: string; owner: string | null; user_id: string | null; guild: string | null;
+  at: Date; used: boolean; user_is_person: boolean | null;
+}
+const DAY = 86_400_000;
+const BATCH = 500;
+const monthOf = (date: Date) => date.toISOString().slice(0, 7) + "-01";
+const nextMonth = (date: Date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1));
+export const rewardPerson = (owner: string, person: string) => createHash("sha256").update(`reward-person-v1:${owner}:${person}`).digest("hex").slice(0, 32);
+const oldEnough = (person: string, at: Date) => isSnowflake(person) && at.getTime() - snowflakeTime(person) >= REWARDS.accountAgeDays * DAY;
+const coveredSql = (user: string) => `($2 = 'on' or ($2 = 'team' and ${TEAM_SQL(user)}))`;
+
+/** Bound the primary-key read before joining. Keep ineligible rows too: the cursor must cross those ids. */
+export const REWARDS_SCAN_SQL = `with batch as materialized (
+  select e.id, e.bot, e.user_id, e.guild, e.at, e.user_is_person, ${USAGE_SQL("e")} = 'used' as used
+  from bot_events e where e.id > $1 order by e.id limit $2
+) select e.*, b.owner from batch e left join app_bots b on b.bot = e.bot order by e.id`;
+
+export class Rewards {
+  readonly options: RewardsOptions;
+  private timer?: ReturnType<typeof setInterval>;
+  private running?: Promise<void>;
+  private lease?: Claim;
+  constructor(options: RewardsOptions) { this.options = options; }
+  private now() { return this.options.now?.() ?? new Date(); }
+  covered(user: string): boolean {
+    return this.options.mode === "on" || this.options.mode === "team" && (user.startsWith("pw_") || this.options.team.includes(user));
+  }
+  async summary(user: string) {
+    const now = this.now(), enabled = this.covered(user);
+    const { rows: [account] } = await this.options.db.query(`select ${FIRST_LIVE_SQL} from users where id = $1`, [user]);
+    const base = { enabled, live: !!account?.first_live, totalCredits: 0, waitingCredits: 0,
+      resetsOn: nextMonth(now).toISOString().slice(0, 10),
+      people: { ...REWARDS.person, thisMonth: 0, earnedCredits: 0 },
+      servers: { ...REWARDS.server, thisMonth: 0, earnedCredits: 0, recent: [] as { name: string; at: string }[] } };
+    if (!enabled) return base;
+    const { rows } = await this.options.db.query(`select kind,
+      count(*) filter (where earned_at >= $2 and earned_at < $3)::int as count,
+      coalesce(sum(credits) filter (where granted_at is not null), 0)::int as paid,
+      coalesce(sum(credits) filter (where granted_at is null), 0)::int as waiting
+      from credit_rewards where user_id = $1 group by kind`, [user, `${monthOf(now)}T00:00:00Z`, nextMonth(now)]);
+    for (const row of rows) {
+      base.totalCredits += row.paid; base.waitingCredits += row.waiting;
+      const part = row.kind === "person" ? base.people : row.kind === "server" ? base.servers : null;
+      if (part) { part.thisMonth = row.count; part.earnedCredits = row.paid; }
+    }
+    const recent = await this.options.db.query(`select name, earned_at from credit_rewards where user_id = $1 and kind = 'server'
+      order by earned_at desc, key desc limit 20`, [user]);
+    base.servers.recent = recent.rows.map(row => ({ name: row.name ?? "Unknown server", at: row.earned_at.toISOString() }));
+    return base;
+  }
+
+  /** One cursor lock serializes scans, including first launch; caps and inserts commit with the cursor. */
+  private async scan(): Promise<boolean> {
+    return transaction(this.options.db, async sql => {
+      const initialized = await sql.query(`insert into credit_rewards_cursor(singleton, event_id)
+        select true, coalesce((select id from bot_events order by id desc limit 1), 0)
+        on conflict do nothing returning event_id`);
+      if (initialized.rowCount) return false; // Launch starts here, without paying for old use.
+      const { rows: [cursor] } = await sql.query("select event_id from credit_rewards_cursor where singleton for update");
+      const { rows } = await sql.query<Event>(REWARDS_SCAN_SQL, [cursor.event_id, BATCH]);
+      // Do not jump past a recent lower id to an older higher one. Give out-of-order commits a minute to settle.
+      const end = rows.findIndex(row => row.at.getTime() >= this.now().getTime() - 60_000);
+      const mature = end < 0 ? rows : rows.slice(0, end);
+      const events = mature.filter(e => e.owner && this.covered(e.owner) && e.user_is_person === true && e.used &&
+        e.user_id && e.user_id !== e.owner && oldEnough(e.user_id, e.at));
+      const owners = [...new Set(events.map(e => e.owner!))].sort();
+      // Serialize with a block or an account deletion; unknown/deleted owners earn nothing.
+      const accounts = await sql.query("select id, rewards_blocked_at from users where id = any($1::text[]) order by id for update", [owners]);
+      const allowed = new Set(accounts.rows.filter(row => !row.rewards_blocked_at).map(row => row.id));
+      const guilds = [...new Set(events.filter(e => allowed.has(e.owner)).map(e => e.guild).filter(Boolean))];
+      const servers = await sql.query(`select guild, max(member_count) as members,
+        (array_agg(name order by member_count desc nulls last, name))[1] as name from (
+          select guild, name, member_count from discord_guilds where guild = any($1::text[])
+          union all select guild, name, member_count from app_guilds where guild = any($1::text[])
+        ) g group by guild`, [guilds]);
+      const byGuild = new Map(servers.rows.map(row => [row.guild, row]));
+      for (const event of events) {
+        if (!allowed.has(event.owner)) continue;
+        await this.earn(sql, event, "person", rewardPerson(event.owner!, event.user_id!), null);
+        const server = byGuild.get(event.guild);
+        if (server?.members >= REWARDS.server.minMembers) await this.earn(sql, event, "server", event.guild!, server.name);
+      }
+      if (mature.length) await sql.query("update credit_rewards_cursor set event_id = $1 where singleton", [mature.at(-1)!.id]);
+      return rows.length === BATCH && end < 0;
+    });
+  }
+  private async earn(sql: Sql, event: Event, kind: "person" | "server", subject: string, name: string | null) {
+    const key = `${kind}:${event.owner}:${subject}`;
+    if ((await sql.query("select 1 from credit_rewards where key = $1", [key])).rowCount) return;
+    const rule = REWARDS[kind];
+    const count = Number((await sql.query(`select count(*) from credit_rewards where user_id = $1 and kind = $2
+      and earned_at >= $3 and earned_at < $4`, [event.owner, kind, `${monthOf(event.at)}T00:00:00Z`, nextMonth(event.at)])).rows[0].count);
+    if (count >= rule.cap) {
+      limitHit(kind === "person" ? "reward_people" : "reward_servers", event.bot, event.owner, rule.cap);
+      return;
+    }
+    await sql.query(`insert into credit_rewards(key, user_id, kind, subject, name, bot, credits, earned_at)
+      values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict do nothing`, [key, event.owner, kind, subject, name, event.bot, rule.credits, event.at]);
+  }
+
+  /** Reserve a month's budget before asking camelRun. All kinds share this lock and this queue. */
+  private async reserve(sql: Sql, key: string): Promise<Reward | null | false> {
+    await sql.query("select pg_advisory_xact_lock(731947216)");
+    // User before reward, as in scans and notice claims: two overlapping rounds must lock in the same order.
+    const { rows: [account] } = await sql.query(`select u.id, u.rewards_blocked_at from users u
+      join credit_rewards r on r.user_id = u.id where r.key = $1 for update of u`, [key]);
+    if (!account || account.rewards_blocked_at || !this.covered(account.id)) return null;
+    const { rows: [row] } = await sql.query<Reward>("select * from credit_rewards where key = $1 for update", [key]);
+    if (!row || row.granted_at) return null;
+    if (row.month) return row;
+    const month = monthOf(this.now());
+    const used = Number((await sql.query("select coalesce(sum(credits),0) as credits from credit_rewards where month = $1", [month])).rows[0].credits);
+    // A concurrent round must not skip an older waiting reward, even when its smaller reward would fit.
+    const ahead = Number((await sql.query(`select coalesce(sum(r.credits),0) as credits from credit_rewards r join users u on u.id = r.user_id
+      where r.month is null and r.granted_at is null and u.rewards_blocked_at is null and ${coveredSql("r.user_id")}
+      and (r.earned_at,r.key) < ($3,$4)`, [this.options.team, this.options.mode, row.earned_at, row.key])).rows[0].credits);
+    if (used + ahead + row.credits > this.options.monthlyCredits) {
+      limitHit("rewards_budget", null, row.user_id, this.options.monthlyCredits);
+      return false;
+    }
+    await sql.query("update credit_rewards set month = $2 where key = $1", [key, month]);
+    return { ...row, month };
+  }
+  private async pay(key: string): Promise<boolean> {
+    const row = await transaction(this.options.db, sql => this.reserve(sql, key));
+    if (!row) return row !== false;
+    await this.options.credits.grant(row.user_id, { amount: microOfCredits(row.credits), key: `reward:${row.key}`,
+      reference: `Earned credits: ${row.kind}`, metadata: { reward: row.key, kind: row.kind } });
+    const marked = await this.options.db.query("update credit_rewards set granted_at = $2 where key = $1 and granted_at is null", [key, this.now()]);
+    if (marked.rowCount) console.log(JSON.stringify({ type: "reward_granted", key, owner: row.user_id, credits: row.credits, month: row.month }));
+    return true;
+  }
+  async round(): Promise<void> {
+    while (await this.scan()) { /* Drain bounded batches. */ }
+    // Retry promises first, even with no budget left. Stop the unreserved queue at the first reward that won't fit:
+    // walking the whole waiting ledger every 15 minutes would do quadratic work once the monthly budget is full.
+    for (const reserved of [true, false]) {
+      let after: { at: Date; key: string } | undefined;
+      let full = false;
+      for (;;) {
+        const due = await this.options.db.query<Reward>(`select r.* from credit_rewards r join users u on u.id = r.user_id
+          where r.granted_at is null and (r.month is not null) = $6 and u.rewards_blocked_at is null and ${coveredSql("r.user_id")}
+          and ($3::timestamptz is null or (r.earned_at,r.key) > ($3,$4)) order by r.earned_at,r.key limit $5`,
+        [this.options.team, this.options.mode, after?.at ?? null, after?.key ?? null, BATCH, reserved]);
+        for (const row of due.rows) {
+          try { if (!await this.pay(row.key)) { full = true; break; } }
+          catch (error) { console.error(JSON.stringify({ type: "reward_grant_failed", key: row.key, error: clip(error) })); }
+        }
+        if (full || due.rows.length < BATCH) break;
+        const last = due.rows.at(-1)!; after = { at: last.earned_at, key: last.key };
+      }
+    }
+    await this.sendNotices();
+  }
+  private async sendNotices(): Promise<void> {
+    const { db, notices } = this.options;
+    if (!notices) return;
+    const pending = await db.query(`select distinct user_id from credit_rewards where granted_at is not null and notified_at is null`);
+    for (const { user_id: user } of pending.rows) {
+      if (!this.covered(user)) continue;
+      const claimed = await transaction(db, async sql => {
+        const { rows: [account] } = await sql.query("select notify_referrals, rewards_notified_at from users where id = $1 for update", [user]);
+        if (!account) return null;
+        const first = !account.rewards_notified_at, now = this.now();
+        if (account.notify_referrals && !first && now.getTime() - account.rewards_notified_at.getTime() < REWARDS.noticeDays * DAY) return null;
+        // Claim before sending. Opted out owners' earnings are marked too, so turning notices on never sends a backlog.
+        const paid = await sql.query(`update credit_rewards set notified_at = $2 where user_id = $1 and granted_at is not null
+          and notified_at is null returning credits`, [user, now]);
+        if (!paid.rowCount) return null;
+        await sql.query("update users set rewards_notified_at = $2 where id = $1", [user, now]);
+        return account.notify_referrals ? { first, credits: paid.rows.reduce((sum, row) => sum + row.credits, 0) } : null;
+      });
+      if (!claimed) continue;
+      const link = new URL("/free-credits", notices.publicUrl).toString();
+      try { await notices.dm(user, (claimed.first ? REWARD_COPY.first : REWARD_COPY.weekly)(claimed.credits, link)); }
+      catch (error) { console.error(JSON.stringify({ type: "reward_notice_failed", owner: user, channel: "dm", error: clip(error) })); }
+    }
+  }
+  start(): void {
+    this.timer ??= setInterval(() => { void this.run(); }, 15 * 60_000);
+    this.timer.unref();
+  }
+  stop(): void { clearInterval(this.timer); this.timer = undefined; }
+  async settled(): Promise<void> { await this.running; }
+  run(): Promise<void> {
+    return this.running ??= (async () => {
+      const ownership = this.options.ownership;
+      if (ownership && (!this.lease || !ownership.holds(this.lease))) {
+        const taken = await ownership.acquire("credits:rewards");
+        if (!("claim" in taken)) return;
+        this.lease = taken.claim;
+      }
+      await this.round();
+    })().catch(error => { console.error(JSON.stringify({ type: "reward_round_failed", error: clip(error) })); })
+      .finally(() => { this.running = undefined; });
+  }
+}

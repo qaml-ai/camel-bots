@@ -1,3 +1,4 @@
+import { mockRewards } from "./rewards";
 import { mockReferrals, mockReferralInvite, mockReferralsMode } from "./referrals";
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { labelProblem } from "@shared/version-label";
@@ -349,13 +350,14 @@ export const mockApi: Api = {
   ...help,
   mode: "mock",
   ops: mockOps(latency),
+  async rewards() { await latency(); return mockRewards(state, window.location.search); },
   async referrals() { await latency(); return mockReferrals(state, window.location.search); },
   async referralInvite(code) { await latency(); return mockReferralInvite(code); },
   async me() {
     await latency();
     if (!state.signedIn) return null;
     const referrals = mockReferralsMode(state, window.location.search);
-    return { ...mockMe(state, { ops: onTeam }), ...(referrals && referrals !== "off" ? { referrals: true } : {}) };
+    return { ...mockMe(state, { ops: onTeam }), rewards: mockRewards(state, window.location.search).enabled, ...(referrals && referrals !== "off" ? { referrals: true } : {}) };
   },
   async updateMe(patch) {
     await latency();

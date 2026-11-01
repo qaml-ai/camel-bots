@@ -253,9 +253,18 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     return { status: response.status, body: type.includes("json") ? await response.json() : type.includes("sqlite") ? new Uint8Array(await response.arrayBuffer()) : await response.text() };
   };
 
-  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, emailSource: null, notifyOffline: true, notifyTips: true, notifyReferrals: true, ops: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
+  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, emailSource: null, notifyOffline: true, notifyTips: true, notifyReferrals: true, rewards: true, ops: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
   assert.deepEqual((await call(null, "GET", "/api/me")).body, { error: { code: "unauthenticated", message: "Sign in first" } });
   assert.equal((await call(`${ana}x`, "GET", "/api/me")).status, 401);
+
+  assert.equal((await call(null, "GET", "/api/rewards")).status, 401);
+  const rewards = (await call(ana, "GET", "/api/rewards")).body;
+  assert.equal(rewards.enabled, true); assert.equal(rewards.live, false);
+  assert.equal(rewards.people.credits, 10); assert.equal(rewards.servers.minMembers, 10);
+  node.rewards.options.mode = "team"; node.rewards.options.team = [USERS.ana.id];
+  assert.equal((await call(bo, "GET", "/api/rewards")).body.enabled, false);
+  assert.equal((await call(bo, "GET", "/api/me")).body.rewards, undefined);
+  node.rewards.options.mode = "on";
 
   // Referral routes hide the program while off, and never expose a referrer's id publicly.
   assert.equal((await call(null, "GET", "/api/referrals")).status, 401);

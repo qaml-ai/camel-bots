@@ -10,6 +10,7 @@ import { mailFromEnv } from "../api/mail.ts";
 import { bioTestFromEnv, breakerLimits, vaultFromEnv } from "../discord/index.ts";
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
+import { DEFAULT_REWARDS } from "../shared/rewards.ts";
 import { DEFAULT_REFERRALS } from "../ops/referrals-report.ts";
 import { ownerNoticesFromEnv } from "../ops/owner-notices.ts";
 import { autoUpdatesFromEnv, autoUpdatesBatchFromEnv } from "../templates/update.ts";
@@ -125,6 +126,11 @@ const voice = env.VOICE === "on" ? { webhookSecret: required("CAMELRUN_WEBHOOK_S
 // shared-app bots with `presence` read and hear members' presences. Off unless `on`: asking for an intent Discord
 // hasn't granted closes the gateway (4014), so it stays off until then.
 if (env.SHARED_PRESENCE && env.SHARED_PRESENCE !== "on" && env.SHARED_PRESENCE !== "off") throw new Error(`SHARED_PRESENCE is "on", "off" or unset, not ${JSON.stringify(env.SHARED_PRESENCE)}`);
+// Earned credits launch on by default; all numbers live in the shared module.
+const rewardsMode = env.CREDIT_REWARDS ?? DEFAULT_REWARDS.mode;
+if (rewardsMode !== "off" && rewardsMode !== "team" && rewardsMode !== "on") throw new Error('CREDIT_REWARDS must be "off", "team" or "on"');
+const rewardsMonthlyCredits = Number(env.REWARDS_MONTHLY_CREDITS ?? DEFAULT_REWARDS.monthlyCredits);
+if (!Number.isSafeInteger(rewardsMonthlyCredits) || rewardsMonthlyCredits <= 0) throw new Error("REWARDS_MONTHLY_CREDITS must be a positive integer");
 // Referrals stay attributed while off; grants are covered by the referrer's rollout group.
 const referralsMode = env.REFERRALS ?? "off";
 if (referralsMode !== "off" && referralsMode !== "team" && referralsMode !== "on") throw new Error('REFERRALS must be "off", "team" or "on"');
@@ -220,6 +226,7 @@ const node = await createNode({
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   ...(voice ? { voice } : {}),
   referrals: { mode: referralsMode, monthlyUsd: referralsMonthlyUsd },
+  rewards: { mode: rewardsMode, monthlyCredits: rewardsMonthlyCredits },
   ...(env.SHARED_PRESENCE === "on" ? { sharedPresence: true } : {}),
   ...("off" in twitch ? {} : { twitch }),
   heal,
