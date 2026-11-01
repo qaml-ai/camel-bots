@@ -125,8 +125,9 @@ export class Rewards {
       // Serialize with a block or an account deletion; unknown/deleted owners earn nothing.
       const accounts = await sql.query("select id, rewards_blocked_at from users where id = any($1::text[]) order by id for update", [owners]);
       const allowed = new Set(accounts.rows.filter(row => !row.rewards_blocked_at).map(row => row.id));
-      const members = await sql.query("select id from users where id = any($1::text[])", [[...new Set(events.map(e => e.user_id!))]]);
-      const signedUp = new Set(members.rows.map(row => row.id));
+      // A round runs every 15 minutes, so a sign-up often comes before the scan of the use that led to it: go by the times.
+      const members = await sql.query("select id, created_at from users where id = any($1::text[])", [[...new Set(events.map(e => e.user_id!))]]);
+      const signedUp = new Map<string, Date>(members.rows.map(row => [row.id, row.created_at]));
       const guilds = [...new Set(events.filter(e => allowed.has(e.owner)).map(e => e.guild).filter(Boolean))];
       const servers = await sql.query(`select guild, max(member_count) as members,
         (array_agg(name order by member_count desc nulls last, name))[1] as name from (
@@ -136,7 +137,8 @@ export class Rewards {
       const byGuild = new Map(servers.rows.map(row => [row.guild, row]));
       for (const event of events) {
         if (!allowed.has(event.owner)) continue;
-        if (!signedUp.has(event.user_id) && event.at.getTime() >= this.now().getTime() - 30 * DAY) {
+        const since = signedUp.get(event.user_id!);
+        if ((!since || event.at <= since) && event.at.getTime() >= this.now().getTime() - 30 * DAY) {
           await sql.query(`insert into reward_touches(person,owner,bot,at) values($1,$2,$3,$4)
             on conflict (person) do update set owner=excluded.owner, bot=excluded.bot, at=excluded.at
             where reward_touches.at < excluded.at`, [rewardTouch(event.user_id!), event.owner, event.bot, event.at]);

@@ -346,6 +346,21 @@ test("a touch then signup then publication pays the owner once, with a full hash
   assert.equal(report.rows.at(-1)!.touched_makers, 1);
 });
 
+test("a use followed by a sign-up before the next round still counts, and a use after it doesn't", async () => {
+  const f = await fixture(), person = (await f.use())!;
+  await signup(person);
+  await db.query("update users set created_at = (select max(at) from bot_events) + interval '1 second' where id = $1", [person]);
+  await f.service.round();
+  assert.equal((await touches()).length, 1);
+  await bot(person); await f.service.round();
+  assert.equal((await ofKind("maker")).length, 1);
+  const late = (await f.use())!;
+  await signup(late);
+  await db.query("update users set created_at = (select max(at) from bot_events) - interval '1 second' where id = $1", [late]);
+  await f.service.round();
+  assert.equal((await touches()).length, 1);
+});
+
 test("accounts make no touch, post-signup touches do not qualify, and publishing alone earns no maker reward", async () => {
   const f = await fixture(), existing = await owner();
   await f.use({ person: existing }); await f.service.round(); assert.equal((await touches()).length, 0);
