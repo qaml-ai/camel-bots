@@ -49,6 +49,7 @@ if (action === 'describe-images' || action === 'update-service') process.exit(0)
 if (action === 'describe-task-definition') console.log(JSON.stringify({taskDefinition: {family: arg('--task-definition'), containerDefinitions: [{name: 'camel-bots'}]}}));
 else if (action === 'register-task-definition') console.log('arn:aws:ecs:region:account:task-definition/' + JSON.parse(arg('--cli-input-json')).family + ':2');
 else if (action === 'list-tasks') console.log(a.includes('--service-name') ? 'old-' + arg('--service-name') : 'new-task');
+else if (action === 'describe-services' && String(arg('--query') ?? '').includes('loadBalancers')) console.log('arn:aws:elasticloadbalancing:us-west-2:904534089871:targetgroup/mtls-test/1');
 else if (action === 'describe-services') {
   const outcome = process.env.DEPLOY_TEST_OUTCOME;
   const service = arg('--services');

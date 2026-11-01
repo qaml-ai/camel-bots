@@ -55,6 +55,9 @@ else if (tool === 'curl') {
       log('read-service ' + service + (applied() ? ' after' : ' before'));
       if (mode === 'lookup-failed') { console.error('An error occurred (AccessDeniedException)'); process.exit(254); }
       console.log(mode === 'missing-service' ? 'None' : running(service));
+    } else if (arg('--query').includes('loadBalancers')) {
+      // ecs-deploy.sh reads the target group its tasks register in from the service.
+      console.log('arn:aws:elasticloadbalancing:us-west-2:904534089871:targetgroup/mtls-test/1');
     } else {
       // ecs-deploy.sh's deployment check: desired, PRIMARY id, its definition, rollout state. It registers revision 42.
       const revision = mode === 'superseded' ? 43 : mode === 'rollback' ? 40 : 42;
