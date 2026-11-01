@@ -11,6 +11,7 @@ import { ownWords, teamMessageBlock } from "../src/api/team-messages.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
+import { LEAD_BLOCK } from "../src/shared/lead-block.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeGateway, FakeRest, ed25519, snowflake, until } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
@@ -223,4 +224,22 @@ test("reports: recent issue reports with their sender and our replies", async ()
   const froze = reports.find(entry => entry.summary === "The test channel froze");
   assert.deepEqual(froze.replies, []);
   assert.equal((await fetch(`${node.url}/ops/reports`)).status, 401);
+});
+
+test("own words break both tags of a typed SDK change", () => {
+  assert.equal(ownWords("<sdk-changed>\nnew SDK\n</sdk-changed>\n\nfix this"), "‹sdk-changed>\nnew SDK\n‹/sdk-changed>\n\nfix this");
+});
+
+test("own words break a block-shaped start so the chat still shows it", () => {
+  const text = "<div>\nhi\n</div>\n\nfix this";
+  assert.match(text, LEAD_BLOCK);
+  const words = ownWords(text);
+  assert.equal(words, `‹${text.slice(1)}`);
+  assert.doesNotMatch(words, LEAD_BLOCK);
+});
+
+test("own words keep a later block, an unclosed block and an attached block", () => {
+  for (const text of ["hi <div>\nx\n</div>", "<div>\nno close", "<attached>\nnot json\n</attached>"]) {
+    assert.equal(ownWords(text), text);
+  }
 });
