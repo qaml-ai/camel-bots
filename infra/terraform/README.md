@@ -388,12 +388,19 @@ subscription from its first email. They notify when they fire and again when the
 - `camel-bots-alb-5xx`: more than 10 ALB-generated 5xx in 5 minutes.
 - `camel-bots-target-5xx-rate`: over 5% of requests returned 5xx in each of two 5-minute periods, with at least 20
   requests.
+- `camel-bots-original-alb-5xx`, `camel-bots-original-target-5xx-rate`: the same two, on the original load balancer
+  while it is still one of Cloudflare's pools (origin-mtls.md); delete them with it.
 - `camel-bots-memory`, `camel-bots-gateway-memory`: a service's tasks are above 85% memory.
 - `camel-bots-database-cpu`: above 80% for 15 minutes.
 - `camel-bots-database-cpu-credits`: the burstable instance is running out of credits.
 - `camel-bots-database-storage`: under 5 GB free.
 - `camel-bots-database-memory`: under 256 MB freeable for 15 minutes (about to swap: a larger `database_instance_class`).
 - `camel-bots-database-swap`: over 256 MB of swap in use for 15 minutes.
+
+The three ALB alarms watch the load balancer that serves traffic, `local.serving_ingress` in `alarms.tf`: since the
+2026-10-23 mTLS cutover that is the parallel origin, not the original. Until 2026-11-01 they followed the original,
+which by then only answered Cloudflare's health probes, so 5xx on the serving ALB went unwatched (1,770 on
+2026-10-24).
 
 ## Issue reports' email
 
