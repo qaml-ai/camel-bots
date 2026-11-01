@@ -367,6 +367,20 @@ returned. It now ends the turn while the preview waits, and takes under a second
   test's rows were due at once, and the test's own node sweeps the inbox, so it could take a pending row and finish it
   before the watcher counted. The rows are now due in an hour. With a 6 s wait before the count it failed before and
   passes now.
+- tests/templates.test.ts, tests/templates-trivia.test.ts and tests/templates-character.test.ts, the catalog's clean
+  checks (PR run 41348790817, 2026-11-01, twice on the same commit): the typecheck budgets were 4 s warm and 8 s cold
+  for a check whose real stop is 15 s, and a stalled runner measured the same template at 4209 and 4534 ms; the
+  combined moderation+welcome+leveling+tickets+character bundle reached the check's own 15 s stop, which the test
+  reported as a problem (`: It ran past 15 s`). The budgets are now `TYPECHECK_WARM_MS` 6 s and `TYPECHECK_COLD_MS`
+  12 s in tests/template-harness.ts, still about 2x under the stop, and the clean checks call `checkBotClean`, which
+  tries once more when the only problem is that deadline. Every other problem still fails the assertion. Under 8 busy
+  loops: templates.test.ts 13/13, templates-trivia 11/11, templates-character 20/20, and 13/13 again for the first
+  under that load.
+- tests/templates-character-final.test.ts, "S1: a raid of 30 accounts with crisis words behind a running turn" (same
+  PR run, `due in about 30 seconds, not now: 24267 ms`): the channel's combined line is due 30 s after its first crisis
+  message, and the test measured that from `Date.now()` after the 30-message loop, so the loop's own duration (5.7 s
+  on the stalled runner) came off the window. The window is measured from before the loop now, with the loop's
+  duration added to its upper bound for a timer set partway through it. 3 of 3 pass under 8 busy loops.
 - Already fixed when CI was last tuned: storage-workers (a8cd911), discord-apps 401 marking (9fd0c27), app-agents web
   search (4433295), the e2e popup authorize (e2e/mock-discord.ts) and builds typechecks (419b868). Each passed 20
   runs under 8 busy loops.
