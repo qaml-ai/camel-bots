@@ -17,9 +17,9 @@ export interface EventBase {
   channel: Snowflake;
   /**
    * `avatar`: their picture's URL on Discord's CDN (their server avatar first); absent only where Discord doesn't say who
-   * (a reaction's removal). `serverTag`: the server tag their profile shows, when Discord sends one.
+   * (a reaction's removal). `bot`: Discord said whether this author is a bot; absent when unknown. `serverTag`: the server tag their profile shows, when Discord sends one.
    */
-  user: { id: Snowflake; name: string; avatar?: string; serverTag?: ServerTag };
+  user: { id: Snowflake; name: string; avatar?: string; serverTag?: ServerTag; bot?: boolean };
   /** Epoch ms. */
   at: number;
   /**

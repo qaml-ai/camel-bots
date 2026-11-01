@@ -64,7 +64,7 @@ test("voice events reach the bots in that server that ask for voice, with who (t
   const voice = new VoiceStates();
   const join = await routeVoice(directory, APP_USER, voice.observe("VOICE_STATE_UPDATE", state(LOUNGE)));
   assert.deepEqual(join.map((e) => [e.bot, e.action, e.channel, e.from, e.user, e.member]), [
-    ["tracker1", "join", LOUNGE, undefined, { id: ANA, name: "Annie", avatar: `https://cdn.discordapp.com/guilds/${GUILD}/users/${ANA}/avatars/g1.png?size=256` }, { bot: false }],
+    ["tracker1", "join", LOUNGE, undefined, { id: ANA, bot: false, name: "Annie", avatar: `https://cdn.discordapp.com/guilds/${GUILD}/users/${ANA}/avatars/g1.png?size=256` }, { bot: false }],
   ]);
   const move = await routeVoice(directory, APP_USER, voice.observe("VOICE_STATE_UPDATE", state(GAMES)));
   assert.deepEqual(move.map((e) => [e.action, e.from, e.channel]), [["move", LOUNGE, GAMES]]);

@@ -1,6 +1,6 @@
 /**
- * Referral credits (docs/referrals.md): when someone makes a new account through a person's link, both get 500
- * credits. One referral per new account, never one's own; a referrer is paid for 10 a UTC month at most (past that,
+ * Referral credits (docs/referrals.md): when someone makes a new account through a person's link, both get the
+ * claim's promised credits. One referral per new account, never one's own; a referrer is paid for 10 a UTC month at most (past that,
  * never); and the program for REFERRALS_MONTHLY_USD a month (past that, the next month, oldest first). Each side is
  * reserved before its grant, so a retry never spends the cap or the budget twice. camelRun keeps the balance and the
  * idempotency keys; Postgres the budget, the cap and the work left to retry.
@@ -8,7 +8,7 @@
  * The referrals rows' columns from the first design (friend_deferred, qualified_by, the pending and expired states)
  * stay unused: a claim is `qualified` at once, and nothing defers or expires.
  */
-import { REFERRAL_COPY as copy, referralDate } from "../shared/referral-copy.ts";
+import { REFERRAL_COPY as copy, REFERRAL_CREDITS, referralDate } from "../shared/referral-copy.ts";
 import { escapeMarkdown } from "../discord/index.ts";
 import { randomInt } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -39,7 +39,7 @@ export interface ReferralsOptions {
 }
 type Side = "friend" | "referrer";
 interface Row {
-  friend: string; referrer: string; state: string; claimed_at: Date; friend_deferred: boolean;
+  credits: number; friend: string; referrer: string; state: string; claimed_at: Date; friend_deferred: boolean;
   friend_month: string | null; referrer_month: string | null;
   friend_granted_at: Date | null; referrer_granted_at: Date | null;
   friend_refunded_at: Date | null; referrer_refunded_at: Date | null;
@@ -47,7 +47,6 @@ interface Row {
   friend_name: string; referrer_name: string;
 }
 const DAY = 86_400_000;
-const AMOUNT = microOfCredits(500);
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const monthOf = (date: Date) => date.toISOString().slice(0, 7) + "-01";
 const rowsSql = `select r.*, r.friend_month::text as friend_month, r.referrer_month::text as referrer_month, f.name as friend_name, u.name as referrer_name from referrals r
@@ -107,26 +106,26 @@ export class Referrals {
     const resetsOn = new Date(Date.UTC(this.now().getUTCFullYear(), this.now().getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
     const { rows: [account] } = await this.options.db.query("select notify_referrals from users where id = $1", [user]);
     // Friend-side attribution is visible only while that referral's referrer is covered.
-    const { rows: [inviter] } = await this.options.db.query(`select r.referrer, u.name, r.friend_deferred, r.friend_granted_at
+    const { rows: [inviter] } = await this.options.db.query(`select r.referrer, u.name, r.credits, r.friend_deferred, r.friend_granted_at
       from referrals r join users u on u.id = r.referrer where r.friend = $1 and r.state <> 'void'`, [user]);
-    const invitedBy = inviter && this.covered(inviter.referrer) ? { name: inviter.name as string,
+    const invitedBy = inviter && this.covered(inviter.referrer) ? { name: inviter.name as string, amount: inviter.credits as number,
       credits: inviter.friend_granted_at ? "granted" as const : inviter.friend_deferred ? "deferred" as const : "waiting" as const } : null;
     const base = { enabled, eligible: false, link: null as string | null, waiting: 0, thisMonth: 0, cap: 10 as const, totalCredits: 0,
-      resetsOn, friends: [] as { name: string; status: "pending" | "granted" | "waiting_budget" | "capped" | "expired" }[], invitedBy,
+      resetsOn, friends: [] as { name: string; credits: number; status: "pending" | "granted" | "waiting_budget" | "capped" | "expired" }[], invitedBy,
       notifyReferrals: account?.notify_referrals ?? true };
     if (!enabled) return base;
     const code = await this.codeFor(user);
     const { rows: [counts] } = await this.options.db.query(`select
       count(*) filter (where state in ('pending','qualified') and referrer_granted_at is null) as waiting,
       count(*) filter (where referrer_month = $2) as month,
-      count(*) filter (where referrer_granted_at is not null) as total
+      coalesce(sum(credits) filter (where referrer_granted_at is not null),0) as total
       from referrals where referrer = $1`, [user, monthOf(this.now())]);
-    const { rows: friends } = await this.options.db.query(`select u.name,
+    const { rows: friends } = await this.options.db.query(`select u.name, r.credits,
       case when r.state = 'qualified' then case when r.referrer_month is null then 'waiting_budget' else 'pending' end else r.state end as status
       from referrals r join users u on u.id = r.friend where r.referrer = $1 and r.state <> 'void'
       order by r.claimed_at desc, r.friend desc limit 50`, [user]);
     return { ...base, eligible: code !== null, link: code ? new URL(`/r/${code}`, publicUrl).toString() : null,
-      waiting: Number(counts.waiting), thisMonth: Number(counts.month), totalCredits: Number(counts.total) * 500, friends: friends as typeof base.friends };
+      waiting: Number(counts.waiting), thisMonth: Number(counts.month), totalCredits: Number(counts.total), friends: friends as typeof base.friends };
   }
 
   async claim(input: ReferralClaim): Promise<void> {
@@ -150,8 +149,8 @@ export class Referrals {
     if (!await this.eligible(referrer.id)) return refuse("referrer_not_live");
     const email = input.verifiedEmail ? referralEmail(input.email) : null;
     if (email && [referrer.email, referrer.contact_email].some(value => referralEmail(value) === email)) return refuse("same_email");
-    const inserted = await db.query(`insert into referrals(friend, referrer, code, claimed_at, state, qualified_at, friend_deferred)
-      values ($1, $2, $3, $4, 'qualified', $4, false) on conflict (friend) do nothing returning friend`, [input.friend, referrer.id, code, this.now()]);
+    const inserted = await db.query(`insert into referrals(friend, referrer, code, claimed_at, state, qualified_at, friend_deferred, credits)
+      values ($1, $2, $3, $4, 'qualified', $4, false, $5) on conflict (friend) do nothing returning friend`, [input.friend, referrer.id, code, this.now(), REFERRAL_CREDITS]);
     if (!inserted.rowCount) return refuse("existing_account");
     // Both sides now, the friend's first; what the cap or the budget holds back, the round pays (or caps) later.
     if (!this.covered(referrer.id)) return;
@@ -163,7 +162,7 @@ export class Referrals {
     return (await sql.query<Row>(`${rowsSql} where r.friend = $1`, [friend])).rows[0];
   }
   private grant(row: Row, side: Side) {
-    return this.options.credits.grant(row[side], { amount: AMOUNT, key: `referral:${row.friend}:${side}`,
+    return this.options.credits.grant(row[side], { amount: microOfCredits(row.credits), key: `referral:${row.friend}:${side}`,
       reference: side === "friend" ? `Welcome credits: referred by ${row.referrer_name}` : `Referral reward: ${row.friend_name} signed up`,
       metadata: { referral: row.friend, side } });
   }
@@ -190,19 +189,19 @@ export class Referrals {
         }
       }
       const used = Number((await sql.query(`select
-        (select count(*) from referrals where friend_month = $1) +
-        (select count(*) from referrals where referrer_month = $1) as n`, [month])).rows[0].n);
-      if ((used + 1) * 500 > this.options.monthlyUsd * 100) return null;
+        (select coalesce(sum(credits),0) from referrals where friend_month = $1) +
+        (select coalesce(sum(credits),0) from referrals where referrer_month = $1) as n`, [month])).rows[0].n);
+      if (used + row.credits > this.options.monthlyUsd * 100) return null;
       // A new claim just after the month turns must not use the room owed to older waiting grants. Count those
       // ahead in the round's order, under the same lock. With room for all of them a claim still pays at once.
       const ahead = Number((await sql.query(`with due as (
         select r.*, s.side, s.priority from referrals r cross join (values ('friend',0),('referrer',1)) s(side,priority)
         where ($1 = 'on' or ($1 = 'team' and ${TEAM_SQL("r.referrer").replaceAll("$1", "$2")})) and ${DUE_SQL("s.side")}
           and (s.side = 'friend' or (select count(*) from referrals c where c.referrer = r.referrer and c.referrer_month = $3) < 10)
-      ) select count(*) from due where (coalesce(qualified_at,'infinity'::timestamptz),claimed_at,friend,priority) <
+      ) select coalesce(sum(credits),0) as credits from due where (coalesce(qualified_at,'infinity'::timestamptz),claimed_at,friend,priority) <
         (select coalesce(qualified_at,'infinity'::timestamptz),claimed_at,friend,$5::int from referrals where friend = $4)`,
-      [this.options.mode, this.options.team, month, friend, side === "friend" ? 0 : 1])).rows[0].count);
-      if ((used + ahead + 1) * 500 > this.options.monthlyUsd * 100) return null;
+      [this.options.mode, this.options.team, month, friend, side === "friend" ? 0 : 1])).rows[0].credits);
+      if (used + ahead + row.credits > this.options.monthlyUsd * 100) return null;
       await sql.query(`update referrals set ${side}_month = $2 where friend = $1`, [friend, month]);
       row = await this.row(sql, friend);
     } else if (side === "referrer") {
@@ -225,7 +224,7 @@ export class Referrals {
     const { rowCount } = await this.options.db.query(`update referrals set ${side}_granted_at = $2${side === "referrer" ? ", state = 'granted'" : ""}
       where friend = $1 and state <> 'void' and ${side}_granted_at is null`, [friend, this.now()]);
     if (!rowCount) return;
-    console.log(JSON.stringify({ type: "referral_granted", friend, referrer: row.referrer, side, credits: 500, month: row[`${side}_month`] }));
+    console.log(JSON.stringify({ type: "referral_granted", friend, referrer: row.referrer, side, credits: row.credits, month: row[`${side}_month`] }));
     if (side === "referrer") this.notify(row, count + 1, false);
   }
 
@@ -270,8 +269,8 @@ export class Referrals {
       const next = new Date(`${row.paid_month}T00:00:00Z`);
       next.setUTCMonth(next.getUTCMonth() + 1);
       const late = row.qualified_at && monthOf(row.qualified_at) < monthOf(row.referrer_granted_at);
-      const dm = (n === 10 ? copy.tenth(escapeMarkdown(row.friend_name), referralDate(next.toISOString().slice(0, 10)))
-        : copy.reward(escapeMarkdown(row.friend_name), n)) + (late ? copy.late : "");
+      const dm = (n === 10 ? copy.tenth(escapeMarkdown(row.friend_name), referralDate(next.toISOString().slice(0, 10)), row.credits)
+        : copy.reward(escapeMarkdown(row.friend_name), n, row.credits)) + (late ? copy.late : "");
       try { await notices.dm(row.referrer, dm); }
       catch (error) { console.error(JSON.stringify({ type: "referral_notice_failed", friend: row.friend, channel: "dm", error: clip(error) })); }
     }
@@ -285,7 +284,7 @@ export class Referrals {
     for (const side of ["friend", "referrer"] as const) {
       if (!row[`${side}_month`] || row[`${side}_refunded_at`]) continue;
       await this.grant(row, side);
-      let amount = row[`${side}_refund_amount`] === null ? AMOUNT : Number(row[`${side}_refund_amount`]);
+      let amount = row[`${side}_refund_amount`] === null ? microOfCredits(row.credits) : Number(row[`${side}_refund_amount`]);
       for (let attempt = 0; amount > 0; attempt++) {
         await sql.query(`update referrals set ${side}_refund_amount = $2 where friend = $1`, [friend, amount]);
         const posted = await this.options.credits.refund(row[side], { amount, key: `referral-void:${friend}:${side}`,

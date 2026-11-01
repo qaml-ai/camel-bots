@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning
 // The operator's view of production (docs/operations/observability.md): reads bots.camelai.com's /ops/ API with the
-// operator token and prints compact tables. Read-only, but for `reply`, setting a `budget`, and `referral void`.
+// operator token and prints compact tables. Writes: reply, budget, referral void, reward block/unblock and code new/disable.
 // The token is read from ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
 //
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
@@ -21,7 +21,13 @@
 //                                              unless we gave them their own) and today's spend; with <usd>, give them
 //                                              their own ($50 at most), from their bots' next AI call; default: everyone's.
 //                                              camelRun's count, their balance and ledger
+//   scripts/ops.ts rewards [--days 30] [--user <id|name>]     earned credits, budget and waiting rewards
+//   scripts/ops.ts reward block <user> [reason...]            stop earning and paying (a write)
+//   scripts/ops.ts reward unblock <user>                      resume earning and paying (a write)
 //   scripts/ops.ts referrals [--days 30] [--user <id|name>]   referral grants, budget and review flags
+//   scripts/ops.ts reward code new <CODE> [--credits 50] [--uses 1000] [--days 14] [--note ...]
+//   scripts/ops.ts reward code list                         uses, expiry and disabled codes
+//   scripts/ops.ts reward code disable <CODE>                stop redemptions (a write)
 //   scripts/ops.ts referral void <friend> [reason...]   remove referral credits, at most the available balance
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
@@ -74,6 +80,7 @@ const fromDraft = flag("draft") !== undefined;
 const apply = flag("apply") !== undefined;
 const days = flag("days");
 const user = flag("user");
+const codeCredits = flag("credits"), codeUses = flag("uses"), codeNote = flag("note");
 const attempts = flag("attempts") !== undefined;
 const show = flag("show");
 const bot = flag("bot");
@@ -273,6 +280,43 @@ const commands: Record<string, () => Promise<void> | void> = {
     if (content) {
       for (const turn of body.turns) console.log(`\n--- ${turn.at}\n> ${turn.prompt ?? ""}\n${turn.reply ?? ""}`);
     }
+  },
+  async rewards() {
+    const query = new URLSearchParams({ days: days ?? "30", ...(user ? { user } : {}) });
+    const body = await get(`rewards?${query}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    kv({ month: body.month.month, mode: body.month.mode, reserved: `${body.month.reserved_credits}/${body.month.budget_credits} credits`, touches: body.touches });
+    const daily = (team: boolean) => body.rows.flatMap((row: any) => Object.entries(team ? row.team : row.kinds)
+      .map(([kind, counts]) => ({ day: row.day, kind, ...(counts as object) })));
+    table("earned and paid by UTC day (outside the team)", daily(false));
+    table("team by UTC day", daily(true));
+    table("new makers by signup day", body.rows.map(({ day, new_makers, touched_makers, team_new_makers, team_touched_makers }: any) =>
+      ({ day, new_makers, touched_makers, team_new_makers, team_touched_makers })));
+    const { team: teamWaiting, ...waiting } = body.waiting;
+    table("waiting", [{ group: "outside", ...waiting }, { group: "team", ...teamWaiting }]);
+    table("top earners this month", body.top_earners);
+    table("team earners this month", body.team_top_earners);
+    if (body.user) table(`${body.user.id} rewards`, body.user.rewards);
+    console.log("Earned and paid credits, not sales. Blocked owners keep their unpaid rows.");
+  },
+  async reward() {
+    if (rest[0] === "code") {
+      const [, action, code, ...extra] = rest;
+      if (action === "list" && !code) {
+        const result = await get("reward/code/list");
+        if (asJson) return void console.log(JSON.stringify(result, null, 2));
+        return table("reward codes", result.codes.map((row: any) => ({ code: row.code, credits: row.credits,
+          uses: `${row.uses}/${row.max_uses}`, expires_at: row.expires_at, disabled_at: row.disabled_at, note: row.note })));
+      }
+      if ((action !== "new" && action !== "disable") || !code || extra.length) die("usage: scripts/ops.ts reward code new <CODE> [--credits 50] [--uses 1000] [--days 14] [--note ...] | list | disable <CODE>");
+      const result = await get(`reward/code/${action}`, { method: "POST", body: { code,
+        ...(codeCredits !== undefined ? { credits: Number(codeCredits) } : {}), ...(codeUses !== undefined ? { uses: Number(codeUses) } : {}),
+        ...(days !== undefined ? { days: Number(days) } : {}), ...(codeNote !== undefined ? { note: codeNote } : {}) } });
+      return asJson ? console.log(JSON.stringify(result, null, 2)) : kv(result);
+    }
+    const [action, user, ...reason] = rest;
+    if ((action !== "block" && action !== "unblock") || !user || (action === "unblock" && reason.length)) die("usage: scripts/ops.ts reward block <user> [reason...] | reward unblock <user>");
+    kv(await get(`reward/${action}`, { method: "POST", body: { user, reason: reason.join(" ") } }));
   },
   async referrals() {
     const query = new URLSearchParams({ days: days ?? "30", ...(user ? { user } : {}) });

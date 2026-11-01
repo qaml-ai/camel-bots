@@ -1,20 +1,26 @@
 # Referral credits
 
-When someone makes a new camelBot account through a person's referral link, both get 500 credits ($5 of charged
+When someone makes a new camelBot account through a person's referral link, both get 100 credits ($1 of charged
 usage). Credits use the same camelRun balance as purchases (one credit is one charged cent), never expire and have no
 cash value. The code is `src/app/referrals.ts`; the records are `referral_codes` and `referrals`. Anti-farming beyond
 the limits below is deliberately left out until abuse shows up: the report below is how we'd notice.
 
+On **2026-11-01**, new claims changed from 500 to **100 credits per side** (`REFERRAL_CREDITS` in
+`src/shared/referral-copy.ts`), with another 50 per side when the friend publishes their first bot ([earned
+credits](rewards.md), even on a capped referral; voiding a referral does not take that back). One sign-up should not earn
+a $4.99 pack, and referred accounts published a bot at 29%, against 61% for everyone who joined the same days (24
+accounts, a small sample). Each claim saves its amount in `referrals.credits`: already paid claims and old waiting promises
+stay 500. Grants, refunds, notices, summaries and budget sums use that saved amount.
+
 ## Where people see it
 
-While `/api/me` says referrals are open to the person, a gift above Get help in the web rail (“Get 500 free credits”)
-and the account menu's invite item open the paywall with the invite first. It also offers invites beside buying
-credits. With a published bot, the invite includes a ready message and a copy button (a share sheet on phones that
-support it). “See your invites” opens `/referrals`, which also keeps the bare link and referral history.
+The invite is the first section of `/free-credits` ([earned credits](rewards.md), "Where people see it"), which has the
+ready message and copy button (a share sheet on phones that support it), the bare link and the friends list. `/referrals`
+redirects there. The paywall also offers the invite beside buying credits, with one line and a link to the page.
 
 The chat's invite announcement comes before the voice announcement, for people with a live bot and referrals open,
-until 2027-01-01 UTC. Its “Get my link” closes the announcement and opens the gift dialog. LiveBar and usage bars take
-priority. With `REFERRALS=on`, the free-AI builder DM and owner notice DM also name `/camel invite`.
+until 2027-01-01 UTC. Its “Get my link” closes the announcement and opens the paywall with the invite first. LiveBar and
+usage bars take priority. With `REFERRALS=on`, the free-AI builder DM and owner notice DM also name `/camel invite`.
 
 `POST /api/me/paywall` records shown, buy and invite actions with their trigger and optional product. The money
 report counts people shown the paywall, buy clicks, invites, and purchases within 7 days after their first shown event
@@ -26,7 +32,7 @@ Only someone with a published bot gets a link (`/r/<code>`, from `/referrals` on
 are eight random characters, case insensitive, one per person; a disabled code (`referral_codes.disabled_at`) stops
 working.
 
-A pasted `/r/<code>` link unfurls with the inviter's name and the 500 credits only while the code would pay (the same
+A pasted `/r/<code>` link unfurls with the inviter's name and the 100 credits only while the code would pay (the same
 rule as the page, `src/app/invite-preview.ts`); otherwise it gets the generic preview, as it does past 30 lookups a
 minute from one client.
 
@@ -106,5 +112,5 @@ someone already has is still recorded and paid once covered. `/camel invite` is 
 Change it as any setting ([Changing a setting](operations/staged-rollouts.md#changing-a-setting)): the line in
 `app_env`'s default in infra/terraform/variables.tf, pushed, then the operator's `infra/apply.sh`. Team first: a
 team account with a published bot gets its link at `/referrals`, a new Discord account signs in through it, both
-balances show 500 and `scripts/ops.ts referrals --user <id>` shows it; void it after. Then `on`, and watch the report
+balances show 200 and `scripts/ops.ts referrals --user <id>` shows it; void it after. Then `on`, and watch the report
 and the findings.

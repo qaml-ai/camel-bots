@@ -399,7 +399,7 @@ export function serverTag(user: Pick<RawUser, "primary_guild">): ServerTag | und
 }
 
 /** Who did something, as events carry them: their id, name in the server, avatar, and server tag when they show one. */
-export function person(user: RawUser, member: RawMember | undefined | null, guild: Snowflake | null | undefined): { id: Snowflake; name: string; avatar: string; serverTag?: ServerTag } {
+export function person(user: RawUser, member: RawMember | undefined | null, guild: Snowflake | null | undefined): { id: Snowflake; name: string; avatar: string; serverTag?: ServerTag; bot: boolean } {
   const tag = serverTag(user);
-  return { id: user.id, name: displayName(user, member ?? undefined), avatar: avatarUrl(user, member, guild), ...(tag ? { serverTag: tag } : {}) };
+  return { id: user.id, bot: user.bot === true, name: displayName(user, member ?? undefined), avatar: avatarUrl(user, member, guild), ...(tag ? { serverTag: tag } : {}) };
 }

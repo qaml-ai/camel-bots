@@ -190,13 +190,13 @@ const PLUS: Offer = {
 };
 
 /**
- * What the dialog offers. The biggest pack leads: the most credits for the money of any pack, and the one we want people
- * to buy (docs/paid-credits.md). Plus beside it, the other packs a line under them. Where Plus is the answer (`made_with`)
- * it goes first, with the small pack beside it, as the line only takes 100 credits a month. Someone with Plus is offered
- * packs alone.
+ * What the dialog offers. The smallest pack leads, with Plus beside it, the two most people can say yes to: many are young
+ * with little money, and half of all sales were the small pack. The bigger packs are a line under them, still the most
+ * credits for the money (docs/paid-credits.md). Where Plus is the answer (`made_with`) it goes first, with the small pack
+ * beside it, as the line only takes 100 credits a month. Someone with Plus is offered packs alone.
  */
 export function paywallOffers(trigger: PaywallTrigger, hasPlan: boolean): { cards: Offer[]; more: Offer[] } {
-  if (hasPlan) return { cards: [pack("pack2500"), pack("pack1000")], more: [pack("pack500")] };
+  if (hasPlan) return { cards: [pack("pack500"), pack("pack1000")], more: [pack("pack2500")] };
   if (trigger === "made_with") return { cards: [PLUS, pack("pack500")], more: [pack("pack1000"), pack("pack2500")] };
-  return { cards: [pack("pack2500"), PLUS], more: [pack("pack500"), pack("pack1000")] };
+  return { cards: [pack("pack500"), PLUS], more: [pack("pack1000"), pack("pack2500")] };
 }

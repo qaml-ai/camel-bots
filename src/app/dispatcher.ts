@@ -32,6 +32,19 @@ import { BotOrder, type Place } from "./bot-order.ts";
 import type { Webhooks } from "./webhooks.ts";
 import { Games } from "../games/status.ts";
 
+/**
+ * Whether a known person chose to use the bot, which is all that earns its owner credits (docs/rewards.md): a command,
+ * a button, menu or form, or a message addressed to it. A greeting on joining, or a bot reading the channel, is use
+ * nobody asked for. A webhook's message can have a user with no bot flag. Null: Discord didn't say who it was.
+ */
+export function eventChosen(event: BotEvent): boolean | null {
+  if (!event.user) return null;
+  if (!("bot" in event.user) || typeof event.user.bot !== "boolean") return null;
+  if (event.user.bot) return false;
+  if (event.kind === "command" || event.kind === "interaction") return true;
+  return event.kind === "message" && event.message.mentionsBot && !event.message.fromBot;
+}
+
 /** Logs kept per bot: older ones are deleted as new ones come. */
 export const LOGS_PER_BOT = 1_000;
 /**
@@ -1164,8 +1177,8 @@ export class Dispatcher {
     const { db, node } = this.options;
     const { rows } = await db.query(`
       with e as (
-        insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel, acted, guild, worked)
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning id, bot, kind, name, ok, at
+        insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel, acted, guild, worked, user_chose)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $19) returning id, bot, kind, name, ok, at
       ), captured as (
         insert into bot_event_payloads (event_id, bot, kind, name, ok, payload, at)
         select e.id, e.bot, e.kind, e.name, e.ok, $17::jsonb, e.at from e
@@ -1183,7 +1196,7 @@ export class Dispatcher {
           : event.kind === "twitch" ? `${event.action} ${event.streamer.login}`
           // An ER:LC event's: how many log entries it brought.
           : event.kind === "erlc" ? `${event.entries.length}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
-        JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY]);
+        JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY, eventChosen(event)]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;
     await db.query(`

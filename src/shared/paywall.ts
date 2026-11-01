@@ -33,9 +33,9 @@ export const aboutMessages = (credits: number) => Math.floor(credits / CREDITS_P
 
 /**
  * Where the paywall opened. `out`: camel-builder's free AI ran out (a refused message, a stopped turn, the bar above
- * the box). `low`: the bar above the box, near the end of it. `menu`: the account menu's Buy credits. `gift`: the rail's
- * gift, the account menu's invite item and the invite announcement, with the invite first. `made_with`: too few credits
- * to take the line off a bot, with Plus first. `referrals`: the /referrals page, which has only the invite.
+ * the box). `low`: the bar above the box, near the end of it. `menu`: the account menu's Buy credits. `gift`: the invite
+ * announcement, with the invite first. `made_with`: too few credits
+ * to take the line off a bot, with Plus first. `referrals`: the /free-credits page.
  */
 export const PAYWALL_TRIGGERS = ["out", "low", "menu", "gift", "made_with", "referrals"] as const;
 export type PaywallTrigger = (typeof PAYWALL_TRIGGERS)[number];

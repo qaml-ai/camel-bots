@@ -31,6 +31,8 @@ import { BuilderDm } from "./builder-dm.ts";
 import { CamelRun, retryHandoffs } from "./camelrun.ts";
 import { EndUserCredits } from "./credits.ts";
 import type { CreditSkus, PaidCredits } from "./credit-skus.ts";
+import { Rewards } from "./rewards.ts";
+import { DEFAULT_REWARDS, type RewardsSettings } from "../shared/rewards.ts";
 import { Referrals, type ReferralMode } from "./referrals.ts";
 import { DEFAULT_REFERRALS } from "../ops/referrals-report.ts";
 import { Purchases } from "./purchases.ts";
@@ -288,6 +290,7 @@ export interface NodeConfig {
   moderationBreaker?: BreakerLimits;
   /** Referral rollout and the program-wide UTC monthly budget. */
   referrals?: { mode: ReferralMode; monthlyUsd: number };
+  rewards?: RewardsSettings;
   /**
    * Paid credits (docs/paid-credits.md), when CREDIT_SKUS names the SKUs: camelRun gets their markup and limits
    * (src/app/credits.ts), the gateway's purchase events are written down, every node runs the purchases round on its
@@ -360,6 +363,7 @@ export interface BotsNode {
   /** The same, as the purchases round that grants them (tests run it by hand). */
   readonly purchases?: Purchases;
   readonly referrals: Referrals;
+  readonly rewards: Rewards;
   /** Release a stored version (or roll back to one): point the bot at it, sync its schedules, then its manifest and commands. */
   release(bot: string, version: number): Promise<void>;
   /** Stop taking work, finish what runs, snapshot and release every bot, and leave the cluster. */
@@ -484,6 +488,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const credits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, decideDailyUsd: config.camelRun.decideDailyUsd ?? 0.25, triageDailyUsd: TRIAGE_DAILY_USD, paid: config.paid !== undefined });
   const referrals = new Referrals({ db, credits, ownership, mode: config.referrals?.mode ?? "off",
     monthlyUsd: config.referrals?.monthlyUsd ?? DEFAULT_REFERRALS.monthlyUsd, team: config.ops?.mcpUsers ?? OPS_MCP_USERS,
+    ...(config.web ? { notices: { publicUrl: config.web.publicUrl, dm: (user, text) => ownerNoticeDm(rest, user, text) } } : {}) });
+  const rewards = new Rewards({ db, credits, ownership, ...(config.rewards ?? DEFAULT_REWARDS), team: config.ops?.mcpUsers ?? OPS_MCP_USERS,
     ...(config.web ? { notices: { publicUrl: config.web.publicUrl, dm: (user, text) => ownerNoticeDm(rest, user, text) } } : {}) });
   const creditsSetup = config.camelRun.configureCredits !== false ? startCredits(credits, config.web?.publicUrl, db, config.node) : undefined;
   // Paid credits (CREDIT_SKUS): purchases into credit, on whichever node holds their lease (src/app/purchases.ts).
@@ -844,7 +850,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const team = config.ops?.mcpUsers ?? OPS_MCP_USERS;
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team), counts: oauthCounts });
     botFiles = bots;
-    opsMcp = createOpsMcp({ db, oauth, team, code: bots, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options });
+    opsMcp = createOpsMcp({ db, oauth, team, code: bots, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
     // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
     const mail = { ...(config.issueReports?.mailer ? { mailer: config.issueReports.mailer } : {}), ...(config.issueReports?.from ? { from: config.issueReports.from } : {}) };
@@ -879,7 +885,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}) },
       ...(config.roblox?.oauth ? { oauth: { ...config.roblox.oauth, ...(config.roblox.oauthBase ? { base: config.roblox.oauthBase } : {}) } } : {}),
     });
-    api = createApi({ ...(robloxLink ? { robloxLink } : {}), auth, bots, journey, referrals, ideas: new Ideas(db), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}) });
+    api = createApi({ ...(robloxLink ? { robloxLink } : {}), auth, bots, journey, referrals, rewards, ideas: new Ideas(db), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}) });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -923,7 +929,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const categories = config.promptCategories
     ? new PromptCategorizer({ db, ownership, ...camelRunConfig, ...config.promptCategories })
     : undefined;
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, referralSettings: referrals.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
     ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}),
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {
@@ -1238,7 +1244,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Every node runs one; the one holding its lease checks (src/ops/watcher.ts).
   const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
   const watcher = new OpsWatcher({
-    db, ownership, camelRun: opsCamelRun, credits, paid: config.paid !== undefined, referrals: referrals.options, node: config.node, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
+    db, ownership, camelRun: opsCamelRun, credits, paid: config.paid !== undefined, referrals: referrals.options, rewards: rewards.options, node: config.node, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     ...(mailer && from && alertTo.length ? { mail: { mailer, from, to: alertTo } } : {}),
     ...(config.ops?.intervalMs ? { intervalMs: config.ops.intervalMs } : {}),
     external: {
@@ -1272,6 +1278,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
   templateUpdatesSweep?.start();
   referrals.start();
+  rewards.start();
   if (config.paid?.watch !== false) purchases?.start();
   madeWithOff?.start();
   // Help requests' emails a node stored but didn't send (it stopped, or the send failed): every node looks, now and on
@@ -1334,6 +1341,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     ownerNotices?.stop();
     templateUpdatesSweep?.stop();
     referrals.stop();
+    rewards.stop();
     purchases?.stop();
     madeWithOff?.stop();
     triage?.stop();
@@ -1355,7 +1363,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     asks?.stop();
   };
   return {
-    node: config.node, url, db, referrals, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(paidCredits ? { paidCredits } : {}), ...(purchases ? { purchases } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
+    node: config.node, url, db, referrals, rewards, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(paidCredits ? { paidCredits } : {}), ...(purchases ? { purchases } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
     async drain() {
       clearTimeout(smokeTimer);
       const started = Date.now();
@@ -1402,6 +1410,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       // Paid credits' rounds under way (none starts after stopTaking, a purchase event included), and the wallets a plan's
       // start or end sent to be read again, while this node still holds their leases.
       await referrals.settled();
+      await rewards.settled();
       await purchases?.settled();
       await madeWithOff?.settled();
       await fetchHosts.flush(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_flush_failed", error: (error as Error).message })));

@@ -18,8 +18,8 @@ test("Buy credits opens two cards with a link for each product", async ({ page }
   await expect(dialog(page).getByRole("heading", { name: "Get more AI" })).toBeVisible();
   await expect(dialog(page).getByRole("article")).toHaveCount(2);
   const store = "https://discord.com/application-directory/1000000000000000001/store";
-  await expect(dialog(page).getByRole("article").first()).toContainText("150 bonus credits");
-  for (const [name, sku] of [["Buy 2,650 credits", "503"], ["Get Plus", "504"], ["500 credits for $4.99", "501"], ["1,050 credits for $9.99", "502"]]) {
+  await expect(dialog(page).getByRole("article").first()).toContainText("$4.99");
+  for (const [name, sku] of [["Buy 500 credits", "501"], ["Get Plus", "504"], ["1,050 credits for $9.99", "502"], ["2,650 credits for $24.99", "503"]]) {
     await expect(dialog(page).getByRole("link", { name, exact: true })).toHaveAttribute("href", `${store}/1000000000000000${sku}`);
   }
 });
@@ -60,20 +60,26 @@ test("the low bar at 85% dismisses for the day; the out bar at 100% stays", asyn
   await expect(dialog(page).getByRole("heading", { name: "You're out of free AI for today" })).toBeVisible();
 });
 
-test("the rail gift puts the invite first and copying it says Copied", async ({ page }) => {
+test("the rail gift opens the free credits page, and copying the invite says Copied", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { (window as unknown as { copiedInvite: string }).copiedInvite = text; } } });
   });
-  await open(page, "&mockReferrals=on");
-  await page.getByRole("button", { name: "Get 500 free credits", exact: true }).click();
-  const invite = dialog(page).getByRole("region", { name: "Get 500 free credits", exact: true });
-  const buying = dialog(page).getByRole("region", { name: "Buy credits", exact: true });
-  await expect(invite).toBeVisible();
-  await expect(buying).toBeVisible();
-  expect((await invite.boundingBox())!.y).toBeLessThan((await buying.boundingBox())!.y);
+  await open(page, "&mockReferrals=on&mockRewards=on");
+  await page.getByRole("link", { name: "Get free credits", exact: true }).click();
+  await expect(page).toHaveURL(/\/free-credits/);
+  const invite = page.getByRole("region", { name: "Invite a friend", exact: true });
   await invite.getByRole("button", { name: "Copy invite" }).click();
   await expect(invite.getByRole("button", { name: "Copied" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as unknown as { copiedInvite?: string }).copiedInvite)).toContain("https://bots.camelai.com/r/MOCK2345");
+});
+
+test("the paywall's invite box links to every way to earn", async ({ page }) => {
+  await open(page, "&mockReferrals=on&mockRewards=on&mockAnnouncement=invite");
+  await mochi(page);
+  await page.getByRole("button", { name: "Get my link" }).click();
+  await dialog(page).getByRole("link", { name: "All the ways to earn" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Get free credits" })).toBeVisible();
 });
 
 test("a person with credits sees no usage bar", async ({ page }) => {
@@ -87,7 +93,7 @@ test("the invite announcement opens the invite and stays closed", async ({ page 
   await open(page, "&mockReferrals=on&mockAnnouncement=invite");
   await mochi(page);
   await page.getByRole("button", { name: "Get my link" }).click();
-  await expect(dialog(page).getByRole("region", { name: "Get 500 free credits", exact: true }).getByRole("button", { name: "Copy invite" })).toBeVisible();
+  await expect(dialog(page).getByRole("region", { name: "Get 100 free credits", exact: true }).getByRole("button", { name: "Copy invite" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Get my link" })).toHaveCount(0);
 });
@@ -101,7 +107,7 @@ test("a purchase landing says so in the dialog and sends the refused message; En
   await page.keyboard.press("Enter");
   await expect(dialog(page).getByRole("button", { name: "Copied" })).toHaveCount(0);
   const tab = context.waitForEvent("page");
-  await dialog(page).getByRole("link", { name: "500 credits for $4.99", exact: true }).click();
+  await dialog(page).getByRole("link", { name: "Buy 500 credits", exact: true }).click();
   await (await tab).close();
   await expect(dialog(page).getByRole("status")).toContainText("Finish in Discord's tab.");
   await expect(dialog(page).getByRole("heading", { name: "Your credits are here" })).toBeVisible({ timeout: 8_000 });
@@ -118,7 +124,7 @@ test.describe("on a phone", () => {
     await open(page, "&mockOutOfAi&mockReferrals=on");
     await box(page).fill("@mochi add a command");
     await box(page).press("Enter");
-    const invite = dialog(page).getByRole("region", { name: "Get 500 free credits", exact: true });
+    const invite = dialog(page).getByRole("region", { name: "Get 100 free credits", exact: true });
     const buying = dialog(page).getByRole("region", { name: "Buy credits", exact: true });
     await expect(buying).toBeVisible();
     expect((await buying.boundingBox())!.y).toBeLessThan((await invite.boundingBox())!.y);

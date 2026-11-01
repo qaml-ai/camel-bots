@@ -1,3 +1,4 @@
+import { REFERRAL_COPY } from "../src/shared/referral-copy.ts";
 // What people read about paid credits (docs/paid-credits.md) where they meet them: camel-builder's free AI used up (its
 // words, the same in DMs, the web and the ChatGPT app), what camel-builder is told, a worker's line,
 // the owner notice of a bot's free AI used, and /api/me's credits (which never wait long on camelRun). No database.
@@ -46,7 +47,9 @@ test("camel-builder is told the free amounts as configured, where credits are bo
   assert.doesNotMatch(note, /invite/i);
   const invites = creditsNote(APP, { builderUsd: 1, botUsd: 1 }, true);
   assert.match(invites, /`\/camel invite`/);
-  assert.match(invites, /say credits \(and invites\)/);
+  assert.match(invites, /say credits, invites and the Get free credits page/);
+  assert.match(invites, /\/free-credits/);
+  assert.match(invites, /never push them to add a bot to servers just for credits/);
 });
 
 test("a worker stopped for credit says camel-builder's AI is used up while paid credits are on, the daily limit while off", () => {
@@ -102,7 +105,7 @@ test("/api/me: no credits while paid credits are off; on, the balance, the plan 
 });
 
 test("DM invites are appended only with referrals and paid credits on, keeping the buy buttons", () => {
-  const invite = "Or invite a friend with `/camel invite` and you both get 500 credits.";
+  const invite = REFERRAL_COPY.dayUsed;
   const on = paid(async () => ({ credits: 0, plan: null }));
   type Said = { text: string; components?: unknown[] };
   const said = (dm: BuilderDm, words?: string) => (dm as unknown as { dayUsed(words?: string): Said }).dayUsed(words);

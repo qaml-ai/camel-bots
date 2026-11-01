@@ -297,7 +297,7 @@ test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's 
   assert.deepEqual(gus.signin, { isNew: true, ref: "referral" });
   assert.equal((await db.query("select signup_ref from users where id=$1", [USERS.gus.id])).rows[0].signup_ref, "referral");
   assert.equal((await db.query("select referrer from referrals where friend=$1", [USERS.gus.id])).rows[0].referrer, USERS.ana.id);
-  assert.equal(camelRun.endUser(USERS.gus.id).balance, 5_000_000);
+  assert.equal(camelRun.endUser(USERS.gus.id).balance, 1_000_000);
 
   const heldStart = await started(`?referral=${code}&ref=custom-source`);
   const state = new URL(heldStart.start.headers.get("location")!).searchParams.get("state");

@@ -46,16 +46,16 @@ describe("backIn", () => {
 
 describe("paywallOffers", () => {
   for (const trigger of PAYWALL_TRIGGERS) {
-    it(`offers the biggest pack and Plus for ${trigger}, Plus and the small pack for made_with`, () => {
+    it(`offers the small pack and Plus for ${trigger}, Plus and the small pack for made_with`, () => {
       const offers = paywallOffers(trigger, false);
-      expect(offers.cards.map(offer => offer.product)).toEqual(trigger === "made_with" ? ["plan", "pack500"] : ["pack2500", "plan"]);
-      expect(offers.more.map(offer => offer.product)).toEqual(trigger === "made_with" ? ["pack1000", "pack2500"] : ["pack500", "pack1000"]);
+      expect(offers.cards.map(offer => offer.product)).toEqual(trigger === "made_with" ? ["plan", "pack500"] : ["pack500", "plan"]);
+      expect(offers.more.map(offer => offer.product)).toEqual(trigger === "made_with" ? ["pack1000", "pack2500"] : ["pack1000", "pack2500"]);
       for (const offer of [...offers.cards, ...offers.more]) expect(offer.price).toBe(`$${CREDIT_OFFERS[offer.product].priceUsd.toFixed(2)}`);
     });
     it(`offers only packs to a person with Plus, from ${trigger}`, () => {
       const offers = paywallOffers(trigger, true);
-      expect(offers.cards.map(offer => offer.product)).toEqual(["pack2500", "pack1000"]);
-      expect(offers.more.map(offer => offer.product)).toEqual(["pack500"]);
+      expect(offers.cards.map(offer => offer.product)).toEqual(["pack500", "pack1000"]);
+      expect(offers.more.map(offer => offer.product)).toEqual(["pack2500"]);
     });
   }
 

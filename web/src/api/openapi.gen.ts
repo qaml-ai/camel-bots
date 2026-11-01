@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/rewards/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redeem a free-credit code; 10 attempts per signed-in user per minute */
+        post: operations["postApiRewardsRedeem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rewards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The signed-in user’s paid and waiting earned credits, monthly counts and recent servers */
+        get: operations["getApiRewards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/referrals": {
         parameters: {
             query?: never;
@@ -267,7 +301,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -1363,8 +1397,10 @@ export interface components {
             emailSource?: "discord" | "added" | null;
             /** @description Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only */
             notifyOffline: boolean;
-            /** @description Whether they get a DM and an email when a friend they invited earns them credits ("Referral updates") */
+            /** @description Whether they get a DM when they earn free credits ("Free credit updates") */
             notifyReferrals: boolean;
+            /** @description Whether earned credits are open to them (CREDIT_REWARDS covers them) */
+            rewards?: boolean;
             /** @description Whether referrals are open to them (REFERRALS covers them): the account menu shows Invite friends and asks GET /api/referrals only then */
             referrals?: boolean;
             /** @description Whether they get tips for getting their bots used ("Tips for getting my bots used", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off */
@@ -2720,14 +2756,64 @@ export interface components {
             notifyReferrals: boolean;
             friends: {
                 name: string;
+                credits: number;
                 /** @enum {string} */
                 status: "pending" | "granted" | "waiting_budget" | "capped" | "expired";
             }[];
             invitedBy: {
                 name: string;
+                amount: number;
                 /** @enum {string} */
                 credits: "granted" | "deferred" | "waiting";
             } | null;
+        };
+        Rewards: {
+            enabled: boolean;
+            live: boolean;
+            totalCredits: number;
+            waitingCredits: number;
+            resetsOn: string;
+            people: {
+                credits: number;
+                thisMonth: number;
+                cap: number;
+                earnedCredits: number;
+            };
+            servers: {
+                credits: number;
+                minMembers: number;
+                thisMonth: number;
+                cap: number;
+                earnedCredits: number;
+                recent: {
+                    name: string;
+                    at: string;
+                }[];
+            };
+            makers: {
+                credits: number;
+                thisMonth: number;
+                cap: number;
+                earnedCredits: number;
+            };
+            friendBots: {
+                credits: number;
+                earnedCredits: number;
+                recent: {
+                    name: string;
+                    at: string;
+                }[];
+            };
+            codes: {
+                earnedCredits: number;
+            };
+        };
+        RedeemCode: {
+            code: string;
+        };
+        RedeemedCode: {
+            credits: number;
+            waiting: boolean;
         };
     };
     responses: never;
@@ -2738,6 +2824,68 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    postApiRewardsRedeem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedeemCode"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RedeemedCode"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiRewards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rewards"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiReferrals: {
         parameters: {
             query?: never;

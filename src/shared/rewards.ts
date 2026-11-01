@@ -1,0 +1,21 @@
+/** Earned credits (docs/rewards.md), shared with the web app. No server imports. */
+export type RewardsMode = "off" | "team" | "on";
+export interface RewardsSettings { mode: RewardsMode; monthlyCredits: number }
+export const DEFAULT_REWARDS: RewardsSettings = { mode: "on", monthlyCredits: 1_000_000 };
+export const REWARDS = {
+  person: { credits: 10, cap: 50 },
+  server: { credits: 50, cap: 10, minMembers: 10 },
+  maker: { credits: 50, cap: 50 },
+  friend_bot: { credits: 50 },
+  code: { credits: 50, uses: 1000, days: 14 },
+  accountAgeDays: 7,
+  noticeDays: 7,
+};
+export const REWARD_COPY = {
+  maker: (credits: number, link: string) => `**Someone who used your bot just published their own.** You earned ${credits} free credits. See every way to earn: ${link}`,
+  friend_bot: (credits: number, link: string, own: boolean) => own
+    ? `**You published your first bot!** You and the friend who invited you each get ${credits} more free credits. See every way to earn: ${link}`
+    : `**Your friend published their first bot.** You each get ${credits} more free credits. See every way to earn: ${link}`,
+  first: (credits: number, link: string) => `**Your bots just earned you ${credits} free credits.** See every way to earn: ${link}`,
+  weekly: (credits: number, link: string) => `**Your bots earned you ${credits} more free credits this week.** See every way to earn: ${link}`,
+};

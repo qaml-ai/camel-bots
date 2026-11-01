@@ -1,3 +1,4 @@
+import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import { ApiError, type Referrals } from "../types";
 import { ME, save, type MockState } from "./db";
 
@@ -6,12 +7,12 @@ export function mockReferrals(state: MockState, search: string): Referrals {
   const mode = mockReferralsMode(state, search);
   const enabled = !!mode && mode !== "off";
   const eligible = enabled && mode !== "ineligible" && state.bots.some(entry => entry.bot.releasedVersion !== null);
-  const invitedBy: Referrals["invitedBy"] = mode === "granted" || mode === "deferred" || mode === "waiting" ? { name: "Alex", credits: mode } : null;
+  const invitedBy: Referrals["invitedBy"] = mode === "granted" || mode === "deferred" || mode === "waiting" ? { name: "Alex", amount: REFERRAL_CREDITS, credits: mode } : null;
   const now = new Date();
   return { enabled, eligible, link: eligible ? "https://bots.camelai.com/r/MOCK2345" : null, waiting: enabled ? 1 : 0,
-    thisMonth: mode === "cap" ? 10 : 0, cap: 10, totalCredits: mode === "cap" ? 5000 : 0,
+    thisMonth: mode === "cap" ? 10 : 0, cap: 10, totalCredits: mode === "cap" ? 10 * REFERRAL_CREDITS : 0,
     resetsOn: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10),
-    friends: enabled ? [{ name: "Alex", status: "pending" }] : [], invitedBy, notifyReferrals: ME.notifyReferrals ?? true };
+    friends: enabled ? [{ name: "Alex", credits: REFERRAL_CREDITS, status: "pending" }] : [], invitedBy, notifyReferrals: ME.notifyReferrals ?? true };
 }
 /** The mode ?mockReferrals asks for, kept for the next pages; whether they're open is /api/me's `referrals`. */
 export function mockReferralsMode(state: MockState, search: string) {

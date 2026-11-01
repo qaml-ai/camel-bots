@@ -41,10 +41,11 @@ export const meSchema = z
     notifyOffline: z.boolean().optional(),
     /** Whether they get tips for getting their bots used (a bot's day-3 follow-up, its first user besides them); absent from a server from before it. */
     notifyTips: z.boolean().optional(),
-    /** Whether a friend earning them invite credits sends a DM and an email ("Referral updates"). */
+    /** Whether earning free credits sends a DM ("Free credit updates"). */
     notifyReferrals: z.boolean().optional(),
     /** Referrals are open to them (REFERRALS covers them): only then the menu shows Invite friends and asks /api/referrals. */
     referrals: z.boolean().optional(),
+    rewards: z.boolean().optional(),
     /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
     ops: z.boolean().optional(),
     /**
@@ -331,7 +332,7 @@ export const opsMoneySchema = z.object({
     plans: z.object({ active: z.number(), cancelling: z.number(), new: z.number(), renewed: z.number(), ended: z.number() }),
     paid: z.object({
       read_from: z.string().nullable(), credits: z.number(), builder_credits: z.number(), cost_usd: z.number(),
-      margin_usd: z.number().nullable(), invite_credits: z.number(), credits_expired: z.number(), made_with_credits: z.number(),
+      margin_usd: z.number().nullable(), invite_credits: z.number(), earned_credits: z.number().default(0), credits_expired: z.number(), made_with_credits: z.number(),
     }),
     ai_bill: z.object({ known_from: z.string().nullable(), days: z.number(), usd: z.number(), unpaid_usd: z.number() }),
     /** Balances now, from the watcher's last read of camelRun; null: never read. */
@@ -1239,8 +1240,23 @@ export const referralInviteSchema = z.object({ referrer: z.object({ name: z.stri
 export const referralsSchema = z.object({
   enabled: z.boolean(), eligible: z.boolean(), link: z.string().nullable(), waiting: z.number().int(), thisMonth: z.number().int(),
   cap: z.literal(10), totalCredits: z.number().int(), resetsOn: z.string(), notifyReferrals: z.boolean(),
-  friends: z.array(z.object({ name: z.string(), status: z.enum(["pending", "granted", "waiting_budget", "capped", "expired"]) })),
-  invitedBy: z.object({ name: z.string(), credits: z.enum(["granted", "deferred", "waiting"]) }).nullable(),
+  friends: z.array(z.object({ name: z.string(), credits: z.number().int(), status: z.enum(["pending", "granted", "waiting_budget", "capped", "expired"]) })),
+  invitedBy: z.object({ name: z.string(), amount: z.number().int(), credits: z.enum(["granted", "deferred", "waiting"]) }).nullable(),
 });
 export type Referrals = z.infer<typeof referralsSchema>;
 export type ReferralInvite = z.infer<typeof referralInviteSchema>;
+
+/** Credit totals are paid; waitingCredits is unpaid. thisMonth counts earnings, including unpaid, by UTC month. */
+export const rewardsSchema = z.object({
+  enabled: z.boolean(), live: z.boolean(), totalCredits: z.number().int(), waitingCredits: z.number().int(), resetsOn: z.string(),
+  people: z.object({ credits: z.number().int(), thisMonth: z.number().int(), cap: z.number().int(), earnedCredits: z.number().int() }),
+  servers: z.object({ credits: z.number().int(), minMembers: z.number().int(), thisMonth: z.number().int(), cap: z.number().int(),
+    earnedCredits: z.number().int(), recent: z.array(z.object({ name: z.string(), at: time })) }),
+  makers: z.object({ credits: z.number().int(), thisMonth: z.number().int(), cap: z.number().int(), earnedCredits: z.number().int() }),
+  friendBots: z.object({ credits: z.number().int(), earnedCredits: z.number().int(), recent: z.array(z.object({ name: z.string(), at: time })) }),
+  codes: z.object({ earnedCredits: z.number().int() }),
+});
+export type Rewards = z.infer<typeof rewardsSchema>;
+
+export const redeemedCodeSchema = z.object({ credits: z.number().int(), waiting: z.boolean() });
+export type RedeemedCode = z.infer<typeof redeemedCodeSchema>;

@@ -34,7 +34,8 @@ export const Me = z.object({
   email: z.string().nullable().describe("The effective email, or null: the one they added and confirmed, else the verified one Discord gave at sign-in. Help replies and offline notices go to it"),
   emailSource: EmailSource.nullable().optional().describe("Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's"),
   notifyOffline: z.boolean().describe("Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only"),
-  notifyReferrals: z.boolean().describe("Whether they get a DM and an email when a friend they invited earns them credits (\"Referral updates\")"),
+  notifyReferrals: z.boolean().describe("Whether they get a DM when they earn free credits (\"Free credit updates\")"),
+  rewards: z.boolean().optional().describe("Whether earned credits are open to them (CREDIT_REWARDS covers them)"),
   referrals: z.boolean().optional().describe("Whether referrals are open to them (REFERRALS covers them): the account menu shows Invite friends and asks GET /api/referrals only then"),
   notifyTips: z.boolean().describe("Whether they get tips for getting their bots used (\"Tips for getting my bots used\", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off"),
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
@@ -651,6 +652,20 @@ export const ReferralInvite = z.object({ referrer: z.object({ name: z.string() }
 export const Referrals = z.object({
   enabled: z.boolean(), eligible: z.boolean(), link: z.string().nullable(), waiting: z.number().int(), thisMonth: z.number().int(),
   cap: z.literal(10), totalCredits: z.number().int(), resetsOn: z.string(), notifyReferrals: z.boolean(),
-  friends: z.array(z.object({ name: z.string(), status: z.enum(["pending", "granted", "waiting_budget", "capped", "expired"]) })),
-  invitedBy: z.object({ name: z.string(), credits: z.enum(["granted", "deferred", "waiting"]) }).nullable(),
+  friends: z.array(z.object({ name: z.string(), credits: z.number().int(), status: z.enum(["pending", "granted", "waiting_budget", "capped", "expired"]) })),
+  invitedBy: z.object({ name: z.string(), amount: z.number().int(), credits: z.enum(["granted", "deferred", "waiting"]) }).nullable(),
 }).meta({ id: "Referrals" });
+
+/** Credit totals are paid; waitingCredits is unpaid. thisMonth counts earnings, including unpaid, by UTC month. */
+export const Rewards = z.object({
+  enabled: z.boolean(), live: z.boolean(), totalCredits: z.number().int(), waitingCredits: z.number().int(), resetsOn: z.string(),
+  people: z.object({ credits: z.number().int(), thisMonth: z.number().int(), cap: z.number().int(), earnedCredits: z.number().int() }),
+  servers: z.object({ credits: z.number().int(), minMembers: z.number().int(), thisMonth: z.number().int(), cap: z.number().int(),
+    earnedCredits: z.number().int(), recent: z.array(z.object({ name: z.string(), at: z.string() })) }),
+  makers: z.object({ credits: z.number().int(), thisMonth: z.number().int(), cap: z.number().int(), earnedCredits: z.number().int() }),
+  friendBots: z.object({ credits: z.number().int(), earnedCredits: z.number().int(), recent: z.array(z.object({ name: z.string(), at: z.string() })) }),
+  codes: z.object({ earnedCredits: z.number().int() }),
+}).meta({ id: "Rewards" });
+
+export const RedeemCode = z.object({ code: z.string() }).meta({ id: "RedeemCode" });
+export const RedeemedCode = z.object({ credits: z.number().int(), waiting: z.boolean() }).meta({ id: "RedeemedCode" });

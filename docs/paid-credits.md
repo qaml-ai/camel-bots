@@ -121,8 +121,8 @@ team's accounts (OPS_MCP_USERS).
 - **Discord**: premium buttons (`style: 6`, `sku_id`; Discord shows the name and price) for the three packs and the
   plan, in camelBot's replies when camel-builder's free day is used up, and in the notice to an owner whose bot used
   its free day. A premium button needs a published SKU.
-- **Web**: Buy credits in the account menu opens the in-app paywall. It offers the biggest pack and camelBot Plus,
-  with the other packs below; with Plus already active it offers packs alone, the biggest first. Each opens its own product in Discord's
+- **Web**: Buy credits in the account menu opens the in-app paywall. It offers the 500 pack and camelBot Plus,
+  with the bigger packs below; with Plus already active it offers packs alone, the smallest first. Each opens its own product in Discord's
   store, in a new tab. The dialog checks the balance every 5 seconds for up to 15 minutes after a buy click, and when
   the window gets focus. It says when the credits arrive. The account menu shows the balance ("Credits: 1,240") and plan.
   The bot's “Made with camelAI” switch opens it on `credits_short`, with Plus first.
@@ -149,7 +149,7 @@ has “Get more AI”. The low bar can be dismissed for that UTC day. Neither sh
 The bars never stop typing. The paywall's headlines are “Get more AI” from the menu, “You're out of free AI for today”
 when out, and “You've used most of today's free AI” when low. Purchases happen in Discord; it shows the final price and
 any tax. With `REFERRALS=on`, the free-AI builder DM and the owner notice DM add:
-"Or invite a friend with `/camel invite` and you both get 500 credits."
+"Or invite a friend with `/camel invite` and you both get 100 credits."
 
 A bot that used its free AI tells its owner once that day: at 99% of its free amount, or past half of it when our records
 show camelRun refused it for the day (a voice call ended for the budget, an agent turn, a failed event), since
