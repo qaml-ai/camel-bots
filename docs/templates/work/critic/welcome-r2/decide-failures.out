@@ -1,0 +1,41 @@
+TAP version 13
+# SEE camel's outage or network error (5xx, no answer): \#\# Welcome, Rude Name!
+# FINDING names.ts:47-51: "The decision failed; try again…" isn't isBusy, so it counts as no budget: the name is posted unchecked, with a ping. Only the budget (and a refused request) should go to the pattern; anything else waits like a 429.
+# Subtest: a join when ctx.decide throws: camel's outage or network error (5xx, no answer)
+ok 1 - a join when ctx.decide throws: camel's outage or network error (5xx, no answer)
+  ---
+  duration_ms: 92.281583
+  type: 'test'
+  ...
+# SEE camel's timeout: \#\# Welcome, Rude Name!
+# FINDING names.ts:47-51: "The decision didn't come in time: ctx.de…" isn't isBusy, so it counts as no budget: the name is posted unchecked, with a ping. Only the budget (and a refused request) should go to the pattern; anything else waits like a 429.
+# Subtest: a join when ctx.decide throws: camel's timeout
+ok 2 - a join when ctx.decide throws: camel's timeout
+  ---
+  duration_ms: 47.799375
+  type: 'test'
+  ...
+# SEE decisions down for a while: \#\# Welcome, Rude Name!
+# FINDING names.ts:47-51: "ctx.decide is not available right now: t…" isn't isBusy, so it counts as no budget: the name is posted unchecked, with a ping. Only the budget (and a refused request) should go to the pattern; anything else waits like a 429.
+# Subtest: a join when ctx.decide throws: decisions down for a while
+ok 3 - a join when ctx.decide throws: decisions down for a while
+  ---
+  duration_ms: 45.642958
+  type: 'test'
+  ...
+# SEE the AI budget used up (spec: the pattern decides): \#\# Welcome, Rude Name!
+# Subtest: a join when ctx.decide throws: the AI budget used up (spec: the pattern decides)
+ok 4 - a join when ctx.decide throws: the AI budget used up (spec: the pattern decides)
+  ---
+  duration_ms: 48.109958
+  type: 'test'
+  ...
+1..4
+# tests 4
+# suites 0
+# pass 4
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 762.021167

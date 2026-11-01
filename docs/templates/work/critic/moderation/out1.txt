@@ -1,0 +1,70 @@
+## steam deal deleted: 1
+## steam deal timeouts: [["1420503110425509889",86400]]
+## steam deal notes: ["<@1420503110425509889>, I removed your message and timed you out for 1 day. It has a scam link, so your account may be hacked. Check your DMs."]
+## reporting a scam deleted: 1
+## reporting a scam timeouts: [["1420140722559909890",86400]]
+## reporting a scam notes: []
+## idiom deleted: 1
+## idiom timeouts: []
+## idiom notes: []
+## car talk deleted: 1
+## car talk timeouts: []
+## car talk notes: []
+## crypto chat deleted: 1
+## crypto chat timeouts: [["1419053558963109893",86400]]
+## crypto chat notes: []
+## lol 1 deleted: 0
+## lol 1 timeouts: []
+## lol 1 notes: []
+## lol 2 deleted: 0
+## lol 2 timeouts: []
+## lol 2 notes: []
+## lol 3 deleted: 1
+## lol 3 timeouts: []
+## lol 3 notes: ["<@1418691171097509894>, I removed your message. You sent the same message again and again."]
+## @here question deleted: 1
+## @here question timeouts: []
+## @here question notes: []
+## cases: [["scam","remove",0],["scam","remove",0],["words","remove",1],["words","remove",1],["scam","remove",0],["repeats","remove",0],["mentions","remove",0]]
+## alerts channel made: [{"value":"{\"alertChannel\":\"1565458256794398277\"}"}]
+## dm jobs: ["Your account posted a scam link in Test server.","Your account posted a scam link in Test server.","Your message in Test server was removed.","Your message in Test server was removed.","Your account posted a scam link in Test server."]
+✔ C1 day one, small server, nobody ran setup: code-check false positives members would see (319.4195ms)
+## 5th greeter deleted: 5
+## 5th greeter timeouts: []
+## 5th greeter notes: []
+## 5th greeter card: {"content":"<@300000000000000001>, this needs someone now.","title":"Possible raid","why":"","done":"","strikes":"","flagged":""}
+## raid rows: [{"raid_id":1,"signs":"5 accounts sent the same message.","raiders":"[\"1420503111566360594\",\"1409631475598360595\",\"1398759839630360596\",\"1387888203662360597\",\"1377016567694360598\"]","state":"on"}]
+## timeout jobs: [{"user":"1420503111566360594","ms":86400000,"reason":"Raid: sent the raid's message"},{"user":"1409631475598360595","ms":86400000,"reason":"Raid: sent the raid's message"},{"user":"1398759839630360596","ms":86400000,"reason":"Raid: sent the raid's message"},{"user":"1387888203662360597","ms":86400000,"reason":"Raid: sent the raid's message"},{"user":"1377016567694360598","ms":86400000,"reason":"Raid: sent the raid's message"}]
+## core raid: [{"value":"{\"on\":{\"since\":1793304733557,\"until\":1793305633557,\"by\":\"moderation\",\"reason\":\"5 accounts sent the same message.\"}}"}]
+✔ C2 raid false positive: 5 year-old members greet someone with the same mention in a minute (153.588042ms)
+## cases before: [[1,"card","open"],[2,"card","open"],[3,"card","open"]]
+## card edit after DM failure: title: Removed and timed out · No flooding
+## card edit after DM failure: buttons: ["moderation:undo:3","moderation:right:3","moderation:hist:300000000000000002","moderation:to:300000000000000002:3","moderation:kick:300000000000000002:3","moderation:ban:300000000000000002:3"]
+## cases after undo: [[1,"open"],[2,"open"],[3,"undone"]]
+## undo dm jobs: ["Sorry about that. Your message in **Test server** was removed by mistake. Staff put it back, and the strike is gone."]
+✔ C3 a merged card, then a closed-DM note: does Undo on the card still undo every case? (254.942083ms)
+## first: decide items: 2
+## later: decide items (0 means skipped): 0
+## later deleted: 0
+✔ C4 second look clears a text in context; the same text later skips the AI for the day (79.771709ms)
+## reply: Discord won't let the bot ban Cy. Its role must be above theirs (Server Settings > Roles), and it needs Ban Members.
+## dms sent: ["You were banned from Test server."]
+## cases: [[1,"remove","open"],[2,"ban","right"]]
+✔ C5 staff Ban from a card on someone above the bot: what the member was told, and History (98.023709ms)
+## raid strike deleted: 1
+## raid strike timeouts: []
+## raid strike notes: []
+## case: [{"case_id":1,"kind":"remove","rule_id":"respect","strikes":1,"status":"open","summed":0,"card_id":"","by_id":"","timed_out_until":0}]
+## dm jobs: 0
+✔ C6 raid mode: an established member's strike: card? summary? note? DM? (66.757417ms)
+## undo reply: Undone by you <t:1793304734:R>. The message is back, the strike is gone.
+## undo dm: ["Sorry about that. Your message in **Test server** was removed by mistake. Staff put it back, and the strike is gone."]
+✔ C7 undo copy: a flood timeout undone says 'the strike is gone' (187.280417ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1641.227042
