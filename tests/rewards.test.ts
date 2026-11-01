@@ -418,31 +418,31 @@ test("friend publication pays both sides once, includes old and capped referrals
   await referral(friend, f.user, "capped");
   await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
   await bot(friend); await f.service.round();
-  assert.equal(balance(friend), 100); assert.equal(balance(f.user), 100);
+  assert.equal(balance(friend), 50); assert.equal(balance(f.user), 50);
   const rows = await ofKind("friend_bot"); assert.equal(rows.length, 2);
   assert.ok(rows.every(row => row.bot === firstBot));
   assert.equal(rows.find(row => row.user_id === friend)?.name, f.user);
   assert.equal(rows.find(row => row.user_id === f.user)?.name, friend);
   const summary = await f.service.summary(f.user);
-  assert.equal(summary.friendBots.earnedCredits, 100); assert.equal(summary.friendBots.recent[0].name, friend);
+  assert.equal(summary.friendBots.earnedCredits, 50); assert.equal(summary.friendBots.recent[0].name, friend);
   assert.equal((await f.service.summary(friend)).friendBots.recent.length, 0);
   const referrals = new Referrals({ db, credits, mode: "on", team: [], monthlyUsd: 100 });
   await referrals.void(friend, "operator requested"); await f.service.round();
-  assert.equal(balance(friend), 100); assert.equal(balance(f.user), 100);
+  assert.equal(balance(friend), 50); assert.equal(balance(f.user), 50);
   const voided = await owner(); await bot(voided); await referral(voided, f.user, "void");
   await f.service.round(); assert.equal(balance(voided), 0);
 });
 
 test("friend bonus coverage and blocking apply to each recipient, and both sides share the program budget", async () => {
-  const f = await fixture({ mode: "team", monthlyCredits: 100 }), friend = await owner();
+  const f = await fixture({ mode: "team", monthlyCredits: 50 }), friend = await owner();
   f.service.options.team = [f.user]; await bot(friend); await referral(friend, f.user);
   await db.query("update users set rewards_blocked_at=now() where id=$1", [f.user]);
   await f.service.round(); assert.equal((await ledger()).length, 0);
   await db.query("update users set rewards_blocked_at=null where id=$1", [f.user]);
-  await f.service.round(); assert.equal(balance(f.user), 100); assert.equal(balance(friend), 0);
+  await f.service.round(); assert.equal(balance(f.user), 50); assert.equal(balance(friend), 0);
   f.service.options.mode = "on"; await f.service.round();
   assert.equal((await ofKind("friend_bot")).length, 2); assert.equal(balance(friend), 0);
-  f.time(new Date("2026-12-01T00:00:00Z")); await f.service.round(); assert.equal(balance(friend), 100);
+  f.time(new Date("2026-12-01T00:00:00Z")); await f.service.round(); assert.equal(balance(friend), 50);
 });
 
 test("codes normalize, pay before answering, mark notified without a bot, and refuse repeat or unknown codes", async () => {

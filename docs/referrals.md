@@ -6,7 +6,7 @@ cash value. The code is `src/app/referrals.ts`; the records are `referral_codes`
 the limits below is deliberately left out until abuse shows up: the report below is how we'd notice.
 
 On **2026-11-01**, new claims changed from 500 to **100 credits per side** (`REFERRAL_CREDITS` in
-`src/shared/referral-copy.ts`), with another 100 per side when the friend publishes their first bot ([earned
+`src/shared/referral-copy.ts`), with another 50 per side when the friend publishes their first bot ([earned
 credits](rewards.md), even on a capped referral; voiding a referral does not take that back). One sign-up should not earn
 a $4.99 pack, and referred accounts published a bot at 29%, against 61% for everyone who joined the same days (24
 accounts, a small sample). Each claim saves its amount in `referrals.credits`: already paid claims and old waiting promises
