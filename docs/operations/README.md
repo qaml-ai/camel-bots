@@ -74,6 +74,9 @@ From infra/terraform/alarms.tf. Each one notifies both when it fires and when it
 | `camel-bots-database-storage` | under 5 GB free (storage autoscales to 200 GB) |
 | `camel-bots-database-memory` | under 256 MB of freeable memory for 15 minutes (it is about to swap: move to a larger class) |
 | `camel-bots-database-swap` | over 256 MB of swap in use for 15 minutes (the working set no longer fits) |
+| `camel-bots-original-alb-5xx`, `camel-bots-original-target-5xx-rate` | the same two, on the older load balancer, while it is still in the Cloudflare pool |
+
+The first three measure the load balancer that serves `bots.camelai.com`: since the 2026-10-23 cutover that is the parallel mTLS origin, so `alarms.tf` resolves them through `local.serving_ingress`. Before 2026-11-01 they measured the original load balancer, which by then only answered Cloudflare's health probes; 5xx on the serving one went unalerted (1,770 on 2026-10-24).
 
 camel-triage also reads alarms whose names start with `TRIAGE_ALARM_PREFIXES` (`camel-bots-` and
 `camelai-agent-runtime-`, as in production). It files an issue for one still in ALARM, or for one that fired 3

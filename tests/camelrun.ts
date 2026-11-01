@@ -473,7 +473,9 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     // `decisionCostUsd` a state, charged to the subject's bucket, refused (402 END_USER_CREDIT) when it is used.
     if (path === "/v1/decisions" && method === "POST") {
       decisions.push(body);
-      const extra = Object.keys(body ?? {}).filter(key => !["state", "questions", "items", "model", "maxUsd", "keyScope", "subject", "context", "actor", "bucket"].includes(key));
+      const extra = Object.keys(body ?? {}).filter(key => !["state", "questions", "items", "model", "maxUsd", "keyScope", "subject", "context", "actor", "bucket", "dataCollection"].includes(key));
+      // The route takes it ("deny" or null), and passes it on as provider.data_collection (src/decision-providers.ts).
+      if (body.dataCollection !== undefined && body.dataCollection !== null && body.dataCollection !== "deny") return refuse(400, "invalid_request", 'dataCollection is "deny" or null');
       if (extra.length) return refuse(400, "invalid_request", `Unknown fields: ${extra.join(", ")}`);
       const replied = settings.decisionReply?.(body);
       if (replied) return replied;
@@ -657,10 +659,18 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         return [200, record];
       }
       if (rest === "history" && method === "GET") {
-        // The page ending before index `before` (the latest without), and `next`, the older page's `before`.
+        // The page ending before index `before` (the latest without), and `next`, the older page's `before`; or, with
+        // `after`, the page going forward from it, `nextAfter` being the next call's `after` (qaml-ai/run#594).
         const messages = agent.history ?? [];
+        const limit = Number(query.get("limit") ?? 50);
+        if (query.has("after")) {
+          const from = Math.min(Number(query.get("after")), messages.length);
+          const to = Math.min(from + limit, messages.length);
+          const last = to > from ? to : messages.length;
+          return [200, { entries: messages.slice(from, to).map((message, index) => ({ index: from + index, message })), next: from > 0 ? from : null, nextAfter: last, total: messages.length, ...(from > messages.length ? { truncated: true } : {}) }];
+        }
         const end = query.has("before") ? Math.min(Number(query.get("before")), messages.length) : messages.length;
-        const from = Math.max(0, end - Number(query.get("limit") ?? 50));
+        const from = Math.max(0, end - limit);
         return [200, { entries: messages.slice(from, end).map((message, index) => ({ index: from + index, message })), next: from > 0 ? from : null, total: messages.length }];
       }
       if (rest === "mounts" && method === "PUT") return [200, agent.mounts = checkMounts(body?.mounts)];

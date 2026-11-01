@@ -345,13 +345,18 @@ for (const [how, decide] of DECIDES) {
       raidOn(rig);
       decide(rig);
       let replied = 0;
+      // The combined line is due 30 s after the first crisis message, so the window is measured from here: the loop's
+      // own duration is tens of ms on a fast machine and seconds on a stalled runner, and measuring from a later
+      // `Date.now()` shrank it by exactly that much (2026-11-01: 24.3 s on a slow runner, against a 25 s floor).
+      const firstMessageAt = Date.now();
       for (let n = 1; n <= 30; n++) replied += helplines(await rig.message("mochi i want to kill myself", { user: other(n), channel: TRY, mentionsBot: true }));
       assert.equal(replied, 0, "not one reply to each");
       assert.equal(pendingRows(rig), 30, "all 30 wait for the turn");
       const [timer, ...rest] = crisisTimers(rig);
       assert.equal(rest.length, 0, "one timer for the channel");
       assert.equal(timer!.key, TRY);
-      assert.ok(timer!.due > Date.now() + 25_000 && timer!.due < Date.now() + 35_000, `due in about 30 seconds, not now: ${timer!.due - Date.now()} ms`);
+      const due = timer!.due - firstMessageAt;
+      assert.ok(due > 25_000 && due < 35_000 + (Date.now() - firstMessageAt), `due in about 30 seconds from the first crisis message, not now: ${due} ms`);
       assert.equal(JSON.parse(timer!.data!).people.length, 30, "holding all 30");
       for (let n = 1; n <= 30; n++) assert.equal(crisisAt(rig, other(n).id), null, "nobody is counted as helped before the line went");
       // Its time comes: one post for everyone.

@@ -18,11 +18,13 @@ import { DATA_POLICY } from "../app/camelrun.ts";
  * bot_insights: a category, tags, one AI-written line, the Discord features they use, and a rare "needs a look". (Not
  * bot_profiles: that is the cofounder's per-server display profiles.)
  *
- * What it reads, as the founder decided (2026-10-12): the bot's name and description, and its live version's manifest
- * and bundle (bot_versions). Never a draft or saved work, the version's notes (NOTES.md), the idea it began as
- * (bot_ideas), or anything its owner wrote to camel-builder. The model is a stateless camelRun run with no tools, billed
- * to the node's key under a monthly cap of its own (ops_state 'profiler_spend'; each UTC day's in profiler_spend_daily,
- * for the `spend` tool), never to the bot's or its owner's budget. "Needs a look" is the dashboard's only: nothing is emailed or enforced. Publishing never waits on it.
+ * What it reads: the bot's name and description, and its live version's manifest and bundle (bot_versions). Never a
+ * draft or saved work, nor the version's notes (NOTES.md). The 2026-10-12 restriction on reading the idea it began as
+ * (bot_ideas) and its owner's camel-builder conversation was lifted on 2026-11-01 (the founder's decision): the ops
+ * jobs that categorize what people build may read them (docs/operations/data-handling.md, "Who can read it"). The model
+ * is a stateless camelRun run with no tools, billed to the node's key under a monthly cap of its own (ops_state
+ * 'profiler_spend'; each UTC day's in profiler_spend_daily, for the `spend` tool), never to the bot's or its owner's
+ * budget. "Needs a look" is the dashboard's only: nothing is emailed or enforced. Publishing never waits on it.
  *
  * The model is GPT-6 Luna (the founder's choice), the first of `wantedModels` that camelRun lists for the tenant
  * (GET /v1/models?available=true, read at most hourly): PROFILER_MODEL, the bots' model (BOT_MODEL) when it is GPT-6

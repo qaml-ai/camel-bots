@@ -9,7 +9,7 @@ import { commandCharacters } from "../src/discord/commands.ts";
 import { sharedAppWarnings } from "../src/api/bots.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { BotEvent, DecisionItem, DecisionRequest } from "../src/types.ts";
-import { BOT, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BOT, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { INSTRUCTIONS, SHARED_RULES } from "../templates/lib/character/instructions.ts";
 import { rollPasses } from "../templates/lib/character/chime.ts";
 
@@ -79,7 +79,7 @@ test("the character alone and with others checks clean: no problems, no warnings
   for (const ids of [["character"], ["moderation", "welcome", "leveling", "tickets", "character"]]) {
     const { files, problems } = await assembleTemplate(ids);
     assert.deepEqual(problems, []);
-    const checked = await checkBot(files, { pool });
+    const checked = await checkBotClean(files, { pool });
     assert.deepEqual(checked.problems, [], ids.join("+"));
     assert.deepEqual(checked.warnings, [], ids.join("+"));
     console.log(JSON.stringify({ ids, own: ids.length === 1 ? checked.bundleBytes - core : undefined, bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: checked.commands }));

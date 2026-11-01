@@ -78,6 +78,7 @@ import { OpsReadTokens } from "../ops/read-tokens.ts";
 import { OpsWatcher } from "../ops/watcher.ts";
 import { refreshServers } from "../ops/servers.ts";
 import { BotProfiler } from "../ops/profiler.ts";
+import { PromptCategorizer, categoryGraph } from "../ops/prompt-categories.ts";
 import { Healer } from "../ops/healer.ts";
 import { HEAL_BUCKET, type HealMode } from "../ops/heal-verdict.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
@@ -226,6 +227,13 @@ export interface NodeConfig {
    * first when listed; then `camelRun.botModel` when it is GPT-6 Luna, then Azure's, OpenAI's and OpenRouter's.
    */
   profiler?: { model?: string; monthlyUsd?: number; intervalMs?: number };
+  /**
+   * The category graph of what people ask for (src/ops/prompt-categories.ts): every 15 minutes on the node holding
+   * `ops:categories`, the create-flow ideas not categorized yet, asked about by the decision model in batches, on the
+   * node's camelRun key under `monthlyUsd` (PROMPT_CATEGORIES_MONTHLY_USD, $5). Off without it, so tests never run it;
+   * main.ts sets it unless PROMPT_CATEGORIES=off.
+   */
+  promptCategories?: { monthlyUsd?: number; intervalMs?: number };
   /**
    * Self-healing (src/ops/healer.ts; docs/operations/self-heal.md), with the web API: HEAL_MODE `shadow` attempts and
    * verifies fixes (by each bot's heal worker) on the watcher's rounds, records them, and never releases; `off` (the
@@ -917,7 +925,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
     }
   }
+  // Built before the operator API, which answers /ops/prompt_categories; started with the rest below.
+  const categories = config.promptCategories
+    ? new PromptCategorizer({ db, ownership, ...camelRunConfig, ...config.promptCategories })
+    : undefined;
   const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
+    ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}),
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
@@ -1260,6 +1273,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     ? new BotProfiler({ db, ownership, ...camelRunConfig, ...(config.camelRun.botModel ? { botModel: config.camelRun.botModel } : {}), ...config.profiler })
     : undefined;
   profiler?.start();
+  // The category graph of what people ask for: its own lease, and its own month's cap.
+  categories?.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
   templateUpdatesSweep?.start();
   referrals.start();
@@ -1322,6 +1337,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     snapshotGc.stop();
     watcher.stop();
     profiler?.stop();
+    categories?.stop();
     ownerNotices?.stop();
     templateUpdatesSweep?.stop();
     referrals.stop();
@@ -1373,6 +1389,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       await Promise.allSettled([...handling, ...voice?.running ?? []]);
       // A servers refresh under way stops at its next request (stopTaking), before the pool it writes to closes.
       await watcher.settled();
+      // The category graph's call too: its batch's write must land before the pool closes (a prompt already paid for).
+      await categories?.settled();
       await healer?.close();
       // Its turns go to the other nodes at once; their streams go on from their rows.
       await turns!.stop();

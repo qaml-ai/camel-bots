@@ -12,6 +12,7 @@ import { afterSignin } from "./after-signin.ts";
 import { journeyHealth, journeyFunnel, journeyAccounts, journeyAccount } from "./journey.ts";
 import { dashboardServers } from "./servers.ts";
 import { CATEGORIES, botInsights, profilerSpend } from "./profiler.ts";
+import { categoryGraph } from "./prompt-categories.ts";
 import { RATE_DAYS, spendReport } from "./spend.ts";
 import { LIST_PRICE_USD, purchasesReport } from "../app/purchases.ts";
 import { rewardsReport } from "./rewards-report.ts";
@@ -58,7 +59,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "purchases", "money", "rewards", "referrals", "blockers", "bio_test", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "prompt_categories", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "purchases", "money", "rewards", "referrals", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -339,6 +340,25 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       risk: z.literal("review").optional().describe("review: only bots that need a look"),
     }),
     async run(args) { return { rows: await botInsights(db, team, args), summary: await profilerSpend(db) }; },
+  });
+
+  define({
+    name: "prompt_categories", title: "What people ask for",
+    description: "The category graph of what people ask for when they make a bot, from the decision model reading each idea a `/new?prompt=` link carried (bot_ideas.prompt; never who wrote it, and the idea's text is kept nowhere). Each row is a node: slug, label, parent (null at the top), description (what the model judges the option by), seeded, retired (kept for its past counts, no longer an option), prompts and unsure (the prompts put in it in the window, and how many the model judged the graph did not cover: candidates for a new node), confidence (the mean confidence of the choice, weighted by the prompts of each day), sources (by source: idea) and depth. Beside the rows, summary: days (the window), prompts and unsure (every node's total), uncategorized (ideas in the job's last 7 days not read yet) and spend (the month's decisions and their cap).",
+    input: z.object({ days: z.number().int().min(1).max(365).default(30).describe("How many UTC days back, today included (1 to 365; 30 by default)") }),
+    async run(args) {
+      const graph = await categoryGraph(db, args.days);
+      const rows: Array<Record<string, unknown>> = [];
+      const walk = (nodes: typeof graph.nodes, depth: number) => {
+        for (const node of nodes) {
+          const { children, ...rest } = node;
+          rows.push({ ...rest, depth });
+          walk(children, depth + 1);
+        }
+      };
+      walk(graph.nodes, 0);
+      return { rows, summary: { days: graph.days, prompts: graph.prompts, unsure: graph.unsure, uncategorized: graph.uncategorized, spend: graph.spend } };
+    },
   });
 
   define({

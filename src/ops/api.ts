@@ -56,6 +56,8 @@ export interface OpsApiConfig {
   definitions?: (apply: boolean) => Promise<DefinitionsSweep>;
   /** For `code`: a bot's files as the owner's API reads them (src/ops/bot-code.ts). */
   code?: BotFiles;
+  /** For `prompt_categories`: the category graph of what people ask for (src/ops/prompt-categories.ts). */
+  categories?: (days: number) => Promise<unknown>;
 }
 
 /** The most a person's own daily AI budget may be, per bot: a guard against a typo ($200 for $20), not a policy. */
@@ -165,6 +167,28 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         }
         case "apps": return json({ apps: await Q.apps(db) });
         case "signups": return json(await Q.signups(db, Q.sinceSeconds(query.get("since"), "24h")));
+        case "prompt_samples": {
+          // What people asked for, in their words: the one read here that keeps content (approved 2026-11-01). A reason
+          // is required, and the read is recorded, as `builder --content` is.
+          const limit = Number(query.get("limit") ?? 10);
+          if (!Number.isInteger(limit) || limit < 1 || limit > 100) return json({ error: "limit must be an integer from 1 to 100" }, 400);
+          const reason = (query.get("reason") ?? "").trim().slice(0, 200);
+          if (!reason) return json({ error: "a reason is required: the read is recorded (reason)" }, 400);
+          // Only the ideas the job can still read: older ones are out of its 7 days (src/api/ideas.ts).
+          const { rows } = await db.query(`
+            select i.prompt, to_char(i.created_at at time zone 'utc', 'YYYY-MM-DD') as day, c.slug, c.confidence, c.fits
+            from bot_ideas i left join prompt_categorized c on c.ref = 'idea:' || i.id
+            where i.created_at > now() - interval '7 days'
+            order by i.created_at desc limit $1`, [limit]);
+          await opsEvent(db, "ops_content_read", null, { kind: "prompt_samples", count: rows.length, reason }, config.node ?? null);
+          return json({ ideas: rows });
+        }
+        case "prompt_categories": {
+          const days = Number(query.get("days") ?? 30);
+          if (!config.categories) return json({ error: "the category graph is off on this node" }, 404);
+          if (!Number.isInteger(days) || days < 1 || days > 365) return json({ error: "days must be an integer from 1 to 365" }, 400);
+          return json(await config.categories(days));
+        }
         case "inbox": return json(await Q.inbox(db));
         case "health": return json(await Q.health(db));
         case "voice": return json(await Q.voice(db, Q.sinceSeconds(query.get("since"), "24h")));
@@ -201,7 +225,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
-        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);

@@ -12,6 +12,7 @@ import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
 import { DEFAULT_REWARDS } from "../shared/rewards.ts";
 import { DEFAULT_REFERRALS } from "../ops/referrals-report.ts";
+import { promptCategoriesFromEnv } from "../ops/prompt-categories.ts";
 import { ownerNoticesFromEnv } from "../ops/owner-notices.ts";
 import { autoUpdatesFromEnv, autoUpdatesBatchFromEnv } from "../templates/update.ts";
 import { healMode } from "../ops/heal-verdict.ts";
@@ -75,6 +76,10 @@ const release = {
 // Luna; else GPT-6 Luna on Azure, OpenAI or OpenRouter, the first listed.
 const profiler = profilerFromEnv(env);
 if ("off" in profiler) console.log(JSON.stringify({ type: "profiler_off", reason: profiler.off }));
+// The category graph of what people ask for (src/ops/prompt-categories.ts): only with PROMPT_CATEGORIES=on, on
+// production, so it goes out team-first; PROMPT_CATEGORIES_MONTHLY_USD caps its month ($5 by default).
+const categories = promptCategoriesFromEnv(env);
+if ("off" in categories) console.log(JSON.stringify({ type: "prompt_categories_off", reason: categories.off }));
 // The alert-triage agent's tool server (/ops/triage/mcp, docs/operations/triage-agent.md): only with TRIAGE=on and the
 // camel-triage GitHub App's three credentials. TRIAGE_REPO: where it files issues (qaml-ai/camel-bots). TRIAGE_WRITES:
 // dry-run unless `on` (`off` refuses every write). TRIAGE_DIGEST=email sends the day's digest to OPS_ALERT_TO.
@@ -200,6 +205,7 @@ const node = await createNode({
     ...(env.CAMELRUN_DEFINITIONS_LIMIT ? { camelRunDefinitionsLimit: Number(env.CAMELRUN_DEFINITIONS_LIMIT) } : {}),
   },
   ...("settings" in profiler ? { profiler: profiler.settings } : {}),
+  ...("settings" in categories ? { promptCategories: categories.settings } : {}),
   // SMOKE_BOT: a team bot (with an agent) whose real agent turn and ctx.ai call each release runs once after it starts,
   // which infra/ecs-deploy.sh waits for (src/ops/smoke.ts). Unset: no smoke.
   // Its key is the image's tag and the task definition's family and revision (an app_env change is a new revision of the

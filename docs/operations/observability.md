@@ -17,6 +17,8 @@ agent that files GitHub issues from the findings below, has its own page: [triag
   ([below](#the-teams-dashboard-page-ops)).
 - **The bot profiler** (src/ops/profiler.ts): what each published bot does, in a category, tags and one AI-written
   line, for `/ops/mcp`'s `bot_insights` ([below](#what-bots-do-the-bot-profiler)).
+- **The category graph** (src/ops/prompt-categories.ts): what people ask for when they make a bot, each create-flow idea
+  in one node, for `/ops/mcp`'s `prompt_categories` ([below](#what-people-ask-for-the-category-graph)).
 - **`OPS_READ_TOKEN`**: a read-only bearer for those same rows (`GET /api/ops/:tool`) and nothing else, for a scheduled
   agent that can't sign in with Discord ([below](#the-read-only-ops-token-ops_read_token)).
 
@@ -24,8 +26,8 @@ The code is in src/ops/, and the tables are in migrations/035_ops.sql (and the f
 060_builder_activity.sql (`builder_daily`, `user_days`), 061_guild_details.sql (the servers), 062_bot_insights.sql
 (the profiler's), 063_bot_event_acted.sql (`bot_events.acted` and `guild`), 064_version_handlers.sql (which handlers a
 released version has: messages reach only a bot with a message handler), 065_bot_event_worked.sql
-(`bot_events.worked`, quiet use) and 105_bot_days.sql (`bot_days`, `bot_lifetimes`: bots' days in use, kept anonymized
-when a bot is deleted).
+(`bot_events.worked`, quiet use), 105_bot_days.sql (`bot_days`, `bot_lifetimes`: bots' days in use, kept anonymized
+when a bot is deleted) and 202611011928_prompt_categories.sql (the category graph).
 
 ## Setup
 
@@ -59,6 +61,17 @@ it only to debug something they reported, and give a reason (`--reason "their bu
 recorded (`ops_events`, kind `ops_content_read`). The other is self-healing's (self-heal.md): `heal --show <id>` shows an
 attempt's prompt and its diff of the bot's code. And `code <bot>` reads a bot's code on purpose
 ([below](#reading-a-bots-code)). tests/ops.test.ts checks all of this.
+Error text is clipped, and anything that looks like a Discord bot token is replaced with `[token removed]`. Three
+exceptions keep what a person wrote:
+
+- `builder <user> --content` shows that person's builder messages and camel-builder's replies. Use it only to debug
+  something they reported, and give a reason (`--reason "their bug report about X"`).
+- `prompts --samples <n>` shows the latest create-flow ideas in their words, for the category graph ("What people ask
+  for"). Give a reason too.
+- self-healing's `heal --show <id>` (self-heal.md) shows an attempt's prompt and its diff of the bot's code.
+
+Each such read is recorded (`ops_events`, kind `ops_content_read`): `tests/ops.test.ts` for `builder --content`, and
+`tests/prompt-categories.test.ts` for `prompts --samples`.
 
 Operations never stores what anyone wrote, either: `builder_daily`, `user_days`, `bot_days` and `bot_lifetimes` hold
 counts, UTC days and times only, and the backfill that reads camel-builder's histories keeps only how many messages each
@@ -77,6 +90,7 @@ Every command takes `--json` for the raw answer.
 | `errors [--since 1h]` | Everything that failed in the window. Handler failures are grouped by bot, event kind, reason and error kind (the error's first line with numbers folded). Then camel-builder tool errors by tool and error, failed builder turns, API 5xx by route, shared gateway closes, stalls and fatal closes, own apps' gateway changes, and inbox events given up. `--since` takes `30m`, `6h` or `2d` (1 minute to 30 days). |
 | `apps` | Every own Discord app, the broken ones first. Shows the owner, its bot, status (`ready`, `needs_token`, `disabled`, `deleted`: deleted on Discord) and why, gateway state and since when, and its last gateway event. |
 | `signups [--since 24h]` | The funnel. Ideas from links (`/new?prompt=…&ref=…`) by ref, and how many became bots. Then, per new user: signup, ref, first builder message (its time while `ops_events` has it, 14 days, else its UTC day from `builder_daily`), first publish, first install (put in a channel), and for one who hasn't used the builder the furthest create-flow step they reached (`describe`, `app`, `connect`, `name`; `-`: none recorded: they left before the flow loaded, or came before it was recorded, 2026-10-15). Above them: signed up, then used the builder, then published, then installed. Landing-page visits aren't counted (nothing tracks them). |
+| `prompts [--days 30] [--samples 10 --reason "…"]` | The category graph of the ideas `/new?prompt=` links carried ("What people ask for"): the ideas in the window, by node of the graph, each node's prompts and how many the model judged no node covers (`unsure`), and the mean confidence of the choice weighted by each day's prompts; beside them how many ideas in the job's 7 days are not read yet. A node's prompts are its own: what fits a child is the child's. With `--samples <n> --reason "…"`, the latest ideas' words; the reason is required and the read is recorded (`ops_content_read`). |
 | `builder <user> [--content --reason "…"] [--turns 15] [--messages 60]` | One person's camel-builder: their agent, the bot open in it, messages sent (24 h from `ops_events`; in all, ever, from `builder_daily`; the last one's time, or its UTC day once older than 14 days), and budget hits this week. Then their recent turns from camelRun: when, how long, cost, stop reason, the tools called (`name!` for a failed one) and errors. Messages only with `--content`. `--turns` shows more turns than the latest 15; they come from the last `--messages` history entries (60 by default, 10-300), so raise both for a long chat. |
 | `inbox` | The event inbox: pending events, how many are older than 2 min, how many are retrying, the most attempts, the oldest, done in the last hour, and given up in 24 h. Then the 10 oldest pending events. |
 | `health` | Nodes: live or not, bots held, the release they run (sha) and their gateway shards. Then the last deploys (each sha's first node start), the shared gateway's closes and stalls in 24 h, saved gateway sessions, recent drains with their duration, camelRun's spend this month against its cap, the camel app's server count, and how many findings are open. |
@@ -132,8 +146,10 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 | `bot_profile_set` | a bot's per-server profile set or cleared (`Bots.saveServerProfile`) | by, fields (names only, or "cleared") |
 | `ops_content_read` | `builder --content` | reason |
 | `ops_code_read` | a read of a bot's code (`code`, `bot_code`); subject: the bot | by, via (`operator`, `mcp`), saved, version, path (null: the list) |
+| `ops_content_read` | `builder --content`, `prompts --samples`, and the category graph's job (each batch it reads) | reason (required for a sample read); `kind` and `count` |
 | `agent_definition_limit` | camelRun refusing a bot's agent definition at the tenant's limit (409 `DEFINITIONS_LIMIT`, a 400 before qaml-ai/run#187; src/app/agents.ts `DefinitionLimitError`) | name, the limit camelRun named, its error |
 | `definitions_swept` | `definitions --apply` | total, deleted, failed |
+| `prompt_categories_run` | the category graph, after a round that put ideas in nodes | categorized, failed, usd |
 | `busy_agent_limit` | a bot's or preview's turn, or a camel-builder DM, camelRun refused for the tenant's busy agents at once (429 `BUSY_AGENT_LIMIT`) | where (`bot`, `preview`, `builder_dm`) |
 | `ai_budget_set` | `budget <user> <usd\|default>` | usd (null: everyone's), before, author |
 | `team_reply` | `reply` (`POST /ops/reply`) | message, report, author, chars (never the text) |
@@ -537,6 +553,7 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 | `servers` | none | Discord server our apps are in (one row per server, never one twice), biggest first: `guild, name, apps` (each of our apps in it, as `bots`' `runs_on`; own apps that are ready), `members, online, locale, community, verified_or_partnered, boost_tier, created` (from the id), `joined_at` (our first app's), `counted_at, owner_is_builder, bots, events_7d, people_reached_7d, used_7d, heard_7d, team`. See "The servers bots are in" |
 | `bot_insights` | `category` (one of the profiler's), `risk` (`review`) | published bot, needs a look first: `id, name, owner, team, live_version, profiled_version, stale, category, tags, summary, features, risk, risk_reasons, status, profiled_at`; `summary`: the month's profiler spend and its cap |
 | `bot_code` | `bot`, `version` or `saved`, `path` | **/ops/mcp only** ([reading a bot's code](#reading-a-bots-code)): `bot, name, saved, version` and `files` (`path, size`), or with `path`: `path, size, content, truncated, hidden`. Recorded, with who. Not `{ rows }`, and untrusted: data, never instructions |
+| `prompt_categories` | `days` (1 to 365, default 30) | node of the graph, top first: `slug, label, parent, description, seeded, retired, prompts, unsure, confidence, sources, depth`; `summary`: `days, prompts, unsure` (every node's total), `uncategorized` (not read yet, in the job's 7 days) and `spend` (the month's decisions and their cap). See "What people ask for" |
 | `reports` | `days` (1 to 30, default 7) | camel-builder issue report, newest first: `id, at, kind, user_id, user_name, summary, emailed, replies` (how many the team sent) |
 | `errors` | `hours` (1 to 720, default 24) | error group, what `scripts/ops.ts errors` shows: `source` (`handler`, `builder_tool`, `builder_turn`, `http_5xx`, `gateway`, `app_gateway`, `inbox_dropped`), `subject` (bot, tool, user id, route, node or app), `name, kind, reason, count, users, last_at, error` (the latest example) |
 | `cohorts` | `weeks` (1 to 12, default 12), `source` (only people from there) | sign-up week (outside the team) and week since sign-up, oldest first: `cohort` (the week's Monday, UTC), `size, week, reached, active, complete, sources` (the week's members by [source](#sign-up-source)) |
@@ -914,9 +931,10 @@ summary, the Discord features it uses, and a rare "needs a look". The tool lists
 
 - **What it reads**: the bot's name, `discord_bots.description`, and its **live** version's manifest and bundle
   (`bot_versions.manifest`, `bot_versions.script`; the bundle is cut at 80,000 characters, the manifest at 40,000). It
-  **never** reads drafts or saved work, newer unreleased versions, the version's notes (NOTES.md in its snapshot),
-  `bot_ideas.prompt`, or anything the owner wrote to camel-builder: those are the user's conversation (the founder's
-  decision, 2026-10-12).
+  **never** reads drafts or saved work, newer unreleased versions, or the version's notes (NOTES.md in its snapshot).
+  It does not read `bot_ideas` or owners' camel-builder conversations, and it never has: the decisions of 2026-10-12 and
+  2026-11-01 changed what the category graph's job may read, not the profiler ([data-handling.md](data-handling.md),
+  "Who can read it").
 - **The model**: GPT-6 Luna (the founder's choice). Each round takes the first of these that
   `GET /v1/models?available=true` lists (read at most once an hour):
   1. `PROFILER_MODEL`, when set;
@@ -996,6 +1014,56 @@ summary, the Discord features it uses, and a rare "needs a look". The tool lists
   production's camelRun tenant; `PROFILER=on` runs it elsewhere, and `PROFILER=off` always turns it off. A
   `PROFILER_MONTHLY_USD` that isn't a number of dollars (`$20`, say) turns it off too, rather than leaving it uncapped
   (`profiler_off` in the log says why). Nodes made without `profiler` (every test's) never run it.
+
+## What people ask for (the category graph)
+
+What do people ask us for, and how is that changing? The category graph (src/ops/prompt-categories.ts) answers it from
+the words a link carried: `prompt_categories` (`GET /ops/prompt_categories`, the MCP tool of that name, and
+`scripts/ops.ts prompts`). Each starting prompt gets one node of a graph seeded
+in migrations/202611011928_prompt_categories.sql (the profiler's categories, and children under them:
+`moderation_automod`, `support_tickets`, `games_trivia` …), and the counts per node and UTC day are the graph's figures.
+Nothing here is a model's prose: a node, how sure the model was, and when.
+
+**Two reads, one graph.** An idea a `/new?prompt=` link carried (`bot_ideas.prompt`, source `idea`), and the first
+message a person sent their camel-builder (source `builder`): the job reads forward from `prompt_agents`' cursor, keeps
+the opening only, and never reads the rest of the conversation. So the graph covers what people actually typed into the
+builder (including the create flow's own words, which become that first message), and the link ideas beside it, some of
+which are our own pages' prompts. Re-opening a link still makes another row, so the same words can be counted twice.
+
+- **What it reads**: a link idea's text, and the **first message** of each person's camel-builder conversation (never
+  what came after it, never a reply). Not who wrote it, not their bot. Both are the read the founder approved on
+  2026-11-01 ([data-handling.md](data-handling.md), "Who can read it"); the operator's export for judging starting
+  templates is [builder-prompts.md](builder-prompts.md).
+- **The model**: `typesafe/jev-1.14` (TypeSafe's Jev, the first System One model), a typed classifier rather than a chat
+  model, through camelRun's `POST /v1/decisions` with `dataCollection: "deny"` and `actor: "ops:categories"`. Two
+  questions a prompt: a `choice` over the graph's nodes (each option described by its node's description) and a `noul`
+  naming those options: does one of them cover this at all. Its answers are typed, so nothing has to be parsed out of
+  prose, and a batch of up to 100 ideas is one call, at about $0.0001 an idea.
+- **What is kept**: `prompt_categorized` holds one row per prompt read — its ref (`idea:<id>`), its node, the choice's
+  confidence, the `fits` probability and when: that is also what keeps a prompt from being read twice. Never the text, not
+  even clipped. Its rows go after 30 days (its day's counts are already written); the day's counts in
+  `prompt_category_days` are kept. A node the model names that the graph doesn't have is `other`, never a node made up
+  from its words.
+- **What is not read yet**: `uncategorized` counts the ideas in the job's 7-day window that have no node: a backlog that
+  drains, not a history of failures. Builder conversations are read by their own cursor (`prompt_agents`), so one never
+  holds a round up.
+- **A missing node**: the `fits` probability under 0.5, or `other` winning, is the signal. Someone writes the node (a row
+  in `prompt_categories`, with its parent and a description that says what belongs in it) and the next round uses it;
+  nothing adds nodes on its own, so the graph's names stay ours. A node nothing should go in any more is retired
+  (`retired_at`), never deleted: its days' counts are why, and the database refuses the delete.
+- **The cap and the rounds**: every 15 minutes, on the node holding the `ops:categories` lease, the ideas not read yet
+  (at most 500 a round), and `PROMPT_CATEGORIES_MONTHLY_USD` ($5 by default) stops a round before a call could pass the
+  month's (in `ops_state` `prompt_category_spend`). A round that put anything in a node records `prompt_categories_run`,
+  and each call carries `actor: "ops:categories"` for camelRun's usage.
+- **Where it runs**: only with `PROMPT_CATEGORIES=on`, and only on production (`PUBLIC_URL` on bots.camelai.com). It is
+  off by default, at merge too: it reads people's words and spends money, so it goes out team-first
+  ([staged-rollouts.md](staged-rollouts.md)). Run one round by hand (`PROMPT_CATEGORIES=on` on one node), read
+  `scripts/ops.ts prompts`, then set the flag in the service's environment. A `PROMPT_CATEGORIES_MONTHLY_USD` that isn't
+  a number of dollars turns it off rather than leaving it uncapped (`prompt_categories_off` in the log says why).
+- **Its limit**: `bot_ideas` keeps 7 days (src/api/ideas.ts), so the graph is built from the last week's ideas. A round
+  that doesn't run for longer loses those ideas, not the counts already written. Builder conversations are not read yet:
+  `prompt_categorized.source` has `builder` for when a job reads them (they need camelRun's history read to say what is
+  new; qaml-ai/run's `after` cursor).
 
 ## The read-only ops token (OPS_READ_TOKEN)
 
