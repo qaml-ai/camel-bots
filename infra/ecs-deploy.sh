@@ -99,7 +99,8 @@ check_deployment() {
 }
 
 # Wait for each service's new deployment's tasks to be healthy in the target group, not for old ones to stop.
-tg=$(aws elbv2 describe-target-groups --names "$NAME" --query 'TargetGroups[0].TargetGroupArn' --output text)
+# Both services share one target group (infra/terraform/ecs.tf): ask a service which, as its name can change.
+tg=$(aws ecs describe-services --cluster "$CLUSTER" --services "${SERVICES[0]}" --query 'services[0].loadBalancers[0].targetGroupArn' --output text)
 deadline=$((SECONDS + 1800))
 for service in "${SERVICES[@]}"; do
   arn=${revision[$service]}

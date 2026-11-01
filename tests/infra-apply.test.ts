@@ -49,6 +49,7 @@ else if (tool === 'curl') {
     if (a[2].startsWith('s3://')) fs.writeFileSync(a[3], 'node_count = 1\ngateway_count = 1\n');
     else log('saved');
   } else if (action === 'secretsmanager list-secret-version-ids') console.log('fake-version');
+  else if (action === 'ecs describe-services' && arg('--query').includes('targetGroupArn')) console.log('arn:aws:elasticloadbalancing:us-west-2:904534089871:targetgroup/camel-bots/1');
   else if (action === 'ecs describe-services') {
     const service = arg('--services');
     if (arg('--query') === 'services[0].taskDefinition') {
@@ -81,7 +82,6 @@ else if (tool === 'curl') {
   } else if (action === 'ecs update-service') log('update ' + arg('--service'));
   else if (action === 'ecs list-tasks') console.log(a.includes('--service-name') ? 'None' : 'arn:aws:ecs:us-west-2:904534089871:task/camel-bots/new');
   else if (action === 'ecs describe-tasks') console.log('10.0.0.1');
-  else if (action === 'elbv2 describe-target-groups') console.log('arn:aws:elasticloadbalancing:us-west-2:904534089871:targetgroup/camel-bots/1');
   else if (action === 'elbv2 describe-target-health') console.log(arg('--query').includes('State!=') ? '' : '10.0.0.1');
   else fail();
 } else fail();

@@ -49,6 +49,7 @@ if (action === 'describe-images' || action === 'update-service') process.exit(0)
 if (action === 'describe-task-definition') console.log(JSON.stringify({taskDefinition: {family: arg('--task-definition'), containerDefinitions: [{name: 'camel-bots'}]}}));
 else if (action === 'register-task-definition') console.log('arn:aws:ecs:region:account:task-definition/' + JSON.parse(arg('--cli-input-json')).family + ':2');
 else if (action === 'list-tasks') console.log(a.includes('--service-name') ? 'old-' + arg('--service-name') : 'new-task');
+else if (action === 'describe-services' && arg('--query').includes('targetGroupArn')) console.log('target-group');
 else if (action === 'describe-services') {
   const outcome = process.env.DEPLOY_TEST_OUTCOME;
   const service = arg('--services');
@@ -64,7 +65,6 @@ else if (action === 'describe-services') {
   const state = failed ? 'FAILED' : outcome === 'completion' && n < 2 ? 'IN_PROGRESS' : 'COMPLETED';
   console.log((outcome === 'zero' ? 0 : 1) + ' ecs-svc/new arn:aws:ecs:region:account:task-definition/' + service + ':' + revision + ' ' + state);
 }
-else if (action === 'describe-target-groups') console.log('target-group');
 else if (action === 'describe-target-health') console.log(arg('--query').includes('State!=') ? '' : '10.0.0.1');
 else if (action === 'describe-tasks') {
   if (arg('--query').includes('executionStoppedAt')) {
