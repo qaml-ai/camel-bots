@@ -2,7 +2,7 @@
 // What people ask camel-builder for, in their own words: every person's first message to their builder, from camelRun's
 // history. For reading them by hand and analyzing them (scripts/builder-prompt-analysis.ts), not for a server job.
 //
-//   CAMELRUN_API_KEY=… scripts/builder-prompts.ts --out prompts.jsonl [--since 30d] [--limit 100] [--delay-ms 150]
+//   CAMELRUN_API_KEY=… scripts/builder-prompts.ts --out prompts.jsonl [--since 30d] [--limit 100] [--concurrency 4]
 //   CAMELRUN_API_KEY=… scripts/builder-prompts.ts --from-file prompts.jsonl --stats
 //
 // Lists the tenant's agents (GET /v1/agents), keeps camel-builder's (`camel-builder-…`), and reads each one's opening:
@@ -26,7 +26,8 @@ import { CamelRun } from "../src/app/camelrun.ts";
 import type { ListedAgent } from "../src/app/credits.ts";
 import { messageText, openingMessage } from "../src/ops/prompt-categories.ts";
 
-const BUILDER = /^camel-builder-[0-9a-f]{32}$/;
+/** A person's camel-builder agent: its key is `camel-builder-` and hex (not `camel-builder-pw_…`, a password's). */
+const BUILDER = /^camel-builder-[0-9a-f]{8,}$/;
 /** Messages asked for when opening an agent: a first page of whole turns is a handful, and 20 is plenty. */
 const TURN_MESSAGES = 20;
 
@@ -48,13 +49,6 @@ export function openingPrompt(entries: Array<{ index: number; message: any }>) {
 export { messageText };
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-/** A Retry-After (seconds or an HTTP date) in ms; undefined without one. */
-function retryAfter(header: string | null): number | undefined {
-  if (!header) return undefined;
-  const ms = /^\d+$/.test(header.trim()) ? Number(header) * 1000 : Date.parse(header) - Date.now();
-  return Number.isFinite(ms) ? Math.max(0, ms) : undefined;
-}
-
 /** `--stats`: what an exported file holds, by day and length, without printing a prompt. */
 function stats(path: string) {
   const rows = readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as OpeningPrompt);
@@ -81,7 +75,7 @@ async function main() {
   if (!out) { console.error("usage: scripts/builder-prompts.ts --out prompts.jsonl [--since 30d] [--limit N] [--delay-ms 150]"); process.exit(2); }
   if (!apiKey) { console.error("Set CAMELRUN_API_KEY (the tenant's key: it reads every builder's history)"); process.exit(2); }
 
-  const delay = Math.max(0, Number(flag("delay-ms") ?? 150) || 0);
+  const concurrency = Math.max(1, Math.min(16, Number(flag("concurrency") ?? 4) || 4));
   const limit = Number(flag("limit") ?? 0) || Infinity;
   const sinceAt = flag("since");
   const sinceMs = sinceAt ? Date.now() - parseWindow(sinceAt) : undefined;
@@ -97,30 +91,33 @@ async function main() {
   else { closeSync(openSync(out, "a", 0o600)); chmodSync(out, 0o600); }
 
   let read = 0, skipped = 0, failed = 0;
-  for (const agent of agents) {
-    if (read >= limit) break;
-    if (seen.has(agent.id)) { skipped++; continue; }
-    let page;
-    try {
-      // Forward from the start: `after: 0` is the first pages of the conversation, oldest first (camelRun #594).
-      page = await camelRun.history(agent.id, TURN_MESSAGES, AbortSignal.timeout(30_000), undefined, 0);
-    } catch (error) {
-      const status = (error as { status?: number }).status;
-      // A rate limit or an overloaded node: wait as it asks, then try this one again once.
-      if (status === 429 || status === 503) {
-        await sleep(retryAfter((error as { retryAfterMs?: number }).retryAfterMs !== undefined ? String(Math.round(((error as { retryAfterMs: number }).retryAfterMs) / 1000)) : null) ?? 5_000);
-        page = await camelRun.history(agent.id, TURN_MESSAGES, AbortSignal.timeout(30_000), undefined, 0).catch(() => null);
-        if (!page) { failed++; continue; }
-      } else { failed++; continue; }
+  // A pool of `concurrency` readers: one history read an agent, and camelRun answers several at once.
+  const queue = [...agents];
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      if (read >= limit) return;
+      if (seen.has(next.id)) { skipped++; continue; }
+      let page;
+      try {
+        // Forward from the start: `after: 0` is the first pages of the conversation, oldest first (camelRun #594).
+        page = await camelRun.history(next.id, TURN_MESSAGES, AbortSignal.timeout(30_000), undefined, 0);
+      } catch (error) {
+        const status = (error as { status?: number }).status;
+        // A rate limit or an overloaded node: wait as it asks, then try this one again once.
+        if (status === 429 || status === 503) {
+          await sleep((error as { retryAfterMs?: number }).retryAfterMs ?? 5_000);
+          page = await camelRun.history(next.id, TURN_MESSAGES, AbortSignal.timeout(30_000), undefined, 0).catch(() => null);
+          if (!page) { failed++; continue; }
+        } else { failed++; continue; }
+      }
+      if (!page) { skipped++; continue; }
+      const opening = openingPrompt(page.entries ?? []);
+      if (!opening) { skipped++; continue; }
+      if (sinceMs !== undefined && opening.at && Date.parse(opening.at) < sinceMs) { skipped++; continue; }
+      appendFileSync(out, `${JSON.stringify({ agent: next.id, at: opening.at, turns: opening.agentTurnsBefore, prompt: opening.prompt })}\n`);
+      read++;
     }
-    if (!page) { skipped++; continue; }
-    const opening = openingPrompt(page.entries ?? []);
-    if (!opening) { skipped++; if (delay) await sleep(delay); continue; }
-    if (sinceMs !== undefined && opening.at && Date.parse(opening.at) < sinceMs) { skipped++; if (delay) await sleep(delay); continue; }
-    appendFileSync(out, `${JSON.stringify({ agent: agent.id, at: opening.at, turns: opening.agentTurnsBefore, prompt: opening.prompt })}\n`);
-    read++;
-    if (delay) await sleep(delay);
-  }
+  }));
   console.log(`${read} written to ${out}; ${skipped} skipped (already in the file, no page, or no opening message), ${failed} failed to read; ${agents.length} builders listed`);
   console.log(`Next: CAMELRUN_API_KEY=… scripts/builder-prompt-analysis.ts --in ${out} --out analysis.json`);
 }
