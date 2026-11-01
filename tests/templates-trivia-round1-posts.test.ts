@@ -106,8 +106,8 @@ test("S3: a busy daily post is posted again; the day's row isn't left without it
     const panel = rig.lastMessageId(await rig.command("settings"));
     ok(await rig.click("core:s:set:trivia:dailyChannel", { messageId: panel, values: [IDS.levels] }));
     rig.refusals.set("send", SLOW);
-    const first = ok(await rig.alarm());
-    assert.ok(first.calls.some(call => call.method === "send"));
+    // Monday's results come a minute before that day's question, so at some hours the test runs they're the first alarm.
+    await fireUntil(rig, run => run.calls.some(call => call.method === "send"));
     assert.deepEqual(rig.query("select day, message_id from trivia_daily"), [{ day: 1, message_id: "" }]);
     assert.equal(dataOf(rig, "dpost").day, 1);
     rig.refusals.delete("send");
