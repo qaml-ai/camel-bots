@@ -76,8 +76,8 @@ test("a custom emoji reads as ctx.discord.react takes it", () => {
 test("a member joining or leaving reaches the bots in that server that ask for members; never the app itself", async () => {
   const joined = await routeMember(directory, APP_USER, "join", member());
   assert.deepEqual(joined.map(e => [e.bot, e.action, e.guild, e.channel, e.user, e.member]), [
-    ["ticket1", "join", GUILD, null, { id: ANA, name: "Ana", avatar: "https://cdn.discordapp.com/embed/avatars/0.png" }, { bot: false, joinedAt: Date.parse("2026-10-10T12:00:00.000Z") }],
-    ["rex1", "join", GUILD, null, { id: ANA, name: "Ana", avatar: "https://cdn.discordapp.com/embed/avatars/0.png" }, { bot: false, joinedAt: Date.parse("2026-10-10T12:00:00.000Z") }],
+    ["ticket1", "join", GUILD, null, { id: ANA, bot: false, name: "Ana", avatar: "https://cdn.discordapp.com/embed/avatars/0.png" }, { bot: false, joinedAt: Date.parse("2026-10-10T12:00:00.000Z") }],
+    ["rex1", "join", GUILD, null, { id: ANA, bot: false, name: "Ana", avatar: "https://cdn.discordapp.com/embed/avatars/0.png" }, { bot: false, joinedAt: Date.parse("2026-10-10T12:00:00.000Z") }],
   ]);
   const left = await routeMember(directory, APP_USER, "leave", { guild_id: GUILD, user: { id: "300000000000000002", username: "bo", bot: true } });
   assert.deepEqual(left.map(e => [e.action, e.member]).at(0), ["leave", { bot: true }]);
