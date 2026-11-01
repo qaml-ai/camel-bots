@@ -2,7 +2,8 @@
 // What people ask camel-builder for, in their own words: every person's first message to their builder, from camelRun's
 // history. For reading them by hand and analyzing them (scripts/builder-prompt-analysis.ts), not for a server job.
 //
-//   CAMELRUN_API_KEY=… scripts/builder-prompts.ts --out prompts.jsonl [--since 30d] [--limit 100] [--concurrency 4]
+//   CAMELRUN_API_KEY=… scripts/builder-prompts.ts --out prompts.jsonl [--since 30d] [--limit 100] [--delay-ms 400] \
+//     [--concurrency 1]
 //   CAMELRUN_API_KEY=… scripts/builder-prompts.ts --from-file prompts.jsonl --stats
 //
 // Lists the tenant's agents (GET /v1/agents), keeps camel-builder's (`camel-builder-…`), and reads each one's opening:
@@ -17,6 +18,10 @@
 //
 // CAMELRUN_URL changes the server (default https://run.camelai.com); the key is read from the environment, never
 // printed. A prompt is never printed either: the summary is counts, and the analysis script is what shows them.
+//
+// It is deliberately slow: one read at a time, 400 ms apart, because each is a history page camelRun serves from its
+// database (1,740 of them took production's agent-history reads into the red at four at once). --concurrency raises it
+// to at most 8; do that only with the database's load in view.
 //
 // The opening prompt may have come from a Discord DM to camelBot (`builder_daily.source = 'dm'`): those are a person's
 // words in Discord, so the export and anything made from it stay operator-only (docs/operations/builder-prompts.md).
@@ -72,10 +77,11 @@ async function main() {
     if (!existsSync(from)) { console.error(`no such file: ${from}`); process.exit(2); }
     return stats(from);
   }
-  if (!out) { console.error("usage: scripts/builder-prompts.ts --out prompts.jsonl [--since 30d] [--limit N] [--delay-ms 150]"); process.exit(2); }
+  if (!out) { console.error("usage: scripts/builder-prompts.ts --out prompts.jsonl [--since 30d] [--limit N] [--delay-ms 400] [--concurrency 1]"); process.exit(2); }
   if (!apiKey) { console.error("Set CAMELRUN_API_KEY (the tenant's key: it reads every builder's history)"); process.exit(2); }
 
-  const concurrency = Math.max(1, Math.min(16, Number(flag("concurrency") ?? 4) || 4));
+  const delay = Math.max(0, Number(flag("delay-ms") ?? 400) || 0);
+  const concurrency = Math.max(1, Math.min(8, Number(flag("concurrency") ?? 1) || 1));
   const limit = Number(flag("limit") ?? 0) || Infinity;
   const sinceAt = flag("since");
   const sinceMs = sinceAt ? Date.now() - parseWindow(sinceAt) : undefined;
@@ -91,7 +97,7 @@ async function main() {
   else { closeSync(openSync(out, "a", 0o600)); chmodSync(out, 0o600); }
 
   let read = 0, skipped = 0, failed = 0;
-  // A pool of `concurrency` readers: one history read an agent, and camelRun answers several at once.
+  // One read at a time by default, `delay` apart: each is a history page camelRun serves from its database.
   const queue = [...agents];
   await Promise.all(Array.from({ length: concurrency }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
@@ -116,6 +122,7 @@ async function main() {
       if (sinceMs !== undefined && opening.at && Date.parse(opening.at) < sinceMs) { skipped++; continue; }
       appendFileSync(out, `${JSON.stringify({ agent: next.id, at: opening.at, turns: opening.agentTurnsBefore, prompt: opening.prompt })}\n`);
       read++;
+      if (delay) await sleep(delay);
     }
   }));
   console.log(`${read} written to ${out}; ${skipped} skipped (already in the file, no page, or no opening message), ${failed} failed to read; ${agents.length} builders listed`);
