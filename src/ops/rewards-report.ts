@@ -8,7 +8,7 @@ export async function rewardsReport(db: Db, team: string[], days = 30, settings 
   const end = new Date(now); end.setUTCHours(0, 0, 0, 0); end.setUTCDate(end.getUTCDate() + 1);
   const start = new Date(end); start.setUTCDate(start.getUTCDate() - days);
   const month = now.toISOString().slice(0, 7) + "-01";
-  const [daily, budget, waiting, top, person] = await Promise.all([
+  const [daily, budget, waiting, top, person, touches, makers] = await Promise.all([
     db.query(`with events as (
       select user_id, kind, credits, earned_at as at, 'earned' as state from credit_rewards where earned_at >= $2 and earned_at < $3
       union all select user_id, kind, credits, granted_at, 'paid' from credit_rewards where granted_at >= $2 and granted_at < $3
@@ -29,11 +29,21 @@ export async function rewardsReport(db: Db, team: string[], days = 30, settings 
     select * from ranked where rank <= 20 order by team, rank`, [team, `${month}T00:00:00Z`, end]),
     user ? db.query(`select key, kind, subject, name, bot, credits, earned_at, month::text, granted_at, notified_at
       from credit_rewards where user_id = $1 order by earned_at desc, key desc`, [user]) : null,
+    db.query("select count(*)::int as n from reward_touches"),
+    db.query(`select to_char(u.created_at at time zone 'utc', 'YYYY-MM-DD') as day, ${TEAM_SQL("u.id")} as team,
+      count(*)::int as total, count(*) filter (where t.person is not null or r.key is not null)::int as touched
+      from users u left join reward_touches t on t.person = encode(sha256(('reward-touch-v1:' || u.id)::bytea), 'hex')
+        and t.at <= u.created_at and t.owner <> u.id
+      left join credit_rewards r on r.key = 'maker:' || encode(sha256(('reward-touch-v1:' || u.id)::bytea), 'hex')
+      where u.created_at >= $2 and u.created_at < $3
+        and exists(select 1 from app_bots b join bot_versions v using(bot) where b.owner = u.id)
+      group by 1,2`, [team, start, end]),
   ]);
-  const kinds = [...new Set(["person", "server", ...daily.rows.map(row => row.kind as string)])];
+  const kinds = [...new Set(["person", "server", "maker", "friend_bot", "code", ...daily.rows.map(row => row.kind as string)])];
   const byKind = () => Object.fromEntries(kinds.map(kind => [kind, empty()]));
-  const rows = Array.from({ length: days }, (_, i) => ({ day: new Date(start.getTime() + i * 86_400_000).toISOString().slice(0, 10), kinds: byKind(), team: byKind() }));
-  const summary = { kinds: byKind(), team: byKind() };
+  const makerCounts = () => ({ new_makers: 0, touched_makers: 0, team_new_makers: 0, team_touched_makers: 0 });
+  const rows = Array.from({ length: days }, (_, i) => ({ day: new Date(start.getTime() + i * 86_400_000).toISOString().slice(0, 10), kinds: byKind(), team: byKind(), ...makerCounts() }));
+  const summary = { kinds: byKind(), team: byKind(), ...makerCounts() };
   for (const event of daily.rows) {
     const row = rows.find(row => row.day === event.day)!;
     for (const bucket of [row, summary]) {
@@ -42,8 +52,15 @@ export async function rewardsReport(db: Db, team: string[], days = 30, settings 
       else { counts.paid += event.n; counts.paid_credits += event.credits; }
     }
   }
+  for (const event of makers.rows) {
+    const row = rows.find(row => row.day === event.day)!;
+    for (const bucket of [row, summary]) {
+      bucket[event.team ? "team_new_makers" : "new_makers"] += event.total;
+      bucket[event.team ? "team_touched_makers" : "touched_makers"] += event.touched;
+    }
+  }
   const emptyWaiting = { rewards: 0, credits: 0, unreserved_credits: 0, blocked_credits: 0, oldest_at: null };
-  return { days, rows, summary,
+  return { days, rows, summary, touches: touches.rows[0].n,
     month: { month, mode: settings.mode, reserved_credits: budget.rows[0].credits, budget_credits: settings.monthlyCredits },
     waiting: { ...emptyWaiting, ...waiting.rows.find(row => !row.team), team: { ...emptyWaiting, ...waiting.rows.find(row => row.team) } },
     top_earners: top.rows.filter(row => !row.team), team_top_earners: top.rows.filter(row => row.team),

@@ -199,7 +199,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
       where expired_at is not null and not clawed_back and ${sale()} and ${window("expired_at", "$2")} group by 1`, teamParams),
     db.query(`select ${day("spent_at")} as day, coalesce(sum(credits), 0)::int as credits from credit_spends
       where ${window("spent_at", "$2")} and ${outside("owner")} group by 1`, teamParams),
-    db.query(`select count(*)::int * 500 as credits from referrals r
+    db.query(`select coalesce(sum(r.credits),0)::int as credits from referrals r
       cross join lateral (values (r.friend_granted_at), (r.referrer_granted_at)) e(at)
       where ${window("e.at", "$2")} and not ${REFERRAL_TEAM_PAIR_SQL}`, teamParams),
     db.query(`select coalesce(sum(credits),0)::int as credits from credit_rewards

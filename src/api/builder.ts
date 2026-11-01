@@ -1,3 +1,4 @@
+import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type DefinitionInput, type EndUser, type Mount, type Tool, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
@@ -234,7 +235,7 @@ export const creditsNote = (applicationId: string, free: { builderUsd: number; b
   `- Free AI comes every UTC day: ${Math.round(creditsOfCostUsd(free.builderUsd))} credits of yours (about ${Math.max(1, Math.round(free.builderUsd / BUILDER_MESSAGE_USD))} messages) and ${Math.round(creditsOfCostUsd(free.botUsd))} credits for each of the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC.`,
   "- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out.",
   `- Credits are bought in Discord: the buy buttons camelBot shows in their DMs, or the store (${storeUrl(applicationId)}). On the web, the account menu (their avatar) has Buy credits. ${PRODUCT_CREDITS.pack1000.toLocaleString("en-US")} credits are $9.99; there are packs of ${PRODUCT_CREDITS.pack500} and ${PRODUCT_CREDITS.pack2500.toLocaleString("en-US")}, and a monthly plan.`,
-  ...(referrals ? ["- Anyone with a published bot can also invite friends: `/camel invite` in Discord, or Invite friends in the web's account menu. When a friend makes a new account with their link, both get 500 credits, for up to 10 friends a month."] : []),
+  ...(referrals ? [`- Anyone with a published bot can also invite friends: \`/camel invite\` in Discord, or Invite friends in the web's account menu. When a friend makes a new account with their link, both get ${REFERRAL_CREDITS} credits, for up to 10 friends a month.`] : []),
   `- Never promise free AI you can't give, or more of it. When they ask how to get more, say credits${referrals ? " (and invites); never promise credits for anything else" : ""}.`,
 ].join("\n");
 

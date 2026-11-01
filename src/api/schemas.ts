@@ -652,8 +652,8 @@ export const ReferralInvite = z.object({ referrer: z.object({ name: z.string() }
 export const Referrals = z.object({
   enabled: z.boolean(), eligible: z.boolean(), link: z.string().nullable(), waiting: z.number().int(), thisMonth: z.number().int(),
   cap: z.literal(10), totalCredits: z.number().int(), resetsOn: z.string(), notifyReferrals: z.boolean(),
-  friends: z.array(z.object({ name: z.string(), status: z.enum(["pending", "granted", "waiting_budget", "capped", "expired"]) })),
-  invitedBy: z.object({ name: z.string(), credits: z.enum(["granted", "deferred", "waiting"]) }).nullable(),
+  friends: z.array(z.object({ name: z.string(), credits: z.number().int(), status: z.enum(["pending", "granted", "waiting_budget", "capped", "expired"]) })),
+  invitedBy: z.object({ name: z.string(), amount: z.number().int(), credits: z.enum(["granted", "deferred", "waiting"]) }).nullable(),
 }).meta({ id: "Referrals" });
 
 /** Credit totals are paid; waitingCredits is unpaid. thisMonth counts earnings, including unpaid, by UTC month. */
@@ -662,4 +662,10 @@ export const Rewards = z.object({
   people: z.object({ credits: z.number().int(), thisMonth: z.number().int(), cap: z.number().int(), earnedCredits: z.number().int() }),
   servers: z.object({ credits: z.number().int(), minMembers: z.number().int(), thisMonth: z.number().int(), cap: z.number().int(),
     earnedCredits: z.number().int(), recent: z.array(z.object({ name: z.string(), at: z.string() })) }),
+  makers: z.object({ credits: z.number().int(), thisMonth: z.number().int(), cap: z.number().int(), earnedCredits: z.number().int() }),
+  friendBots: z.object({ credits: z.number().int(), earnedCredits: z.number().int(), recent: z.array(z.object({ name: z.string(), at: z.string() })) }),
+  codes: z.object({ earnedCredits: z.number().int() }),
 }).meta({ id: "Rewards" });
+
+export const RedeemCode = z.object({ code: z.string() }).meta({ id: "RedeemCode" });
+export const RedeemedCode = z.object({ credits: z.number().int(), waiting: z.boolean() }).meta({ id: "RedeemedCode" });

@@ -42,7 +42,7 @@ export function ReferralsView({ data }: { data: Referrals }) {
       </div>
       {data.thisMonth >= data.cap ? <p>{copy.cap(referralDate(data.resetsOn))}</p> : null}
       {data.friends.length ? <ul className="divide-y divide-input">{data.friends.map((friend, index) =>
-        <li key={index} className="flex flex-wrap justify-between gap-2 py-3"><span>{friend.name}</span><span className="text-muted-foreground">{copy.statuses[friend.status]}</span></li>)}</ul> : <p>{copy.empty}</p>}
+        <li key={index} className="flex flex-wrap justify-between gap-2 py-3"><span>{friend.name}</span><span className="text-muted-foreground">{copy.statuses(friend.credits)[friend.status]}</span></li>)}</ul> : <p>{copy.empty}</p>}
     </>}
     <footer className="text-sm text-muted-foreground">{copy.footer}{" "}<a className="underline" href={REFERRAL_TERMS_URL} target="_blank" rel="noreferrer">{copy.terms}</a></footer>
   </main>;

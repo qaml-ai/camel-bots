@@ -24,10 +24,10 @@ export function mockPurchaseArrives(gives: number) {
   if (typeof window !== "undefined" && new URLSearchParams(window.location.search).has("mockBuyArrives")) credits += gives;
 }
 
-export function mockCredits(): MeResponse["credits"] {
-  if (mode === null) return undefined;
+export function mockCredits(earned = 0): MeResponse["credits"] {
+  if (mode === null && !earned) return undefined;
   return {
-    balance: credits,
+    balance: credits + earned,
     plan: mode === "plan" ? { left: 1250, renewsAt: "2026-11-30T00:00:00Z", endsAt: null } : null,
     store: STORE,
     products: Object.fromEntries(CREDIT_PRODUCTS.map((product, index) => [product, `${STORE}/100000000000000050${index + 1}`])) as Record<(typeof CREDIT_PRODUCTS)[number], string>,

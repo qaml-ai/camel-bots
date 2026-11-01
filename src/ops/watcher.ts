@@ -409,7 +409,7 @@ export async function referralSpike(db: Db, settings?: ReferralSettings, now = n
     db.query(`select referrer, count(*)::int as claims from referrals
       where claimed_at > $1::timestamptz - interval '24 hours' and claimed_at <= $1
       group by referrer having count(*) > $2 order by claims desc, referrer`, [now, THRESHOLDS.referralSpike.claims]),
-    db.query(`select (count(*) filter (where friend_month = $1) + count(*) filter (where referrer_month = $1))::int * 500 as credits
+    db.query(`select (coalesce(sum(credits) filter (where friend_month = $1),0) + coalesce(sum(credits) filter (where referrer_month = $1),0))::int as credits
       from referrals`, [month]),
   ]);
   const credits = reserved.rows[0].credits;

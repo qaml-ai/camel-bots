@@ -65,8 +65,8 @@ test("the rail gift puts the invite first and copying it says Copied", async ({ 
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { (window as unknown as { copiedInvite: string }).copiedInvite = text; } } });
   });
   await open(page, "&mockReferrals=on");
-  await page.getByRole("button", { name: "Get 500 free credits", exact: true }).click();
-  const invite = dialog(page).getByRole("region", { name: "Get 500 free credits", exact: true });
+  await page.getByRole("button", { name: "Get 200 free credits", exact: true }).click();
+  const invite = dialog(page).getByRole("region", { name: "Get 200 free credits", exact: true });
   const buying = dialog(page).getByRole("region", { name: "Buy credits", exact: true });
   await expect(invite).toBeVisible();
   await expect(buying).toBeVisible();
@@ -87,7 +87,7 @@ test("the invite announcement opens the invite and stays closed", async ({ page 
   await open(page, "&mockReferrals=on&mockAnnouncement=invite");
   await mochi(page);
   await page.getByRole("button", { name: "Get my link" }).click();
-  await expect(dialog(page).getByRole("region", { name: "Get 500 free credits", exact: true }).getByRole("button", { name: "Copy invite" })).toBeVisible();
+  await expect(dialog(page).getByRole("region", { name: "Get 200 free credits", exact: true }).getByRole("button", { name: "Copy invite" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Get my link" })).toHaveCount(0);
 });
@@ -118,7 +118,7 @@ test.describe("on a phone", () => {
     await open(page, "&mockOutOfAi&mockReferrals=on");
     await box(page).fill("@mochi add a command");
     await box(page).press("Enter");
-    const invite = dialog(page).getByRole("region", { name: "Get 500 free credits", exact: true });
+    const invite = dialog(page).getByRole("region", { name: "Get 200 free credits", exact: true });
     const buying = dialog(page).getByRole("region", { name: "Buy credits", exact: true });
     await expect(buying).toBeVisible();
     expect((await buying.boundingBox())!.y).toBeLessThan((await invite.boundingBox())!.y);

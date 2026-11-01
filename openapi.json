@@ -6,6 +6,44 @@
     "description": "Signed in with a session cookie (GET /auth/discord). Mutations need an X-Requested-With header. Errors are { error: { code, message } }."
   },
   "paths": {
+    "/api/rewards/redeem": {
+      "post": {
+        "summary": "Redeem a free-credit code; 10 attempts per signed-in user per minute",
+        "operationId": "postApiRewardsRedeem",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedeemCode"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedeemedCode"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/rewards": {
       "get": {
         "summary": "The signed-in user’s paid and waiting earned credits, monthly counts and recent servers",
@@ -8397,6 +8435,11 @@
                 "name": {
                   "type": "string"
                 },
+                "credits": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
                 "status": {
                   "type": "string",
                   "enum": [
@@ -8410,6 +8453,7 @@
               },
               "required": [
                 "name",
+                "credits",
                 "status"
               ]
             }
@@ -8420,6 +8464,11 @@
             "properties": {
               "name": {
                 "type": "string"
+              },
+              "amount": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
               },
               "credits": {
                 "type": "string",
@@ -8432,6 +8481,7 @@
             },
             "required": [
               "name",
+              "amount",
               "credits"
             ]
           }
@@ -8558,6 +8608,88 @@
               "earnedCredits",
               "recent"
             ]
+          },
+          "makers": {
+            "type": "object",
+            "properties": {
+              "credits": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "thisMonth": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "cap": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "earnedCredits": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "credits",
+              "thisMonth",
+              "cap",
+              "earnedCredits"
+            ]
+          },
+          "friendBots": {
+            "type": "object",
+            "properties": {
+              "credits": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "earnedCredits": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "recent": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "at"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "credits",
+              "earnedCredits",
+              "recent"
+            ]
+          },
+          "codes": {
+            "type": "object",
+            "properties": {
+              "earnedCredits": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "earnedCredits"
+            ]
           }
         },
         "required": [
@@ -8567,7 +8699,38 @@
           "waitingCredits",
           "resetsOn",
           "people",
-          "servers"
+          "servers",
+          "makers",
+          "friendBots",
+          "codes"
+        ]
+      },
+      "RedeemCode": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "RedeemedCode": {
+        "type": "object",
+        "properties": {
+          "credits": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "waiting": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "credits",
+          "waiting"
         ]
       }
     }

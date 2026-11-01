@@ -199,6 +199,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const team = new Set(config.ops?.team ?? []);
   /** Public invite lookups, per client per minute. */
   const referralLookups = new ClientLimit(30);
+  /** Code attempts, per signed-in user per minute. */
+  const rewardRedemptions = new ClientLimit(10);
   /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
   const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT);
   const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
@@ -757,7 +759,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.Rewards, { enabled: false, live: false, totalCredits: 0, waitingCredits: 0,
       resetsOn: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10),
       people: { ...REWARDS.person, thisMonth: 0, earnedCredits: 0 },
-      servers: { ...REWARDS.server, thisMonth: 0, earnedCredits: 0, recent: [] } });
+      servers: { ...REWARDS.server, thisMonth: 0, earnedCredits: 0, recent: [] },
+      makers: { ...REWARDS.maker, thisMonth: 0, earnedCredits: 0 },
+      friendBots: { ...REWARDS.friend_bot, earnedCredits: 0, recent: [] }, codes: { earnedCredits: 0 } });
+  });
+  route("POST", "/api/rewards/redeem", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!rewardRedemptions.take(user.id)) throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    if (!config.rewards?.covered(user.id)) throw new ApiError(404, "not_found", "Rewards are not available.");
+    const { code } = await body(request, S.RedeemCode);
+    return ok(S.RedeemedCode, await config.rewards.redeem(user.id, code));
   });
   route("GET", "/api/referrals", async (_request, _params, context) => {
     const { user } = signedIn(context);
@@ -1331,6 +1342,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
+  { method: "POST", path: "/api/rewards/redeem", summary: "Redeem a free-credit code; 10 attempts per signed-in user per minute", body: S.RedeemCode, response: S.RedeemedCode },
   { method: "GET", path: "/api/rewards", summary: "The signed-in user’s paid and waiting earned credits, monthly counts and recent servers", response: S.Rewards },
   { method: "GET", path: "/api/referrals", summary: "The signed-in user's referral link, counts and display names", response: S.Referrals },
   { method: "GET", path: "/api/referrals/invite/{code}", summary: "Public invite lookup; 404 for an unknown, disabled or inactive link; 429 past 30 requests per client per minute", response: S.ReferralInvite },

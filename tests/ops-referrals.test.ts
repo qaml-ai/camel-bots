@@ -24,7 +24,7 @@ async function referral(db: Db, friend: string, referrer = "owner", fields: Reco
 test("UTC buckets count grants, capped, void, refusals and completed refunds; team pairs stay apart", async () => {
   const db = await world();
   await referral(db, "paid", "owner", { state: "granted", friend_granted_at: "2026-10-27T23:59:00-01:00", referrer_granted_at: "2026-10-29T10:00Z", friend_month: "2026-10-01", referrer_month: "2026-10-01" });
-  await referral(db, "capped", "owner", { state: "capped", claimed_at: "2026-10-28T10:00Z", friend_granted_at: "2026-10-28T10:00Z", friend_month: "2026-10-01" });
+  await referral(db, "capped", "owner", { credits: 200, state: "capped", claimed_at: "2026-10-28T10:00Z", friend_granted_at: "2026-10-28T10:00Z", friend_month: "2026-10-01" });
   await referral(db, "void", "owner", { state: "void", friend_granted_at: "2026-10-27T12:00Z", friend_month: "2026-10-01", voided_at: "2026-10-29T10:00Z", friend_refunded_at: "2026-10-29T10:00Z", friend_refund_amount: 2_501_000, referrer_refund_amount: 5_000_000 });
   await referral(db, "teamfriend", "teammate", { friend_granted_at: "2026-10-29T10:00Z", friend_month: "2026-10-01" });
   await db.query("insert into referral_codes(user_id,code,created_at) values('owner','CODE2345','2026-10-27T00:00Z'),('teammate','TEAM2345','2026-10-28T10:00Z')");
@@ -39,9 +39,9 @@ test("UTC buckets count grants, capped, void, refusals and completed refunds; te
   assert.equal(b.claims, 1); assert.equal(b.friend_grants, 2, "the -01:00 grant is the 28th in UTC"); assert.equal(b.capped, 1);
   assert.deepEqual(b.refused_by_reason, { same_email: 1 }); assert.deepEqual(b.team.refused_by_reason, { self: 1 });
   assert.equal(c.referrer_grants, 1); assert.equal(c.void, 1);
-  assert.equal(report.summary.credits_granted, 2000); assert.equal(report.summary.credits_refunded, 250);
+  assert.equal(report.summary.credits_granted, 1700); assert.equal(report.summary.credits_refunded, 250);
   assert.equal(report.summary.team.claims, 1); assert.equal(report.summary.team.credits_granted, 500);
-  assert.equal(report.month.reserved_credits, 2500, "includes team and void reservations");
+  assert.equal(report.month.reserved_credits, 2200, "includes team and void reservations");
   assert.equal(report.month.budget_credits, 10000);
 });
 

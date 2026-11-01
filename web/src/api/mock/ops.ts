@@ -1,3 +1,4 @@
+import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import type { Api } from "../contract";
 import {
   ApiError, type OpsActiveDay, type OpsBlocker, type OpsBlockerDay, type OpsBlockers, type OpsBot, type OpsBotCohort, type OpsBotInsight, type OpsBotInsights, type OpsCohort, type OpsDay,
@@ -838,7 +839,7 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
     row.buyers = Math.max(row.buyers, 0);
     row.first_buyers = Math.round(row.buyers * (0.8 - week * 0.08));
     row.made_with_credits = draw() > 0.5 ? 100 * (1 + Math.floor(draw() * 2)) : 0;
-    const invited = (at - launch) % 3 === 0 ? 1000 : 0;
+    const invited = (at - launch) % 3 === 0 ? 2 * REFERRAL_CREDITS : 0;
     if (at >= start) inviteCredits += invited;
     const granted = invited + row.pack500 * 500 + row.pack1000 * 1050 + row.pack2500 * 2650 + (row.plan_new + row.plan_renewed) * 1250;
     // Credits pay for a part of the day's AI bill, growing as more people hold them (at cost +75%: 175 credits a dollar).

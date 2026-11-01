@@ -5,7 +5,7 @@ create table credit_rewards (
   kind text not null,
   subject text not null,
   name text,
-  bot text not null,
+  bot text,
   credits integer not null check (credits > 0),
   earned_at timestamptz not null,
   month date,
@@ -27,3 +27,24 @@ alter table users add column rewards_blocked_at timestamptz, add column rewards_
 alter table bot_events add column user_is_person boolean;
 -- The scan asks for the greatest count across apps, by guild (the existing primary key starts with app).
 create index app_guilds_guild on app_guilds(guild);
+
+-- A last use before signup, with no raw Discord member id. Attribution survives bot deletion.
+create table reward_touches (
+  person text primary key,
+  owner text not null references users(id) on delete cascade,
+  bot text not null,
+  at timestamptz not null
+);
+create index reward_touches_at on reward_touches(at);
+create table reward_codes (
+  code text primary key check (code = upper(code)),
+  credits integer not null check (credits > 0),
+  max_uses integer not null check (max_uses > 0),
+  expires_at timestamptz not null,
+  note text,
+  created_at timestamptz not null default now(),
+  disabled_at timestamptz
+);
+create index credit_rewards_code on credit_rewards(subject) where kind = 'code';
+-- Existing promises stay 500. New claims explicitly insert the current amount.
+alter table referrals add column credits integer not null default 500 check (credits > 0);

@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/rewards/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redeem a free-credit code; 10 attempts per signed-in user per minute */
+        post: operations["postApiRewardsRedeem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/rewards": {
         parameters: {
             query?: never;
@@ -2739,11 +2756,13 @@ export interface components {
             notifyReferrals: boolean;
             friends: {
                 name: string;
+                credits: number;
                 /** @enum {string} */
                 status: "pending" | "granted" | "waiting_budget" | "capped" | "expired";
             }[];
             invitedBy: {
                 name: string;
+                amount: number;
                 /** @enum {string} */
                 credits: "granted" | "deferred" | "waiting";
             } | null;
@@ -2771,6 +2790,30 @@ export interface components {
                     at: string;
                 }[];
             };
+            makers: {
+                credits: number;
+                thisMonth: number;
+                cap: number;
+                earnedCredits: number;
+            };
+            friendBots: {
+                credits: number;
+                earnedCredits: number;
+                recent: {
+                    name: string;
+                    at: string;
+                }[];
+            };
+            codes: {
+                earnedCredits: number;
+            };
+        };
+        RedeemCode: {
+            code: string;
+        };
+        RedeemedCode: {
+            credits: number;
+            waiting: boolean;
         };
     };
     responses: never;
@@ -2781,6 +2824,39 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    postApiRewardsRedeem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedeemCode"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RedeemedCode"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiRewards: {
         parameters: {
             query?: never;

@@ -212,3 +212,10 @@ export function useRewards(wanted = true) {
   const me = useMe();
   return useQuery({ queryKey: ["rewards", me.data?.id], queryFn: () => api.rewards(), enabled: !!me.data?.rewards && wanted, staleTime: 30_000 });
 }
+
+export function useRedeemCode() {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: (code: string) => api.redeemCode(code), onSuccess: async () => {
+    await Promise.all([client.invalidateQueries({ queryKey: keys.me }), client.invalidateQueries({ queryKey: ["rewards"] })]);
+  } });
+}

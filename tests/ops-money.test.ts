@@ -280,7 +280,10 @@ test("invite spend can exceed sales kept: margin uses money, and grants count ea
   assert.equal(report.summary.paid.margin_usd, -1.06);
   assert.equal(report.summary.paid.margin_usd, Math.round((report.summary.kept_usd - report.summary.paid.cost_usd) * 100) / 100);
   assert.equal(report.summary.paid.invite_credits, 1000);
-  assert.equal((await moneyReport(db, team, 1)).summary.paid.invite_credits, 500, "each side counts on its own grant's day");
+  // A current claim can coexist with old 500-credit grants in the same report.
+  await db.query("update referrals set state='granted',credits=200,friend_granted_at=now(),referrer_granted_at=now() where friend=$1", [GIL]);
+  assert.equal((await moneyReport(db, team, 7)).summary.paid.invite_credits, 1400);
+  assert.equal((await moneyReport(db, team, 1)).summary.paid.invite_credits, 900, "each side counts on its own grant's day");
 });
 
 test("the paywall funnel counts people and trigger events, first shown to purchase within seven days, without team or tests", async () => {
@@ -317,10 +320,13 @@ test("earned credits are paid rewards outside the team, separate from invite cre
   await db.query(`insert into credit_rewards(key,user_id,kind,subject,bot,credits,earned_at,granted_at) values
     ('person', $1, 'person','hash','gone',10,${ago(10)},now()),
     ('server', $1, 'server','guild','gone',50,now(),now()),
+    ('maker', $1, 'maker','maker-hash','gone',50,now(),now()),
+    ('friend_bot', $1, 'friend_bot','friend','gone',50,now(),now()),
+    ('code', $1, 'code','CAMEL50',null,50,now(),now()),
     ('waiting', $1, 'person','hash2','gone',10,now(),null),
     ('old', $1, 'person','hash3','gone',10,${ago(10)},${ago(8)}),
     ('team', $2, 'person','hash4','gone',10,now(),now()),
     ('operator', 'pw_rewards', 'person','hash5','gone',10,now(),now())`, [ANA, TEAM]);
   const { summary } = await moneyReport(db, team, 7);
-  assert.equal(summary.paid.earned_credits, 60); assert.equal(summary.paid.invite_credits, 0); assert.equal(summary.gross_usd, 0);
+  assert.equal(summary.paid.earned_credits, 210); assert.equal(summary.paid.invite_credits, 0); assert.equal(summary.gross_usd, 0);
 });

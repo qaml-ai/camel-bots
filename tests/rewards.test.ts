@@ -1,7 +1,10 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { Rewards, rewardPerson, REWARDS_SCAN_SQL, type RewardsOptions } from "../src/app/rewards.ts";
+import { Rewards, rewardPerson, rewardTouch, REWARDS_SCAN_SQL, type RewardsOptions } from "../src/app/rewards.ts";
+import { createApi, type ApiConfig } from "../src/api/api.ts";
+import { ApiError } from "../src/api/http.ts";
+import { Referrals } from "../src/app/referrals.ts";
 import { DEFAULT_REWARDS, REWARDS } from "../src/shared/rewards.ts";
 import { eventPerson } from "../src/app/dispatcher.ts";
 import { person } from "../src/discord/api.ts";
@@ -29,7 +32,7 @@ const balance = (user: string) => camelRun.endUser(user).balance / microOfCredit
 const grants = (user: string) => camelRun.endUser(user).ledger.filter(entry => entry.kind === "grant");
 const ledger = async () => (await db.query("select * from credit_rewards order by earned_at, key")).rows;
 beforeEach(async () => {
-  await db.query("truncate credit_rewards_cursor, credit_rewards, bot_events, app_guilds, discord_guilds, app_bots, bot_versions, users, ops_events cascade");
+  await db.query("truncate reward_codes, reward_touches, credit_rewards_cursor, credit_rewards, bot_events, app_guilds, discord_guilds, app_bots, bot_versions, users, ops_events cascade");
   takeLimitHits();
 });
 async function owner() {
@@ -223,6 +226,7 @@ test("summary has paid totals, waiting credits, earning-month counts, publicatio
   const summary = await f.service.summary(f.user);
   assert.deepEqual({ ...summary, servers: { ...summary.servers, recent: [] } }, {
     enabled: true, live: true, totalCredits: 10, waitingCredits: 50, resetsOn: "2026-12-01",
+    makers: { ...REWARDS.maker, thisMonth: 0, earnedCredits: 0 }, friendBots: { ...REWARDS.friend_bot, earnedCredits: 0, recent: [] }, codes: { earnedCredits: 0 },
     people: { ...REWARDS.person, thisMonth: 1, earnedCredits: 10 }, servers: { ...REWARDS.server, thisMonth: 1, earnedCredits: 0, recent: [] },
   });
   assert.equal(summary.servers.recent[0].name, "Drawing room");
@@ -302,4 +306,264 @@ test("reward_spike is a product signal above 80% or 1,000 credits, never at the 
   await db.query("update credit_rewards set credits=1001"); assert.equal((await rewardSpike(db, settings, START)).length, 1);
   assert.equal(CHECK_CLASS.reward_spike, "product_signal"); assert.equal(fixFor("reward_spike", null), "scripts/ops.ts rewards");
   assert.deepEqual(await rewardSpike({ query() { throw new Error("off queried"); } } as never, { ...settings, mode: "off" }), []);
+});
+
+async function signup(id: string, at = START) {
+  await db.query("insert into users(id,name,created_at) values($1,$1,$2)", [id, at]);
+}
+const touches = async () => (await db.query("select * from reward_touches order by at")).rows;
+const ofKind = async (kind: string) => (await ledger()).filter(row => row.kind === kind);
+async function code(name = "CAMEL50", uses = 1000) {
+  await db.query("insert into reward_codes(code,credits,max_uses,expires_at) values($1,50,$2,$3)", [name, uses, new Date(START.getTime() + DAY)]);
+}
+const refuses = (action: Promise<unknown>, status: number, code: string) => assert.rejects(action,
+  error => error instanceof ApiError && error.status === status && error.code === code);
+
+async function referral(friend: string, referrer: string, state = "granted") {
+  await db.query(`insert into referral_codes(user_id,code) values($1,$1) on conflict do nothing`, [referrer]);
+  await db.query(`insert into referrals(friend,referrer,code,state,claimed_at,friend_deferred) values($1,$2,$2,$3,$4,false)`,
+    [friend, referrer, state, new Date("2026-10-01T00:00:00Z")]);
+}
+
+test("a touch then signup then publication pays the owner once, with a full hash and no maker name", async () => {
+  const f = await fixture(), person = (await f.use())!;
+  await f.service.round();
+  const touch = (await touches())[0];
+  assert.equal(touch.person, rewardTouch(person)); assert.equal(touch.person.length, 64);
+  assert.ok(!JSON.stringify(touch).includes(person));
+  await signup(person); await f.service.round(); assert.equal((await ofKind("maker")).length, 0);
+  await bot(person);
+  await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
+  await bot(person); await f.service.round();
+  const rows = await ofKind("maker");
+  assert.equal(rows.length, 1); assert.equal(balance(f.user), 60);
+  assert.equal(rows[0].key, `maker:${rewardTouch(person)}`); assert.equal(rows[0].name, null);
+  assert.equal(rows[0].bot, f.bot); assert.equal(rows[0].credits, 50);
+  assert.deepEqual((await f.service.summary(f.user)).makers, { ...REWARDS.maker, thisMonth: 1, earnedCredits: 50 });
+  const report = await rewardsReport(db, [], 30, f.service.options, undefined, START);
+  assert.equal(report.touches, 1); assert.equal(report.summary.touched_makers, 1);
+  assert.ok(report.summary.new_makers >= 1);
+  assert.equal(report.rows.at(-1)!.touched_makers, 1);
+});
+
+test("accounts make no touch, post-signup touches do not qualify, and publishing alone earns no maker reward", async () => {
+  const f = await fixture(), existing = await owner();
+  await f.use({ person: existing }); await f.service.round(); assert.equal((await touches()).length, 0);
+  await bot(existing);
+  const late = snowflake(); await signup(late); await bot(late);
+  await db.query("insert into reward_touches(person,owner,bot,at) values($1,$2,$3,$4)", [rewardTouch(late), f.user, f.bot, new Date(START.getTime() + 1)]);
+  await f.service.round(); assert.equal((await ofKind("maker")).length, 0);
+});
+
+test("the newest pre-signup touch wins across owners; older events and post-signup use cannot change it", async () => {
+  const f = await fixture(), other = await owner(), otherBot = await bot(other), person = snowflake();
+  await f.use({ person, at: new Date(START.getTime() - 300_000) });
+  await f.use({ person, bot: otherBot, at: new Date(START.getTime() - 120_000) });
+  await f.use({ person, at: new Date(START.getTime() - 240_000) });
+  await f.service.round(); assert.equal((await touches())[0].owner, other);
+  await signup(person); await bot(person);
+  f.time(new Date(START.getTime() + 300_000)); await f.use({ person }); await f.service.round();
+  assert.equal((await touches())[0].owner, other);
+  assert.equal((await ofKind("maker")).length, 1); assert.equal((await ofKind("maker"))[0].user_id, other);
+  assert.equal(balance(f.user), 10); assert.equal(balance(other), 60);
+});
+
+test("touches expire after 30 days, including while off; stale scanned events cannot recreate them", async () => {
+  const f = await fixture(), person = (await f.use())!;
+  await f.service.round(); assert.equal((await touches()).length, 1);
+  f.time(new Date(START.getTime() + 31 * DAY));
+  await f.use({ person, at: new Date(START.getTime() - 120_000) }); await f.service.round();
+  assert.equal((await touches()).length, 0);
+  await db.query("insert into reward_touches(person,owner,bot,at) values('old',$1,$2,$3)", [f.user, f.bot, START]);
+  f.service.options.mode = "off"; await f.service.round(); assert.equal((await touches()).length, 0);
+});
+
+test("maker cap is 50 per owner by earning month, including unpaid; a later round can earn after reset", async () => {
+  const f = await fixture({ monthlyCredits: 1 });
+  for (let i = 0; i < 51; i++) {
+    const person = snowflake(); await signup(person); await bot(person);
+    await db.query("insert into reward_touches(person,owner,bot,at) values($1,$2,$3,$4)", [rewardTouch(person), f.user, f.bot, START]);
+  }
+  await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
+  assert.equal((await ofKind("maker")).length, 50); assert.equal(balance(f.user), 0);
+  assert.ok(takeLimitHits().some(hit => hit.limit === "reward_makers"));
+  f.time(new Date("2026-12-01T00:00:00Z")); await f.service.round();
+  assert.equal((await ofKind("maker")).length, 51);
+  assert.equal((await f.service.summary(f.user)).makers.thisMonth, 1);
+});
+
+test("friend publication pays both sides once, includes old and capped referrals, excludes void, and keeps bonuses after void", async () => {
+  const f = await fixture(), friend = await owner(), firstBot = await bot(friend);
+  await referral(friend, f.user, "capped");
+  await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
+  await bot(friend); await f.service.round();
+  assert.equal(balance(friend), 50); assert.equal(balance(f.user), 50);
+  const rows = await ofKind("friend_bot"); assert.equal(rows.length, 2);
+  assert.ok(rows.every(row => row.bot === firstBot));
+  assert.equal(rows.find(row => row.user_id === friend)?.name, f.user);
+  assert.equal(rows.find(row => row.user_id === f.user)?.name, friend);
+  const summary = await f.service.summary(f.user);
+  assert.equal(summary.friendBots.earnedCredits, 50); assert.equal(summary.friendBots.recent[0].name, friend);
+  assert.equal((await f.service.summary(friend)).friendBots.recent.length, 0);
+  const referrals = new Referrals({ db, credits, mode: "on", team: [], monthlyUsd: 100 });
+  await referrals.void(friend, "operator requested"); await f.service.round();
+  assert.equal(balance(friend), 50); assert.equal(balance(f.user), 50);
+  const voided = await owner(); await bot(voided); await referral(voided, f.user, "void");
+  await f.service.round(); assert.equal(balance(voided), 0);
+});
+
+test("friend bonus coverage and blocking apply to each recipient, and both sides share the program budget", async () => {
+  const f = await fixture({ mode: "team", monthlyCredits: 50 }), friend = await owner();
+  f.service.options.team = [f.user]; await bot(friend); await referral(friend, f.user);
+  await db.query("update users set rewards_blocked_at=now() where id=$1", [f.user]);
+  await f.service.round(); assert.equal((await ledger()).length, 0);
+  await db.query("update users set rewards_blocked_at=null where id=$1", [f.user]);
+  await f.service.round(); assert.equal(balance(f.user), 50); assert.equal(balance(friend), 0);
+  f.service.options.mode = "on"; await f.service.round();
+  assert.equal((await ofKind("friend_bot")).length, 2); assert.equal(balance(friend), 0);
+  f.time(new Date("2026-12-01T00:00:00Z")); await f.service.round(); assert.equal(balance(friend), 50);
+});
+
+test("codes normalize, pay before answering, mark notified without a bot, and refuse repeat or unknown codes", async () => {
+  const f = await fixture(); await code();
+  assert.deepEqual(await f.service.redeem(f.user, "  camel50 "), { credits: 50, waiting: false });
+  assert.equal(balance(f.user), 50);
+  const row = (await ledger())[0]; assert.equal(row.bot, null); assert.ok(row.notified_at);
+  assert.equal(row.key, `code:CAMEL50:${f.user}`);
+  assert.deepEqual((await f.service.summary(f.user)).codes, { earnedCredits: 50 });
+  await refuses(f.service.redeem(f.user, "CAMEL50"), 409, "already_redeemed");
+  await refuses(f.service.redeem(f.user, "wrong"), 404, "unknown_code");
+});
+
+test("expired and disabled codes refuse; blocked accounts and off or uncovered accounts cannot redeem", async () => {
+  const f = await fixture(); await code("EXPIRED"); await code("DISABLED"); await code();
+  await db.query("update reward_codes set expires_at=$1 where code='EXPIRED'", [START]);
+  await db.query("update reward_codes set disabled_at=now() where code='DISABLED'");
+  await refuses(f.service.redeem(f.user, "EXPIRED"), 410, "expired_code");
+  await refuses(f.service.redeem(f.user, "DISABLED"), 410, "expired_code");
+  await db.query("update users set rewards_blocked_at=now() where id=$1", [f.user]);
+  await refuses(f.service.redeem(f.user, "CAMEL50"), 403, "rewards_blocked");
+  for (const mode of ["off", "team"] as const) {
+    f.service.options.mode = mode; await refuses(f.service.redeem(f.user, "CAMEL50"), 404, "not_found");
+  }
+  assert.equal((await ledger()).length, 0);
+});
+
+test("two people racing for a code's final use get one grant and one code_used_up", async () => {
+  const f = await fixture(), other = await owner(); await code("LAST", 1);
+  const results = await Promise.allSettled([f.service.redeem(f.user, "LAST"), new Rewards(f.service.options).redeem(other, "LAST")]);
+  assert.equal(results.filter(row => row.status === "fulfilled").length, 1);
+  const failure = results.find(row => row.status === "rejected") as PromiseRejectedResult;
+  assert.equal(failure.reason.status, 409); assert.equal(failure.reason.code, "code_used_up");
+  assert.equal((await ofKind("code")).length, 1); assert.equal(balance(f.user) + balance(other), 50);
+});
+
+test("budget-full codes succeed waiting, consume a use, and cannot pass an older reward", async () => {
+  const f = await fixture({ monthlyCredits: 50 }); await code("LAST", 1);
+  await f.use({ guild: await guild() }); await f.service.round();
+  assert.deepEqual(await f.service.redeem(f.user, "LAST"), { credits: 50, waiting: true });
+  await refuses(f.service.redeem(await owner(), "LAST"), 409, "code_used_up");
+  f.time(new Date("2026-12-01T00:00:00Z")); await f.service.round(); assert.equal(balance(f.user), 60);
+  f.time(new Date("2027-01-01T00:00:00Z")); await f.service.round(); assert.equal(balance(f.user), 110);
+  assert.ok((await ofKind("code"))[0].notified_at);
+});
+
+test("a code grant with a lost response succeeds waiting and the round retries its reserved key once", async () => {
+  const local = new EndUserCredits(credits.options), grant = local.grant.bind(local);
+  let fail = true;
+  local.grant = async (...args) => { const result = await grant(...args); if (fail) { fail = false; throw new Error("lost response"); } return result; };
+  const f = await fixture({ credits: local }); await code();
+  assert.deepEqual(await f.service.redeem(f.user, "CAMEL50"), { credits: 50, waiting: true });
+  assert.equal(balance(f.user), 50);
+  await f.service.round(); await f.service.round();
+  assert.equal(balance(f.user), 50); assert.equal(grants(f.user).length, 1); assert.ok((await ledger())[0].notified_at);
+});
+
+function rewardsApi(service?: Rewards) {
+  let user: string | null = null;
+  const handle = createApi({ auth: { session: async () => user ? { user: { id: user, name: user } } : null },
+    bots: {}, ideas: {}, directory: {}, rewards: service, publicUrl: "https://bots.example", discord: { clientId: "1", clientSecret: "test" },
+  } as unknown as ApiConfig);
+  return { signIn: (id: string | null) => { user = id; }, call: async (path: string, code?: unknown) => (await handle(new Request(`https://bots.example${path}`, {
+    method: code === undefined ? "GET" : "POST", ...(code === undefined ? {} : { body: JSON.stringify({ code }), headers: { "x-requested-with": "fetch" } }),
+  })))! };
+}
+
+test("redeem API needs sign-in; every attempt counts toward ten per user per minute, with the usual 429 shape", async () => {
+  const f = await fixture(), api = rewardsApi(f.service);
+  assert.equal((await api.call("/api/rewards/redeem", "wrong")).status, 401);
+  api.signIn(f.user);
+  const originalNow = Date.now; Date.now = () => START.getTime();
+  try {
+    for (let i = 0; i < 10; i++) assert.equal((await api.call("/api/rewards/redeem", "wrong")).status, 404);
+    const limited = await api.call("/api/rewards/redeem", "wrong");
+    assert.equal(limited.status, 429);
+    const { error } = await limited.json(); assert.equal(error.code, "rate_limited");
+    assert.equal(limited.headers.get("retry-after"), String(error.retryAfter)); assert.ok(error.retryAfter > 0);
+    api.signIn(await owner()); assert.equal((await api.call("/api/rewards/redeem", "wrong")).status, 404);
+  } finally { Date.now = originalNow; }
+});
+
+test("rewards API includes new fields even without a service; redeem returns credits and waiting", async () => {
+  const f = await fixture(); await code();
+  for (const service of [f.service, undefined]) {
+    const api = rewardsApi(service); api.signIn(f.user);
+    const response = await api.call("/api/rewards"); assert.equal(response.status, 200);
+    const summary = await response.json();
+    assert.deepEqual(summary.makers, { ...REWARDS.maker, thisMonth: 0, earnedCredits: 0 });
+    assert.deepEqual(summary.friendBots, { ...REWARDS.friend_bot, earnedCredits: 0, recent: [] });
+    assert.deepEqual(summary.codes, { earnedCredits: 0 });
+    const redeemed = await api.call("/api/rewards/redeem", "CAMEL50");
+    assert.equal(redeemed.status, service ? 200 : 404);
+    if (service) assert.deepEqual(await redeemed.json(), { credits: 50, waiting: false });
+  }
+});
+
+test("maker and friend bonuses notify once at once without changing the weekly clock; codes never enter weekly totals", async () => {
+  const sent: { user: string; text: string }[] = [];
+  const f = await fixture({ notices: { publicUrl: "https://bots.example", dm: async (user, text) => { sent.push({ user, text }); } } });
+  const maker = (await f.use())!; await f.service.round(); assert.equal(sent.length, 1);
+  await f.use(); await f.service.round(); // weekly ten credits wait
+  await signup(maker); await bot(maker); await referral(maker, f.user); await code();
+  await f.service.redeem(f.user, "CAMEL50");
+  f.time(new Date(START.getTime() + DAY));
+  await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
+  assert.equal(sent.length, 4); // initial person, maker, and one bonus per side
+  assert.equal((await db.query("select rewards_notified_at from users where id=$1", [f.user])).rows[0].rewards_notified_at.toISOString(), START.toISOString());
+  assert.equal((await db.query("select rewards_notified_at from users where id=$1", [maker])).rows[0].rewards_notified_at, null);
+  await f.service.round(); assert.equal(sent.length, 4);
+  f.time(new Date(START.getTime() + 7 * DAY)); await f.service.round();
+  assert.equal(sent.length, 5); assert.match(sent.at(-1)!.text, /10 more free credits/);
+});
+
+test("immediate notices claim before a failed DM and mark opted-out recipients without a backlog", async () => {
+  let sent = 0;
+  const f = await fixture({ notices: { publicUrl: "https://bots.example", dm: async () => { sent++; throw new Error("DM closed"); } } });
+  const friend = await owner(); await bot(friend); await referral(friend, f.user);
+  await db.query("update users set notify_referrals=false where id=$1", [friend]);
+  await f.service.round(); await f.service.round(); assert.equal(sent, 1);
+  assert.ok((await ledger()).every(row => row.notified_at));
+  await db.query("update users set notify_referrals=true where id=$1", [friend]);
+  await f.service.round(); assert.equal(sent, 1);
+});
+
+test("ops codes require the operator token, use defaults, list uses, disable, and record writes", async () => {
+  const f = await fixture(), handle = opsHandler({ db, token: "test-operator" });
+  const call = async (action: string, data?: object, authorized = true) => (await handle(new Request(`https://bots.example/ops/reward/code/${action}`, {
+    method: data ? "POST" : "GET", headers: authorized ? { authorization: "Bearer test-operator" } : {}, ...(data ? { body: JSON.stringify(data) } : {}),
+  })))!;
+  assert.equal((await call("new", { code: " camel50 " }, false)).status, 401);
+  const created = await call("new", { code: " camel50 ", note: "November" }); assert.equal(created.status, 200);
+  const value = await created.json(); assert.equal(value.code, "CAMEL50"); assert.equal(value.credits, REWARDS.code.credits);
+  assert.equal(value.max_uses, REWARDS.code.uses);
+  assert.ok(Math.abs(new Date(value.expires_at).getTime() - Date.now() - REWARDS.code.days * DAY) < 5000);
+  // Keep the code live under this service's fixed test clock.
+  await db.query("update reward_codes set expires_at=$1", [new Date(START.getTime() + DAY)]);
+  await f.service.redeem(f.user, "CAMEL50");
+  assert.equal((await (await call("list")).json()).codes[0].uses, 1);
+  assert.equal((await call("new", { code: "CAMEL50" })).status, 409);
+  assert.equal((await call("disable", { code: "camel50" })).status, 200);
+  await refuses(f.service.redeem(await owner(), "CAMEL50"), 410, "expired_code");
+  const events = (await db.query("select kind from ops_events where kind like 'reward_code_%' order by id")).rows;
+  assert.deepEqual(events.map(row => row.kind), ["reward_code_created", "reward_code_disabled"]);
 });

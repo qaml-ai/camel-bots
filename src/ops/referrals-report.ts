@@ -11,7 +11,7 @@ import { TEAM_SQL } from "./queries.ts";
 export interface ReferralSettings { mode: ReferralMode; monthlyUsd: number }
 export const DEFAULT_REFERRALS: ReferralSettings = { mode: "off", monthlyUsd: 10_000 };
 interface ReferralDetail {
-  friend: string; friend_name: string; referrer: string; referrer_name: string; state: string;
+  credits: number; friend: string; friend_name: string; referrer: string; referrer_name: string; state: string;
   claimed_at: Date; friend_month: string | null; friend_granted_at: Date | null; referrer_month: string | null;
   referrer_granted_at: Date | null; voided_at: Date | null; void_reason: string | null;
   friend_refunded_at: Date | null; friend_refund_amount: string | null;
@@ -42,7 +42,7 @@ export async function referralsReport(db: Db, team: string[], days = 30, setting
         (r.referrer_granted_at, 'referrer_grants', 1),
         (r.claimed_at, 'capped', case when r.state = 'capped' then 1 else 0 end),
         (r.voided_at, 'void', 1),
-        (r.friend_granted_at, 'credits_granted', 500), (r.referrer_granted_at, 'credits_granted', 500),
+        (r.friend_granted_at, 'credits_granted', r.credits), (r.referrer_granted_at, 'credits_granted', r.credits),
         (r.friend_refunded_at, 'refund_micro', coalesce(r.friend_refund_amount, 0)),
         (r.referrer_refunded_at, 'refund_micro', coalesce(r.referrer_refund_amount, 0))
       ) e(at, kind, n)
@@ -52,7 +52,7 @@ export async function referralsReport(db: Db, team: string[], days = 30, setting
       (select count(*) from referrals x where x.state <> 'void' and x.claimed_at >= $4)::int as referred,
       (select count(*) from referrals x where x.state <> 'void' and x.claimed_at >= $4 and not ${MESSAGED_SQL("x.friend")})::int as never_messaged,
       (select count(*) from referrals x where x.state <> 'void' and x.claimed_at >= $4 and not ${PUBLISHED_SQL("x.friend")})::int as never_published,
-      count(*) filter (where friend_month = $2)::int + count(*) filter (where referrer_month = $2)::int as reserved_sides,
+      coalesce(sum(credits) filter (where friend_month = $2),0)::int + coalesce(sum(credits) filter (where referrer_month = $2),0)::int as reserved_credits,
       count(*) filter (where ($3 = 'on' or ($3 = 'team' and ${TEAM_SQL("r.referrer")}))
         and (${DUE_SQL("'friend'")} or (${DUE_SQL("'referrer'")} and
           (select count(*) from referrals c where c.referrer = r.referrer and c.referrer_month = $2) < 10)))::int as waiting_for_budget
@@ -71,7 +71,7 @@ export async function referralsReport(db: Db, team: string[], days = 30, setting
         (select count(*) from friends f where f.referrer = u.id and not f.messaged)::int as friends_never_messaged,
         (select count(*) from friends f where f.referrer = u.id and not f.published)::int as friends_never_published
       from current r join users u on u.id = r.referrer group by u.id order by friends_claimed desc, u.id limit 20`, [team, month, end]),
-    user ? db.query<ReferralDetail>(`select r.friend, f.name as friend_name, r.referrer, u.name as referrer_name, r.state, r.claimed_at,
+    user ? db.query<ReferralDetail>(`select r.credits, r.friend, f.name as friend_name, r.referrer, u.name as referrer_name, r.state, r.claimed_at,
       r.friend_month::text, r.friend_granted_at,
       r.referrer_month::text, r.referrer_granted_at, r.voided_at, r.void_reason,
       r.friend_refunded_at, r.friend_refund_amount, r.referrer_refunded_at, r.referrer_refund_amount
@@ -91,7 +91,7 @@ export async function referralsReport(db: Db, team: string[], days = 30, setting
   }
   // Convert only after summing micro-USD, so fractional-credit refunds don't lose a credit per side.
   for (const row of [...rows, summary]) for (const totals of [row, row.team]) totals.credits_refunded = creditsOf(totals.credits_refunded);
-  const reservedCredits = budget.rows[0].reserved_sides * 500;
+  const reservedCredits = budget.rows[0].reserved_credits;
   return {
     days, rows, summary,
     // Of the accounts referred in these days (void left out): how many never messaged camel-builder, and never

@@ -3,7 +3,7 @@ import { REWARDS } from "@shared/rewards";
 import { rewardsSchema } from "../types";
 import { seedState } from "./db";
 import { mockMeResponse } from "./help";
-import { mockRewards } from "./rewards";
+import { mockRewards, mockRedeemCode } from "./rewards";
 
 afterEach(() => vi.useRealTimers());
 test("rewards mock uses the shared numbers, paid totals and UTC reset, with the newest server first", () => {
@@ -30,4 +30,13 @@ test("the real response schema reads ISO times and mock milliseconds the same wa
   const summary = mockRewards(seedState("seeded"), "");
   const wire = { ...summary, servers: { ...summary.servers, recent: summary.servers.recent.map(row => ({ ...row, at: new Date(row.at).toISOString() })) } };
   expect(rewardsSchema.parse(wire)).toEqual(summary);
+});
+
+test("codes redeem once with normalized input and update the reward totals", () => {
+  const state = seedState("seeded");
+  expect(mockRedeemCode(state, " camel50 ")).toEqual({ credits: 50, waiting: false });
+  expect(mockRewards(state, "").codes.earnedCredits).toBe(50);
+  expect(mockMeResponse(state).credits?.balance).toBe(50);
+  for (const value of ["CAMEL50", "USED"]) expect(() => mockRedeemCode(state, value)).toThrow(expect.objectContaining({ code: "already_redeemed", status: 409 }));
+  expect(() => mockRedeemCode(state, "wrong")).toThrow(expect.objectContaining({ code: "unknown_code", status: 404 }));
 });

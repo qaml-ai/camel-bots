@@ -149,7 +149,7 @@ has “Get more AI”. The low bar can be dismissed for that UTC day. Neither sh
 The bars never stop typing. The paywall's headlines are “Get more AI” from the menu, “You're out of free AI for today”
 when out, and “You've used most of today's free AI” when low. Purchases happen in Discord; it shows the final price and
 any tax. With `REFERRALS=on`, the free-AI builder DM and the owner notice DM add:
-"Or invite a friend with `/camel invite` and you both get 500 credits."
+"Or invite a friend with `/camel invite` and you both get 200 credits."
 
 A bot that used its free AI tells its owner once that day: at 99% of its free amount, or past half of it when our records
 show camelRun refused it for the day (a voice call ended for the budget, an agent turn, a failed event), since

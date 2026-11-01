@@ -1,4 +1,4 @@
-import { mockRewards } from "./rewards";
+import { mockRewards, mockRedeemCode } from "./rewards";
 import { mockReferrals, mockReferralInvite, mockReferralsMode } from "./referrals";
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { labelProblem } from "@shared/version-label";
@@ -350,6 +350,7 @@ export const mockApi: Api = {
   ...help,
   mode: "mock",
   ops: mockOps(latency),
+  async redeemCode(code) { await latency(); return mockRedeemCode(state, code); },
   async rewards() { await latency(); return mockRewards(state, window.location.search); },
   async referrals() { await latency(); return mockReferrals(state, window.location.search); },
   async referralInvite(code) { await latency(); return mockReferralInvite(code); },

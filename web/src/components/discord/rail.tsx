@@ -1,3 +1,4 @@
+import { REFERRAL_COPY } from "@shared/referral-copy";
 import { Link, useMatchRoute } from "@tanstack/react-router";
 import { CircleHelp, Gift, Plus, RotateCw } from "lucide-react";
 import { lazy, Suspense, useState, type FocusEvent, type ReactElement } from "react";
@@ -76,8 +77,8 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
       </div>
       <div className="flex flex-none flex-col items-center gap-2 pt-2.5 pb-3.5">
         {me.referrals === true ? (
-          <RailItem tip="Get 500 free credits" sub="Invite a friend" active={false}>
-            <button type="button" aria-label="Get 500 free credits" onClick={() => openPaywall("gift")} className={cn(icon, "text-brand group-hover/item:bg-brand group-hover/item:text-white")}>
+          <RailItem tip={REFERRAL_COPY.invite.title} sub="Invite a friend" active={false}>
+            <button type="button" aria-label={REFERRAL_COPY.invite.title} onClick={() => openPaywall("gift")} className={cn(icon, "text-brand group-hover/item:bg-brand group-hover/item:text-white")}>
               <Gift aria-hidden className="size-[22px]" />
             </button>
           </RailItem>

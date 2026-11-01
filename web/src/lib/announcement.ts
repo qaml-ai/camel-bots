@@ -1,3 +1,4 @@
+import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import type { Me } from "@/api/types";
 import { announcementRunning, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
 import type { ChatDraft } from "./chat-draft";
@@ -22,8 +23,8 @@ export interface AnnouncementCopy {
 }
 export const ANNOUNCEMENT_COPY = {
   [INVITE_ANNOUNCEMENT]: {
-    headline: "Invite friends, get 500 free credits",
-    line: "A friend who signs up with your link gets 500 too.",
+    headline: `Invite friends, get ${REFERRAL_CREDITS} free credits`,
+    line: `A friend who signs up with your link gets ${REFERRAL_CREDITS} too.`,
     button: "Get my link",
     opens: "gift" as const,
   },

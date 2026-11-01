@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test("referral menu, page and notification switch are gated", async ({ page }) => {
   await page.goto("/?mock=seeded&mockReferrals=off&fast");
   await page.getByRole("button", { name: "Rowan: your account" }).click();
-  await expect(page.getByRole("menuitem", { name: "Invite friends, get 500 credits" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Invite friends, get 200 credits" })).toHaveCount(0);
   await expect(page.getByRole("menuitemcheckbox", { name: /Referral updates/ })).toHaveCount(0);
   await page.goto("/referrals?mock=seeded&mockReferrals=off&fast");
   await expect(page.getByRole("main")).toHaveText("Invites aren't open yet.");
@@ -11,7 +11,7 @@ test("referral menu, page and notification switch are gated", async ({ page }) =
   await page.getByRole("button", { name: "Rowan: your account" }).click();
   const toggle = page.getByRole("menuitemcheckbox", { name: /Referral updates/ });
   await expect(toggle).toBeChecked(); await toggle.click(); await expect(toggle).not.toBeChecked();
-  await page.getByRole("menuitem", { name: "Invite friends, get 500 credits" }).click();
+  await page.getByRole("menuitem", { name: "Invite friends, get 200 credits" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("link", { name: "See your invites" }).click();
   await expect(page.getByRole("heading", { name: "Invite friends", exact: true })).toBeVisible();
@@ -23,10 +23,10 @@ test("invite landing signs in with attribution and shows one welcome toast", asy
   await page.goto("/r/ABCD2345?mock=new&fast");
   await expect(page.getByRole("heading", { name: "Alex invited you to camelBot" })).toBeVisible();
   await page.getByRole("button", { name: "Sign in with Discord" }).click();
-  await expect(page.getByText("Welcome! Alex's invite added 500 credits to your balance.")).toBeVisible();
+  await expect(page.getByText("Welcome! Alex's invite added 200 credits to your balance.")).toBeVisible();
   await expect(page).not.toHaveURL(/referred=1/);
   await page.reload();
-  await expect(page.getByText("Welcome! Alex's invite added 500 credits to your balance.")).toHaveCount(0);
+  await expect(page.getByText("Welcome! Alex's invite added 200 credits to your balance.")).toHaveCount(0);
 });
 
 test("invalid and nonreward links make no promise; signed-in landing offers the app", async ({ page }) => {
@@ -34,7 +34,7 @@ test("invalid and nonreward links make no promise; signed-in landing offers the 
   await expect(page.getByText("This invite link doesn't work any more. You can still sign up, free.")).toBeVisible();
   await page.goto("/r/OFF?mock=new&fast");
   await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
-  await expect(page.getByText(/500 credits/)).toHaveCount(0);
+  await expect(page.getByText(/200 credits/)).toHaveCount(0);
   await page.goto("/r/ABCD2345?mock=seeded&fast");
   await expect(page.getByRole("link", { name: "Open camelBot" })).toBeVisible();
 });
