@@ -107,7 +107,7 @@ test("a purchase landing says so in the dialog and sends the refused message; En
   await page.keyboard.press("Enter");
   await expect(dialog(page).getByRole("button", { name: "Copied" })).toHaveCount(0);
   const tab = context.waitForEvent("page");
-  await dialog(page).getByRole("link", { name: "500 credits for $4.99", exact: true }).click();
+  await dialog(page).getByRole("link", { name: "Buy 500 credits", exact: true }).click();
   await (await tab).close();
   await expect(dialog(page).getByRole("status")).toContainText("Finish in Discord's tab.");
   await expect(dialog(page).getByRole("heading", { name: "Your credits are here" })).toBeVisible({ timeout: 8_000 });
