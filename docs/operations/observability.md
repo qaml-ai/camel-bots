@@ -324,6 +324,9 @@ at). The `money` tool reads these with the purchase records and `camelrun_usage_
 a sale is an estimate, 79% of the list price (Discord's 6% fee, then its 15% of the rest, about a point of tax):
 Discord's payout reports are the real figure.
 
+The paywall events (`paywall_shown`, `paywall_buy`, `paywall_invite`) carry `device` and `inApp` (src/ops/browser.ts), never the User-Agent.
+Two blind spots: an iPad's Safari says it is a Mac, and Discord's phone apps open links in Safari View Controller / Chrome Custom Tabs, which show as no in-app browser.
+
 ### Sign-ins with Discord
 
 Every return from Discord's sign-in page (`GET /auth/discord/callback`) is logged and recorded, so fewer sign-ups can

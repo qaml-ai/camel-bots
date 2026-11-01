@@ -882,7 +882,7 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
       ai_bill: { known_from: fresh ? null : ledger.days[0], days: billed.length, usd: Math.round(bill * 100) / 100, unpaid_usd: Math.round(Math.max(0, bill - paidCost) * 100) / 100 },
       held: sold ? { credits: last.held_credits ?? 0, people: 61, cost_usd: Math.round(((last.held_credits ?? 0) / 100) * COST_OF_CHARGED * 100) / 100, owed_credits: 0, owing_people: 0, read_at: new Date(Date.now() - 3 * 60_000).toISOString() } : null,
       made_with: sold ? { plan_people: 19, plan_bots: 41, paid_bots: 7 } : { plan_people: 0, plan_bots: 0, paid_bots: 0 },
-      funnel: sold ? { days: 14, within_days: 7, ran_out: 148, builder: 97, bots: 63, buttons: 51, bought: 17, paywall: { shown: 110, clicked: 32, invited: 19, bought: 12, by_trigger: [{ trigger: "out", shown: 130, buy: 38, invite: 23 }] } } : { days: 14, within_days: 7, ran_out: 0, builder: 0, bots: 0, buttons: 0, bought: 0, paywall: { shown: 0, clicked: 0, invited: 0, bought: 0, by_trigger: [] } },
+      funnel: sold ? { days: 14, within_days: 7, ran_out: 148, builder: 97, bots: 63, buttons: 51, bought: 17, paywall: { shown: 110, clicked: 32, invited: 19, bought: 12, by_trigger: [{ trigger: "out", shown: 130, buy: 38, invite: 23 }], by_device: [], by_product: [] } } : { days: 14, within_days: 7, ran_out: 0, builder: 0, bots: 0, buttons: 0, bought: 0, paywall: { shown: 0, clicked: 0, invited: 0, bought: 0, by_trigger: [], by_device: [], by_product: [] } },
       tests: sum((row) => row.tests), team: sum((row) => row.team ?? 0),
       processing: { events_waiting: 0, events_failing: 0, unconsumed: 0, skus_wrong_at: null },
     },

@@ -806,7 +806,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   route("POST", "/api/me/paywall", async (request, _params, context) => {
     const { user } = signedIn(context);
-    await auth.paywall(user.id, await body(request, S.PaywallEvent));
+    await auth.paywall(user.id, await body(request, S.PaywallEvent), request);
     return ok(S.Ok, { ok: true });
   });
   // camelBot, the shared app's own Discord user: what DMs show, and what a look falls back to (src/api/camel-bot.ts).

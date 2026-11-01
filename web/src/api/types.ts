@@ -340,6 +340,8 @@ export const opsMoneySchema = z.object({
     funnel: z.object({ days: z.number(), within_days: z.number(), ran_out: z.number(), builder: z.number(), bots: z.number(), buttons: z.number(), bought: z.number(), paywall: z.object({
       shown: z.number(), clicked: z.number(), invited: z.number(), bought: z.number(),
       by_trigger: z.array(z.object({ trigger: z.string(), shown: z.number(), buy: z.number(), invite: z.number() })),
+      by_device: z.array(z.object({ device: z.string().nullable(), shown: z.number(), clicked: z.number(), bought: z.number() })),
+      by_product: z.array(z.object({ product: z.string().nullable(), clicked: z.number(), bought: z.number() })),
     }).optional() }),
     tests: z.number(), team: z.number().optional(),
     processing: z.object({ events_waiting: z.number(), events_failing: z.number(), unconsumed: z.number(), skus_wrong_at: z.string().nullable() }),

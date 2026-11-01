@@ -153,7 +153,8 @@ export interface MoneyDay {
  * The ops tool `money`: each UTC day of the last `days` (oldest first, today's so far the last) and the window's
  * totals, from our records (src/ops/money.ts's header says which are camelRun's). Test purchases are in nothing but
  * `tests`, and team accounts' (`team`) in nothing but `team`: not sales, buyers, plans, refunds, paid spend, balances,
- * the line's bots or the funnel.
+ * the line's bots or the funnel. The paywall's device and product groups count people, with purchases within
+ * `boughtWithinDays` of their first click on each. By product, only a purchase of that product counts.
  */
 export async function moneyReport(db: Db, team: string[], days: number, now = new Date()) {
   const today = "(now() at time zone 'utc')::date";
@@ -171,7 +172,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
       select owner, granted_at from (select *, row_number() over (partition by subscription order by period_start) = 1 as first from credit_plan_months) m
       where first and ${sale()} and granted_at is not null
     ), firsts as (select owner, min(at) as first_at from buys group by owner)`;
-  const [packs, months, refunds, ended, buyers, totals, expired, spends, invites, paid, bill, held, plans, line, funnel, paywall, triggers, tests, state] = await Promise.all([
+  const [packs, months, refunds, ended, buyers, totals, expired, spends, invites, paid, bill, held, plans, line, funnel, paywall, triggers, devices, products, tests, state] = await Promise.all([
     db.query(`select ${day("granted_at")} as day, product, count(*)::int as n from credit_purchases
       where product <> 'plan' and ${sale()} and granted_at is not null and ${window("granted_at", "$2")} group by 1, 2`, teamParams),
     db.query(`select ${day("granted_at")} as day, count(*) filter (where first)::int as new, count(*) filter (where not first)::int as renewed
@@ -251,6 +252,32 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
       from ops_events where kind in ('paywall_shown', 'paywall_buy', 'paywall_invite') and subject is not null
         and at > now() - make_interval(days => $2) and ${outside("subject")}
       group by 1 order by 1`, [team, MONEY_LIMITS.funnelDays]),
+    db.query(`with events as (
+        select kind, subject as owner, detail->>'device' as device, at from ops_events
+        where kind in ('paywall_shown', 'paywall_buy') and subject is not null
+          and at > now() - make_interval(days => $2) and ${outside("subject")}
+      ), devices as (select distinct device from events),
+      clicks as (select owner, device, min(at) as at from events where kind = 'paywall_buy' group by 1, 2)
+      select d.device,
+        (select count(distinct e.owner)::int from events e where e.kind = 'paywall_shown' and e.device is not distinct from d.device) as shown,
+        (select count(*)::int from clicks c where c.device is not distinct from d.device) as clicked,
+        (select count(*)::int from clicks c where c.device is not distinct from d.device and exists (
+          select 1 from credit_purchases p where p.owner = c.owner and not p.test and p.received_at >= c.at
+            and p.received_at < c.at + make_interval(days => $3))) as bought
+      from devices d order by d.device nulls first`,
+    [team, MONEY_LIMITS.funnelDays, MONEY_LIMITS.boughtWithinDays]),
+    db.query(`with clicks as (
+        select subject as owner, detail->>'product' as product, min(at) as at from ops_events
+        where kind = 'paywall_buy' and subject is not null
+          and at > now() - make_interval(days => $2) and ${outside("subject")}
+        group by 1, 2
+      )
+      select c.product, count(*)::int as clicked,
+        count(*) filter (where exists (
+          select 1 from credit_purchases p where p.owner = c.owner and not p.test and p.product = c.product
+            and p.received_at >= c.at and p.received_at < c.at + make_interval(days => $3)))::int as bought
+      from clicks c group by 1 order by c.product nulls first`,
+    [team, MONEY_LIMITS.funnelDays, MONEY_LIMITS.boughtWithinDays]),
     // What isn't a sale, as purchases counts it: packs bought and plan months granted, Test Mode's or else the team's.
     db.query(`select ${day("at")} as day, count(*) filter (where test)::int as tests, count(*) filter (where not test)::int as team from (
         select received_at as at, test from credit_purchases where product <> 'plan' and not (${sale()}) and ${window("received_at", "$2")}
@@ -359,7 +386,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
         owed_credits: creditsOf(latest.owed), owing_people: latest.owing, read_at: new Date(latest.read_at).toISOString(),
       } : null,
       made_with: { plan_people: made.plan_people, plan_bots: made.plan_bots, paid_bots: made.paid_bots },
-      funnel: { days: MONEY_LIMITS.funnelDays, within_days: MONEY_LIMITS.boughtWithinDays, ran_out: ran.ran_out, builder: ran.builder, bots: ran.bots, buttons: ran.buttons, bought: ran.bought, paywall: { ...paywall.rows[0], by_trigger: triggers.rows } },
+      funnel: { days: MONEY_LIMITS.funnelDays, within_days: MONEY_LIMITS.boughtWithinDays, ran_out: ran.ran_out, builder: ran.builder, bots: ran.bots, buttons: ran.buttons, bought: ran.bought, paywall: { ...paywall.rows[0], by_trigger: triggers.rows, by_device: devices.rows, by_product: products.rows } },
       tests: sum(row => row.tests), team: sum(row => row.team),
       processing: { events_waiting: open.events_waiting, events_failing: open.events_failing, unconsumed: open.unconsumed, skus_wrong_at: open.skus_wrong_at ? new Date(open.skus_wrong_at).toISOString() : null },
     },
