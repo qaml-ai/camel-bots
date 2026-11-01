@@ -599,8 +599,8 @@ export class Builder {
    * then problems with their bots they may not know about (appNews), then what they tried in their bots' test channels
    * (previewNews). `team` is what was taken, for
    * the entrance to show them. Never fails the message: what can't be read is left out (and a team message left
-   * waiting). The web chat shows the person's message from camelRun's history, blocks and all: a new block's tag goes in
-   * web/src/lib/preview-news.ts too, or the person sees it.
+   * waiting). The web chat shows the person's message from camelRun's history and hides blocks at its front by their
+   * shape (src/shared/lead-block.ts); a new block's tag goes in ownWords, so the person's words can't pass as it.
    */
   async lead(owner: string, text = ""): Promise<{ text: string | null; team: TeamMessage[] }> {
     let team: TeamMessage[] = [];

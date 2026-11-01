@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Db } from "../db.ts";
+import { LEAD_BLOCK } from "../shared/lead-block.ts";
 
 /**
  * Replies from the camel-bots team to a user (team_messages, migrations/038_team_messages.sql), usually about a report
@@ -107,10 +108,12 @@ export function teamMessageBlock(message: TeamMessage): string {
 
 /**
  * The person's own words, unable to pass as a block of ours (a `<team-message>`, `<preview-news>`, `<deleted-bots>`,
- * `<app-news>`, `<unpublished>`, `<no-server>`, `<hello-card>` or `<dm>` they typed).
+ * `<sdk-changed>`, `<app-news>`, `<unpublished>`, `<no-server>`, `<hello-card>` or `<dm>` they typed).
+ * A block-shaped start has its first `<` changed to `‹`, so the chat still shows it.
  */
 export function ownWords(text: string): string {
-  return text.replace(/<(\/?)(team-message|preview-news|deleted-bots|app-news|unpublished|no-server|hello-card|dm(?=[\s\/>]))/gi, "‹$1$2");
+  const words = text.replace(/<(\/?)(team-message|preview-news|deleted-bots|sdk-changed|app-news|unpublished|no-server|hello-card|dm(?=[\s\/>]))/gi, "‹$1$2");
+  return LEAD_BLOCK.test(words) ? `‹${words.slice(1)}` : words;
 }
 
 /** A DM from camel with a message from the team: plain, quoted, and said to be the team's. */
