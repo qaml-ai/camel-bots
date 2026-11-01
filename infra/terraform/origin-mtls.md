@@ -133,6 +133,24 @@ A zero weight is traffic configuration, not proof of zero old connections.
 Long-lived connections must drain before old ingress is changed or removed.
 Do not mirror mutating requests: use explicit synthetic transactions.
 
+## Retiring the original
+
+The migration is done: the parallel origin has taken every request since 2026-10-23, Cloudflare's pools send it all of
+them (`origin_mtls_edge_weight = 1`), and the original is no longer a fallback (`origin_mtls_original_fallback =
+false`). Removing it is two applies, in this order.
+
+1. **Repoint** (`dns.tf`): the proxied CNAMEs for the application's hostnames name the parallel origin instead of the
+   original. While the Cloudflare load balancer owns the hostnames this changes nothing a request sees; it has to land
+   first, because removing that load balancer hands the hostname back to these records.
+2. **Delete**: the original load balancer, its target group, its two listeners and the `/internal` rule, the Cloudflare
+   load balancer with its pools and monitors, and the two `camel-bots-original-*` alarms. The nodes stop registering in
+   the original's target group, so this rolls both services once. `infra/apply.sh` refuses the plan until every deleted
+   address is named in `ALLOW_DESTROY`, and the original's `enable_deletion_protection` has to be off before it runs.
+
+After stage 2 there is one origin, and no switch at the load balancer: its listener requires Cloudflare's client
+certificate unconditionally. Recovering from a broken origin certificate is a Cloudflare AOP change, not an ALB one.
+The canary hostname stays as the off-path way to test a CA rotation.
+
 ## In-place controls (legacy; not the preferred rollout)
 
 The operator runs the existing guarded apply script from the repository root:

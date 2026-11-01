@@ -40,12 +40,21 @@ resource "aws_acm_certificate_validation" "main" {
   validation_record_fqdns = [for record in cloudflare_dns_record.cert_validation : record.name]
 }
 
+# The load balancer behind the application's hostnames: the parallel mTLS origin (origin-mtls-parallel.tf), which has
+# taken every request since 2026-10-23. The original (alb.tf) is still declared but carries no traffic, and stage 2 of
+# its retirement deletes it (origin-mtls.md). Until then both remain valid targets.
+locals {
+  # Null before the parallel origin exists (`origin_mtls_parallel_enabled = false`).
+  parallel_dns_name = one(aws_lb.origin_mtls_parallel[*].dns_name)
+  origin_dns_name   = local.parallel_dns_name != null ? local.parallel_dns_name : aws_lb.main.dns_name
+}
+
 resource "cloudflare_dns_record" "app" {
-  for_each = toset(local.hostnames)
   zone_id  = data.cloudflare_zone.main.id
+  for_each = toset(local.hostnames)
   name     = each.key
   type     = "CNAME"
-  content  = aws_lb.main.dns_name
+  content  = local.origin_dns_name
   ttl      = 1
   proxied  = true
   comment  = "${var.name} ALB"
