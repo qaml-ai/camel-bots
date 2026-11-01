@@ -23,7 +23,7 @@ interface Reward {
 }
 interface Event {
   id: string; bot: string; owner: string | null; user_id: string | null; guild: string | null;
-  at: Date; used: boolean; user_is_person: boolean | null;
+  at: Date; used: boolean; user_chose: boolean | null;
 }
 const DAY = 86_400_000;
 const BATCH = 500;
@@ -36,7 +36,7 @@ const coveredSql = (user: string) => `($2 = 'on' or ($2 = 'team' and ${TEAM_SQL(
 
 /** Bound the primary-key read before joining. Keep ineligible rows too: the cursor must cross those ids. */
 export const REWARDS_SCAN_SQL = `with batch as materialized (
-  select e.id, e.bot, e.user_id, e.guild, e.at, e.user_is_person, ${USAGE_SQL("e")} = 'used' as used
+  select e.id, e.bot, e.user_id, e.guild, e.at, e.user_chose, ${USAGE_SQL("e")} = 'used' as used
   from bot_events e where e.id > $1 order by e.id limit $2
 ) select e.*, b.owner from batch e left join app_bots b on b.bot = e.bot order by e.id`;
 
@@ -119,7 +119,7 @@ export class Rewards {
       // Do not jump past a recent lower id to an older higher one. Give out-of-order commits a minute to settle.
       const end = rows.findIndex(row => row.at.getTime() >= this.now().getTime() - 60_000);
       const mature = end < 0 ? rows : rows.slice(0, end);
-      const events = mature.filter(e => e.owner && this.covered(e.owner) && e.user_is_person === true && e.used &&
+      const events = mature.filter(e => e.owner && this.covered(e.owner) && e.user_chose === true && e.used &&
         e.user_id && e.user_id !== e.owner && oldEnough(e.user_id, e.at));
       const owners = [...new Set(events.map(e => e.owner!))].sort();
       // Serialize with a block or an account deletion; unknown/deleted owners earn nothing.

@@ -18,8 +18,8 @@ test("Buy credits opens two cards with a link for each product", async ({ page }
   await expect(dialog(page).getByRole("heading", { name: "Get more AI" })).toBeVisible();
   await expect(dialog(page).getByRole("article")).toHaveCount(2);
   const store = "https://discord.com/application-directory/1000000000000000001/store";
-  await expect(dialog(page).getByRole("article").first()).toContainText("150 bonus credits");
-  for (const [name, sku] of [["Buy 2,650 credits", "503"], ["Get Plus", "504"], ["500 credits for $4.99", "501"], ["1,050 credits for $9.99", "502"]]) {
+  await expect(dialog(page).getByRole("article").first()).toContainText("$4.99");
+  for (const [name, sku] of [["Buy 500 credits", "501"], ["Get Plus", "504"], ["1,050 credits for $9.99", "502"], ["2,650 credits for $24.99", "503"]]) {
     await expect(dialog(page).getByRole("link", { name, exact: true })).toHaveAttribute("href", `${store}/1000000000000000${sku}`);
   }
 });
@@ -93,7 +93,7 @@ test("the invite announcement opens the invite and stays closed", async ({ page 
   await open(page, "&mockReferrals=on&mockAnnouncement=invite");
   await mochi(page);
   await page.getByRole("button", { name: "Get my link" }).click();
-  await expect(dialog(page).getByRole("region", { name: "Get 200 free credits", exact: true }).getByRole("button", { name: "Copy invite" })).toBeVisible();
+  await expect(dialog(page).getByRole("region", { name: "Get 100 free credits", exact: true }).getByRole("button", { name: "Copy invite" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Get my link" })).toHaveCount(0);
 });
@@ -124,7 +124,7 @@ test.describe("on a phone", () => {
     await open(page, "&mockOutOfAi&mockReferrals=on");
     await box(page).fill("@mochi add a command");
     await box(page).press("Enter");
-    const invite = dialog(page).getByRole("region", { name: "Get 200 free credits", exact: true });
+    const invite = dialog(page).getByRole("region", { name: "Get 100 free credits", exact: true });
     const buying = dialog(page).getByRole("region", { name: "Buy credits", exact: true });
     await expect(buying).toBeVisible();
     expect((await buying.boundingBox())!.y).toBeLessThan((await invite.boundingBox())!.y);

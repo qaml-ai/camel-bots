@@ -27,7 +27,7 @@ export const FREE_CREDITS_COPY = {
   people: {
     title: "Get people using your bots",
     tag: `+${REWARDS.person.credits} a person`,
-    line: `You get ${REWARDS.person.credits} credits the first time someone else uses one of your bots. Each person counts once. Try it with friends, or add your bot to another server.`,
+    line: `You get ${REWARDS.person.credits} credits the first time someone else runs a command, presses a button or talks to one of your bots. Each person counts once. Try it with friends, or add your bot to another server.`,
     month: (n: number, cap: number) => `People this month: ${n} (up to ${cap})`,
     full: (date: string) => `That's the most for this month. Your count starts again on ${date}.`,
   },

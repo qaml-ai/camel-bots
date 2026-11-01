@@ -18,9 +18,9 @@ test("every file in src/shared has no imports: the web app's Docker stage copies
 
 test("referral words use the current amount for new claims and the saved amount for old rewards", async () => {
   const { REFERRAL_COPY: copy, REFERRAL_CREDITS } = await import("../src/shared/referral-copy.ts");
-  assert.equal(REFERRAL_CREDITS, 200);
+  assert.equal(REFERRAL_CREDITS, 100);
   assert.match(copy.reward("Alex", 1, 500), /500 credits added/);
-  assert.match(copy.tenth("Alex", "December 1", 500), /500 credits added.*still get their 200 credits/);
+  assert.match(copy.tenth("Alex", "December 1", 500), /500 credits added.*still get their 100 credits/);
   assert.equal(copy.statuses(500).granted, "Earned you 500 credits");
-  assert.equal(copy.statuses(200).granted, "Earned you 200 credits");
+  assert.equal(copy.statuses(100).granted, "Earned you 100 credits");
 });

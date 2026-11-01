@@ -11,7 +11,7 @@ const plain = (html: string) => html.replace(/&#x27;|&#39;/g, "'").replace(/&amp
 test("landing handles rewards, attribution without rewards, invalid links, and signed-in users", () => {
   const landing = (signedIn: boolean, invite: { referrer: { name: string }; rewards: boolean } | null) => plain(renderToStaticMarkup(createElement(ReferralLandingView, { code: "ABCD2345", signedIn, invite })));
   expect(landing(false, { referrer: { name: "Alex" }, rewards: true })).toContain("Alex invited you to camelBot");
-  expect(landing(false, { referrer: { name: "Alex" }, rewards: false })).not.toContain("200 credits");
+  expect(landing(false, { referrer: { name: "Alex" }, rewards: false })).not.toContain("100 credits");
   expect(landing(false, null)).toContain("This invite link doesn't work any more.");
   expect(landing(true, null)).toContain("You already have a camelBot account");
   expect(landing(true, null)).not.toContain("Sign in with Discord");
@@ -27,6 +27,6 @@ test("referral sign-in keeps the code, return marker and agreement; plain sign-i
 test("welcome copy follows the friend's grant state; refused claims show nothing", () => {
   expect(referralNotice(null)).toBeNull();
   expect(referralNotice({ name: "Alex", amount: 500, credits: "granted" })).toBe("Welcome! Alex's invite added 500 credits to your balance.");
-  expect(referralNotice({ name: "Alex", amount: 200, credits: "granted" })).toBe("Welcome! Alex's invite added 200 credits to your balance.");
-  expect(referralNotice({ name: "Alex", amount: 200, credits: "waiting" })).toBe("Welcome! Your 200 credits from Alex's invite arrive next month.");
+  expect(referralNotice({ name: "Alex", amount: 100, credits: "granted" })).toBe("Welcome! Alex's invite added 100 credits to your balance.");
+  expect(referralNotice({ name: "Alex", amount: 100, credits: "waiting" })).toBe("Welcome! Your 100 credits from Alex's invite arrive next month.");
 });

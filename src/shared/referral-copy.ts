@@ -1,5 +1,5 @@
 /** The referral program's words (docs/referrals.md), for the web app, /camel invite and the reward notices. */
-export const REFERRAL_CREDITS = 200;
+export const REFERRAL_CREDITS = 100;
 export const REFERRAL_COPY = {
   closed: "Invites aren't open yet.",
   menu: "Get free credits",
@@ -11,7 +11,7 @@ export const REFERRAL_COPY = {
   month: (n: number) => `Friends this month: ${n} (up to 10)`,
   statuses: (credits: number) => ({ pending: `Earned you ${credits} credits`, granted: `Earned you ${credits} credits`, waiting_budget: "Earned (added next month)", capped: "Past this month's 10", expired: "Past this month's 10" }),
   cap: (date: string) => `You've earned credits for 10 friends this month. Friends who sign up now still get their ${REFERRAL_CREDITS} credits. Your count starts again on ${date}.`,
-  terms: "Referral terms",
+  terms: "Terms",
   heading: (name: string) => `${name} invited you to camelBot`,
   body: `Describe a Discord bot and camel-builder makes it. Sign in with Discord and get ${REFERRAL_CREDITS} free credits for camel-builder and your bots.`,
   preview: `Sign up and get ${REFERRAL_CREDITS} free credits to make a Discord bot. Just describe what it should do.`,

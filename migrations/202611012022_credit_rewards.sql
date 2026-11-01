@@ -24,7 +24,7 @@ create table credit_rewards_cursor (
 );
 alter table users add column rewards_blocked_at timestamptz, add column rewards_notified_at timestamptz;
 -- Null means we do not know. Old events are not backfilled or rewarded.
-alter table bot_events add column user_is_person boolean;
+alter table bot_events add column user_chose boolean;
 -- The scan asks for the greatest count across apps, by guild (the existing primary key starts with app).
 create index app_guilds_guild on app_guilds(guild);
 

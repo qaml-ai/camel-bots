@@ -6,7 +6,7 @@ import { createApi, type ApiConfig } from "../src/api/api.ts";
 import { ApiError } from "../src/api/http.ts";
 import { Referrals } from "../src/app/referrals.ts";
 import { DEFAULT_REWARDS, REWARDS } from "../src/shared/rewards.ts";
-import { eventPerson } from "../src/app/dispatcher.ts";
+import { eventChosen } from "../src/app/dispatcher.ts";
 import { person } from "../src/discord/api.ts";
 import type { MessageEvent } from "../src/types.ts";
 import { EndUserCredits } from "../src/app/credits.ts";
@@ -58,7 +58,7 @@ async function fixture(overrides: Partial<RewardsOptions> = {}, launch = true) {
   if (launch) await service.round();
   async function use(changes: { bot?: string; person?: string | null; guild?: string | null; at?: Date; kind?: string; ok?: boolean; acted?: boolean | null; worked?: boolean; human?: boolean | null } = {}) {
     const person = changes.person === undefined ? snowflake() : changes.person;
-    await db.query(`insert into bot_events(bot,version,kind,ok,wall_ms,node,user_id,guild,at,acted,worked,user_is_person)
+    await db.query(`insert into bot_events(bot,version,kind,ok,wall_ms,node,user_id,guild,at,acted,worked,user_chose)
       values($1,1,$2,$3,1,'test',$4,$5,$6,$7,$8,$9)`, [changes.bot ?? live, changes.kind ?? "message", changes.ok ?? true,
       person, changes.guild ?? null, changes.at ?? new Date(now.getTime() - 120_000), changes.acted === undefined ? true : changes.acted,
       changes.worked ?? false, changes.human === undefined ? true : changes.human]);
@@ -90,13 +90,18 @@ test("only successful visible use by a known person other than the owner counts,
   await f.service.round(); assert.equal(balance(f.user), 10);
 });
 
-test("dispatcher preserves known bot authors, rejects webhook authors, and leaves unknown authors null", () => {
-  const event: MessageEvent = { kind: "message", bot: "b", guild: null, channel: "c", at: 0,
-    user: person({ id: snowflake(), username: "Ada" }, null, null), message: { id: "m", content: "hi", mentionsBot: true } };
-  assert.equal(eventPerson(event), true);
-  assert.equal(eventPerson({ ...event, user: person({ id: snowflake(), username: "Bot", bot: true }, null, null) }), false);
-  assert.equal(eventPerson({ ...event, message: { ...event.message, fromBot: { webhook: true, depth: 1 } } }), false);
-  assert.equal(eventPerson({ ...event, user: { id: snowflake(), name: "" } }), null);
+test("only a known person choosing to use a bot counts: a command, a button or form, or a message addressed to it", () => {
+  const who = person({ id: snowflake(), username: "Ada" }, null, null);
+  const event: MessageEvent = { kind: "message", bot: "b", guild: null, channel: "c", at: 0, user: who, message: { id: "m", content: "hi", mentionsBot: true } };
+  assert.equal(eventChosen(event), true);
+  assert.equal(eventChosen({ ...event, message: { ...event.message, mentionsBot: false } }), false, "a bot reading the channel");
+  assert.equal(eventChosen({ ...event, kind: "command", name: "x" } as never), true);
+  assert.equal(eventChosen({ ...event, kind: "interaction" } as never), true);
+  assert.equal(eventChosen({ ...event, kind: "member" } as never), false, "a greeting on joining");
+  assert.equal(eventChosen({ ...event, kind: "reaction" } as never), false);
+  assert.equal(eventChosen({ ...event, user: person({ id: snowflake(), username: "Bot", bot: true }, null, null) }), false);
+  assert.equal(eventChosen({ ...event, message: { ...event.message, fromBot: { webhook: true, depth: 1 } } }), false);
+  assert.equal(eventChosen({ ...event, user: { id: snowflake(), name: "" } }), null);
 });
 
 test("one person counts once across bots and months, but separately for another owner; no raw member id is kept", async () => {
@@ -115,17 +120,17 @@ test("one person counts once across bots and months, but separately for another 
   }
 });
 
-test("500-person cap records no excess; a later use next month can earn, even if the earlier earnings wait for budget", async () => {
+test("50-person cap records no excess; a later use next month can earn, even if the earlier earnings wait for budget", async () => {
   const f = await fixture({ monthlyCredits: 1 });
   const people = Array.from({ length: REWARDS.person.cap + 1 }, () => snowflake());
-  await db.query(`insert into bot_events(bot,version,kind,ok,wall_ms,node,user_id,at,acted,user_is_person)
+  await db.query(`insert into bot_events(bot,version,kind,ok,wall_ms,node,user_id,at,acted,user_chose)
     select $1,1,'command',true,1,'test',person,$3,true,true from unnest($2::text[]) person`, [f.bot, people, new Date(START.getTime() - 120_000)]);
   await f.service.round();
-  assert.equal((await ledger()).length, 500);
-  assert.equal((await f.service.summary(f.user)).people.thisMonth, 500);
+  assert.equal((await ledger()).length, REWARDS.person.cap);
+  assert.equal((await f.service.summary(f.user)).people.thisMonth, REWARDS.person.cap);
   assert.ok(takeLimitHits().some(hit => hit.limit === "reward_people"));
   f.time(new Date("2026-12-02T12:00:00Z")); await f.use({ person: people.at(-1) }); await f.service.round();
-  assert.equal((await ledger()).length, 501);
+  assert.equal((await ledger()).length, REWARDS.person.cap + 1);
   assert.equal((await f.service.summary(f.user)).people.thisMonth, 1);
 });
 
@@ -207,7 +212,8 @@ test("notices send the first paid reward, then a weekly sum, claim before sendin
   f.time(new Date(START.getTime() + 7 * DAY - 1)); await f.service.round(); assert.equal(sent.length, 1);
   f.time(new Date(START.getTime() + 7 * DAY)); await f.use();
   await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
-  assert.equal(sent.length, 2); assert.match(sent[1], /20 more free credits/);
+  // Two rounds at once: the DM may go before the other round has paid its reward, so its sum can be either. Only ever one DM.
+  assert.equal(sent.length, 2); assert.match(sent[1], /(10|20) more free credits/);
   await db.query("update users set notify_referrals=false where id=$1", [f.user]);
   await f.use(); await f.service.round(); assert.equal(sent.length, 2); assert.ok((await ledger()).every(row => row.notified_at));
   await db.query("update users set notify_referrals=true where id=$1", [f.user]);
@@ -412,31 +418,31 @@ test("friend publication pays both sides once, includes old and capped referrals
   await referral(friend, f.user, "capped");
   await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
   await bot(friend); await f.service.round();
-  assert.equal(balance(friend), 50); assert.equal(balance(f.user), 50);
+  assert.equal(balance(friend), 100); assert.equal(balance(f.user), 100);
   const rows = await ofKind("friend_bot"); assert.equal(rows.length, 2);
   assert.ok(rows.every(row => row.bot === firstBot));
   assert.equal(rows.find(row => row.user_id === friend)?.name, f.user);
   assert.equal(rows.find(row => row.user_id === f.user)?.name, friend);
   const summary = await f.service.summary(f.user);
-  assert.equal(summary.friendBots.earnedCredits, 50); assert.equal(summary.friendBots.recent[0].name, friend);
+  assert.equal(summary.friendBots.earnedCredits, 100); assert.equal(summary.friendBots.recent[0].name, friend);
   assert.equal((await f.service.summary(friend)).friendBots.recent.length, 0);
   const referrals = new Referrals({ db, credits, mode: "on", team: [], monthlyUsd: 100 });
   await referrals.void(friend, "operator requested"); await f.service.round();
-  assert.equal(balance(friend), 50); assert.equal(balance(f.user), 50);
+  assert.equal(balance(friend), 100); assert.equal(balance(f.user), 100);
   const voided = await owner(); await bot(voided); await referral(voided, f.user, "void");
   await f.service.round(); assert.equal(balance(voided), 0);
 });
 
 test("friend bonus coverage and blocking apply to each recipient, and both sides share the program budget", async () => {
-  const f = await fixture({ mode: "team", monthlyCredits: 50 }), friend = await owner();
+  const f = await fixture({ mode: "team", monthlyCredits: 100 }), friend = await owner();
   f.service.options.team = [f.user]; await bot(friend); await referral(friend, f.user);
   await db.query("update users set rewards_blocked_at=now() where id=$1", [f.user]);
   await f.service.round(); assert.equal((await ledger()).length, 0);
   await db.query("update users set rewards_blocked_at=null where id=$1", [f.user]);
-  await f.service.round(); assert.equal(balance(f.user), 50); assert.equal(balance(friend), 0);
+  await f.service.round(); assert.equal(balance(f.user), 100); assert.equal(balance(friend), 0);
   f.service.options.mode = "on"; await f.service.round();
   assert.equal((await ofKind("friend_bot")).length, 2); assert.equal(balance(friend), 0);
-  f.time(new Date("2026-12-01T00:00:00Z")); await f.service.round(); assert.equal(balance(friend), 50);
+  f.time(new Date("2026-12-01T00:00:00Z")); await f.service.round(); assert.equal(balance(friend), 100);
 });
 
 test("codes normalize, pay before answering, mark notified without a bot, and refuse repeat or unknown codes", async () => {

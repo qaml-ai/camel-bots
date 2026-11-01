@@ -185,15 +185,15 @@ test("two nodes reserve exactly ten rewards and cap the rest permanently, withou
   const rows = (await db.query("select * from referrals where referrer=$1", [f.referrer])).rows;
   assert.equal(rows.filter(r => r.referrer_month).length, 10);
   assert.equal(rows.filter(r => r.state === "capped").length, 2);
-  assert.equal(balance(f.referrer), 2000);
+  assert.equal(balance(f.referrer), 1000);
   assert.equal(f.events.filter(e => e.capped).length, 2);
   assert.ok(friends.every(friend => balance(friend) === REFERRAL_CREDITS));
   f.time(new Date("2026-11-01T00:00:00Z")); await f.service.round();
-  assert.equal(balance(f.referrer), 2000);
+  assert.equal(balance(f.referrer), 1000);
 });
 
 test("budget counts both reservations; waiting grants move to next month oldest first", async () => {
-  const f = await fixture({ monthlyUsd: 4 });
+  const f = await fixture({ monthlyUsd: 2 });
   // Isolate this month's global budget from the other cases, which use October.
   f.time(new Date("2027-01-02T12:00:00Z"));
   const friends: string[] = [];
@@ -202,13 +202,13 @@ test("budget counts both reservations; waiting grants move to next month oldest 
     await db.query("update referrals set claimed_at=$2 where friend=$1", [friend, new Date(`2027-01-02T12:0${i}:00Z`)]);
   }
   // $4 is two grants: the first friend's and their referrer's; the rest wait.
-  assert.deepEqual(friends.map(balance), [200, 0, 0, 0]);
+  assert.deepEqual(friends.map(balance), [100, 0, 0, 0]);
   assert.equal(balance(f.referrer), REFERRAL_CREDITS);
   f.time(new Date("2027-02-01T00:00:00Z"));
   await f.service.round();
-  assert.deepEqual(friends.map(balance), [200, 200, 0, 0]);
+  assert.deepEqual(friends.map(balance), [100, 100, 0, 0]);
   assert.equal((await row(friends[1])).state, "granted");
-  assert.equal(balance(f.referrer), 400);
+  assert.equal(balance(f.referrer), 200);
 });
 
 test("a failed grant keeps its budget reservation and retries the same key once", async () => {
@@ -227,11 +227,11 @@ test("void refunds both sides once, limits recovery to the balance, and no round
   const f = await fixture(); const friend = await person();
   await f.claim(friend); await f.service.round();
   // Real use would spend this balance; setting the fake's balance models it without a negative adjustment call.
-  camelRun.endUser(friend).balance = microOfCredits(125);
+  camelRun.endUser(friend).balance = microOfCredits(75);
   await f.service.void(friend, "abuse");
   assert.equal(balance(friend), 0); assert.equal(balance(f.referrer), 0);
   assert.equal((await row(friend)).state, "void");
-  assert.equal(Number((await row(friend)).friend_refund_amount), microOfCredits(125));
+  assert.equal(Number((await row(friend)).friend_refund_amount), microOfCredits(75));
   assert.equal(camelRun.endUser(friend).ledger.filter(e => e.kind === "adjustment").length, 0);
   await f.service.void(friend, "again"); await f.service.round();
   assert.equal(camelRun.endUser(friend).ledger.filter(e => e.kind === "refund").length, 1);
@@ -251,7 +251,7 @@ test("void replays a reserved grant after a crash and never takes a later purcha
 
 
 test("two nodes cannot reserve more than the global budget", async () => {
-  const f = await fixture({ monthlyUsd: 4, mode: "off" });
+  const f = await fixture({ monthlyUsd: 2, mode: "off" });
   const friends: string[] = [];
   for (let i = 0; i < 4; i++) { const friend = await person(); friends.push(friend); await f.claim(friend); }
   f.service.options.mode = "on";
@@ -259,7 +259,7 @@ test("two nodes cannot reserve more than the global budget", async () => {
   await Promise.all([f.service.round(), other.round()]);
   const counts = (await db.query("select count(friend_month)::int + count(referrer_month)::int as n from referrals")).rows[0];
   assert.equal(counts.n, 2);
-  assert.equal(balance(friends[0]), 200);
+  assert.equal(balance(friends[0]), 100);
   assert.equal(balance(f.referrer), REFERRAL_CREDITS);
 });
 
@@ -281,13 +281,13 @@ test("a posted grant with a lost answer is replayed without another credit entry
 
 
 test("a new month's claim leaves budget for older waiting rewards", async () => {
-  const f = await fixture({ monthlyUsd: 4, mode: "off" });
+  const f = await fixture({ monthlyUsd: 2, mode: "off" });
   const older = await person(); await f.claim(older);
   f.time(new Date("2027-03-01T00:00:00Z")); f.service.options.mode = "on";
   const newer = await person(); await f.claim(newer);
   assert.equal(balance(newer), 0);
   await f.service.round();
-  assert.equal(balance(older), 200); assert.equal(balance(f.referrer), REFERRAL_CREDITS);
+  assert.equal(balance(older), 100); assert.equal(balance(f.referrer), REFERRAL_CREDITS);
   assert.equal(balance(newer), 0);
 });
 
@@ -303,7 +303,7 @@ test("the ops void route requires the operator token and refunds both full grant
   assert.equal((await row(friend)).state, "granted");
   assert.equal((await handler(request(true)))?.status, 200);
   assert.equal(balance(friend), 0); assert.equal(balance(f.referrer), 0);
-  assert.equal(Number((await row(friend)).friend_refund_amount), microOfCredits(200));
+  assert.equal(Number((await row(friend)).friend_refund_amount), microOfCredits(100));
 });
 
 function noticeFixture() {
@@ -324,7 +324,7 @@ test("reward notices are one DM, claimed once across rounds and two instances; n
   await Promise.all([f.service.round(), other.round()]);
   await f.service.round();
   assert.equal(sent.dms.length, 1);
-  assert.match(sent.dms[0].text, /200 credits added.*\(1\/10 this month\)/);
+  assert.match(sent.dms[0].text, /100 credits added.*\(1\/10 this month\)/);
   assert.ok((await row(friend)).referrer_notified_at);
   assert.ok(!("mail" in sent.notices), "Discord's Developer Policy: no email with its users' addresses");
 });
@@ -395,7 +395,7 @@ test("summary counts reservations, limits newest names, hides void, and gates fr
   const first = await f.service.summary(friend, "https://bots.example");
   assert.deepEqual(first.invitedBy, { name: f.referrer, amount: REFERRAL_CREDITS, credits: "granted" });
   const summary = await f.service.summary(f.referrer, "https://bots.example");
-  assert.equal(summary.thisMonth, 1); assert.equal(summary.totalCredits, 200);
+  assert.equal(summary.thisMonth, 1); assert.equal(summary.totalCredits, 100);
   assert.deepEqual(summary.friends, [{ name: friend, credits: REFERRAL_CREDITS, status: "granted" }]);
   assert.equal(summary.resetsOn, "2026-11-01");
   assert.equal((await f.service.summary(friend, "https://bots.example")).invitedBy?.credits, "granted");
@@ -445,34 +445,34 @@ test("a prior-month reservation paid later still gets the last-month suffix", as
   assert.match(sent.dms[0].text, / \(from last month\)$/);
 });
 
-test("old promises stay 500, new claims give 200 per side, and mixed amounts reserve and queue by credits", async () => {
+test("old promises stay 500, new claims give 100 per side, and mixed amounts reserve and queue by credits", async () => {
   const sent = noticeFixture();
-  const f = await fixture({ mode: "off", monthlyUsd: 7, notices: sent.notices });
+  const f = await fixture({ mode: "off", monthlyUsd: 6, notices: sent.notices });
   const old = await person(), fresh = await person();
   await db.query(`insert into referrals(friend,referrer,code,state,claimed_at,qualified_at,friend_deferred)
     values($1,$2,$3,'qualified',$4,$4,false)`, [old, f.referrer, f.code, new Date(START.getTime() - 1000)]);
   await f.claim(fresh);
-  assert.equal((await row(old)).credits, 500); assert.equal((await row(fresh)).credits, 200);
+  assert.equal((await row(old)).credits, 500); assert.equal((await row(fresh)).credits, 100);
   f.service.options.mode = "on";
-  // Both old sides are ahead of this new claim; a count times 200 would wrongly let it through.
+  // Both old sides are ahead of this new claim; a count times 100 would wrongly let it through.
   const later = await person(); await f.claim(later); assert.equal(balance(later), 0);
   await f.service.round();
   assert.equal(balance(old), 500); assert.equal(balance(f.referrer), 0); assert.equal(balance(fresh), 0);
   f.time(new Date("2026-11-01T00:00:00Z")); await f.service.round();
-  assert.equal(balance(f.referrer), 500); assert.equal(balance(fresh), 200);
+  assert.equal(balance(f.referrer), 500); assert.equal(balance(fresh), 100);
   assert.match(sent.dms[0].text, /500 credits added.*1\/10/);
   const reserved = await db.query(`select coalesce(sum(credits) filter(where friend_month='2026-11-01'),0)
     + coalesce(sum(credits) filter(where referrer_month='2026-11-01'),0) as credits from referrals`);
-  assert.equal(Number(reserved.rows[0].credits), 700);
-  f.service.options.monthlyUsd = 2;
+  assert.equal(Number(reserved.rows[0].credits), 600);
+  f.service.options.monthlyUsd = 1;
   f.time(new Date("2026-12-01T00:00:00Z")); await f.service.round();
-  assert.equal(balance(f.referrer), 700); assert.equal(balance(later), 0);
-  assert.match(sent.dms[1].text, /200 credits added.*1\/10/);
+  assert.equal(balance(f.referrer), 600); assert.equal(balance(later), 0);
+  assert.match(sent.dms[1].text, /100 credits added.*1\/10/);
   const summary = await f.service.summary(f.referrer, "https://bots.example");
-  assert.equal(summary.totalCredits, 700);
+  assert.equal(summary.totalCredits, 600);
   assert.equal(summary.friends.find(friend => friend.name === old)?.credits, 500);
   assert.equal((await f.service.summary(old, "https://bots.example")).invitedBy?.amount, 500);
   await f.service.void(old, "operator requested");
-  assert.equal(balance(old), 0); assert.equal(balance(f.referrer), 200);
+  assert.equal(balance(old), 0); assert.equal(balance(f.referrer), 100);
   assert.equal(Number((await row(old)).referrer_refund_amount), microOfCredits(500));
 });

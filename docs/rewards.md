@@ -23,18 +23,16 @@ server and anyone can redeem one, and a server's reward pays for someone using a
 | `person` | 10 | One person once per owner, ever, across all their bots | A small reward for each new person reached |
 | `server` | 50 | One server once per owner, ever; at least 10 members when another person uses the bot | More for reaching a community; 10 members keeps tiny test servers out |
 | `maker` | 50 | A person used your bot before signup, then published their own; one owner per new maker, ever | Five times a person reward for turning use into making |
-| `friend_bot` | 50 each side | A referred friend publishes their first bot, once per side | A small extra reward for real activation, beyond the 200-credit signup reward |
+| `friend_bot` | 100 each side | A referred friend publishes their first bot, once per side | Half of what a real friend pays. Referred accounts published a bot at 29%, against 61% for everyone who joined the same days (24 accounts, 2026-10-30 to 11-01), so credits follow the bot, not the sign-up |
 | `code` | 50 by default | Anyone signed in can redeem a team-posted code once, within its uses and expiry | A small trial amount; an operator chooses the amount for each code |
 
-A use is `USAGE_SQL(e) = 'used'` (src/ops/queries.ts), as in `people_reached_others_7d`: successful commands and
-interactions, or another event in which the bot did something people see. Quiet, failed, heard and agent/tool events
-earn nothing. The author must be known to be a person and not the owner. Person and server rewards require a Discord account at least
+A use is someone choosing to use the bot: a command, a button, menu or form, or a message addressed to it (its mention, name or prefix first, a reply to it, a DM), which also did something people see (`USAGE_SQL(e) = 'used'`, src/ops/queries.ts). A greeting on joining, a reaction or a bot reading the channel doesn't count, however visible: nobody asked for those. Voice doesn't count yet. Quiet, failed, heard and agent/tool events earn nothing. The author must be known to be a person and not the owner. Person and server rewards require a Discord account at least
 7 days old when the event was recorded: its Discord snowflake says when it was created, with no API call. This is
 a small barrier to accounts made just to earn credits. It is silent; nobody is told their account is too new.
 
-`bot_events` did not keep whether its author was a bot. It now keeps nullable `user_is_person`. The dispatcher reads
-`user.bot`, preserved from the raw Discord user, and rejects a message's `fromBot` (including webhooks). Old rows,
-and events whose author is only an id, remain unknown and earn nothing. No member id is stored in the reward:
+`bot_events.user_chose` keeps this at the insert, `eventChosen` in src/app/dispatcher.ts: it reads `user.bot`, preserved
+from the raw Discord user, and rejects a message's `fromBot` (including webhooks). Old rows, and events whose author is
+only an id, stay null and earn nothing. No member id is stored in the reward:
 a person's `subject` is the first 32 hex characters of `sha256("reward-person-v1:" + owner + ":" + person)`.
 The owner's id scopes it: two owners can earn for the same person without sharing a subject.
 
@@ -84,8 +82,8 @@ The web contract, real client and mock expose `redeemCode`; `useRedeemCode` inva
 
 All numbers and notice words live in `src/shared/rewards.ts`, imported by the web app as `@shared/rewards`.
 
-- Per owner, per UTC month of use: **500 people** and **10 servers**. These bound the program's exposure to one owner
-  at 5,500 credits a month from these two kinds. Earned but unpaid rows count too. Past a cap, nothing is recorded; a later month's use
+- Per owner, per UTC month of use: **50 people** and **10 servers**, 1,000 credits a month from these two kinds. The founder
+  set 50 people on 2026-11-01 for fear of spam; at last week's numbers about 40 to 75 of about 510 earning owners reach it. Earned but unpaid rows count too. Past a cap, nothing is recorded; a later month's use
   can qualify. `limitHit` names are `reward_people` and `reward_servers`. There is no per-owner override.
 - Per owner, per UTC month of earning: **50 new makers**, 50 credits each (2,500 credits). Unpaid rows count.
   `limitHit` is `reward_makers`; no per-owner override. Another round after reset can earn while the touch is valid.
