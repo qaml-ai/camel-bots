@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, TYPECHECK_WARM_MS, type Run } from "./template-harness.ts";
 import { planImport } from "../templates/lib/trivia/staff.ts";
 import { BANK } from "../templates/lib/trivia/bank.ts";
 import { codeMatches, hintPattern } from "../templates/lib/trivia/judge.ts";
@@ -105,7 +105,7 @@ test("trivia, counting, dice and the games combo check clean: no problems, no wa
     const bank = ids[0] === "trivia" || ids[0] === "games" ? bankBytes : 0;
     console.log(JSON.stringify({ template: ids.join(), code: own - bank, bank, target: ids[0] === "games" ? null : BUNDLE_BUDGET.target(ids[0]!), bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: { total: budget.total, top: budget.top, characters: budget.characters, own: budget.characters - coreCommands } }));
     if (ids[0] !== "games") assert.ok(own <= BUNDLE_BUDGET.module(ids[0]!), `${ids[0]} adds ${own} bytes, over ${BUNDLE_BUDGET.module(ids[0]!)}`);
-    assert.ok(checked.typecheckMs.warm < 4_000 && budget.characters < 8_000);
+    assert.ok(checked.typecheckMs.warm < TYPECHECK_WARM_MS && budget.characters < 8_000);
   }
 });
 

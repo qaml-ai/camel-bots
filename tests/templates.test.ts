@@ -6,15 +6,13 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { addModules, assembleTemplate, botTs, readCatalog, resolveModules, type CatalogEntry } from "../src/templates/assemble.ts";
-import { ALL_IN_ONE, BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { ALL_IN_ONE, BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, TYPECHECK_COLD_MS, TYPECHECK_WARM_MS, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
 
-/** A typecheck's wall time in a warm worker, at most: the real check stops at 15 s, on 2 workers a node shares. */
-const TYPECHECK_WARM_MS = 4_000;
-const TYPECHECK_COLD_MS = 8_000;
+
 
 test("every catalog entry, and core alone, assembles to a bot that checks clean: no problems, no warnings, within limits", { skip, timeout: 120_000 }, async () => {
   const entries: Array<[string, string[]]> = [["core alone", []], ...readCatalog().map((entry): [string, string[]] => [entry.id, [entry.id]])];
@@ -22,7 +20,7 @@ test("every catalog entry, and core alone, assembles to a bot that checks clean:
   for (const [name, ids] of entries) {
     const { files, problems } = await assembleTemplate(ids);
     assert.deepEqual(problems, [], name);
-    const checked = await checkBot(files, { pool });
+    const checked = await checkBotClean(files, { pool });
     assert.deepEqual(checked.problems, [], `${name}: problems`);
     assert.deepEqual(checked.warnings, [], `${name}: warnings`);
     const budget = checked.commands!;
