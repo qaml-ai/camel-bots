@@ -241,6 +241,71 @@ export async function apps(db: Db) {
 }
 
 /**
+ * Whether the base templates are used and earn their keep (docs/operations/templates.md): the bots that hold copies
+ * (bot_template_files), by the day they were first copied and by version; the same bots' and everyone else's outcome --
+ * servers they are installed in, the people in those servers, events and failures in 7 days -- so the two can be compared;
+ * and what owners asked to change (template_updates). Read-only, counts only: no bot's code, no message.
+ */
+export async function templates(db: Db) {
+  const [adoption, versions, cohorts, updates, listed] = await Promise.all([
+    db.query(`with first as (select bot, min(copied_at) as copied_at, max(version)::int as version from bot_template_files group by bot)
+      select to_char(copied_at at time zone 'utc', 'YYYY-MM-DD') as day, count(*)::int as bots, min(version) as from_version, max(version) as to_version
+      from first group by 1 order by 1`),
+    db.query(`select version, count(distinct bot)::int as bots, count(*)::int as files from bot_template_files group by version order by version`),
+    // One row a cohort: bots holding copies, and every other app. Installed guilds and their members say whether anyone
+    // but the owner is there; a failed event is a run that threw.
+    db.query(`with tpl as (select bot, min(copied_at) as copied_at, max(version)::int as version from bot_template_files group by bot),
+        apps as (select a.application_id as app, a.owner, a.status, a.gateway_state, d.bot, t.version, t.copied_at
+          from discord_apps a join discord_bots d on d.app = a.application_id left join tpl t on t.bot = d.bot),
+        g as (select app, count(*) filter (where installed)::int as guilds,
+                 coalesce(sum(member_count) filter (where installed), 0)::int as members from app_guilds group by app),
+        e as (select bot, count(*)::int as events, count(*) filter (where not ok)::int as failed
+                from bot_events where at > now() - interval '7 days' group by bot)
+      select (a.version is not null) as templated, count(*)::int as bots,
+        count(*) filter (where a.gateway_state = 'connected')::int as running,
+        count(*) filter (where coalesce(g.guilds, 0) > 0)::int as installed,
+        coalesce(sum(g.guilds), 0)::int as guilds, coalesce(sum(g.members), 0)::int as members,
+        coalesce(sum(e.events), 0)::int as events, coalesce(sum(e.failed), 0)::int as failed
+      from apps a left join g on g.app = a.app left join e on e.bot = a.bot group by 1 order by 1`),
+    db.query(`select mode, status, count(*)::int as n from template_updates group by 1, 2 order by 1, 2`),
+    // The bots holding copies, newest first: enough to read one bot's numbers, not a dump of everyone's.
+    db.query(`with tpl as (select bot, min(copied_at) as copied_at, max(version)::int as version, count(*)::int as files from bot_template_files group by bot),
+        g as (select app, count(*) filter (where installed)::int as guilds,
+                 coalesce(sum(member_count) filter (where installed), 0)::int as members from app_guilds group by app),
+        e as (select bot, count(*)::int as events, count(*) filter (where not ok)::int as failed
+                from bot_events where at > now() - interval '7 days' group by bot)
+      select t.bot, a.owner, t.version, t.files,
+        to_char(t.copied_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS') as copied_at,
+        d.name as name, a.status, a.gateway_state,
+        coalesce(g.guilds, 0)::int as guilds, coalesce(g.members, 0)::int as members,
+        coalesce(e.events, 0)::int as events, coalesce(e.failed, 0)::int as failed
+      from tpl t join discord_bots d on d.bot = t.bot left join discord_apps a on a.application_id = d.app
+        left join g on g.app = d.app left join e on e.bot = t.bot
+      order by t.copied_at desc limit 200`),
+  ]);
+  const cohort = (templated: boolean) => {
+    const row = cohorts.rows.find(entry => entry.templated === templated);
+    return row ? {
+      bots: row.bots as number, running: row.running as number, installed: row.installed as number,
+      guilds: row.guilds as number, members: row.members as number, events: row.events as number, failed: row.failed as number,
+    } : { bots: 0, running: 0, installed: 0, guilds: 0, members: 0, events: 0, failed: 0 };
+  };
+  return {
+    adoption: adoption.rows.map(row => ({ day: row.day as string, bots: row.bots as number, fromVersion: row.from_version as number, toVersion: row.to_version as number })),
+    versions: versions.rows.map(row => ({ version: row.version as number, bots: row.bots as number, files: row.files as number })),
+    template: cohort(true),
+    others: cohort(false),
+    updates: updates.rows.map(row => ({ mode: row.mode as string, status: row.status as string, n: row.n as number })),
+    bots: listed.rows.map(row => ({
+      bot: row.bot as string, name: row.name as string | null, owner: row.owner as string | null,
+      version: row.version as number, files: row.files as number, copiedAt: row.copied_at as string,
+      status: row.status as string | null, gateway: row.gateway_state as string | null,
+      guilds: row.guilds as number, members: row.members as number, events: row.events as number, failed: row.failed as number,
+    })),
+  };
+}
+
+/**
  * The furthest create-flow step (src/shared/create-flow-steps.ts) user `u.id` reached, from ops_events' create_flow_step
  * (14 days): null when none is recorded. `steps` is the parameter (`$3`, say) holding CREATE_FLOW_STEPS, which orders them.
  */

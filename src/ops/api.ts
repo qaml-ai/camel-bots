@@ -166,6 +166,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           return json({ rows: await fetchHosts(db, config.team ?? [], days) });
         }
         case "apps": return json({ apps: await Q.apps(db) });
+        // Whether the base templates are used and earn their keep (docs/operations/templates.md): counts only.
+        case "templates": return json(await Q.templates(db));
         case "signups": return json(await Q.signups(db, Q.sinceSeconds(query.get("since"), "24h")));
         case "prompt_samples": {
           // What people asked for, in their words: the one read here that keeps content (approved 2026-11-01). A reason

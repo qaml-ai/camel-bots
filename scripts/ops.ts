@@ -38,6 +38,7 @@
 //   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, or that Discord refuses its
 //                                              sends for Missing Permissions, by which channel (sends nothing)
 //   scripts/ops.ts template-updates [--bot <id>]   what automatic template fixes would do if turned on (reads only)
+//   scripts/ops.ts templates                      who holds template copies, and whether those bots do better (reads only)
 //   scripts/ops.ts heal --dry [--since 3d]     self-healing candidates: failed events by bot and error kind, whether code could
 //                                              fix them, payloads captured, owner idle, and why each would not be attempted
 //   scripts/ops.ts heal --attempts [--since 7d]   self-healing attempts (HEAL_MODE=shadow): how each ended, cost, fix size
@@ -437,6 +438,21 @@ const commands: Record<string, () => Promise<void> | void> = {
       if (row.state === "current") continue;
       console.log(`@${row.name} ${row.bot}: ${row.wouldDo}; ${row.reasonCode}; fixes ${row.pending.map((fix: any) => fix.version).join(", ") || "none"}`);
     }
+  },
+  async templates() {
+    const { adoption, versions, template, others, updates, bots } = await get("templates");
+    if (asJson) return void console.log(JSON.stringify({ adoption, versions, template, others, updates, bots }, null, 2));
+    const per = (cohort: any) => `${cohort.bots} bots, ${cohort.running} running, ${cohort.installed} in a server, ${cohort.guilds} servers, ${cohort.members} members, ${cohort.events} events and ${cohort.failed} failures in 7 days`;
+    console.log(`Template bots: ${per(template)}\nEvery other app: ${per(others)}`);
+    const each = (cohort: any) => cohort.bots ? (cohort.members / cohort.bots).toFixed(1) : "0";
+    console.log(`Mean members a bot: template ${each(template)}, others ${each(others)}.`);
+    table(`${adoption.length} days of copies`, adoption.map((row: any) => ({ day: row.day, bots: row.bots, versions: `${row.fromVersion}-${row.toVersion}` })), 40);
+    console.log(`Versions: ${versions.map((row: any) => `v${row.version}: ${row.bots} bots`).join(", ")}`);
+    console.log(updates.length ? `Owner-requested and automatic updates: ${updates.map((row: any) => `${row.mode}/${row.status}: ${row.n}`).join(", ")}` : "No update has been decided.");
+    table(`${bots.length} bots holding copies`, bots.map((row: any) => ({
+      bot: `@${row.name ?? "?"} (${row.bot})`, owner: row.owner ?? "", version: `v${row.version}`, files: row.files, copied: ago(row.copiedAt),
+      gateway: row.gateway ?? row.status ?? "", servers: row.guilds, members: row.members, events: row.events, failed: row.failed,
+    })), 100);
   },
   async notices() {
     const { sending, sendingTips = sending, sendingWinBack = false, notices, permissions = [], hidden = [], placement = [], schedulePauses = [], notAdded = [], freeAi, tips = [] } = await get("notices");

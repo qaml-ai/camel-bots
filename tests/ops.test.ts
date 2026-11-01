@@ -120,6 +120,25 @@ test("the operator API answers only the operator's token, compared in constant t
   assert.equal(await off(new Request("http://x/ops/users", { headers: { authorization: `Bearer ${TOKEN}` } })), null);
 });
 
+test("templates: which bots hold copies, and whether those bots are in a server and failing", async () => {
+  // Ana's bot got the core module, and is in one server of 40 people; its failing event is already seeded above.
+  await db.query("insert into bot_template_files (bot, path, hash, version) values ('b0123456789abcdef', 'lib/core/index.ts', 'hash', 3) on conflict do nothing");
+  await db.query("insert into app_guilds (app, guild, name, installed, member_count) values ('600000000000000001', 'guild-tmpl', 'Template server', true, 40) on conflict do nothing");
+  const response = await ops("templates");
+  const body = await response.json() as any;
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.template.bots, 1);
+  assert.equal(body.template.installed, 1);
+  assert.equal(body.template.guilds, 1);
+  assert.equal(body.template.members, 40);
+  assert.equal(body.template.failed, 1, "the failing event seeded above");
+  // The same figures for every other app are beside it: comparing the cohorts is the point.
+  assert.ok(Array.isArray(body.bots) && body.bots[0].bot === "b0123456789abcdef");
+  assert.equal(body.bots[0].version, 3);
+  assert.deepEqual(body.versions, [{ version: 3, bots: 1, files: 1 }]);
+  assert.equal(body.others.bots + body.template.bots, 1, "one app in this node, which holds a copy");
+});
+
 test("a node says the made-with line it adds as it starts (node_started's madeWith), so its own line is never held back", async () => {
   // Without it, every node of this release would count as one from before, and own apps would get the line before for
   // good (src/discord/apps.ts, MADE_WITH_GATE_SQL).
