@@ -73,9 +73,9 @@ export function AccountMenu({ me }: { me: Me }) {
               </DropdownMenuItem>
             </>
           ) : null}
-          {referrals?.enabled ? <DropdownMenuItem onSelect={() => openPaywall("gift", avatar.current)} className="gap-2.5"><Gift />{referralCopy.menu}</DropdownMenuItem> : null}
+          {referrals?.enabled || me.rewards ? <DropdownMenuItem asChild className="gap-2.5"><Link to="/free-credits"><Gift />{referralCopy.menu}</Link></DropdownMenuItem> : null}
           {referrals?.invitedBy?.credits === "deferred" ? <DropdownMenuLabel className="whitespace-normal text-xs font-normal">{referralNotice(referrals.invitedBy)}</DropdownMenuLabel> : null}
-          {credits || referrals?.enabled ? <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" /> : null}
+          {credits || referrals?.enabled || me.rewards ? <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" /> : null}
           <DropdownMenuItem onSelect={() => setEmail(true)} className="gap-2.5">
             <Mail />
             {me.email ? (

@@ -1397,7 +1397,7 @@ export interface components {
             emailSource?: "discord" | "added" | null;
             /** @description Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only */
             notifyOffline: boolean;
-            /** @description Whether they get a DM and an email when a friend they invited earns them credits ("Referral updates") */
+            /** @description Whether they get a DM when they earn free credits ("Free credit updates") */
             notifyReferrals: boolean;
             /** @description Whether earned credits are open to them (CREDIT_REWARDS covers them) */
             rewards?: boolean;

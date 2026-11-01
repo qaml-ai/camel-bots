@@ -13,14 +13,13 @@ budget sums use that saved amount. A friend's first published bot can earn anoth
 
 ## Where people see it
 
-While `/api/me` says referrals are open to the person, a gift above Get help in the web rail (“Get 200 free credits”)
-and the account menu's invite item open the paywall with the invite first. It also offers invites beside buying
-credits. With a published bot, the invite includes a ready message and a copy button (a share sheet on phones that
-support it). “See your invites” opens `/referrals`, which also keeps the bare link and referral history.
+The invite is the first section of `/free-credits` ([earned credits](rewards.md), "Where people see it"), which has the
+ready message and copy button (a share sheet on phones that support it), the bare link and the friends list. `/referrals`
+redirects there. The paywall also offers the invite beside buying credits, with one line and a link to the page.
 
 The chat's invite announcement comes before the voice announcement, for people with a live bot and referrals open,
-until 2027-01-01 UTC. Its “Get my link” closes the announcement and opens the gift dialog. LiveBar and usage bars take
-priority. With `REFERRALS=on`, the free-AI builder DM and owner notice DM also name `/camel invite`.
+until 2027-01-01 UTC. Its “Get my link” closes the announcement and opens the paywall with the invite first. LiveBar and
+usage bars take priority. With `REFERRALS=on`, the free-AI builder DM and owner notice DM also name `/camel invite`.
 
 `POST /api/me/paywall` records shown, buy and invite actions with their trigger and optional product. The money
 report counts people shown the paywall, buy clicks, invites, and purchases within 7 days after their first shown event

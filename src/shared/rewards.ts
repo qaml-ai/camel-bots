@@ -12,8 +12,10 @@ export const REWARDS = {
   noticeDays: 7,
 };
 export const REWARD_COPY = {
-  maker: (credits: number, link: string) => `Someone who used your bot published their own. You earned ${credits} free credits! See your rewards: ${link}`,
-  friend_bot: (credits: number, link: string, own: boolean) => `${own ? "Your" : "Your friend's"} first published bot earned you ${credits} free credits! See your rewards: ${link}`,
-  first: (credits: number, link: string) => `Your bots earned you ${credits} free credits! See your rewards: ${link}`,
-  weekly: (credits: number, link: string) => `Your bots earned you ${credits} more free credits. See your rewards: ${link}`,
+  maker: (credits: number, link: string) => `**Someone who used your bot just published their own.** You earned ${credits} free credits. See every way to earn: ${link}`,
+  friend_bot: (credits: number, link: string, own: boolean) => own
+    ? `**You published your first bot!** You and the friend who invited you each get ${credits} more free credits. See every way to earn: ${link}`
+    : `**Your friend published their first bot.** You each get ${credits} more free credits. See every way to earn: ${link}`,
+  first: (credits: number, link: string) => `**Your bots just earned you ${credits} free credits.** See every way to earn: ${link}`,
+  weekly: (credits: number, link: string) => `**Your bots earned you ${credits} more free credits this week.** See every way to earn: ${link}`,
 };

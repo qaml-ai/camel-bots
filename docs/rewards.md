@@ -4,6 +4,18 @@ People earn credits when their bots reach others, bring new makers, or activate 
 purchases and referrals: one credit is one charged cent, with no expiry or cash value. The code is
 `src/app/rewards.ts`; the ledger is `credit_rewards`. Its `kind` is text, so another kind needs no new table.
 
+## Where people see it
+
+`/free-credits` lists every way to earn, the invite first as the only one someone can do that minute, each with what it
+pays and how far along they are this month. A `?code=` in the link fills the code box; adding it is still their press.
+The rail's gift and the account menu's Get free credits open it. The paywall's invite box has one line about bots
+earning credits and a link to it. camel-builder's `creditsNote` names it too, and tells it never to push people to add a
+bot to servers just for credits.
+
+Discord's [platform manipulation policy](https://discord.com/safety/platform-manipulation-policy-explainer) bans inducing
+server joins and names invite rewards, so nothing here pays for joining a server. Codes are posted in the camelAI
+server and anyone can redeem one, and a server's reward pays for someone using a bot there, not for adding it.
+
 ## What earns
 
 | Kind | Credits | Rule | Why this number |

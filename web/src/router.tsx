@@ -1,9 +1,10 @@
 import { toast } from "sonner";
-import { ReferralsPage, ReferralLanding } from "@/pages/referrals";
+import { FreeCreditsPage } from "@/pages/free-credits";
+import { ReferralLanding } from "@/pages/referrals";
 import { useReferrals } from "@/api/queries";
 import { referralNotice } from "@/lib/referral-notice";
 import type { QueryClient } from "@tanstack/react-query";
-import { createRootRouteWithContext, createRoute, createRouter, Link, Navigate, Outlet, useNavigate } from "@tanstack/react-router";
+import { createRootRouteWithContext, createRoute, createRouter, Link, Navigate, Outlet, redirect, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { z } from "zod";
 import { Toaster } from "@/components/ui/sonner";
@@ -316,9 +317,14 @@ const mockAppInstall = createRoute({
   },
 });
 
+const freeCredits = createRoute({
+  getParentRoute: () => root, path: "/free-credits", staticData: { shell: true },
+  component: () => <RequireMe>{() => <FreeCreditsPage />}</RequireMe>,
+});
+// Its old address: reward DMs and old messages link here.
 const referrals = createRoute({
-  getParentRoute: () => root, path: "/referrals", staticData: { shell: true },
-  component: () => <RequireMe>{() => <ReferralsPage />}</RequireMe>,
+  getParentRoute: () => root, path: "/referrals",
+  beforeLoad: () => { throw redirect({ to: "/free-credits" }); },
 });
 const referralLanding = createRoute({
   getParentRoute: () => root, path: "/r/$code",
@@ -326,7 +332,7 @@ const referralLanding = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall] : [referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall] : [freeCredits, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

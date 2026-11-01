@@ -1,8 +1,7 @@
-import { REFERRAL_COPY } from "@shared/referral-copy";
 import { Link, useMatchRoute } from "@tanstack/react-router";
 import { CircleHelp, Gift, Plus, RotateCw } from "lucide-react";
 import { lazy, Suspense, useState, type FocusEvent, type ReactElement } from "react";
-import { openPaywall, usePaywall } from "@/lib/paywall";
+import { usePaywall } from "@/lib/paywall";
 
 import type { Bot, Me } from "@/api";
 import { useAppGuilds, useBots } from "@/api/queries";
@@ -76,11 +75,11 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
         </RailItem>
       </div>
       <div className="flex flex-none flex-col items-center gap-2 pt-2.5 pb-3.5">
-        {me.referrals === true ? (
-          <RailItem tip={REFERRAL_COPY.invite.title} sub="Invite a friend" active={false}>
-            <button type="button" aria-label={REFERRAL_COPY.invite.title} onClick={() => openPaywall("gift")} className={cn(icon, "text-brand group-hover/item:bg-brand group-hover/item:text-white")}>
+        {me.referrals === true || me.rewards === true ? (
+          <RailItem tip="Get free credits" sub="Invite friends, share your bots" active={!!match({ to: "/free-credits", ...onPage })}>
+            <Link to="/free-credits" aria-label="Get free credits" className={cn(icon, "text-brand group-hover/item:bg-brand group-hover/item:text-white")}>
               <Gift aria-hidden className="size-[22px]" />
-            </button>
+            </Link>
           </RailItem>
         ) : null}
         <GetHelp botId={onBot ? onBot.botId : null} />

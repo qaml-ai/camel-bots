@@ -60,20 +60,26 @@ test("the low bar at 85% dismisses for the day; the out bar at 100% stays", asyn
   await expect(dialog(page).getByRole("heading", { name: "You're out of free AI for today" })).toBeVisible();
 });
 
-test("the rail gift puts the invite first and copying it says Copied", async ({ page }) => {
+test("the rail gift opens the free credits page, and copying the invite says Copied", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { (window as unknown as { copiedInvite: string }).copiedInvite = text; } } });
   });
-  await open(page, "&mockReferrals=on");
-  await page.getByRole("button", { name: "Get 200 free credits", exact: true }).click();
-  const invite = dialog(page).getByRole("region", { name: "Get 200 free credits", exact: true });
-  const buying = dialog(page).getByRole("region", { name: "Buy credits", exact: true });
-  await expect(invite).toBeVisible();
-  await expect(buying).toBeVisible();
-  expect((await invite.boundingBox())!.y).toBeLessThan((await buying.boundingBox())!.y);
+  await open(page, "&mockReferrals=on&mockRewards=on");
+  await page.getByRole("link", { name: "Get free credits", exact: true }).click();
+  await expect(page).toHaveURL(/\/free-credits/);
+  const invite = page.getByRole("region", { name: "Invite a friend", exact: true });
   await invite.getByRole("button", { name: "Copy invite" }).click();
   await expect(invite.getByRole("button", { name: "Copied" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as unknown as { copiedInvite?: string }).copiedInvite)).toContain("https://bots.camelai.com/r/MOCK2345");
+});
+
+test("the paywall's invite box links to every way to earn", async ({ page }) => {
+  await open(page, "&mockReferrals=on&mockRewards=on&mockAnnouncement=invite");
+  await mochi(page);
+  await page.getByRole("button", { name: "Get my link" }).click();
+  await dialog(page).getByRole("link", { name: "All the ways to earn" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Get free credits" })).toBeVisible();
 });
 
 test("a person with credits sees no usage bar", async ({ page }) => {

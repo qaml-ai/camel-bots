@@ -4033,7 +4033,7 @@
           },
           "notifyReferrals": {
             "type": "boolean",
-            "description": "Whether they get a DM and an email when a friend they invited earns them credits (\"Referral updates\")"
+            "description": "Whether they get a DM when they earn free credits (\"Free credit updates\")"
           },
           "rewards": {
             "description": "Whether earned credits are open to them (CREDIT_REWARDS covers them)",

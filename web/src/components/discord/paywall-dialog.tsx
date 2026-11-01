@@ -7,6 +7,7 @@ import { keys, useMe, useReferrals } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { creditsLine, planLine } from "@/lib/credits";
+import { FREE_CREDITS_COPY } from "@/lib/free-credits-copy";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
 import { closePaywall, type Offer, PAYWALL_WORDS, paywallOffers, paywallReturnFocus, tellPaywall, usePaywall } from "@/lib/paywall";
 import { cn } from "@/lib/utils";
@@ -225,13 +226,16 @@ function Inviting({ invites, trigger, withHeading }: { invites: Referrals; trigg
         ) : null}
       </div>
       {canInvite && invites.thisMonth >= invites.cap ? <p className="text-[13px] text-dc-text">{REFERRAL_COPY.cap(referralDate(invites.resetsOn))}</p> : null}
+      {/* The other ways to earn, one line: the page has the rest. */}
+      <p className="border-t border-brand/20 pt-2.5 text-[13px] leading-[18px] text-dc-text">
+        {FREE_CREDITS_COPY.paywall.line}{" "}
+        <Link to="/free-credits" onClick={closePaywall} className="whitespace-nowrap text-dc-link hover:underline">
+          {FREE_CREDITS_COPY.paywall.all}
+        </Link>
+      </p>
       {canInvite ? (
         <p className="text-xs text-muted-foreground">
           {REFERRAL_COPY.month(invites.thisMonth)}
-          {" · "}
-          <Link to="/referrals" onClick={closePaywall} className="text-dc-link hover:underline">
-            {copy.all}
-          </Link>
           {" · "}
           <a className="text-dc-link hover:underline" href={REFERRAL_TERMS_URL} target="_blank" rel="noreferrer">
             {copy.terms}

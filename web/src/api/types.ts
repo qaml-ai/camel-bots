@@ -41,7 +41,7 @@ export const meSchema = z
     notifyOffline: z.boolean().optional(),
     /** Whether they get tips for getting their bots used (a bot's day-3 follow-up, its first user besides them); absent from a server from before it. */
     notifyTips: z.boolean().optional(),
-    /** Whether a friend earning them invite credits sends a DM and an email ("Referral updates"). */
+    /** Whether earning free credits sends a DM ("Free credit updates"). */
     notifyReferrals: z.boolean().optional(),
     /** Referrals are open to them (REFERRALS covers them): only then the menu shows Invite friends and asks /api/referrals. */
     referrals: z.boolean().optional(),

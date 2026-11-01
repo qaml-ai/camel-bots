@@ -47,7 +47,9 @@ test("camel-builder is told the free amounts as configured, where credits are bo
   assert.doesNotMatch(note, /invite/i);
   const invites = creditsNote(APP, { builderUsd: 1, botUsd: 1 }, true);
   assert.match(invites, /`\/camel invite`/);
-  assert.match(invites, /say credits \(and invites\)/);
+  assert.match(invites, /say credits, invites and the Get free credits page/);
+  assert.match(invites, /\/free-credits/);
+  assert.match(invites, /never push them to add a bot to servers just for credits/);
 });
 
 test("a worker stopped for credit says camel-builder's AI is used up while paid credits are on, the daily limit while off", () => {

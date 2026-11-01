@@ -1,4 +1,5 @@
 import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
+import { REWARDS } from "../shared/rewards.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type DefinitionInput, type EndUser, type Mount, type Tool, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
@@ -236,7 +237,8 @@ export const creditsNote = (applicationId: string, free: { builderUsd: number; b
   "- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out.",
   `- Credits are bought in Discord: the buy buttons camelBot shows in their DMs, or the store (${storeUrl(applicationId)}). On the web, the account menu (their avatar) has Buy credits. ${PRODUCT_CREDITS.pack1000.toLocaleString("en-US")} credits are $9.99; there are packs of ${PRODUCT_CREDITS.pack500} and ${PRODUCT_CREDITS.pack2500.toLocaleString("en-US")}, and a monthly plan.`,
   ...(referrals ? [`- Anyone with a published bot can also invite friends: \`/camel invite\` in Discord, or Invite friends in the web's account menu. When a friend makes a new account with their link, both get ${REFERRAL_CREDITS} credits, for up to 10 friends a month.`] : []),
-  `- Never promise free AI you can't give, or more of it. When they ask how to get more, say credits${referrals ? " (and invites); never promise credits for anything else" : ""}.`,
+  ...(referrals ? [`- People can also earn credits free, and the web app's Get free credits page (the gift in the rail, /free-credits) shows them all: ${REWARDS.person.credits} for each new person who uses one of their bots, ${REWARDS.server.credits} when someone else uses a bot in a server with ${REWARDS.server.minMembers} or more people, ${REWARDS.maker.credits} when someone who used their bot publishes their own, and codes we post in the camelAI Discord. Say this when they ask how to get more; never push them to add a bot to servers just for credits.`] : []),
+  `- Never promise free AI you can't give, or more of it. When they ask how to get more, say credits${referrals ? ", invites and the Get free credits page; never promise credits for anything else" : ""}.`,
 ].join("\n");
 
 /** Why a message isn't taken now (Builder.admit): the words for the person, and whether camelRun's credit stops it (false: the rate). */
