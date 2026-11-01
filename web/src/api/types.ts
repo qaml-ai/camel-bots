@@ -330,8 +330,8 @@ export const opsMoneySchema = z.object({
     buyers: z.number(), first_buyers: z.number(), active_builders: z.number(), active_buyers: z.number(), buyer_share: z.number().nullable(),
     plans: z.object({ active: z.number(), cancelling: z.number(), new: z.number(), renewed: z.number(), ended: z.number() }),
     paid: z.object({
-      read_from: z.string().nullable(), credits: z.number(), builder_credits: z.number(), cost_usd: z.number(), kept_per_credit_usd: z.number().nullable(),
-      kept_usd: z.number().nullable(), margin_usd: z.number().nullable(), credits_expired: z.number(), made_with_credits: z.number(),
+      read_from: z.string().nullable(), credits: z.number(), builder_credits: z.number(), cost_usd: z.number(),
+      margin_usd: z.number().nullable(), invite_credits: z.number(), credits_expired: z.number(), made_with_credits: z.number(),
     }),
     ai_bill: z.object({ known_from: z.string().nullable(), days: z.number(), usd: z.number(), unpaid_usd: z.number() }),
     /** Balances now, from the watcher's last read of camelRun; null: never read. */

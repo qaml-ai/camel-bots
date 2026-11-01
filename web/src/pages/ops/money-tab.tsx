@@ -78,9 +78,11 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
       sub: unsold ? "No sales yet." : `${count(s.plans.new)} new and ${count(s.plans.renewed)} renewed in these days. ${count(s.plans.cancelling)} cancelled, paid to the month's end.`,
     },
     {
-      label: "Margin on paid AI", title: "What the credits spent on AI in these days brought in after Discord's cut, less what that AI cost us.",
+      label: "Left after AI", title: "What we kept from sales in these days, less what AI paid with credits cost us. Invite credits are spent from the same balances, so their AI counts here with no sale behind it.",
       value: s.paid.margin_usd === null ? "—" : signedMoney(s.paid.margin_usd),
-      sub: s.paid.read_from === null ? "Shows once people's balances are read." : `On ${credits(s.paid.credits)} credits spent. That AI cost us ${money(s.paid.cost_usd)}.`,
+      sub: s.paid.read_from === null
+        ? "Shows once people's balances are read."
+        : `${money(s.kept_usd)} kept, less ${money(s.paid.cost_usd)} of AI.${s.paid.invite_credits ? ` Invites gave ${credits(s.paid.invite_credits)} credits.` : ""}`,
     },
     {
       label: "Credits not spent yet", title: "Credits in people's balances now: what we still owe in AI.",
@@ -95,10 +97,9 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
         : `${money(s.refunds_usd)}. ${s.credits_unrecovered ? `${credits(s.credits_unrecovered)} credits were spent already and are owed.` : "All their credits were taken back."}`,
     },
   ] : [];
-  const labels = ["Sales", "Buyers", "camelBot Plus", "Margin on paid AI", "Credits not spent yet", "Refunds"];
+  const labels = ["Sales", "Buyers", "camelBot Plus", "Left after AI", "Credits not spent yet", "Refunds"];
 
-  // Paid AI by day: what the credits spent brought in, and what that AI cost us.
-  const perCredit = s?.paid.kept_per_credit_usd ?? null;
+  // Paid AI by day: what sales kept, and what AI paid with credits cost us.
   const paidDays = rows.some((row) => (row.paid_credits ?? 0) > 0);
   // The AI bill by day: the part paid with credits (at our cost) and the rest.
   const billed = rows.some((row) => row.ai_bill_usd !== null);
@@ -188,21 +189,22 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
         </Card>
 
         <Card
-          title="Paid AI: what we keep and what it cost"
-          note={`AI paid for with credits, each UTC day, by camel-builder and bots. "Our AI cost" is what camelRun charged us for it. "We keep" is what those credits brought in after Discord's cut${perCredit ? `, about ${(perCredit * 100).toFixed(2)}¢ a credit across packs and camelBot Plus` : ""}. The gap between the lines is our margin.`}
+          title="Sales kept and AI paid with credits"
+          note={`What we kept from sales each UTC day, and what AI paid with credits cost us. Kept is after Discord's cut and refunds. Invite credits are spent from the same balances, so their AI counts here with no sale behind it. AI is often spent days after the sale that paid for it.`}
           query={query}
-          figure={s && s.paid.margin_usd !== null ? <Figure value={signedMoney(s.paid.margin_usd)}>margin in {days} days</Figure> : null}
+          figure={s && s.paid.margin_usd !== null ? <Figure value={signedMoney(s.paid.margin_usd)}>left after AI in {days} days</Figure> : null}
         >
-          {data && perCredit !== null && paidDays ? (
+          {data && paidDays ? (
             <>
               <LinesChart
                 dollars
                 days={dates}
                 lines={[
-                  { label: "We keep", color: "var(--chart-1)", values: rows.map((row) => Math.round((row.paid_credits ?? 0) * perCredit * 100) / 100) },
+                  // The chart has no room below zero: a day of refunds alone reads as nothing kept, and the Refunds card has them.
+                  { label: "Kept from sales", color: "var(--chart-1)", values: rows.map((row) => Math.max(0, row.kept_usd)) },
                   { label: "Our AI cost", color: "var(--chart-2)", values: rows.map((row) => row.paid_cost_usd ?? 0) },
                 ]}
-                label={`Paid AI per day: ${credits(s!.paid.credits)} credits spent in ${days} days, ${money(s!.paid.kept_usd)} kept against ${money(s!.paid.cost_usd)} of AI`}
+                label={`Paid AI per day: ${credits(s!.paid.credits)} credits spent in ${days} days, ${money(s!.kept_usd)} kept from sales against ${money(s!.paid.cost_usd)} of AI`}
               />
               {builderShare !== null ? <Hint>camel-builder used {percent(builderShare)} of these credits. Bots used the rest.</Hint> : null}
               {s!.paid.credits_expired || s!.paid.made_with_credits ? (
@@ -219,7 +221,7 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
 
         <Card
           title="Who pays for the AI bill"
-          note="camelRun's whole AI bill each UTC day. The part paid with credits is what that AI cost us. The rest is free AI and work nobody pays for, like test servers, triage and the bot profiler."
+          note="camelRun's whole AI bill each UTC day. The part paid with credits is what that AI cost us, invite credits included. The rest is free AI and work nobody pays for, like test servers, triage and the bot profiler."
           query={query}
           figure={s && unpaidShare !== null && !unsold ? <Figure value={percent(unpaidShare)}>paid with credits</Figure> : s && s.ai_bill.days ? <Figure value={money(s.ai_bill.usd)}>in {days} days</Figure> : null}
         >
