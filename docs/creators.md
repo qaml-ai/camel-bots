@@ -13,9 +13,8 @@ The code is `src/app/creators.ts`, the numbers and DMs `src/shared/creators.ts`.
    the application. Edits keep its place in the queue and do not send another team email.
 3. **Review.** The team approves or declines on `/ops` (Creators tab) or with `scripts/ops.ts creator`. Each application
    emails the team. Nothing is approved by itself: approvals are what bound the program's cost.
-4. **Limits.** While a creator's limits run, they get $5 of free AI a UTC day (875 credits) for camel-builder, 5×
-   everyone's $1. Bots get $5 each for everyone in production (`AI_DAILY_USD`), so the creator's $5 for bots is only a
-   floor if that's ever lowered, and the offer doesn't name it.
+4. **Limits.** While a creator's limits run, they get $5 of free AI a UTC day (875 credits) for camel-builder and $5 for
+   each bot, 5× everyone's $1.
 5. **Weekly videos.** Approval records the application video and starts 7 days of higher limits. An approved creator
    adds a new video link and it counts at once, with no review wait. The date becomes the later of its current value
    and 7 days from now. Videos do not stack: several added at once cannot bank weeks. A DM warns 2 days before the date.
@@ -59,7 +58,7 @@ link becomes the code's. The old link still works.
 | Limit | Value | Why this number |
 |---|---|---|
 | Who sees the offer | 3 active days and a published bot | Founder's "come back more than once". 444 people on 2026-11-02 |
-| Creator free AI | $5 a day for camel-builder (bots: everyone's $5) | 5× is felt at once and rarely reached. With $50 and $5 limits, the heaviest person in 14 days used $39 in all ($2.80 a day) |
+| Creator free AI | $5 a day for camel-builder, $5 for each bot | 5× is felt at once and rarely reached. With $50 and $5 limits, the heaviest person in 14 days used $39 in all ($2.80 a day) |
 | Each new video (`weekDays`) | 7 days | One new video a week keeps the higher limits; videos do not stack |
 | Ending DM (`endingNoticeDays`) | 2 days before | Time to post the next video |
 | Typing a code | 14 days after sign-up | Typed codes are for new accounts |

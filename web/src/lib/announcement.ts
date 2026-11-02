@@ -27,7 +27,7 @@ export interface AnnouncementCopy {
 export const ANNOUNCEMENT_COPY = {
   [CREATOR_ANNOUNCEMENT]: {
     headline: "Post videos, get 5× the free AI",
-    line: `Creators get ${CREATOR_DAILY_CREDITS} credits a day for camel-builder. No big following needed.`,
+    line: `Creators get ${CREATOR_DAILY_CREDITS} credits a day for camel-builder and for each bot. No big following needed.`,
     button: "See how",
     to: "/creators" as const,
   },

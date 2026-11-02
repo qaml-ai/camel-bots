@@ -6,10 +6,7 @@ export const DEFAULT_CREATORS_MODE: CreatorsMode = "on";
 export const CREATORS = {
   /** Days someone has to be active before the offer shows: their first day and two returns (user_days). */
   minActiveDays: 3,
-  /**
-   * Free AI a UTC day while a creator's limits run, at cost: camel-builder (everyone else has $1), and each bot. Production's
-   * bots already get $5 each (AI_DAILY_USD), so the bot amount is only a floor: the offer names camel-builder alone.
-   */
+  /** Free AI a UTC day while a creator's limits run, at cost: camel-builder, and each bot. Everyone else has $1 of each. */
   builderDailyUsd: 5,
   botDailyUsd: 5,
   /** Limits run this long after a creator's newest video: from approval for the video they applied with. Videos don't stack. */
@@ -69,7 +66,7 @@ export const DECLINE_WORDS: Record<VideoReason, string> = {
 const day = (date: Date) => date.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 /** camelBot's DMs to creators. A new maker has no DM here: the invite program's 50 credits already sends one. */
 export const CREATOR_COPY = {
-  approved: (until: Date, code: string, link: string) => `**You're a camelBot creator!** For the next week you get ${CREATOR_DAILY_CREDITS} free credits a day for camel-builder, 5× the usual. Add your next video by ${day(until)} to keep them. Your code is **${code}**. ${link}`,
+  approved: (until: Date, code: string, link: string) => `**You're a camelBot creator!** For the next week you get ${CREATOR_DAILY_CREDITS} free credits a day for camel-builder and ${CREATOR_DAILY_CREDITS} for each bot. Add your next video by ${day(until)} to keep them. Your code is **${code}**. ${link}`,
   declined: (reason: DeclineReason, link: string) => `**We couldn't approve your creator application yet.** ${DECLINE_WORDS[reason]} You can post another video and apply again. ${link}`,
   ending: (until: Date, link: string) => `**Your creator limits end on ${day(until)}.** Add your next video by then to keep them. ${link}`,
   ended: (code: string, link: string) => `**Your creator limits ended today.** Add a new video to turn them back on. Your code ${code} still works. ${link}`,

@@ -18,6 +18,7 @@ export const CREATOR_WORDS = {
   },
   tiles: [
     { credits: DAILY, what: "a day for camel-builder", note: `Everyone else gets ${EVERYONE}` },
+    { credits: DAILY, what: "a day for each bot", note: `Everyone else gets ${EVERYONE}` },
   ],
   how: {
     title: "How it works",
@@ -129,7 +130,7 @@ export const CREATOR_WORDS = {
     offer: {
       title: "Post videos, get 5× the free AI",
       tag: `${DAILY} a day`,
-      line: `Post a video about camelBot each week and get ${DAILY} credits a day for camel-builder. You don't need a big following.`,
+      line: `Post a video about camelBot each week and get ${DAILY} credits a day for camel-builder and for each bot. You don't need a big following.`,
       button: "See how it works",
     },
     declined: { title: "Your creator application", line: "We couldn't approve your last one. Post another video and apply again.", button: "Apply again" },

@@ -73,10 +73,10 @@ function Page({ title, lead, children }: { title: string; lead: string; children
   );
 }
 
-/** What the limits are: the whole offer in one number. Bots already get the same for everyone, so they're not in it. */
+/** What the limits are, side by side: the whole offer in two numbers. */
 function Tiles() {
   return (
-    <section className="grid gap-3">
+    <section className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
       {copy.tiles.map((tile) => (
         <div key={tile.what} className="grid gap-0.5 rounded-lg border border-brand/30 bg-brand/10 p-3.5">
           <p className="text-[13px] leading-[18px] text-dc-text"><span className="text-2xl leading-7 font-semibold text-dc-strong tabular-nums">{tile.credits}</span> credits</p>
