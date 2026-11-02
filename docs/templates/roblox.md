@@ -326,11 +326,11 @@ next check stops managing it.
 | What | Who | Checked by |
 |---|---|---|
 | The panel, Update, Done, `verify`, `whois`, `game` | anyone | each step only for the presser's own account |
-| Setup's buttons and selects | whoever ran setup | the caller id in the customId |
+| Setup's buttons and selects | whoever ran setup, with Manage Server | the caller id in the customId, and `event.permissions` on every press |
 | `setup` | Manage Server | `requires` |
-| `update`, whois's Update roles and Let in anyway, Update everyone | staff | `core.isStaff` (`staff: true`) |
+| `update`, whois's Update roles and Let in anyway, Update everyone | staff | `core.isStaff` (`staff: true`), or the click's Discord permissions (Admin, Manage Server, Manage Messages, Kick, Ban, Timeout); `core.mayActOn` on a member |
 | `rank`, whois's Change rank, the rank card | staff, and members with a Can change ranks role | `canRank` (5.6), when drawing and on every press |
-| In-game page's Show this server's key and Make a new key | Manage Server | the caller id, and `event.permissions` on every press |
+| In-game page's Show this server's key and Make a new key | Manage Server | the caller id, and `ctx.discord.memberPermissions` on every press |
 | Report cards' buttons | staff | `core.isStaff` |
 
 customIds on private cards are checked against the presser anyway: "This isn't yours." Staff refusals: "Only staff
@@ -863,7 +863,7 @@ refreshed with `users(ids)` (100 a call) in the sweep after `NAME_REFRESH` (7 da
 - **Timers** (core's): `game` (each server with a game, every `GAME_EVERY`, set again by itself; `settingsChanged`
   re-arms it), `everyone` (Update everyone's next page of `listMembers`, 1,000 a call, while `core.timeLeft()`
   allows).
-- **Queue**: kind `check` in lane `other` (60 a minute; role changes past camel's 120 a minute wait without counting).
+- **Queue**: kind `check` in lane `other` (60 a minute; role changes past camel's 30 a minute wait without counting).
   Update everyone queues one job per member; a job that finds Roblox busy re-queues itself a minute later.
 - **`core.post`** purposes: `log`, `ranks`, `game`, and with `GAME_EVENTS` `reports`, `purchases`.
   `ctx.discord.send` only for setup's panel in the event's channel; `ctx.reply` and `ctx.discord.edit` for private
@@ -936,7 +936,7 @@ those talk on a given day.
 
 At 50,000 a member who never talks is checked about every 8 days; anyone active, every 12 hours. Update everyone at
 50,000 takes several hours through the queue and is the one heavy thing; the confirm card says how long. Rank changes
-are whatever staff do, at camel's 120 a minute; in-game events (when on) add at most the bot's 2,000 webhook sends.
+are whatever staff do, at camel's 30 a minute; in-game events (when on) add at most the bot's 2,000 webhook sends.
 
 **Speed.** A check is about 0.2 to 0.6 s (a Discord read, a Roblox read, maybe a role). A message is one query. A
 burst of 300 joins with the intent is 300 inline checks, a few minutes of the bot's time; the rest of an all-in-one

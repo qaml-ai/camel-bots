@@ -1,0 +1,9 @@
+{
+  "id": "roblox",
+  "title": "Roblox",
+  "summary": "Roblox accounts linked once on camel's page, a verify panel and a role for linked members, roles from group ranks that keep themselves up to date (a rank or range, any rank, not in the group, linked), account-age, group, Roblox-ban and one-account requirements, /whois, staff updates and Update everyone, rank changes with an Open Cloud key and a rank log, and a live game status post.",
+  "needs": [],
+  "kind": "module",
+  "order": 25,
+  "offered": false
+}

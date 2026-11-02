@@ -1,0 +1,55 @@
+// Who may change whose rank (canRank), run when the rank card is drawn and again at every press. The first rule that
+// fails answers. Group ranks are the group's: owning the Discord server gives no pass. A ranking cooldown or a daily
+// cap per staff member would be one more rule here.
+import type { Ctx, RobloxGroup, RobloxRole } from "camel-bots";
+import { escapeMarkdown, hasAnyRole } from "../core/index.ts";
+import { RANKING, TEXT } from "./config.ts";
+import type { RobloxCore, Values } from "./settings.ts";
+import { isRobloxBusy, rankingKey, readGroup } from "./reads.ts";
+
+/** Whose rank: their Roblox id and name, their Discord id when they're a member here, and their rank now (0: not in the group). */
+export interface RankTarget { roblox: number; name: string; user: string | null; rank: number }
+export type RankCheck = { ok: true; group: RobloxGroup; actorRank: RobloxRole } | { ok: false; text: string };
+
+/** Whether `actor` may change `target`'s rank (to `to`, when known), by the rules in roblox.md 5.6. */
+export async function canRank(ctx: Ctx, core: RobloxCore, guild: string, settings: Values, actor: string, target: RankTarget, to?: number): Promise<RankCheck> {
+  const no = (text: string): RankCheck => ({ ok: false, text });
+  // 1. Staff, or a Can change ranks role.
+  const roles = (await core.member(guild, actor))?.roles ?? [];
+  if (!(hasAnyRole(roles, settings.rankRoles) || (await core.isStaff(guild, actor, roles)))) return no(TEXT.onlyStaffRank);
+  // 2. The key, and a group.
+  if (!RANKING) return no(TEXT.rankingOff);
+  if (!rankingKey(ctx, settings)) return no(TEXT.noKey);
+  if (settings.group <= 0) return no(TEXT.noGroupSet(core.command("setup")));
+  try {
+    const group = await readGroup(ctx, core, guild, settings.group);
+    if (!group) return no(TEXT.problemGroup(settings.group, core.command("setup")));
+    const name = escapeMarkdown(group.name);
+    // 3. Not yourself, as the same member or the same Roblox account.
+    if (target.user === actor) return no(TEXT.ownRank);
+    const link = await ctx.roblox.linked(actor);
+    if (link?.id === target.roblox) return no(TEXT.ownRank);
+    // 4. Only below their own rank, read now (camel keeps a user's groups a minute at most).
+    if (!link) return no(TEXT.linkFirst(core.command("verify")));
+    const mine = (await ctx.roblox.groups(link.id)).find(entry => entry.group.id === group.id)?.role;
+    if (!mine) return no(TEXT.notInGroupRanker(name));
+    if (mine.rank <= target.rank || (to !== undefined && mine.rank <= to)) return no(TEXT.belowYours(escapeMarkdown(mine.name), mine.rank));
+    // 5. Never to or from the owner's rank, never to the guest's.
+    if (target.rank >= 255 || (to !== undefined && to >= 255)) return no(TEXT.ownerRank);
+    if (to === 0) return no(TEXT.removeOnRoblox);
+    // 6. They're in the group.
+    if (target.rank <= 0) return no(TEXT.targetNotInGroup(escapeMarkdown(target.name), name));
+    return { ok: true, group, actorRank: mine };
+  } catch (error) {
+    if (isRobloxBusy(error)) return no(TEXT.busy);
+    throw error;
+  }
+}
+
+/** Rules 5 and 6 alone, for a rank asked on the bus (the asker answers for who may ask). */
+export function busRankRule(target: RankTarget, to: number, group: string): string | null {
+  if (target.rank >= 255 || to >= 255) return TEXT.ownerRank;
+  if (to <= 0) return TEXT.removeOnRoblox;
+  if (target.rank <= 0) return TEXT.targetNotInGroup(escapeMarkdown(target.name), escapeMarkdown(group));
+  return null;
+}

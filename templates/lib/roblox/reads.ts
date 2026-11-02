@@ -1,0 +1,80 @@
+// Small shared reads: whether ctx.roblox said "busy", the ranking key, the group's name, and the log channels. Roblox
+// reads go through ctx.roblox only (cached by camel and shared by every bot on its nodes), never ctx.fetch.
+import type { Ctx, GuildRole, InteractionEvent, RobloxGroup } from "camel-bots";
+import { COLORS, errorText, isBusy } from "../core/index.ts";
+import { RANKING, TEXT } from "./config.ts";
+import type { RobloxCore, Values } from "./settings.ts";
+import { getPerson, getServer, updateServer } from "./store.ts";
+
+/**
+ * ctx.roblox's "Roblox's limit is used up: try again in N s" is core's isBusy; its timeout and 5xx answers ("didn't
+ * answer", "answered 5xx") are the same wait but not in core's words yet. Never a failure: tried again later.
+ */
+export function isRobloxBusy(error: unknown): boolean {
+  return isBusy(error) || /didn't answer|answered 5\d\d/i.test(errorText(error));
+}
+
+/** Discord permissions that make someone staff to the buttons: every click carries them, so no lookup. */
+const STAFF_PERMISSIONS: readonly string[] = ["administrator", "manageServer", "manageMessages", "kick", "ban", "timeout"];
+
+/** Whether a press may act as staff: a staff role or the owner, or the Discord permissions the click carries. */
+export async function staffPress(event: InteractionEvent, core: RobloxCore): Promise<boolean> {
+  if (event.permissions?.some(permission => STAFF_PERMISSIONS.includes(permission))) return true;
+  return core.isStaff(event.guild!, event.user.id);
+}
+
+/** Setup and its pages are Manage Server's, as the command is: the presser's permissions come with the click. */
+export function mayConfigure(event: InteractionEvent): boolean {
+  return event.permissions?.some(permission => permission === "manageServer" || permission === "administrator") ?? false;
+}
+
+/** The roles below the bot's own (Discord gives only those); all of them when botRole can't be read. */
+export async function rolesBelowBot(ctx: Ctx, guild: string, roles: readonly GuildRole[]): Promise<GuildRole[]> {
+  const bot = await ctx.discord.botRole(guild).catch(() => null);
+  return bot ? roles.filter(role => role.position < bot.position) : [...roles];
+}
+
+const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/** The bot secret holding this server's ranking key, when ranking is on and the owner saved it; else null. */
+export function rankingKey(ctx: Ctx, settings: Values): string | null {
+  const name = settings.keyName.trim();
+  return RANKING && SECRET_NAME.test(name) && ctx.secrets[name] !== undefined ? name : null;
+}
+
+/** The server's group as Roblox has it now (cached by camel 10 minutes): its name kept for texts; gone, a problem. */
+export async function readGroup(ctx: Ctx, core: RobloxCore, guild: string, id: number): Promise<RobloxGroup | null> {
+  if (id <= 0) return null;
+  const group = await ctx.roblox.group(id);
+  if (!group) {
+    await core.problem(guild, "roblox-group", TEXT.problemGroup(id, core.command("setup")));
+    return null;
+  }
+  const server = await getServer(ctx, guild);
+  if (server.group_name !== group.name) await updateServer(ctx, guild, { group_name: group.name });
+  return group;
+}
+
+/** The server's group's name for texts, without a Roblox read: as setup or the last read saw it. */
+export async function groupName(ctx: Ctx, guild: string, id: number): Promise<string> {
+  return (await getServer(ctx, guild)).group_name || `group ${id}`;
+}
+
+/** One line in the log or rank log: an embed, so its mentions name people without pinging them. */
+export async function logLine(core: RobloxCore, guild: string, channel: string | null, text: string, purpose: "log" | "ranks" = "log"): Promise<void> {
+  if (channel) await core.post({ guild, channel, purpose }, { embeds: [{ description: text, color: purpose === "ranks" ? COLORS.brand : COLORS.muted }] });
+}
+
+/** A member's Roblox account: this server's row, else camel's link (one Discord call for someone not in the event). */
+export async function linkOf(ctx: Ctx, guild: string, user: string): Promise<{ roblox: number; name: string } | null> {
+  const row = await getPerson(ctx, guild, user);
+  if (row?.status === "linked" && row.roblox_id && row.flag !== "unlinked") return { roblox: row.roblox_id, name: row.roblox_name };
+  const link = await ctx.roblox.linked(user);
+  return link ? { roblox: link.id, name: link.name } : null;
+}
+
+/** A group's id from what someone typed: a roblox.com group or community link, or the number. */
+export function groupIdFrom(text: string): number | null {
+  const found = /(?:groups|communities)\/(\d+)/i.exec(text) ?? /^\s*(\d+)\s*$/.exec(text);
+  return found ? Number(found[1]) : null;
+}
