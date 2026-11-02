@@ -86,7 +86,7 @@ const logged = async <T>(run: () => Promise<T>): Promise<{ result: T; lines: any
 test("a read token answers every tool, the same rows as the team's session, and its arguments' limits; never spend, purchases, money, blockers or triage", async () => {
   // What each person and bot cost, what we sold, who got stuck, and the triage agent's issues and who asked for them,
   // are the team's alone: a read token is refused them, whatever it asks.
-  assert.deepEqual([...READ_TOKEN_EXCLUDED], ["spend", "purchases", "money", "referrals", "rewards", "blockers", "triage", "triage_problem"]);
+  assert.deepEqual([...READ_TOKEN_EXCLUDED], ["spend", "purchases", "money", "referrals", "rewards", "creators", "blockers", "triage", "triage_problem"]);
   for (const name of READ_TOKEN_EXCLUDED) {
     for (const query of ["", "?days=7", "?team=true", "?key=42"]) {
       const refused = await get(`/api/ops/${name}${query}`, bearer(READ));
@@ -146,7 +146,7 @@ test("without a valid token: 401; a session that isn't the team's still 403s", a
 test("a read token opens no other route", async () => {
   const headers = bearer(READ);
   // The operator API is OPS_TOKEN's alone: its reads, its message content and its one write.
-  for (const path of ["/ops/rewards", "/ops/referrals", "/ops/users", "/ops/errors", "/ops/reports", "/ops/health", `/ops/builder/${EVE.id}?content=1`, "/ops/bots/mochi"]) {
+  for (const path of ["/ops/creators", "/ops/rewards", "/ops/referrals", "/ops/users", "/ops/errors", "/ops/reports", "/ops/health", `/ops/builder/${EVE.id}?content=1`, "/ops/bots/mochi"]) {
     assert.equal((await get(path, headers)).status, 401, path);
     assert.equal((await get(path, bearer(OPERATOR))).status === 401, false, `${path} with OPS_TOKEN`);
   }

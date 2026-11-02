@@ -1,3 +1,7 @@
+import { creatorAction, type Creators } from "../app/creators.ts";
+import { CREATORS, CREATOR_DAILY_CREDITS } from "../shared/creators.ts";
+import { CREATOR_ANNOUNCEMENT } from "../shared/announcements.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 import type { Rewards } from "../app/rewards.ts";
 import { REWARDS } from "../shared/rewards.ts";
 import type { Referrals } from "../app/referrals.ts";
@@ -85,6 +89,7 @@ export interface ApiConfig {
   paidCredits?: PaidCredits;
   referrals?: Referrals;
   rewards?: Rewards;
+  creators?: Creators;
 }
 
 /** How long /api/me waits for a person's wallet (camelRun's balance) before answering without it. */
@@ -200,6 +205,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   /** Public invite lookups, per client per minute. */
   const referralLookups = new ClientLimit(30);
   /** Code attempts, per signed-in user per minute. */
+  const creatorApplications = new ClientLimit(10);
   const rewardRedemptions = new ClientLimit(10);
   /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
   const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT);
@@ -743,14 +749,40 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   /** /api/me's answer: the account, and (paid credits on) their credits, read alongside. */
   const meOf = async (user: Session["user"], change?: z.infer<typeof S.UpdateMe>) => {
     const [account, credits] = await Promise.all([auth.account(user.id, change), creditsOf(user.id)]);
+    if (!config.creators?.covered(user.id)) {
+      delete account.creator;
+      account.announcements = account.announcements.filter(id => id !== CREATOR_ANNOUNCEMENT);
+    }
     return ok(S.Me, { ...user, ...account, ops: team.has(user.id), ...(config.rewards?.covered(user.id) ? { rewards: true } : {}), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
   };
 
   route("GET", "/api/referrals/invite/:code", async (request, params) => {
     if (!referralLookups.take(clientIp(request))) throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
-    const invite = await config.referrals?.lookup(params.code);
+    const invite = await config.referrals?.lookup(params.code, { count: true });
     if (!invite) throw new ApiError(404, "not_found", "This invite link doesn't work any more. You can still sign up, free.");
-    return ok(S.ReferralInvite, { referrer: { name: invite.referrer.name }, rewards: config.referrals!.covered(invite.referrer.id) });
+    return ok(S.ReferralInvite, { referrer: { name: invite.referrer.name }, rewards: config.referrals!.covered(invite.referrer.id), creator: invite.creator });
+  });
+  route("GET", "/api/creators/me", async (_request, _params, context) => {
+    const { user } = signedIn(context);
+    return ok(S.CreatorMe, config.creators ? await config.creators.status(user.id) : {
+      enabled: false, status: "locked", activeDays: 0, needDays: CREATORS.minActiveDays, live: false,
+      code: null, link: null, socialUrl: null, videoUrl: null, appliedAt: null, activeUntil: null, declineReason: null, suggestedCode: null,
+      stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: CREATOR_DAILY_CREDITS,
+    });
+  });
+  route("POST", "/api/creators/apply", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!creatorApplications.take(user.id)) {
+      limitHit("creator_applications", null, user.id, 10);
+      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    }
+    if (!config.creators) throw new ApiError(403, "not_eligible", "Creator applications are not available.");
+    return ok(S.CreatorMe, await config.creators.apply(user.id, await body(request, S.ApplyCreator)));
+  });
+  route("POST", "/api/ops/creators/:user", async (request, params, context) => {
+    teamMember(context);
+    if (!config.creators) throw new ApiError(503, "unavailable", "Creator accounts are not configured.");
+    return ok(S.CreatorMe, await creatorAction(config.creators, params.user, await body(request, S.OpsCreator), signedIn(context).user.name));
   });
   route("GET", "/api/rewards", async (_request, _params, context) => {
     const { user } = signedIn(context);
@@ -766,8 +798,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/rewards/redeem", async (request, _params, context) => {
     const { user } = signedIn(context);
     if (!rewardRedemptions.take(user.id)) throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
-    if (!config.rewards?.covered(user.id)) throw new ApiError(404, "not_found", "Rewards are not available.");
     const { code } = await body(request, S.RedeemCode);
+    if (await config.referrals?.isCreatorCode(code)) return ok(S.RedeemedCode, await config.referrals!.redeemCreatorCode(user.id, code));
+    if (!config.rewards?.covered(user.id)) throw new ApiError(404, "not_found", "Rewards are not available.");
     return ok(S.RedeemedCode, await config.rewards.redeem(user.id, code));
   });
   route("GET", "/api/referrals", async (_request, _params, context) => {
@@ -1342,6 +1375,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
+  { method: "GET", path: "/api/creators/me", summary: "Creator eligibility, application, limits and growth", response: S.CreatorMe },
+  { method: "POST", path: "/api/creators/apply", summary: "Apply for a creator account; 10 attempts per user per minute", body: S.ApplyCreator, response: S.CreatorMe },
+  { method: "POST", path: "/api/ops/creators/{user}", summary: "Team-only creator decision or extension", body: S.OpsCreator, response: S.CreatorMe },
   { method: "POST", path: "/api/rewards/redeem", summary: "Redeem a free-credit code; 10 attempts per signed-in user per minute", body: S.RedeemCode, response: S.RedeemedCode },
   { method: "GET", path: "/api/rewards", summary: "The signed-in user’s paid and waiting earned credits, monthly counts and recent servers", response: S.Rewards },
   { method: "GET", path: "/api/referrals", summary: "The signed-in user's referral link, counts and display names", response: S.Referrals },
@@ -1383,7 +1419,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
     query: {
       days: "signups_daily and daily: 1 to 365 (90 by default); dms and front_door_daily: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
       hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",

@@ -1,3 +1,4 @@
+import { dailyAllowanceSql } from "./creator-sql.ts";
 import type pg from "pg";
 import { AgentError, Agents } from "@camelai/run";
 import type { AiImage, AudioInput, BotHost, DecisionAnswer, DecisionRequest, DecisionResult, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
@@ -658,11 +659,10 @@ export class CamelRunAi implements Ai {
 }
 
 /**
- * A bot's AI budget per UTC day: its owner's own when the team set one (users.ai_daily_usd, scripts/ops.ts budget),
- * else everyone's (`fallback`, AI_DAILY_USD).
+ * A bot's daily allowance: the greatest of the tenant default, its owner's budget and an active creator allowance.
  */
 export async function botDailyUsd(db: pg.Pool, bot: string, fallback: number): Promise<number> {
-  const { rows } = await db.query("select u.ai_daily_usd from app_bots b join users u on u.id = b.owner where b.bot = $1", [bot]);
+  const { rows } = await db.query(`select ${dailyAllowanceSql("u", "$2")} as ai_daily_usd from app_bots b join users u on u.id = b.owner where b.bot = $1`, [bot, fallback]);
   const own = rows[0]?.ai_daily_usd;
   return own === null || own === undefined ? fallback : Number(own);
 }

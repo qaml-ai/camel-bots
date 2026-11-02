@@ -1,3 +1,4 @@
+import { dailyAllowanceSql } from "./creator-sql.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import { AgentRuntime, type Builtin, type CreateAgentOptions, type DefinitionInput } from "@camelai/run";
@@ -745,7 +746,10 @@ export class BotAgents {
     const files = this.checkSend(request);
     const { name, config, manifest } = pickAgent(request.manifest, request.name);
     // camelRun keeps the owner's camel-builder day (bucket "builder").
-    const share = (this.options.previewDailyUsd ?? this.options.dailyUsd) * TURN_LIMITS.defaultBudgetShare;
+    const { rows: [allowance] } = await this.options.db.query(`select ${dailyAllowanceSql("u", "$2", "builder")} as usd from users u where u.id=$1`,
+      [preview.owner, this.options.previewDailyUsd ?? this.options.dailyUsd]);
+    const daily = Number(allowance?.usd ?? this.options.previewDailyUsd ?? this.options.dailyUsd);
+    const share = daily * TURN_LIMITS.defaultBudgetShare;
     const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? share, config.limits?.maxUsd ?? Infinity);
     const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: options.user ?? event.user ?? null };
     const { target, interaction } = await this.streamTarget(event, options, request.stream);
@@ -758,7 +762,7 @@ export class BotAgents {
       const turn = await this.start({
         bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
         preview: { ...preview, run },
-        credit: { bucket: BUILDER_BUCKET, used: previewBudgetUsed(this.options.previewDailyUsd ?? this.options.dailyUsd) },
+        credit: { bucket: BUILDER_BUCKET, used: previewBudgetUsed(daily) },
         onRefused: async status => { if (status === 404) await this.options.db.query("delete from preview_agents where agent_id = $1", [agentId]); },
       });
       await this.options.db.query("update preview_runs set request = request || jsonb_build_object('turn', $3::text) where bot = $1 and seq = $2", [bot, run, turn]);

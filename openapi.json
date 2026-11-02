@@ -6,6 +6,120 @@
     "description": "Signed in with a session cookie (GET /auth/discord). Mutations need an X-Requested-With header. Errors are { error: { code, message } }."
   },
   "paths": {
+    "/api/creators/me": {
+      "get": {
+        "summary": "Creator eligibility, application, limits and growth",
+        "operationId": "getApiCreatorsMe",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorMe"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/creators/apply": {
+      "post": {
+        "summary": "Apply for a creator account; 10 attempts per user per minute",
+        "operationId": "postApiCreatorsApply",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyCreator"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorMe"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ops/creators/{user}": {
+      "post": {
+        "summary": "Team-only creator decision or extension",
+        "operationId": "postApiOpsCreatorsBy_user",
+        "parameters": [
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsCreator"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorMe"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/rewards/redeem": {
       "post": {
         "summary": "Redeem a free-credit code; 10 attempts per signed-in user per minute",
@@ -608,7 +722,7 @@
     },
     "/api/ops/{tool}": {
       "get": {
-        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
         "operationId": "getApiOpsBy_tool",
         "parameters": [
           {
@@ -4035,6 +4149,18 @@
             "type": "boolean",
             "description": "Whether they get a DM when they earn free credits (\"Free credit updates\")"
           },
+          "creator": {
+            "description": "Creator program state; absent when locked or uncovered",
+            "type": "string",
+            "enum": [
+              "offer",
+              "pending",
+              "approved",
+              "ended",
+              "declined",
+              "removed"
+            ]
+          },
           "rewards": {
             "description": "Whether earned credits are open to them (CREDIT_REWARDS covers them)",
             "type": "boolean"
@@ -4087,11 +4213,12 @@
             "items": {
               "type": "string",
               "enum": [
+                "creator-2026-11",
                 "invite-2026-10",
                 "voice-2026-10"
               ]
             },
-            "description": "The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"
+            "description": "The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"
           },
           "credits": {
             "description": "Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset)",
@@ -4341,6 +4468,7 @@
           "announcement": {
             "type": "string",
             "enum": [
+              "creator-2026-11",
               "invite-2026-10",
               "voice-2026-10"
             ],
@@ -8380,11 +8508,15 @@
           },
           "rewards": {
             "type": "boolean"
+          },
+          "creator": {
+            "type": "boolean"
           }
         },
         "required": [
           "referrer",
-          "rewards"
+          "rewards",
+          "creator"
         ]
       },
       "Referrals": {
@@ -8731,6 +8863,176 @@
         "required": [
           "credits",
           "waiting"
+        ]
+      },
+      "CreatorMe": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "locked",
+              "offer",
+              "pending",
+              "approved",
+              "ended",
+              "declined",
+              "removed"
+            ]
+          },
+          "activeDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "needDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "live": {
+            "type": "boolean"
+          },
+          "code": {
+            "nullable": true,
+            "type": "string"
+          },
+          "link": {
+            "nullable": true,
+            "type": "string"
+          },
+          "socialUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "videoUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "appliedAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "activeUntil": {
+            "nullable": true,
+            "type": "string"
+          },
+          "declineReason": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "not_about_camelbot",
+              "not_found",
+              "other"
+            ]
+          },
+          "suggestedCode": {
+            "nullable": true,
+            "type": "string"
+          },
+          "stats": {
+            "type": "object",
+            "properties": {
+              "views": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "signups": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "makers": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "views",
+              "signups",
+              "makers"
+            ]
+          },
+          "dailyCredits": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "enabled",
+          "status",
+          "activeDays",
+          "needDays",
+          "live",
+          "code",
+          "link",
+          "socialUrl",
+          "videoUrl",
+          "appliedAt",
+          "activeUntil",
+          "declineReason",
+          "suggestedCode",
+          "stats",
+          "dailyCredits"
+        ]
+      },
+      "ApplyCreator": {
+        "type": "object",
+        "properties": {
+          "socialUrl": {
+            "type": "string"
+          },
+          "videoUrl": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "disclosure": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "socialUrl",
+          "videoUrl",
+          "code",
+          "disclosure"
+        ]
+      },
+      "OpsCreator": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "decline",
+              "remove",
+              "extend"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "action"
         ]
       }
     }

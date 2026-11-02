@@ -17,7 +17,7 @@ export function ReferralLanding({ code }: { code: string }) {
 export function ReferralLandingView({ code, signedIn, invite }: { code: string; signedIn: boolean; invite: ReferralInvite | null }) {
   return <main className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center gap-5 p-6 text-center">
     {signedIn ? <><p>{copy.existing}</p><Button asChild><a href="/">{copy.open}</a></Button></> : <>
-      {invite?.rewards ? <><h1 className="text-2xl font-semibold">{copy.heading(invite.referrer.name)}</h1><p>{copy.body}</p></> : invite ? null : <p>{copy.invalid}</p>}
+      {invite?.rewards ? <><h1 className="text-2xl font-semibold">{invite.creator ? copy.creatorHeading(invite.referrer.name) : copy.heading(invite.referrer.name)}</h1><p>{copy.body}</p></> : invite ? null : <p>{copy.invalid}</p>}
       <DiscordSignIn onClick={() => api.signIn({ agree: TERMS_VERSION, ...(invite ? { referral: code } : {}) })} />
       {invite?.rewards ? <a className="text-sm underline" href={REFERRAL_TERMS_URL} target="_blank" rel="noreferrer">{copy.terms}</a> : null}
     </>}

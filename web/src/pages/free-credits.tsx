@@ -1,11 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { Check, Copy, Gift, Server, Sparkles, Ticket, Users } from "lucide-react";
+import { Check, Copy, Gift, Server, Sparkles, Ticket, Users, Video } from "lucide-react";
 import { type ComponentType, type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { ApiError, type Referrals, type Rewards } from "@/api";
-import { useBots, useReferrals, useRedeemCode, useRewards } from "@/api/queries";
+import { useBots, useCreatorMe, useMe, useReferrals, useRedeemCode, useRewards } from "@/api/queries";
 import { InviteShare } from "@/components/discord/invite-share";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CREATOR_WORDS as creatorCopy } from "@/lib/creators-copy";
 import { FREE_CREDITS_COPY as copy } from "@/lib/free-credits-copy";
 import { CAMELAI_INVITE } from "@/lib/help";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
@@ -54,8 +55,9 @@ export function FreeCreditsView({ rewards, referrals }: { rewards: Rewards | nul
         </section>
       ) : null}
       {invites ? <InviteWay invites={invites} /> : null}
+      <CreatorWay />
       {earning ? <Earning rewards={earning} live={live} /> : null}
-      {earning ? <RedeemCode /> : null}
+      {earning || invites ? <RedeemCode /> : null}
       <footer className="pt-1 text-xs text-muted-foreground">
         {copy.footer}{" "}
         <a className="text-dc-link hover:underline" href={REFERRAL_TERMS_URL} target="_blank" rel="noreferrer">{copy.terms}</a>
@@ -64,7 +66,7 @@ export function FreeCreditsView({ rewards, referrals }: { rewards: Rewards | nul
   );
 }
 
-function Way({ icon: Icon, title, tag, lead, children }: { icon: ComponentType<{ className?: string }>; title: string; tag?: string; lead?: boolean; children: ReactNode }) {
+export function Way({ icon: Icon, title, tag, lead, children }: { icon: ComponentType<{ className?: string }>; title: string; tag?: string; lead?: boolean; children: ReactNode }) {
   return (
     <section aria-label={title} className={cn("grid gap-2 rounded-lg border p-3.5", lead ? "border-brand/30 bg-brand/10" : "border-input bg-card")}>
       <div className="flex items-center gap-2.5">
@@ -79,6 +81,30 @@ function Way({ icon: Icon, title, tag, lead, children }: { icon: ComponentType<{
       </div>
       <div className="grid gap-2 text-[13px] leading-[18px] text-dc-text">{children}</div>
     </section>
+  );
+}
+
+/** The creator program (docs/creators.md), once someone can apply, and from then on their way back to it. */
+function CreatorWay() {
+  const status = useMe().data?.creator;
+  const creator = useCreatorMe(status === "approved").data;
+  if (!status || status === "removed") return null;
+  const words = creatorCopy.card;
+  const go = (button: string) => <Button asChild variant="grey" className="justify-self-start"><Link to="/creators">{button}</Link></Button>;
+  if (status === "approved") {
+    return (
+      <Way icon={Video} title={words.approved.title} tag={words.approved.tag}>
+        {creator?.code && creator.activeUntil ? <p>{words.approved.line(creator.code, referralDate(creator.activeUntil.slice(0, 10)))}</p> : null}
+        {go(words.approved.button)}
+      </Way>
+    );
+  }
+  const card = status === "offer" ? words.offer : words[status];
+  return (
+    <Way icon={Video} title={card.title} tag={status === "offer" ? words.offer.tag : undefined}>
+      <p>{card.line}</p>
+      {go(card.button)}
+    </Way>
   );
 }
 

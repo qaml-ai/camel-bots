@@ -1,3 +1,4 @@
+import { mockCreatorMe, mockApplyCreator, mockOpsCreator } from "./creators";
 import { mockRewards, mockRedeemCode } from "./rewards";
 import { mockReferrals, mockReferralInvite, mockReferralsMode } from "./referrals";
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
@@ -349,7 +350,14 @@ export const mockApi: Api = {
   ...apps,
   ...help,
   mode: "mock",
-  ops: mockOps(latency),
+  ops: mockOps(latency, state),
+  async creatorMe() { await latency(); return mockCreatorMe(state); },
+  async applyCreator(input) { await latency(); return mockApplyCreator(state, input); },
+  async opsCreator(user, input) {
+    await latency();
+    if (!onTeam) throw new ApiError(403, "not_team", "Creator decisions are for the team only.");
+    return mockOpsCreator(state, user, input);
+  },
   async redeemCode(code) { await latency(); return mockRedeemCode(state, code); },
   async rewards() { await latency(); return mockRewards(state, window.location.search); },
   async referrals() { await latency(); return mockReferrals(state, window.location.search); },

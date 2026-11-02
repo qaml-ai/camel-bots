@@ -1,3 +1,4 @@
+import { CREATOR_STATUSES, DECLINE_REASONS } from "@shared/creators";
 import { z } from "zod";
 import { DEFAULT_VOICE, type VoiceCharacter } from "@shared/voices";
 import { ANNOUNCEMENTS, type Announcement } from "@shared/announcements";
@@ -46,6 +47,7 @@ export const meSchema = z
     /** Referrals are open to them (REFERRALS covers them): only then the menu shows Invite friends and asks /api/referrals. */
     referrals: z.boolean().optional(),
     rewards: z.boolean().optional(),
+    creator: z.enum(["offer", "pending", "approved", "ended", "declined", "removed"]).optional(),
     /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
     ops: z.boolean().optional(),
     /**
@@ -1236,7 +1238,7 @@ export type PreviewTables = z.infer<typeof previewTablesSchema>;
 export const previewQueryResultSchema = z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.union([z.string(), z.number(), z.null()]))), more: z.number().optional() });
 export type PreviewQueryResult = z.infer<typeof previewQueryResultSchema>;
 
-export const referralInviteSchema = z.object({ referrer: z.object({ name: z.string() }), rewards: z.boolean() });
+export const referralInviteSchema = z.object({ referrer: z.object({ name: z.string() }), rewards: z.boolean(), creator: z.boolean().optional() });
 export const referralsSchema = z.object({
   enabled: z.boolean(), eligible: z.boolean(), link: z.string().nullable(), waiting: z.number().int(), thisMonth: z.number().int(),
   cap: z.literal(10), totalCredits: z.number().int(), resetsOn: z.string(), notifyReferrals: z.boolean(),
@@ -1260,3 +1262,24 @@ export type Rewards = z.infer<typeof rewardsSchema>;
 
 export const redeemedCodeSchema = z.object({ credits: z.number().int(), waiting: z.boolean() });
 export type RedeemedCode = z.infer<typeof redeemedCodeSchema>;
+
+export const creatorMeSchema = z.object({
+  enabled: z.boolean(), status: z.enum(CREATOR_STATUSES), activeDays: z.number().int(), needDays: z.number().int(), live: z.boolean(),
+  code: z.string().nullable(), link: z.string().nullable(), socialUrl: z.string().nullable(), videoUrl: z.string().nullable(),
+  appliedAt: z.string().nullable(), activeUntil: z.string().nullable(), declineReason: z.enum(DECLINE_REASONS).nullable(), suggestedCode: z.string().nullable(),
+  stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), dailyCredits: z.number().int(),
+});
+export type CreatorMe = z.infer<typeof creatorMeSchema>;
+export interface ApplyCreator { socialUrl: string; videoUrl: string; code: string; disclosure: boolean }
+export interface OpsCreator { action: "approve" | "decline" | "remove" | "extend"; code?: string; reason?: string; days?: number }
+export const opsCreatorsSchema = z.object({
+  summary: z.object({ pending: z.number(), active: z.number(), ended: z.number(), removed: z.number(), signups_30d: z.number(), makers_30d: z.number(), ai_usd_30d: z.number(), usd_per_maker_30d: z.number().nullable() }),
+  pending: z.array(z.object({ id: z.string(), name: z.string(), applied_at: z.string(), code: z.string(), social_url: z.string(), video_url: z.string(), joined: z.string(),
+    active_days: z.number(), live_bots: z.number(), people_reached_7d: z.number(), discord_account_days: z.number().nullable(), team: z.boolean() })),
+  creators: z.array(z.object({ id: z.string(), name: z.string(), status: z.string(), code: z.string(), approved_at: at, active_until: at, limits_on: z.boolean(),
+    views: z.number(), signups: z.number(), messaged: z.number(), makers: z.number(), ai_usd_30d: z.number(), flags: z.array(z.string()), team: z.boolean() })),
+});
+export type OpsCreators = z.infer<typeof opsCreatorsSchema>;
+export type OpsCreatorAction = OpsCreator;
+export type OpsCreatorApplication = OpsCreators["pending"][number];
+export type OpsCreatorRow = OpsCreators["creators"][number];

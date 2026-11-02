@@ -19,7 +19,7 @@ interface ReferralDetail {
 }
 const METRICS = ["codes", "claims", "refused", "friend_grants", "referrer_grants", "capped", "void", "credits_granted", "credits_refunded"] as const;
 /** Whether friend `f` (a users row's id column) ever messaged camel-builder (the web, DMs, ChatGPT), as after-signin's `built` reads it. */
-const MESSAGED_SQL = (f: string) => `(exists (select 1 from builder_daily d where d.owner = ${f}) or exists (select 1 from builder_sends s where s.source <> 'heal' and s.owner = ${f})
+export const MESSAGED_SQL = (f: string) => `(exists (select 1 from builder_daily d where d.owner = ${f}) or exists (select 1 from builder_sends s where s.source <> 'heal' and s.owner = ${f})
   or exists (select 1 from builder_dm_turns t where t.owner = ${f}))`;
 /** Whether friend `f` has a published bot (a version released, as FIRST_LIVE_SQL). */
 const PUBLISHED_SQL = (f: string) => `exists (select 1 from app_bots b join bot_versions v using (bot) where b.owner = ${f})`;

@@ -214,3 +214,5 @@ source (manifest/dynamic) and seeded state. They cascade on bot deletion, or are
 HTTPS without credentials; do not put secrets in query strings. Logs use a hash of the URL and HTTP status only.
 Feed events use the existing inbox and event payload retention above; successful deliveries strip inbox contents.
 Fetching never sends content to AI; a bot may choose to include items in its own AI calls on its usual budget.
+
+Creator applications keep the supplied social profile and video links, disclosure agreement and review decisions until the account is deleted; only the applicant and team can read them. Account deletion cascades creator and maker records.

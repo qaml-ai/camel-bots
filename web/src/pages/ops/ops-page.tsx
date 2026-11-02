@@ -10,6 +10,7 @@ import { kpis, takeaway, tokensLine } from "@/lib/ops";
 import { useTabIdentity, type TabIdentity } from "@/lib/use-tab-identity";
 import { cn } from "@/lib/utils";
 import { ConnectCard } from "./connect-card";
+import { CreatorsTab } from "./creators-tab";
 import { GROWTH_VIEW, GrowthTab, type GrowthView } from "./growth-tab";
 import { HealthTab } from "./health-tab";
 import { MONEY_VIEW, MoneyTab, type MoneyView } from "./money-tab";
@@ -23,8 +24,8 @@ import { USAGE_VIEW, UsageTab, type UsageView } from "./usage-tab";
 /**
  * The team's dashboard (`/ops`): how camelBots is used, and how it is doing, from the same rows as /ops/mcp's tools
  * (GET /api/ops/:tool), for the team only (OPS_MCP_USERS). Not in the app's navigation: its address, or the account
- * menu for the team. Outside users are everyone but the team's accounts. Six tabs, each in the address (`?tab=`) so
- * it can be linked: Growth (the default), Usage, Money (paid credits), Support, Health and Triage (the alert-triage
+ * menu for the team. Outside users are everyone but the team's accounts. Seven tabs, each in the address (`?tab=`) so
+ * it can be linked: Growth (the default), Usage, Money (paid credits), Creators, Support, Health and Triage (the alert-triage
  * agent's issues). A tab
  * reads its tools when it opens; the header's accounts, bots and health are read for every tab. Under every tab, how to
  * add /ops/mcp to the team's AI clients (ConnectCard).
@@ -34,6 +35,7 @@ export const OPS_TABS = [
   { value: "growth", label: "Growth" },
   { value: "usage", label: "Usage" },
   { value: "money", label: "Money" },
+  { value: "creators", label: "Creators" },
   { value: "support", label: "Support" },
   { value: "health", label: "Health" },
   { value: "triage", label: "Triage" },
@@ -169,6 +171,9 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
         </TabsContent>
         <TabsContent value="money" className={cn("rounded-md", FOCUS)}>
           <MoneyTab view={moneyView} setView={setMoneyView} />
+        </TabsContent>
+        <TabsContent value="creators" className={cn("rounded-md", FOCUS)}>
+          <CreatorsTab />
         </TabsContent>
         <TabsContent value="support" className={cn("rounded-md", FOCUS)}>
           <SupportTab users={users} bots={bots} view={supportView} setView={setSupportView} onPerson={showPerson} onBot={showBot} />

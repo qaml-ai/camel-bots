@@ -25,6 +25,8 @@
 //   scripts/ops.ts reward block <user> [reason...]            stop earning and paying (a write)
 //   scripts/ops.ts reward unblock <user>                      resume earning and paying (a write)
 //   scripts/ops.ts referrals [--days 30] [--user <id|name>]   referral grants, budget and review flags
+//   scripts/ops.ts creators                                creator applications, growth and AI cost
+//   scripts/ops.ts creator approve|decline|extend|remove      operator decisions (writes)
 //   scripts/ops.ts reward code new <CODE> [--credits 50] [--uses 1000] [--days 14] [--note ...]
 //   scripts/ops.ts reward code list                         uses, expiry and disabled codes
 //   scripts/ops.ts reward code disable <CODE>                stop redemptions (a write)
@@ -81,6 +83,7 @@ const fromDraft = flag("draft") !== undefined;
 const apply = flag("apply") !== undefined;
 const days = flag("days");
 const user = flag("user");
+const creatorCode = flag("code"), creatorReason = flag("reason");
 const codeCredits = flag("credits"), codeUses = flag("uses"), codeNote = flag("note");
 const attempts = flag("attempts") !== undefined;
 const show = flag("show");
@@ -281,6 +284,22 @@ const commands: Record<string, () => Promise<void> | void> = {
     if (content) {
       for (const turn of body.turns) console.log(`\n--- ${turn.at}\n> ${turn.prompt ?? ""}\n${turn.reply ?? ""}`);
     }
+  },
+  async creators() {
+    const result = await get("creators");
+    if (asJson) return void console.log(JSON.stringify(result, null, 2));
+    kv(result.summary); table("pending creator applications", result.pending); table("creators", result.creators);
+  },
+  async creator() {
+    const [action, user, ...extra] = rest;
+    if (!["approve", "decline", "remove", "extend"].includes(action) || !user
+      || (action === "extend" ? extra.length !== 1 : action !== "remove" && extra.length > 0))
+      die("usage: scripts/ops.ts creator approve <user> [--code CODE] | decline <user> [--reason not_about_camelbot|not_found|other] | extend <user> <days> | remove <user> [reason...]");
+    const result = await get("creators", { method: "POST", body: { action, user, author: author(),
+      ...(creatorCode !== undefined ? { code: creatorCode } : {}),
+      ...(action === "extend" ? { days: Number(extra[0]) } : {}),
+      ...(action === "remove" ? { reason: extra.join(" ") } : creatorReason !== undefined ? { reason: creatorReason } : {}) } });
+    return asJson ? console.log(JSON.stringify(result, null, 2)) : kv(result);
   },
   async rewards() {
     const query = new URLSearchParams({ days: days ?? "30", ...(user ? { user } : {}) });
