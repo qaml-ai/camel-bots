@@ -17,8 +17,15 @@ test.after(() => pool.close());
 // Two tests, not one: assembly typechecks and bundles every entry, and the bundle budgets do it again for the combos.
 // Together they ran past the 120 s a test gets as soon as the catalogue grew (verification: 710 KiB all-in-one, about a
 // minute on a fast machine), and a single test that long also made the typecheck-time assertions in its neighbours fail.
-test("every catalog entry, and core alone, assembles to a bot that checks clean: no problems, no warnings, within limits", { skip, timeout: 180_000 }, async () => {
-  const entries: Array<[string, string[]]> = [["core alone", []], ...readCatalog().map((entry): [string, string[]] => [entry.id, [entry.id]])];
+// Half the entries each: a CI runner takes about four times as long as a laptop for this loop, and one test holding all
+// of them was cancelled at 180 s while the other half of the suite ran normally.
+const entryChecks = (half: 0 | 1): Array<[string, string[]]> => {
+  const all: Array<[string, string[]]> = [["core alone", []], ...readCatalog().map((entry): [string, string[]] => [entry.id, [entry.id]])];
+  return all.filter((_, index) => index % 2 === half);
+};
+
+for (const half of [0, 1] as const) test(`every catalog entry (${half ? "half two" : "half one"}) assembles to a bot that checks clean: no problems, no warnings, within limits`, { skip, timeout: 180_000 }, async () => {
+  const entries = entryChecks(half);
   const sizes = new Map<string, number>();
   for (const [name, ids] of entries) {
     const { files, problems } = await assembleTemplate(ids);
