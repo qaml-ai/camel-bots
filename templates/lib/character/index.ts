@@ -10,7 +10,7 @@ import { INSTRUCTIONS } from "./instructions.ts";
 import { SETTINGS } from "./settings.ts";
 import { DAY, MIGRATIONS, nextMidnight, sweepTables, utcDay } from "./store.ts";
 import { TOOLS, forgetNotes, notesForDms, notesOf, saveNote, whyNoMemory } from "./memory.ts";
-import { AGENT, crisisTimer, drain, restingUntil, turnEnded } from "./converse.ts";
+import { AGENT, drain, restingUntil, turnEnded } from "./converse.ts";
 import { armStarter, listen } from "./listen.ts";
 import { starterTimer } from "./starter.ts";
 import { say } from "./say.ts";
@@ -63,7 +63,6 @@ export default defineModule({
 
   async timer(timer, ctx, core) {
     if (timer.kind === "drain") await drain(ctx, core, timer.guild, timer.key);
-    else if (timer.kind === "crisis") await crisisTimer(timer, ctx, core);
     else if (timer.kind === "starter") await starterTimer(timer, ctx, core);
   },
 

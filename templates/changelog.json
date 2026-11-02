@@ -161,6 +161,23 @@
       ],
       "data": false,
       "summary": "Queued timeouts and role changes now go four times as fast, up to 100 a minute."
+    },
+    {
+      "version": 11,
+      "kind": "normal",
+      "files": [
+        "lib/character/README.md",
+        "lib/character/config.ts",
+        "lib/character/converse.ts",
+        "lib/character/copy.ts",
+        "lib/character/index.ts",
+        "lib/character/listen.ts",
+        "lib/character/say.ts",
+        "lib/character/store.ts",
+        "lib/character/turn.ts"
+      ],
+      "data": false,
+      "summary": "The character leaves a possible crisis to the model: its instructions already tell it what to do, so the word list, the check and the helpline line are gone."
     }
   ]
 }

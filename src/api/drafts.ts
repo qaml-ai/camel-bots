@@ -219,7 +219,7 @@ export class Drafts {
    * Without a saved snapshot (the template), make one from the checked files. A base snapshot keeps every file,
    * including scratch files and bytes draftOf leaves out, with the supplied files overriding it.
    */
-  async pinRelease(bot: string, version: number, files: Record<string, string>, savedSnapshot?: string | null | { baseSnapshot: string }): Promise<string> {
+  async pinRelease(bot: string, version: number, files: Record<string, string>, savedSnapshot?: string | null | { baseSnapshot: string; removed?: readonly string[] }): Promise<string> {
     const volume = await this.volume(bot);
     if (typeof savedSnapshot === "string") {
       await reach(() => volume.updateSnapshot(savedSnapshot, { pinned: true, labels: { release: `v${version}` } }));
@@ -239,6 +239,8 @@ export class Drafts {
         if (overrides[path] === file.text) delete overrides[path];
       }
     }
+    // A template update that dropped a file (its fix removed it) takes it out of the copy of the base, too.
+    for (const path of savedSnapshot?.removed ?? []) delete contents[path];
     Object.assign(contents, overrides);
     const snapshot = await reach(() => volume.snapshot(withFiles(`release:v${version}`, contents, { pinned: true, labels: { release: `v${version}` } })));
     return snapshot.id;
