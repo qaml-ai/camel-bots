@@ -41,13 +41,8 @@ export const POST_COOLDOWN_MS = 10_000;
 export const POST_CHARS = 1_500;
 export const OUTBOX_MS = 10 * MINUTE;
 export const OUTBOX_MAX = 5;
-/** A waiting crisis line (the call chat was busy when it went) is kept this long for the next speech, and dropped last. */
-export const OUTBOX_KEEP_MS = HOUR;
-/** The how-to line once this often per server; the crisis line once this often per person. */
+/** The how-to line once this often per server. */
 export const HINT_EVERY_MS = 6 * HOUR;
-export const CRISIS_EVERY_MS = HOUR;
-/** A helpline Discord said wait for goes again this much later (a timer, then core's own retries). */
-export const CRISIS_RETRY_MS = 15_000;
 /** Members tuned out of a call at most (camel's ignore list holds 50, other bots included). */
 export const IGNORE_MAX = 40;
 /** A quiet call it could not leave (camel refused for a reason other than "wait") is tried again this much later. */
