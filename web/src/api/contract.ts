@@ -58,7 +58,7 @@ export interface Api {
    * Tell the server the create flow's step a user with no bots yet reached (where sign-ups stop), and the start screen
    * it opened on (`/new?for=<slug>`, a known one), for operations.
    */
-  createFlowStep(step: CreateFlowStep, startScreen?: string): Promise<void>;
+  createFlowStep(step: CreateFlowStep, startScreen?: string, idea?: string): Promise<void>;
   /** Tell the server the app started for the signed-in person, on `page` (it keeps the first time), for operations. */
   booted(page: AppPage): Promise<void>;
   /** Tell the server the app couldn't start or a page showed its error, signed in or not, for operations. */

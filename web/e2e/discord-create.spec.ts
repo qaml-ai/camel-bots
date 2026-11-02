@@ -72,10 +72,9 @@ test("a brand-new user lands in the flow, and Create opens the chat with the bot
   await expect(box(page)).toBeFocused();
   await expect(button(page, "Continue")).toBeDisabled();
 
-  // Ideas: the voice chat bot first (its New badge comes and goes with the date), then from the simple ones to what
-  // people built most. One click fills the box.
+  // Ideas, in the order people ask for them (ops: scripts/ops.ts prompts). One click fills the box.
   const ideas = page.getByRole("group", { name: "Or start from an idea:" }).getByRole("button");
-  await expect(ideas).toHaveText([/^🎙️ Voice chat bot/, "🎲 Dice roller", "🧠 Trivia night", "👋 Welcome people", "💡 Fun facts", "💬 AI chat buddy", "🎫 Support tickets", "🛡️ Moderation", "✅ Verify and roles"]);
+  await expect(ideas).toHaveText([/^💬 AI chat buddy/, "👋 Welcome people", "🎫 Support tickets", "✅ Verify and roles", "🛡️ Moderation", /^🎙️ Voice chat bot/, "🎲 Dice roller", "🧠 Trivia night", "💡 Fun facts"]);
   await button(page, "Support tickets").click();
   await expect(box(page)).toHaveValue(/^Let members open a support ticket with a button/);
   await expect(box(page)).toBeFocused();
@@ -135,7 +134,7 @@ test("the voice chat bot idea is marked New until 2026-11-17, then the badge goe
   // The last minute before: a NEW pill, and "(new)" for screen readers.
   await page.clock.setFixedTime(new Date("2026-11-16T23:59:00Z"));
   await page.goto("/new?mock=seeded&fast");
-  await expect(ideas.getByRole("button").first()).toHaveAccessibleName("Voice chat bot (new)");
+  await expect(ideas.getByRole("button").filter({ hasText: "Voice chat bot" })).toHaveAccessibleName("Voice chat bot (new)");
   const pill = ideas.getByText("New", { exact: true });
   await expect(pill).toHaveCount(1);
   await expect(pill).toBeVisible();
@@ -144,11 +143,11 @@ test("the voice chat bot idea is marked New until 2026-11-17, then the badge goe
   await button(page, "Voice chat bot (new)").click();
   await expect(box(page)).toHaveValue("A voice chat bot that joins our voice channel and answers out loud when someone says its name");
 
-  // From 2026-11-17 (UTC): the same idea, still first, with no badge.
+  // From 2026-11-17 (UTC): the same idea, with no badge.
   await page.clock.setFixedTime(new Date("2026-11-17T00:00:00Z"));
   await page.reload();
-  await expect(ideas.getByRole("button").first()).toHaveAccessibleName("Voice chat bot");
-  await expect(ideas.getByRole("button").first()).toHaveText("🎙️ Voice chat bot");
+  await expect(ideas.getByRole("button").filter({ hasText: "Voice chat bot" })).toHaveAccessibleName("Voice chat bot");
+  await expect(ideas.getByRole("button").filter({ hasText: "Voice chat bot" })).toHaveText("🎙️ Voice chat bot");
   await expect(pill).toHaveCount(0);
 });
 

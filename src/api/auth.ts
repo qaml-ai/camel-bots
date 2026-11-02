@@ -538,8 +538,9 @@ export class Auth {
    * (`/new?for=<slug>`), so sign-ups and their bots can be counted by the camelai.com page they came from. No log line:
    * it is not a failure.
    */
-  createFlowStep(user: string, step: CreateFlowStep, startScreen?: string) {
-    void opsEvent(this.config.db, "create_flow_step", user, { step, ...(startScreen ? { startScreen } : {}) });
+  createFlowStep(user: string, step: CreateFlowStep, startScreen?: string, idea?: string) {
+    // `idea` is the chip clicked on that screen, by its label: without it a chip's use could only be guessed from the text.
+    void opsEvent(this.config.db, "create_flow_step", user, { step, ...(startScreen ? { startScreen } : {}), ...(idea ? { idea } : {}) });
   }
 
   /** What happened with `user`'s camelAI community card (POST /api/me/community-card): kept the first time only. */

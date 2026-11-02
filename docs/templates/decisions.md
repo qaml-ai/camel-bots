@@ -18,7 +18,6 @@ something else, this file wins.
 | 10 | Robux | **The middle option.** In-game items are allowed. Selling game currency for real money is refused. | store, economy |
 | 11 | Franchise names (Pokémon, anime, games) | **Only on request**, emoji art only, called "fan-made". Never private people, never their pictures. | collecting, ai-character |
 | 12 | ER:LC (the police roleplay game's API) | **Register with the game now.** Ship read-only, with the key kept by the platform's secret store. | rp-community (erlc) |
-| 13 | Companion-chatbot laws (California SB 243) | **Ask legal counsel** before a companion template is pushed. | ai-character |
 | 14 | `ctx.decide` and AI budgets for big servers | **`ctx.decide` gets its own allowance.** Big servers are raised case by case. Credits come later. | platform |
 | 15 | The mini realtime voice model | **Test it by ear first**, then decide. | voice |
 | 16 | Role pings | **A platform opt-in.** `pingRoles` selects roles per message without a capability, including mentionable roles on personas. The manifest's `mentionRoles` keeps bot-wide role pings; `mentionEveryone` is unchanged. Existing templates still use their manifest flags. | every template that pings |
