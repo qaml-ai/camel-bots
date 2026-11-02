@@ -535,8 +535,7 @@ A timeout says when they can talk again (`<t:…:R>`). A kick or ban is DMed **b
 no server with the bot, and camel's `dm` refuses). The case notes whether the DM went through. That DM is also where a
 banned member appeals and later sees the answer (§5.7).
 
-**Unsure and safety cards never reach the member.** A person at risk hears nothing from the bot unless a staff
-member presses **Send them support**.
+**Unsure and safety cards never reach the member.** A person at risk hears nothing from the bot.
 
 ### 5.4 What staff see: the card
 
@@ -588,8 +587,7 @@ pinging me** on the intro card and in `/mod setup` (founder decision 3). An empt
 **A safety card** (`selfharm`): purple. Title "Check on {name}". Text: "{mention} may be thinking about hurting
 themselves. The message is still up, and they weren't told or punished. Someone they trust could reach out in a DM.
 If they may be in danger right now, their local emergency number is the fastest help." The message in a spoiler.
-Row: **I'm on it** (records who, edits the card) · **Send them support** (a kind DM with where to get help, §5.13;
-sent only when staff press it, once, without naming who) · **It was a joke** (dismisses; never tunes this rule) ·
+Row: **I'm on it** (records who, edits the card) · **It was a joke** (dismisses; never tunes this rule) ·
 **Go to it** · **History**. Pings the list.
 
 **An urgent card** (`minors`): dark red. Title "Urgent · Protect minors". Text: "Removed a message and timed out
@@ -981,10 +979,6 @@ purpose).
 - Strike removed: "A strike in **{server}** was removed. You have {n} now." (no button)
 - Undo: "Sorry about that. Your message in **{server}** was removed by mistake. Staff put it back, and the strike is
   gone." (no button)
-- Support (safety card's **Send them support**; no button; never names who): "**Someone in {server} wanted to check
-  on you.**" / "If you're going through something hard, you don't have to handle it alone." / "You can talk to someone
-  for free, any time. findahelpline.com lists a helpline in your country." / "If you might be in danger right now,
-  call your local emergency number."
 
 **Appeals**:
 - Form `moderation-appeal`, title "Appeal". Fields: "What happened?" (paragraph, required, 1,000), "Why should staff
@@ -1345,7 +1339,7 @@ server's AI check pauses until midnight UTC with its own pause card).
   deleted message no longer has. The urgent card says how to report the account instead, with its user ID and the
   text (founder decision 2 is the other way round).
 - **Someone at risk in a server with no active staff**: the message stays up, the safety card pings the list; nobody
-  is told automatically. Send them support is one press for whoever sees it.
+  is told automatically.
 - **A false raid** (a promotion brings 50 real joins): new joiners are only held (a 1-hour timeout lifted at the end),
   never kicked; It's not a raid lifts everything and quiets detection for an hour.
 - **Many servers**: every camel limit and the AI budget are per bot; the module's own counters are bot-wide;
@@ -1466,8 +1460,7 @@ rig to grow those events. "C" is Mod alerts.
     not a removal; after Start full protection now, the same answers remove it. Given option C instead, the message
     is removed with the "only a warning" note and no strike. Given option A, it is removed with a strike.
 16. Given `selfharm` 0.95, then the message stays, no strike, no note, no DM, and a "Check on {name}" card is posted
-    whose content mentions the people on the ping list (the owner by default); pressing Send them support queues one
-    DM with the support text, and a second press answers "Already sent by …". It was a joke changes no nudge.
+    whose content mentions the people on the ping list (the owner by default). It was a joke changes no nudge.
 17. Given `sexual` 0.97 in a channel whose `getChannel().nsfw` is true, then nothing happens; given `minors` 0.97 there,
     the message is deleted, M is timed out 1 day, and the urgent card is posted with M's user ID. Undo on it lifts the
     timeout and the strike, posts nothing in the channel, and changes no nudge.
@@ -1645,9 +1638,8 @@ and the tickets, verification and welcome specs.
   summary with Put one back. Staff's own actions in Discord go to the log, not the cards.
 - **Learning is bounded and visible**: smaller step for It's fine, examples expire in 90 days and name who taught
   them, the safety rules never learn, and examples can't reach the first pass.
-- **Safety rules**: urgent cards ping an opt-in list (the owner first), since bots can't ping roles. The safety card
-  gains **Send them support**, a kind DM with findahelpline.com (Discord's own wellbeing pages point to it) that only
-  a staff press sends. The minors card says how to report the account once the message is gone.
+- **Safety rules**: urgent cards ping an opt-in list (the owner first), since bots can't ping roles. The minors card
+  says how to report the account once the message is gone.
 - **A permission hole**: buttons can't check Discord permissions, and core's staff roles may include ticket helpers,
   who could then ban through a card. New setting "Roles that can kick and ban".
 - **Smaller fixes**: "kys" in the word list (the AI skips texts under 4 letters); temp bans; a Strikes page with

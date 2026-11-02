@@ -92,8 +92,6 @@ export const DM = {
   strikeRemoved: (server: string, n: number) => `A strike in **${server}** was removed. You have ${n} now.`,
   /** The apology after Undo: only what was true (a strike given, a message put back). */
   undone: (server: string, what: Undone) => `Sorry about that. Your message in **${server}** was removed by mistake.${what.back ? " Staff put it back" : ""}${what.struck ? `${what.back ? ", and the" : " The"} strike is gone` : ""}${what.back || what.struck ? "." : ""}${what.back ? "" : " You can post it again."}${what.lifted ? " Your timeout is lifted." : ""}${what.unbanned ? " You're unbanned. You can join again with an invite." : ""}`,
-  supportTitle: (server: string) => `Someone in ${server} wanted to check on you.`,
-  support: ["If you're going through something hard, you don't have to handle it alone.", "You can talk to someone for free, any time. findahelpline.com lists a helpline in your country.", "If you might be in danger right now, call your local emergency number."],
 };
 
 // ── Appeals ──
@@ -154,7 +152,6 @@ export const CARD = {
   },
   handledBy: (who: string, at: number) => `By ${who} ${timestamp(at)}.`,
   already: (who: string) => `Already handled by ${who}.`,
-  alreadySent: (who: string) => `Already sent by ${who}.`,
   notStaff: (setup: string) => `Only staff can use these buttons. The owner can add your role with ${setup}.`,
   allowedWord: (word: string) => `**${word}** is allowed now in this server.`,
   allowedSite: (site: string) => `**${site}** is allowed now in this server.`,
