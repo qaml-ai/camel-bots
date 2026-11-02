@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rollUpEventDays, deleteBotEventHistory } from "../src/ops/event-rollup.ts";
+import { MEMBER_RETENTION_DAYS } from "../src/ops/events.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 test("event backfill resumes newest first, rolls back a failed day, refreshes yesterday, and retains no old people", async () => {
@@ -29,7 +30,7 @@ test("event backfill resumes newest first, rolls back a failed day, refreshes ye
   await rollUpEventDays(db, { maxDays: 100 });
   assert.ok([95,96].includes(await count('ops_event_days')), 'today starts being rolled up five minutes after UTC midnight');
   const expected = (await db.query(`select count(*)::int as events,
-    count(*) filter (where at >= now()-interval '30 days')::int as people from bot_events
+    count(*) filter (where (at at time zone 'utc')::date >= (now() at time zone 'utc')::date - ${MEMBER_RETENTION_DAYS})::int as people from bot_events
     where at < (select max(through) from ops_event_days)`)).rows[0];
   assert.equal(await count('ops_event_counts'), expected.events);
   assert.equal(await count('ops_event_people'), expected.people);

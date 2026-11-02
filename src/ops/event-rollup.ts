@@ -10,6 +10,8 @@ export const lockEventDays = (sql: Pick<Sql, "query">) => sql.query("select pg_a
  * each round; like bot_days allow five minutes for in-flight event inserts. Current-day readers overlay only the
  * unrolled tail. The coverage watermark and all aggregates share a snapshot and commit. Failure leaves the
  * prior coverage intact. No event-table write locks. Backfill reads at most maxDays days per watcher round.
+ * People (ops_event_people) are kept for the whole UTC days within MEMBER_RETENTION_DAYS, never part of a day: the
+ * dashboard decides a day's people by the day, so a day it can still show keeps the people its first second had.
  */
 export async function rollUpEventDays(db: Db, options: { maxDays?: number; signal?: AbortSignal } = {}) {
   const { rows: days } = await db.query<{ day: string; through: Date }>(`
@@ -51,9 +53,13 @@ export async function rollUpEventDays(db: Db, options: { maxDays?: number; signa
         select $1::date,hour,bot,kind,usage,count(*) from events group by hour,bot,kind,usage
         on conflict (day,hour,bot,kind,usage) do update set n=excluded.n where ops_event_kind_hours.n <> excluded.n
       )
+      -- Members are kept as whole UTC days, as the dashboard shows them (Q.daily nulls a day by its UTC midnight,
+      -- read in the reader's session timezone, which lands up to an hour before midnight across a DST change):
+      -- a day the dashboard can still show keeps every person, from its first second, not only those after
+      -- now() - MEMBER_RETENTION_DAYS.
       insert into ops_event_people(day,bot,user_id,last_at)
       select $1::date,bot,user_id,max(at) from events
-      where usage='used' and user_id is not null and at >= now() - interval '${MEMBER_RETENTION_DAYS} days'
+      where usage='used' and user_id is not null and $1::date >= (now() at time zone 'UTC')::date - ${MEMBER_RETENTION_DAYS}
       group by bot,user_id
       on conflict (day,bot,user_id) do update set last_at=excluded.last_at
         where ops_event_people.last_at <> excluded.last_at`,[day,through]);
@@ -61,7 +67,8 @@ export async function rollUpEventDays(db: Db, options: { maxDays?: number; signa
     maxDayMs = Math.max(maxDayMs, Math.round(performance.now() - start));
     refreshed++;
   }
-  await db.query(`delete from ops_event_people where last_at < now() - interval '${MEMBER_RETENTION_DAYS} days'`);
+  // A day's people go whole, a day at a time, as they were kept whole.
+  await db.query(`delete from ops_event_people where day < (now() at time zone 'UTC')::date - ${MEMBER_RETENTION_DAYS}`);
   // Publish useful statistics after backfill and keep the covering people's index usable without heap reads.
   // Outside the day transactions: VACUUM never touches bot_events and does not block aggregate readers/writers.
   if (refreshed) await db.query('vacuum (analyze) ops_event_days, ops_event_counts, ops_event_hours, ops_event_people, ops_event_kind_days, ops_event_kind_hours');
