@@ -9,16 +9,6 @@ variable "origin_mtls_parallel_enabled" {
     error_message = "Stage the dedicated CA before creating the parallel mTLS origin."
   }
 }
-variable "origin_mtls_parallel_attach" {
-  type        = bool
-  default     = false
-  nullable    = false
-  description = "Register ECS tasks with the parallel target group. This initiates an ECS rolling deployment."
-  validation {
-    condition     = !var.origin_mtls_parallel_attach || var.origin_mtls_parallel_enabled
-    error_message = "Create the parallel origin before attaching ECS services."
-  }
-}
 resource "aws_s3_bucket" "origin_mtls_logs" {
   count  = var.origin_mtls_parallel_enabled ? 1 : 0
   bucket = "${var.name}-mtls-logs-${var.account_id}"
@@ -136,7 +126,6 @@ output "origin_mtls_parallel" {
     arn              = aws_lb.origin_mtls_parallel[0].arn
     listener_arn     = aws_lb_listener.origin_mtls_parallel[0].arn
     target_group_arn = aws_lb_target_group.origin_mtls_parallel[0].arn
-    attached         = var.origin_mtls_parallel_attach
   } : null
 }
 

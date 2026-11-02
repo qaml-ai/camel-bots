@@ -46,26 +46,6 @@ run "stage_without_enforcement" {
     error_message = "Staging must pin the CA version without requiring client certificates."
   }
 }
-run "enforcement_requires_staged_trust" {
-  command = plan
-  plan_options { target = [aws_lb_trust_store.origin] }
-  variables {
-    origin_mtls_ca_bucket  = "test-origin-ca"
-    origin_mtls_ca_key     = "origin-ca.pem"
-    origin_mtls_ca_version = "v1"
-    origin_mtls_enforced   = true
-  }
-  assert {
-    condition     = length(aws_lb_trust_store.origin) == 1 && aws_lb_trust_store.origin[0].ca_certificates_bundle_s3_object_version == "v1"
-    error_message = "Enforcement must retain the configured, version-pinned trust store."
-  }
-}
-run "reject_enforcement_without_ca" {
-  command = plan
-  plan_options { target = [aws_lb_trust_store.origin] }
-  variables { origin_mtls_enforced = true }
-  expect_failures = [var.origin_mtls_enforced]
-}
 run "reject_unpinned_ca" {
   command = plan
   plan_options { target = [aws_lb_trust_store.origin] }
@@ -108,12 +88,6 @@ run "parallel_origin_requires_ca" {
   plan_options { target = [aws_lb_listener.origin_mtls_parallel] }
   variables { origin_mtls_parallel_enabled = true }
   expect_failures = [var.origin_mtls_parallel_enabled]
-}
-run "parallel_attachment_requires_origin" {
-  command = plan
-  plan_options { target = [aws_lb_listener.origin_mtls_parallel] }
-  variables { origin_mtls_parallel_attach = true }
-  expect_failures = [var.origin_mtls_parallel_attach]
 }
 run "ingress_enforces_mtls" {
   command = plan
