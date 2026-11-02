@@ -9,7 +9,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { ChannelInfo, GuildMember, GuildRole, ServerInfo } from "../src/types.ts";
-import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -178,7 +178,7 @@ test("welcome checks clean alone and in an all-in-one bot, within its size, comm
   const welcome = await assembleTemplate(["welcome"]);
   const combined = await withProbes(["moderation", "welcome", "tickets", "leveling"], { verification: VERIFICATION });
   for (const [name, files] of [["welcome", welcome.files], ["moderation+verification+welcome+tickets+leveling", combined]] as const) {
-    const checked = await checkBot(files, { pool });
+    const checked = await checkBotClean(files, { pool });
     assert.deepEqual(checked.problems, [], `${name}: problems`);
     assert.deepEqual(checked.warnings, [], `${name}: warnings`);
     const budget = checked.commands!;
@@ -189,8 +189,8 @@ test("welcome checks clean alone and in an all-in-one bot, within its size, comm
   console.log(JSON.stringify({ welcome: { ownBytes: own, target: BUNDLE_BUDGET.target("welcome"), most: BUNDLE_BUDGET.module("welcome") } }));
   assert.ok(own <= BUNDLE_BUDGET.module("welcome"), `welcome adds ${own} bytes`);
   // Its own commands' text, measured as Discord counts it (names, descriptions): well under 600 characters.
-  const checked = await checkBot(welcome.files, { pool });
-  assert.ok(checked.commands!.characters - (await checkBot((await assembleTemplate([])).files, { pool })).commands!.characters < 600);
+  const checked = await checkBotClean(welcome.files, { pool });
+  assert.ok(checked.commands!.characters - (await checkBotClean((await assembleTemplate([])).files, { pool })).commands!.characters < 600);
   assert.equal(checked.manifest?.members, true);
   assert.equal(checked.manifest?.roles, true);
   assert.equal(checked.manifest?.messages, undefined, "no Manage Messages without WELCOME_DM");

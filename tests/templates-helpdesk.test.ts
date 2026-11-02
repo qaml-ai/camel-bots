@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { runEvent, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { BOT, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BOT, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { exportText, parseFile, splitNotes } from "../templates/lib/helpdesk/importer.ts";
 import { normalize, noteTerms, words } from "../templates/lib/helpdesk/words.ts";
 import { cleanAnswer, parseUsed } from "../templates/lib/helpdesk/agent.ts";
@@ -575,13 +575,13 @@ export default defineModule({
 });`;
 
 test("28. composes cleanly: small commands, no extra permissions; voice's agent first; the character after it", { skip, timeout: 120_000 }, async () => {
-  const alone = await checkBot((await assembleTemplate(["helpdesk"])).files, { pool });
+  const alone = await checkBotClean((await assembleTemplate(["helpdesk"])).files, { pool });
   assert.deepEqual(alone.problems, []);
   assert.deepEqual(alone.warnings, []);
   assert.ok(alone.commands!.characters < 600, String(alone.commands!.characters));
   for (const flag of ["roles", "messages", "channels"] as const) assert.equal(alone.manifest![flag], undefined, flag);
   assert.equal(alone.manifest!.history, true);
-  const withTickets = await checkBot((await assembleTemplate(["helpdesk", "tickets"])).files, { pool });
+  const withTickets = await checkBotClean((await assembleTemplate(["helpdesk", "tickets"])).files, { pool });
   assert.deepEqual(withTickets.problems, []);
   assert.deepEqual(withTickets.warnings, []);
 

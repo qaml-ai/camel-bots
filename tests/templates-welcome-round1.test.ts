@@ -9,7 +9,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { GuildMember, ServerInfo } from "../src/types.ts";
-import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -108,8 +108,8 @@ const ok = (run: Run | undefined) => assert.equal(run?.outcome.ok, true, run?.ou
 // ---- B1: Ping a role is off in code ----
 
 test("B1: Ping a role is off (ROLE_PINGS = false): no mentionRoles, no setting, no ping on the card; turned on, it all comes back", { skip, timeout: 120_000 }, async () => {
-  const alone = await checkBot((await assembleTemplate(["welcome"])).files, { pool });
-  const composed = await checkBot((await assembleTemplate(["tickets", "welcome"])).files, { pool });
+  const alone = await checkBotClean((await assembleTemplate(["welcome"])).files, { pool });
+  const composed = await checkBotClean((await assembleTemplate(["tickets", "welcome"])).files, { pool });
   assert.deepEqual(alone.problems, []);
   assert.deepEqual(alone.warnings, []);
   assert.ok(!alone.manifest?.mentionRoles, "welcome alone asks for no role pings");
@@ -129,7 +129,7 @@ test("B1: Ping a role is off (ROLE_PINGS = false): no mentionRoles, no setting, 
   } finally { rig.close(); }
 
   const files = await withConfig({ "export const ROLE_PINGS: boolean = false;": "export const ROLE_PINGS: boolean = true;" });
-  const on = await checkBot(files, { pool });
+  const on = await checkBotClean(files, { pool });
   assert.deepEqual(on.problems, []);
   assert.equal(on.manifest?.mentionRoles, true);
   const rigOn = await open(files);
@@ -1131,7 +1131,7 @@ test("README recipes: the Cafe's words, a games preset, a DM for new members, an
   edit("lib/welcome/settings.ts", `dm: { kind: "toggle", label: "Welcome DM", default: false,`, `dm: { kind: "toggle", label: "Welcome DM", default: true,`);
   // The README's recipe: one line after the card is recorded; index.ts's delete timer does the rest.
   edit("lib/welcome/batch.ts", "  await setCardOf(ctx, guild, now, posted.id);\n", "  await setCardOf(ctx, guild, now, posted.id);\n  await core.timers.set({ guild, kind: \"delete\", key: posted.id, when: 3_600_000, data: { channel } });\n");
-  const checked = await checkBot(files, { pool });
+  const checked = await checkBotClean(files, { pool });
   assert.deepEqual(checked.problems, []);
   assert.deepEqual(checked.warnings, []);
 

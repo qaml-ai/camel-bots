@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import type { BotHost, DecisionItem } from "../src/types.ts";
-import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, TemplateRig, type Run } from "./template-harness.ts";
+import { BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
   A, ADA, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, edits, field, fireTimers, HOUR, DAY, jobs, message, MODERATOR, newAccount,
   notes, ok, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Sent, LOG,
@@ -622,7 +622,7 @@ test("S6: no lockdown: its settings, manifest asks and promises are gone, and th
   const { files } = await assembleTemplate(["moderation"]);
   const source = Object.entries(files).filter(([path]) => path.startsWith("lib/moderation/") && path.endsWith(".ts")).map(([, text]) => text).join("\n");
   assert.doesNotMatch(source, /LOCKDOWN|LOCK_SETTINGS|raidLock|lockChannels|lockFor|\/mod lockdown/);
-  const checked = await checkBot(files, { pool });
+  const checked = await checkBotClean(files, { pool });
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
   assert.equal(checked.manifest!.manageChannels, undefined);
   const rig = await rigWith();
@@ -657,7 +657,7 @@ test("S6: ROLE_PINGS is off: no mention of roles in the manifest and no Ping a r
   try {
     assert.match(await pages(on), /Ping a role/);
     assert.equal(await urgent(on), `<@${IDS.ada}> and <@&${MODERATOR}>, this needs someone now.`);
-    assert.equal((await checkBot({ ...files, "lib/moderation/config.ts": config }, { pool })).manifest!.mentionRoles, true);
+    assert.equal((await checkBotClean({ ...files, "lib/moderation/config.ts": config }, { pool })).manifest!.mentionRoles, true);
   } finally { on.close(); }
 });
 

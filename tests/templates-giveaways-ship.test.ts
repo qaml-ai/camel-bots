@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
-import { checkBot, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { checkBot, checkBotClean, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { generator } from "../templates/lib/giveaways/draw.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -188,7 +188,7 @@ test("SF2 the README and index.ts name both staff checks in the Manage Server re
     if (withRoles) swap("manifest: { ", "manifest: { roles: true, ");
     return { ...files, "lib/giveaways/index.ts": text };
   };
-  const checked = await checkBot(recipe(true), { pool });
+  const checked = await checkBotClean(recipe(true), { pool });
   assert.deepEqual([checked.problems, checked.warnings], [[], []], "the recipe's bot checks clean");
   const rig = await TemplateRig.start(recipe(true), pool);
   try {
