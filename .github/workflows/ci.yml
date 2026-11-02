@@ -31,7 +31,10 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.passed != 'true' }}
     name: ${{ matrix.name }}
-    timeout-minutes: 20
+    # The test shards grew past 20 minutes when the catalogue gained a 16-file module: on 2026-11-02 one shard was
+    # cancelled at 20m08s while the other finished in 11m. A job that finishes sooner still ends then; this only stops
+    # a shard being cancelled for being busy.
+    timeout-minutes: 30
     # Keep the test gate and cold Rust builds on 16 vCPUs; lighter web/browser checks have slack.
     runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && format('blacksmith-{0}vcpu-ubuntu-2404', matrix.vcpus) || 'ubuntu-latest' }}
     strategy:
