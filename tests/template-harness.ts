@@ -147,8 +147,11 @@ export async function checkBot(files: Record<string, string>, options: { pool: C
  * template measured 4.2 s and 4.5 s in two runs against the old 4 s limit (2026-11-01), which is the runner, not the
  * template. What these catch is a template that got many times slower, not the last few hundred ms.
  */
-export const TYPECHECK_WARM_MS = 6_000;
-export const TYPECHECK_COLD_MS = 12_000;
+// Three times as much on CI: four test files share a runner there, and the same template measured 4.2 s against a 4 s
+// limit on 2026-11-01. What these catch is a template that got many times slower, not a busy machine.
+const CI_SLACK = process.env.CI ? 3 : 1;
+export const TYPECHECK_WARM_MS = 6_000 * CI_SLACK;
+export const TYPECHECK_COLD_MS = 12_000 * CI_SLACK;
 
 /** One `ctx.agent(key, name).send(text, options)`: which agent, the conversation's key, the turn's id. */
 export interface AgentSend { name: string | null; key: string; text: string; options: AgentSendOptions; turn: string }
