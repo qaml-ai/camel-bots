@@ -2,15 +2,14 @@
 // address it (its name or prefix first, @mention, a reply to it, a DM), every message in a chat channel (not one meant
 // for someone else), its name anywhere and follow-ups (one ctx.decide each), then the rare join-in. Most messages stop
 // after one query of its own: the conversation's row, which notes the line (`noteMessage`). No AI, no Discord call.
-// ctx.decide uses its own allowance, then the bot's budget, so wherever it can't answer the crisis check is CRISIS_WORDS.
 import type { Attachment, Ctx, MessageEvent } from "camel-bots";
-import { errorText, escapeMarkdown, fillTemplate, isBusy, timestamp } from "../core/index.ts";
+import { escapeMarkdown, fillTemplate, timestamp } from "../core/index.ts";
 import { DECIDE, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, ONLY_CHAT_CHANNELS, PER_PERSON, STARTER } from "./config.ts";
 import { SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
-import { DAY, HOUR, MINUTE, convoKey, countPerson, countServer, giveReply, jsonOf, nextMidnight, noteMessage, peopleRows, saveConvo, setStarterNext, type Convo, type Server } from "./store.ts";
-import { NO_ANSWER, answer, checksFor, crisisCheck, crisisLine, flagsOf, helpedLately, limitLine, nouls, restLine, restingUntil, type Place, type Teller } from "./converse.ts";
+import { DAY, HOUR, MINUTE, convoKey, countPerson, countServer, giveReply, jsonOf, nextMidnight, noteMessage, saveConvo, setStarterNext, type Convo, type Server } from "./store.ts";
+import { answer, checksFor, flagsOf, limitLine, nouls, restLine, restingUntil, type Place, type Teller } from "./converse.ts";
 import { clean, type Heard } from "./turn.ts";
 import { joinIn } from "./chime.ts";
 
@@ -36,7 +35,7 @@ export async function listen(event: MessageEvent, ctx: Ctx, core: CharacterCore)
   const now = Date.now();
   const convo = await noteMessage(ctx, guild, convoKey(event.guild, event.channel, event.user.id), event.channel,
     [message.id, event.user.name, clean(message.content, 200), now], message.mentionsBot);
-  const place: Place = { guild, convo, settings, tell: replyTo(ctx), helpline: replyTo(ctx, true), react: message.mentionsBot };
+  const place: Place = { guild, convo, settings, tell: replyTo(ctx), react: message.mentionsBot };
   const heard = heardOf(event, now);
   const quieted = (convo.quiet_until ?? 0) > now;
   // A hush (a member's, for a day) stops only join-ins and starters: a chat channel still answers everyone.
@@ -47,24 +46,8 @@ export async function listen(event: MessageEvent, ctx: Ctx, core: CharacterCore)
   if (guild) await joinIn(event, ctx, core, place, now);
 }
 
-/**
- * Says a line as a reply. A reply that fails throws, so the event is undone (as for any limit's line); with `waitable`, the
- * line is false instead, whatever the reason (Discord or camel said wait, the message is gone, a permission is missing): the
- * helpline can't be undone with the event, which would lose the message waiting for a turn. A channel's timer posts it
- * instead, and a DM's person is owed it.
- */
-function replyTo(ctx: Ctx, waitable = false): Teller {
-  return async text => {
-    try {
-      await ctx.reply(text);
-      return true;
-    } catch (error) {
-      if (!waitable) throw error;
-      if (!isBusy(error)) console.warn(`[character] the helpline reply failed, so it is sent another way: ${errorText(error)}`);
-      return false;
-    }
-  };
-}
+/** Says a line as a reply. A reply that fails throws, so the event is undone (as for any limit's line). */
+const replyTo = (ctx: Ctx): Teller => async text => { await ctx.reply(text); };
 
 /** A reply to someone else, or a message mentioning another person: not for it, even in a chat channel. */
 function forSomeoneElse(event: MessageEvent): boolean {
@@ -87,33 +70,27 @@ function heardOf(event: MessageEvent, now: number): Heard {
 }
 
 /**
- * Its name anywhere, or a follow-up: one decision says whether it's said to it (and asks the safety, picture and hush
- * checks along). Talked about rather than to: its emoji, at most once per conversation every 10 minutes.
+ * Its name anywhere, or a follow-up: one decision says whether it's said to it (and asks the picture and hush checks
+ * along). Talked about rather than to: its emoji, at most once per conversation every 10 minutes.
  */
 async function judge(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: Place, heard: Heard, named: boolean): Promise<void> {
   const { convo, guild, settings } = place;
-  // Resting (ctx.decide would fail too): not for it to answer, but CRISIS_WORDS still gives a helpline, never just a 💤.
-  if (await restingUntil(ctx, heard.at)) {
-    if ((await crisisCheck(ctx, heard, false)) > DECIDE.crisis) await crisisLine(ctx, core, convo, [event.user.id], place.helpline, NO_ANSWER);
-    return;
-  }
+  // Resting (ctx.decide would fail too): not for it to answer.
+  if (await restingUntil(ctx, heard.at)) return;
   const lastReply = (convo.last_reply_at ?? 0) > heard.at - 3 * MINUTE ? convo.last_reply : null;
   const state = {
     character: `${CHARACTER.name}, ${CHARACTER.oneLine}`,
     ...(lastReply ? { last_message: lastReply } : {}),
     message: { from: event.user.name, text: clean(heard.text, 2000) },
   };
-  // Can't decide (the AI budget ran out, a failure, or told to wait): it stays out of it this time, unless CRISIS_WORDS
-  // says it may be one. Nothing says the message was for it, so it isn't kept to try again (a message to it always is).
+  // Can't decide (the AI budget ran out, a failure, or told to wait): it stays out of it this time. Nothing says the
+  // message was for it, so it isn't kept to try again (a message to it always is).
   const answers = await nouls(ctx, state, { to_it: TO_IT, ...checksFor(guild, settings) }).catch(() => null);
-  if (!answers) {
-    if ((await crisisCheck(ctx, heard, false)) > DECIDE.crisis) await reply(event, ctx, core, place, heard, true);
-    return;
-  }
+  if (!answers) return;
   const toIt = answers.to_it ?? 0;
   const flags = flagsOf(answers);
-  // Said to it, or (whoever it was said to) someone who may be in crisis: answered.
-  if ((named ? toIt >= DECIDE.name : toIt > DECIDE.followUp) || flags.crisis > DECIDE.crisis) {
+  // Said to it: answered.
+  if (named ? toIt >= DECIDE.name : toIt > DECIDE.followUp) {
     await reply(event, ctx, core, place, { ...heard, flags }, true);
     return;
   }
@@ -129,32 +106,22 @@ async function judge(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
   await ctx.discord.react(CHARACTER.emoji);
 }
 
-/**
- * A message it will answer: the AI budget, the server's and the person's limits, then the turn. A message a limit
- * would stop is asked the crisis check first: one that may be a crisis goes through (resting: it gets the helpline).
- */
+/** A message it will answer: the AI budget, the server's and the person's limits, then the turn. */
 async function reply(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: Place, heard: Heard, restChecked: boolean): Promise<void> {
   const { guild, settings } = place;
   const now = heard.at;
   const addressed = event.message.mentionsBot;
   if (!restChecked && (await restingUntil(ctx, now))) {
-    // Resting: it keeps using CRISIS_WORDS without asking AI. A match gets the helpline, never a 💤.
-    // So does anyone it went to in the last hour (it is sent again when due): they get no 💤 or rest line while it rests.
-    if ((await crisisCheck(ctx, heard, false)) > DECIDE.crisis || (await helpedLately(ctx, guild, event.user.id, now))) {
-      await crisisLine(ctx, core, place.convo, [event.user.id], place.helpline, NO_ANSWER);
-    } else await restLine(ctx, place, now, addressed);
+    // Resting: the rest line, never a 💤.
+    await restLine(ctx, place, now, addressed);
     return;
   }
   const server = await countServer(ctx, guild, now, 1, 0);
   const capped = server.replies > settings.dailyReplies;
   // A server at its cap counts nobody more (one query fewer for each message past it).
   const person = capped ? null : await countPerson(ctx, guild, event.user.id, now);
-  // A DM's helpline that was told to wait is owed to the person (a timer can't post into a DM): whatever they write now, their
-  // turn is a crisis one, past every limit. (A capped server reads no row, so only a DM's cap looks.)
-  const owes = person ? person.crisis_owed === 1 : capped && guild === "" && (await peopleRows(ctx, guild, [event.user.id]))[0]?.crisis_owed === 1;
-  if (owes) heard.flags = { picture: 0, hush: 0, ...heard.flags, crisis: 1 };
   const stop =!person ? "server" : person.hour_count > PER_PERSON.hour ? "hour" : person.day_count > PER_PERSON.day ? "day" : null;
-  if (stop && (await crisisCheck(ctx, heard)) <= DECIDE.crisis) {
+  if (stop) {
     // A person's own limit doesn't use up the server's Replies a day: their count goes back.
     if (person) await giveReply(ctx, guild, now);
     // Each limit's line goes out once: the server's once per channel a day (then 💤), a person's as they pass it.

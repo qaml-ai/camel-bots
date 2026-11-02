@@ -16,14 +16,12 @@ quiet_until integer, hush_until integer, limits_told text not null default '{}',
 persona integer, primary key (guild_id, key))`,
   // What waits for its conversation's turn to end: `heard` is turn.ts's Heard (a message, or a bot line from say()).
   "create table if not exists character_pending (guild_id text not null, key text not null, id integer not null, heard text not null, at integer not null, primary key (guild_id, key, id))",
-  // A person per place: days talked, memory off, notes_rev (their notes changed), today's counts, crisis_at (when the
-  // helpline line last went to them: set only once it was sent), and crisis_owed (the line was told to wait in a DM,
-  // where no timer can post it: their next message gets it).
+  // A person per place: days talked, memory off, notes_rev (their notes changed) and today's counts.
   `create table if not exists character_people (guild_id text not null, user_id text not null,
 first_at integer not null, last_at integer not null, days integer not null default 1, last_day text not null,
 memory_off integer not null default 0, notes_rev integer not null default 0, hour_at integer not null default 0,
 hour_count integer not null default 0, day_count integer not null default 0, pictures integer not null default 0,
-crisis_at integer, crisis_owed integer not null default 0, primary key (guild_id, user_id))`,
+primary key (guild_id, user_id))`,
   "create index if not exists character_people_last on character_people (guild_id, last_at)",
   "create table if not exists character_notes (guild_id text not null, user_id text not null, id integer not null, text text not null, at integer not null, primary key (guild_id, user_id, id))",
   "create index if not exists character_notes_user on character_notes (user_id, at)",
@@ -108,10 +106,6 @@ quiet_until = ?, hush_until = ?, limits_told = ?, has_agent = ?, used_at = ?, pe
 export interface Person {
   guild_id: string; user_id: string; first_at: number; last_at: number; days: number; last_day: string;
   memory_off: number; notes_rev: number; hour_at: number; hour_count: number; day_count: number; pictures: number;
-  /** When the helpline line last went to them (null: never). */
-  crisis_at: number | null;
-  /** 1: the line was told to wait in their DM, and they get it with their next message. */
-  crisis_owed: number;
 }
 
 /** One more message for it from a person: their hour's and day's counts (and days talked), returned. */
@@ -125,24 +119,6 @@ last_day = excluded.last_day, last_at = excluded.last_at returning *`,
     guild, user, now, now, utcDay(now), now, now - HOUR, now - HOUR,
   );
   return row!;
-}
-
-/** The helpline line went to these people at `now` (and is owed to them no more). */
-export async function markCrisis(ctx: Ctx, guild: string, users: readonly string[], now: number): Promise<void> {
-  if (!users.length) return;
-  // One statement for everyone (`where true`: SQLite reads "select … on conflict" without a where as part of the select).
-  await ctx.sql.exec(
-    "insert into character_people (guild_id, user_id, first_at, last_at, last_day, crisis_at) select ?, value, ?, ?, ?, ? from json_each(?) where true on conflict (guild_id, user_id) do update set crisis_at = excluded.crisis_at, crisis_owed = 0",
-    guild, now, now, utcDay(now), now, JSON.stringify(users),
-  );
-}
-
-/** The helpline line was told to wait in these people's DMs: they are owed it (their next message gets it). */
-export async function oweCrisis(ctx: Ctx, users: readonly string[], now: number): Promise<void> {
-  await ctx.sql.exec(
-    "insert into character_people (guild_id, user_id, first_at, last_at, last_day, crisis_owed) select '', value, ?, ?, ?, 1 from json_each(?) where true on conflict (guild_id, user_id) do update set crisis_owed = 1",
-    now, now, utcDay(now), JSON.stringify(users),
-  );
 }
 
 export async function peopleRows(ctx: Ctx, guild: string, users: readonly string[]): Promise<Person[]> {
@@ -201,7 +177,7 @@ export async function addPending(ctx: Ctx, guild: string, key: string, heard: { 
 
 /**
  * The most waiting messages a turn reads: the newest 150, and no more than PENDING_BYTES of them. A call's result may not
- * pass 1 MiB, so a raid of long messages read whole would fail every later turn here, a crisis one too. A turn that sends
+ * pass 1 MiB, so a raid of long messages read whole would fail every later turn here. A turn that sends
  * them also drops the older rows (`dropPending` up to the newest read), and `heardOf` keeps each message to 2,000
  * characters. The count alone is not enough: the result carries each row's JSON as a JSON string again, where a quote or
  * a backslash costs 4 bytes and a control character 7, so 150 rows of 2,000 quotes pass 1 MiB.

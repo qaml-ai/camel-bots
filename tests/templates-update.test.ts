@@ -33,7 +33,11 @@ const v1Paths = readdirSync(V1_FIXTURES, { recursive: true, encoding: "utf8" }).
 async function v1(modules: string[] = []) {
   const { files } = await assembleTemplate(modules);
   for (const path of v1Paths) {
-    if (Object.hasOwn(files, path)) files[path] = readFileSync(new URL(`${path}.txt`, V1_FIXTURES), "utf8");
+    // A v1 snapshot can hold a file the templates have removed since (character's crisis.ts): it belongs to a module
+    // this bot has, so it goes in even when the current set has no such file.
+    const module = path.split("/")[1]!;
+    if (!Object.hasOwn(files, path) && module !== "core" && !modules.includes(module)) continue;
+    files[path] = readFileSync(new URL(`${path}.txt`, V1_FIXTURES), "utf8");
   }
   return files;
 }
@@ -152,7 +156,8 @@ test("all v1 fixtures are recognized; the character normal fix holds the safety 
   const w = await rig(t, { files: old, real: true });
   const plan = await w.service.plan(BOT);
   assert.deepEqual(plan.files.map(file => file.path), Object.keys(old).filter(path => old[path] !== current[path]).sort());
-  assert.ok(plan.files.every(file => file.action === "update"));
+  // Every file the templates still have is an update; the one they removed since (crisis.ts) goes from the bot.
+  assert.deepEqual(plan.files.filter(file => file.action !== "update").map(file => [file.path, file.action]), [["lib/character/crisis.ts", "removed"]]);
   assert.deepEqual(plan.pending.map(fix => fix.version), readChangelog().entries.filter(fix => fix.files.some(path => Object.hasOwn(old, path))).map(fix => fix.version));
   assert.equal(plan.state, "held");
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "held");

@@ -2523,7 +2523,7 @@ export class Builder {
             bot: found, pending: plan.pending.map(({ version, kind, summary }) => ({ version, kind, summary })),
             manifestChanges: plan.manifestChanges,
             files: plan.files.map(file => ({ path: file.path,
-              whatHappens: file.action === "edited" ? "you edited it" : file.action === "deleted" ? "you deleted it" : "will change",
+              whatHappens: file.action === "edited" ? "you edited it" : file.action === "deleted" ? "you deleted it" : file.action === "removed" ? "the templates removed it" : "will change",
               ...(file.manualMerge ? { why: "This file needs a manual merge." } : {}), preview: file.preview })),
             canApply, why: canApply ? null : plan.draftInProgress ? "The draft is in progress. Publish or discard it and wait for its worker before updating templates." : plan.reason,
             lastUpdate: await updates.lastUpdate(found.id),

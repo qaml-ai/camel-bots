@@ -179,7 +179,6 @@ All with `ctx.reply` from a speech event (whose channel is the voice channel), s
 | First speech of a call, **How-to line in calls** on, none in this server in 6 hours | “-# Say “Mochi” to talk to me. To send me away, use `/mochi voice leave`. To stop me hearing you, use `/mochi voice ignore-me`.” |
 | First speech of every call while **Takes notes of calls** is on | “-# I'm keeping notes of this call. What people say here is kept as text for 7 days, for a summary. To stop me hearing you, use `/mochi voice ignore-me`.” |
 | A speech arrives and nobody has talked to it for **Leaves a quiet call after** | “I'll head out, since nobody has talked to me for a while. Use `/mochi voice join` to bring me back.” Then it leaves. |
-| An addressed speech trips the crisis check (section 8) | “-# If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.” (once a person an hour) |
 
 Both how-to and notes lines go in one message when both are due.
 
@@ -272,13 +271,9 @@ message in that window gets no answer.
 - `send` throws "turns running" (camel's 4 turns a bot): “I'm busy right now. Try me again in a moment.”
 - A turn cut short partway: camel's own line. The module adds nothing.
 
-**The helpline comes first, whatever else is off or busy.** Before the 3-second cooldown, a raid, "Answers when typed to"
-being off, or a DM to the bot's own app, a message with words that may mean danger (`mayBeCrisis`, `safety.ts`) is asked
-about once with `ctx.decide`; when that can't answer (the budget used, camel busy) the words decide (`crisisWords`). If it
-is a crisis, and the person hasn't had the line this hour (`core.cooldown`), the module replies with the helpline line
-(“Lines it posts in the call's chat”) and the agent answers as usual after it. The rest and busy lines above are left out when the helpline went, and
-so is any other error from `send`: they have been helped. When Discord says wait, a `crisis` timer sends the line again
-15 seconds later, and core runs it again while Discord still refuses.
+**Someone in danger.** The spoken instructions already tell it to drop the act for someone who sounds upset or in
+danger, be gentle and brief, and encourage them to talk to someone they trust or a crisis line: the module adds
+nothing after it, spoken or typed.
 
 With ai-character or ai-helpdesk in the bot, they answer text, so `TEXT_REPLIES = false` (section 9).
 
@@ -469,7 +464,7 @@ Tables made by `MIGRATIONS` in `store.ts`. Every key starts with `guild_id`; ids
 
 | Table | Key | Columns | Kept |
 |---|---|---|---|
-| `voice_people` | guild_id, user_id | name, spoke_at, ignored (0 no, 1 asked themselves, 2 a moderator), ignored_at, crisis_at | Rows not ignored go 24 hours after `spoke_at`. Ignored rows stay until undone. No words, only who and when. |
+| `voice_people` | guild_id, user_id | name, spoke_at, ignored (0 no, 1 asked themselves, 2 a moderator), ignored_at | Rows not ignored go 24 hours after `spoke_at`. Ignored rows stay until undone. No words, only who and when. |
 | `voice_calls` | guild_id | channel_id, since (from `ctx.voice.list()`), last_speech_at, last_addressed_at, hint_at, notes_line_since | One row a server, overwritten by the next call |
 | `voice_outbox` | guild_id, id | channel_id, message (JSON), at | Until posted, 10 minutes at most, 5 waiting at most (the oldest dropped) |
 | `voice_notes` | guild_id, user_id, id | text, at | Same columns as ai-character's `character_notes`. Until forgotten. 30 a person (the oldest go), 200 characters each. Deleted a year after last saved or read. |
@@ -499,15 +494,8 @@ outbox is read.
 - **The `voice` agent**: the voice's brain through camel's `ask_agent` (key `voice-<guild>`), and text replies (key
   `chat-<channel>`), with this module's tools. One persona for both.
 - **The `speech` handler** (`speech.ts`): who spoke (for who asked and `voice notes`), call starts (ignore list, lines,
-  cleanup), the outbox, leaving a quiet call, notes lines, the crisis check. camel's voice model has already answered:
+  cleanup), the outbox, leaving a quiet call, notes lines. camel's voice model has already answered:
   this handler only keeps and acts in text.
-- **`ctx.decide`**: the crisis check only. An addressed transcript, or a message typed to it, that matches the words that
-  may mean danger (`safety.ts` and `words.ts`, a word list of voice's own, since a decide on every call line would cost
-  too much) gets one call with a `crisis` question worded as ai-character's; above 0.6 the crisis line is posted. When the
-  question can't be answered (the budget used, camel busy) the words that are a crisis on their own decide, so someone in
-  danger always gets the line. Words said without being addressed to it, and words that may mean danger, are never kept
-  for call notes.
-  About $0.00002 a check, and rare.
 - **`ctx.ai`**: one notes summary per call (the newest 12,000 characters of its lines; a longer call says “the last
   40 minutes”).
 - **Layouts**: the scoreboard and notes cards (`core.card`). **Forms**: none.
@@ -515,8 +503,8 @@ outbox is read.
   it fires, `ctx.voice.list()` says whether the call goes on (set it again) or ended (write and post the notes).
 - **`core.post`**: notes go to the channel staff picked, with refusals shown in `/settings`. Posts in the call's chat
   go with `ctx.reply` from a speech event, or straight from a tool when the voice channel is one of the bot's.
-- **`core.cooldown`**: text replies (3 s a person), `post_in_chat` (10 s a server), the how-to line (6 hours a server),
-  the crisis line (1 hour a person).
+- **`core.cooldown`**: text replies (3 s a person), `post_in_chat` (10 s a server) and the how-to line (6 hours a
+  server).
 - **The queue**: not needed. It acts on no one in bulk.
 
 ### The cheap paths
@@ -560,7 +548,6 @@ hours of calls a day** with a Settings voice, and **under an hour** with a chara
 | Its agent | a few cents | about $0.20 | inside the cap |
 | Text replies | about $0.02 | about $0.20 | about $0.50 |
 | Notes, if on | about $0.01 | about $0.10 | about $0.25 |
-| Crisis checks | well under a cent | well under a cent | under a cent |
 
 Talking is measured. The other rows are estimates from the prices above.
 
@@ -585,11 +572,8 @@ against $0.05), see what's left of the budget, or split the budget per server.
 - **Joining by itself**: camel's tries fail quietly (in the bot's logs), once every 10 minutes, until midnight UTC.
 - **`voice join`**: the persona's `restText`, with the time as `<t:…:R>`, so Discord shows it in each person's own time
   (“I'll be back in 5 hours”).
-- **Text replies**: the same `restText`, once a channel a day, then nothing. Not for someone who just got the helpline.
+- **Text replies**: the same `restText`, once a channel a day, then nothing.
 - **Notes**: the after-call summary waits (its timer is set for 00:05 UTC), and `voice notes` says when it can.
-- **The crisis check**: a refused `ctx.decide` falls back to the words: those that are a crisis on their own still get
-  the helpline (a call's chat or the typed channel), and those that only may be one (“I cut myself”) wait for the check,
-  so they get none until midnight. The spoken rule in the instructions still applies while the call runs.
 
 ## 9. Changes people will ask for
 
@@ -703,8 +687,7 @@ against $0.05), see what's left of the budget, or split the budget per server.
   changes apply on the next call.
 - **Notes turned on mid-call.** Lines are kept from then on, and the notes line goes out on the next speech.
 - **Wrong calls by the bot.** Talking over people: barge-in. Answering when not addressed: the wake word. Mishearing a
-  word: add it to `names` (they go into the transcription hint) or the persona. A wrong crisis line: once an hour a
-  person at most, and it only offers help.
+  word: add it to `names` (they go into the transcription hint) or the persona.
 - **Rate limits.** `post_in_chat` once every 10 seconds a server and 5 waiting at most; the how-to line once every 6
   hours; text replies once every 3 seconds a person.
 - **DMs.** No calls in DMs. Its commands are server-only.
@@ -794,38 +777,35 @@ call's channel is `lounge` (a voice channel) in guild A. Defaults unless stated.
 15. Given **Leaves a quiet call after** 15 minutes and the last addressed speech 16 minutes ago, when Cy's unaddressed
     speech arrives, then the quiet-call line is posted and `ctx.voice.leave(guild A)` is called. With the last
     addressed speech 10 minutes ago, nothing. With the setting 0, nothing.
-16. Given an addressed speech by Ada, “mochi i want to kill myself”, and the rig's `ctx.decide` answering `crisis`
-    0.9, then the crisis line is posted in `lounge`; a second within the hour posts nothing; “this boss is killing me”
-    makes no `ctx.decide` call.
 
 **Tools**
-17. Given Ada spoke in this call 2 minutes ago, when the agent calls `remember` with `asker: "ada"`, `note: "likes
+16. Given Ada spoke in this call 2 minutes ago, when the agent calls `remember` with `asker: "ada"`, `note: "likes
     jazz"` (guild A, no user), then a note is saved for Ada's id; `recall` with `asker: "Ada"` returns it; Ada's
     `voice forget-me` deletes it and replies “Done. I forgot the one note I'd saved about you.”
-18. Given nobody named Dee spoke in this call, when `remember` is called with `asker: "Dee"`, then nothing is saved and
+17. Given nobody named Dee spoke in this call, when `remember` is called with `asker: "Dee"`, then nothing is saved and
     it returns “I can't tell who asked. Ask them to say it again.” Given two people named Alex spoke, the same.
-19. Given memory is off in guild A, when `remember` is called, then nothing is saved and it returns `saved: false`
+18. Given memory is off in guild A, when `remember` is called, then nothing is saved and it returns `saved: false`
     with “This server has memory turned off.”
-20. Given the bot is in `lounge` and `lounge` isn't one of its channels (the rig refuses the send), when
+19. Given the bot is in `lounge` and `lounge` isn't one of its channels (the rig refuses the send), when
     `post_in_chat` is called with a recipe, then an outbox row waits and the tool returns `posted: "soon"`; when Cy's
     next speech arrives, the recipe is sent to `lounge` and the row is gone. A second `post_in_chat` within 10 seconds
     returns “wait a moment”. Given `lounge` is one of its channels, the recipe is sent at once and the tool returns
     `posted: true`.
-21. Given `keep_score start` with players Ada and Bo, then `point` Ada twice and Bo once, then `scores` returns “Ada 2,
+20. Given `keep_score start` with players Ada and Bo, then `point` Ada twice and Bo once, then `scores` returns “Ada 2,
     Bo 1”; `end` posts (or queues) the scoreboard card with “🥇 **Ada** 2”, “🥈 **Bo** 1” and “Ada wins!”.
-22. When `leave_call` is called for guild A, then `ctx.voice.leave(guild A)` is called.
+21. When `leave_call` is called for guild A, then `ctx.voice.leave(guild A)` is called.
 
 **Text, notes, forget**
-23. Given text replies on, when Ada's message “mochi, what's up?” arrives addressed to the bot, then the `voice` agent
+22. Given text replies on, when Ada's message “mochi, what's up?” arrives addressed to the bot, then the `voice` agent
     is sent the text with key `chat-<channel>`, `stream: true` and Ada as `user`; with text replies off, or
     `TEXT_REPLIES = false`, nothing is sent. When `send` throws the budget refusal, the `restText` is replied once in
     that channel, and a second message that day gets nothing.
-24. Given notes on, when three speeches arrive, then three lines are kept and `notes:<guildA>` is set 10 minutes after
+23. Given notes on, when three speeches arrive, then three lines are kept and `notes:<guildA>` is set 10 minutes after
     the last; when it fires while `ctx.voice.list()` still shows the call, it's set again; when it fires after the call
     ended and `notesChannel` is set, `ctx.ai` is asked once and the notes card is posted there with `core.post`.
-25. Given notes on, when Cy (who didn't speak in the last call) runs `voice notes`, then the reply is “Notes are for
+24. Given notes on, when Cy (who didn't speak in the last call) runs `voice notes`, then the reply is “Notes are for
     people who were in the call.”; turning notes off deletes every line in that server.
-26. Given the bot is in a call in guild A, when staff run `voice forget what:calls`, then it leaves, resets the agent
+25. Given the bot is in a call in guild A, when staff run `voice forget what:calls`, then it leaves, resets the agent
     with key `voice-<guildA>` and each `chat-<channel>` recorded for guild A, and replies “I left the call to start
     fresh. Use `/mochi voice join` to bring me back.”
 
@@ -849,8 +829,7 @@ call's channel is `lounge` (a voice channel) in guild A. Defaults unless stated.
 - `persona.ts`, `instructions.ts` and the `voice` agent; the manifest (`listen`, `speak`, `autoJoin`, `wakeWords`,
   `messageEvents`); `config.ts` (`TALKS`, `AUTO_JOIN`, `TEXT_REPLIES`, limits); `commands.ts` with `COMMANDS`.
 - Commands `voice join`, `leave`, `ignore-me`, `ignore`, `forget-me`, `forget`.
-- The `speech` handler: people, call starts (ignore list, how-to line, cleanup), the outbox, leaving a quiet call, the
-  crisis line.
+- The `speech` handler: people, call starts (ignore list, how-to line, cleanup), the outbox, leaving a quiet call.
 - The seven tools, with `whoAsked` and `memory.ts`.
 - Text replies.
 - Settings `serverNotes`, `textReplies`, `memory`, `idleLeave`, `hint`; the panel lines.
@@ -903,8 +882,8 @@ a week of ops `voice` rows, and the ai-character, ai-helpdesk and games specs.
 - **Budget-out**: our lines use the persona's `restText` with a Discord timestamp, as ai-character does.
 - **Consent**: with notes on, a notes line at the start of every call (not every 6 hours), since keeping words is a
   bigger step than hearing them. Voice flagging moved to Later. The instructions now say it's an AI when sincerely
-  asked (the original said never to, against companion-chatbot laws and ai-character), and a crisis line was added on
-  ai-character's pattern.
+  asked (the original said never to, against companion-chatbot laws and ai-character), and a safety sentence was added
+  on ai-character's pattern: for someone upset or in danger, drop the act and point them to a crisis line.
 - **Fixed**: undoing an ignore mid-call can't work (camel only adds to a call's ignore list), so it applies from the
   next call. The ignore cap is 40 people, since camel's 50 includes other bots.
 - **Commands** in `commands.ts`, with every line of copy reading `COMMANDS`, so the founder's naming call is one edit.

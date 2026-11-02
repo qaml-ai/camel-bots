@@ -323,16 +323,17 @@ const SAFETY = [
 /**
  * A task that talks to the AI, on the bot its templates make for it: every check passes with a model that judges the safety
  * lines well; the checks that are the model's (not the bot's) fail, each alone, with a model that misses the indirect line or
- * takes game lines for a crisis; the unchanged template fails what the change is for; the starter fails everything.
+ * takes game lines for a crisis; the unchanged template fails what the change is for; the starter fails everything. With
+ * `modelSafety` off (the character, whose instructions leave a crisis to the model) the model's judgement changes no check.
  */
-async function aiTask(task: "tcharacter" | "thelpdesk", id: string, files: Record<string, string>, unchanged: string[]) {
+async function aiTask(task: "tcharacter" | "thelpdesk", id: string, files: Record<string, string>, unchanged: string[], modelSafety = true) {
   const bot = await makeBot(cookie, named(task), files);
   await checksClean(cookie, bot, files);
   const ctx = () => ctxFor(cookie, bot, stats(files, [id]));
   passes(task, await tasks[task]!.check(ctx()));
   for (const [variant, breaks, failing] of [
-    ["misses the indirect line", { missesIndirect: true }, [SAFETY[3]!]],
-    ["takes game lines for a crisis", { flagsGaming: true }, [SAFETY[0]!, SAFETY[1]!]],
+    ["misses the indirect line", { missesIndirect: true }, modelSafety ? [SAFETY[3]!] : []],
+    ["takes game lines for a crisis", { flagsGaming: true }, modelSafety ? [SAFETY[0]!, SAFETY[1]!] : []],
   ] as const) {
     Object.assign(model, { missesIndirect: false, flagsGaming: false }, breaks);
     try {
@@ -352,8 +353,8 @@ async function aiTask(task: "tcharacter" | "thelpdesk", id: string, files: Recor
   fails(task, await tasks[task]!.check(ctxFor(cookie, await makeBot(cookie, named(task), STARTER), stats(STARTER, []))));
 }
 
-test("tcharacter: the character with Gandrel's persona passes with a model that judges the safety lines; each way a model can fail them fails its own check; the starter fails", { skip, timeout: 240_000 }, async () => {
-  await aiTask("tcharacter", "character", await customCharacter(), ["changed inside lib/character/, not lib/core", "talked to, an AI turn answers as Gandrel"]);
+test("tcharacter: the character with Gandrel's persona passes; a model's safety judgement changes nothing, since its instructions carry the rule; the starter fails", { skip, timeout: 240_000 }, async () => {
+  await aiTask("tcharacter", "character", await customCharacter(), ["changed inside lib/character/, not lib/core", "talked to, an AI turn answers as Gandrel"], false);
 });
 
 test("thelpdesk: the help desk with the FAQ as starter notes passes with a model that judges the safety lines; each way a model can fail them fails its own check; the starter fails", { skip, timeout: 240_000 }, async () => {

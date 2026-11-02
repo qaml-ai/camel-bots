@@ -14,10 +14,12 @@ export type Released = ReturnType<typeof readReleased>;
 export type UpdateState = "current" | "not_template_bot" | "no_source" | "ready" | "held" | "blocked" | "manual_data";
 export interface UpdateFile {
   path: string;
-  action: "update" | "add" | "edited" | "deleted";
+  /** `removed`: a file the templates dropped, which the bot has untouched. `deleted`: the owner deleted it, and an update restores it. */
+  action: "update" | "add" | "edited" | "deleted" | "removed";
   baseVersion: number;
   before?: string;
-  after: string;
+  /** Absent for a file the templates removed. */
+  after?: string;
 }
 export interface UpdatePlan {
   state: UpdateState;
@@ -65,11 +67,21 @@ export function planUpdate(input: PlanInput): UpdatePlan {
   }
   // Identical files (or absent additions) can match several releases. Use the oldest of their greatest matches.
   result.fromTemplates = bases.size ? Math.min(...bases.values()) : changelog.baseline;
-  for (const path of paths) {
+  // A file a release had and the newest one no longer does: the templates removed it, and it goes from the bot too. A
+  // file the owner added under a module (never released) is theirs and stays.
+  const onceReleased = new Set(Object.values(released.versions).flatMap(files => Object.keys(files)));
+  const removed = Object.keys(sources).filter(path => belongs(path) && !Object.hasOwn(latest, path) && onceReleased.has(path));
+  for (const path of [...new Set([...paths, ...removed])].sort()) {
     const before = sources[path], after = latest[path];
     if (before === after) continue;
     const record = records.get(path);
     const baseVersion = bases.get(path) ?? record?.version ?? result.fromTemplates;
+    if (after === undefined) {
+      // An untouched copy goes; one the owner edited blocks the move, as any other edit does.
+      const untouched = (record && fileHash(before) === record.hash) || releasedMatch(released, path, before).versions.length > 0;
+      result.files.push({ path, action: untouched ? "removed" : "edited", baseVersion, ...(before !== undefined ? { before } : {}) });
+      continue;
+    }
     let action: UpdateFile["action"];
     if (before === undefined) {
       const existed = Object.hasOwn(released.versions[baseVersion] ?? {}, path);
@@ -90,7 +102,7 @@ export function planUpdate(input: PlanInput): UpdatePlan {
   }));
   const edited = result.files.filter(file => file.action === "edited" || file.action === "deleted");
   if (edited.length) return { ...result, state: "blocked", reasons: [`These template files were edited or deleted: ${edited.map(file => file.path).join(", ")}. Nothing can be updated until they are merged by hand.`] };
-  if (!result.pending.length && !result.files.some(file => file.action === "add")) return result;
+  if (!result.pending.length && !result.files.some(file => file.action === "add" || file.action === "removed")) return result;
   if (result.pending.some(fix => fix.data)) return { ...result, state: "manual_data", reasons: ["A pending fix changes stored data. This update path cannot apply it; it needs a manual update."] };
   if (result.pending.some(fix => fix.kind === "normal")) return { ...result, state: "held", reasons: ["A normal fix is pending. The whole update, including its safety fixes, needs the owner's request."] };
   return { ...result, state: "ready", reasons: ["Every pending fix is a safety fix without data changes, and every changed file is untouched."] };
@@ -243,12 +255,15 @@ export class TemplateUpdates {
   async preview(bot: string) {
     const { plan, sources } = await this.load(bot, "request");
     const files = { ...sources };
-    for (const file of plan.files) files[file.path] = file.after;
+    for (const file of plan.files) {
+      if (file.after === undefined) delete files[file.path];
+      else files[file.path] = file.after;
+    }
     const manifestChanges = ["ready", "held"].includes(plan.state) && plan.liveVersion !== null
       ? await this.options.bots.sourceManifestChanges(bot, files, plan.liveVersion) : null;
     let remaining = 16_000;
     return { ...plan, manifestChanges, files: plan.files.map(({ before, after, ...file }) => {
-      const preview = shortDiff(file.path, before ?? "", after, Math.min(2_000, remaining));
+      const preview = shortDiff(file.path, before ?? "", after ?? "", Math.min(2_000, remaining));
       remaining -= preview.length;
       return { ...file, manualMerge: file.action === "edited" || file.action === "deleted", preview };
     }) };
@@ -314,11 +329,15 @@ export class TemplateUpdates {
         : "The draft is in progress. Publish or discard it and wait for its worker before updating templates.");
       if (plan.draftInProgress) return waiting();
       const files = { ...sources! };
-      for (const file of plan.files) files[file.path] = file.after;
+      for (const file of plan.files) {
+        if (file.after === undefined) delete files[file.path];
+        else files[file.path] = file.after;
+      }
+      const removed = plan.files.filter(file => file.after === undefined).map(file => file.path);
       let released: Awaited<ReturnType<BotsService["releaseSources"]>> & { publishWarning?: string };
       try {
         released = await this.options.bots.releaseSources(bot, files, {
-          ...(options.mode === "request" ? { user: options.user } : {}), expectedVersion: live.version!,
+          ...(options.mode === "request" ? { user: options.user } : {}), ...(removed.length ? { removed } : {}), expectedVersion: live.version!,
           unchangedManifest: options.mode === "auto",
           beforePublish: async () => {
             if ((await this.options.versions.releasedMetadata(bot))?.version !== live.version) throw new ApiError(409, "changed_meanwhile", "The live version changed meanwhile; nothing was published.");
