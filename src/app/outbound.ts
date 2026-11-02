@@ -221,11 +221,14 @@ export class Outbound {
       if (reason) throw new HostError(`${host} ${isIP(host) ? "is" : `resolves to ${address},`} ${reason}`);
     }
     // The connection goes to the address checked above, whatever the name resolves to by then.
-    const pinned = addresses[0];
-    const lookup: LookupFunction = (_hostname, options, callback) => {
+    // IPv4 when the host has it: our tasks have no IPv6 route.
+    const pinned = addresses.find(({ family }) => family === 4) ?? addresses[0];
+    // Answers later, never within the call: a connect that fails at once (no route to an IPv6 address) would otherwise
+    // emit its error before the request listens to the socket, an uncaught exception that stops the node.
+    const lookup: LookupFunction = (_hostname, options, callback) => setImmediate(() => {
       if (options.all) (callback as (error: null, addresses: Array<{ address: string; family: number }>) => void)(null, [pinned]);
       else callback(null, pinned.address, pinned.family);
-    };
+    });
     const headers: Record<string, string> = { ...init.headers, ...(body ? { "content-length": String(body.byteLength) } : {}) };
     let size = 0;
     return new Promise<{ status: number; headers: Record<string, string>; body: Buffer }>((resolve, reject) => {
