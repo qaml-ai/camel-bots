@@ -20,8 +20,8 @@ locals {
   # requests a day, flat, all `Cloudflare-Traffic-Manager`). The 1,770 ELB 5xx on 2026-10-24 raised nothing, and
   # target-5xx-rate read "no datapoints were received": the alarms did not follow the traffic when it moved.
   ingress = {
-    LoadBalancer = one(aws_lb.origin_mtls_parallel[*].arn_suffix)
-    TargetGroup  = one(aws_lb_target_group.origin_mtls_parallel[*].arn_suffix)
+    LoadBalancer = aws_lb.origin_mtls_parallel.arn_suffix
+    TargetGroup  = aws_lb_target_group.origin_mtls_parallel.arn_suffix
   }
 }
 

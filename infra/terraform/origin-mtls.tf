@@ -29,18 +29,6 @@ variable "origin_mtls_ca_version" {
   default     = null
 }
 
-variable "origin_mtls_enforced" {
-  description = "Require custom Cloudflare client certificates on every hostname served by the HTTPS listener. Enable only after Cloudflare setup and verification."
-  type        = bool
-  default     = false
-  nullable    = false
-
-  validation {
-    condition     = !var.origin_mtls_enforced || var.origin_mtls_ca_bucket != null
-    error_message = "Stage a custom origin-pull CA bundle before enabling origin_mtls_enforced."
-  }
-}
-
 resource "aws_lb_trust_store" "origin" {
   count = var.origin_mtls_ca_bucket == null ? 0 : 1
 
@@ -56,9 +44,8 @@ resource "aws_lb_trust_store" "origin" {
 }
 
 output "origin_mtls" {
-  description = "Origin authentication rollout status; staged alone does not protect the origin."
+  description = "The trust store the ingress verifies Cloudflare's client certificate against."
   value = {
-    enforced        = var.origin_mtls_enforced
     trust_store_arn = one(aws_lb_trust_store.origin[*].arn)
     ca_version      = var.origin_mtls_ca_version
   }

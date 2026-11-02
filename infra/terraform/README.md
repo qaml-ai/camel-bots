@@ -22,7 +22,8 @@ the old EC2 deployment). Nothing here touches camelRun.
 
 ## Custom origin authentication
 
-See [origin-mtls.md](origin-mtls.md) for the staged custom Cloudflare Authenticated Origin Pulls rollout, validation and rollback. It is off by default; an IP allowlist alone does not identify our Cloudflare account.
+See [origin-mtls.md](origin-mtls.md) for the custom Cloudflare Authenticated Origin Pulls the ingress requires, its CA
+inputs, rotation and testing. An IP allowlist alone does not identify our Cloudflare account.
 
 ## Prerequisites
 
@@ -301,6 +302,19 @@ revision with `DISCORD_SHARDS=all`.
 To scale down: `infra/apply.sh node_count=0 gateway_count=0`. Each node drains on SIGTERM: it snapshots and releases
 its bots.
 
+## Applying while a deploy is rolling
+
+Do not run `infra/apply.sh` while a deploy is in flight. `apply.sh` guards its own roll (it refuses when the services
+run different images), but it does not know about `deploy.yml`'s rollout, and ECS validates a service's existing load
+balancers every time it updates it. On 2026-11-01 an apply that deleted a target group ran while the automatic deploy for
+that commit was between registering its task definition and updating the services: the deploy died with
+`InvalidParameterException: target group … does not exist`, main's code did not reach the fleet for ~80 minutes, and two
+orphan tasks per service were left running because their registration pointed at the deleted group. The runbook order is: let the deploy finish, then apply.
+
+Related: `ecs-deploy.sh` used to look up the target group by name (`camel-bots`), which a rename or a retirement breaks
+silently — every deploy then fails with `TargetGroupNotFound`. It reads the group from the service's `loadBalancers` now;
+keep it that way rather than naming a resource the script depends on.
+
 ## Deploying
 
 Terraform registers task definition revisions with `image_tag`, and the services ignore `task_definition`.
@@ -388,8 +402,6 @@ subscription from its first email. They notify when they fire and again when the
 - `camel-bots-alb-5xx`: more than 10 ALB-generated 5xx in 5 minutes.
 - `camel-bots-target-5xx-rate`: over 5% of requests returned 5xx in each of two 5-minute periods, with at least 20
   requests.
-- `camel-bots-original-alb-5xx`, `camel-bots-original-target-5xx-rate`: the same two, on the original load balancer
-  while it is still one of Cloudflare's pools (origin-mtls.md); delete them with it.
 - `camel-bots-memory`, `camel-bots-gateway-memory`: a service's tasks are above 85% memory.
 - `camel-bots-database-cpu`: above 80% for 15 minutes.
 - `camel-bots-database-cpu-credits`: the burstable instance is running out of credits.
@@ -397,10 +409,9 @@ subscription from its first email. They notify when they fire and again when the
 - `camel-bots-database-memory`: under 256 MB freeable for 15 minutes (about to swap: a larger `database_instance_class`).
 - `camel-bots-database-swap`: over 256 MB of swap in use for 15 minutes.
 
-The three ALB alarms watch the load balancer that serves traffic, `local.serving_ingress` in `alarms.tf`: since the
-2026-10-23 mTLS cutover that is the parallel origin, not the original. Until 2026-11-01 they followed the original,
-which by then only answered Cloudflare's health probes, so 5xx on the serving ALB went unwatched (1,770 on
-2026-10-24).
+The three ALB alarms watch the one load balancer that serves traffic (`local.ingress` in `alarms.tf`). Until
+2026-11-01 they followed the load balancer the mTLS cutover had already emptied, so 5xx on the serving one went
+unwatched (1,770 on 2026-10-24).
 
 ## Issue reports' email
 

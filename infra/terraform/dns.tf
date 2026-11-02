@@ -43,7 +43,7 @@ resource "aws_acm_certificate_validation" "main" {
 # The load balancer behind the application's hostnames: the parallel mTLS origin (origin-mtls-parallel.tf). It took
 # every request from 2026-10-23, and stage 2 of the retirement deleted the original it replaced (origin-mtls.md).
 locals {
-  origin_dns_name = one(aws_lb.origin_mtls_parallel[*].dns_name)
+  origin_dns_name = aws_lb.origin_mtls_parallel.dns_name
 }
 
 resource "cloudflare_dns_record" "app" {
