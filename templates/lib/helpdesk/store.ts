@@ -34,10 +34,8 @@ export const MIGRATIONS = [
   "create index if not exists helpdesk_questions_line on helpdesk_questions (status, asked_at)",
   "create table if not exists helpdesk_pings (guild_id text not null, user_id text not null, primary key (guild_id, user_id))",
   // A person's day: the checks run for them on `day`, and `told` (a day) when they were last told they had asked too much.
-  // `reply_at`, `alert_at`: when they last got the safety reply, and when the staff were last alerted about them (CRISIS_EVERY_MS).
   `create table if not exists helpdesk_people (guild_id text not null, user_id text not null, day text not null default '',
-    checks integer not null default 0, told text not null default '', reply_at integer not null default 0,
-    alert_at integer not null default 0, primary key (guild_id, user_id))`,
+    checks integer not null default 0, told text not null default '', primary key (guild_id, user_id))`,
   `create table if not exists helpdesk_days (guild_id text not null, day text not null, checked integer not null default 0,
     asked integer not null default 0, written integer not null default 0, quoted integer not null default 0,
     unsure integer not null default 0, unknown integer not null default 0, handed integer not null default 0,
@@ -51,8 +49,8 @@ export interface Note {
 
 /**
  * A question someone asked, from the check to its end. `status`: waiting, answering, answered, quoted, unsure, unknown
- * (those two are the unanswered list), handed (passed to the staff), staff (only they can do it), safety (an alert),
- * again (a "wrote again" note for the staff), limited, dismissed, removed. `mode`: what it posted: notes, general, quote,
+ * (those two are the unanswered list), handed (passed to the staff), staff (only they can do it), limited, dismissed,
+ * removed. `mode`: what it posted: notes, general, quote,
  * reply (a fixed one), private, agent ("" nothing).
  * `quiet`: asked in a help channel without addressing the bot. `cards`: its cards in the help requests channel, as JSON
  * [message id, kind] pairs (staff.ts); `card_lines` and `card_done`: what staff did, shown on each.
@@ -156,22 +154,19 @@ export interface Asker {
   replied: number;
   /** Checks run for them today (checksPerPerson), and whether they were told today that they had asked too much. */
   checks: number; told: boolean;
-  /** Whether they got the safety reply, or the staff an alert about them, since `crisisSince` (epoch ms). */
-  crisis: boolean;
   /** Their newest question since `since`. */
   last: Question | null;
 }
 
 /** Who is asking, in one query. */
-export async function askerToday(ctx: Ctx, guild: string, user: string, since: number, crisisSince: number): Promise<Asker> {
-  const [row] = await ctx.sql.query<Question & { replied: number; checks: number; told: number; crisis: number }>(
+export async function askerToday(ctx: Ctx, guild: string, user: string, since: number): Promise<Asker> {
+  const [row] = await ctx.sql.query<Question & { replied: number; checks: number; told: number }>(
     `select (select count(*) from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? and mode <> '') as replied,
        coalesce((select checks from helpdesk_people where guild_id = ? and user_id = ? and day = ?), 0) as checks,
-       coalesce((select told = ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as told,
-       coalesce((select max(reply_at, alert_at) > ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as crisis, q.*
+       coalesce((select told = ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as told, q.*
      from (select 1) left join (select * from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? order by asked_at desc, id desc limit 1) q`,
-    guild, user, Date.parse(utcDay()), guild, user, utcDay(), utcDay(), guild, user, crisisSince, guild, user, guild, user, since);
-  return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, crisis: row!.crisis === 1, last: row!.id === null ? null : row! };
+    guild, user, Date.parse(utcDay()), guild, user, utcDay(), utcDay(), guild, user, guild, user, since);
+  return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, last: row!.id === null ? null : row! };
 }
 
 /** One more check run for them today. */
@@ -185,27 +180,6 @@ export async function countCheck(ctx: Ctx, guild: string, user: string): Promise
 export async function markTold(ctx: Ctx, guild: string, user: string): Promise<void> {
   await ctx.sql.exec(
     "insert into helpdesk_people (guild_id, user_id, told) values (?, ?, ?) on conflict (guild_id, user_id) do update set told = excluded.told", guild, user, utcDay());
-}
-
-/** When they last got the safety reply and when the staff were last alerted (epoch ms; 0: never). */
-export async function safetyLately(ctx: Ctx, guild: string, user: string): Promise<{ reply_at: number; alert_at: number }> {
-  const [row] = await ctx.sql.query<{ reply_at: number; alert_at: number }>("select reply_at, alert_at from helpdesk_people where guild_id = ? and user_id = ?", guild, user);
-  return row ?? { reply_at: 0, alert_at: 0 };
-}
-
-const MARKS = {
-  reply_at: "insert into helpdesk_people (guild_id, user_id, reply_at) values (?, ?, ?) on conflict (guild_id, user_id) do update set reply_at = excluded.reply_at",
-  alert_at: "insert into helpdesk_people (guild_id, user_id, alert_at) values (?, ?, ?) on conflict (guild_id, user_id) do update set alert_at = excluded.alert_at",
-} as const;
-
-/** The safety reply went to them, or the staff were alerted, now. */
-export async function markSafety(ctx: Ctx, guild: string, user: string, column: keyof typeof MARKS): Promise<void> {
-  await ctx.sql.exec(MARKS[column], guild, user, Date.now());
-}
-
-/** The staff are done with them: their next danger message is a new alert, not a "wrote again". */
-export async function endAlert(ctx: Ctx, guild: string, user: string): Promise<void> {
-  await ctx.sql.exec("update helpdesk_people set alert_at = 0 where guild_id = ? and user_id = ?", guild, user);
 }
 
 export interface NewQuestion {

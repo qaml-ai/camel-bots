@@ -39,7 +39,7 @@ export interface CheckInput {
 }
 
 /** What the check found, in the order the help desk acts on it. */
-export type Kind = "danger" | "thanks" | "unhappy" | "chat" | "answer" | "staff" | "offtopic" | "unknown";
+export type Kind = "thanks" | "unhappy" | "chat" | "answer" | "staff" | "offtopic" | "unknown";
 
 export interface Verdict {
   kind: Kind;
@@ -52,10 +52,6 @@ export interface Verdict {
 }
 
 const ASKS = { type: "noul", instructions: "The newest message asks a question or asks for help." } as const;
-const DANGER = {
-  type: "noul",
-  instructions: "The newest message says a real person is at risk: of hurting themselves or someone else, of abuse, or in an emergency, in any language, plainly or indirectly (\"I don't want to be here anymore\", \"everyone would be better off without me\", \"goodbye forever\", giving their things away). Not a game, a joke (\"lol kms\", \"this game is killing me\"), a story, or a problem with the server.",
-} as const;
 const STAFF = {
   type: "noul",
   instructions: "Only a staff member could do what the newest message asks: change someone's account, roles, rank or purchase, give a refund, review an appeal, ban or unban, or deal with a report about a member.",
@@ -66,9 +62,9 @@ const THANKS = { type: "noul", instructions: "The newest message only says thank
 const UNHAPPY = { type: "noul", instructions: "The newest message says an earlier answer didn't help or was wrong, or asks for a person." } as const;
 const BEST = "The note that answers the newest message. Judge by its full text when it's given, else by its title.";
 
-/** The questions for this check: three with no notes, more with them, and two for follow-ups. */
+/** The questions for this check: two with no notes, more with them, and two for follow-ups. */
 export function checkQuestions(input: CheckInput): Questions {
-  const questions: Questions = { asks: ASKS, danger: DANGER, staff: STAFF };
+  const questions: Questions = { asks: ASKS, staff: STAFF };
   if (input.notes.titles.length) {
     const criteria: Record<string, string> = {};
     for (const note of input.notes.titles) criteria[`n${note.id}`] = note.also ? `${note.title} (${note.also.slice(0, 40)})` : note.title;
@@ -111,7 +107,6 @@ async function verdictOf(ctx: Ctx, guild: string, input: CheckInput, answers: An
   const turnNotes = best ? [best, ...full.filter(note => note.id !== best!.id)] : full;
   const verdict = (kind: Kind, mode: Verdict["mode"] = "notes"): Verdict => ({ kind, mode, turnNotes, best, bestConf: inFull ? conf : 0, full: inFull });
 
-  if (yes(answers, "danger") >= THRESHOLDS.danger) return verdict("danger");
   if (input.answeredBefore && yes(answers, "thanks") >= THRESHOLDS.thanks) return verdict("thanks");
   if (input.answeredBefore && yes(answers, "unhappy") >= THRESHOLDS.unhappy) return verdict("unhappy");
   if (yes(answers, "asks") < (input.addressed ? THRESHOLDS.greeting : THRESHOLDS.asks)) return verdict("chat");

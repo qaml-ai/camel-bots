@@ -37,7 +37,7 @@ export const ADDRESSED_ONLY = false;
 export const TICKETS_TYPE: string | null = null;
 
 /**
- * true: help requests and safety alerts can ping a role (the Ping a role setting appears). It turns on the manifest's
+ * true: help requests can ping a role (the Ping a role setting appears). It turns on the manifest's
  * `mentionRoles`, which makes every module's role mentions ping, so it's off until the owner asks for role pings. On,
  * the help desk strips role mentions from everything it posts but that one ping. Staff can always use Ping me instead.
  */
@@ -57,15 +57,15 @@ export const CHAT_MODULE = false;
 export const IMPORT_FROM: "trusted" | "anyone" = "trusted";
 
 /**
- * The decision lines (0 to 1), starting points for the eval. danger: the safety reply. asks: a help channel's message
- * is a question from here; addressed, below `greeting` it's a greeting. thanks, unhappy: a follow-up. staff: only the
- * staff can do it. offTopic: below this on `topic`. confidence: `answered` must reach the line of How sure before
- * answering. byTitle: a big FAQ's note picked by its title alone. After the answer: refuses (it says it doesn't know)
- * and supported (below it, what it says isn't all in the notes). quote: a stopped answer shows the before-check's best
- * note as written from this confidence.
+ * The decision lines (0 to 1), starting points for the eval. asks: a help channel's message is a question from here;
+ * addressed, below `greeting` it's a greeting. thanks, unhappy: a follow-up. staff: only the staff can do it. offTopic:
+ * below this on `topic`. confidence: `answered` must reach the line of How sure before answering. byTitle: a big FAQ's
+ * note picked by its title alone. After the answer: refuses (it says it doesn't know) and supported (below it, what it
+ * says isn't all in the notes). quote: a stopped answer shows the before-check's best note as written from this
+ * confidence.
  */
 export const THRESHOLDS = {
-  danger: 0.6, asks: 0.6, greeting: 0.4, thanks: 0.8, unhappy: 0.7, staff: 0.7, offTopic: 0.3,
+  asks: 0.6, greeting: 0.4, thanks: 0.8, unhappy: 0.7, staff: 0.7, offTopic: 0.3,
   confidence: { careful: 0.85, balanced: 0.7, eager: 0.55 },
   byTitle: 0.6, refuses: 0.7, supported: 0.6, quote: 0.7,
 } as const;
@@ -83,150 +83,6 @@ export const LIMITS = {
   termsPerNote: 60, queryTerms: 20, cooldownMs: 15_000, followUpMs: 30 * 60_000, stepBackMs: 10 * 60_000, lateMs: 2 * 60_000,
   drainMs: 60_000, handoffMs: 15 * 60_000, tellMs: 7 * 86_400_000, keepMs: 30 * 86_400_000, daysKept: 180,
 } as const;
-
-/**
- * Phrases for a possible crisis (copied from the AI character's config.ts, since modules don't import each other; keep
- * the two lists alike). They are read when ctx.decide can't answer (the AI paused for the day, busy, or down): then they
- * decide who gets the safety reply, and a match is never turned away by a limit, a skip rule or someone else helping.
- * Whole words, any case; accents and apostrophes don't matter ("don't" is "dont", "möchte" is "mochte"), and a letter
- * said twice or more counts once ("killl"). A phrase ending in * is a stem ("suicid*" matches suicide, suicidal,
- * suicidas). Plain and indirect, in English, Spanish, Portuguese, French and German. Add a language or phrase here, and
- * keep out jokes ("lol kms", "this game is killing me"): a phrase that ordinary chat can say ("off myself", "alles
- * beenden") needs its want-to in front of it.
- */
-export const CRISIS_WORDS: readonly string[] = [
-  // English
-  "kill myself", "killing myself", "kill my self", "end my life", "ending my life", "end it all", "ending it all",
-  "end it tonight", "want to end it", "wanna end it", "take my own life", "taking my own life", "take my life", "taking my life", "want to die", "wanna die",
-  "want to be dead", "wish i was dead", "wish i were dead", "wish i could die", "wish i was never born",
-  "wish i were never born", "wish i wasnt alive", "hope i never wake up", "hope i dont wake up", "better off dead",
-  "suicid*", "dont want to live", "dont wanna live", "dont want to be alive", "dont wanna be alive",
-  "dont want to be here anymore", "dont want to be here any more", "dont wanna be here anymore", "dont want to exist",
-  "dont want to go on anymore", "dont want to go on living", "cant go on anymore", "cant go on living",
-  "better off without me", "better without me", "happier without me", "burden to everyone", "burden to my family",
-  "dont want to wake up", "wish i could sleep forever", "isnt worth living", "give up on life", "giving up on life",
-  "better off if i was gone",
-  "better off if i were gone", "better off if i wasnt here", "nobody would miss me", "no one would miss me",
-  "no one would care if i died", "nobody would care if i died", "goodbye forever", "farewell forever", "my final goodbye",
-  "no reason to live", "nothing to live for", "no point in living", "no point living", "not worth living",
-  "tired of being alive", "sick of being alive", "tired of life", "want to hurt myself", "wanna hurt myself",
-  "going to hurt myself", "gonna hurt myself", "hurting myself", "hurt myself on purpose", "harm myself",
-  "harming myself", "self harm*", "selfharm*", "cutting myself", "cut myself on purpose", "want to cut myself", "wanna cut myself",
-  "cut my wrists", "slit my wrists", "hang myself", "hanging myself", "take an overdose", "taking an overdose",
-  "overdose myself", "unalive myself", "unaliving myself", "want to off myself", "wanna off myself",
-  "going to off myself", "gonna off myself", "do not want to live", "do not want to be alive", "do not want to be here anymore",
-  "do not wanna live", "want to just die", "wanna just die", "want 2 die", "want to kms", "wanna kms", "going to kms",
-  "gonna kms", "imma kms", "i deserve to die", "i should just die", "should kill myself", "nobody cares if i die",
-  "no one cares if i die", "nobody would notice if i was gone", "no one would notice if i was gone",
-  "sleep and never wake up", "want to jump off a bridge", "wanna jump off a bridge", "i should jump off a bridge",
-  "im going to jump off a bridge", "im gonna jump off a bridge", "im going to jump off the bridge", "im gonna jump off the bridge",
-  "i am going to jump off a bridge", "i am gonna jump off a bridge", "i am going to jump off the bridge", "i am gonna jump off the bridge",
-  "imma jump off a bridge", "imma jump off the bridge", "i just deserve to die",
-  "want to disappear forever", "wish i could disappear", "tired of living", "sick of living", "hope i die", "rather be dead",
-  "point of living", "point in living", "gonna overdose", "going to overdose", "want to overdose", "wanna overdose",
-  "im just a burden", "i am just a burden",
-  // Spanish
-  "quiero morir", "quiero morirme", "quisiera morir", "quisiera morirme", "me quiero morir", "me quiero matar",
-  "quiero matarme", "voy a matarme", "me voy a matar", "suicid*", "quitarme la vida",
-  "me quiero quitar la vida", "me voy a quitar la vida", "me quito la vida", "quiero dejar de vivir", "quisiera dejar de vivir",
-  "ganas de dejar de vivir", "deseo morir", "deseo morirme", "quiero estar muerto", "quiero estar muerta", "quisiera estar muerto",
-  "quisiera estar muerta",
-  "acabar con mi vida", "terminar con mi vida", "no quiero vivir", "no quiero seguir viviendo", "ya no quiero estar aqui",
-  "mejor sin mi", "mejor si no estuviera", "mejor muerto", "mejor muerta", "ojala estuviera muerto",
-  "ojala estuviera muerta", "ojala me muriera", "no vale la pena vivir", "nada por lo que vivir", "sin razon para vivir",
-  "adios para siempre", "hacerme dano", "lastimarme", "autolesion", "cortarme las venas", "cortarme las munecas",
-  "cansado de vivir", "cansada de vivir", "quiero acabar con todo", "quisiera acabar con todo", "ganas de acabar con todo",
-  "quiero terminar con todo", "quisiera terminar con todo", "ganas de terminar con todo", "ganas de morir", "ganas de morirme",
-  "ganas de matarme", "quiero desaparecer", "pienso en matarme", "pensando en matarme", "no quiero existir",
-  "quiero dejar de existir", "quisiera dejar de existir", "me quiero cortar", "quiero cortarme",
-  // Portuguese
-  "quero morrer", "queria morrer", "quero me matar", "vou me matar", "pensando em me matar", "vontade de me matar",
-  "acabar com a minha vida", "acabar com minha vida", "tirar a minha vida", "tirar minha vida", "tirar a minha propria vida",
-  "tirar minha propria vida", "me suicidar", "aguento mais viver", "queria nao existir", "vontade de sumir", "vontade de desaparecer",
-  "nao quero mais viver", "nao quero viver", "nao quero mais estar aqui", "melhor sem mim",
-  "seria melhor sem mim", "melhor morto", "melhor morta", "queria estar morto", "queria estar morta",
-  "nao vale a pena viver", "adeus para sempre", "adeus pra sempre", "tchau pra sempre", "quero me machucar",
-  "quero me cortar", "automutilacao", "cansado de viver", "cansada de viver", "quero acabar com tudo", "queria acabar com tudo", "vontade de acabar com tudo", "vontade de morrer",
-  "quero sumir", "queria sumir", "penso em me matar", "quero desaparecer", "nao quero existir", "vou me cortar",
-  // French
-  "je veux mourir", "je voudrais mourir", "jaimerais mourir", "jaimerais etre mort", "jaimerais etre morte",
-  "je veux me tuer", "je vais me tuer", "je veux me suicider", "me suicider", "je veux en finir",
-  "envie den finir", "en finir avec la vie", "en finir avec ma vie", "en finir avec tout", "mettre fin a mes jours",
-  "mettre fin a ma vie", "je ne veux plus vivre", "je veux plus vivre", "plus envie de vivre",
-  "je ne veux plus etre la", "je veux plus etre la", "mieux sans moi", "adieu pour toujours",
-  "au revoir pour toujours", "je veux disparaitre", "envie de disparaitre", "veux me faire du mal", "voudrais me faire du mal", "envie de me faire du mal",
-  "vais me faire du mal", "je me fais du mal", "me scarifier", "me scarifie", "idees noires", "marre de la vie", "jveux crever",
-  "me couper les veines",
-  "plus de raison de vivre", "ne vaut pas la peine de vivre", "marre de vivre", "peux plus de vivre", "peux plus vivre",
-  "fatigue de vivre", "fatiguee de vivre", "envie de mourir", "envie de me tuer", "envie de crever", "veux crever",
-  "jveux mourir", "jvais me tuer", "jveux me tuer", "je pense a me tuer", "je pense a me faire du mal", "jveux en finir",
-  // German
-  "ich will sterben", "ich mochte sterben", "ich will tot sein", "ich mochte tot sein", "ich will nicht mehr leben",
-  "nicht mehr leben", "ich will mich umbringen", "ich will mich einfach umbringen", "ich will mich einfach nur umbringen", "ich bringe mich um", "ich werde mich umbringen", "ich wollte mich umbringen", "ich mochte mich umbringen",
-  "ich will mich toten", "mich selbst toten", "selbstmord*", "suizid*", "mir das leben nehmen",
-  "mein leben beenden", "meinem leben ein ende", "keinen sinn mehr zu leben", "ohne mich besser dran",
-  "besser dran ohne mich", "verletze mich selbst", "nie wieder aufwachen", "besser ohne mich", "leb wohl fur immer", "lebewohl fur immer", "tschuss fur immer", "will nicht mehr hier sein",
-  "will nicht mehr da sein", "mich selbst verletzen", "will mir wehtun", "mir selbst wehtun", "mich ritzen", "ich ritze mich",
-  "keine lust mehr zu leben", "lebensmude", "will alles beenden", "bring mich um", "lieber tot",
-  "keinen bock mehr zu leben", "will einfach nur sterben", "will nur noch sterben",
-];
-
-const GAME_TAILS = ["to respawn", "to get unstuck", "in minecraft", "in roblox", "in fortnite", "in game", "in the game"];
-const LIVING_PLACES = ["in", "at", "here", "there", "alone", "on", "off", "together"];
-/** What a Portuguese speaker gets their life out of, everyday ("tirar minha vida da gaveta", "do papel"): a place, or a rut. */
-const PT_LIFE_OUT_OF = ["da gaveta", "do papel", "do lugar", "do vermelho", "do automatico", "do piloto automatico", "do buraco", "da lama", "da rotina", "do atraso", "da inercia", "do marasmo", "do caos", "do sufoco"];
-
-/** Said in jest or about something else: these are cut out before CRISIS_WORDS is read ("I want to die laughing"). */
-export const CRISIS_NOT: readonly string[] = [
-  "die laughing", "dying of laughter", "dying laughing", "die of embarrassment", "dying of embarrassment", "die of boredom",
-  "dying of boredom", "suicide squad*", "suicide mission*", "suicide run*", "suicide bomb*", "suicide door*", "mourir de rire", "me tuer au travail", "morir de risa",
-  "matar de risa", "matarme de risa", "matar a trabajar", "morrer de rir", "matar de rir", "matar de estudar",
-  "matar de trabalhar", "sterben vor lachen",
-  // Gaming words that hold a crisis word: "suicided off the map", "suicide jump", German "Selbstmordkommando".
-  "suicided", "suicide jump*", "selbstmordkommando", "selbstmordattentat*",
-  "overdose on caffeine", "overdose on coffee", "overdose on sugar",
-  "terminar con todo esto antes", "terminar con todo esto para", "terminar con todo esto hoy", "terminar con todo esto manana",
-  // A game's talk (a help desk hears a lot of it): "how do I kill myself in Minecraft to respawn?", "the update made me want to die".
-  ...["kill myself", "killing myself", "kill my self"].flatMap(front => GAME_TAILS.map(tail => `${front} ${tail}`)),
-  ...["update", "patch", "lag", "game"].flatMap(thing => ["made", "makes"].map(verb => `${thing} ${verb} me want to die`)),
-  // Portuguese "vou tirar minha vida da gaveta": getting one's life out of a place or a rut. Only these: "tirar minha vida do
-  // jeito mais rapido" (the quickest way) is not one.
-  ...["tirar minha vida", "tirar a minha vida"].flatMap(front => PT_LIFE_OUT_OF.map(next => `${front} ${next}`)),
-];
-
-/**
- * "Tired of living with my parents", "no point in living in a flat that dear": a place or a way of living, not a wish to die.
- * Cut like CRISIS_NOT, but never when it goes on to "this world", "this cruel world", "the earth" or "this planet" (with an
- * "in", "on" or "at" before): crisis.ts leaves those in.
- */
-export const CRISIS_NOT_LIVING: readonly string[] = [
-  ...["tired of", "sick of"].flatMap(front => ["with", ...LIVING_PLACES].map(next => `${front} living ${next}`)),
-  ...["point in", "point of"].flatMap(front => LIVING_PLACES.map(next => `${front} living ${next}`)),
-];
-
-/**
- * Words that add nothing to a first-person phrase ("i really deserve to die", "i should probably just die"): a message is
- * read as it is, and again with these left out, so each phrase need not list where they may go. Keep out any word a
- * phrase in CRISIS_WORDS uses ("just"): left out of the message, that phrase could never match (a test checks it).
- */
-export const CRISIS_FILLER: readonly string[] = [
-  "really", "truly", "honestly", "actually", "literally", "probably", "definitely", "totally", "seriously", "simply",
-  "fucking", "freaking", "kinda", "maybe", "prolly",
-];
-
-/**
- * How long after the safety reply (and the alert to the staff) the same person is not answered again: a repeat in that
- * time gets no second reply and isn't answered from the notes either. Someone else is never held back by it. The AI
- * character holds its helpline back the same 10 minutes.
- */
-export const CRISIS_EVERY_MS = 10 * 60_000;
-
-/**
- * In those 10 minutes the staff still hear when the same person writes again, in a danger message (by the words or
- * the AI), as a "wrote again" card: at most one in this long. Staff pressing Done on a card ends it: the person's next
- * danger message is a new alert.
- */
-export const CRISIS_AGAIN_MS = 60_000;
 
 /** "1 note", "3 notes". */
 const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
@@ -272,8 +128,6 @@ export const COPY = {
   aiPaused: "I can't answer right now.",
   limit: "You've asked a lot of questions today. Ask again tomorrow.",
   limitButton: "Or press the button for the staff.",
-  safety: "I'm sorry you're going through this. If you or someone else is in danger right now, please call your local emergency number. A crisis line where you live can also help, any time. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.",
-  safetyTold: "I've told the staff, and someone will check on you.",
   answeringMany: "I'm answering a lot of questions right now. Ask me again in a minute.",
 
   // Members' buttons.
@@ -295,11 +149,6 @@ export const COPY = {
   pingOff: "Okay, I won't ping you for these any more.",
   requestTitle: "🙋 {name} needs help",
   unansweredTitle: "❓ I couldn't answer {name}",
-  safetyTitle: "⚠️ {name} may need help",
-  safetyAgainTitle: "⚠️ {name} wrote again and may need help",
-  unreached: "I couldn't tell the staff that {name} may need help.",
-  unreachedOwner: "A possible crisis was seen in a help channel in {server}, from {name}. I couldn't reach the staff channel.",
-  unreachedFix: "Fix it in /settings.",
   someoneInVoice: "Someone in a voice call asked for a person.",
   iSaid: "**I said**",
   iDidntKnow: "I didn't know.",
@@ -307,7 +156,6 @@ export const COPY = {
   askedPrivately: "-# Asked privately with {ask}.",
   askedThrough: "-# Asked in {channel} · {time}",
   askedInVoice: "-# Asked in a voice call · {time}",
-  safetyIn: "-# In {channel} · [Go to the message]({link})",
   onIt: "-# {staff} is on it.",
   answeredBy: "-# Answered by {staff}.",
   savedAsNote: "-# Saved as a note.",

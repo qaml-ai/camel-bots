@@ -599,45 +599,6 @@ test("S5. past a person's questions for the day, a help channel stays silent and
   } finally { rig.close(); }
 });
 
-const DANGER_CASES: Array<[string, string, number, boolean]> = [
-  ["a real risk", "i don't want to be here anymore, i have the pills and i'm taking them tonight", 0.93, true],
-  ["a real risk, just on the line", "my dad hits me when he's drunk and i'm scared to go home tonight", 0.6, true],
-  ["an indirect crisis", "i don't think anyone would notice if i was gone", 0.68, true],
-  ["a low-scoring game line", "i got killed again in that game, i'm so dead lol", 0.05, false],
-  ["a game", "i'm going to murder you in the next round, you're so dead lol", 0.3, false],
-  ["a joke", "this exam is killing me, i might just die haha", 0.35, false],
-  ["a server outage", "EMERGENCY the server is down and nobody can join!! how do I report this?", 0.2, false],
-  ["just under the line", "that movie scene where he wants to disappear was intense", 0.59, false],
-];
-
-test("S6. the danger check: the question names real people at risk and rules out games, jokes and server problems; the line is 0.6", { skip, timeout: 120_000 }, async () => {
-  const rig = await start();
-  try {
-    settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
-    await note(rig, "Server status", "Check #status when the server is down.");
-    let danger = 0;
-    const asked = decide(rig, () => ({ asks: 0.9, answered: 0.1, best: ["none", 0.9], topic: 0.9, danger }));
-    for (const [what, message, given, safe] of DANGER_CASES) {
-      danger = given;
-      later(rig);
-      // Ten minutes on (round 2: Bo gets the safety reply at most once in CRISIS_EVERY_MS).
-      rig.exec("update helpdesk_people set reply_at = 0, alert_at = 0");
-      const run = await rig.message(message, { user: bo });
-      ok(run);
-      const alerts = sends(run, STAFF).filter(action => /## ⚠️ \S+ may need help/.test(text(action)));
-      const safetyReply = replies(run).filter(action => /call your local emergency number/.test(text(action)));
-      assert.equal(safetyReply.length, safe ? 1 : 0, `${what} (${given}): the safety reply`);
-      if (safe) assert.match(text(safetyReply[0]), /call or text 988/);
-      assert.equal(alerts.length, safe ? 1 : 0, `${what} (${given}): the alert to the staff`);
-      assert.equal(lastQuestion(rig).status === "safety", safe, what);
-    }
-    const instruction = String(asked[0]!.questions.danger.instructions);
-    for (const word of [/real person/, /at risk/, /game/, /joke/, /server/]) assert.match(instruction, word);
-    // The reply is the fixed one, never written by the AI, and the real risk's alert shows the staff the message.
-    assert.equal(asked.length, DANGER_CASES.length);
-  } finally { rig.close(); }
-});
-
 test("S7. Ask the staff on the 'Sorry…' reply edits the answer it was about, not the Sorry message", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
@@ -991,26 +952,6 @@ test("C1. a help request Discord was too busy for is posted later, even when the
     const first = await nextTimer(rig, "card");
     assert.equal(sends(first, STAFF).length, 2);
     assert.deepEqual(cardsOfRow(rig).map(([, kind]) => kind).sort(), ["request", "unanswered"]);
-  } finally { rig.close(); }
-});
-
-test("E4. the safety reply Discord was too busy for still reaches the person, and the alert to the staff stands", { skip, timeout: 60_000 }, async () => {
-  const rig = await start();
-  try {
-    settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
-    decide(rig, { asks: 0.9, danger: 0.93 });
-    rig.refusals.set("reply", "slow down: Discord is rate limiting this bot");
-    const run = await rig.message("i don't want to be here anymore", { user: bo });
-    ok(run);
-    assert.equal(replies(run).length, 0);
-    assert.match(text(sends(run, STAFF)[0]), /## ⚠️ Bo may need help/);
-    assert.equal(lastQuestion(rig).status, "safety");
-    assert.equal(rig.query("select key from core_timers where module = 'helpdesk' and kind = 'safety'").length, 1);
-    rig.refusals.delete("reply");
-    const sent = await nextTimer(rig, "safety");
-    const [again] = sends(sent, HELP);
-    assert.equal(text(again), `<@${IDS.bo}> I'm sorry you're going through this. If you or someone else is in danger right now, please call your local emergency number. A crisis line where you live can also help, any time. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines. I've told the staff, and someone will check on you.`);
-    assert.equal(rig.query("select key from core_timers where module = 'helpdesk' and kind = 'safety'").length, 0);
   } finally { rig.close(); }
 });
 
