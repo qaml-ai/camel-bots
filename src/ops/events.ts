@@ -68,7 +68,7 @@ export type OpsEventKind =
   // Paid credits (src/app/purchases.ts): CREDIT_SKUS names an id Discord doesn't list with its product's type, so that
   // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
   | "credit_skus_wrong" | "purchase_event_abandoned"
-  | "referral_refused" | "reward_blocked" | "reward_unblocked"
+  | "referral_refused" | "referral_voided" | "reward_blocked" | "reward_unblocked"
   // The team redeemed a credit code as someone (`/ops/mcp`'s redeem_code, as their own press would): which code, what
   // it granted, whether it paid now, and who ran it. Never the person's own doing, so it is the record that it was ours.
   | "reward_code_redeemed"

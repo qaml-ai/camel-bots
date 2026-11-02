@@ -173,8 +173,9 @@ Add `--json` for the raw rows. They need the operator token in `~/.config/camel-
 production AWS access can fetch (`scripts/ops.ts login`). Without it the command says `No …ops-token: run
 scripts/ops.ts login`: **ask the human** to run it or paste the output; don't fetch the token yourself. A session with
 the claude.ai **camelBots ops** connector (`https://bots.camelai.com/ops/mcp`) has the same rows as tools (`findings`,
-`errors`, `reports`, `health`, …) and one write, `redeem_code`, which redeems a free-credit code as a person it names
-(docs/rewards.md): that one only with the operator's own words, when they ask.
+`errors`, `reports`, `health`, …) and the operator API's writes as tools (`src/ops/actions.ts`): `set_budget`, `reply`,
+`block_rewards`, `create_code`, `void_referral`, `redeem_code`, and the rest in docs/operations/observability.md. Those
+only with the operator's own words, when they ask, for the person they name.
 
 ### What triage will not do
 

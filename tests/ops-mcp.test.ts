@@ -11,7 +11,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { lastSeenDue } from "../src/api/auth.ts";
 import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { FetchHosts } from "../src/ops/fetch-hosts.ts";
-import { OPS_TOOL_NAMES } from "../src/ops/mcp.ts";
+import { MCP_WRITE, OPS_TOOL_NAMES } from "../src/ops/mcp.ts";
 import { DM_KINDS } from "../src/discord/dm-counts.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -303,10 +303,10 @@ test("the tools: read-only but for redeem_code, their schemas, and rows a dashbo
   const init = JSON.parse((await rpc("/ops/mcp", access_token, "initialize", { protocolVersion: "2025-06-18" })).text).result;
   assert.equal(init.serverInfo.name, "camelbots-ops");
   const { tools } = JSON.parse((await rpc("/ops/mcp", access_token, "tools/list")).text).result;
-  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "redeem_code"]);
+  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "redeem_code", ...MCP_WRITE]);
   for (const tool of tools) {
-    // The annotations say which is the write: the list is read-only but for it.
-    assert.deepEqual(tool.annotations.readOnlyHint, tool.name !== "redeem_code", tool.name);
+    // The annotations say which write: all but redeem_code and the write tools are read-only.
+    assert.equal(tool.annotations.readOnlyHint, tool.name !== "redeem_code" && !(MCP_WRITE as readonly string[]).includes(tool.name), tool.name);
     assert.deepEqual([tool.annotations.destructiveHint, tool.annotations.openWorldHint], [false, false], tool.name);
     assert.equal(tool.inputSchema.type, "object", tool.name);
   }
@@ -1125,4 +1125,66 @@ test("redeem_code: the one write redeems a credit code as someone, as their own 
   const described = tools.find((tool: any) => tool.name === "redeem_code");
   assert.deepEqual([described.annotations.readOnlyHint, described.annotations.idempotentHint], [false, false]);
   assert.deepEqual(described.inputSchema.required, ["user", "code"]);
+});
+
+test("the writes: a budget, a reply, the triage draft, credit holds and codes, definitions, each recorded with who asked", async () => {
+  const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
+  const ok = async (name: string, args: Record<string, unknown>) => {
+    const result = await call(access_token, name, args);
+    assert.ok(!result.isError, `${name}: ${JSON.stringify(result)}`);
+    return result.structuredContent;
+  };
+  const refused = async (name: string, args: Record<string, unknown>, says: RegExp) => {
+    const result = await call(access_token, name, args);
+    assert.equal(result.isError, true, `${name}: ${JSON.stringify(result)}`);
+    assert.match(result.content[0].text, says, name);
+  };
+  const lastEvent = async (kind: string) => (await db.query("select subject, detail from ops_events where kind = $1 order by at desc, id desc limit 1", [kind])).rows[0];
+
+  // set_budget: theirs, from their next AI call; too much is refused and nothing changes.
+  const budget = await ok("set_budget", { user: "Eve", usd: 7 });
+  assert.deepEqual([budget.user.id, budget.ownUsd, budget.dailyUsd], [EVE.id, 7, 7]);
+  assert.equal(Number((await db.query("select ai_daily_usd from users where id = $1", [EVE.id])).rows[0].ai_daily_usd), 7);
+  assert.deepEqual((await lastEvent("ai_budget_set")).detail, { usd: 7, before: null, author: MIGUEL.id });
+  await refused("set_budget", { user: "Eve", usd: 51 }, /at most 50/);
+  assert.equal(Number((await db.query("select ai_daily_usd from users where id = $1", [EVE.id])).rows[0].ai_daily_usd), 7);
+
+  // reply: in their camel-builder chat as the team's, recorded with who and how long, never the text.
+  const replied = await call(access_token, "reply", { to: EVE.id, text: "Your bot's bug is fixed." });
+  assert.ok(!replied.isError, JSON.stringify(replied));
+  assert.equal(replied.structuredContent.message.text, "Your bot's bug is fixed.");
+  assert.equal(replied.structuredContent.message.user.id, EVE.id);
+  const reply = await lastEvent("team_reply");
+  assert.deepEqual([reply.subject, reply.detail.author, reply.detail.chars], [EVE.id, MIGUEL.id, "Your bot's bug is fixed.".length]);
+  assert.ok(!JSON.stringify(reply).includes("bug is fixed"));
+  assert.equal((await call(access_token, "reply", { to: "no-such-report-or-person", text: "hi" })).isError, true);
+
+  // reply_draft: the triage agent's words as they are, once.
+  await db.query("insert into triage_report_drafts (report, text) values ('rpt_0123456789abcd', 'We are on it.')");
+  const draft = await call(access_token, "reply_draft", { to: "rpt_0123456789abcd" });
+  assert.ok(!draft.isError, JSON.stringify(draft));
+  assert.equal(draft.structuredContent.message.text, "We are on it.");
+  assert.equal((await lastEvent("team_reply")).detail.draft, true);
+  await refused("reply_draft", { to: "rpt_0123456789abcd" }, /draft_sent/);
+
+  // block_rewards and unblock_rewards: no earning meanwhile, and a record of why.
+  assert.equal((await ok("block_rewards", { user: EVE.id, reason: "reviewing her rewards" })).rewards_blocked_at !== null, true);
+  assert.deepEqual((await lastEvent("reward_blocked")).detail, { reason: "reviewing her rewards", by: MIGUEL.id });
+  assert.equal((await ok("unblock_rewards", { user: EVE.id })).rewards_blocked_at, null);
+  assert.equal((await lastEvent("reward_unblocked")).subject, EVE.id);
+
+  // create_code and disable_code: the code as reward code list shows it, recorded with who.
+  const created = await ok("create_code", { code: "team-demo", credits: 200, uses: 2, days: 7, note: "a demo" });
+  assert.deepEqual([created.code, created.credits, created.uses, created.note], ["TEAM-DEMO", 200, 2, "a demo"]);
+  assert.equal((await lastEvent("reward_code_created")).detail.by, MIGUEL.id);
+  await refused("create_code", { code: "TEAM-DEMO" }, /code_exists/);
+  assert.equal((await ok("disable_code", { code: "team-demo" })).disabled_at !== null, true);
+  await refused("disable_code", { code: "NOT-A-CODE" }, /unknown_code/);
+
+  // void_referral: there is no such referral here, so the service says so rather than taking anything.
+  await refused("void_referral", { friend: EVE.id, reason: "testing" }, /void_failed/);
+
+  // sweep_definitions: a list changes nothing; the fake camelRun has no definitions to delete.
+  const swept = await ok("sweep_definitions", { apply: false });
+  assert.deepEqual([swept.deleted, Array.isArray(swept.unused)], [0, true]);
 });

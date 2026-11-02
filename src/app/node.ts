@@ -74,6 +74,7 @@ import { clip as clipError, flushDiscordRequests, flushLimitHits, opsEvent, rout
 import { opsHandler } from "../ops/api.ts";
 import type { BotFiles } from "../ops/bot-code.ts";
 import { OPS_MCP_USERS, createOpsMcp } from "../ops/mcp.ts";
+import { OpsActions } from "../ops/actions.ts";
 import { OpsReadTokens } from "../ops/read-tokens.ts";
 import { OpsWatcher } from "../ops/watcher.ts";
 import { refreshServers } from "../ops/servers.ts";
@@ -850,7 +851,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const team = config.ops?.mcpUsers ?? OPS_MCP_USERS;
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team), counts: oauthCounts });
     botFiles = bots;
-    opsMcp = createOpsMcp({ db, oauth, team, code: bots, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options, redeem: (user, code) => rewards.redeem(user, code) });
+    // The writes the operator API's POSTs make, for /ops/mcp's write tools: one implementation (src/ops/actions.ts).
+    const opsActions = new OpsActions({ db, node: config.node, aiDailyUsd: dailyUsd, credits, referrals, definitions: apply => agents.sweepDefinitions({ apply }) });
+    opsMcp = createOpsMcp({ db, oauth, team, code: bots, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options, redeem: (user, code) => rewards.redeem(user, code), actions: opsActions });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
     // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
     const mail = { ...(config.issueReports?.mailer ? { mailer: config.issueReports.mailer } : {}), ...(config.issueReports?.from ? { from: config.issueReports.from } : {}) };

@@ -551,7 +551,7 @@ export class OAuth {
     const terms = !agreed;
     const destination = escapeHtml(destinationOf(authorization.redirectUri));
     const asks = authorization.resource === "ops"
-      ? "is asking to read camelBots' production operations data: every account and bot, signups, event counts, findings and node health (never messages, tokens or secrets), and to redeem a credit code for a person it names, which moves credits into that person's balance. It reads as this account until you revoke it."
+      ? "is asking to read camelBots' production operations data: every account and bot, signups, event counts, findings and node health (never messages, tokens or secrets), and, when one of its team asks, to act on an account: give someone a day's AI budget, send them a reply from the team, hold or resume their earned credits, redeem or make a credit code, void a referral, and clean up camelRun definitions nothing uses. It reads and acts as this account until you revoke it."
       : "is asking to build and manage your Discord bots: create bots, talk to camel-builder for you, publish them and get their links to add them to Discord. It acts for this account until you revoke it.";
     return this.page(status, "Connect", `<h1>Connect an application?</h1>
 <p class="muted">Signed in to camelBots as <strong>${escapeHtml(user.name)}</strong></p>

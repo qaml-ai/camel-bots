@@ -310,14 +310,14 @@ const commands: Record<string, () => Promise<void> | void> = {
           uses: `${row.uses}/${row.max_uses}`, expires_at: row.expires_at, disabled_at: row.disabled_at, note: row.note })));
       }
       if ((action !== "new" && action !== "disable") || !code || extra.length) die("usage: scripts/ops.ts reward code new <CODE> [--credits 50] [--uses 1000] [--days 14] [--note ...] | list | disable <CODE>");
-      const result = await get(`reward/code/${action}`, { method: "POST", body: { code,
+      const result = await get(`reward/code/${action}`, { method: "POST", body: { code, author: author(),
         ...(codeCredits !== undefined ? { credits: Number(codeCredits) } : {}), ...(codeUses !== undefined ? { uses: Number(codeUses) } : {}),
         ...(days !== undefined ? { days: Number(days) } : {}), ...(codeNote !== undefined ? { note: codeNote } : {}) } });
       return asJson ? console.log(JSON.stringify(result, null, 2)) : kv(result);
     }
     const [action, user, ...reason] = rest;
     if ((action !== "block" && action !== "unblock") || !user || (action === "unblock" && reason.length)) die("usage: scripts/ops.ts reward block <user> [reason...] | reward unblock <user>");
-    kv(await get(`reward/${action}`, { method: "POST", body: { user, reason: reason.join(" ") } }));
+    kv(await get(`reward/${action}`, { method: "POST", body: { user, reason: reason.join(" "), author: author() } }));
   },
   async referrals() {
     const query = new URLSearchParams({ days: days ?? "30", ...(user ? { user } : {}) });
@@ -343,7 +343,7 @@ const commands: Record<string, () => Promise<void> | void> = {
   async referral() {
     const [action, friend, ...reason] = rest;
     if (action !== "void" || !friend) die("usage: scripts/ops.ts referral void <friend> [reason...]");
-    const result = await get("referral/void", { method: "POST", body: { friend, reason: reason.join(" ") || "Voided by operator" } });
+    const result = await get("referral/void", { method: "POST", body: { friend, reason: reason.join(" ") || "Voided by operator", author: author() } });
     kv(result);
   },
   async budget() {
