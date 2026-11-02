@@ -27,6 +27,17 @@ export const RESERVED_CREATOR_CODES: readonly string[] = ["ADMIN", "CAMEL", "CAM
 /** Upper-case a code as typed. */
 export const creatorCode = (input: string) => input.trim().toUpperCase();
 
+/** A link as people type it, "tiktok.com/@sky" given its https://, or null when it isn't a web link of at most 500 characters. */
+export function creatorLink(value: string): string | null {
+  const typed = value.trim(), link = /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`;
+  try {
+    const url = new URL(link);
+    return link.length <= 500 && ["https:", "http:"].includes(url.protocol) && url.hostname.includes(".") ? link : null;
+  } catch {
+    return null;
+  }
+}
+
 /** One key for a video's public URL, without tracking parameters or alternate YouTube forms. */
 export function creatorVideoKey(value: string): string {
   const url = new URL(value);

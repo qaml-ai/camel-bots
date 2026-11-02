@@ -382,7 +382,9 @@ const commands: Record<string, () => Promise<void> | void> = {
     const dollars = (value: number | null) => value === null ? "-" : `$${value}`;
     kv({
       user: `${body.user.name} (${body.user.id})`,
-      "AI a day": `${dollars(body.dailyUsd)} for each bot (${body.ownUsd === null ? "everyone's" : `their own; everyone's is ${dollars(body.defaultUsd)}`})`,
+      // A creator's amount is raised above both while their limits run: not everyone's, and not their own.
+      "AI a day": `${dollars(body.dailyUsd)} for each bot (${body.ownUsd !== null && body.dailyUsd === body.ownUsd ? `their own; everyone's is ${dollars(body.defaultUsd)}`
+        : body.dailyUsd === body.defaultUsd ? "everyone's" : `a creator's; everyone's is ${dollars(body.defaultUsd)}`})`,
     });
     // The day is camelRun's (its end-user credits); this app's records when camelRun could not be read.
     if (body.credit) kv({ "camelRun credit": `balance $${body.credit.balanceUsd}, own allowance ${dollars(body.credit.ownUsd)} for each bot, day ${body.credit.day}` });

@@ -5,7 +5,7 @@ import { ApiError } from "../api/http.ts";
 import { FIRST_LIVE_SQL } from "../api/community-card.ts";
 import { clip } from "../ops/events.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { CREATORS, CREATOR_CODE, CREATOR_COPY, CREATOR_DAILY_CREDITS, DECLINE_REASONS, VIDEO_REASONS, RESERVED_CREATOR_CODES, creatorCode, creatorVideoKey, type CreatorStatus, type CreatorsMode, type DeclineReason, type VideoReason } from "../shared/creators.ts";
+import { CREATORS, CREATOR_CODE, CREATOR_COPY, CREATOR_DAILY_CREDITS, DECLINE_REASONS, VIDEO_REASONS, RESERVED_CREATOR_CODES, creatorCode, creatorLink, creatorVideoKey, type CreatorStatus, type CreatorsMode, type DeclineReason, type VideoReason } from "../shared/creators.ts";
 import { CREATOR_ACTIVE_DAYS_SQL, CREATOR_QUALIFIES_SQL } from "./creator-sql.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import type { EndUserCredits } from "./credits.ts";
@@ -31,11 +31,9 @@ const codeTaken = () => new ApiError(409, "code_taken", "That code is taken. Cho
 const videoUsed = () => new ApiError(409, "video_used", "That video has already been added. Add a new one.");
 const creatorState = () => new ApiError(409, "creator_state", "That action is not available for this creator's current status.");
 const validateUrl = (value: string, kind: "social" | "video") => {
-  try {
-    const url = new URL(value);
-    if (value.length <= 500 && ["https:", "http:"].includes(url.protocol) && url.hostname.includes(".")) return value;
-  } catch { /* The error below names the field. */ }
-  throw new ApiError(400, `bad_${kind}_url`, "Use a full http or https link, at most 500 characters.");
+  const link = creatorLink(value);
+  if (link) return link;
+  throw new ApiError(400, `bad_${kind}_url`, "Use a link like tiktok.com/@name, at most 500 characters.");
 };
 
 export class Creators {

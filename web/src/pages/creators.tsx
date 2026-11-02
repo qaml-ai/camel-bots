@@ -108,6 +108,8 @@ function Ideas({ code }: { code: string }) {
 }
 
 const FIELD = "grid gap-1";
+/** Link boxes take a link as people type it, "tiktok.com/@name" included: the server adds https://. A url box would refuse it. */
+const LINK = { type: "text", inputMode: "url", autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
 
 /** The code as typed, once typing pauses: one check per pause, not per letter. */
 function useSettled(value: string, ms = 400) {
@@ -153,11 +155,11 @@ function Apply({ creator, onDone }: { creator: CreatorMe; onDone?: () => void })
       <form onSubmit={submit} className="grid gap-3">
         <div className={FIELD}>
           <Label htmlFor="creator-profile">{copy.form.profile}</Label>
-          <Input id="creator-profile" type="url" inputMode="url" autoComplete="url" placeholder={copy.form.profileHint} value={socialUrl} onChange={(event) => setSocial(event.target.value)} />
+          <Input id="creator-profile" {...LINK} autoComplete="url" placeholder={copy.form.profileHint} value={socialUrl} onChange={(event) => setSocial(event.target.value)} />
         </div>
         <div className={FIELD}>
           <Label htmlFor="creator-video">{copy.form.video}</Label>
-          <Input id="creator-video" type="url" inputMode="url" autoComplete="off" placeholder={copy.form.videoHint} value={videoUrl} onChange={(event) => setVideo(event.target.value)} />
+          <Input id="creator-video" {...LINK} autoComplete="off" placeholder={copy.form.videoHint} value={videoUrl} onChange={(event) => setVideo(event.target.value)} />
         </div>
         <div className={FIELD}>
           <Label htmlFor="creator-code">{copy.form.code}</Label>
@@ -234,8 +236,7 @@ function Videos({ creator }: { creator: CreatorMe }) {
       <p>{words.line}</p>
       <form onSubmit={submit} className="flex gap-2 max-sm:flex-col">
         <Input
-          type="url"
-          inputMode="url"
+          {...LINK}
           autoComplete="off"
           aria-label={words.label}
           placeholder={words.hint}

@@ -156,6 +156,18 @@ test("application validation, code ownership, reapplication and notification", a
   assert.equal(row.disclosure_agreed_at.getTime(), START.getTime() + DAY); assert.equal(f.applied.length, 2);
 });
 
+test("links work as people type them, without https:// or www.", async () => {
+  const f = await fixture();
+  await f.service.apply(f.user, { ...input, socialUrl: " tiktok.com/@sky ", videoUrl: "youtu.be/camel" });
+  const row = await creatorRow(f.user);
+  assert.equal(row.social_url, "https://tiktok.com/@sky"); assert.equal(row.video_url, "https://youtu.be/camel");
+  await expectError(f.service.apply(f.user, { ...input, socialUrl: "@sky" }), "bad_social_url", 400);
+  await f.service.approve(f.user, { author: "Miguel" });
+  const status = await f.service.addVideo(f.user, "www.tiktok.com/@sky/video/2");
+  assert.equal(status.videos[0].url, "https://www.tiktok.com/@sky/video/2");
+  await expectError(f.service.addVideo(f.user, "https://www.youtube.com/watch?v=camel"), "video_used", 409);
+});
+
 test("concurrent applications cannot claim the same code, including reward code creation", async () => {
   const f = await fixture(), other = await person({ days: 3, live: true });
   const results = await Promise.allSettled([f.apply(), f.service.apply(other, input)]);

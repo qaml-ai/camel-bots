@@ -1,15 +1,13 @@
-import { CREATORS, CREATOR_CODE, CREATOR_DAILY_CREDITS, RESERVED_CREATOR_CODES, VIDEO_REASONS, creatorCode, creatorVideoKey } from "@shared/creators";
+import { CREATORS, CREATOR_CODE, CREATOR_DAILY_CREDITS, RESERVED_CREATOR_CODES, VIDEO_REASONS, creatorCode, creatorLink, creatorVideoKey } from "@shared/creators";
 import { ApiError, type AddCreatorVideo, type ApplyCreator, type CreatorCodeCheck, type CreatorMe, type OpsCreator, type OpsCreators } from "../types";
 import { save, type MockState } from "./db";
 
 const DAY = 86_400_000;
 const creatorState = () => new ApiError(409, "creator_state", "That action is not available.");
 const validateUrl = (value: string, kind: "social" | "video") => {
-  try {
-    const url = new URL(value);
-    if (value.length <= 500 && ["https:", "http:"].includes(url.protocol) && url.hostname.includes(".")) return value;
-  } catch { /* Field error below. */ }
-  throw new ApiError(400, `bad_${kind}_url`, "Use a full http or https link.");
+  const link = creatorLink(value);
+  if (link) return link;
+  throw new ApiError(400, `bad_${kind}_url`, "Use a link like tiktok.com/@name.");
 };
 const validCode = (code: string) => CREATOR_CODE.test(code) && !RESERVED_CREATOR_CODES.includes(code);
 const codeTaken = (state: MockState, code: string, user = "self") => {
@@ -75,10 +73,10 @@ export function mockApplyCreator(state: MockState, input: ApplyCreator): Creator
   if (current.status === "locked") throw new ApiError(403, "not_eligible", "Use camelBot on a few more days to apply.");
   if (current.status === "removed") throw new ApiError(403, "creator_removed", "Your creator account was removed.");
   if (!["offer", "pending", "declined"].includes(current.status)) throw new ApiError(409, "already_applied", "You already applied.");
-  validateUrl(input.socialUrl, "social"); validateUrl(input.videoUrl, "video"); checkVideo(state, input.videoUrl);
+  const socialUrl = validateUrl(input.socialUrl, "social"), videoUrl = validateUrl(input.videoUrl, "video"); checkVideo(state, videoUrl);
   const code = creatorCode(input.code); checkCode(state, code);
   if (!input.disclosure) throw new ApiError(400, "no_disclosure", "Agree to disclose sponsorship.");
-  state.creator = { ...current, code, socialUrl: input.socialUrl, videoUrl: input.videoUrl, status: "pending",
+  state.creator = { ...current, code, socialUrl, videoUrl, status: "pending",
     appliedAt: current.status === "pending" ? current.appliedAt : new Date().toISOString(), declineReason: null };
   state.creatorStatus = "pending"; save(state); return structuredClone(state.creator);
 }
@@ -89,8 +87,8 @@ export function mockWithdrawCreator(state: MockState): CreatorMe {
 export function mockAddCreatorVideo(state: MockState, input: AddCreatorVideo): CreatorMe {
   const current = mockCreatorMe(state);
   if (!["approved", "ended"].includes(current.status)) throw creatorState();
-  validateUrl(input.url, "video"); rememberVideos(state, "self", current); checkVideo(state, input.url);
-  const now = Date.now(); recordVideo(state, "self", input.url, now);
+  const url = validateUrl(input.url, "video"); rememberVideos(state, "self", current); checkVideo(state, url);
+  const now = Date.now(); recordVideo(state, "self", url, now);
   state.creator = { ...current, status: "approved", activeUntil: new Date(Math.max(Date.parse(current.activeUntil!), now + CREATORS.weekDays * DAY)).toISOString(), videos: videoList(state, "self") };
   state.creatorStatus = "approved"; save(state); return structuredClone(state.creator);
 }
