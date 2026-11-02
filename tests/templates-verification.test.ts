@@ -255,23 +255,8 @@ const verifiedEvents = (run: Run) => run.logs.flatMap(line => {
   return found ? [JSON.parse(found[1]!) as { guild: string; user: { id: string }; via: string; newHere: boolean }] : [];
 });
 
-test("verification checks clean: no problems, no warnings; its own code fits its tier", { skip, timeout: 120_000 }, async () => {
-  const { files, problems } = await assembleTemplate(["verification"]);
-  assert.deepEqual(problems, []);
-  const checked = await checkBot(files, { pool });
-  assert.deepEqual(checked.problems, []);
-  assert.deepEqual(checked.warnings, []);
-  assert.ok(checked.commands!.characters <= 8000, JSON.stringify(checked.commands));
-  // Its own code, measured as tests/templates.test.ts does: every core helper kept on both sides.
-  const allOfCore = async (ids: string[]) => {
-    const { files: assembled } = await assembleTemplate(ids);
-    const keep = `${assembled["bot.ts"]}\nimport * as allOfCore from "./lib/core/index.ts";\nexport const keepAllOfCore = allOfCore;\n`;
-    return (await bundleSize({ ...assembled, "bot.ts": keep }, pool)).bytes;
-  };
-  const own = (await allOfCore(["verification"])) - (await allOfCore([]));
-  assert.ok(own <= BUNDLE_BUDGET.module("verification"), `${own} bytes`);
-  console.log(JSON.stringify({ template: "verification", own, target: BUNDLE_BUDGET.target("verification"), ceiling: BUNDLE_BUDGET.module("verification"), typecheckMs: checked.typecheckMs, commands: checked.commands }));
-});
+// The module's clean check, size and command budget are asserted for every catalogue entry by tests/templates.test.ts,
+// which the catalogue now includes this module in; repeating the assembly and bundle here cost a minute of CI on its own.
 
 test("1-2: before setup nothing changes and /settings says so; Set up here makes Verified, gives it to the owner, and posts the panel where setup ran", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
