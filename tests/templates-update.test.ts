@@ -33,7 +33,11 @@ const v1Paths = readdirSync(V1_FIXTURES, { recursive: true, encoding: "utf8" }).
 async function v1(modules: string[] = []) {
   const { files } = await assembleTemplate(modules);
   for (const path of v1Paths) {
-    if (Object.hasOwn(files, path)) files[path] = readFileSync(new URL(`${path}.txt`, V1_FIXTURES), "utf8");
+    // A v1 snapshot can hold a file the templates have removed since (character's crisis.ts): it belongs to a module
+    // this bot has, so it goes in even when the current set has no such file.
+    const module = path.split("/")[1]!;
+    if (!Object.hasOwn(files, path) && module !== "core" && !modules.includes(module)) continue;
+    files[path] = readFileSync(new URL(`${path}.txt`, V1_FIXTURES), "utf8");
   }
   return files;
 }
@@ -152,7 +156,8 @@ test("all v1 fixtures are recognized; the character normal fix holds the safety 
   const w = await rig(t, { files: old, real: true });
   const plan = await w.service.plan(BOT);
   assert.deepEqual(plan.files.map(file => file.path), Object.keys(old).filter(path => old[path] !== current[path]).sort());
-  assert.ok(plan.files.every(file => file.action === "update"));
+  // Every file the templates still have is an update; the one they removed since (crisis.ts) goes from the bot.
+  assert.deepEqual(plan.files.filter(file => file.action !== "update").map(file => [file.path, file.action]), [["lib/character/crisis.ts", "removed"]]);
   assert.deepEqual(plan.pending.map(fix => fix.version), readChangelog().entries.filter(fix => fix.files.some(path => Object.hasOwn(old, path))).map(fix => fix.version));
   assert.equal(plan.state, "held");
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "held");
@@ -161,6 +166,25 @@ test("all v1 fixtures are recognized; the character normal fix holds the safety 
   assert.equal((await w.service.apply(BOT, { mode: "request", user: OWNER })).status, "applied");
   const files = await w.liveFiles();
   for (const fix of readChangelog().entries) for (const path of fix.files) if (Object.hasOwn(files, path)) assert.equal(files[path], readFileSync(join(TEMPLATES, path), "utf8"));
+});
+
+test("a file the templates removed goes from the bot whole: untouched yes, edited blocks, and one the owner added stays", options, async t => {
+  const old = await v1(["character"]);
+  const removedPath = "lib/character/crisis.ts";
+  assert.ok(Object.hasOwn(old, removedPath), "the v1 character had crisis.ts");
+  // Untouched: the update takes it out, and the applied bot no longer has the file.
+  const w = await rig(t, { files: old, real: true });
+  const plan = await w.service.plan(BOT);
+  assert.deepEqual(plan.files.filter(file => file.path === removedPath).map(file => file.action), ["removed"]);
+  assert.equal((await w.service.apply(BOT, { mode: "request", user: OWNER })).status, "applied");
+  assert.equal(Object.hasOwn(await w.liveFiles(), removedPath), false, "the removed file is gone from the bot's sources");
+  // Edited: the owner changed that file, so nothing moves and the plan says why.
+  const edited = { ...old, [removedPath]: `${old[removedPath]}\n// Owner's own words\n` };
+  const blocked = await rig(t, { files: edited, originals: old, recorded: true });
+  const blockedPlan = await blocked.service.plan(BOT);
+  assert.deepEqual(blockedPlan.files.filter(file => file.path === removedPath).map(file => file.action), ["edited"]);
+  assert.equal(blockedPlan.state, "blocked");
+  assert.match(blockedPlan.reasons.join(" "), /crisis\.ts/);
 });
 
 test("an edited file blocks the whole move and the preview compares the owner's text to the template", options, async t => {

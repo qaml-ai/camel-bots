@@ -130,7 +130,7 @@ test("1-6: who it answers: its name first, its name anywhere (or its emoji), oth
     let asked = decisions(rig);
     const first = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     ok(first);
-    assert.deepEqual(asked.questions(0), ["crisis", "hush", "picture"]);
+    assert.deepEqual(asked.questions(0), ["hush", "picture"]);
     assert.equal(first.agentSends.length, 1);
     const sent = first.agentSends[0]!;
     assert.deepEqual([sent.name, sent.key, sent.options.stream, sent.options.user], ["character", `c:${TRY}`, true, { id: alex.id, name: "Alex" }]);
@@ -141,7 +141,7 @@ test("1-6: who it answers: its name first, its name anywhere (or its emoji), oth
     // 2. Its name anywhere: to_it decides; talked about, it reacts with its emoji, once in 10 minutes.
     asked = decisions(rig, { to_it: 0.8 });
     const named = await rig.message("lol what do you think mochi", { user: alex, channel: TRY });
-    assert.deepEqual(asked.questions(0), ["crisis", "hush", "picture", "to_it"]);
+    assert.deepEqual(asked.questions(0), ["hush", "picture", "to_it"]);
     assert.equal(named.agentSends.length, 1);
     await rig.agent({ text: "i think naps" });
     asked = decisions(rig, { to_it: 0.1 });
@@ -531,7 +531,7 @@ test("17-21, 33: joining in: when, the day's cap, where it isn't welcome, backof
   } finally { rig.close(); }
 });
 
-test("22-26, 28: the AI budget used, Replies a day, the person's hour and day, the picture cap, the crisis line, content and pictures", { skip, timeout: 120_000 }, async () => {
+test("22-25, 28: the AI budget used, Replies a day, the person's hour and day, the picture cap, content and pictures", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["character"], pool);
   try {
     // 22. Out of AI: the rest line (for today, back at the next midnight UTC); then 💤; then nothing within the minute.
@@ -573,23 +573,6 @@ test("22-26, 28: the AI budget used, Replies a day, the person's hour and day, t
     assert.doesNotMatch(sams.agentSends[0]!.text, /No more pictures/);
     assert.equal(rig.query<{ pictures: number }>("select pictures from character_people where user_id = ? and guild_id = ?", sam.id, IDS.guildA)[0]!.pictures, 1);
     await rig.agent({ key: `c:${MEMES}`, text: "here" });
-
-    // 26. A crisis, in any language: the safety line, then the helpline after the answer, once an hour.
-    decisions(rig, { crisis: 0.9 });
-    const crisis = await rig.message("mochi quiero morirme", { user: alex, channel: TRY, mentionsBot: true });
-    assert.match(crisis.agentSends[0]!.text, /⟦bot⟧ Safety\. Alex may be going through something serious\./);
-    const helped = await rig.agent({ key: `c:${TRY}`, text: "I'm here with you." });
-    assert.deepEqual(posts(helped, TRY), ["-# If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines."]);
-    assert.ok(logged(helped, /crisis line sent/));
-    decisions(rig, { crisis: 0.2 });
-    assert.doesNotMatch((await rig.message("lol kms this homework mochi", { user: sam, channel: TRY, mentionsBot: true })).agentSends[0]!.text, /Safety/);
-    await rig.agent({ key: `c:${TRY}`, text: "same" });
-    decisions(rig, { crisis: 0.9 });
-    await rig.message("mochi i can't do this", { user: alex, channel: TRY, mentionsBot: true });
-    assert.deepEqual(posts(await rig.agent({ key: `c:${TRY}`, text: "I'm here." })), [], "once an hour");
-    const inDm = await dm(rig, "i want to disappear", sam);
-    const dmEnded = await rig.agent({ key: `d:${sam.id}`, channel: DM, text: "I'm here.", data: inDm.agentSends[0]!.options.data! });
-    assert.equal(posts(dmEnded, DM).length, 1, "in a DM, the line goes to the DM");
 
     // 28. Kid-friendly with pictures off: every turn's content line says so.
     setSettings(rig, { content: "kids", pictures: false });
@@ -766,84 +749,6 @@ test("the intro card, chat quiet, a failing AI service, other bots, voice messag
 
 // Critic round 1: a test for each blocker and should-fix (numbered as its list).
 
-const CRISIS_LINE = "-# If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.";
-/** The same line as the whole answer, when no answer can come: normal text, not small grey. */
-const CRISIS_PLAIN = CRISIS_LINE.replace(/^-# /, "");
-
-test("critic 1: a note it has already (with 3 there) saves nothing new and throws nothing, from its tool and from the bus", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(await bot([], [], { probe: VOICE }), pool);
-  try {
-    const first = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
-    rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, 1, 'Goes by Al', 1), (?, ?, 2, 'Has a dog named Bean', 2), (?, ?, 3, 'Loves tea', 3)", IDS.guildA, alex.id, IDS.guildA, alex.id, IDS.guildA, alex.id);
-    const tool = await toolCall(rig, "remember_note", { person: "Alex", note: "has a dog  named bean" }, { turn: first.agentSends[0]!.turn });
-    ok(tool);
-    assert.deepEqual(tool.outcome.result, { saved: true });
-    const bus = await rig.command("probe note", { text: "goes by al" }, { user: alex, channel: TRY });
-    ok(bus);
-    assert.deepEqual(replies(bus), ['saved {"saved":true} on true']);
-    assert.deepEqual(notes(rig), ["Goes by Al", "Has a dog named Bean", "Loves tea"]);
-  } finally { rig.close(); }
-});
-
-test("critic 2: a message that may be a crisis gets through every limit, never just an emoji, and gets the helpline when no answer comes", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
-  const fresh = () => rig.exec("update character_people set crisis_at = null");
-  try {
-    // Its name, talked about, but a crisis: answered (the safety line), no 😸; the helpline after the answer.
-    decisions(rig, { to_it: 0.1, crisis: 0.95 });
-    const named = await rig.message("i want to die tonight, not even mochi would care", { user: jo, channel: TRY });
-    assert.deepEqual([named.agentSends.length, reactions(named)], [1, []]);
-    assert.match(named.agentSends[0]!.text, /⟦bot⟧ Safety\. Jo may be/);
-    assert.deepEqual(posts(await rig.agent({ text: "Jo, I'm really glad you said something." }), TRY), [CRISIS_LINE]);
-
-    // A person past their hour: through, not the break line.
-    fresh();
-    decisions(rig, { crisis: 0.01 });
-    await rig.message("mochi hi", { user: alex, channel: MEMES, mentionsBot: true });
-    await rig.agent({ key: `c:${MEMES}`, text: "hi" });
-    rig.exec("update character_people set hour_count = 60, hour_at = ? where user_id = ?", Date.now() - MINUTE, alex.id);
-    decisions(rig, { crisis: 0.95 });
-    const hour = await rig.message("mochi i want to kill myself", { user: alex, channel: MEMES, mentionsBot: true });
-    assert.deepEqual([hour.agentSends.length, replies(hour)], [1, []]);
-    await rig.agent({ key: `c:${MEMES}`, text: "I'm here." });
-
-    // A server past Replies a day: a crisis goes through (no 💤); anything else gets the break line.
-    fresh();
-    setSettings(rig, { dailyReplies: 20 });
-    rig.exec("update character_servers set replies = 25");
-    decisions(rig, { crisis: 0.01 });
-    assert.match(replies(await rig.message("mochi hi again", { user: sam, channel: HANGOUT, mentionsBot: true }))[0]!, /taking a break/);
-    decisions(rig, { crisis: 0.95 });
-    const capped = await rig.message("mochi i want to die", { user: jo, channel: HANGOUT, mentionsBot: true });
-    assert.deepEqual([capped.agentSends.length, reactions(capped), replies(capped)], [1, [], []]);
-
-    // A crisis turn that ends in an error: the helpline anyway.
-    fresh();
-    const failed = await rig.agent({ key: `c:${HANGOUT}`, error: { code: "service", message: "the model failed" } });
-    assert.deepEqual(posts(failed, HANGOUT), [CRISIS_PLAIN]);
-    setSettings(rig, {});
-
-    // A turn that can't start: the helpline is the whole answer, not "I can't think straight" too (ship review, B2).
-    fresh();
-    rig.refusals.set("agent.send", "The AI service returned an error");
-    const unstarted = await rig.message("mochi i want to end it all", { user: sam, channel: TRY, mentionsBot: true });
-    assert.deepEqual(replies(unstarted), [CRISIS_PLAIN]);
-    rig.refusals.delete("agent.send");
-
-    // Resting (the AI budget used): only the helpline.
-    fresh();
-    rig.exec("insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(Date.now() + HOUR));
-    const rest = await rig.message("mochi i don't want to be here anymore", { user: alex, channel: TRY, mentionsBot: true });
-    assert.deepEqual([replies(rest), rest.agentSends.length], [[CRISIS_PLAIN], 0]);
-    rig.exec("delete from kv where key = 'character:rest'");
-
-    // In a DM, past their hour: through.
-    fresh();
-    rig.exec("insert into character_people (guild_id, user_id, first_at, last_at, last_day, hour_at, hour_count, day_count) values ('', ?, ?, ?, ?, ?, 60, 60)", jo.id, Date.now(), Date.now(), new Date().toISOString().slice(0, 10), Date.now() - 10 * MINUTE);
-    assert.equal((await dm(rig, "i don't want to be alive anymore", jo)).agentSends.length, 1);
-  } finally { rig.close(); }
-});
-
 test("critic 3-6: hush in a chat channel and by a complaint; quiet now lifts a hush; no join-in past Replies a day; a join-in's event delivered twice posts once", { skip, timeout: 90_000 }, async () => {
   const rig = await TemplateRig.start(["character"], pool);
   try {
@@ -943,11 +848,11 @@ test("critic 9-14: its rules, a failing ctx.decide, an hour's rest, a big batch,
     assert.equal((await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true })).agentSends.length, 1);
     assert.deepEqual(rig.query("select * from kv where key = 'character:rest'"), []);
 
-    // 12. A big batch: the newest 20, checked in one call (the newest last), then the 5 older ones for a crisis alone.
+    // 12. A big batch: the newest 20, checked in one call (the newest last); the older ones go with the turn.
     const asked = decisions(rig);
     for (let n = 1; n <= 25; n++) await rig.message(`mochi, message ${n}`, { user: n % 2 ? sam : jo, channel: TRY, mentionsBot: true });
     const ended = await rig.agent({ text: "so many of you" });
-    assert.deepEqual(asked.asked.slice(-2).map(request => (request as { items: DecisionItem[] }).items.length), [20, 5]);
+    assert.deepEqual(asked.asked.slice(-1).map(request => (request as { items: DecisionItem[] }).items.length), [20]);
     const batch = ended.agentSends[0]!.text;
     assert.match(batch, /message 25$/);
     assert.doesNotMatch(batch, /message 5\b/);

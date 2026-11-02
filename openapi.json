@@ -4629,6 +4629,12 @@
             "description": "The start screen the flow opened on (/new?for=<slug>, a camelai.com page's), when it is one the web app knows",
             "type": "string",
             "pattern": "^[a-z0-9-]{1,32}$"
+          },
+          "idea": {
+            "description": "The start screen's idea (chip) the person clicked, by its label: which ideas get used, and which do not",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30
           }
         },
         "required": [

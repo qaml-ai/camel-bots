@@ -67,11 +67,12 @@ test("phone: a full-screen sheet with Back and Continue docked on every step, an
   await expect(rail(page)).toBeVisible();
 });
 
-test("phone: the ideas wrap as whole chips, Voice chat bot first with its New badge on one line", async ({ page }) => {
+test("phone: the ideas wrap as whole chips, each on one line", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-10-21T12:00:00Z"));
   await page.goto("/new?mock=seeded&fast");
   const ideas = page.getByRole("group", { name: "Or start from an idea:" }).getByRole("button");
-  await expect(ideas.first()).toHaveAccessibleName("Voice chat bot (new)");
+  // The voice chat bot keeps its New badge; it is sixth now, so no chip's name is assumed for the first one.
+  await expect(ideas.filter({ hasText: "Voice chat bot" })).toHaveAccessibleName(/Voice chat bot/);
   await page.evaluate(() => document.fonts.ready);
   // Every chip is one line (about as tall as the others: a second line would add some 20px), inside the 16px gutters.
   const chips = await ideas.evaluateAll((buttons) => buttons.map((chip) => chip.getBoundingClientRect().toJSON() as DOMRect));

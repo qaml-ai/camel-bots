@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { rollUpBots } from "../src/ops/activity.ts";
 import { deleteBotEventHistory, rollUpEventDays } from "../src/ops/event-rollup.ts";
+import { MEMBER_RETENTION_DAYS } from "../src/ops/events.ts";
 import * as Q from "../src/ops/queries.ts";
 import type { Db } from "../src/db.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -38,6 +39,17 @@ test("dashboard queries preserve the original rows, including UTC boundaries, mi
       (date_trunc('hour',now(),'UTC')-interval '1 second'),(date_trunc('hour',now(),'UTC'))) t(at);
     -- Highest event id deliberately has an older timestamp: last_event is by id, not max(at).
     insert into bot_events(bot,version,kind,ok,wall_ms,node,at) values ('a',1,'message',true,1,'test',now()-interval '80 days');
+    -- The day boundary is the UTC date and the member window is whole days: the last second of one day and the
+    -- first second of the next are different days, and a day is kept or forgotten whole, from its first second.
+    insert into bot_events(bot,version,kind,ok,wall_ms,node,at,acted,worked,user_id)
+    select 'a',1,'command',true,1,'test',(d.day::timestamp at time zone 'utc') + d.shift,true,true,d.who
+    from (values
+      ((now() at time zone 'utc')::date - 1, interval '23 hours 59 minutes 59 seconds', 'edge-yesterday-last'),
+      ((now() at time zone 'utc')::date, interval '0 seconds', 'edge-today-first'),
+      ((now() at time zone 'utc')::date - ${MEMBER_RETENTION_DAYS} - 1, interval '23 hours 59 minutes 59 seconds', 'edge-before-window'),
+      ((now() at time zone 'utc')::date - ${MEMBER_RETENTION_DAYS}, interval '0 seconds', 'edge-window-first'),
+      ((now() at time zone 'utc')::date - ${MEMBER_RETENTION_DAYS}, interval '23 hours 59 minutes 59 seconds', 'edge-window-last')
+    ) d(day,shift,who);
     insert into builder_daily(owner,day,source,messages) select id,(now() at time zone 'utc')::date-d,src,1+d%5
       from users cross join generate_series(0,60) d cross join (values ('web'),('mcp')) s(src);
     insert into user_days(owner,day) select distinct owner,day from builder_daily;
@@ -80,6 +92,20 @@ test("dashboard queries preserve the original rows, including UTC boundaries, mi
   await compare(); // Partial, resumable backfill.
   await rollUpEventDays(db, { maxDays: 100 });
   await compare(); // Fully rolled up, including the live tail.
+  // The rollup keeps people for whole UTC days, and the dashboard decides a day's people by the day (its UTC
+  // midnight against now() - MEMBER_RETENTION_DAYS, read in the reader's session timezone: across a DST change
+  // that can land an hour before midnight). So every day it can still show holds every person the raw events
+  // have, from its first second, and a day before the window holds none. This does not depend on the clock.
+  const window = `((now() at time zone 'utc')::date - ${MEMBER_RETENTION_DAYS})`;
+  const keptPeople = await db.query(`select p.day::text as day, p.bot, p.user_id from ops_event_people p
+    where p.day >= ${window}::date and p.day < (now() at time zone 'utc')::date
+    group by 1, 2, 3 order by 1, 2, 3`);
+  const rawPeople = await db.query(`select (e.at at time zone 'utc')::date::text as day, e.bot, e.user_id from bot_events e
+    where (e.at at time zone 'utc')::date >= ${window}::date and (e.at at time zone 'utc')::date < (now() at time zone 'utc')::date
+      and ${Q.USAGE_SQL("e")} = 'used' and e.user_id is not null
+    group by 1, 2, 3 order by 1, 2, 3`);
+  assert.deepEqual(keptPeople.rows, rawPeople.rows, "every person of every day in the window");
+  assert.equal((await db.query(`select count(*)::int as n from ops_event_people where day < ${window}::date`)).rows[0].n, 0, "no people before the window");
   // Migration 130 starts with daily coverage already populated, but no kind-hour coverage.
   await db.query('truncate ops_event_kind_days cascade');
   await compare();

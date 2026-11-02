@@ -60,8 +60,8 @@ export const realApi: Api = {
   updateMe(patch) {
     return json(meSchema, "PATCH", "/api/me", patch);
   },
-  async createFlowStep(step, startScreen) {
-    await request("POST", "/api/me/create-flow", startScreen ? { step, startScreen } : { step });
+  async createFlowStep(step, startScreen, idea) {
+    await request("POST", "/api/me/create-flow", { step, ...(startScreen ? { startScreen } : {}), ...(idea ? { idea } : {}) });
   },
   async booted(page) {
     await request("POST", "/api/me/booted", { page });

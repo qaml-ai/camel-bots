@@ -199,11 +199,14 @@ test("the create flow's steps: POST /api/me/create-flow records the step, and si
   // With the start screen it opened on (`/new?for=voice`): a slug, never other text.
   assert.equal((await send({ step: "app", startScreen: "voice" })).status, 204);
   for (const bad of ["", "Voice", "a b", "<b>", "x".repeat(33)]) assert.equal((await send({ step: "app", startScreen: bad })).status, 400, bad);
+  // The chip clicked, by its label: which ideas get used, and which nobody picks. Text, never a slug.
+  assert.equal((await send({ step: "describe", startScreen: "voice", idea: "Voice chat bot" })).status, 204);
+  for (const bad of ["", "x".repeat(31)]) assert.equal((await send({ step: "describe", idea: bad })).status, 400, bad);
   // Recorded without waiting: give it a moment.
-  for (let i = 0; i < 50 && (await db.query("select 1 from ops_events where kind = 'create_flow_step' and subject = $1", [ANA.id])).rowCount! < 3; i++) await new Promise(done => setTimeout(done, 20));
+  for (let i = 0; i < 50 && (await db.query("select 1 from ops_events where kind = 'create_flow_step' and subject = $1", [ANA.id])).rowCount! < 4; i++) await new Promise(done => setTimeout(done, 20));
   const { rows } = await db.query("select detail from ops_events where kind = 'create_flow_step' and subject = $1 order by id", [ANA.id]);
   // Each is written after its 204 (src/api/auth.ts, not awaited), so two in a row can land in either order.
-  assert.deepEqual(rows.map(row => JSON.stringify(row.detail)).sort(), ['{"step":"app","startScreen":"voice"}', '{"step":"describe"}', '{"step":"name"}']);
+  assert.deepEqual(rows.map(row => JSON.stringify(row.detail)).sort(), ['{"idea":"Voice chat bot","step":"describe","startScreen":"voice"}', '{"step":"app","startScreen":"voice"}', '{"step":"describe"}', '{"step":"name"}']);
   const body = await (await ops("signups?since=24h")).json() as any;
   assert.equal(body.users.find((user: any) => user.id === ANA.id).flowStep, "name");
 });

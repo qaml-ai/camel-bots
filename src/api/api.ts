@@ -829,8 +829,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts), for operations.
   route("POST", "/api/me/create-flow", async (request, _params, context) => {
     const { user } = signedIn(context);
-    const { step, startScreen } = await body(request, S.CreateFlowStep);
-    auth.createFlowStep(user.id, step, startScreen);
+    const { step, startScreen, idea } = await body(request, S.CreateFlowStep);
+    auth.createFlowStep(user.id, step, startScreen, idea);
     return new Response(null, { status: 204 });
   });
   // After a sign-up (src/shared/app-start.ts), for operations: the web app started for this signed-in person (the

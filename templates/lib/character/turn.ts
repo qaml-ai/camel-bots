@@ -4,7 +4,7 @@
 // become [ ].
 import type { Attachment, Ctx } from "camel-bots";
 import { fillTemplate, fitText, plural } from "../core/index.ts";
-import { DECIDE, PICTURES } from "./config.ts";
+import { PICTURES } from "./config.ts";
 import { BOT } from "./copy.ts";
 import type { CharacterSettings } from "./settings.ts";
 import { HOUR, MINUTE, jsonOf, linesOf, type Convo, type Person } from "./store.ts";
@@ -17,11 +17,11 @@ export interface Heard {
   text: string;
   images: Attachment[];
   audio: Attachment[];
-  /** The safety, picture and hush checks, once asked (name and follow-up checks ask them on arrival). */
+  /** The picture and hush checks, once asked (name and follow-up checks ask them on arrival). */
   flags: Flags | null;
   at: number;
 }
-export interface Flags { crisis: number; picture: number; hush: number }
+export interface Flags { picture: number; hush: number }
 
 /** People's text as the character reads it: no ⟦bot⟧ marks, and `max` characters at most. */
 export const clean = (text: string, max: number) => fitText(text.replace(/⟦/g, "[").replace(/⟧/g, "]"), max);
@@ -95,22 +95,13 @@ const SAID_MAX = 6000;
 
 /**
  * What people (and bot lines) said, under the ⟦bot⟧ lines: one person's message as it is, several by name. Past
- * SAID_MAX characters the oldest go first, and a message that may be a crisis goes last of all: it is the one the
- * character must see. The newest line always stays.
+ * SAID_MAX characters the oldest go first; the newest line always stays.
  */
 export function saidText(said: readonly Heard[]): string {
   const people = said.filter(heard => heard.user);
   if (said.length === 1 && people.length === 1) return clean(said[0]!.text, 2000);
-  const parts = said.map(heard => ({
-    text: heard.user ? `${clean(heard.user.name, 80)}: ${clean(heard.text, 2000)}` : fitText(heard.text, 2000),
-    crisis: (heard.flags?.crisis ?? 0) > DECIDE.crisis,
-  }));
+  const parts = said.map(heard => ({ text: heard.user ? `${clean(heard.user.name, 80)}: ${clean(heard.text, 2000)}` : fitText(heard.text, 2000) }));
   const size = () => parts.reduce((sum, part) => sum + part.text.length + 1, -1);
-  const dropOldest = (crisis: boolean) => {
-    const at = parts.findIndex((part, index) => index < parts.length - 1 && part.crisis === crisis);
-    if (at >= 0) parts.splice(at, 1);
-    return at >= 0;
-  };
-  while (size() > SAID_MAX && (dropOldest(false) || dropOldest(true)));
+  while (size() > SAID_MAX && parts.length > 1) parts.shift();
   return [...(people.length > 1 ? [BOT.batch] : []), ...parts.map(part => part.text)].join("\n");
 }

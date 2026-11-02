@@ -2199,7 +2199,7 @@ export class Bots {
 
   /** The checks and pinned sources shared by a saved release and a template update. */
   private async prepareRelease(bot: string, files: Record<string, string>, options: {
-    user?: string; label?: string; snapshot?: string | null | { baseSnapshot: string }; sizes?: boolean;
+    user?: string; label?: string; snapshot?: string | null | { baseSnapshot: string; removed?: readonly string[] }; sizes?: boolean;
     beforePin?: (manifest: BotManifest) => void;
   }) {
     const sources = codeOf(files);
@@ -2232,12 +2232,12 @@ export class Bots {
    * after building, then fenced by publish's compare-and-set (also used by heals).
    */
   async releaseSources(bot: string, files: Record<string, string>, options: {
-    user?: string; expectedVersion: number; beforePublish?: () => Promise<void>; unchangedManifest?: boolean;
+    user?: string; expectedVersion: number; beforePublish?: () => Promise<void>; unchangedManifest?: boolean; removed?: readonly string[];
   }) {
     const { rows: [base] } = await this.deps.db.query("select snapshot, manifest from bot_versions where bot = $1 and version = $2", [bot, options.expectedVersion]);
     if (!base?.snapshot) throw new ApiError(503, "source_unavailable", "The live version's source snapshot was not recorded.");
     let changes!: ReturnType<typeof manifestChanges>;
-    const prepared = await this.prepareRelease(bot, files, { ...options, sizes: true, snapshot: { baseSnapshot: base.snapshot },
+    const prepared = await this.prepareRelease(bot, files, { ...options, sizes: true, snapshot: { baseSnapshot: base.snapshot, ...(options.removed ? { removed: options.removed } : {}) },
       beforePin: manifest => {
         changes = manifestChanges(base.manifest, manifest);
         if (options.unchangedManifest && changes.changed) {

@@ -31,10 +31,14 @@ export function readChangelog(dir = TEMPLATES): Changelog {
       throw problem("summary must be one non-empty sentence");
     }
     if (!Array.isArray(entry.files) || !entry.files.length) throw problem("files must be a non-empty array");
+    // An older entry may name a template file removed since (a release deletes it from bots by leaving it out of
+    // released.json); the newest entry must name files that exist, so a typo is still caught.
+    const newest = entry === changelog.entries.at(-1);
     for (const path of entry.files) {
       if (typeof path !== "string" || !path.startsWith("lib/") || posix.normalize(path) !== path || path.includes("\\")) {
         throw problem(`file must be a bot-relative lib/ path: ${JSON.stringify(path)}`);
       }
+      if (!newest) continue;
       const file = posix.join(dir, path);
       if (!existsSync(file) || !statSync(file).isFile()) throw problem(`file does not exist: ${path}`);
     }

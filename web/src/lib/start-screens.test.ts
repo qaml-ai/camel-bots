@@ -27,8 +27,9 @@ describe("which start screen /new?for= opens", () => {
         kind: null,
       });
     }
+    // In the order people ask for them (ops: scripts/ops.ts prompts, 1,662 openings), not the order they were built in.
     expect(DEFAULT_START_SCREEN.ideas.map((idea) => `${idea.emoji} ${idea.label}`)).toEqual([
-      "🎙️ Voice chat bot", "🎲 Dice roller", "🧠 Trivia night", "👋 Welcome people", "💡 Fun facts", "💬 AI chat buddy", "🎫 Support tickets", "🛡️ Moderation", "✅ Verify and roles",
+      "💬 AI chat buddy", "👋 Welcome people", "🎫 Support tickets", "✅ Verify and roles", "🛡️ Moderation", "🎙️ Voice chat bot", "🎲 Dice roller", "🧠 Trivia night", "💡 Fun facts",
     ]);
   });
 

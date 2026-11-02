@@ -108,6 +108,8 @@ export const HelloResult = z.object({
 export const CreateFlowStep = z.object({
   step: z.enum(CREATE_FLOW_STEPS).describe("The create flow's step reached: describe (what it does), app (how it shows up), connect (your own app) or name (name and picture)"),
   startScreen: z.string().regex(START_SCREEN_SLUG).optional().describe("The start screen the flow opened on (/new?for=<slug>, a camelai.com page's), when it is one the web app knows"),
+  // A chip's label, its length as the web app allows it (web/src/lib/start-screens.ts, START_SCREEN_LIMITS.label).
+  idea: z.string().min(1).max(30).optional().describe("The start screen's idea (chip) the person clicked, by its label: which ideas get used, and which do not"),
 }).meta({ id: "CreateFlowStep" });
 const AppPageField = z.enum(APP_PAGES).describe("The page it was on: home (/), new (the create flow), bot (a bot's page) or other");
 export const AppBooted = z.object({ page: AppPageField }).meta({ id: "AppBooted" });
