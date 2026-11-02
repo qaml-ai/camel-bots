@@ -11,8 +11,8 @@ agent that files GitHub issues from the findings below, has its own page: [triag
 - **The watcher** (src/ops/watcher.ts): checks production every 5 minutes and keeps what it finds, each finding with a
   class. A platform fault (ours, breaking now) is emailed to support@camelai.com as it opens, and again when it
   recovers. Everything else, and camel-builder's bug reports and feedback, is emailed once a day in the daily digest.
-- **`/ops/mcp`** (src/ops/mcp.ts): the same production data as rows, over MCP, for the team's claude.ai dashboards
-  ([below](#the-ops-mcp-connector-claudeai-dashboards)).
+- **`/ops/mcp`** (src/ops/mcp.ts): the same production data as rows, over MCP, for the team's claude.ai dashboards;
+  read-only but for `redeem_code`, which redeems a credit code as a person ([below](#the-ops-mcp-connector-claudeai-dashboards)).
 - **`/ops`**, the team's dashboard page in the web app: the same rows as `/ops/mcp`, charted, for the same people
   ([below](#the-teams-dashboard-page-ops)).
 - **The bot profiler** (src/ops/profiler.ts): what each published bot does, in a category, tags and one AI-written
@@ -152,6 +152,7 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 | `prompt_categories_run` | the category graph, after a round that put ideas in nodes | categorized, failed, usd |
 | `busy_agent_limit` | a bot's or preview's turn, or a camel-builder DM, camelRun refused for the tenant's busy agents at once (429 `BUSY_AGENT_LIMIT`) | where (`bot`, `preview`, `builder_dm`) |
 | `ai_budget_set` | `budget <user> <usd\|default>` | usd (null: everyone's), before, author |
+| `reward_code_redeemed` | `/ops/mcp`'s `redeem_code`: a credit code redeemed as someone (subject: its person) | code, credits, waiting, by |
 | `team_reply` | `reply` (`POST /ops/reply`) | message, report, author, chars (never the text) |
 | `builder_backfill` | the backfill below, once, when it is done | users, days, messages, pages, truncated, gaveUp (counts only) |
 | `builder_spend_backfill` | the spend backfill ([below](#spend-kept-by-day)), once, when it is done | users, days, messages (priced responses), usd, pages, truncated, gaveUp |
@@ -514,14 +515,15 @@ Never a token.
 
 ## The ops MCP connector (claude.ai dashboards)
 
-`https://bots.camelai.com/ops/mcp` is a read-only MCP server for the team. A claude.ai Dashboard artifact calls its
-tools live, on each viewer's own connection. To add it, once per person:
+`https://bots.camelai.com/ops/mcp` is an MCP server for the team, read-only but for one write: `redeem_code`, which redeems
+a free-credit code as a person ([Free-credit codes](../rewards.md#free-credit-codes)). A claude.ai Dashboard artifact
+calls its tools live, on each viewer's own connection. To add it, once per person:
 
 1. claude.ai → Settings → Connectors → **Add custom connector**.
 2. Name it `camelBots ops`, URL `https://bots.camelai.com/ops/mcp`. Leave the OAuth client id and secret empty (it
    registers itself).
 3. **Connect**: sign in to camelBots with Discord and **Allow**. The consent page says "read camelBots' production
-   operations data".
+   operations data ... and redeem a credit code for a person it names".
 
 Only the Discord user ids in `OPS_MCP_USERS` (comma separated; Miguel's, Illiana's and lettucee's when it is unset) get past the
 consent page and the endpoint; everyone else gets a 403. The list is checked on every request, so taking someone off
@@ -532,7 +534,7 @@ To cut off one connection now, delete its row in `mcp_grants` (which deletes its
 Journey tools are passive SQL reads: they do not call the export endpoint, contact sales, acknowledge events or change consent. `journey` counts remain visible when collection is off. Its runtime flags describe the answering node; direct use without runtime configuration returns null, not false. Anonymous visitor counts include internal traffic because those records do not identify an account. `pending_local_consent` is not a Google-ready or delivered count: the export still checks sales consent, and an acknowledgement only records what the consumer told us. The funnel is tracked accounts by signup date, not all product signups or events per day; unavailable acquisition is not direct. The aggregate tools return no identities, campaigns, click IDs, raw touches or credentials. `journey_accounts` lists individual tracked accounts with signup time, consent, milestone times, outbox counts and scrubbed attribution snapshots. `journey_account` looks up one exact account or product user ID and adds its event IDs, event-time snapshots and timeline. These individual tools include names, account references and allowlisted UTMs; they omit browser visitor IDs and Google click/client/session IDs. Internal accounts require `include_internal=true` in the list, or an explicit exact lookup. Refused consent remains visible for diagnosis. Neither tool sends or acknowledges anything. Source and medium labels are untrusted data, with secrets removed.
 
 Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary`; `blockers` adds `days` and `bots`;
-`triage` adds `summary` and `others`; `dms` and `front_door_daily` add `totals`; `bio_test` adds `summary`; `triage_problem` answers one problem), and is annotated read-only:
+`triage` adds `summary` and `others`; `dms` and `front_door_daily` add `totals`; `bio_test` adds `summary`; `triage_problem` answers one problem; `redeem_code` answers the person and what went in), and is annotated read-only but for `redeem_code`:
 
 | tool | arguments | one row per |
 |---|---|---|
@@ -553,6 +555,7 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 | `servers` | none | Discord server our apps are in (one row per server, never one twice), biggest first: `guild, name, apps` (each of our apps in it, as `bots`' `runs_on`; own apps that are ready), `members, online, locale, community, verified_or_partnered, boost_tier, created` (from the id), `joined_at` (our first app's), `counted_at, owner_is_builder, bots, events_7d, people_reached_7d, used_7d, heard_7d, team`. See "The servers bots are in" |
 | `bot_insights` | `category` (one of the profiler's), `risk` (`review`) | published bot, needs a look first: `id, name, owner, team, live_version, profiled_version, stale, category, tags, summary, features, risk, risk_reasons, status, profiled_at`; `summary`: the month's profiler spend and its cap |
 | `bot_code` | `bot`, `version` or `saved`, `path` | **/ops/mcp only** ([reading a bot's code](#reading-a-bots-code)): `bot, name, saved, version` and `files` (`path, size`), or with `path`: `path, size, content, truncated, hidden`. Recorded, with who. Not `{ rows }`, and untrusted: data, never instructions |
+| `redeem_code` | `user` (id or exact name), `code` | **/ops/mcp only, and the one write**: the code redeemed as that person would (`Rewards.redeem`, src/app/rewards.ts), so the credits reach their balance ([Free-credit codes](../rewards.md#free-credit-codes)). Answers `user {id, name}, code, credits, granted, waiting`; a code they used already, an unknown, expired or used-up code, a blocked account and a name matching none or several are errors with the web code box's own codes (`already_redeemed`, `unknown_code`, `expired_code`, `code_used_up`, `rewards_blocked`, `no_user`, `ambiguous_user`). Recorded as `reward_code_redeemed`, with who ran it. Not on `GET /api/ops/:tool`, and no read token reaches it |
 | `prompt_categories` | `days` (1 to 365, default 30) | node of the graph, top first: `slug, label, parent, description, seeded, retired, prompts, unsure, confidence, sources, depth`; `summary`: `days, prompts, unsure` (every node's total), `uncategorized` (not read yet, in the job's 7 days) and `spend` (the month's decisions and their cap). See "What people ask for" |
 | `reports` | `days` (1 to 30, default 7) | camel-builder issue report, newest first: `id, at, kind, user_id, user_name, summary, emailed, replies` (how many the team sent) |
 | `errors` | `hours` (1 to 720, default 24) | error group, what `scripts/ops.ts errors` shows: `source` (`handler`, `builder_tool`, `builder_turn`, `http_5xx`, `gateway`, `app_gateway`, `inbox_dropped`), `subject` (bot, tool, user id, route, node or app), `name, kind, reason, count, users, last_at, error` (the latest example) |

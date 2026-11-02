@@ -156,6 +156,9 @@ Code operations also require the operator's own words:
 - `scripts/ops.ts reward code new <CODE> [--credits 50] [--uses 1000] [--days 14] [--note ...]`
 - `scripts/ops.ts reward code list` shows uses against the maximum, expiry, note and disabled time.
 - `scripts/ops.ts reward code disable <CODE>` stops new redemptions; already earned credits stay.
+- `/ops/mcp`'s `redeem_code` (`user`, `code`) redeems a code as a person would press it, for when the team hands one to
+  someone: the same ledger row, the same caps and the same payment, so a cofounder's demo credit is one call and she
+  need not type it. Recorded as `reward_code_redeemed`, with who ran it; nothing is sent to them.
 
 Defaults live in `REWARDS.code`. Creation and disabling are recorded atomically as `reward_code_created` and
 `reward_code_disabled` ops events. A code cannot be replaced by creating it again.

@@ -1,8 +1,9 @@
-// The team's operations MCP endpoint (/ops/mcp, src/ops/mcp.ts) on a real node: Postgres, Discord faked at its REST
-// boundary, camelRun at its HTTP API. Only OPS_MCP_USERS may connect (everyone else gets a 403, at consent and at the
-// endpoint); its tokens are for /ops/mcp only and /mcp's for /mcp only; every tool is read-only and answers rows, and
-// none of them answers message text, tokens, secrets or sessions. The triage agent is on here, live (its GitHub faked,
-// though its tools read no GitHub), so `triage` and `triage_problem` read its record.
+// The team's MCP server at /ops/mcp (src/ops/mcp.ts), on a real node: Postgres, Discord faked at its REST edge, camelRun at
+// its HTTP API. Only OPS_MCP_USERS may connect (anyone else gets a 403, at consent and at the endpoint); its tokens are
+// for /ops/mcp only and /mcp's for /mcp only; every tool but redeem_code is read-only and answers rows, and none of them
+// answers message text, tokens, secrets or sessions. redeem_code is the one write: a credit code redeemed as someone,
+// which they could have done themselves. The triage agent is on here, live (its GitHub faked, though its tools read no
+// GitHub), so `triage` and `triage_problem` read its record.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
@@ -297,14 +298,16 @@ test("tokens are for one resource: an ops token is refused at /mcp, and a /mcp t
   assert.match(other.headers.get("location") ?? "", /error=invalid_target/);
 });
 
-test("the tools: read-only, their schemas, and rows a dashboard charts", async () => {
+test("the tools: read-only but for redeem_code, their schemas, and rows a dashboard charts", async () => {
   const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
   const init = JSON.parse((await rpc("/ops/mcp", access_token, "initialize", { protocolVersion: "2025-06-18" })).text).result;
   assert.equal(init.serverInfo.name, "camelbots-ops");
   const { tools } = JSON.parse((await rpc("/ops/mcp", access_token, "tools/list")).text).result;
-  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code"]);
+  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "redeem_code"]);
   for (const tool of tools) {
-    assert.deepEqual([tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint], [true, false, false], tool.name);
+    // The annotations say which is the write: the list is read-only but for it.
+    assert.deepEqual(tool.annotations.readOnlyHint, tool.name !== "redeem_code", tool.name);
+    assert.deepEqual([tool.annotations.destructiveHint, tool.annotations.openWorldHint], [false, false], tool.name);
     assert.equal(tool.inputSchema.type, "object", tool.name);
   }
   const schema = (name: string) => tools.find((tool: any) => tool.name === name).inputSchema;
@@ -1087,4 +1090,39 @@ test("fetch_hosts MCP and ops API show only outside accounts, counts and domains
   assert.deepEqual(await api.json(), result.structuredContent);
   const invalid = await call(login.tokens.access_token, "fetch_hosts", { days: 31 });
   assert.equal(invalid.isError, true);
+});
+
+test("redeem_code: the one write redeems a credit code as someone, as their own press would, once, recorded with who", async () => {
+  const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
+  await db.query("insert into reward_codes (code, credits, max_uses, expires_at, note) values ('DEMO-500', 500, 3, now() + interval '30 days', 'a demo')");
+  const balance = () => camelRun.endUser(EVE.id).balance;
+  const before = balance();
+  // By name (what the users tool answers), and the code in any case: the same trim and upper-case the web's code box does.
+  const result = await call(access_token, "redeem_code", { user: "Eve", code: " demo-500 " });
+  assert.ok(!result.isError, JSON.stringify(result));
+  assert.deepEqual(result.structuredContent, { user: { id: EVE.id, name: "Eve" }, code: "DEMO-500", credits: 500, granted: true, waiting: false });
+  // 1 credit is 10,000 of camelRun's units, in her balance at once, and in the ledger as her own redemption would leave it.
+  assert.equal(balance() - before, 500 * 10_000);
+  const { rows: [reward] } = await db.query("select kind, subject, credits, granted_at from credit_rewards where key = $1", [`code:DEMO-500:${EVE.id}`]);
+  assert.deepEqual([reward.kind, reward.subject, reward.credits, !!reward.granted_at], ["code", "DEMO-500", 500, true]);
+  // It is the team's write, with who ran it: the one record that it was not her own press.
+  const { rows: [event] } = await db.query("select subject, detail from ops_events where kind = 'reward_code_redeemed' order by at desc limit 1");
+  assert.equal(event.subject, EVE.id);
+  assert.deepEqual([event.detail.code, event.detail.credits, event.detail.waiting, event.detail.by], ["DEMO-500", 500, false, MIGUEL.id]);
+  // Once for its person: again is the web's own error, and nothing moves.
+  const again = await call(access_token, "redeem_code", { user: EVE.id, code: "DEMO-500" });
+  assert.equal(again.isError, true);
+  assert.match(again.content[0].text, /already_redeemed/);
+  assert.equal(balance() - before, 500 * 10_000);
+  // An unknown code, a name no account has, and a blocked account each refuse saying which.
+  assert.match((await call(access_token, "redeem_code", { user: EVE.id, code: "NOPE" })).content[0].text, /unknown_code/);
+  assert.match((await call(access_token, "redeem_code", { user: "nobody-at-all", code: "DEMO-500" })).content[0].text, /no_user/);
+  await db.query("update users set rewards_blocked_at = now() where id = $1", [EVE.id]);
+  assert.match((await call(access_token, "redeem_code", { user: EVE.id, code: "DEMO-500" })).content[0].text, /rewards_blocked/);
+  await db.query("update users set rewards_blocked_at = null where id = $1", [EVE.id]);
+  // The schemas' own words: it is the write, and it says what it does.
+  const { tools } = JSON.parse((await rpc("/ops/mcp", access_token, "tools/list")).text).result;
+  const described = tools.find((tool: any) => tool.name === "redeem_code");
+  assert.deepEqual([described.annotations.readOnlyHint, described.annotations.idempotentHint], [false, false]);
+  assert.deepEqual(described.inputSchema.required, ["user", "code"]);
 });

@@ -172,8 +172,9 @@ Labels (a fixed list): `triage` on every one; the class: `platform-fault` (ours,
 Add `--json` for the raw rows. They need the operator token in `~/.config/camel-bots/ops-token`, which only a human with
 production AWS access can fetch (`scripts/ops.ts login`). Without it the command says `No …ops-token: run
 scripts/ops.ts login`: **ask the human** to run it or paste the output; don't fetch the token yourself. A session with
-the claude.ai **camelBots ops** connector has the same read-only rows as tools (`findings`, `errors`, `reports`,
-`health`, …).
+the claude.ai **camelBots ops** connector (`https://bots.camelai.com/ops/mcp`) has the same rows as tools (`findings`,
+`errors`, `reports`, `health`, …) and one write, `redeem_code`, which redeems a free-credit code as a person it names
+(docs/rewards.md): that one only with the operator's own words, when they ask.
 
 ### What triage will not do
 
