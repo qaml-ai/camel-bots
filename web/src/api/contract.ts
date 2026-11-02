@@ -48,6 +48,8 @@ export interface Api {
   mode: "mock" | "real";
   creatorMe(): Promise<import("./types").CreatorMe>;
   applyCreator(input: import("./types").ApplyCreator): Promise<import("./types").CreatorMe>;
+  addCreatorVideo(input: import("./types").AddCreatorVideo): Promise<import("./types").CreatorMe>;
+  withdrawCreator(): Promise<import("./types").CreatorMe>;
   opsCreator(user: string, input: import("./types").OpsCreator): Promise<import("./types").CreatorMe>;
   redeemCode(code: string): Promise<import("./types").RedeemedCode>;
   rewards(): Promise<import("./types").Rewards>;

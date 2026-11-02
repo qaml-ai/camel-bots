@@ -17,6 +17,8 @@ export async function creatorsReport(db: Db, team: string[], now = new Date()) {
       (select count(*)::int from referrals r where r.referrer=u.id and r.state <> 'void' and r.claimed_at >= greatest(c.applied_at,$2)) as signups_30d,
       (select count(*)::int from referrals r where r.referrer=u.id and r.state <> 'void' and r.claimed_at >= c.applied_at and ${MESSAGED_SQL("r.friend")}) as messaged,
       (select count(*)::int from creator_makers m where m.creator=u.id and m.counted) as makers,
+      (select count(*)::int from creator_videos v where v.creator=u.id and v.rejected_at is null) as videos,
+      (select max(v.added_at) from creator_videos v where v.creator=u.id and v.rejected_at is null) as last_video_at,
       (select count(*)::int from creator_makers m where m.creator=u.id and m.counted and m.at >= $2) as makers_30d
     from creators c join users u on u.id=c.user_id left join spend s on s.owner=u.id order by c.applied_at,c.user_id`, [team, start, now]);
   const iso = (date: Date | null) => date?.toISOString() ?? null;
@@ -28,11 +30,17 @@ export async function creatorsReport(db: Db, team: string[], now = new Date()) {
   const creators = accounts.map(r => ({ id: r.user_id as string, name: r.name as string, status: (r.status === "approved" && r.active_until <= now ? "ended" : r.status) as string, code: r.code as string,
     approved_at: r.status === "approved" ? iso(r.decided_at) : null, active_until: iso(r.active_until), limits_on: r.limits_on as boolean,
     views: r.views as number, signups: r.signups as number, messaged: r.messaged as number, makers: r.makers as number,
+    videos: r.videos as number, last_video_at: iso(r.last_video_at),
     ai_usd_30d: r.ai_usd_30d as number, team: r.team as boolean,
     flags: [...(r.signups >= 5 && (r.signups - r.messaged) * 2 > r.signups ? ["idle_friends"] : []), ...(r.team ? ["team"] : [])] }));
   const sum = (key: string) => accounts.reduce((n, r) => n + Number(r[key]), 0);
   const ai = sum("ai_usd_30d"), makers = sum("makers_30d");
+  const { rows: videos } = await db.query(`select v.*, u.name, c.code from creator_videos v join users u on u.id=v.creator
+    join creators c on c.user_id=v.creator where v.added_at >= $1::timestamptz - interval '14 days'
+    order by v.added_at desc,v.id desc limit 200`, [now]);
+  const recent_videos = videos.map(v => ({ id: String(v.id), creator: v.creator as string, name: v.name as string,
+    code: v.code as string, url: v.url as string, added_at: iso(v.added_at), rejected: !!v.rejected_at }));
   return { summary: { pending: pending.length, active: rows.filter(r => r.status === "approved" && r.active_until > now).length,
     ended: rows.filter(r => r.status === "approved" && r.active_until <= now).length, removed: rows.filter(r => r.status === "removed").length,
-    signups_30d: sum("signups_30d"), makers_30d: makers, ai_usd_30d: ai, usd_per_maker_30d: makers ? ai / makers : null }, pending, creators };
+    signups_30d: sum("signups_30d"), makers_30d: makers, ai_usd_30d: ai, usd_per_maker_30d: makers ? ai / makers : null }, pending, creators, recent_videos };
 }

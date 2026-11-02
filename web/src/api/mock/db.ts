@@ -67,6 +67,7 @@ export interface MockState {
   signedIn: boolean;
   creatorStatus?: CreatorStatus;
   creator?: CreatorMe;
+  creatorVideos?: Array<CreatorMe["videos"][number] & { creator: string }>;
   creatorReferred?: boolean;
   opsCreators?: OpsCreators;
   opsCreatorAccounts?: Record<string, CreatorMe>;

@@ -26,7 +26,7 @@
 //   scripts/ops.ts reward unblock <user>                      resume earning and paying (a write)
 //   scripts/ops.ts referrals [--days 30] [--user <id|name>]   referral grants, budget and review flags
 //   scripts/ops.ts creators                                creator applications, growth and AI cost
-//   scripts/ops.ts creator approve|decline|extend|remove      operator decisions (writes)
+//   scripts/ops.ts creator approve|decline|extend|remove|reject-video  operator decisions (writes)
 //   scripts/ops.ts reward code new <CODE> [--credits 50] [--uses 1000] [--days 14] [--note ...]
 //   scripts/ops.ts reward code list                         uses, expiry and disabled codes
 //   scripts/ops.ts reward code disable <CODE>                stop redemptions (a write)
@@ -288,16 +288,17 @@ const commands: Record<string, () => Promise<void> | void> = {
   async creators() {
     const result = await get("creators");
     if (asJson) return void console.log(JSON.stringify(result, null, 2));
-    kv(result.summary); table("pending creator applications", result.pending); table("creators", result.creators);
+    kv(result.summary); table("pending creator applications", result.pending); table("creators", result.creators); table("recent creator videos", result.recent_videos);
   },
   async creator() {
     const [action, user, ...extra] = rest;
-    if (!["approve", "decline", "remove", "extend"].includes(action) || !user
-      || (action === "extend" ? extra.length !== 1 : action !== "remove" && extra.length > 0))
-      die("usage: scripts/ops.ts creator approve <user> [--code CODE] | decline <user> [--reason not_about_camelbot|not_found|other] | extend <user> <days> | remove <user> [reason...]");
-    const result = await get("creators", { method: "POST", body: { action, user, author: author(),
+    if (!["approve", "decline", "remove", "extend", "reject-video"].includes(action) || !user
+      || (action === "extend" || action === "reject-video" ? extra.length !== 1 : action !== "remove" && extra.length > 0))
+      die("usage: scripts/ops.ts creator approve <user> [--code CODE] | decline <user> [--reason not_about_camelbot|not_found|other] | extend <user> <days> | remove <user> [reason...] | reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other]");
+    const result = await get("creators", { method: "POST", body: { action: action === "reject-video" ? "reject_video" : action, user, author: author(),
       ...(creatorCode !== undefined ? { code: creatorCode } : {}),
       ...(action === "extend" ? { days: Number(extra[0]) } : {}),
+      ...(action === "reject-video" ? { video: extra[0] } : {}),
       ...(action === "remove" ? { reason: extra.join(" ") } : creatorReason !== undefined ? { reason: creatorReason } : {}) } });
     return asJson ? console.log(JSON.stringify(result, null, 2)) : kv(result);
   },

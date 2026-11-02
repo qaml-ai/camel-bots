@@ -1,4 +1,4 @@
-import { mockCreatorMe, mockApplyCreator, mockOpsCreator } from "./creators";
+import { mockCreatorMe, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
 import { mockRewards, mockRedeemCode } from "./rewards";
 import { mockReferrals, mockReferralInvite, mockReferralsMode } from "./referrals";
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
@@ -353,6 +353,8 @@ export const mockApi: Api = {
   ops: mockOps(latency, state),
   async creatorMe() { await latency(); return mockCreatorMe(state); },
   async applyCreator(input) { await latency(); return mockApplyCreator(state, input); },
+  async addCreatorVideo(input) { await latency(); return mockAddCreatorVideo(state, input); },
+  async withdrawCreator() { await latency(); return mockWithdrawCreator(state); },
   async opsCreator(user, input) {
     await latency();
     if (!onTeam) throw new ApiError(403, "not_team", "Creator decisions are for the team only.");

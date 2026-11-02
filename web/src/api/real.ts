@@ -43,6 +43,8 @@ export const realApi: Api = {
   mode: "real",
   creatorMe: () => json(creatorMeSchema, "GET", "/api/creators/me"),
   applyCreator: (input) => json(creatorMeSchema, "POST", "/api/creators/apply", input),
+  addCreatorVideo: (input) => json(creatorMeSchema, "POST", "/api/creators/videos", input),
+  withdrawCreator: () => json(creatorMeSchema, "DELETE", "/api/creators/apply"),
   opsCreator: (user, input) => json(creatorMeSchema, "POST", `/api/ops/creators/${enc(user)}`, input),
   async paywallEvent(body) { await request("POST", "/api/me/paywall", body); },
   redeemCode: (code) => json(redeemedCodeSchema, "POST", "/api/rewards/redeem", { code }),

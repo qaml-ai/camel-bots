@@ -2,18 +2,19 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { api, type OpsCreatorAction, type OpsCreatorApplication, type OpsCreatorRow } from "@/api";
+import { api, type OpsCreatorAction, type OpsCreatorApplication, type OpsCreatorRow, type OpsCreatorVideo } from "@/api";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { count, money } from "@/lib/ops";
-import { DECLINE_REASONS, DECLINE_WORDS } from "@shared/creators";
+import { CREATORS, DECLINE_REASONS, DECLINE_WORDS, VIDEO_REASONS } from "@shared/creators";
 import { referralDate } from "@shared/referral-copy";
 import { Stat } from "./charts";
 import { Card, Empty, Figure, Hint, OPS_OPTIONS, Pill, opsKey } from "./parts";
 
 /**
- * Creators (docs/creators.md): who's waiting for an answer, with what they sent and how much they've used camelBot; then
- * every creator, what their code brought in and what their AI cost. The `creators` tool's rows; the buttons are
+ * Creators (docs/creators.md): who's waiting for an answer, with what they sent and how much they've used camelBot; the
+ * weekly videos, which count at once and get a look after; then every creator, what their code brought in and what
+ * their AI cost. The `creators` tool's rows; the buttons are
  * POST /api/ops/creators/:user, each an ops event with who pressed it. The links are what applicants typed: the site's
  * name shows beside each, and they open in a new tab with nothing passed on.
  */
@@ -82,6 +83,36 @@ function Application({ row }: { row: OpsCreatorApplication }) {
   );
 }
 
+/** A weekly video, counted when it was added: the team's look comes after, and not counting it pulls their date back. */
+function NewVideo({ row }: { row: OpsCreatorVideo }) {
+  const act = useAct();
+  return (
+    <li className="grid gap-2 py-3 first:pt-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+      <div className="grid min-w-0 gap-0.5">
+        <p className="flex flex-wrap items-baseline gap-x-2 text-sm font-semibold text-dc-strong">
+          <span className="min-w-0 wrap-anywhere">{row.name}</span>
+          <span className="text-xs font-normal text-muted-foreground">{row.code} · {day(row.added_at)}</span>
+        </p>
+        <Sent label="Video" url={row.url} />
+      </div>
+      {row.rejected ? (
+        <Pill tone="bad">Not counted</Pill>
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="sm" variant="grey" disabled={act.isPending}>Don't count<ChevronDown aria-hidden /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {VIDEO_REASONS.map((reason) => (
+              <DropdownMenuItem key={reason} onSelect={() => act.mutate({ user: row.creator, action: "reject_video", video: row.id, reason })}>{DECLINE_WORDS[reason]}</DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </li>
+  );
+}
+
 /** What their limits are doing now. */
 function Limits({ row }: { row: OpsCreatorRow }) {
   if (row.status === "removed") return <Pill tone="bad">Removed</Pill>;
@@ -106,10 +137,11 @@ function CreatorRow({ row }: { row: OpsCreatorRow }) {
       <td className={cell}>{count(row.messaged)}</td>
       <td className={cell}>{count(row.makers)}</td>
       <td className={cell}>{money(row.ai_usd_30d)}</td>
+      <td className="px-2 py-2 text-right whitespace-nowrap">{row.last_video_at ? day(row.last_video_at) : "None"}</td>
       <td className="py-2 pl-2 text-right whitespace-nowrap">
         {row.status === "removed" ? null : (
           <span className="inline-flex gap-1">
-            <Button size="sm" variant="grey" disabled={act.isPending} onClick={() => act.mutate({ user: row.id, action: "extend", days: 30 })}>+30 days</Button>
+            <Button size="sm" variant="grey" disabled={act.isPending} onClick={() => act.mutate({ user: row.id, action: "extend", days: CREATORS.weekDays })}>+{CREATORS.weekDays} days</Button>
             {sure ? (
               <Button size="sm" variant="destructive" disabled={act.isPending} onClick={() => act.mutate({ user: row.id, action: "remove" })}>Sure? It stops their code</Button>
             ) : (
@@ -138,14 +170,21 @@ export function CreatorsTab() {
           <Stat label="AI per new maker" sub="The number to watch">{s.usd_per_maker_30d === null ? "None yet" : money(s.usd_per_maker_30d)}</Stat>
         </div>
       ) : null}
-      <Card title="Applications" query={query} figure={data ? <Figure value={count(data.pending.length)}>waiting</Figure> : null} note="Is it a real video about camelBot? That's the whole question. No follower minimum. Approving starts 30 days of 5× free AI and sends a DM.">
+      <Card title="Applications" query={query} figure={data ? <Figure value={count(data.pending.length)}>waiting</Figure> : null} note={`Is it a real video about camelBot? That's the whole question. No follower minimum. Approving starts ${CREATORS.weekDays} days of 5× free AI and sends a DM.`}>
         {data?.pending.length ? (
           <ul className="divide-y divide-input">{data.pending.map((row) => <Application key={row.id} row={row} />)}</ul>
         ) : (
           <Empty>Nobody's waiting. Each new application emails the team.</Empty>
         )}
       </Card>
-      <Card title="Creators" query={query} figure={data ? <Figure value={count(data.creators.length)}>in all</Figure> : null} note="A new maker adds 30 days, up to 90 ahead. Limits end by themselves with none, and come back with the next one. Remove only for abuse.">
+      <Card title="New videos" query={query} figure={data ? <Figure value={count(data.recent_videos.length)}>in 14 days</Figure> : null} note={`Each counts as soon as it's added and keeps limits on ${CREATORS.weekDays} days. Is it a new video about camelBot? Not counting one pulls their date back and DMs them why.`}>
+        {data?.recent_videos.length ? (
+          <ul className="divide-y divide-input">{data.recent_videos.map((row) => <NewVideo key={row.id} row={row} />)}</ul>
+        ) : (
+          <Empty>No new videos in 14 days.</Empty>
+        )}
+      </Card>
+      <Card title="Creators" query={query} figure={data ? <Figure value={count(data.creators.length)}>in all</Figure> : null} note={`A video keeps limits on ${CREATORS.weekDays} days. Without a new one they end by themselves, and the next video turns them back on. Remove only for abuse.`}>
         {data?.creators.length ? (
           <>
             <div className="overflow-x-auto">
@@ -160,6 +199,7 @@ export function CreatorsTab() {
                     <th scope="col" className="px-2 py-1 text-right font-medium">Messaged</th>
                     <th scope="col" className="px-2 py-1 text-right font-medium">Made a bot</th>
                     <th scope="col" className="px-2 py-1 text-right font-medium">AI, 30 days</th>
+                    <th scope="col" className="px-2 py-1 text-right font-medium">Last video</th>
                     <th scope="col" className="py-1 pl-2"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>

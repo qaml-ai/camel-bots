@@ -11,10 +11,14 @@ vi.stubGlobal("window", { location: { host: "bots.test" } });
 
 const base: CreatorMe = {
   enabled: true, status: "offer", activeDays: 4, needDays: 3, live: true, code: null, link: null, socialUrl: null, videoUrl: null, appliedAt: null,
-  activeUntil: null, declineReason: null, suggestedCode: "ROWAN", stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: 875,
+  activeUntil: null, declineReason: null, suggestedCode: "ROWAN", videos: [], stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: 875,
 };
 const applied = { code: "SKY", socialUrl: "https://www.tiktok.com/@sky", videoUrl: "https://www.tiktok.com/@sky/video/1", appliedAt: "2026-11-01T00:00:00Z" };
-const live = { ...applied, link: "https://bots.camelai.com/r/SKY", activeUntil: "2026-12-20T12:00:00Z", stats: { views: 41, signups: 6, makers: 2 } };
+const videos = [
+  { id: "2", url: "https://www.tiktok.com/@sky/video/2", addedAt: "2026-11-08T09:00:00Z", rejected: true, reason: "not_new" as const },
+  { id: "1", url: applied.videoUrl, addedAt: "2026-11-02T09:00:00Z", rejected: false, reason: null },
+];
+const live = { ...applied, link: "https://bots.camelai.com/r/SKY", activeUntil: "2026-12-20T12:00:00Z", videos, stats: { views: 41, signups: 6, makers: 2 } };
 const html = (creator: CreatorMe) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(CreatorsView, { creator }))).replaceAll("&#x27;", "'");
 
 test("the offer has the numbers, how it works, ideas and the form", () => {
@@ -43,11 +47,13 @@ test("declined says why, and they can apply again with their profile and code ke
   expect(page).not.toContain(`value="${applied.videoUrl}"`);
 });
 
-test("pending shows what they sent, with no form", () => {
+test("pending shows what they sent, with no form, and lets them change or withdraw it", () => {
   const page = html({ ...base, ...applied, status: "pending" });
   expect(page).toContain(copy.pending.title);
   expect(page).toContain(applied.videoUrl);
   expect(page).not.toContain(copy.form.sponsored);
+  expect(page).toContain(copy.pending.change);
+  expect(page).toContain(copy.pending.withdraw);
 });
 
 test("a creator sees their date, code, link and numbers", () => {
@@ -55,8 +61,17 @@ test("a creator sees their date, code, link and numbers", () => {
   expect(page).toContain(copy.approved.lead("December 20"));
   expect(page).toContain(live.link);
   expect(page).toContain(">41<");
-  expect(page).toContain(copy.numbers.keep);
   expect(page).toContain("875");
+  expect(page).toContain(copy.code.line);
+});
+
+test("a creator adds this week's video and sees which ones counted", () => {
+  const page = html({ ...base, ...live, status: "approved" });
+  expect(page).toContain(copy.videos.title);
+  expect(page).toContain(copy.videos.add);
+  expect(page).toContain(applied.videoUrl);
+  expect(page).toContain(`${copy.videos.notCounted} That isn't a new video.`);
+  expect(page.indexOf(copy.videos.title)).toBeLessThan(page.indexOf(copy.code.title));
 });
 
 test("ended keeps the code and says what brings the limits back, without showing limits they no longer have", () => {
@@ -64,7 +79,7 @@ test("ended keeps the code and says what brings the limits back, without showing
   expect(page).toContain(copy.ended.title);
   expect(page).toContain(live.link);
   expect(page).not.toContain(copy.tiles[0].what);
-  expect(page).not.toContain(copy.numbers.keep);
+  expect(page).toContain(copy.videos.add);
 });
 
 test("removed has no code and no form", () => {

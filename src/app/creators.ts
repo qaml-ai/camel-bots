@@ -1,11 +1,11 @@
-/** Creator accounts (docs/creators.md): approvals, maker days, allowances and claimed-before-send DMs. */
+/** Creator accounts (docs/creators.md): approvals, weekly videos, allowances and claimed-before-send DMs. */
 import { transaction, type Db, type Sql } from "../db.ts";
 import { isSnowflake, snowflakeTime } from "../discord/api.ts";
 import { ApiError } from "../api/http.ts";
 import { FIRST_LIVE_SQL } from "../api/community-card.ts";
 import { clip } from "../ops/events.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { CREATORS, CREATOR_CODE, CREATOR_COPY, CREATOR_DAILY_CREDITS, DECLINE_REASONS, RESERVED_CREATOR_CODES, creatorCode, type CreatorStatus, type CreatorsMode, type DeclineReason } from "../shared/creators.ts";
+import { CREATORS, CREATOR_CODE, CREATOR_COPY, CREATOR_DAILY_CREDITS, DECLINE_REASONS, VIDEO_REASONS, RESERVED_CREATOR_CODES, creatorCode, creatorVideoKey, type CreatorStatus, type CreatorsMode, type DeclineReason, type VideoReason } from "../shared/creators.ts";
 import { CREATOR_ACTIVE_DAYS_SQL, CREATOR_QUALIFIES_SQL } from "./creator-sql.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import type { EndUserCredits } from "./credits.ts";
@@ -28,6 +28,8 @@ export async function creatorCodeTaken(sql: Sql | Db, code: string, user: string
 }
 const badCode = () => new ApiError(400, "bad_code", "Choose 3 to 20 letters and digits, without a reserved name.");
 const codeTaken = () => new ApiError(409, "code_taken", "That code is taken. Choose another.");
+const videoUsed = () => new ApiError(409, "video_used", "That video has already been added. Add a new one.");
+const creatorState = () => new ApiError(409, "creator_state", "That action is not available for this creator's current status.");
 const validateUrl = (value: string, kind: "social" | "video") => {
   try {
     const url = new URL(value);
@@ -53,6 +55,7 @@ export class Creators {
     const base = { enabled, status: "locked" as CreatorStatus, activeDays: account?.active_days ?? 0, needDays: CREATORS.minActiveDays,
       live: !!account?.first_live, code: null as string | null, link: null as string | null, socialUrl: null as string | null, videoUrl: null as string | null,
       appliedAt: null as string | null, activeUntil: null as string | null, declineReason: null as DeclineReason | null, suggestedCode: null as string | null,
+      videos: [] as Array<{ id: string; url: string; addedAt: string; rejected: boolean; reason: VideoReason | null }>,
       stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: CREATOR_DAILY_CREDITS };
     if (!enabled || !account) return base;
     const { rows: [row] } = await db.query(`select c.*,
@@ -62,15 +65,17 @@ export class Creators {
     const suggested = account.name.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 20);
     base.suggestedCode = validCreatorCode(suggested) && !await creatorCodeTaken(db, suggested) ? suggested : null;
     if (!row) return { ...base, status: base.live && base.activeDays >= CREATORS.minActiveDays ? "offer" as const : "locked" as const };
+    const { rows: videos } = await db.query("select * from creator_videos where creator=$1 order by added_at desc,id desc limit 10", [user]);
     return { ...base, status: (row.status === "approved" && row.active_until <= this.now() ? "ended" : row.status) as CreatorStatus,
       code: row.code as string, link: row.status === "approved" ? this.link(`/r/${row.code}`) : null,
       socialUrl: row.social_url as string, videoUrl: row.video_url as string, appliedAt: iso(row.applied_at), activeUntil: iso(row.active_until),
-      declineReason: row.decline_reason as DeclineReason | null, stats: { views: row.views as number, signups: row.signups as number, makers: row.makers as number } };
+      declineReason: row.decline_reason as DeclineReason | null, stats: { views: row.views as number, signups: row.signups as number, makers: row.makers as number },
+      videos: videos.map(v => ({ id: String(v.id), url: v.url as string, addedAt: v.added_at.toISOString() as string, rejected: !!v.rejected_at, reason: v.reject_reason as VideoReason | null })) };
   }
   async apply(user: string, input: CreatorInput) {
-    let name: string;
+    let application: { name: string; edited: boolean };
     try {
-      name = await transaction(this.options.db, async sql => {
+      application = await transaction(this.options.db, async sql => {
         await lockCreditCodes(sql);
         const { rows: [account] } = await sql.query(`select name, ${CREATOR_QUALIFIES_SQL} as qualifies from users where id = $1 for no key update`, [user]);
         const { rows: [row] } = await sql.query("select status from creators where user_id = $1 for update", [user]);
@@ -79,20 +84,68 @@ export class Creators {
           limitHit("creator_eligibility", null, user, CREATORS.minActiveDays);
           throw new ApiError(403, "not_eligible", `Publish a bot and use camelBot on ${CREATORS.minActiveDays} days to apply.`);
         }
-        if (row && row.status !== "declined") throw new ApiError(409, "already_applied", "You already have a creator application.");
+        if (row && row.status !== "declined" && row.status !== "pending") throw new ApiError(409, "already_applied", "You already have a creator application.");
         const social = validateUrl(input.socialUrl, "social"), video = validateUrl(input.videoUrl, "video"), code = creatorCode(input.code);
+        if ((await sql.query("select 1 from creator_videos where url_key=$1", [creatorVideoKey(video)])).rowCount) throw videoUsed();
         if (!validCreatorCode(code)) throw badCode();
         if (await creatorCodeTaken(sql, code, user)) throw codeTaken();
         if (!input.disclosure) throw new ApiError(400, "no_disclosure", "Agree to disclose that your video is sponsored.");
         await sql.query(`insert into creators(user_id,status,code,social_url,video_url,disclosure_agreed_at,applied_at)
           values($1,'pending',$2,$3,$4,$5,$5) on conflict(user_id) do update set status='pending', code=$2, social_url=$3,
-          video_url=$4, disclosure_agreed_at=$5, applied_at=$5, decided_at=null, decided_by=null, decline_reason=null, active_until=null`,
+          video_url=$4, disclosure_agreed_at=$5, applied_at=case when creators.status='pending' then creators.applied_at else $5 end,
+          decided_at=null, decided_by=null, decline_reason=null, active_until=null`,
         [user, code, social, video, this.now()]);
-        return account.name as string;
+        return { name: account.name as string, edited: row?.status === "pending" };
       });
     } catch (error) { if ((error as { code?: string }).code === "23505") throw codeTaken(); throw error; }
-    try { await this.options.onApplied?.({ id: user, name, socialUrl: input.socialUrl, videoUrl: input.videoUrl }); }
+    try { if (!application.edited) await this.options.onApplied?.({ id: user, name: application.name, socialUrl: input.socialUrl, videoUrl: input.videoUrl }); }
     catch (error) { console.error(JSON.stringify({ type: "creator_email_failed", owner: user, error: clip(error) })); }
+    return this.status(user);
+  }
+  async withdraw(user: string) {
+    const deleted = await this.options.db.query("delete from creators where user_id=$1 and status='pending' returning user_id", [user]);
+    if (!deleted.rowCount) throw creatorState();
+    return this.status(user);
+  }
+  async addVideo(user: string, value: string) {
+    await transaction(this.options.db, async sql => {
+      const { rows: [row] } = await sql.query("select * from creators where user_id=$1 for update", [user]);
+      if (!this.covered(user) || row?.status !== "approved") throw creatorState();
+      const url = validateUrl(value, "video"), now = this.now();
+      const inserted = await sql.query(`insert into creator_videos(creator,url,url_key,added_at) values($1,$2,$3,$4)
+        on conflict(url_key) do nothing returning id`, [user, url, creatorVideoKey(url), now]);
+      if (!inserted.rowCount) throw videoUsed();
+      await sql.query("update creators set active_until=greatest(active_until,$2) where user_id=$1", [user, new Date(now.getTime() + CREATORS.weekDays * DAY)]);
+    });
+    await this.reconcile(user);
+    return this.status(user);
+  }
+  async rejectVideo(user: string, input: { video: string; reason?: VideoReason; author: string }) {
+    const reason = input.reason ?? "other";
+    if (!VIDEO_REASONS.includes(reason)) throw new ApiError(400, "bad_reason", "Choose a listed video rejection reason.");
+    if (!/^[1-9]\d*$/.test(input.video ?? "") || BigInt(input.video) > 9223372036854775807n)
+      throw new ApiError(400, "bad_video", "Give a video id.");
+    const rejected = await transaction(this.options.db, async sql => {
+      const { rows: [creator] } = await sql.query("select * from creators where user_id=$1 for update", [user]);
+      const { rows: [video] } = await sql.query("select * from creator_videos where id=$1", [input.video]);
+      if (!video) throw new ApiError(404, "not_found", "Creator video not found.");
+      if (!creator || video.creator !== user || video.rejected_at) throw creatorState();
+      const now = this.now();
+      await sql.query("update creator_videos set rejected_at=$2,rejected_by=$3,reject_reason=$4 where id=$1", [input.video, now, input.author, reason]);
+      let until = creator.active_until;
+      if (creator.status === "approved") {
+        const { rows: [updated] } = await sql.query(`update creators set active_until=least(active_until,
+          coalesce((select max(added_at) + $2 * interval '1 day' from creator_videos where creator=$1 and rejected_at is null),$3))
+          where user_id=$1 returning active_until`, [user, CREATORS.weekDays, now]);
+        until = updated.active_until;
+      }
+      await sql.query("insert into ops_events(kind,subject,detail) values('creator_video_rejected',$1,$2)",
+        [user, { author: input.author, video: input.video, url: video.url, reason, activeUntil: iso(until) }]);
+      return { url: video.url as string, approved: creator.status === "approved" };
+    });
+    await this.reconcile(user);
+    // A removed creator has no limits to keep: the DM would ask them for a video that can't count.
+    if (rejected.approved) await this.dm(user, CREATOR_COPY.videoRejected(rejected.url, reason, this.link()));
     return this.status(user);
   }
   private async decide(user: string, action: "approve" | "decline" | "remove" | "extend", input: { author: string; code?: string; reason?: string; days?: number }) {
@@ -114,10 +167,12 @@ export class Creators {
         }
         if (action === "extend" && (!Number.isSafeInteger(input.days) || input.days! <= 0 || !Number.isFinite(now.getTime() + input.days! * DAY)))
           throw new ApiError(400, "bad_days", "Give a positive whole number of days.");
-        const until = action === "approve" ? new Date(now.getTime() + CREATORS.startDays * DAY)
+        const until = action === "approve" ? new Date(now.getTime() + CREATORS.weekDays * DAY)
           : action === "extend" ? new Date(Math.max(before.active_until?.getTime() ?? 0, now.getTime()) + input.days! * DAY) : null;
         if (until && !Number.isFinite(until.getTime())) throw new ApiError(400, "bad_days", "That date is too far ahead.");
         const status = action === "approve" || action === "extend" ? "approved" : action === "decline" ? "declined" : "removed";
+        if (action === "approve") await sql.query(`insert into creator_videos(creator,url,url_key,added_at) values($1,$2,$3,$4)
+          on conflict(url_key) do nothing`, [user, before.video_url, creatorVideoKey(before.video_url), now]);
         const { rows: [updated] } = await sql.query(`update creators set status=$2, code=$3, decided_at=case when $8 then decided_at else $4 end, decided_by=case when $8 then decided_by else $5 end, active_until=$6,
           decline_reason=$7 where user_id=$1 returning *`, [user, status, code, now, input.author, until, action === "decline" ? input.reason ?? "other" : null, action === "extend"]);
         await sql.query("insert into ops_events(kind,subject,detail) values($1,$2,$3)", [`creator_${action === "approve" ? "approved" : action === "decline" ? "declined" : action === "remove" ? "removed" : "extended"}`, user,
@@ -161,14 +216,8 @@ export class Creators {
         if (!creator || creator.status !== "approved" || !referral || referral.state === "void" || referral.claimed_at < creator.applied_at) return;
         const counted = isSnowflake(referral.friend) && referral.claimed_at.getTime() - snowflakeTime(referral.friend) >= CREATORS.makerAccountAgeDays * DAY;
         const now = this.now();
-        const inserted = await sql.query(`insert into creator_makers(friend,creator,counted,at) values($1,$2,$3,$4) on conflict do nothing returning friend`,
+        await sql.query(`insert into creator_makers(friend,creator,counted,at) values($1,$2,$3,$4) on conflict do nothing`,
           [referral.friend, creator.user_id, counted, now]);
-        if (!inserted.rowCount || !counted) return;
-        const ceiling = now.getTime() + CREATORS.maxDaysAhead * DAY;
-        const previous = creator.active_until?.getTime() ?? now.getTime();
-        const until = Math.max(previous, Math.min(Math.max(previous, now.getTime()) + CREATORS.daysPerMaker * DAY, ceiling));
-        if (until < Math.max(previous, now.getTime()) + CREATORS.daysPerMaker * DAY) limitHit("creator_days_ahead", null, creator.user_id, CREATORS.maxDaysAhead);
-        await sql.query("update creators set active_until=$2 where user_id=$1", [creator.user_id, new Date(until)]);
       });
     }
     const { rows } = await db.query("select user_id from creators where status='approved' or limits_on or limits_dirty order by user_id");
@@ -190,12 +239,10 @@ export class Creators {
         if (!row || row.status !== "approved") return [];
         const { rows: [account] } = await sql.query("select notify_referrals from users where id=$1", [user]);
         const now = this.now(), texts: string[] = [];
-        const makers = await sql.query("update creator_makers set notified_at=$2 where creator=$1 and notified_at is null returning counted", [user, now]);
-        if (makers.rows.some(m => m.counted)) texts.push(CREATOR_COPY.maker(row.active_until, this.link()));
         const kind = row.active_until <= now ? "ended" : row.active_until.getTime() - now.getTime() <= CREATORS.endingNoticeDays * DAY ? "ending" : null;
         if (kind && row[`${kind}_notified_for`]?.getTime() !== row.active_until.getTime()) {
           await sql.query(`update creators set ${kind}_notified_for=active_until where user_id=$1`, [user]);
-          texts.push(kind === "ended" ? CREATOR_COPY.ended(row.code, this.link()) : CREATOR_COPY.ending(row.active_until, row.code, this.link()));
+          texts.push(kind === "ended" ? CREATOR_COPY.ended(row.code, this.link()) : CREATOR_COPY.ending(row.active_until, this.link()));
         }
         return account?.notify_referrals ? texts : [];
       });
@@ -219,9 +266,10 @@ export class Creators {
   }
 }
 
-export function creatorAction(service: Creators, user: string, input: { action: "approve" | "decline" | "remove" | "extend"; code?: string; reason?: string; days?: number }, author: string) {
+export function creatorAction(service: Creators, user: string, input: { action: "approve" | "decline" | "remove" | "extend" | "reject_video"; code?: string; reason?: string; days?: number; video?: string }, author: string) {
   if (input.action === "approve") return service.approve(user, { code: input.code, author });
   if (input.action === "decline") return service.decline(user, { reason: input.reason as DeclineReason | undefined, author });
   if (input.action === "remove") return service.remove(user, { reason: input.reason, author });
+  if (input.action === "reject_video") return service.rejectVideo(user, { video: input.video!, reason: input.reason as VideoReason | undefined, author });
   return service.extend(user, { days: input.days!, author });
 }

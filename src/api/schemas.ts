@@ -1,4 +1,4 @@
-import { CREATOR_STATUSES, DECLINE_REASONS } from "../shared/creators.ts";
+import { CREATOR_STATUSES, DECLINE_REASONS, VIDEO_REASONS } from "../shared/creators.ts";
 import { z } from "zod";
 import { CREDIT_PRODUCTS, PAYWALL_ACTIONS, PAYWALL_TRIGGERS } from "../shared/paywall.ts";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
@@ -678,9 +678,11 @@ export const CreatorMe = z.object({
   enabled: z.boolean(), status: z.enum(CREATOR_STATUSES), activeDays: z.number().int(), needDays: z.number().int(), live: z.boolean(),
   code: z.string().nullable(), link: z.string().nullable(), socialUrl: z.string().nullable(), videoUrl: z.string().nullable(),
   appliedAt: z.string().nullable(), activeUntil: z.string().nullable(), declineReason: z.enum(DECLINE_REASONS).nullable(), suggestedCode: z.string().nullable(),
+  videos: z.array(z.object({ id: z.string(), url: z.string(), addedAt: z.string(), rejected: z.boolean(), reason: z.enum(VIDEO_REASONS).nullable() })),
   stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), dailyCredits: z.number().int(),
 }).meta({ id: "CreatorMe" });
 export const ApplyCreator = z.object({ socialUrl: z.string(), videoUrl: z.string(), code: z.string(), disclosure: z.boolean() }).meta({ id: "ApplyCreator" });
-export const OpsCreator = z.object({ action: z.enum(["approve", "decline", "remove", "extend"]), code: z.string().optional(),
+export const AddCreatorVideo = z.object({ url: z.string() }).meta({ id: "AddCreatorVideo" });
+export const OpsCreator = z.object({ action: z.enum(["approve", "decline", "remove", "extend", "reject_video"]), code: z.string().optional(), video: z.string().optional(),
   reason: z.string().max(1000).optional(), days: z.number().int().positive().optional(),
 }).meta({ id: "OpsCreator" });

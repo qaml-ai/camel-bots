@@ -1,7 +1,7 @@
-import { Check, Copy, ExternalLink, Lightbulb, Send, TrendingUp, Video } from "lucide-react";
+import { Check, Copy, ExternalLink, Lightbulb, Send, Ticket, TrendingUp, Video } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { ApiError, type CreatorMe } from "@/api";
-import { useApplyCreator, useCreatorMe } from "@/api/queries";
+import { useAddCreatorVideo, useApplyCreator, useCreatorMe, useWithdrawCreator } from "@/api/queries";
 import { Way } from "@/pages/free-credits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,11 +27,12 @@ export function CreatorsView({ creator }: { creator: CreatorMe }) {
   const { status } = creator;
   if (status === "locked") return <main className="p-6">{copy.locked}</main>;
   if (status === "removed") return <Page title={copy.removed.title} lead={copy.removed.line} />;
-  if (status === "pending") return <Page title={copy.pending.title} lead={copy.pending.lead}><Sent creator={creator} /></Page>;
+  if (status === "pending") return <Pending creator={creator} />;
   if (status === "approved" || status === "ended") {
     return (
       <Page title={copy[status].title} lead={status === "approved" ? copy.approved.lead(referralDate(creator.activeUntil!.slice(0, 10))) : copy.ended.lead}>
         {status === "approved" ? <Tiles /> : null}
+        <Videos creator={creator} />
         <YourCode code={creator.code!} link={creator.link!} />
         <Numbers creator={creator} />
         <Ideas code={creator.code!} />
@@ -109,19 +110,21 @@ function Ideas({ code }: { code: string }) {
 const FIELD = "grid gap-1";
 const refusedWords = (error: unknown) => (error instanceof ApiError ? copy.form.refused[error.code] : undefined) ?? copy.form.failed;
 
-function Apply({ creator }: { creator: CreatorMe }) {
+/** The form, to apply or, with onDone, to change an application still waiting: the same request either way. */
+function Apply({ creator, onDone }: { creator: CreatorMe; onDone?: () => void }) {
   const apply = useApplyCreator();
+  const editing = !!onDone;
   const [socialUrl, setSocial] = useState(creator.socialUrl ?? "");
-  const [videoUrl, setVideo] = useState("");
+  const [videoUrl, setVideo] = useState(editing ? creator.videoUrl ?? "" : "");
   const [code, setCode] = useState(creator.code ?? creator.suggestedCode ?? "");
-  const [disclosure, setDisclosure] = useState(false);
+  const [disclosure, setDisclosure] = useState(editing);
   const ready = socialUrl.trim() && videoUrl.trim() && code.length >= 3 && disclosure;
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (ready) apply.mutate({ socialUrl: socialUrl.trim(), videoUrl: videoUrl.trim(), code, disclosure });
+    if (ready) apply.mutate({ socialUrl: socialUrl.trim(), videoUrl: videoUrl.trim(), code, disclosure }, { onSuccess: onDone });
   };
   return (
-    <Way lead icon={Send} title={copy.form.title}>
+    <Way lead icon={Send} title={editing ? copy.pending.sent : copy.form.title}>
       <form onSubmit={submit} className="grid gap-3">
         <div className={FIELD}>
           <Label htmlFor="creator-profile">{copy.form.profile}</Label>
@@ -151,7 +154,10 @@ function Apply({ creator }: { creator: CreatorMe }) {
           <span>{copy.form.sponsored}</span>
         </label>
         {apply.error ? <p role="alert" className="text-dc-red-text">{refusedWords(apply.error)}</p> : null}
-        <Button type="submit" variant="blurple" disabled={!ready || apply.isPending} className="justify-self-start">{apply.isPending ? copy.form.sending : copy.form.send}</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="blurple" disabled={!ready || apply.isPending}>{apply.isPending ? copy.form.sending : editing ? copy.pending.save : copy.form.send}</Button>
+          {editing ? <Button type="button" variant="grey" onClick={onDone}>{copy.pending.cancel}</Button> : null}
+        </div>
       </form>
     </Way>
   );
@@ -166,12 +172,67 @@ function SentLink({ label, url }: { label: string; url: string }) {
   );
 }
 
-function Sent({ creator }: { creator: CreatorMe }) {
+/** An application waiting for the team: what they sent, which they can change or take back until someone decides. */
+function Pending({ creator }: { creator: CreatorMe }) {
+  const [editing, setEditing] = useState(false);
+  const withdraw = useWithdrawCreator();
+  if (editing) return <Page title={copy.pending.editTitle} lead={copy.pending.lead}><Apply creator={creator} onDone={() => setEditing(false)} /></Page>;
   return (
-    <Way icon={Video} title={copy.pending.sent}>
-      {creator.videoUrl ? <SentLink label={copy.pending.video} url={creator.videoUrl} /> : null}
-      {creator.socialUrl ? <SentLink label={copy.pending.profile} url={creator.socialUrl} /> : null}
-      {creator.code ? <p className="grid gap-0.5"><span className="text-muted-foreground">{copy.pending.code}</span><span className="font-semibold">{creator.code}</span></p> : null}
+    <Page title={copy.pending.title} lead={copy.pending.lead}>
+      <Way icon={Video} title={copy.pending.sent}>
+        {creator.videoUrl ? <SentLink label={copy.pending.video} url={creator.videoUrl} /> : null}
+        {creator.socialUrl ? <SentLink label={copy.pending.profile} url={creator.socialUrl} /> : null}
+        {creator.code ? <p className="grid gap-0.5"><span className="text-muted-foreground">{copy.pending.code}</span><span className="font-semibold">{creator.code}</span></p> : null}
+        <div className="flex flex-wrap gap-2 pt-1">
+          <Button type="button" variant="grey" onClick={() => { withdraw.reset(); setEditing(true); }}>{copy.pending.change}</Button>
+          <Button type="button" variant="grey" disabled={withdraw.isPending} onClick={() => withdraw.mutate()}>{withdraw.isPending ? copy.pending.withdrawing : copy.pending.withdraw}</Button>
+        </div>
+        {withdraw.error ? <p role="alert" className="text-dc-red-text">{copy.pending.withdrawFailed}</p> : null}
+      </Way>
+    </Page>
+  );
+}
+
+/** The weekly part: add this week's video, and see which ones counted. */
+function Videos({ creator }: { creator: CreatorMe }) {
+  const add = useAddCreatorVideo();
+  const [url, setUrl] = useState("");
+  const words = copy.videos;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (url.trim()) add.mutate({ url: url.trim() }, { onSuccess: () => setUrl("") });
+  };
+  const refused = add.error instanceof ApiError ? words.refused[add.error.code] : undefined;
+  return (
+    <Way lead icon={Video} title={words.title}>
+      <p>{words.line}</p>
+      <form onSubmit={submit} className="flex gap-2 max-sm:flex-col">
+        <Input
+          type="url"
+          inputMode="url"
+          autoComplete="off"
+          aria-label={words.label}
+          placeholder={words.hint}
+          value={url}
+          onChange={(event) => { setUrl(event.target.value); add.reset(); }}
+          className="min-w-0 flex-1"
+        />
+        <Button type="submit" variant="blurple" disabled={!url.trim() || add.isPending}>{add.isPending ? words.adding : words.add}</Button>
+      </form>
+      {add.error ? <p role="alert" className="text-dc-red-text">{refused ?? words.failed}</p> : null}
+      {creator.videos.length ? (
+        <ul className="divide-y divide-input">
+          {creator.videos.map((video) => (
+            <li key={video.id} className="grid gap-0.5 py-2">
+              <a href={video.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 wrap-anywhere text-dc-link hover:underline">{video.url}<ExternalLink aria-hidden className="size-3 flex-none" /></a>
+              <span className="text-muted-foreground">
+                {referralDate(video.addedAt.slice(0, 10))}
+                {video.rejected ? ` · ${words.notCounted} ${DECLINE_WORDS[video.reason ?? "other"]}` : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </Way>
   );
 }
@@ -202,7 +263,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
 
 function YourCode({ code, link }: { code: string; link: string }) {
   return (
-    <Way lead icon={Video} title={copy.code.title}>
+    <Way icon={Ticket} title={copy.code.title}>
       <p className="text-2xl leading-8 font-semibold tracking-wide wrap-anywhere text-dc-strong">{code}</p>
       <p className="wrap-anywhere text-dc-text">{link}</p>
       <p>{copy.code.line}</p>
@@ -230,8 +291,6 @@ function Numbers({ creator }: { creator: CreatorMe }) {
           </div>
         ))}
       </dl>
-      {/* Ended: the page's first line already says what brings the limits back. */}
-      {creator.status === "approved" ? <p>{copy.numbers.keep}</p> : null}
       <p className="text-muted-foreground">{copy.numbers.invites}</p>
     </Way>
   );

@@ -23,7 +23,18 @@ create table creator_makers (
   friend text primary key references users(id) on delete cascade,
   creator text not null references users(id) on delete cascade,
   counted boolean not null,
-  at timestamptz not null default now(),
-  notified_at timestamptz
+  at timestamptz not null default now()
 );
 create index creator_makers_creator on creator_makers(creator);
+
+create table creator_videos (
+  id bigserial primary key,
+  creator text not null references users(id) on delete cascade,
+  url text not null,
+  url_key text not null unique,
+  added_at timestamptz not null default now(),
+  rejected_at timestamptz,
+  rejected_by text,
+  reject_reason text
+);
+create index creator_videos_creator on creator_videos(creator, added_at desc);

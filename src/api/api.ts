@@ -206,6 +206,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const referralLookups = new ClientLimit(30);
   /** Code attempts, per signed-in user per minute. */
   const creatorApplications = new ClientLimit(10);
+  const creatorVideos = new ClientLimit(10);
   const rewardRedemptions = new ClientLimit(10);
   /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
   const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT);
@@ -767,6 +768,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.CreatorMe, config.creators ? await config.creators.status(user.id) : {
       enabled: false, status: "locked", activeDays: 0, needDays: CREATORS.minActiveDays, live: false,
       code: null, link: null, socialUrl: null, videoUrl: null, appliedAt: null, activeUntil: null, declineReason: null, suggestedCode: null,
+      videos: [],
       stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: CREATOR_DAILY_CREDITS,
     });
   });
@@ -778,6 +780,20 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
     if (!config.creators) throw new ApiError(403, "not_eligible", "Creator applications are not available.");
     return ok(S.CreatorMe, await config.creators.apply(user.id, await body(request, S.ApplyCreator)));
+  });
+  route("DELETE", "/api/creators/apply", async (_request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!config.creators) throw new ApiError(409, "creator_state", "You have no pending creator application.");
+    return ok(S.CreatorMe, await config.creators.withdraw(user.id));
+  });
+  route("POST", "/api/creators/videos", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!creatorVideos.take(user.id)) {
+      limitHit("creator_videos", null, user.id, 10);
+      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    }
+    if (!config.creators) throw new ApiError(409, "creator_state", "You need an approved creator account to add videos.");
+    return ok(S.CreatorMe, await config.creators.addVideo(user.id, (await body(request, S.AddCreatorVideo)).url));
   });
   route("POST", "/api/ops/creators/:user", async (request, params, context) => {
     teamMember(context);
@@ -1375,9 +1391,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
-  { method: "GET", path: "/api/creators/me", summary: "Creator eligibility, application, limits and growth", response: S.CreatorMe },
-  { method: "POST", path: "/api/creators/apply", summary: "Apply for a creator account; 10 attempts per user per minute", body: S.ApplyCreator, response: S.CreatorMe },
-  { method: "POST", path: "/api/ops/creators/{user}", summary: "Team-only creator decision or extension", body: S.OpsCreator, response: S.CreatorMe },
+  { method: "GET", path: "/api/creators/me", summary: "Creator eligibility, application, limits, growth and 10 newest videos", response: S.CreatorMe },
+  { method: "POST", path: "/api/creators/apply", summary: "Apply for a creator account or edit a pending application; 10 attempts per user per minute", body: S.ApplyCreator, response: S.CreatorMe },
+  { method: "DELETE", path: "/api/creators/apply", summary: "Withdraw a pending creator application", response: S.CreatorMe },
+  { method: "POST", path: "/api/creators/videos", summary: "Add a new creator video for a week of higher limits; videos do not stack; 10 attempts per user per minute", body: S.AddCreatorVideo, response: S.CreatorMe },
+  { method: "POST", path: "/api/ops/creators/{user}", summary: "Team-only creator decision, extension or video rejection (reject_video with video id and optional reason)", body: S.OpsCreator, response: S.CreatorMe },
   { method: "POST", path: "/api/rewards/redeem", summary: "Redeem a free-credit code; 10 attempts per signed-in user per minute", body: S.RedeemCode, response: S.RedeemedCode },
   { method: "GET", path: "/api/rewards", summary: "The signed-in user’s paid and waiting earned credits, monthly counts and recent servers", response: S.Rewards },
   { method: "GET", path: "/api/referrals", summary: "The signed-in user's referral link, counts and display names", response: S.Referrals },

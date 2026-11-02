@@ -225,8 +225,23 @@ export function useCreatorMe(wanted = true) {
   return useQuery({ queryKey: ["creator", me.data?.id], queryFn: () => api.creatorMe(), enabled: !!me.data && wanted, staleTime: 30_000 });
 }
 export function useApplyCreator() {
-  const client = useQueryClient();
-  return useMutation({ mutationFn: (input: import("./types").ApplyCreator) => api.applyCreator(input), onSuccess: async () => {
-    await Promise.all([client.invalidateQueries({ queryKey: keys.me }), client.invalidateQueries({ queryKey: ["creator"] })]);
+  const client = useQueryClient(), me = useMe();
+  return useMutation({ mutationFn: (input: import("./types").ApplyCreator) => api.applyCreator(input), onSuccess: async result => {
+    client.setQueryData(["creator", me.data?.id], result);
+    await client.invalidateQueries({ queryKey: keys.me });
+  } });
+}
+export function useAddCreatorVideo() {
+  const client = useQueryClient(), me = useMe();
+  return useMutation({ mutationFn: (input: import("./types").AddCreatorVideo) => api.addCreatorVideo(input), onSuccess: async result => {
+    client.setQueryData(["creator", me.data?.id], result);
+    await client.invalidateQueries({ queryKey: keys.me });
+  } });
+}
+export function useWithdrawCreator() {
+  const client = useQueryClient(), me = useMe();
+  return useMutation({ mutationFn: () => api.withdrawCreator(), onSuccess: async result => {
+    client.setQueryData(["creator", me.data?.id], result);
+    await client.invalidateQueries({ queryKey: keys.me });
   } });
 }

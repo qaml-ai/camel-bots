@@ -8,7 +8,7 @@
   "paths": {
     "/api/creators/me": {
       "get": {
-        "summary": "Creator eligibility, application, limits and growth",
+        "summary": "Creator eligibility, application, limits, growth and 10 newest videos",
         "operationId": "getApiCreatorsMe",
         "responses": {
           "200": {
@@ -36,7 +36,7 @@
     },
     "/api/creators/apply": {
       "post": {
-        "summary": "Apply for a creator account; 10 attempts per user per minute",
+        "summary": "Apply for a creator account or edit a pending application; 10 attempts per user per minute",
         "operationId": "postApiCreatorsApply",
         "requestBody": {
           "required": true,
@@ -70,11 +70,75 @@
             }
           }
         }
+      },
+      "delete": {
+        "summary": "Withdraw a pending creator application",
+        "operationId": "deleteApiCreatorsApply",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorMe"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/creators/videos": {
+      "post": {
+        "summary": "Add a new creator video for a week of higher limits; videos do not stack; 10 attempts per user per minute",
+        "operationId": "postApiCreatorsVideos",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddCreatorVideo"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorMe"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/ops/creators/{user}": {
       "post": {
-        "summary": "Team-only creator decision or extension",
+        "summary": "Team-only creator decision, extension or video rejection (reject_video with video id and optional reason)",
         "operationId": "postApiOpsCreatorsBy_user",
         "parameters": [
           {
@@ -8939,6 +9003,43 @@
             "nullable": true,
             "type": "string"
           },
+          "videos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "addedAt": {
+                  "type": "string"
+                },
+                "rejected": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "nullable": true,
+                  "type": "string",
+                  "enum": [
+                    "not_about_camelbot",
+                    "not_found",
+                    "other",
+                    "not_new"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "url",
+                "addedAt",
+                "rejected",
+                "reason"
+              ]
+            }
+          },
           "stats": {
             "type": "object",
             "properties": {
@@ -8984,6 +9085,7 @@
           "activeUntil",
           "declineReason",
           "suggestedCode",
+          "videos",
           "stats",
           "dailyCredits"
         ]
@@ -9011,6 +9113,17 @@
           "disclosure"
         ]
       },
+      "AddCreatorVideo": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
       "OpsCreator": {
         "type": "object",
         "properties": {
@@ -9020,10 +9133,14 @@
               "approve",
               "decline",
               "remove",
-              "extend"
+              "extend",
+              "reject_video"
             ]
           },
           "code": {
+            "type": "string"
+          },
+          "video": {
             "type": "string"
           },
           "reason": {

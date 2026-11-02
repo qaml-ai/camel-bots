@@ -11,7 +11,7 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
 - [README.md](README.md): running a node locally, every environment variable.
 - [PLAN.md](PLAN.md): the design and milestones.
 - [docs/referrals.md](docs/referrals.md): referral claims, rewards, review signals and rollout.
-- [docs/creators.md](docs/creators.md): creator applications, limits, maker days, codes and operations.
+- [docs/creators.md](docs/creators.md): creator applications, limits, weekly videos, codes and operations.
 - [docs/rewards.md](docs/rewards.md): earned credits for people and servers, caps, budget, notices and reports.
 - [docs/ci.md](docs/ci.md): CI, deploys, what to do when main is red, the flaky tests fixed so far.
 - [docs/bot-authoring.md](docs/bot-authoring.md): what bots can do (`ctx`), as bot authors see it;
@@ -99,12 +99,12 @@ npm test                    # every tests/*.test.ts, four files at a time; prefe
 - **Production changes go through a human**: Terraform only via `infra/apply.sh` (guarded plan, typed confirmation),
   run by the operator. A merge to main deploys by itself once CI passes ([docs/ci.md](docs/ci.md)), so main is
   production: test before merging.
-- **The ops CLI is read-only except twelve commands**: `scripts/ops.ts reply` (reaches a user), `budget <user> <usd>`
+- **The ops CLI is read-only except thirteen commands**: `scripts/ops.ts reply` (reaches a user), `budget <user> <usd>`
   (changes their spend), `referral void <friend> [reason...]` (removes referral credits), `reward block <user> [reason...]`
   and `reward unblock <user>` (stop/resume earned credits), `reward code new <CODE> [options]` (creates free-credit codes),
   and `reward code disable <CODE>` (stops redemptions), `creator approve <user> [--code CODE]`,
   `creator decline <user> [--reason not_about_camelbot|not_found|other]`, `creator extend <user> <days>`,
-  `creator remove <user> [reason...]` (creator decisions and limits), and `definitions --apply` (deletes unused agent definitions). Run those only with the
+  `creator remove <user> [reason...]`, `creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other]` (creator decisions and limits), and `definitions --apply` (deletes unused agent definitions). Run those only with the
   operator's own words, when they ask.
 - **New limits**: default to none. Ship one only for an observed problem or real platform risk, with `limitHit`, words saying what to do next, and a way past it or why there is none ([rule](docs/operations/README.md#budgets-and-limits)).
 - Code and docs in this repo are written plainly: short sentences, the facts and the numbers, no marketing. Match the

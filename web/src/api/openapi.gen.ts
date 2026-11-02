@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Creator eligibility, application, limits and growth */
+        /** Creator eligibility, application, limits, growth and 10 newest videos */
         get: operations["getApiCreatorsMe"];
         put?: never;
         post?: never;
@@ -30,8 +30,26 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Apply for a creator account; 10 attempts per user per minute */
+        /** Apply for a creator account or edit a pending application; 10 attempts per user per minute */
         post: operations["postApiCreatorsApply"];
+        /** Withdraw a pending creator application */
+        delete: operations["deleteApiCreatorsApply"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/creators/videos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a new creator video for a week of higher limits; videos do not stack; 10 attempts per user per minute */
+        post: operations["postApiCreatorsVideos"];
         delete?: never;
         options?: never;
         head?: never;
@@ -47,7 +65,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Team-only creator decision or extension */
+        /** Team-only creator decision, extension or video rejection (reject_video with video id and optional reason) */
         post: operations["postApiOpsCreatorsBy_user"];
         delete?: never;
         options?: never;
@@ -2890,6 +2908,14 @@ export interface components {
             /** @enum {string|null} */
             declineReason: "not_about_camelbot" | "not_found" | "other" | null;
             suggestedCode: string | null;
+            videos: {
+                id: string;
+                url: string;
+                addedAt: string;
+                rejected: boolean;
+                /** @enum {string|null} */
+                reason: "not_about_camelbot" | "not_found" | "other" | "not_new" | null;
+            }[];
             stats: {
                 views: number;
                 signups: number;
@@ -2903,10 +2929,14 @@ export interface components {
             code: string;
             disclosure: boolean;
         };
+        AddCreatorVideo: {
+            url: string;
+        };
         OpsCreator: {
             /** @enum {string} */
-            action: "approve" | "decline" | "remove" | "extend";
+            action: "approve" | "decline" | "remove" | "extend" | "reject_video";
             code?: string;
+            video?: string;
             reason?: string;
             days?: number;
         };
@@ -2958,6 +2988,68 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ApplyCreator"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatorMe"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiCreatorsApply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatorMe"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiCreatorsVideos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddCreatorVideo"];
             };
         };
         responses: {

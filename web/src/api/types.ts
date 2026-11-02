@@ -1,4 +1,4 @@
-import { CREATOR_STATUSES, DECLINE_REASONS } from "@shared/creators";
+import { CREATOR_STATUSES, DECLINE_REASONS, VIDEO_REASONS } from "@shared/creators";
 import { z } from "zod";
 import { DEFAULT_VOICE, type VoiceCharacter } from "@shared/voices";
 import { ANNOUNCEMENTS, type Announcement } from "@shared/announcements";
@@ -1267,19 +1267,24 @@ export const creatorMeSchema = z.object({
   enabled: z.boolean(), status: z.enum(CREATOR_STATUSES), activeDays: z.number().int(), needDays: z.number().int(), live: z.boolean(),
   code: z.string().nullable(), link: z.string().nullable(), socialUrl: z.string().nullable(), videoUrl: z.string().nullable(),
   appliedAt: z.string().nullable(), activeUntil: z.string().nullable(), declineReason: z.enum(DECLINE_REASONS).nullable(), suggestedCode: z.string().nullable(),
+  videos: z.array(z.object({ id: z.string(), url: z.string(), addedAt: z.string(), rejected: z.boolean(), reason: z.enum(VIDEO_REASONS).nullable() })),
   stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), dailyCredits: z.number().int(),
 });
 export type CreatorMe = z.infer<typeof creatorMeSchema>;
 export interface ApplyCreator { socialUrl: string; videoUrl: string; code: string; disclosure: boolean }
-export interface OpsCreator { action: "approve" | "decline" | "remove" | "extend"; code?: string; reason?: string; days?: number }
+export interface AddCreatorVideo { url: string }
+export interface OpsCreator { action: "approve" | "decline" | "remove" | "extend" | "reject_video"; code?: string; reason?: string; days?: number; video?: string }
 export const opsCreatorsSchema = z.object({
   summary: z.object({ pending: z.number(), active: z.number(), ended: z.number(), removed: z.number(), signups_30d: z.number(), makers_30d: z.number(), ai_usd_30d: z.number(), usd_per_maker_30d: z.number().nullable() }),
   pending: z.array(z.object({ id: z.string(), name: z.string(), applied_at: z.string(), code: z.string(), social_url: z.string(), video_url: z.string(), joined: z.string(),
     active_days: z.number(), live_bots: z.number(), people_reached_7d: z.number(), discord_account_days: z.number().nullable(), team: z.boolean() })),
   creators: z.array(z.object({ id: z.string(), name: z.string(), status: z.string(), code: z.string(), approved_at: at, active_until: at, limits_on: z.boolean(),
+    videos: z.number(), last_video_at: at,
     views: z.number(), signups: z.number(), messaged: z.number(), makers: z.number(), ai_usd_30d: z.number(), flags: z.array(z.string()), team: z.boolean() })),
+  recent_videos: z.array(z.object({ id: z.string(), creator: z.string(), name: z.string(), code: z.string(), url: z.string(), added_at: z.string(), rejected: z.boolean() })),
 });
 export type OpsCreators = z.infer<typeof opsCreatorsSchema>;
 export type OpsCreatorAction = OpsCreator;
 export type OpsCreatorApplication = OpsCreators["pending"][number];
 export type OpsCreatorRow = OpsCreators["creators"][number];
+export type OpsCreatorVideo = OpsCreators["recent_videos"][number];
