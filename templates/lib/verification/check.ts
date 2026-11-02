@@ -83,6 +83,9 @@ export async function press(event: InteractionEvent, ctx: Ctx, core: Verificatio
     await ctx.reply(privately(TEXT.notSetUp));
     return;
   }
+  // They found the panel and pressed it, so the daily safety check's worry (new people can't see #verify) is over:
+  // its problem comes off /settings, as the spec says the next press does.
+  await core.problem(event.guild!, "safety", null);
   try {
     const answer = await answerPress(flow);
     if (answer) await show(flow, answer);

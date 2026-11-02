@@ -303,6 +303,8 @@ async function safetyCheck(ctx: Ctx, core: VerificationCore, guild: string): Pro
   if (growth < SAFETY_GROWTH || pressed > 0 || server.warned_at) return;
   const text = TEXT.grew(growth, SAFETY_DAYS, server.panel_channel ? channelMention(server.panel_channel) : "#verify");
   await core.problem(guild, "safety", text);
-  await core.post({ guild, channel: settings.staffChannel, purpose: "safety" }, text);
+  // The problem's own purpose: a post that succeeds clears the problem of its purpose, and this one must stay on
+  // /settings until somebody presses Verify.
+  await core.post({ guild, channel: settings.staffChannel, purpose: "safety-notice" }, text);
   await saveServer(ctx, guild, { warned_at: now });
 }
