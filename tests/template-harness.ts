@@ -111,7 +111,10 @@ export async function checkBotClean(files: Record<string, string>, options: { po
 /** camel-builder's `check` of a bot's files: bundle and load (the manifest's checks), typecheck, then draft-lint. */
 export async function checkBot(files: Record<string, string>, options: { pool: CodeExecutor; builds?: Builds }): Promise<Checked> {
   const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
-  const builds = options.builds ?? new Builds({ workers: 1 });
+  // The product's own 15 s stop is what a bot's owner waits for, and it is worth keeping locally. On CI four test files
+  // share a runner, and there a 15 s typecheck is the machine, not the template: the stop is raised so the assertion
+  // below fails on code that is slow, not on a runner that is busy.
+  const builds = options.builds ?? new Builds({ workers: 1, ...(process.env.CI ? { wallMs: 60_000 } : {}) });
   const problems: string[] = [];
   let bundled: Awaited<ReturnType<typeof bundleBot>> | undefined;
   try {
