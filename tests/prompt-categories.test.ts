@@ -231,7 +231,9 @@ test("the samples read shows an idea's words, and records that it did", async ()
   assert.equal(answered.ideas.length, 1);
   assert.equal(answered.ideas[0].prompt, "a moderation bot that bans spammers");
   assert.equal(answered.ideas[0].slug, "moderation");
-  const { rows } = await db.query("select subject, detail from ops_events where kind = 'ops_content_read'");
+  // The job's own content-read row is fire-and-forget (void opsEvent), so it can land after the delete above: ask only
+  // for the samples read this test is about.
+  const { rows } = await db.query("select subject, detail from ops_events where kind = 'ops_content_read' and detail->>'kind' = 'prompt_samples'");
   assert.deepEqual(rows, [{ subject: null, detail: { kind: "prompt_samples", count: 1, reason: "reading what people ask for" } }]);
   assert.equal((await ask("prompt_samples?limit=0"))!.status, 400);
   assert.equal((await ask("prompt_samples?limit=101"))!.status, 400);

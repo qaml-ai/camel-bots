@@ -105,13 +105,16 @@ export interface Checked {
 export async function checkBotClean(files: Record<string, string>, options: { pool: CodeExecutor; builds?: Builds }): Promise<Checked> {
   const deadlineOnly = (problems: string[]) => problems.length > 0 && problems.every(problem => /It ran past \d+ s:/.test(problem));
   const first = await checkBot(files, options);
-  return deadlineOnly(first.problems) ? checkBot(files, options) : first;
+  // A second look with more room: the product stops at 15 s, but four test files share a CI runner and there a 15 s
+  // typecheck is the machine, not the template. Only a deadline-only result is retried, and it stays fast when the
+  // machine is quiet, so a suite that assembles every entry does not spend a minute on each.
+  return deadlineOnly(first.problems) ? checkBot(files, { ...options, wallMs: 60_000 }) : first;
 }
 
 /** camel-builder's `check` of a bot's files: bundle and load (the manifest's checks), typecheck, then draft-lint. */
-export async function checkBot(files: Record<string, string>, options: { pool: CodeExecutor; builds?: Builds }): Promise<Checked> {
+export async function checkBot(files: Record<string, string>, options: { pool: CodeExecutor; builds?: Builds; wallMs?: number }): Promise<Checked> {
   const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
-  const builds = options.builds ?? new Builds({ workers: 1 });
+  const builds = options.builds ?? new Builds({ workers: 1, ...(options.wallMs ? { wallMs: options.wallMs } : {}) });
   const problems: string[] = [];
   let bundled: Awaited<ReturnType<typeof bundleBot>> | undefined;
   try {
@@ -144,8 +147,11 @@ export async function checkBot(files: Record<string, string>, options: { pool: C
  * template measured 4.2 s and 4.5 s in two runs against the old 4 s limit (2026-11-01), which is the runner, not the
  * template. What these catch is a template that got many times slower, not the last few hundred ms.
  */
-export const TYPECHECK_WARM_MS = 6_000;
-export const TYPECHECK_COLD_MS = 12_000;
+// Three times as much on CI: four test files share a runner there, and the same template measured 4.2 s against a 4 s
+// limit on 2026-11-01. What these catch is a template that got many times slower, not a busy machine.
+const CI_SLACK = process.env.CI ? 3 : 1;
+export const TYPECHECK_WARM_MS = 6_000 * CI_SLACK;
+export const TYPECHECK_COLD_MS = 12_000 * CI_SLACK;
 
 /** One `ctx.agent(key, name).send(text, options)`: which agent, the conversation's key, the turn's id. */
 export interface AgentSend { name: string | null; key: string; text: string; options: AgentSendOptions; turn: string }

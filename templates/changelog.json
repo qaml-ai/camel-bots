@@ -212,6 +212,50 @@
       ],
       "data": false,
       "summary": "The moderation safety card loses \"Send them support\": the canned reply with a helpline link is gone, and a person at risk hears nothing from the bot."
+    },
+    {
+      "version": 14,
+      "kind": "normal",
+      "files": [
+        "lib/core/events.ts",
+        "lib/core/index.ts",
+        "lib/verification/README.md",
+        "lib/verification/challenge.ts",
+        "lib/verification/channels.ts",
+        "lib/verification/check.ts",
+        "lib/verification/config.ts",
+        "lib/verification/gate.ts",
+        "lib/verification/index.ts",
+        "lib/verification/join.ts",
+        "lib/verification/link.ts",
+        "lib/verification/raid.ts",
+        "lib/verification/review.ts",
+        "lib/verification/roblox.ts",
+        "lib/verification/settings.ts",
+        "lib/verification/setup.ts",
+        "lib/verification/store.ts",
+        "lib/verification/views.ts"
+      ],
+      "data": false,
+      "summary": "The verification module gives new members a role after a tap, a button press or a typed answer, with staff review, raid modes and optional channel hiding, and stays unoffered until its review passes."
+    },
+    {
+      "version": 15,
+      "kind": "normal",
+      "files": [
+        "lib/verification/README.md",
+        "lib/verification/challenge.ts",
+        "lib/verification/channels.ts",
+        "lib/verification/check.ts",
+        "lib/verification/config.ts",
+        "lib/verification/index.ts",
+        "lib/verification/join.ts",
+        "lib/verification/kicks.ts",
+        "lib/verification/setup.ts",
+        "lib/verification/store.ts"
+      ],
+      "data": false,
+      "summary": "The verification module now offers itself to the builder: its critic's four blockers are fixed, so a raid that starts while cards are out stops them, a refused answer no longer passes, a role taken by hand is not handed back on one tap, and a second setup run keeps the first started_at."
     }
   ]
 }

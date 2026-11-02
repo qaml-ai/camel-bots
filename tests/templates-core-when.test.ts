@@ -243,13 +243,16 @@ test("wrong input gets a plain message: can't tell, past (with what was likely m
   assert.deepEqual(error("every 30 minutes"), { error: "often", text: "It can repeat once an hour at most." });
 });
 
+// CPU time, not wall time: this asserts the parser is cheap, and a CI runner running three other test files at once
+// turned a 300 ms parse into two seconds of wall clock without the code being any slower (2026-11-02).
 test("cheap on CPU: a thousand readings in well under a second", () => {
-  const started = performance.now();
+  const cpu = process.cpuUsage();
   const texts = ["every mon and thu 7pm", "tomorrow 9am", "in 2 hours", "sat 2-5pm", "9am london", "nov 15 7pm for 3h", "every 2 weeks fri 8pm", "monthly 15th"];
   for (let i = 0; i < 1000; i++) parseWhen(texts[i % texts.length]!, NOW, NY);
-  const ms = performance.now() - started;
-  assert.ok(ms < 1500, `${ms} ms`);
-  console.log(JSON.stringify({ readings: 1000, ms: Math.round(ms) }));
+  const used = process.cpuUsage(cpu);
+  const ms = (used.user + used.system) / 1000;
+  assert.ok(ms < 1500, `${Math.round(ms)} ms of CPU`);
+  console.log(JSON.stringify({ readings: 1000, cpuMs: Math.round(ms) }));
 });
 
 test("every other week without a weekday and every 2 days across spring DST keep server time", () => {
