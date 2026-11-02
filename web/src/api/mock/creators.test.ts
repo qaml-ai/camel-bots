@@ -2,9 +2,9 @@ import { expect, test, vi } from "vitest";
 import { CREATOR_STATUSES, CREATOR_DAILY_CREDITS } from "@shared/creators";
 import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import { CREATOR_ANNOUNCEMENT } from "@shared/announcements";
-import { creatorMeSchema, opsCreatorsSchema } from "../types";
+import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "../types";
 import { seedState } from "./db";
-import { mockCreatorMe, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator, mockOpsCreators } from "./creators";
+import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator, mockOpsCreators } from "./creators";
 import { mockMeResponse } from "./help";
 import { mockRedeemCode } from "./rewards";
 import { mockReferralInvite } from "./referrals";
@@ -20,9 +20,34 @@ test("all creator states parse; locked is absent on Me and approved has the shar
   expect(mockCreatorMe(state)).toMatchObject({ code: "SKY", dailyCredits: CREATOR_DAILY_CREDITS, stats: { views: 41, signups: 6, makers: 2 } });
 });
 
+test("code checks use mock ownership, reserve pending codes and suggest the next free suffix", () => {
+  const state = seedState("seeded"); state.creatorStatus = "offer";
+  expect(creatorCodeCheckSchema.parse(mockCreatorCodeCheck(state, " rowan "))).toEqual({ code: "ROWAN", available: true, reason: null, suggestion: null });
+  for (const code of ["SKY", "QUILL", "MIRA", "CAMEL50", "MOCK2345"]) {
+    expect(mockCreatorCodeCheck(state, code)).toEqual({ code, available: false, reason: "taken", suggestion: code + "1" });
+  }
+  for (const code of ["CAMEL", "AB", "WITH-DASH", "A".repeat(21)]) {
+    expect(mockCreatorCodeCheck(state, code)).toEqual({ code, available: false, reason: "bad_code", suggestion: null });
+  }
+  state.opsCreators = mockOpsCreators();
+  state.opsCreators.pending[0].code = "SKY1";
+  expect(mockCreatorCodeCheck(state, "SKY").suggestion).toBe("SKY2");
+  const own = mockApplyCreator(state, { socialUrl: "https://example.org/rowan", videoUrl: "https://example.org/video", code: "ROWAN", disclosure: true });
+  expect(mockCreatorCodeCheck(state, own.code!).available).toBe(true);
+  state.creator = { ...own, status: "declined" };
+  expect(mockCreatorCodeCheck(state, own.code!).available).toBe(true);
+  state.opsCreatorAccounts = Object.fromEntries(["SKY2", "SKY3", "SKY4", "SKY5", "SKY6", "SKY7", "SKY8", "SKY9", "SKYTV"].map(code => [code, { ...own, code }]));
+  expect(mockCreatorCodeCheck(state, "SKY").suggestion).toBe("SKYBOT");
+  state.opsCreatorAccounts.SKYBOT = { ...own, code: "SKYBOT" };
+  expect(mockCreatorCodeCheck(state, "SKY").suggestion).toBeNull();
+  const long = "A".repeat(20);
+  state.opsCreatorAccounts.long = { ...own, code: long };
+  expect(mockCreatorCodeCheck(state, long)).toEqual({ code: long, available: false, reason: "taken", suggestion: null });
+});
+
 test("application edits preserve the queue date and withdrawal restores the offer", () => {
   const state = seedState("seeded"); state.creatorStatus = "offer"; state.announcement = { id: CREATOR_ANNOUNCEMENT, actions: [] };
-  const input = { socialUrl: "https://example.org/sky", videoUrl: "https://example.org/video", code: "sky", disclosure: true };
+  const input = { socialUrl: "https://example.org/sky", videoUrl: "https://example.org/video", code: "rowan", disclosure: true };
   expect(() => mockApplyCreator(state, { ...input, code: "CAMEL" })).toThrow(expect.objectContaining({ code: "bad_code" }));
   expect(mockApplyCreator(state, input).status).toBe("pending"); expect(mockMeResponse(state).announcements).toEqual([]);
   const appliedAt = mockCreatorMe(state).appliedAt;

@@ -1271,6 +1271,10 @@ export const creatorMeSchema = z.object({
   stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), dailyCredits: z.number().int(),
 });
 export type CreatorMe = z.infer<typeof creatorMeSchema>;
+export const creatorCodeCheckSchema = z.object({
+  code: z.string(), available: z.boolean(), reason: z.enum(["bad_code", "taken"]).nullable(), suggestion: z.string().nullable(),
+});
+export type CreatorCodeCheck = z.infer<typeof creatorCodeCheckSchema>;
 export interface ApplyCreator { socialUrl: string; videoUrl: string; code: string; disclosure: boolean }
 export interface AddCreatorVideo { url: string }
 export interface OpsCreator { action: "approve" | "decline" | "remove" | "extend" | "reject_video"; code?: string; reason?: string; days?: number; video?: string }

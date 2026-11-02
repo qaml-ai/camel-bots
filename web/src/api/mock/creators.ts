@@ -1,5 +1,5 @@
 import { CREATORS, CREATOR_CODE, CREATOR_DAILY_CREDITS, RESERVED_CREATOR_CODES, VIDEO_REASONS, creatorCode, creatorVideoKey } from "@shared/creators";
-import { ApiError, type AddCreatorVideo, type ApplyCreator, type CreatorMe, type OpsCreator, type OpsCreators } from "../types";
+import { ApiError, type AddCreatorVideo, type ApplyCreator, type CreatorCodeCheck, type CreatorMe, type OpsCreator, type OpsCreators } from "../types";
 import { save, type MockState } from "./db";
 
 const DAY = 86_400_000;
@@ -11,12 +11,26 @@ const validateUrl = (value: string, kind: "social" | "video") => {
   } catch { /* Field error below. */ }
   throw new ApiError(400, `bad_${kind}_url`, "Use a full http or https link.");
 };
-const checkCode = (state: MockState, code: string, user = "self") => {
-  if (!CREATOR_CODE.test(code) || RESERVED_CREATOR_CODES.includes(code)) throw new ApiError(400, "bad_code", "Choose another code.");
+const validCode = (code: string) => CREATOR_CODE.test(code) && !RESERVED_CREATOR_CODES.includes(code);
+const codeTaken = (state: MockState, code: string, user = "self") => {
   const report = state.opsCreators ?? mockOpsCreators();
-  if (["TAKEN", "CAMEL50", "MOCK2345"].includes(code) || [...report.pending, ...report.creators].some(c => c.id !== user && c.code === code)
-    && !(user === "self" && code === "SKY")) throw new ApiError(409, "code_taken", "That code is taken.");
+  return ["TAKEN", "CAMEL50", "MOCK2345"].includes(code)
+    || [...report.pending, ...report.creators].some(c => c.id !== user && c.code === code)
+      && !(user === "self" && mockCreatorMe(state).code === code)
+    || Object.entries(state.opsCreatorAccounts ?? {}).some(([id, creator]) => id !== user && creator.code === code)
+    || user !== "self" && mockCreatorMe(state).code === code;
 };
+const checkCode = (state: MockState, code: string, user = "self") => {
+  if (!validCode(code)) throw new ApiError(400, "bad_code", "Choose another code.");
+  if (codeTaken(state, code, user)) throw new ApiError(409, "code_taken", "That code is taken.");
+};
+export function mockCreatorCodeCheck(state: MockState, input: string): CreatorCodeCheck {
+  const code = creatorCode(input);
+  if (!validCode(code)) return { code, available: false, reason: "bad_code", suggestion: null };
+  if (!codeTaken(state, code)) return { code, available: true, reason: null, suggestion: null };
+  const candidates = [..."123456789", "TV", "BOT"].map(suffix => (code + suffix).slice(0, 20));
+  return { code, available: false, reason: "taken", suggestion: candidates.find(candidate => validCode(candidate) && !codeTaken(state, candidate)) ?? null };
+}
 function videos(state: MockState) {
   return state.creatorVideos ??= (state.opsCreators ?? mockOpsCreators()).recent_videos.map(v => ({ id: v.id, creator: v.creator,
     url: v.url, addedAt: v.added_at, rejected: v.rejected, reason: v.rejected ? "not_new" as const : null }));

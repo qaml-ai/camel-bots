@@ -681,6 +681,9 @@ export const CreatorMe = z.object({
   videos: z.array(z.object({ id: z.string(), url: z.string(), addedAt: z.string(), rejected: z.boolean(), reason: z.enum(VIDEO_REASONS).nullable() })),
   stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), dailyCredits: z.number().int(),
 }).meta({ id: "CreatorMe" });
+export const CreatorCodeCheck = z.object({
+  code: z.string(), available: z.boolean(), reason: z.enum(["bad_code", "taken"]).nullable(), suggestion: z.string().nullable(),
+}).meta({ id: "CreatorCodeCheck" });
 export const ApplyCreator = z.object({ socialUrl: z.string(), videoUrl: z.string(), code: z.string(), disclosure: z.boolean() }).meta({ id: "ApplyCreator" });
 export const AddCreatorVideo = z.object({ url: z.string() }).meta({ id: "AddCreatorVideo" });
 export const OpsCreator = z.object({ action: z.enum(["approve", "decline", "remove", "extend", "reject_video"]), code: z.string().optional(), video: z.string().optional(),

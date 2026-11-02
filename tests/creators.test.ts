@@ -87,6 +87,49 @@ test("offer needs a published bot and three active days; coverage hides it", asy
   assert.equal(team.covered(user), false); assert.equal(team.covered(f.user), true); assert.equal(team.covered("pw_test"), true);
 });
 
+test("code checks normalize available codes and ignore the person's own pending or declined code", async () => {
+  const f = await fixture();
+  assert.deepEqual(await f.service.checkCode(f.user, " nova "), { code: "NOVA", available: true, reason: null, suggestion: null });
+  await f.apply();
+  assert.deepEqual(await f.service.checkCode(f.user, "sky"), { code: "SKY", available: true, reason: null, suggestion: null });
+  await f.service.decline(f.user, { author: "Miguel" });
+  assert.equal((await f.service.checkCode(f.user, "SKY")).available, true);
+});
+
+test("code checks suggest the first free suffix across creator, referral and reward codes", async () => {
+  const f = await fixture(), other = await person();
+  await f.apply();
+  assert.deepEqual(await f.service.checkCode(other, "SKY"), { code: "SKY", available: false, reason: "taken", suggestion: "SKY1" });
+  await db.query("insert into referral_codes(user_id,code) values($1,'SKY1')", [other]);
+  assert.equal((await f.service.checkCode(other, "SKY")).suggestion, "SKY2");
+  const reserve = (codes: string[]) => db.query(`insert into reward_codes(code,credits,max_uses,expires_at)
+    select code,50,10,now()+interval '1 day' from unnest($1::text[]) as codes(code)`, [codes]);
+  await reserve(["SKY2", "SKY3", "SKY4", "SKY5", "SKY6", "SKY7", "SKY8", "SKY9"]);
+  assert.equal((await f.service.checkCode(other, "SKY")).suggestion, "SKYTV");
+  await reserve(["SKYTV"]);
+  assert.equal((await f.service.checkCode(other, "SKY")).suggestion, "SKYBOT");
+  await reserve(["SKYBOT"]);
+  assert.equal((await f.service.checkCode(other, "SKY")).suggestion, null);
+});
+
+test("code checks reject invalid and reserved names and require coverage", async () => {
+  const f = await fixture();
+  for (const code of ["", "AB", "WITH-DASH", "A".repeat(21), ...RESERVED_CREATOR_CODES]) {
+    assert.deepEqual(await f.service.checkCode(f.user, code), { code, available: false, reason: "bad_code", suggestion: null });
+  }
+  for (const mode of ["off", "team"] as const) {
+    await expectError(new Creators({ ...f.service.options, mode }).checkCode(f.user, "NOVA"), "not_eligible", 403);
+  }
+});
+
+test("suggestions are cut to twenty characters and cannot suggest the taken code itself", async () => {
+  const f = await fixture(), other = await person(), code = "A".repeat(19);
+  await f.service.apply(f.user, { ...input, code });
+  assert.equal((await f.service.checkCode(other, code)).suggestion, code + "1");
+  await f.service.apply(f.user, { ...input, code: code + "A" });
+  assert.equal((await f.service.checkCode(other, code + "A")).suggestion, null);
+});
+
 test("application validation, code ownership, reapplication and notification", async () => {
   const f = await fixture();
   for (const [field, value, code] of [
@@ -443,6 +486,30 @@ test("typed creator codes redeem with credit rewards off", async () => {
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { credits: REFERRAL_CREDITS, waiting: false });
   assert.equal(camelRun.endUser(friend).balance, microOfCredits(REFERRAL_CREDITS));
+});
+
+test("code check API requires sign-in and limits each user to thirty checks separately from applications", async t => {
+  t.mock.method(Date, "now", () => START.getTime());
+  const f = await fixture(), api = apiFor(f);
+  api.signIn(null);
+  assert.equal((await api.call("/api/creators/code?code=SKY")).status, 401);
+  api.signIn(f.user);
+  for (let i = 0; i < 30; i++) {
+    const response = await api.call("/api/creators/code?code=sky");
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { code: "SKY", available: true, reason: null, suggestion: null });
+  }
+  const limited = await api.call("/api/creators/code?code=SKY");
+  assert.equal(limited.status, 429); assert.ok(limited.headers.get("retry-after"));
+  assert.equal((await limited.json()).error.code, "rate_limited");
+  assert.deepEqual(takeLimitHits(), [{ limit: "creator_code_checks", bot: null, owner: f.user, value: 30, n: 1 }]);
+  assert.equal((await api.call("/api/creators/apply", input)).status, 200);
+  api.signIn(await person());
+  const taken = await api.call("/api/creators/code?code=SKY");
+  assert.equal(taken.status, 200);
+  assert.deepEqual(await taken.json(), { code: "SKY", available: false, reason: "taken", suggestion: "SKY1" });
+  f.service.options.mode = "off";
+  assert.equal((await api.call("/api/creators/code?code=NEW")).status, 403);
 });
 
 test("API contract: creator state is optional on me, application rate, team writes, invite views and typed routing", async () => {

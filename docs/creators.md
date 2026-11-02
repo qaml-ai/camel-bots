@@ -42,6 +42,9 @@ anyone in `creators.code`, `referral_codes.code` or `reward_codes.code`. It work
 reaches a viewer two ways, because small creators often have no clickable link: TikTok gives bio links at about 1,000
 followers or to business accounts.
 
+The form checks availability as they type with `GET /api/creators/code` (30 a minute per user), and a pending application
+holds its code.
+
 - **A link**, `/r/<code>`, the same page and sign-in as an invite. It sets `signup_ref = 'creator'`.
 - **Typed**, in the free credits page's code box (`POST /api/rewards/redeem`). It works for 14 days after the account was
   made, once, on an account with no referral. It is a normal referral claim from there.

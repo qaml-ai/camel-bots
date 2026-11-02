@@ -47,6 +47,7 @@ export interface BuilderChat {
 export interface Api {
   mode: "mock" | "real";
   creatorMe(): Promise<import("./types").CreatorMe>;
+  checkCreatorCode(code: string): Promise<import("./types").CreatorCodeCheck>;
   applyCreator(input: import("./types").ApplyCreator): Promise<import("./types").CreatorMe>;
   addCreatorVideo(input: import("./types").AddCreatorVideo): Promise<import("./types").CreatorMe>;
   withdrawCreator(): Promise<import("./types").CreatorMe>;

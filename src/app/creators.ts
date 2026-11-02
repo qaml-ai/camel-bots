@@ -49,6 +49,21 @@ export class Creators {
     return this.options.mode === "on" || this.options.mode === "team" && (user.startsWith("pw_") || this.options.team.includes(user));
   }
   private link(path = "/creators") { return new URL(path, this.options.notices?.publicUrl ?? "http://localhost").toString(); }
+  async checkCode(user: string, input: string): Promise<{ code: string; available: boolean; reason: "bad_code" | "taken" | null; suggestion: string | null }> {
+    if (!this.covered(user)) {
+      limitHit("creator_eligibility", null, user, CREATORS.minActiveDays);
+      throw new ApiError(403, "not_eligible", `Publish a bot and use camelBot on ${CREATORS.minActiveDays} days to apply.`);
+    }
+    const code = creatorCode(input), { db } = this.options;
+    if (!validCreatorCode(code)) return { code, available: false, reason: "bad_code", suggestion: null };
+    if (!await creatorCodeTaken(db, code, user)) return { code, available: true, reason: null, suggestion: null };
+    const candidates = [..."123456789", "TV", "BOT"].map(suffix => (code + suffix).slice(0, 20)).filter(validCreatorCode);
+    const { rows } = await db.query(`select code from creators where code = any($1::text[]) and user_id is distinct from $2
+      union all select code from referral_codes where code = any($1::text[])
+      union all select code from reward_codes where code = any($1::text[])`, [candidates, user]);
+    const taken = new Set(rows.map(row => row.code));
+    return { code, available: false, reason: "taken", suggestion: candidates.find(candidate => !taken.has(candidate)) ?? null };
+  }
   async status(user: string) {
     const { db } = this.options, enabled = this.covered(user);
     const { rows: [account] } = await db.query(`select name, ${FIRST_LIVE_SQL}, ${CREATOR_ACTIVE_DAYS_SQL} as active_days from users where id = $1`, [user]);

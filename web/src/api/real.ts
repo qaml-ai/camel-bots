@@ -1,4 +1,4 @@
-import { creatorMeSchema, opsCreatorsSchema } from "./types";
+import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
@@ -42,6 +42,7 @@ const rowsOf = <T extends z.ZodType>(row: T) => z.object({ rows: z.array(row) })
 export const realApi: Api = {
   mode: "real",
   creatorMe: () => json(creatorMeSchema, "GET", "/api/creators/me"),
+  checkCreatorCode: (code) => json(creatorCodeCheckSchema, "GET", `/api/creators/code?code=${enc(code)}`),
   applyCreator: (input) => json(creatorMeSchema, "POST", "/api/creators/apply", input),
   addCreatorVideo: (input) => json(creatorMeSchema, "POST", "/api/creators/videos", input),
   withdrawCreator: () => json(creatorMeSchema, "DELETE", "/api/creators/apply"),

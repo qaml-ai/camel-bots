@@ -1,4 +1,4 @@
-import { mockCreatorMe, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
+import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
 import { mockRewards, mockRedeemCode } from "./rewards";
 import { mockReferrals, mockReferralInvite, mockReferralsMode } from "./referrals";
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
@@ -352,6 +352,7 @@ export const mockApi: Api = {
   mode: "mock",
   ops: mockOps(latency, state),
   async creatorMe() { await latency(); return mockCreatorMe(state); },
+  async checkCreatorCode(code) { await latency(); return mockCreatorCodeCheck(state, code); },
   async applyCreator(input) { await latency(); return mockApplyCreator(state, input); },
   async addCreatorVideo(input) { await latency(); return mockAddCreatorVideo(state, input); },
   async withdrawCreator() { await latency(); return mockWithdrawCreator(state); },

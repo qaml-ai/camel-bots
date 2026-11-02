@@ -34,6 +34,45 @@
         }
       }
     },
+    "/api/creators/code": {
+      "get": {
+        "summary": "Check a creator code while typing; 30 a minute per user",
+        "operationId": "getApiCreatorsCode",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The creator code to check; trimmed and upper-cased"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorCodeCheck"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/creators/apply": {
       "post": {
         "summary": "Apply for a creator account or edit a pending application; 10 attempts per user per minute",
@@ -9088,6 +9127,35 @@
           "videos",
           "stats",
           "dailyCredits"
+        ]
+      },
+      "CreatorCodeCheck": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "bad_code",
+              "taken"
+            ]
+          },
+          "suggestion": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "available",
+          "reason",
+          "suggestion"
         ]
       },
       "ApplyCreator": {

@@ -4,7 +4,7 @@ import type { components } from "./openapi.gen";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
 import type {
-  creatorMeSchema, referralInviteSchema, ApplyCreator, AddCreatorVideo, OpsCreator,
+  creatorMeSchema, creatorCodeCheckSchema, referralInviteSchema, ApplyCreator, AddCreatorVideo, OpsCreator,
   activitySchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, SafetyLimits, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, helloSchema, helloResultSchema, HelloAction, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
   ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, voiceTestSchema, VoiceTestOptions, previewScheduleSchema, ProfilePatch, serverIdentitySchema, serverProfileSchema, botSecretSchema, botSecretsSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema,
 } from "./types";
@@ -20,6 +20,7 @@ type Check<T extends true> = T;
 
 export type Contract = [
   Check<Fits<S["CreatorMe"], z.input<typeof creatorMeSchema>>>,
+  Check<Fits<S["CreatorCodeCheck"], z.input<typeof creatorCodeCheckSchema>>>,
   Check<Fits<S["ReferralInvite"], z.input<typeof referralInviteSchema>>>,
   Check<Fits<ApplyCreator, S["ApplyCreator"]>>,
   Check<Fits<AddCreatorVideo, S["AddCreatorVideo"]>>,

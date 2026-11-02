@@ -1,7 +1,7 @@
 import { Check, Copy, ExternalLink, Lightbulb, Send, Ticket, TrendingUp, Video } from "lucide-react";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { ApiError, type CreatorMe } from "@/api";
-import { useAddCreatorVideo, useApplyCreator, useCreatorMe, useWithdrawCreator } from "@/api/queries";
+import { useAddCreatorVideo, useApplyCreator, useCreatorCodeCheck, useCreatorMe, useWithdrawCreator } from "@/api/queries";
 import { Way } from "@/pages/free-credits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -108,6 +108,31 @@ function Ideas({ code }: { code: string }) {
 }
 
 const FIELD = "grid gap-1";
+
+/** The code as typed, once typing pauses: one check per pause, not per letter. */
+function useSettled(value: string, ms = 400) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+/** Whether the code is free, under its box while they type; a taken one offers the nearest free one in a press. */
+function CodeCheck({ code, onUse }: { code: string; onUse: (code: string) => void }) {
+  const settled = useSettled(code);
+  const answer = useCreatorCodeCheck(settled).data;
+  // An answer for a code they've since changed would mislead.
+  if (!answer || answer.code !== code) return null;
+  if (answer.available) return <p aria-live="polite" className="text-xs text-dc-green-text">{copy.form.codeFree(code)}</p>;
+  return (
+    <p aria-live="polite" className="text-xs text-dc-red-text">
+      {answer.reason === "taken" ? copy.form.codeTaken(code) : copy.form.refused.bad_code}
+      {answer.suggestion ? <>{" "}<button type="button" className="text-dc-link hover:underline" onClick={() => onUse(answer.suggestion!)}>{copy.form.useCode(answer.suggestion)}</button></> : null}
+    </p>
+  );
+}
 const refusedWords = (error: unknown) => (error instanceof ApiError ? copy.form.refused[error.code] : undefined) ?? copy.form.failed;
 
 /** The form, to apply or, with onDone, to change an application still waiting: the same request either way. */
@@ -148,6 +173,7 @@ function Apply({ creator, onDone }: { creator: CreatorMe; onDone?: () => void })
             onChange={(event) => setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
           />
           <p id="creator-code-help" className="text-xs text-muted-foreground wrap-anywhere">{copy.form.codeHelp(linkOf(code || copy.form.codeHint))}</p>
+          <CodeCheck code={code} onUse={setCode} />
         </div>
         <label className="flex items-start gap-2">
           <input type="checkbox" className="mt-0.5 size-4 flex-none accent-brand" checked={disclosure} onChange={(event) => setDisclosure(event.target.checked)} />

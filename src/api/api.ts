@@ -206,6 +206,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const referralLookups = new ClientLimit(30);
   /** Code attempts, per signed-in user per minute. */
   const creatorApplications = new ClientLimit(10);
+  const creatorCodeChecks = new ClientLimit(30);
   const creatorVideos = new ClientLimit(10);
   const rewardRedemptions = new ClientLimit(10);
   /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
@@ -771,6 +772,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       videos: [],
       stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: CREATOR_DAILY_CREDITS,
     });
+  });
+  route("GET", "/api/creators/code", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!creatorCodeChecks.take(user.id)) {
+      limitHit("creator_code_checks", null, user.id, 30);
+      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    }
+    if (!config.creators) throw new ApiError(403, "not_eligible", "Creator applications are not available.");
+    return ok(S.CreatorCodeCheck, await config.creators.checkCode(user.id, new URL(request.url).searchParams.get("code") ?? ""));
   });
   route("POST", "/api/creators/apply", async (request, _params, context) => {
     const { user } = signedIn(context);
@@ -1392,6 +1402,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
   { method: "GET", path: "/api/creators/me", summary: "Creator eligibility, application, limits, growth and 10 newest videos", response: S.CreatorMe },
+  { method: "GET", path: "/api/creators/code", summary: "Check a creator code while typing; 30 a minute per user", query: { code: "The creator code to check; trimmed and upper-cased" }, response: S.CreatorCodeCheck },
   { method: "POST", path: "/api/creators/apply", summary: "Apply for a creator account or edit a pending application; 10 attempts per user per minute", body: S.ApplyCreator, response: S.CreatorMe },
   { method: "DELETE", path: "/api/creators/apply", summary: "Withdraw a pending creator application", response: S.CreatorMe },
   { method: "POST", path: "/api/creators/videos", summary: "Add a new creator video for a week of higher limits; videos do not stack; 10 attempts per user per minute", body: S.AddCreatorVideo, response: S.CreatorMe },

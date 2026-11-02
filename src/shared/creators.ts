@@ -55,9 +55,9 @@ export const DECLINE_WORDS: Record<VideoReason, string> = {
 const day = (date: Date) => date.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 /** camelBot's DMs to creators. A new maker has no DM here: the invite program's 50 credits already sends one. */
 export const CREATOR_COPY = {
-  approved: (until: Date, code: string, link: string) => `**You're a camelBot creator!** You get ${CREATOR_DAILY_CREDITS} free credits a day for camel-builder and ${CREATOR_DAILY_CREDITS} for each bot, until ${day(until)}. Add a new video each week to keep them. Your code is **${code}**. ${link}`,
+  approved: (until: Date, code: string, link: string) => `**You're a camelBot creator!** For the next week you get ${CREATOR_DAILY_CREDITS} free credits a day for camel-builder and ${CREATOR_DAILY_CREDITS} for each bot. Add your next video by ${day(until)} to keep them. Your code is **${code}**. ${link}`,
   declined: (reason: DeclineReason, link: string) => `**We couldn't approve your creator application yet.** ${DECLINE_WORDS[reason]} You can post another video and apply again. ${link}`,
-  ending: (until: Date, link: string) => `**Your creator limits end on ${day(until)}.** Add this week's video to keep them. ${link}`,
+  ending: (until: Date, link: string) => `**Your creator limits end on ${day(until)}.** Add your next video by then to keep them. ${link}`,
   ended: (code: string, link: string) => `**Your creator limits ended today.** Add a new video to turn them back on. Your code ${code} still works. ${link}`,
   /** The video in angle brackets: a link without Discord's preview. */
   videoRejected: (video: string, reason: VideoReason, link: string) => `**We couldn't count one of your videos.** ${DECLINE_WORDS[reason]} <${video}> Add another one to keep your creator limits. ${link}`,

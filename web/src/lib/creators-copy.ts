@@ -48,6 +48,9 @@ export const CREATOR_WORDS = {
     code: "Pick your code",
     codeHint: "YOURCODE",
     codeHelp: (link: string) => `3 to 20 letters and numbers. New people type it, or go to ${link}, and get ${REFERRAL_CREDITS} free credits.`,
+    codeFree: (code: string) => `${code} is available.`,
+    codeTaken: (code: string) => `Someone already has ${code}.`,
+    useCode: (code: string) => `Use ${code}`,
     sponsored: "I'll say my videos are sponsored, with #ad or by saying I get free credits for them.",
     send: "Apply",
     sending: "Sending...",
@@ -83,7 +86,7 @@ export const CREATOR_WORDS = {
   },
   approved: {
     title: "You're a creator",
-    lead: (date: string) => `Your higher limits run until ${date}. Add a new video before then to keep them.`,
+    lead: (date: string) => `Your higher limits run until ${date}. Add your next video by then to keep them.`,
   },
   ended: {
     title: "Your higher limits ended",

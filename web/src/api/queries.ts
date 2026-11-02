@@ -224,6 +224,11 @@ export function useCreatorMe(wanted = true) {
   const me = useMe();
   return useQuery({ queryKey: ["creator", me.data?.id], queryFn: () => api.creatorMe(), enabled: !!me.data && wanted, staleTime: 30_000 });
 }
+export function useCreatorCodeCheck(code: string) {
+  const me = useMe(), upper = code.toUpperCase();
+  return useQuery({ queryKey: ["creator-code", me.data?.id, upper], queryFn: () => api.checkCreatorCode(upper),
+    enabled: !!me.data && upper.length >= 3 && upper.length <= 20, staleTime: 30_000, retry: false });
+}
 export function useApplyCreator() {
   const client = useQueryClient(), me = useMe();
   return useMutation({ mutationFn: (input: import("./types").ApplyCreator) => api.applyCreator(input), onSuccess: async result => {

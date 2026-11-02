@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/creators/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check a creator code while typing; 30 a minute per user */
+        get: operations["getApiCreatorsCode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/creators/apply": {
         parameters: {
             query?: never;
@@ -2923,6 +2940,13 @@ export interface components {
             };
             dailyCredits: number;
         };
+        CreatorCodeCheck: {
+            code: string;
+            available: boolean;
+            /** @enum {string|null} */
+            reason: "bad_code" | "taken" | null;
+            suggestion: string | null;
+        };
         ApplyCreator: {
             socialUrl: string;
             videoUrl: string;
@@ -2965,6 +2989,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreatorMe"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiCreatorsCode: {
+        parameters: {
+            query?: {
+                /** @description The creator code to check; trimmed and upper-cased */
+                code?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatorCodeCheck"];
                 };
             };
             /** @description An error */
