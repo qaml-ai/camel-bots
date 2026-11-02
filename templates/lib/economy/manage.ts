@@ -141,9 +141,9 @@ async function roleProblem(h: Here, roleId: string): Promise<string> {
   return "";
 }
 
-/** The real-money check, said and logged. "" when the item is fine. */
-async function moneyProblem(h: Here, staff: string, name: string, description: string): Promise<string> {
-  if (!(await realMoney(h, name, description))) return "";
+/** The real-money check (the name, the description and the item's own message), said and logged. "" when it is fine. */
+async function moneyProblem(h: Here, staff: string, name: string, text: string): Promise<string> {
+  if (!(await realMoney(h, name, text))) return "";
   await log(h, `🚫 ${safe(staff)} tried to add ${safe(name)} to the shop. Coins can't buy things that cost real money.`);
   return REAL_MONEY_TEXT;
 }
@@ -158,8 +158,9 @@ async function itemForm(h: Here, event: InteractionEvent, old: Item | null): Pro
   const description = words("description", old?.description ?? "", 200), reply = words("reply", old?.reply ?? "", 300);
   const limit = kept(event, "limit", old?.per_member ?? null, text => whole(text, 1, 1_000_000));
   if (limit === undefined) return itemsPage(h, "Each member can buy a whole number, or none for no limit.");
-  if (name !== old?.name || description !== old?.description) {
-    const why = await moneyProblem(h, event.user.name, name, description);
+  // The item's own message is checked too: it is read by the member who buys it, so it could say "DM me for $10 PayPal".
+  if (name !== old?.name || description !== old?.description || reply !== old?.reply) {
+    const why = await moneyProblem(h, event.user.name, name, `${description}\n${reply}`);
     if (why) return itemsPage(h, why);
   }
   if (!old) {

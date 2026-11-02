@@ -15,13 +15,13 @@ const BATCH = 2_000;
 export async function sweep(run: Sweep, ctx: Ctx, core: EconomyCore): Promise<void> {
   if (!run.daily) return;
   const now = run.at;
-  // A timed role an hour past its end: its timer was missed. Taken back now (or by the queue).
+  // A timed role an hour past its end: its timer was missed. Taken back now (or by the queue). Its row goes with the
+  // role, in takeShopRole, so a buy made while a take-back waits still leaves the role theirs.
   const late = await ctx.sql.query<{ guild_id: string; user_id: string; role_id: string }>(
     "select guild_id, user_id, role_id from economy_roles where expires_at is not null and expires_at < ? limit 200", now - 3_600_000);
   for (const row of late) {
     // Out of time or platform calls: what is left waits for tomorrow's run (each take-back may also queue a job).
     if (core.timeLeft() < 5_000 || core.callsLeft() < 100) return;
-    await ctx.sql.exec("delete from economy_roles where guild_id = ? and user_id = ? and role_id = ?", row.guild_id, row.user_id, row.role_id);
     await takeShopRole(ctx, core, row.guild_id, row.user_id, row.role_id);
   }
   // Day numbers differ by a day at most between time zones: a day kept a little longer is fine.

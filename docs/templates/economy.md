@@ -290,8 +290,10 @@ others get `You can see your own history. Staff can see anyone's.`
 
 Six items a page, each a section with its Buy button beside it, in staff's order (cheapest first by default).
 A Buy button is disabled with its reason on the item's line: `You need 🪙 X more.` · `Sold out.` · `Only for @Role.`
-· `You have this.` (a role they hold for good, or the per-member limit reached) · `Its role is gone. Staff have been
-told.` Empty shop (staff deleted everything): `The shop is empty for now. Staff can fill it with /coins manage.`
+· `You have this.` (a role they hold for good, a grant of it still queued, or the per-member limit reached) · `You
+already have @VIP, so a timed one would take it away at the end.` (a role a boost or staff gave, which the timer would
+remove) · `Its role is gone. Staff have been told.` Empty shop (staff deleted everything): `The shop is empty for now.
+Staff can fill it with /coins manage.`
 
 **Buy** turns the same private message into a confirm:
 
@@ -362,8 +364,9 @@ Under 🪙 1,000 and under half their balance, it just goes:
 > 💸 Bo sent **🪙 500** to @Ana. "for the raffle"
 
 Otherwise a private confirm first: `Send 🪙 5,000 to Ana? You'll have 🪙 1,200 left.` [Send 🪙 5,000] [Cancel]. The
-confirm works once; after it, the confirm says `Sent.` and the public line is posted in the channel. Ana is pinged
-(a user mention), so she knows.
+confirm works once; after it the public line is posted in the channel and the confirm then says `Sent.` Ana is pinged
+(a user mention), so she knows. A line that can't be posted undoes the gift: the coins stay with the sender, and the
+confirm still asks.
 
 Refusals (private), checked in this order:
 - `You can't send coins to yourself.` · `Bots don't have coins.` · `Send at least 🪙 1.`
@@ -459,7 +462,8 @@ reset button is, so no other check is needed).
 - An item is a **role item** when it gives a role (given at once, not kept as an item), a **request item** when it
   tells staff (kept until used), and otherwise a **collectible** (kept, shown on the balance card).
 - The bot refuses an item it can't honour: `I can't give @Admin. My role must be above it, and I need Manage Roles.` ·
-  `Pick a request or log channel in /settings first, so I can tell staff.` · and the real-money check: `This shop is
+  `Pick a request or log channel in /settings first, so I can tell staff.` · and the real-money check, on the item's
+  name, description and message (a message can say "DM me for $10 PayPal" as easily as the name can): `This shop is
   for things in this server, like roles and perks. Coins can't buy things that cost real money, such as Nitro, gift
   cards, Robux or crypto. To give those away, use a giveaway.`
 - **Jobs** lists them, with [Add a job] and a select to change one. `economy-job`: `Name` (short, 40), `Needs this
@@ -631,7 +635,11 @@ all; and the registry's `balanceOf(guild, user)` (coins, or 0), for a module tha
 3. **Discord isn't transactional.** Write first, then act, then make up for a failure in the same event. A role buy
    charges and takes stock, then gives the role: a refusal for permissions or role order refunds both and raises a
    `shop-roles` problem; a rate limit (a limited drop where 30 people buy in a minute) keeps the sale and queues the
-   role (`moderation` lane), saying `Your role is on its way. It can take a minute.`
+   role (`moderation` lane), saying `Your role is on its way. It can take a minute.` A grant the queue gives up on
+   (three tries) gives back every purchase of it since it was queued, stock, sold and item included, as the refusal in
+   the event does. Discord is what says who has a role, so a role is added on every buy (`addRole` changes nothing for a
+   member who has it), and a take-back that waited while they bought the role again leaves it alone: its row in
+   `economy_roles` runs on.
 4. **Timers and jobs run once or retry.** Each is safe to run twice: removing a temporary role that's already gone is
    done; a boost's end posts its line only if the kv still holds that boost.
 5. **Things left hanging** (a temporary role whose timer never fired, an old pending confirm): the daily sweep (core
@@ -672,14 +680,15 @@ statement (the day row). No Discord call, no AI. This bot needs `messageEvents: 
 staff card), `economy:undo:<pending>`, `economy:reset:<all|roles>`, `economy:export:<part>`.
 
 **Commands** cost a few queries. Daily reads the member's roles from Discord only when the server has role pay; work
-only when it has jobs with roles; give reads the sender's join date and checks the receiver is a member
-(`fetchMember`, two calls), and works out account age from the user id, which needs no call.
+only when it has jobs with roles; the shop only when it shows an item with a role; give reads the sender's join date
+and checks the receiver is a member (`fetchMember`, two calls), and works out account age from the user id, which needs
+no call.
 
 **Where AI fits, and only there:**
-- `ctx.decide` checks a new or renamed shop item, its name and description (`noul`: "This item gives something that
-  costs real money or can be sold for it, such as Nitro, gift cards, Robux, V-Bucks, crypto, cash or game items with
-  a market price"), refusing above 0.8. Once per item, about $0.00002. When it throws (budget, outage), a word list
-  decides.
+- `ctx.decide` checks a new or renamed shop item, its name, description and its own message (`noul`: "This item gives
+  something that costs real money or can be sold for it, such as Nitro, gift cards, Robux, V-Bucks, crypto, cash or
+  game items with a market price"), refusing above 0.8. Once per item, about $0.00002. When it throws (budget,
+  outage), a word list decides.
 - `ctx.ai` writes a job's lines once, when staff leave them empty: a few hundred tokens, well under $0.001 a job (an
   estimate; the bot model's price isn't in our docs).
 - No agent, and no AI on messages, games or balances: those must be exact, instant and free. camel-builder is the AI
@@ -739,9 +748,10 @@ the plain line.
 ## 10. Edge cases and abuse
 
 - **No Manage Roles, or the role is above the bot's.** Adding the item is refused with the reason. If it changes
-  later, buys are refunded and the Economy page of /settings shows `I can't give @VIP. My role must be above it, and I
-  need Manage Roles.` with Recheck. A temporary role that can't be removed is retried three times through the queue,
-  then shown as a problem.
+  later, buys are refunded (their stock and item with them) and the Economy page of /settings shows `I can't give @VIP.
+  My role must be above it, and I need Manage Roles.` with Recheck. A temporary role that can't be removed is retried
+  three times through the queue, then shown as a problem, and stays with the member: taking its row would refuse them a
+  buy of it later.
 - **A shop role deleted.** Its item shows `Its role is gone. Staff have been told.` with Buy disabled; rows for it in
   `economy_roles` are dropped by the sweep.
 - **A member who left.** Their coins stay (they're back if they return). Giving to them: `Ana isn't in this server.`
@@ -832,15 +842,21 @@ randomness fixed through `casino/rng.ts` and the clock through the rig.
     the shop is empty, and they don't come back.
 11. Given 🪙 5,000 and the item VIP for a week (3,000, @VIP, 7 days), Buy then confirm leaves 🪙 2,000, gives @VIP,
     records an `economy_roles` row ending in 7 days and a `bought` log line, and sets a timer; firing it removes @VIP
-    and the row.
-12. Buying it again with 2 days left charges 3,000 again and moves the end to 9 days from now.
+    and the row. A member who rejoins without the role (Discord dropped it) gets it added again on a buy: a role is
+    added every time, not only when its row is new.
+12. Buying it again with 2 days left charges 3,000 again and moves the end to 9 days from now. A member who has @VIP
+    with no `economy_roles` row (a boost, staff) can't buy it: `You already have @VIP, so a timed one would take it
+    away at the end.` A take-back that waited in the queue while they bought it again leaves the role with them.
 13. With 🪙 2,000, the Buy button is disabled with "You need 🪙 1,000 more"; a forged confirm click charges nothing.
     A double click on a real confirm buys once.
 14. Given stock 1, two members confirm one after the other: the first gets it, the second hears "Someone bought the
     last one." and keeps every coin.
 15. A price changed between the confirm and the click: refused with the new price, no charge.
 16. With `refuseRoles`, a buy refunds the coins and the stock, says "you weren't charged", and shows a `shop-roles`
-    problem. With a rate-limit refusal the sale stands and a queued job gives the role.
+    problem. With a rate-limit refusal the sale stands and a queued job gives the role. A grant that fails all three of
+    its tries gives back every purchase of it since it was queued (a rebuy made while it waited too), with the stock,
+    `sold` and the inventory row. Two confirms opened before the grant was queued are charged once: the second says
+    "You have this."
 17. A request item is bought, then used: it leaves the inventory and the request channel gets a post with Done.
     Done by a member is refused; by staff, the post says who did it. With the request channel refusing, the use
     fails and the item stays. With `REQUEST_TICKET_TYPE` "request" and a test listener on `tickets:open`, Use emits it

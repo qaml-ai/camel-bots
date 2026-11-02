@@ -488,6 +488,24 @@ test("a small gift moves with a mention and two log lines, and a big one asks fi
   } finally { rig.close(); }
 });
 
+test("a gift whose public line can't be posted moves nothing and its confirm doesn't say it was sent", { skip }, async () => {
+  const rig = await start();
+  try {
+    await fund(rig, IDS.bo, 5_000);
+    const pressed = await rig.command("coins give", { member: IDS.ada, amount: 2_000 }, { user: bo });
+    ok(pressed);
+    // The channel refuses the bot's posts: the gift goes back, and the confirm is left asking rather than saying "Sent."
+    rig.refuse.set(IDS.general, "Missing Access: the bot can't post in that channel");
+    const failed = await rig.click(buttonId(pressed, "economy:ok:"), { messageId: rig.lastMessageId(pressed), user: bo });
+    assert.equal(failed.outcome.ok, false, "the event is undone");
+    assert.deepEqual(called(failed, "edit"), [], "the confirm isn't edited");
+    assert.equal(balance(rig, IDS.bo), 5_000);
+    assert.equal(balance(rig, IDS.ada), 0);
+    assert.equal(logLines(rig, IDS.bo).filter(line => line.kind === "sent").length, 0);
+    assertLedger(rig);
+  } finally { rig.close(); }
+});
+
 test("every refusal of a gift says why and moves nothing: yourself, a bot, a stranger, too much, frozen, a new account, a new member and the receive limit", { skip }, async () => {
   const rig = await start();
   try {
@@ -782,6 +800,18 @@ test("staff can't add an item that costs real money, whether the AI answers or o
     ok(byWords);
     assert.match(reply(byWords), /Coins can't buy things that cost real money/);
     assert.equal(rig.query("select count(*) as n from economy_items where created_by != ''")[0]!.n, 1);
+
+    // The item's own message is read too: a fair name and description don't hide "DM me for $10 PayPal" in it.
+    let saw = "";
+    rig.decide = (async (request: { state?: string }) => {
+      saw = request.state ?? "";
+      return { answers: { money: { type: "noul", noul: 0.95 } } };
+    }) as typeof rig.decide;
+    const hidden = await rig.click("economy:mi:new:form", { messageId: msg, modal: "economy-item", fields: { name: "Shout-out", price: "1000", reply: "DM me for $10 PayPal" } });
+    ok(hidden);
+    assert.match(saw, /DM me for \$10 PayPal/, "the check reads the item's message");
+    assert.match(reply(hidden), /Coins can't buy things that cost real money/);
+    assert.equal(rig.query("select count(*) as n from economy_items where created_by != ''")[0]!.n, 1);
   } finally { rig.close(); }
 });
 
@@ -821,6 +851,130 @@ test("a busy role give keeps the sale and queues the role, and a refused one cha
     assert.deepEqual(rig.query("select qty, bought from economy_inventory where guild_id = ? and user_id = ? and item_id = ?", A, IDS.bo, id), []);
     assert.equal(logLines(rig, IDS.bo).filter(line => line.kind === "bought").length, 0);
     assert.equal(rig.query("select count(*) as n from core_problems where purpose = 'shop-roles'")[0]!.n, 1);
+    assertLedger(rig);
+  } finally { rig.close(); }
+});
+
+test("a permanent role on its way isn't sold twice: two confirms opened, one press, one charge and one queued role", { skip }, async () => {
+  const rig = await start();
+  try {
+    const msg = await manage(rig);
+    const id = await addItem(rig, msg, { name: "VIP for good", price: "3000" });
+    await itemClick(rig, msg, id, "role", [IDS.roleA]);
+    await fund(rig, IDS.ada, 6_000);
+    // Both confirms are opened before either is pressed, so the shop's row has to say the grant is theirs already.
+    const first = await pressBuy(rig, id), second = await pressBuy(rig, id);
+    assert.ok(first.confirm && second.confirm, "two confirms");
+    rig.refuseRoles.set(IDS.roleA, "slow down: the bot's role changes are over their limit");
+    ok(await rig.click(first.confirm!, { messageId: first.msg }));
+    const twice = await rig.click(second.confirm!, { messageId: second.msg });
+    ok(twice);
+    assert.match(reply(twice), /You have this\./);
+    assert.equal(balance(rig, IDS.ada), 3_000, "one charge");
+    assert.equal(logLines(rig, IDS.ada).filter(line => line.kind === "bought").length, 1);
+    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 1, "one grant waits in the queue");
+    assertLedger(rig);
+  } finally { rig.close(); }
+});
+
+test("a take-back that waited while they bought the role again leaves the role with them", { skip }, async () => {
+  const rig = await start();
+  try {
+    const msg = await manage(rig);
+    const id = await addItem(rig, msg, { name: "VIP for a week", price: "3000" });
+    await itemClick(rig, msg, id, "role", [IDS.roleA]);
+    await itemClick(rig, msg, id, "len", [String(7 * DAY)]);
+    await fund(rig, IDS.ada, 6_000);
+    ok((await purchase(rig, id)).done);
+    // Its end comes while Discord's role changes are over their cap: the take-back waits in the queue.
+    rig.refuseRoles.set(IDS.roleA, "slow down: the bot's role changes are over their limit");
+    ok(await rig.alarm());
+    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 1, "the take-back is queued");
+    assert.equal(rig.roles.get(IDS.ada)?.has(IDS.roleA), true);
+    // They buy it again before the queue gets to it: the role they paid for stays.
+    rig.refuseRoles.delete(IDS.roleA);
+    ok((await purchase(rig, id)).done);
+    const drained = ok(await rig.alarm());
+    assert.deepEqual(called(drained, "removeRole"), [], "the queued take-back left the role alone");
+    assert.equal(rig.roles.get(IDS.ada)?.has(IDS.roleA), true);
+    assert.equal(rig.query("select count(*) as n from economy_roles")[0]!.n, 1);
+    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 0);
+    assert.equal(balance(rig, IDS.ada), 0, "two charges, no refund");
+    assertLedger(rig);
+  } finally { rig.close(); }
+});
+
+test("a member who came back to the server without the role gets it again when they buy it", { skip }, async () => {
+  const rig = await start();
+  try {
+    const msg = await manage(rig);
+    const id = await addItem(rig, msg, { name: "VIP for a week", price: "3000" });
+    await itemClick(rig, msg, id, "role", [IDS.roleA]);
+    await itemClick(rig, msg, id, "len", [String(7 * DAY)]);
+    await fund(rig, IDS.ada, 6_000);
+    ok((await purchase(rig, id)).done);
+    // They leave and come back: Discord took the role off, and the shop's row still runs.
+    rig.roles.set(IDS.ada, new Set());
+    const again = await purchase(rig, id);
+    assert.deepEqual(called(again.done, "addRole").map(call => call.args.slice(0, 3)), [[A, IDS.ada, IDS.roleA]], "the role is given again");
+    assert.equal(rig.roles.get(IDS.ada)?.has(IDS.roleA), true);
+    assert.ok(!reply(again.done).includes("on its way"), "the reply doesn't say it's queued");
+    assertLedger(rig);
+  } finally { rig.close(); }
+});
+
+test("a grant the queue gives up on gives back every payment, the stock, sold and the item", { skip }, async () => {
+  const rig = await start();
+  try {
+    const msg = await manage(rig);
+    const id = await addItem(rig, msg, { name: "VIP for a week", price: "3000" });
+    await itemClick(rig, msg, id, "role", [IDS.roleA]);
+    await itemClick(rig, msg, id, "len", [String(7 * DAY)]);
+    await itemClick(rig, msg, id, "stock", ["3"]);
+    await fund(rig, IDS.ada, 6_000);
+    // Over Discord's cap: both sales stand, and both grants wait in the queue.
+    rig.refuseRoles.set(IDS.roleA, "slow down: the bot's role changes are over their limit");
+    ok((await purchase(rig, id)).done);
+    const rebuy = await purchase(rig, id);
+    assert.match(reply(rebuy.done), /Your role is on its way\./);
+    assert.equal(balance(rig, IDS.ada), 0);
+    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 2, "two grants wait");
+    assert.equal(item(rig, id).stock, 1);
+    assert.equal(item(rig, id).sold, 2);
+    // The wait is over, but Discord still won't give the role: three tries each, then both sales come back.
+    rig.refuseRoles.set(IDS.roleA, "Missing Permissions");
+    for (let tries = 0; tries < 3; tries++) {
+      ok(await rig.alarm());
+      rig.exec("update core_queue set not_before = 0");
+    }
+    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 0, "no grant is left");
+    assert.equal(balance(rig, IDS.ada), 6_000, "both payments are back");
+    assert.equal(wallet(rig, IDS.ada)!.spent, 0);
+    assert.equal(item(rig, id).stock, 3);
+    assert.equal(item(rig, id).sold, 0);
+    assert.deepEqual(rig.query("select qty, bought from economy_inventory where guild_id = ? and user_id = ? and item_id = ?", A, IDS.ada, id), [], "the item is gone");
+    assert.equal(rig.query("select count(*) as n from economy_roles")[0]!.n, 0);
+    assert.equal(logLines(rig, IDS.ada).filter(line => line.kind === "bought").length, 2);
+    assert.equal(logLines(rig, IDS.ada).filter(line => line.kind === "refund").reduce((sum, line) => sum + line.delta, 0), 6_000);
+    assertLedger(rig);
+  } finally { rig.close(); }
+});
+
+test("a timed role they already have from staff or a boost isn't sold to them", { skip }, async () => {
+  const rig = await start();
+  try {
+    const msg = await manage(rig);
+    const id = await addItem(rig, msg, { name: "VIP for a week", price: "3000" });
+    await itemClick(rig, msg, id, "role", [IDS.roleA]);
+    await itemClick(rig, msg, id, "len", [String(7 * DAY)]);
+    await fund(rig, IDS.ada, 5_000);
+    // A booster's or staff's: the role with no shop row behind it, so its end would take their role away.
+    rig.roles.set(IDS.ada, new Set([IDS.roleA]));
+    const pressed = await pressBuy(rig, id);
+    assert.equal(pressed.confirm, undefined, "no confirm");
+    assert.match(reply(pressed.click), /You already have @VIP, so a timed one would take it away at the end\./);
+    assert.equal(balance(rig, IDS.ada), 5_000);
+    assert.equal(logLines(rig, IDS.ada).filter(line => line.kind === "bought").length, 0);
     assertLedger(rig);
   } finally { rig.close(); }
 });

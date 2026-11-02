@@ -34,12 +34,19 @@ export async function giveCommand(h: Here, event: CommandEvent): Promise<void> {
   });
 }
 
-/** The confirm's Send: checked again as it is now; then "Sent.", and the public line in the channel. */
+/**
+ * The confirm's Send: checked again as it is now, then the coins move and the public line goes out, and only then does
+ * the confirm say "Sent." A line that can't be posted throws, which undoes the gift rather than claiming it was sent.
+ */
 export async function giveConfirmed(h: Here, event: InteractionEvent, gift: Gift): Promise<void> {
   const balance = await checkGift(h, event.user.id, gift);
-  if (event.message) await h.ctx.discord.edit(event.message.id, { content: typeof balance === "string" ? balance : "Sent.", components: [] });
+  if (typeof balance === "string") {
+    if (event.message) await h.ctx.discord.edit(event.message.id, { content: balance, components: [] });
+    return;
+  }
   // The public line goes in the channel where they sent it: the event's own, where the bot can always post.
-  if (typeof balance === "number") await give(h, event.user, gift, line => h.ctx.discord.send(event.channel, line));
+  await give(h, event.user, gift, line => h.ctx.discord.send(event.channel, line));
+  if (event.message) await h.ctx.discord.edit(event.message.id, { content: "Sent.", components: [] });
 }
 
 async function give(h: Here, from: { id: string; name: string }, gift: Gift, say: (line: string) => Promise<unknown>): Promise<void> {

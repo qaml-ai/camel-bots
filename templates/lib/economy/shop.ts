@@ -76,7 +76,9 @@ interface Shopper { w: Wallet; held: Map<number, Held>; roles: string[]; gone: S
 
 async function shopper(h: Here, user: string, items: readonly Item[]): Promise<Shopper> {
   const held = new Map((await inventory(h.ctx, h.guild, user)).map(row => [row.item_id, row]));
-  const roles = items.some(item => item.needs_role || (item.role_id && !item.duration_ms)) ? (await h.core.member(h.guild, user))?.roles ?? [] : [];
+  // Their Discord roles: for an item that needs one, and for a role item, since a timed role they got elsewhere is not
+  // sold to them (its end would take it away).
+  const roles = items.some(item => item.needs_role || item.role_id) ? (await h.core.member(h.guild, user))?.roles ?? [] : [];
   const gone = new Set<string>();
   if (items.some(item => item.role_id)) {
     const known = new Set((await h.ctx.discord.listRoles(h.guild)).map(role => role.id));
@@ -96,7 +98,12 @@ function whyNot(h: Here, item: Item, p: Shopper): string {
   if (item.stock !== null && item.stock <= 0) return "Sold out.";
   if (item.needs_role && !p.roles.includes(item.needs_role)) return `Only for <@&${item.needs_role}>.`;
   if (item.per_member !== null && (p.held.get(item.id)?.bought ?? 0) >= item.per_member) return "You have this.";
-  if (item.role_id && !item.duration_ms && p.roles.includes(item.role_id)) return "You have this.";
+  // A role for good: Discord's, or the shop's row while a queued grant hasn't reached Discord yet.
+  if (item.role_id && !item.duration_ms && (p.roles.includes(item.role_id) || p.shop.some(row => row.role_id === item.role_id))) return "You have this.";
+  // A timed one, on a role they have without a shop row (a boost, staff): its end would take their role away.
+  if (item.role_id && item.duration_ms && p.roles.includes(item.role_id) && !p.shop.some(row => row.role_id === item.role_id)) {
+    return `You already have ${roleName(item.role_id, item.role_name)}, so a timed one would take it away at the end.`;
+  }
   if (p.w.balance < item.price) return `You need ${money(h, item.price - p.w.balance)} more.`;
   return "";
 }
@@ -181,6 +188,22 @@ export async function buyConfirmed(h: Here, event: InteractionEvent, seen: { ite
 /** The member or role isn't there any more: nothing to give or take. */
 const gone = (said: string) => /isn't a member|unknown (member|role)/i.test(said);
 
+/** The shop's row for a role goes (the role was given, or it is gone). */
+const dropRole = (ctx: Ctx, guild: string, user: string, role: string) =>
+  ctx.sql.exec("delete from economy_roles where guild_id = ? and user_id = ? and role_id = ?", guild, user, role);
+
+/** The log line of a member's last purchase of an item (0 when there is none). */
+async function lastBought(ctx: Ctx, guild: string, user: string, item: number): Promise<number> {
+  const [row] = await ctx.sql.query<{ id: number }>("select id from economy_log where guild_id = ? and user_id = ? and item_id = ? and kind = 'bought' order by id desc limit 1", guild, user, item);
+  return row?.id ?? 0;
+}
+
+/** Whether the shop's row for a role still runs (for good, or to a time ahead): the role is theirs to keep. */
+async function stillHeld(ctx: Ctx, guild: string, user: string, role: string): Promise<boolean> {
+  const [row] = await ctx.sql.query<{ expires_at: number | null }>("select expires_at from economy_roles where guild_id = ? and user_id = ? and role_id = ?", guild, user, role);
+  return !!row && (row.expires_at === null || row.expires_at > Date.now());
+}
+
 /** A shop role, kept in economy_roles (with its end, and a timer, for a timed one), then given. */
 async function giveShopRole(h: Here, user: string, item: Item, had: ShopRole | undefined): Promise<{ until: number | null; onItsWay: boolean }> {
   const role = item.role_id!;
@@ -189,25 +212,30 @@ async function giveShopRole(h: Here, user: string, item: Item, had: ShopRole | u
     "insert into economy_roles (guild_id, user_id, role_id, item_id, expires_at) values (?, ?, ?, ?, ?) on conflict (guild_id, user_id, role_id) do update set item_id = excluded.item_id, expires_at = excluded.expires_at",
     h.guild, user, role, item.id, until);
   if (until) await h.core.timers.set({ guild: h.guild, kind: "role", key: `${user}:${role}`, when: new Date(until), data: { user, role } });
-  // Bought again before it ended: they have it already.
-  if (had?.expires_at) return { until, onItsWay: false };
   try {
+    // Always given, bought again or not: Discord is what says who has a role (a member back from a leave has none, and
+    // staff may have taken it), and adding a role they already have changes nothing. The row above is the shop's own
+    // record: how long it runs, and what a take-back leaves alone.
     await h.ctx.discord.addRole(h.guild, user, role, { reason: `Economy: bought ${item.name}` });
     return { until, onItsWay: false };
   } catch (error) {
     if (!isBusy(error)) throw new RoleRefused(errorText(error));
-    await h.core.queue.add(h.guild, "role", [{ user, role, add: true, item: item.id, price: item.price }], "moderation");
+    // The queue gives it later. The job carries this purchase's log line, so a grant that never arrives can give back
+    // every purchase of it since, a rebuy made while it waited included.
+    const from = await lastBought(h.ctx, h.guild, user, item.id);
+    await h.core.queue.add(h.guild, "role", [{ user, role, add: true, item: item.id, from }], "moderation");
     return { until, onItsWay: true };
   }
 }
 
-/** Take a shop role now; if Discord says wait or no, the queue tries again (roleJob). */
+/** Take a shop role now (its end came); if Discord says wait or no, the queue tries again (roleJob). */
 export async function takeShopRole(ctx: Ctx, core: EconomyCore, guild: string, user: string, role: string): Promise<void> {
   try {
     await ctx.discord.removeRole(guild, user, role, { reason: "Economy: shop role ended" });
   } catch (error) {
-    if (!gone(errorText(error))) await core.queue.add(guild, "role", [{ user, role, add: false }], "moderation");
+    if (!gone(errorText(error))) return void (await core.queue.add(guild, "role", [{ user, role, add: false }], "moderation"));
   }
+  await dropRole(ctx, guild, user, role);
 }
 
 /** A timed shop role's end: safe to run twice (a role already gone is done). */
@@ -216,26 +244,57 @@ export async function roleTimer(timer: Timer, ctx: Ctx, core: EconomyCore): Prom
   const [row] = await ctx.sql.query<{ expires_at: number | null }>("select expires_at from economy_roles where guild_id = ? and user_id = ? and role_id = ?", timer.guild, user, role);
   if (!row || row.expires_at === null) return;
   if (row.expires_at > timer.due + 60_000) return void (await core.timers.set({ guild: timer.guild, kind: "role", key: timer.key, when: new Date(row.expires_at), data: timer.data }));
-  await ctx.sql.exec("delete from economy_roles where guild_id = ? and user_id = ? and role_id = ?", timer.guild, user, role);
   await takeShopRole(ctx, core, timer.guild, user, role);
 }
 
-/** A queued role change (a grant that hit the rate limit, a take-back). Three tries; a grant that never goes is refunded. */
+/**
+ * A grant the queue gave up on: every purchase of the item since this job's own (a rebuy made while the grant waited,
+ * too) comes back, with the stock and the item, as the in-event refusal does. A refund line cancels the purchase before
+ * it, so a second job for the same grant gives back nothing twice.
+ */
+async function undoGrant(h: Here, user: string, item: number, from: number): Promise<void> {
+  const lines = await h.ctx.sql.query<{ kind: string; delta: number }>(
+    "select kind, delta from economy_log where guild_id = ? and user_id = ? and item_id = ? and id >= ? and kind in ('bought', 'refund') order by id",
+    h.guild, user, item, from);
+  const owed: number[] = [];
+  for (const line of lines) {
+    if (line.kind === "bought") owed.push(-line.delta);
+    else if (owed.length) owed.shift();
+  }
+  if (!owed.length) return;
+  for (const amount of owed) await refund(h, user, amount, item);
+  await h.ctx.sql.exec("update economy_items set sold = max(0, sold - ?), stock = case when stock is null then null else stock + ? end where guild_id = ? and id = ?",
+    owed.length, owed.length, h.guild, item);
+  await h.ctx.sql.exec("update economy_inventory set bought = max(0, bought - ?) where guild_id = ? and user_id = ? and item_id = ?", owed.length, h.guild, user, item);
+  await h.ctx.sql.exec("delete from economy_inventory where guild_id = ? and user_id = ? and item_id = ? and qty <= 0 and bought <= 0", h.guild, user, item);
+}
+
+/** A queued role change (a grant that hit the rate limit, a take-back). Three tries; a grant that never goes is given back. */
 export async function roleJob(job: Job, ctx: Ctx, core: EconomyCore): Promise<void> {
-  const change = job.data as { user: string; role: string; add: boolean; item?: number; price?: number };
+  const change = job.data as { user: string; role: string; add: boolean; item?: number; from?: number };
+  // A take-back that waited while they bought the role again: their row runs on, so it is left alone.
+  if (!change.add && (await stillHeld(ctx, job.guild, change.user, change.role))) return;
   try {
     if (change.add) await ctx.discord.addRole(job.guild, change.user, change.role, { reason: "Economy: bought in the shop" });
-    else await ctx.discord.removeRole(job.guild, change.user, change.role, { reason: "Economy: shop role ended" });
-  } catch (error) {
-    const said = errorText(error);
-    if (gone(said)) return;
-    // Busy is retried by the queue without counting a try; anything else is tried, then refunded and reported.
-    if (isBusy(error) || job.tries < 2) throw error;
-    if (change.add && change.item && change.price) {
-      await refund(await here(ctx, core, job.guild), change.user, change.price, change.item);
-      await ctx.sql.exec("delete from economy_roles where guild_id = ? and user_id = ? and role_id = ?", job.guild, change.user, change.role);
+    else {
+      await ctx.discord.removeRole(job.guild, change.user, change.role, { reason: "Economy: shop role ended" });
+      await dropRole(ctx, job.guild, change.user, change.role);
     }
-    await core.problem(job.guild, "shop-roles", `I can't ${change.add ? "give" : "take back"} <@&${change.role}>. My role must be above it, and I need Manage Roles.`);
+  } catch (error) {
+    const said = errorText(error), none = gone(said);
+    // Busy is retried by the queue without counting a try; anything else is tried, then given up on. A member who left,
+    // or a role that is gone, is nothing to wait for.
+    if (!none && (isBusy(error) || job.tries < 2)) throw error;
+    if (!change.add) {
+      // It stays theirs: the shop has no way to take it, and taking its row would refuse them a buy of it later.
+      await core.problem(job.guild, "shop-roles", `I can't take back <@&${change.role}>. My role must be above it, and I need Manage Roles.`);
+      return;
+    }
+    // A grant that never went: every purchase of it comes back, and the report says why. A job from before the purchase
+    // line was kept with it gives back its last purchase.
+    if (change.item) await undoGrant(await here(ctx, core, job.guild), change.user, change.item, change.from || (await lastBought(ctx, job.guild, change.user, change.item)));
+    await dropRole(ctx, job.guild, change.user, change.role);
+    if (!none) await core.problem(job.guild, "shop-roles", `I can't give <@&${change.role}>. My role must be above it, and I need Manage Roles.`);
   }
 }
 
