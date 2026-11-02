@@ -18,7 +18,6 @@ export const CREATOR_WORDS = {
   },
   tiles: [
     { credits: DAILY, what: "a day for camel-builder", note: `Everyone else gets ${EVERYONE}` },
-    { credits: DAILY, what: "a day for each bot", note: `Everyone else gets ${EVERYONE}` },
   ],
   how: {
     title: "How it works",
@@ -42,9 +41,9 @@ export const CREATOR_WORDS = {
   form: {
     title: "Apply",
     profile: "Your profile",
-    profileHint: "https://www.tiktok.com/@yourname",
+    profileHint: "tiktok.com/@yourname",
     video: "Your video about camelBot",
-    videoHint: "https://www.tiktok.com/@yourname/video/...",
+    videoHint: "tiktok.com/@yourname/video/...",
     code: "Pick your code",
     codeHint: "YOURCODE",
     codeHelp: (link: string) => `3 to 20 letters and numbers. New people type it, or go to ${link}, and get ${REFERRAL_CREDITS} free credits.`,
@@ -56,8 +55,8 @@ export const CREATOR_WORDS = {
     sending: "Sending...",
     failed: "Couldn't send that. Try again.",
     refused: {
-      bad_social_url: "That profile link doesn't look right. Paste the whole link, starting with https://",
-      bad_video_url: "That video link doesn't look right. Paste the whole link, starting with https://",
+      bad_social_url: "That profile link doesn't look right. Use one like tiktok.com/@yourname.",
+      bad_video_url: "That video link doesn't look right. Copy the video's link and paste it here.",
       bad_code: "Pick another code. It needs 3 to 20 letters and numbers, and can't sound like it's from us.",
       code_taken: "Someone already has that code. Pick another.",
       no_disclosure: "Please agree to say your videos are sponsored.",
@@ -111,13 +110,13 @@ export const CREATOR_WORDS = {
     title: "Your videos",
     line: `Each video keeps your higher limits on for ${CREATORS.weekDays} days from when you add it. Adding several at once doesn't add more days.`,
     label: "Link to your new video",
-    hint: "https://www.tiktok.com/@yourname/video/...",
+    hint: "tiktok.com/@yourname/video/...",
     add: "Add video",
     adding: "Adding...",
     notCounted: "Not counted.",
     failed: "Couldn't add that. Try again.",
     refused: {
-      bad_video_url: "That link doesn't look right. Paste the whole link, starting with https://",
+      bad_video_url: "That link doesn't look right. Copy the video's link and paste it here.",
       video_used: "That video is already in. Post a new one.",
       creator_state: "Refresh the page and try again.",
       rate_limited: "Too many tries. Wait a minute and try again.",
@@ -130,7 +129,7 @@ export const CREATOR_WORDS = {
     offer: {
       title: "Post videos, get 5× the free AI",
       tag: `${DAILY} a day`,
-      line: `Post a video about camelBot each week and get ${DAILY} credits a day for camel-builder and for each bot. You don't need a big following.`,
+      line: `Post a video about camelBot each week and get ${DAILY} credits a day for camel-builder. You don't need a big following.`,
       button: "See how it works",
     },
     declined: { title: "Your creator application", line: "We couldn't approve your last one. Post another video and apply again.", button: "Apply again" },
