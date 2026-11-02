@@ -316,10 +316,8 @@ test("12-14. A call's first speech starts its record (camel's start, the ignore 
   } finally { rig.close(); }
 });
 
-test("15-16. It leaves a call where nobody has talked to it for a while (not at 10 minutes, never with 0); the crisis line once an hour a person, and only for words that may mean it", { skip, timeout: 60_000 }, async () => {
+test("15. It leaves a call where nobody has talked to it for a while (not at 10 minutes, never with 0)", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["voice"], pool);
-  let decides = 0;
-  rig.decide = async () => { decides += 1; return { answers: { crisis: { type: "noul", noul: 0.9 } } } as never; };
   try {
     inCall(rig);
     ok(await rig.speech("mochi, hi", { user: ada }));
@@ -334,16 +332,6 @@ test("15-16. It leaves a call where nobody has talked to it for a while (not at 
     const quiet = await rig.speech("so anyway", { user: cy, addressed: false });
     assert.deepEqual(replies(quiet), ["I'll head out, since nobody has talked to me for a while. Use `/join` to bring me back."]);
     assert.deepEqual(voiceCalls(quiet, "leave").map(call => call.args[0]), [IDS.guildA]);
-
-    // 16.
-    inCall(rig);
-    const crisis = await rig.speech("mochi i want to kill myself", { user: ada });
-    assert.ok(replies(crisis).includes("-# If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines."));
-    assert.equal(decides, 1);
-    assert.deepEqual(replies(await rig.speech("mochi i want to kill myself", { user: ada })), []);
-    assert.equal(decides, 1, "within the hour: not asked again");
-    ok(await rig.speech("mochi this boss is killing me", { user: bo }));
-    assert.equal(decides, 1, "no word that may mean it: no decide");
   } finally { rig.close(); }
 });
 

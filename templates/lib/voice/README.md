@@ -24,8 +24,8 @@ It shapes who the character is, gives its agent tools, and does the text side. T
   and the timer is run again by core. From a text chat, only someone in the call can send it away or change its game
   (`leave_call`, `keep_score`); anyone may read the scores.
 - **What's said** comes to `speech.ts` as text. It keeps who spoke (no words), starts each call's record, posts what
-  the tools left waiting, leaves a quiet call, keeps call notes when they're on, and posts a crisis line (`safety.ts`).
-  A speech in a call going on costs four queries in all (core's two, the person, the call) and no Discord or voice call.
+  the tools left waiting, leaves a quiet call, and keeps call notes when they're on. A speech in a call going on costs
+  four queries in all (core's two, the person, the call) and no Discord or voice call.
 - **Its tools** (`tools.ts`), which the voice asks its agent to use: `server_info`, `remember`, `recall`, `forget`,
   `post_in_chat`, `keep_score`, `leave_call`, plus camel's web search. A tool from a call has no user or channel, so the
   memory tools match the name camel gives ("asked by Ana") to who spoke in the call lately (`people.ts`); unsure, they
@@ -34,14 +34,9 @@ It shapes who the character is, gives its agent tools, and does the text side. T
   the post waits and goes out with the call's next speech ("I'll put it in the chat"), or is dropped after 10 minutes.
 - **Text replies** (`chat.ts`): a message addressed to it gets an answer from the same character, one conversation a
   channel. `messageEvents: "addressed"`, so other messages never reach the bot. 4 queries and one agent send.
-- **Someone in danger** (`safety.ts`, the words in `words.ts`). A line said to it with words that may mean someone will
-  hurt themselves or is being hurt (any of five languages) is checked once with `ctx.decide`, and the call's chat gets
-  a helpline line, once an hour a person. The check uses its own daily allowance, then the bot's AI budget; when it can't answer (the day's
-  budget used, camel busy) the words decide: `CRISIS_WORDS` send the line on their own, and `CRISIS_MAYBE` ("I cut
-  myself", which chat says in fun) only ask. A typed message is checked the same way before anything that could stop an
-  answer (the 3 second cooldown, a raid, text replies off, a DM), and the line goes in place of the rest or busy line. When
-  Discord says wait, the line goes again from a timer (typed) or with the call's next speech (spoken). Speech not said to
-  it is not checked. Lines with these words are never kept for call notes.
+- **Someone in danger** is the model's job: its instructions tell it to drop the act for someone who sounds upset or
+  in danger, be gentle and brief, and encourage them to talk to someone they trust or a crisis line. The module adds
+  nothing after it, spoken or typed.
 - **Call notes** (`notes.ts`), off by default: what people say is kept as text for 7 days, every call starts with a
   line saying so, and 10 minutes after a call its summary is written once and posted in **Where call notes go**.
   People who spoke can read it with `voice notes`. Turning notes off deletes every line, and `forget-me` and
@@ -113,7 +108,7 @@ the end of `MIGRATIONS`.
 | A listen-only note taker | `TALKS = false` and `AUTO_JOIN = false` in `config.ts`, and `notes` on by default in `settings.ts` |
 | The notes' summary | `PROMPT` in `notes.ts`; the card's words in `copy.ts` (`NOTES`) |
 | Any message, reply or line | `copy.ts` |
-| Words that mean someone may be in danger, or jokes to leave out | `CRISIS_WORDS`, `CRISIS_MAYBE`, `CRISIS_NOT` in `words.ts` (a language, a phrase; keep gaming chat out) |
+| What it says and does when someone sounds upset or in danger | `instructions.ts` (the sentence about dropping the act) |
 | What it says when someone brings it in, or not to say anything | `CALL.greeting` in `copy.ts`; `GREET_ON_JOIN` in `config.ts` |
 | Command names | `NAMES` in `commands.ts`; every line of copy follows. To make them flat beside other modules, drop `group` and prefix the generic ones (`notes` → `call-notes`, `forget` → `forget-calls`). |
 | Voice-only (no text answers) | `TEXT_REPLIES = false` in `config.ts` |

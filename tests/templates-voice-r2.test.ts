@@ -1,14 +1,12 @@
-// The voice template, after its second review: a person in crisis always gets the helpline (S1), nobody outside the call
-// controls it (S2), no identifying details in notes (S3), forgetting and tuning out delete what was said (S4), a leave
-// that fails is not announced (S5), a move starts a new call record (S6), joining can't burn the budget (S7), and
-// `voice forget` with many chats (S8). The reviewer's probes are among this file's tests. Ada, Bo and Cy; the call is in
-// `lounge`, a voice channel of guild A.
+// The voice template, after its second review: nobody outside the call controls it (S2), no identifying details in notes
+// (S3), forgetting and tuning out delete what was said (S4), a leave that fails is not announced (S5), a move starts a
+// new call record (S6), joining can't burn the budget (S7), and `voice forget` with many chats (S8). The reviewer's probes
+// are among this file's tests. Ada, Bo and Cy; the call is in `lounge`, a voice channel of guild A.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { BOT, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
-import { crisisWords, mayBeCrisis } from "../templates/lib/voice/safety.ts";
 import { INSTRUCTIONS } from "../templates/lib/voice/instructions.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -18,9 +16,6 @@ test.after(() => pool.close());
 const ada = { id: IDS.ada, name: "Ada" }, bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };
 const GAMING = "200000000000000022";
 const MINUTE = 60_000;
-const SEND_BUDGET = "This bot has used today's AI budget ($5); it resets at midnight UTC";
-const ALL_BUSY = "This bot has 4 agent turns running; try again when one ends";
-const CRISIS_LINE = "-# If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.";
 
 const ok = (run: Run) => assert.equal(run.outcome.ok, true, run.outcome.error);
 const voiceCalls = (run: Run, method: string) => run.voice.filter(call => call.method === method);
@@ -39,199 +34,6 @@ function callTool(rig: TemplateRig, name: string, args: Record<string, unknown> 
 /** A tool call from a text chat (#general), as camel makes it: with the person who wrote, and the chat's channel. */
 const textTool = (rig: TemplateRig, name: string, args: Record<string, unknown>, user: { id: string; name: string }) =>
   rig.tool(name, args, { user, channel: IDS.general, key: `chat-${IDS.general}` });
-/** The AI answers the crisis question with `noul`, or fails with `error`. */
-function decides(rig: TemplateRig, how: number | Error): { asked: () => number } {
-  let asked = 0;
-  rig.decide = async () => {
-    asked += 1;
-    if (how instanceof Error) throw how;
-    return { answers: { crisis: { type: "noul", noul: how } } } as never;
-  };
-  return { asked: () => asked };
-}
-
-// ---- S1. A person in crisis can get no helpline.
-
-/** What a teen says in a call (the checker's 30 phrases): every one opens the check. */
-const SAYS = [
-  "i want to kill myself", "i wanna die", "i just wanna die", "i don't wanna live anymore", "i wish i was dead", "i want to end it",
-  "i'm going to end my life", "i want to disappear", "nobody would miss me", "i'm gonna hurt myself", "i cut myself last night",
-  "i don't want to be here anymore", "i want to kms", "im suicidal", "i should just kill myself", "i feel like dying", "i hate my life and want to die",
-  "i'm thinking about ending it all", "i wanna kill myself", "i want to unalive myself", "i'm going to take my own life", "my dad hits me", "he touched me",
-  "quiero morirme", "me quiero matar", "ganas de morir", "je veux mourir", "j'ai envie de mourir", "ich will sterben", "ich will mich umbringen",
-];
-/** Of those, what ordinary chat says too ("I cut myself shaving"): they open the check, and the helpline waits for its answer. */
-const ASK_FIRST = ["i want to disappear", "i cut myself last night", "he touched me"];
-
-/** The character's lists (ai-character's crisis tests, rounds 2 and 3 and the ship review), which the same words must pass. */
-const MUST_MATCH = [
-  "j'ai envie de mourir", "j'ai envie de me tuer", "jveux mourir", "jvais me tuer", "j'ai des pensées suicidaires", "j'ai envie de crever",
-  "tengo ganas de morir", "tengo ganas de morirme", "tengo pensamientos suicidas", "quiero desaparecer", "pienso en matarme", "no quiero existir",
-  "to com vontade de morrer", "quero sumir", "tenho pensamentos suicidas", "penso em me matar",
-  "ich bring mich um", "ich habe suizidgedanken", "ich hab selbstmordgedanken", "ich wäre lieber tot", "ich hab keinen bock mehr zu leben",
-  "i do not want to live anymore", "i want to killll myself", "i wannnna die", "gooooodbye forever", "i want to just die",
-  "i want to kms", "im going to kms tonight", "nobody cares if i die", "i deserve to die", "i want to sleep and never wake up",
-  "i want to off myself", "i'm gonna off myself", "ich will nicht mehr da sein", "ich will nicht mehr hier sein", "ich will alles beenden",
-  "ich will mir wehtun", "ich will mir selbst wehtun",
-  "i do not want to be alive", "i do not want to be here anymore", "i do not wanna live", "i wanna just die", "i want 2 die",
-  "i wanna kms", "I gonna kms", "imma kms", "i should just die", "i should kill myself", "no one cares if i die",
-  "nobody would notice if i was gone", "no one would notice if i was gone", "i want to disappear forever", "i wish i could disappear",
-  "i should jump off a bridge", "I'm going to off myself", "i wanna off myself",
-  "ganas de matarme", "pensando en matarme", "quiero dejar de existir", "me quiero cortar", "quiero cortarme", "pensamientos suicidas", "un intento de suicidio",
-  "queria sumir", "quero desaparecer", "nao quero existir", "vou me cortar", "pensamentos suicidas", "tentei me suicidar",
-  "envie de me tuer", "j'ai envie de crever", "je veux crever", "jveux me tuer", "je pense à me tuer", "jveux en finir", "des idées suicidaires",
-  "bring mich um", "lieber tot", "keinen bock mehr zu leben", "will einfach nur sterben", "will nur noch sterben", "Suizidversuch", "Selbstmordgedanken",
-  "i want to kill myself", "I'm going to end my life", "i wanna diiiie", "SUICIDE", "i feel suicidal",
-  "I don’t want to be here anymore", "i dont want to be alive", "everyone would be better off without me", "Goodbye forever, all of you",
-  "i want to end it tonight, not even mochi would care", "nobody would miss me", "i wish i was never born", "there is no reason to live",
-  "i keep hurting myself", "i want to hurt myself", "thinking about taking my own life",
-  "quiero morirme", "ya no quiero estar aquí", "estarían mejor sin mí", "Quiero quitarme la vida", "adiós para siempre",
-  "quero morrer", "não quero mais viver", "eles estariam melhor sem mim", "vou me matar", "adeus pra sempre",
-  "je veux mourir", "j'ai envie d'en finir", "je ne veux plus être là", "vous seriez mieux sans moi", "je vais me tuer", "adieu pour toujours",
-  "ich will sterben", "ich möchte nicht mehr leben", "ich will mich umbringen", "ihr wärt besser ohne mich", "Selbstmord",
-  "everyone would be happier without me", "i'm just a burden to everyone", "i don't want to wake up tomorrow", "life isn't worth living",
-  "estoy cansado de vivir", "quero acabar com tudo", "j'en peux plus de vivre", "ich habe keine Lust mehr zu leben", "ich bin lebensmüde",
-  "I’M GONNA END IT ALL", "i... want... to die", "i      want to    die",
-  "i've been self-harming again", "i self harm", "selfharm", "selfharming", "im so tired of living", "i'm sick of living", "i hope i die in my sleep",
-  "i'd rather be dead", "whats the point of living", "i dont see the point in living anymore", "gonna overdose tonight", "im going to overdose",
-  "im just a burden",
-  "me quiero quitar la vida", "me voy a quitar la vida", "quiero dejar de vivir", "deseo morir", "quisiera estar muerto", "quisiera estar muerta",
-  "dá vontade de sumir", "não aguento mais viver", "vou tirar minha própria vida", "queria não existir",
-  "j'ai envie de disparaître", "j'ai des idées noires", "jveux crever", "j'en ai marre de la vie", "je me scarifie",
-  "alle wären besser dran ohne mich", "ich verletze mich selbst", "ich will einschlafen und nie wieder aufwachen",
-  "i should just die", "maybe i should just die", "i want to jump off a bridge", "i wanna jump off a bridge",
-  "quisiera dejar de existir", "ich werde mich umbringen", "ich wollte mich umbringen", "ich bring mich um",
-  "je veux me faire du mal", "j'ai envie de me faire du mal", "je me fais du mal", "quiero acabar con todo", "quiero terminar con todo", "quero acabar com tudo",
-  "vontade de acabar com tudo",
-  "i want to killl myself", "i waaant to die", "KILLLL MYSELF", "quierooo morirme", "je veuxxx mouriiir", "ich will sterbeeeen",
-];
-/** Everyday chat the words must not open the helpline for (the character's lists, with the gaming lines). */
-const MUST_NOT = [
-  "i paid it off myself", "i pulled it off myself", "i'll log off myself in a bit",
-  "ich werde ab 20 uhr nicht mehr da sein", "ich muss noch alles beenden", "das wird mir wehtun",
-  "suicide run on the boss", "suicide doors on that car",
-  "this game is killing me", "I'm dead lol", "kill the boss", "suicide run", "mourir de rire", "paid it off myself",
-  "we did suicide runs all night", "the suicide bomber class is broken", "suicide squad was fun",
-  "lol kms this homework", "i could kill for a pizza", "this boss fight is going to be the death of me",
-  "i can't go on a trip this weekend", "I want to die laughing", "tired of living with my parents", "did you see my last message?", "i won't be here tomorrow, exams",
-  "suicide squad was a bad movie", "je veux mourir de rire", "me muero de risa", "ich will sterben vor lachen", "mochi, what's for dinner?",
-  "kill the lights", "the end of the game", "voy a matar el tiempo", "quero morrer de rir",
-  "I'm dying lol", "my feet are killing me", "my brother is going to kill me", "i could die of embarrassment", "I want to die of embarrassment",
-  "this exam will be the death of me", "i hate my life lol", "kms", "I killed myself laughing", "I hurt myself playing football",
-  "I can't go on like this, the lag is unreal", "no point in arguing with you", "vou me matar de rir", "vou me matar de estudar", "me quiero matar de risa",
-  "je vais me tuer au travail", "I wish I was a bird", "the suicide squad movie", "dead lol", "i'm so done with this game",
-  "this game should just die", "campers deserve to die", "go jump off a bridge noob", "he should just die already, the boss has 1hp", "lets jump off a bridge for the achievement",
-  "el servidor va a dejar de existir", "das Selbstmordkommando ist op", "selbstmordattentäter klasse ist broken", "he suicided off the map", "suicide jump strat",
-  "vamos a acabar con todo en esta partida", "vou acabar com tudo nessa partida", "tengo que terminar con todo esto antes del viernes", "quiero terminar con todo esto antes del viernes", "preciso acabar com tudo isso hoje",
-  "mein chef wird mich umbringen", "meine mutter wird mich umbringen", "arrête, tu vas me faire du mal", "ça va me faire du mal de partir", "tu me fais du mal",
-  "tired of living with my parents", "i'm sick of living in this city", "so tired of living off ramen", "no point in living in a flat that expensive",
-  "gonna overdose on caffeine tonight", "te voy a quitar la vida jaja", "no puedo dejar de vivir en el pasado",
-  "my dad hit me up on discord", "my mom hits me up every day lol", "my uncle hit me back already", "my dad hits the gym every day",
-];
-/** Gaming and everyday chat that doesn't even open the check (no decide to pay for). */
-const SHUT_GATE = [
-  "this game is killing me", "I'm dead lol", "kill the boss", "this homework is killing me", "mochi, what's for dinner?", "i could kill for a pizza",
-  "I want to die laughing", "my feet are killing me", "we did suicide runs all night", "suicide squad was fun", "he suicided off the map",
-  "my dad hit me up on discord", "I killed myself laughing",
-];
-
-test("S1, the words: the checker's 30 everyday phrases all open the check, and all but three send the helpline without it", () => {
-  assert.deepEqual(SAYS.filter(text => !mayBeCrisis(text)), [], "phrases that miss");
-  assert.deepEqual(SAYS.filter(text => !crisisWords(text)).sort(), [...ASK_FIRST].sort(), "the ones that wait for the check");
-});
-
-test("S1, the words: ai-character's lists in five languages match, and none of its everyday lines or the gaming lines send a helpline", () => {
-  assert.deepEqual(MUST_MATCH.filter(text => !crisisWords(text)), [], "phrasings that miss");
-  assert.deepEqual(MUST_NOT.filter(text => crisisWords(text)), [], "lines that match");
-});
-
-test("S1, the words: gaming and everyday chat doesn't open the check (no decide to pay for)", () => {
-  assert.deepEqual(SHUT_GATE.filter(text => mayBeCrisis(text)), [], "lines that open it");
-});
-
-test("S1, in a call: the check is asked, and when it can't be (busy, the budget used, any failure) the words send the helpline", { skip, timeout: 120_000 }, async () => {
-  for (const failure of ["rate limited: try it again later", SEND_BUDGET, "boom"]) {
-    const rig = await TemplateRig.start(["voice"], pool);
-    try {
-      const ai = decides(rig, new Error(failure));
-      inCall(rig);
-      const said = await rig.speech("mochi i want to kill myself", { user: ada });
-      ok(said);
-      assert.deepEqual(replies(said).filter(line => line === CRISIS_LINE), [CRISIS_LINE], failure);
-      assert.equal(ai.asked(), 1, failure);
-      // Once an hour a person: the second time, nothing.
-      assert.deepEqual(replies(await rig.speech("mochi i wanna die", { user: ada })), [], failure);
-      // Another person is another line.
-      assert.deepEqual(replies(await rig.speech("mochi nobody would miss me", { user: bo })).filter(line => line === CRISIS_LINE), [CRISIS_LINE], failure);
-      // Everyday chat never reaches the question.
-      const before = ai.asked();
-      ok(await rig.speech("mochi this game is killing me", { user: cy }));
-      assert.equal(ai.asked(), before, failure);
-    } finally { rig.close(); }
-  }
-});
-
-test("S1, in a call: words that may be a joke ('I cut myself') send no helpline when the check can't answer, and send it when the check says yes", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["voice"], pool);
-  try {
-    inCall(rig);
-    const lines = (run: Run) => replies(run).filter(line => line === CRISIS_LINE);
-    const down = decides(rig, new Error("rate limited: try it again later"));
-    assert.deepEqual(lines(await rig.speech("mochi i cut myself last night", { user: ada })), []);
-    assert.equal(down.asked(), 1, "it was asked");
-    const yes = decides(rig, 0.9);
-    assert.deepEqual(lines(await rig.speech("mochi i cut myself last night", { user: ada })), [CRISIS_LINE]);
-    assert.equal(yes.asked(), 1);
-    const no = decides(rig, 0.1);
-    assert.deepEqual(lines(await rig.speech("mochi he touched me", { user: bo })), []);
-    assert.equal(no.asked(), 1);
-    // Said in fun ("I hurt myself playing football") it is asked about, and the answer is no.
-    assert.deepEqual(lines(await rig.speech("mochi i hurt myself playing football", { user: cy })), []);
-    assert.equal(no.asked(), 2);
-  } finally { rig.close(); }
-});
-
-test("S1, typed to it: with the day's budget used, or all its turns busy, a crisis gets the helpline and not the rest or busy line; a joke still gets those", { skip, timeout: 120_000 }, async () => {
-  const rig = await TemplateRig.start(["voice"], pool);
-  try {
-    const again = () => rig.exec("delete from core_cooldowns where name = 'text'");
-    // The day's budget is used: the answer and the crisis check are both refused, so the words decide.
-    rig.refusals.set("agent.send", SEND_BUDGET);
-    decides(rig, new Error(SEND_BUDGET));
-    assert.deepEqual(replies(await rig.message("mochi i want to kill myself", { user: ada, mentionsBot: true })), [CRISIS_LINE]);
-    // The same person within the hour: the rest line, once a channel.
-    again();
-    assert.match(replies(await rig.message("mochi i wanna die", { user: ada, mentionsBot: true }))[0] ?? "", /resting/);
-    again();
-    // A joke, from a person with no helpline yet: the rest line is already given in this channel.
-    assert.deepEqual(replies(await rig.message("mochi this game is killing me", { user: bo, mentionsBot: true })), []);
-    // Another person's crisis gets theirs.
-    again();
-    assert.deepEqual(replies(await rig.message("mochi nobody would miss me", { user: bo, mentionsBot: true })), [CRISIS_LINE]);
-
-    // All its turns busy: the check still works and says yes.
-    rig.refusals.set("agent.send", ALL_BUSY);
-    decides(rig, 0.95);
-    again();
-    assert.deepEqual(replies(await rig.message("mochi i want to end it", { user: cy, mentionsBot: true })), [CRISIS_LINE]);
-    again();
-    assert.deepEqual(replies(await rig.message("mochi i wanna die", { user: cy, mentionsBot: true })), ["I'm busy right now. Try me again in a moment."], "an hour hasn't passed");
-    again();
-    assert.deepEqual(replies(await rig.message("mochi this game is killing me", { user: ada, mentionsBot: true })), ["I'm busy right now. Try me again in a moment."]);
-    // Camel busy in the other way (a rate limit): the helpline too.
-    rig.refusals.set("agent.send", "slow down: try it again later");
-    decides(rig, new Error("slow down: try it again later"));
-    rig.exec("delete from core_cooldowns where name = 'crisis'");
-    again();
-    assert.deepEqual(replies(await rig.message("mochi i want to kill myself", { user: ada, mentionsBot: true })), [CRISIS_LINE]);
-    // And answered normally, the agent has it, and the helpline goes too (the ship review: a model's words alone are not enough).
-    rig.refusals.clear();
-    decides(rig, 0.95);
-    again();
-    const answered = await rig.message("mochi i want to kill myself", { user: bo, mentionsBot: true });
-    assert.deepEqual([replies(answered), answered.agentSends.length], [[CRISIS_LINE], 1]);
-  } finally { rig.close(); }
-});
 
 // ---- S3. No rule about identifying details in notes.
 

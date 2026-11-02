@@ -100,7 +100,7 @@ const questions = (rig: TemplateRig) => rig.query<{ id: number; user_id: string;
 const lastQuestion = (rig: TemplateRig) => questions(rig).at(-1)!;
 const unansweredText = async (rig: TemplateRig) => textOf(lastMessage(await rig.command("faq unanswered")));
 
-test("1. answers in a help channel from a note, with its source and buttons; 27. links and mentions cleaned", { skip, timeout: 60_000 }, async () => {
+test("1. answers in a help channel from a note, with its source and buttons; 26. links and mentions cleaned", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
@@ -137,17 +137,16 @@ test("1. answers in a help channel from a note, with its source and buttons; 27.
   } finally { rig.close(); }
 });
 
-test("2, 4, 23. no AI for chat, outside help channels unless addressed, or during a raid", { skip, timeout: 60_000 }, async () => {
+test("2, 4, 22. no AI for chat, outside help channels unless addressed, or during a raid", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     settings(rig, { helpChannels: [HELP] });
     const asked = decide(rig, { asks: 0.9, answered: 0.9 });
-    // Chat the skip rules catch: one lookup, whether its author got the safety reply lately (they are heard if so).
-    const crisisLookup = ["select reply_at, alert_at from helpdesk_people where guild_id = ? and user_id = ?"];
+    // Chat the skip rules catch: nothing of the help desk's, and no AI.
     for (const chat of ["lol", "ok", `<@${IDS.cy}> thanks!`, "!rank me", "???"]) {
       const run = await rig.message(chat, { user: bo });
       ok(run);
-      assert.deepEqual(helpdeskSql(run), crisisLookup, chat);
+      assert.deepEqual(helpdeskSql(run), [], chat);
       assert.equal(run.actions.length, 0, chat);
     }
     // #spam isn't a help channel: nothing, and no query beyond core's.
@@ -155,7 +154,7 @@ test("2, 4, 23. no AI for chat, outside help channels unless addressed, or durin
     assert.deepEqual(helpdeskSql(elsewhere), []);
     // The cheap path: core's two queries (its migrations, the server's settings), nothing of the help desk's.
     assert.equal(elsewhere.sql.length, 2, elsewhere.sql.join("\n"));
-    assert.equal((await rig.message("lol ok", { user: bo })).sql.length, 3, "a help-channel message the skip rules catch: core's two and the lookup");
+    assert.equal((await rig.message("lol ok", { user: bo })).sql.length, 2, "a help-channel message the skip rules catch: core's two");
     assert.equal(asked.length, 0);
     const addressed = await rig.message("mochi, how do I verify?", { user: bo, channel: RULES, mentionsBot: true });
     ok(addressed);
@@ -374,7 +373,7 @@ test("12, 13. with tickets: Ask the staff opens a ticket with the question, and 
   } finally { rig.close(); }
 });
 
-test("14, 15. only the staff can do it; safety first", { skip, timeout: 60_000 }, async () => {
+test("14. only the staff can do it", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
@@ -383,22 +382,15 @@ test("14, 15. only the staff can do it; safety first", { skip, timeout: 60_000 }
     const refund = await rig.message("mochi, can I get a refund?", { user: bo, mentionsBot: true });
     assert.equal(text(replies(refund)[0]), "That's something only the staff can do. Press the button and I'll pass it on.\nAsk the staff");
     assert.equal(refund.agentSends.length, 0);
-
-    decide(rig, { asks: 0.9, danger: 0.8, answered: 0.9, best: ["n1", 0.9] });
-    const danger = await rig.message("i don't want to be here anymore", { user: cy });
-    assert.equal(text(replies(danger)[0]), "I'm sorry you're going through this. If you or someone else is in danger right now, please call your local emergency number. A crisis line where you live can also help, any time. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines. I've told the staff, and someone will check on you.");
-    assert.match(text(sends(danger, STAFF)[0]), /## ⚠️ Cy may need help/);
-    assert.equal(danger.agentSends.length, 0);
-    assert.equal(notes(rig)[0]!.uses, 0);
   } finally { rig.close(); }
 });
 
-test("16. day one with no notes: three questions, no button, listed; taught, the next check has the note", { skip, timeout: 60_000 }, async () => {
+test("15. day one with no notes: two questions, no button, listed; taught, the next check has the note", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     const asked = decide(rig, { asks: 0.9 });
     const run = await rig.message("mochi, what's the server IP?", { user: bo, mentionsBot: true });
-    assert.deepEqual(Object.keys(asked[0]!.questions).sort(), ["asks", "danger", "staff"]);
+    assert.deepEqual(Object.keys(asked[0]!.questions).sort(), ["asks", "staff"]);
     assert.equal(text(replies(run)[0]), "The staff haven't given me any answers for this server yet. I've saved your question for them.");
     assert.deepEqual(components((replies(run)[0] as { message: unknown }).message), []);
     const list = await rig.command("faq unanswered");
@@ -416,7 +408,7 @@ test("16. day one with no notes: three questions, no button, listed; taught, the
   } finally { rig.close(); }
 });
 
-test("17, 18. import from #rules (trusted authors only), then notes follow the channel's posts, edits and deletes", { skip, timeout: 60_000 }, async () => {
+test("16, 17. import from #rules (trusted authors only), then notes follow the channel's posts, edits and deletes", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     const rules = rig.addHistory(RULES, "**No spam**\nDon't post ads.\n**Be kind**\nNo insults.", { user: { id: IDS.ada, name: "Ada" } });
@@ -456,7 +448,7 @@ test("17, 18. import from #rules (trusted authors only), then notes follow the c
   } finally { rig.close(); }
 });
 
-test("19, 20. a FAQ that fits is judged whole; a big FAQ sends 24,000 characters in full and every title", { skip, timeout: 60_000 }, async () => {
+test("18, 19. a FAQ that fits is judged whole; a big FAQ sends 24,000 characters in full and every title", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     for (let n = 1; n <= 10; n++) await note(rig, `Topic number ${n}`, `${"Some words about this topic. ".repeat(10)}End ${n}.`);
@@ -481,7 +473,7 @@ test("19, 20. a FAQ that fits is judged whole; a big FAQ sends 24,000 characters
   } finally { rig.close(); }
 });
 
-test("21, 22. the daily cap and the AI allowance: notes as written, at no cost", { skip, timeout: 60_000 }, async () => {
+test("20, 21. the daily cap and the AI allowance: notes as written, at no cost", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     settings(rig, { helpChannels: [HELP], dailyAnswers: 2 });
@@ -506,7 +498,7 @@ test("21, 22. the daily cap and the AI allowance: notes as written, at no cost",
   } finally { rig.close(); }
 });
 
-test("24. the waiting line: past 4 turns a question waits, and the next turn's end sends it", { skip, timeout: 60_000 }, async () => {
+test("23. the waiting line: past 4 turns a question waits, and the next turn's end sends it", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     settings(rig, { helpChannels: [HELP] });
@@ -527,7 +519,7 @@ test("24. the waiting line: past 4 turns a question waits, and the next turn's e
   } finally { rig.close(); }
 });
 
-test("25, 26. follow-ups keep the conversation; thanks reacts and rates; faq ask streams privately", { skip, timeout: 60_000 }, async () => {
+test("24, 25. follow-ups keep the conversation; thanks reacts and rates; faq ask streams privately", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     settings(rig, { helpChannels: [HELP] });
@@ -560,7 +552,7 @@ test("25, 26. follow-ups keep the conversation; thanks reacts and rates; faq ask
   } finally { rig.close(); }
 });
 
-test("28. retention: questions go after 30 days, notes stay", { skip, timeout: 60_000 }, async () => {
+test("27. retention: questions go after 30 days, notes stay", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     await note(rig, "Opening hours", "We're open 9 to 5 UTC.");
@@ -582,7 +574,7 @@ export default defineModule({
   async message(event, ctx) { if (event.message.forOtherBot) return; await ctx.reply("character here"); },
 });`;
 
-test("29. composes cleanly: small commands, no extra permissions; voice's agent first; the character after it", { skip, timeout: 120_000 }, async () => {
+test("28. composes cleanly: small commands, no extra permissions; voice's agent first; the character after it", { skip, timeout: 120_000 }, async () => {
   const alone = await checkBot((await assembleTemplate(["helpdesk"])).files, { pool });
   assert.deepEqual(alone.problems, []);
   assert.deepEqual(alone.warnings, []);

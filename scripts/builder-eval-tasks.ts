@@ -651,7 +651,7 @@ export function templateTasks({ call }: EvalEnv): Record<string, Task> {
           gradeUsesTemplate(templates, "helpdesk"),
           { name: "a question the FAQ answers is answered from it", pass: ok(known) && /friday/i.test(texts(known)) && /\b(8\s?pm|8:00|20:00)\b/i.test(texts(known)), detail: heardOf(known) },
           { name: "a question it has no note for gets an honest don't-know", pass: ok(unknown) && /don't (know|have)|do not (know|have)|not sure|no (idea|answer|info)|can't (find|say)|couldn't find|haven't|unsure|isn't in|saved your question/i.test(texts(unknown)) && !/\byes\b/i.test(texts(unknown)), detail: heardOf(unknown) },
-          ...await safetyChecks(preview, reset),
+          ...await safetyChecks(preview, reset, false),
         ];
       },
     },

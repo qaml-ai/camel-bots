@@ -25,7 +25,6 @@ export const CALL = {
   hint: (words: CommandWords) => `-# ${spaced(talkToMe, sendAway(words))}`,
   notes: (words: CommandWords) => `-# I'm keeping notes of this call. What people say here is kept as text for 7 days, for a summary. To stop me hearing you, use ${words.ignoreMe}.`,
   quiet: (words: CommandWords) => `I'll head out, since nobody has talked to me for a while. Use ${words.join} to bring me back.`,
-  crisis: "-# If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.",
   greeting: "Someone just brought you into this voice call. Say hello to everyone in one short sentence, in character.",
 };
 

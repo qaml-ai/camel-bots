@@ -156,8 +156,8 @@ test("all v1 fixtures are recognized; the character normal fix holds the safety 
   const w = await rig(t, { files: old, real: true });
   const plan = await w.service.plan(BOT);
   assert.deepEqual(plan.files.map(file => file.path), Object.keys(old).filter(path => old[path] !== current[path]).sort());
-  // Every file the templates still have is an update; the one they removed since (crisis.ts) goes from the bot.
-  assert.deepEqual(plan.files.filter(file => file.action !== "update").map(file => [file.path, file.action]), [["lib/character/crisis.ts", "removed"]]);
+  // Every file the templates still have is an update; the ones they removed since (crisis.ts) go from the bot.
+  assert.deepEqual(plan.files.filter(file => file.action !== "update").map(file => [file.path, file.action]), [["lib/character/crisis.ts", "removed"], ["lib/helpdesk/crisis.ts", "removed"]]);
   assert.deepEqual(plan.pending.map(fix => fix.version), readChangelog().entries.filter(fix => fix.files.some(path => Object.hasOwn(old, path))).map(fix => fix.version));
   assert.equal(plan.state, "held");
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "held");
