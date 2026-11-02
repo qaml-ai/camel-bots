@@ -201,6 +201,17 @@
       ],
       "data": false,
       "summary": "The voice and help desk leave a possible crisis to the model too: their word lists, checks and helpline lines are gone, as the character's were in 11."
+    },
+    {
+      "version": 13,
+      "kind": "normal",
+      "files": [
+        "lib/moderation/buttons.ts",
+        "lib/moderation/cases.ts",
+        "lib/moderation/copy.ts"
+      ],
+      "data": false,
+      "summary": "The moderation safety card loses \"Send them support\": the canned reply with a helpline link is gone, and a person at risk hears nothing from the bot."
     }
   ]
 }
