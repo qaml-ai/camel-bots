@@ -4,6 +4,5 @@
   "summary": "A Verify button that gives a Verified role, an emoji tap (a question for new accounts, judged by AI), staff review of unclear cases, raid mode from bursts of new accounts, rules agreement, Roblox through the roblox module or Minecraft names, and guided setup. Asks for Manage Roles only.",
   "needs": [],
   "kind": "module",
-  "order": 20,
-  "offered": false
+  "order": 20
 }
