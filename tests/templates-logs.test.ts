@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import type { BotEvent } from "../src/types.ts";
-import { BOT, checkBot, IDS, TemplateRig, type Run } from "./template-harness.ts";
+import { BOT, checkBot, checkBotClean, IDS, TemplateRig, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -62,7 +62,7 @@ test("the catalog entry checks clean alone and with moderation; alone, a message
     const { files, problems, modules } = await assembleTemplate(ids);
     assert.deepEqual(problems, []);
     assert.equal(modules.at(-1), "logs", "after moderation");
-    const checked = await checkBot(files, { pool });
+    const checked = await checkBotClean(files, { pool });
     assert.deepEqual(checked.problems, [], `${ids}: problems`);
     assert.deepEqual(checked.warnings, [], `${ids}: warnings`);
     console.log(JSON.stringify({ template: ids.join("+"), bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs }));
