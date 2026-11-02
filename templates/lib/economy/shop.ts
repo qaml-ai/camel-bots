@@ -1,0 +1,263 @@
+// The shop: what's in it on day one (DEFAULT_ITEMS) and with Starter shop (STARTER_ITEMS), the real-money check on
+// every new item, the private shop card, and buying: the confirm, the charge, and the role. A role item gives its role
+// at once (timed ones end by a timer, and buying again adds time); a request item is kept until used (items.ts); any
+// other item is a collectible, shown on the balance card. Categories, sales and selling back go here too.
+import type { Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
+import { errorText, isBusy, isDayBudget, timestamp, type Job, type Timer } from "../core/index.ts";
+import { IN_GAME_ITEMS_OK } from "./config.ts";
+import { refund, spend } from "./ledger.ts";
+import { beside, box, button, buttons, cmd, here, inWords, lines, log, money, noPing, roleName, safe, type Here } from "./format.ts";
+import type { EconomyCore } from "./settings.ts";
+import { addPending, getItem, inventory, listItems, nextIds, shopRoles, wallet, type Held, type Item, type ShopRole, type Wallet } from "./store.ts";
+
+/** An item as written in code: `role` gives Starter shop's role, `days` for how long; `request` makes a request item. */
+export interface ItemSpec { name: string; price: number; description: string; perMember?: number | null; role?: boolean; days?: number; request?: boolean }
+
+/** Added the first time anyone opens the shop, the staff card or a balance card, so members have something to save for. */
+export const DEFAULT_ITEMS: readonly ItemSpec[] = [
+  { name: "🎖️ Medal", price: 5_000, description: "A medal for your balance card. One each.", perMember: 1 },
+  { name: "🏆 Golden trophy", price: 25_000, description: "A trophy for your balance card. One each.", perMember: 1 },
+];
+/** Starter shop's role (gold, no permissions, at the bottom of the list so the bot can give it) and items. */
+export const STARTER_ROLE = { name: "VIP ⭐", color: 0xf1c40f };
+export const STARTER_ITEMS: readonly ItemSpec[] = [
+  { name: "VIP for a week", price: 3_000, description: "Buying it again adds 7 days.", role: true, days: 7 },
+  // Added only when a request or log channel is set, so staff hear of it.
+  { name: "Shout-out", price: 2_000, description: "Using it tells staff, who give you a shout-out.", request: true },
+];
+
+/** Items on a page of the shop. */
+export const PER_PAGE = 6;
+/** ctx.decide's chance an item is about real money, above which it's refused. Raise it if fair items are refused. */
+export const REAL_MONEY_LINE = 0.8;
+/** When the AI budget is out (ctx.decide throws), these words refuse an item. */
+export const REAL_MONEY_WORDS = /\b(nitro|gift ?cards?|robux|v-?bucks|crypto|bitcoin|btc|ethereum|usdt|paypal|cash ?app|venmo|steam (gift|card|wallet)|real money|irl money|\d+ ?(usd|eur|gbp|dollars?|euros?|pounds))\b|[$€£]\s?\d/i;
+export const REAL_MONEY_TEXT = "This shop is for things in this server, like roles and perks. Coins can't buy things that cost real money, such as Nitro, gift cards, Robux or crypto. To give those away, use a giveaway.";
+const REAL_MONEY = {
+  type: "noul",
+  instructions: `This shop item gives something that costs real money or can be sold for it, such as Nitro, gift cards, Robux, V-Bucks, crypto or cash${IN_GAME_ITEMS_OK ? "" : ", or items in a game"}.`,
+  criteria: { false: `Roles, perks and fun things in this server${IN_GAME_ITEMS_OK ? ", and items inside a game the server plays" : ""}.` },
+} as const;
+
+/** Whether an item's name or description is about real money (Principle 1: coins are for fun). */
+export async function realMoney(h: Here, name: string, description: string): Promise<boolean> {
+  const text = `${name}\n${description}`;
+  try {
+    return (await h.ctx.decide({ state: text, questions: { money: REAL_MONEY } })).answers.money.noul > REAL_MONEY_LINE;
+  } catch (error) {
+    // Camel saying wait isn't an answer either way: the event is undone and staff try again, rather than a fair item
+    // being refused or a real-money one let in. Only the day's AI budget (or a decision service that is down) falls
+    // back on the word list, which refuses the real-money words it knows.
+    if (isBusy(error) && !isDayBudget(error, /day|daily|budget|allowance/i)) throw error;
+    return REAL_MONEY_WORDS.test(text);
+  }
+}
+
+/** A new item; `by` is who added it ("" for the defaults). */
+export async function addItem(h: Here, spec: ItemSpec & { roleId?: string | null; roleName?: string; durationMs?: number | null; stock?: number | null; perMember?: number | null; reply?: string }, by: string): Promise<number> {
+  const id = await nextIds(h.ctx, h.guild, "item");
+  await h.ctx.sql.exec(
+    "insert into economy_items (guild_id, id, name, description, price, role_id, role_name, duration_ms, stock, per_member, tell_staff, reply, created_by, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    h.guild, id, spec.name, spec.description, spec.price, spec.roleId ?? null, spec.roleName ?? "", spec.durationMs ?? null, spec.stock ?? null, spec.perMember ?? null,
+    spec.request ? 1 : 0, spec.reply ?? "", by, h.now);
+  return id;
+}
+
+/** The default items, once per server (staff who delete them don't see them come back). */
+export async function ensureSeeded(h: Here): Promise<void> {
+  if (h.s.seeded) return;
+  for (const spec of DEFAULT_ITEMS) await addItem(h, spec, "");
+  await h.core.setSetting(h.guild, "seeded", true);
+  h.s.seeded = true;
+}
+
+/** What one member can and can't buy: their wallet, what they hold, their roles (when an item needs them), gone roles. */
+interface Shopper { w: Wallet; held: Map<number, Held>; roles: string[]; gone: Set<string>; shop: ShopRole[] }
+
+async function shopper(h: Here, user: string, items: readonly Item[]): Promise<Shopper> {
+  const held = new Map((await inventory(h.ctx, h.guild, user)).map(row => [row.item_id, row]));
+  const roles = items.some(item => item.needs_role || (item.role_id && !item.duration_ms)) ? (await h.core.member(h.guild, user))?.roles ?? [] : [];
+  const gone = new Set<string>();
+  if (items.some(item => item.role_id)) {
+    const known = new Set((await h.ctx.discord.listRoles(h.guild)).map(role => role.id));
+    for (const item of items) {
+      if (!item.role_id || known.has(item.role_id)) continue;
+      gone.add(item.role_id);
+      await h.core.problem(h.guild, "shop-roles", `The role of ${safe(item.name)} was deleted, so it can't be bought. Change or delete it with ${cmd(h, "manage")}.`);
+    }
+  }
+  return { w: await wallet(h.ctx, h.guild, user), held, roles, gone, shop: await shopRoles(h.ctx, h.guild, user) };
+}
+
+/** Why `item` can't be bought now ("" when it can). */
+function whyNot(h: Here, item: Item, p: Shopper): string {
+  if (p.w.frozen) return "Staff froze your coins, so you can't buy.";
+  if (item.role_id && p.gone.has(item.role_id)) return "Its role is gone. Staff have been told.";
+  if (item.stock !== null && item.stock <= 0) return "Sold out.";
+  if (item.needs_role && !p.roles.includes(item.needs_role)) return `Only for <@&${item.needs_role}>.`;
+  if (item.per_member !== null && (p.held.get(item.id)?.bought ?? 0) >= item.per_member) return "You have this.";
+  if (item.role_id && !item.duration_ms && p.roles.includes(item.role_id)) return "You have this.";
+  if (p.w.balance < item.price) return `You need ${money(h, item.price - p.w.balance)} more.`;
+  return "";
+}
+
+/** What an item is, in one line: its role, its description, its stock. */
+export function about(item: Item): string {
+  const role = item.role_id && `Gives ${roleName(item.role_id, item.role_name)}${item.duration_ms ? ` for ${inWords(item.duration_ms)}` : ""}.`;
+  return [role, noPing(item.description), item.stock !== null && item.stock > 0 && `${item.stock} left.`].filter(Boolean).join(" ");
+}
+
+/** A page of the private shop (from 0), with a notice on top (why a buy didn't go). */
+export async function shopCard(h: Here, user: string, page: number, notice = ""): Promise<LayoutMessage> {
+  await ensureSeeded(h);
+  const items = await listItems(h.ctx, h.guild);
+  if (!items.length) return box([lines("## 🛒 Shop", notice, `The shop is empty for now. Staff can fill it with ${cmd(h, "manage")}.`)]);
+  const pages = Math.ceil(items.length / PER_PAGE), at = Math.min(Math.max(0, page), pages - 1);
+  const shown = items.slice(at * PER_PAGE, (at + 1) * PER_PAGE);
+  const p = await shopper(h, user, shown);
+  return box([
+    lines("## 🛒 Shop", notice, `You have ${money(h, p.w.balance)}.`),
+    ...shown.map(item => {
+      const why = whyNot(h, item, p);
+      return beside([`**${safe(item.name)}** · ${money(h, item.price)}`, [about(item), why].filter(Boolean).join(" ") || "…"], button(`buy:${item.id}`, "Buy", "primary", { disabled: !!why }));
+    }),
+    pages > 1 && buttons(button(`shop:${at - 1}`, "◀", "secondary", { disabled: at === 0 }), button("shop:at", `${at + 1} / ${pages}`, "secondary", { disabled: true }), button(`shop:${at + 1}:next`, "▶", "secondary", { disabled: at >= pages - 1 })),
+    "-# Buying asks you to confirm first.",
+  ]);
+}
+
+/** Buy: the same private message becomes a confirm, for the price seen now. */
+export async function buyClick(h: Here, user: string, itemId: number): Promise<LayoutMessage> {
+  const item = await getItem(h.ctx, h.guild, itemId);
+  if (!item || item.deleted || item.hidden) return shopCard(h, user, 0, "That item isn't in the shop any more.");
+  const p = await shopper(h, user, [item]);
+  const why = whyNot(h, item, p);
+  if (why) return shopCard(h, user, 0, why);
+  const id = await addPending(h.ctx, h.guild, user, "buy", { item: item.id, price: item.price });
+  const had = item.duration_ms ? p.shop.find(row => row.role_id === item.role_id && row.expires_at) : undefined;
+  return box([
+    `**Buy ${safe(item.name)} for ${money(h, item.price)}?** You'll have ${money(h, p.w.balance - item.price)} left.${had ? ` You already have ${roleName(had.role_id, item.role_name)} until ${timestamp(had.expires_at!, "f")}, so this adds ${inWords(item.duration_ms!)}.` : ""}`,
+    buttons(button(`ok:${id}`, `Buy for ${money(h, item.price)}`, "success"), button(`no:${id}`, "Back")),
+  ]);
+}
+
+/** A role Discord refused to give (permissions, role order): the purchase is undone. */
+class RoleRefused extends Error {}
+
+/** The confirm's Buy: checked again as it is now, charged only the price they saw, then the role. */
+export async function buyConfirmed(h: Here, event: InteractionEvent, seen: { item: number; price: number }): Promise<LayoutMessage> {
+  const user = event.user.id;
+  const item = await getItem(h.ctx, h.guild, seen.item);
+  if (!item || item.deleted || item.hidden) return shopCard(h, user, 0, "That item isn't in the shop any more.");
+  if (item.price !== seen.price) return shopCard(h, user, 0, `The price changed to ${money(h, item.price)}. Press Buy again to pay that.`);
+  const p = await shopper(h, user, [item]);
+  const why = whyNot(h, item, p);
+  const said = why === "Sold out." ? "Someone bought the last one." : why.startsWith("You need") ? `You have ${money(h, p.w.balance)} now, which isn't enough.` : why;
+  if (said) return shopCard(h, user, 0, said);
+  let given: { until: number | null; onItsWay: boolean };
+  try {
+    // In a savepoint: a role Discord refuses undoes the charge, the stock and the item together.
+    given = await h.ctx.sql.transaction(async () => {
+      if (!(await spend(h, user, item.price, item.id))) throw new Error("the balance changed after it was checked");
+      await h.ctx.sql.exec("update economy_items set sold = sold + 1, stock = stock - 1 where guild_id = ? and id = ?", h.guild, item.id);
+      await h.ctx.sql.exec(
+        "insert into economy_inventory (guild_id, user_id, item_id, qty, bought) values (?, ?, ?, ?, 1) on conflict (guild_id, user_id, item_id) do update set qty = qty + excluded.qty, bought = bought + 1",
+        h.guild, user, item.id, item.role_id ? 0 : 1);
+      return item.role_id ? giveShopRole(h, user, item, p.shop.find(row => row.role_id === item.role_id)) : { until: null, onItsWay: false };
+    });
+  } catch (error) {
+    if (!(error instanceof RoleRefused)) throw error;
+    await h.core.problem(h.guild, "shop-roles", `I can't give ${roleName(item.role_id!, item.role_name)}. My role must be above it, and I need Manage Roles.`);
+    return box([`I couldn't give you ${roleName(item.role_id!, item.role_name)}, so you weren't charged. Staff have been told.`]);
+  }
+  await log(h, `🛒 ${safe(event.user.name)} bought ${safe(item.name)} for ${money(h, item.price)}.`);
+  const role = item.role_id ? ` You have ${roleName(item.role_id, item.role_name)}${given.until ? ` until ${timestamp(given.until, "f")}` : ""}.` : "";
+  return box([
+    `✅ You bought **${safe(item.name)}**.${role} You have ${money(h, p.w.balance - item.price)} left.${given.onItsWay ? " Your role is on its way. It can take a minute." : ""}`,
+    item.reply && noPing(item.reply),
+  ]);
+}
+
+/** The member or role isn't there any more: nothing to give or take. */
+const gone = (said: string) => /isn't a member|unknown (member|role)/i.test(said);
+
+/** A shop role, kept in economy_roles (with its end, and a timer, for a timed one), then given. */
+async function giveShopRole(h: Here, user: string, item: Item, had: ShopRole | undefined): Promise<{ until: number | null; onItsWay: boolean }> {
+  const role = item.role_id!;
+  const until = item.duration_ms ? Math.max(h.now, had?.expires_at ?? 0) + item.duration_ms : null;
+  await h.ctx.sql.exec(
+    "insert into economy_roles (guild_id, user_id, role_id, item_id, expires_at) values (?, ?, ?, ?, ?) on conflict (guild_id, user_id, role_id) do update set item_id = excluded.item_id, expires_at = excluded.expires_at",
+    h.guild, user, role, item.id, until);
+  if (until) await h.core.timers.set({ guild: h.guild, kind: "role", key: `${user}:${role}`, when: new Date(until), data: { user, role } });
+  // Bought again before it ended: they have it already.
+  if (had?.expires_at) return { until, onItsWay: false };
+  try {
+    await h.ctx.discord.addRole(h.guild, user, role, { reason: `Economy: bought ${item.name}` });
+    return { until, onItsWay: false };
+  } catch (error) {
+    if (!isBusy(error)) throw new RoleRefused(errorText(error));
+    await h.core.queue.add(h.guild, "role", [{ user, role, add: true, item: item.id, price: item.price }], "moderation");
+    return { until, onItsWay: true };
+  }
+}
+
+/** Take a shop role now; if Discord says wait or no, the queue tries again (roleJob). */
+export async function takeShopRole(ctx: Ctx, core: EconomyCore, guild: string, user: string, role: string): Promise<void> {
+  try {
+    await ctx.discord.removeRole(guild, user, role, { reason: "Economy: shop role ended" });
+  } catch (error) {
+    if (!gone(errorText(error))) await core.queue.add(guild, "role", [{ user, role, add: false }], "moderation");
+  }
+}
+
+/** A timed shop role's end: safe to run twice (a role already gone is done). */
+export async function roleTimer(timer: Timer, ctx: Ctx, core: EconomyCore): Promise<void> {
+  const { user, role } = timer.data as { user: string; role: string };
+  const [row] = await ctx.sql.query<{ expires_at: number | null }>("select expires_at from economy_roles where guild_id = ? and user_id = ? and role_id = ?", timer.guild, user, role);
+  if (!row || row.expires_at === null) return;
+  if (row.expires_at > timer.due + 60_000) return void (await core.timers.set({ guild: timer.guild, kind: "role", key: timer.key, when: new Date(row.expires_at), data: timer.data }));
+  await ctx.sql.exec("delete from economy_roles where guild_id = ? and user_id = ? and role_id = ?", timer.guild, user, role);
+  await takeShopRole(ctx, core, timer.guild, user, role);
+}
+
+/** A queued role change (a grant that hit the rate limit, a take-back). Three tries; a grant that never goes is refunded. */
+export async function roleJob(job: Job, ctx: Ctx, core: EconomyCore): Promise<void> {
+  const change = job.data as { user: string; role: string; add: boolean; item?: number; price?: number };
+  try {
+    if (change.add) await ctx.discord.addRole(job.guild, change.user, change.role, { reason: "Economy: bought in the shop" });
+    else await ctx.discord.removeRole(job.guild, change.user, change.role, { reason: "Economy: shop role ended" });
+  } catch (error) {
+    const said = errorText(error);
+    if (gone(said)) return;
+    // Busy is retried by the queue without counting a try; anything else is tried, then refunded and reported.
+    if (isBusy(error) || job.tries < 2) throw error;
+    if (change.add && change.item && change.price) {
+      await refund(await here(ctx, core, job.guild), change.user, change.price, change.item);
+      await ctx.sql.exec("delete from economy_roles where guild_id = ? and user_id = ? and role_id = ?", job.guild, change.user, change.role);
+    }
+    await core.problem(job.guild, "shop-roles", `I can't ${change.add ? "give" : "take back"} <@&${change.role}>. My role must be above it, and I need Manage Roles.`);
+  }
+}
+
+/** Starter shop: the VIP ⭐ role and the starter items. What to tell staff. */
+export async function starterShop(h: Here, by: string): Promise<string> {
+  if (h.s.starterUsed) return "Starter shop was used already.";
+  let role: string;
+  try {
+    role = (await h.ctx.discord.createRole({ guild: h.guild, name: STARTER_ROLE.name, color: STARTER_ROLE.color, permissions: [] })).id;
+  } catch (error) {
+    return `I couldn't make the ${STARTER_ROLE.name} role: ${errorText(error)}`;
+  }
+  const added: string[] = [];
+  for (const spec of STARTER_ITEMS) {
+    if (spec.request && !h.s.requestChannel && !h.s.logChannel) continue;
+    await addItem(h, { ...spec, ...(spec.role ? { roleId: role, roleName: STARTER_ROLE.name } : {}), durationMs: spec.days ? spec.days * 86_400_000 : null }, by);
+    added.push(spec.name);
+  }
+  await h.core.setSetting(h.guild, "starterUsed", true);
+  h.s.starterUsed = true;
+  return `Added ${added.join(" and ")} to the shop, and made the ${STARTER_ROLE.name} role.`;
+}
+
+/** The posted shop button: a public card that lists no items, so it never goes out of date. */
+export const SHOP_POST = box(["## 🛒 Shop\nSpend your coins on roles and perks.", buttons(button("shop", "Open the shop", "primary"))], false);

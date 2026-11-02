@@ -444,16 +444,18 @@ Every button edits this private card in place (it's on a private reply to a Mana
 reset button is, so no other check is needed).
 
 - **Shop items** lists them, a select `Pick an item to change`, and [Add an item] [Starter shop] (until it has been
-  used) [Back]. An item's card shows every value and [Change] [Details and limits] [Hide from shop] or [Show in shop]
+  used) [Back]. An item's card shows every value and [Change] [Role and stock] [Hide from shop] or [Show in shop]
   [Delete] [Back]. Delete confirms: `Delete VIP for a week? It leaves the shop for good. Members keep what they
   bought.` (The item's row stays, marked deleted, so members' items keep their names.)
 - **Add an item / Change** opens `economy-item` (a form can't start with this item's values, so the card above it
-  shows them, and empty fields keep them): `Name` (short, 60), `Price` (short), `Role it gives` (role select,
-  optional), `How long the role lasts` (short, optional, like 7d; empty means for good), `Stock` (short, optional;
-  empty means no limit; `none` clears it).
-- **Details and limits** opens `economy-item-more`: `Description` (paragraph, 200, optional), `Each member can buy`
-  (short, optional; empty means no limit), `Only members with this role can buy` (role select, optional), `Message
-  after buying or using` (paragraph, 300, optional), `Tell staff when it's used` (checkbox).
+  shows them, and empty fields keep them): `Name` (short, 60), `Price` (short), `Description` (paragraph, 200,
+  optional), `Message after buying or using` (paragraph, 300, optional), `Each member can buy` (short, optional;
+  empty means no limit).
+- **Role and stock** (the item's own page): a role picker for `Role it gives` ([No role] clears it), `How long the role
+  lasts` (For good, 1 hour, 1 day, 3 days, a week, 2 weeks, 30 days, 90 days, a year), `Stock` (no limit, 1 to 1,000),
+  a role picker for `Only members with this role can buy` ([Anyone]), and `Tells staff: yes/no`. A bot has 25 forms in
+  all, and the commonest all-in-one (core 2, moderation 8, welcome 5, tickets 8) leaves a module two: the item's words
+  and a job's are the two forms, so the item's role, length, stock and who may buy it are picked here.
 - An item is a **role item** when it gives a role (given at once, not kept as an item), a **request item** when it
   tells staff (kept until used), and otherwise a **collectible** (kept, shown on the balance card).
 - The bot refuses an item it can't honour: `I can't give @Admin. My role must be above it, and I need Manage Roles.` ·
@@ -464,11 +466,12 @@ reset button is, so no other check is needed).
   role` (role select, optional), `Least pay` (short), `Most pay` (short), `What they do` (paragraph, one line each,
   `{coins}` is the pay, optional). Left empty, the bot writes eight lines from the job's name (`ctx.ai`, once), or uses
   `You worked a shift as {job} and earned {coins}.` when AI isn't available. 25 jobs at most.
-- **Role pay** lists them, with [Add role pay]. `economy-pay`: `Role` (role select), `Coins a day` (short; 0 removes
-  it). `Members with @VIP get 🪙 250 more with each daily.` Pay from several roles adds up.
-- **Coin boost** opens `economy-boost`: `Multiplier` (short, 1.1 to 10), `For how long` (short, like 48h; up to 14
-  days). `🔥 2× coins until <t:…:f>. Daily, work, chat and role pay count double.` with [Announce it here] (posts that
-  line publicly) and [End it now]. When it ends: a line in the log channel.
+- **Role pay** lists them, with a role picker: pick the role, then its coins a day (0, 10, 25, 50, 100, 250, 500,
+  1,000, 2,500 or 5,000; 0 removes it). `Members with @VIP get 🪙 250 more with each daily.` Pay from several roles
+  adds up.
+- **Coin boost**: a multiplier (1.5×, 2×, 3×, 4×, 5×, 10×), then a length (1 hour to 2 weeks), both picked.
+  `🔥 2× coins until <t:…:f>. Daily, work, chat and role pay count double.` with [Announce it here] (posts that line
+  publicly) and [End it now]. When it ends: a line in the log channel.
 - **Export** (Section 6) and **Reset everyone** (below).
 
 ### Staff edits (`/coins change action [member] [amount] [reason]`, private)
@@ -682,8 +685,9 @@ only when it has jobs with roles; give reads the sender's join date and checks t
 - No agent, and no AI on messages, games or balances: those must be exact, instant and free. camel-builder is the AI
   that personalises the economy (names, items, jobs, lines) when it builds the bot.
 
-**Platform pieces.** Layouts for every card (`card()`, sections with Buy buttons, `pager`). Forms (five, all in the
-manifest): `economy-item`, `economy-item-more`, `economy-job`, `economy-pay`, `economy-boost`. `core.timers`: a
+**Platform pieces.** Layouts for every card (`card()`, sections with Buy buttons, `pager`). Forms (two, all in the
+manifest): `economy-item` and `economy-job`; a bot has 25 forms in all and the commonest all-in-one leaves a module
+two, so an item's role, stock and limits and role pay and boosts are pickers. `core.timers`: a
 temporary role's end (`role`, key `<user>:<role>`, moved when bought again) and a boost's end (`boost`). `core.queue`:
 roles taken back on reset, and role grants that hit the rate limit (`moderation` lane). `core.post`: the log,
 requests and the posted shop button. `core.isStaff` for history of others and request Done. One manifest schedule for
