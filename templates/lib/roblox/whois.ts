@@ -30,16 +30,18 @@ export async function whoisCommand(event: CommandEvent, ctx: Ctx, core: RobloxCo
   try {
     // A username's account; else a member's (this server's row, else camel's link), or the presser's own.
     let account: RobloxUser | null;
+    let asked: string | null = null;
     if (username && !member) {
       account = await ctx.roblox.user(username);
       if (!account) return void await ctx.reply(privately(TEXT.noSuchUser(escapeMarkdown(username))));
     } else {
       const user = member ?? event.user.id;
+      asked = user;
       const link = await linkOf(ctx, guild, user);
       account = link ? await ctx.roblox.user(link.roblox) : null;
       if (!account) return void await ctx.reply(privately(TEXT.hasntLinked(userMention(user))));
     }
-    await ctx.reply(await whoisCard(ctx, core, guild, account, event.user.id));
+    await ctx.reply(await whoisCard(ctx, core, guild, account, event.user.id, asked));
   } catch (error) {
     if (!isRobloxBusy(error)) throw error;
     await ctx.reply(privately(TEXT.busy));
@@ -47,7 +49,7 @@ export async function whoisCommand(event: CommandEvent, ctx: Ctx, core: RobloxCo
 }
 
 /** The whois card: the account, its groups, who here linked it, the last rank change, and staff's buttons. */
-async function whoisCard(ctx: Ctx, core: RobloxCore, guild: string, account: RobloxUser, viewer: string): Promise<LayoutMessage> {
+async function whoisCard(ctx: Ctx, core: RobloxCore, guild: string, account: RobloxUser, viewer: string, asked: string | null): Promise<LayoutMessage> {
   const settings = await core.settings(guild);
   const lines: string[] = [];
   const created = Date.parse(account.created ?? "");
@@ -59,18 +61,20 @@ async function whoisCard(ctx: Ctx, core: RobloxCore, guild: string, account: Rob
   const others = groups.filter(entry => entry !== main);
   if (others.length) lines.push(TEXT.alsoIn(others.slice(0, 2).map(({ group, role }) => `${escapeMarkdown(group.name)} (${escapeMarkdown(role.name)})`).join(", "), Math.max(0, others.length - 2)));
   const [first, ...rest] = await linkedTo(ctx, guild, account.id);
+  // The member asked about (else the account's first holder): staff's buttons act on them, never on whichever row is first.
+  const subject = (asked && first?.user_id !== asked ? rest.find(holder => holder.user_id === asked) : first) ?? first;
   lines.push(first ? TEXT.linkedTo(userMention(first.user_id), timestamp(first.linked_at), first.via === "oauth") : TEXT.nobodyLinked);
   for (const other of rest) lines.push(TEXT.alsoLinked(userMention(other.user_id)));
-  if (first?.allowed_by && first.flag) lines.push(TEXT.letInBy(FLAG_WORDS[first.flag], userMention(first.allowed_by)));
+  if (subject?.allowed_by && subject.flag) lines.push(TEXT.letInBy(FLAG_WORDS[subject.flag], userMention(subject.allowed_by)));
   const last = await lastRankChange(ctx, guild, account.id);
   if (last) lines.push(TEXT.lastRank(last.to_rank > last.from_rank ? "Promoted" : "Demoted", escapeMarkdown(last.to_name), /^\d+$/.test(last.by) ? userMention(last.by) : "", timestamp(last.at)));
   // Staff's buttons, for a member of this server: Update roles, Let in anyway (when held), Change rank (with a key).
   const buttons = [];
   const roles = (await core.member(guild, viewer))?.roles ?? [];
   const staff = await core.isStaff(guild, viewer, roles);
-  if (first && staff) buttons.push(button(TEXT.updateRoles, `${WHO}:u:${first.user_id}`));
-  if (first && staff && first.flag && first.flag !== "unlinked" && !first.allowed_by) buttons.push(button(TEXT.letIn, `${WHO}:l:${first.user_id}`));
-  if (first && (staff || hasAnyRole(roles, settings.rankRoles)) && rankingKey(ctx, settings) && settings.group > 0) buttons.push(button(TEXT.changeRank, `${WHO}:r:${first.user_id}`));
+  if (subject && staff) buttons.push(button(TEXT.updateRoles, `${WHO}:u:${subject.user_id}`));
+  if (subject && staff && subject.flag && subject.flag !== "unlinked" && !subject.allowed_by) buttons.push(button(TEXT.letIn, `${WHO}:l:${subject.user_id}`));
+  if (subject && (staff || hasAnyRole(roles, settings.rankRoles)) && rankingKey(ctx, settings) && settings.group > 0) buttons.push(button(TEXT.changeRank, `${WHO}:r:${subject.user_id}`));
   const thumbnail = await headshot(ctx, account.id);
   return card({
     title: `${escapeMarkdown(account.displayName)} (@${escapeMarkdown(account.name)})`, text: lines, ephemeral: true, ...(thumbnail ? { thumbnail } : {}),

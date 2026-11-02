@@ -22,7 +22,7 @@ export interface RobloxApi {
   account(guild: string, user: string, options?: { live?: boolean }): Promise<RobloxAccount | null>;
   /** Roblox usernames of those of `users` linked here (one query): `{ [user]: name }`. */
   namesOf(guild: string, users: readonly string[]): Promise<Record<string, string>>;
-  /** Whether their account passes this server's requirements. It refreshes roblox's row, nothing in Discord. */
+  /** Whether their account passes this server's requirements. It reads only: nothing is kept, nothing changes in Discord. */
   check(guild: string, user: string): Promise<RobloxCheck>;
   /** The member linked to that Roblox account here, or null. */
   discordOf(guild: string, robloxId: number): Promise<string | null>;

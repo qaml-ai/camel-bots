@@ -36,6 +36,8 @@ export const READBACK_HOLD = 10 * MINUTE;
 export const COOLDOWN_MS = 5_000;
 /** A rank card works this long. */
 export const CARD_MS = 15 * MINUTE;
+/** The highest rank a module may set on the bus (roblox:set-rank): officer ranks are staff's to give on the rank card. */
+export const MODULE_RANK_CAP = 100;
 /** A check Roblox was too busy for is tried again this much later. */
 export const BUSY_RETRY_MS = HOUR;
 /** Rows of people who left the server, or never linked, are kept this long; rank changes a year. */
@@ -196,6 +198,8 @@ export const TEXT = {
   ownerRank: "Nobody can be given the owner's rank from Discord.",
   removeOnRoblox: "To remove someone from the group, do it on Roblox.",
   targetNotInGroup: (name: string, group: string) => `${name} isn't in ${group}. They join the group first, then you can rank them.`,
+  moduleRankCap: (rank: number, cap: number, group: string) => `Rank ${rank} is above the ${cap} a bot's own code may set in ${group}. Staff can give that rank from the rank card.`,
+  rankHeld: (cmd: string) => `Their Roblox roles wait on a requirement here, so their rank stays. Staff can let them in from /${cmd}.`,
   keyRefused: "Roblox didn't accept the key. The bot's owner makes a new one and saves it on the bot's page.",
   rankRefused: (group: string) => `Roblox refused this change. The key's account can only give ranks below its own, and it needs permission to change ranks in ${group}.`,
   rankPaused: "Rank changes are paused for 30 minutes because this bot changed many ranks, or removed many members, in a short time. The bot's owner can raise the limit under Safety limits on the bot's page.",
@@ -332,6 +336,7 @@ export const TEXT = {
   refuseLevel: (role: string) => `${role} is a leveling reward. A role follows either levels or Roblox, not both.`,
   refuseRoster: (role: string, dept: string) => `${role} is a ${dept} rank on the roster. A role follows either the roster or Roblox, not both.`,
   refuseLinkedRole: (role: string) => `${role} is the Role for linked members already.`,
+  refuseDangerous: (role: string, powers: string) => `${role} has ${powers}, so I don't match a rank to it by name. Add it on the Roles page if you mean to.`,
   tooManyBinds: `That's ${MAX_BINDS} roles already. Remove one first.`,
   tooManyGroups: `That's ${MAX_GROUPS} groups already.`,
 

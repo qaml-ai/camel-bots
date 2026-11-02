@@ -306,11 +306,13 @@ test("check: ok, unlinked, young, group, banned, shared, and Roblox busy is busy
     roblox.account(32, "cy_rbx3", { days: 400, banned: true }).link(IDS.cy, 32);
     const banned = await check(rig, IDS.cy);
     assert.deepEqual([banned.ok, banned.why], [false, "banned"]);
-    // the one-account rule: Bo's account 20.
+    // the one-account rule: Bo's account 20 (Bo's row, from his press, is what knows he holds it).
+    ok(await press(rig, bo));
     roblox.link(IDS.cy, 20);
     const shared = await check(rig, IDS.cy);
     assert.deepEqual([shared.ok, shared.why], [false, "shared"]);
     // Roblox busy: its limit used up, its timeout and a 5xx are all busy, and never a pass.
+    const boBefore = person(rig, IDS.bo)!;
     const real = roblox.groups.bind(roblox);
     roblox.groups = async () => { throw new Error("Roblox's rate limit for groups is used up: try again in 30 s"); };
     const limited = await check(rig, IDS.bo);
@@ -323,9 +325,9 @@ test("check: ok, unlinked, young, group, banned, shared, and Roblox busy is busy
     const fiveXX = await check(rig, IDS.bo);
     assert.deepEqual([fiveXX.ok, fiveXX.why], [false, "busy"]);
     roblox.groups = real;
-    // It keeps the row and changes nothing in Discord.
-    assert.equal(person(rig, IDS.cy)!.flag, "shared");
-    assert.equal(Number(person(rig, IDS.bo)!.checked_at) > 0, true);
+    // Read only: it keeps nothing, in Roblox's row or in Discord, so the check that follows still sees the link.
+    assert.equal(person(rig, IDS.cy), undefined);
+    assert.equal(person(rig, IDS.bo)!.checked_at, boBefore.checked_at);
   } finally { rig.close(); }
 });
 
@@ -483,5 +485,185 @@ test("with verification in the bot its Verified role opens the server: no Roblox
     rig.roles.set(IDS.cy, new Set([VERIFIED]));
     ok(await rig.command("probe bus", { what: "verified", who: IDS.cy }));
     assert.deepEqual(held(rig, IDS.cy), [ROLE.sergeant, VERIFIED]);
+  } finally { rig.close(); }
+});
+
+/** verification's role in a test server: the preview's "Member", a role listRoles knows and a name match can find. */
+const MEMBER_ROLE = "100000000000000012";
+
+test("setup asks staff to confirm same-name roles, so the owner's Admin role is never bound or taken (blocker 1)", { skip, timeout: 120_000 }, async () => {
+  const { rig, roblox } = await robloxBot();
+  try {
+    // A new group's ranks: Member (1) and Admin (254), matching the server's own Member and Moderator roles.
+    roblox.addGroup(GROUP, "Ace Military", [[0, "Guest"], [1, "Member"], [254, "Moderator"], [255, "Owner"]]).join(10, GROUP, 255);
+    setup(rig);
+    // The owner holds "Admin" (the preview's Moderator: Kick and Ban): a name match must not hand it to rank 254.
+    rig.roles.set(IDS.ada, new Set(["100000000000000011"]));
+    const run = await rig.click(`roblox:setup:military:${IDS.ada}`);
+    const said = answer(run);
+    assert.match(said, /These look like the same rank/);
+    assert.match(said, /Kick Members/);
+    assert.match(said, /Ban Members/);
+    assert.deepEqual(rig.query<{ role_id: string }>("select role_id from roblox_binds where guild_id = ? and role_id = ?", IDS.guildA, "100000000000000011"), [], "a role that grants powers isn't bound by its name");
+    assert.ok(held(rig, IDS.ada).includes("100000000000000011"), "the owner keeps their Admin role through setup");
+    // What staff confirm is bound: the Member (1) match, once they say so.
+    ok(await rig.click(`roblox:setup:use:${IDS.ada}`, { messageId: rig.lastMessageId(run) }));
+    const binds = rig.query<{ role_id: string }>("select role_id from roblox_binds where guild_id = ? and kind = 'rank'", IDS.guildA).map(row => row.role_id);
+    assert.deepEqual(binds, [MEMBER_ROLE]);
+  } finally { rig.close(); }
+});
+
+test("a Member (1) matching verification's role is refused, not bound (blocker 1)", { skip, timeout: 120_000 }, async () => {
+  const { rig, roblox } = await robloxBot({ verification: true, verifiedRole: MEMBER_ROLE });
+  try {
+    roblox.addGroup(GROUP, "Ace Military", [[0, "Guest"], [1, "Member"], [255, "Owner"]]).join(10, GROUP, 255);
+    setup(rig);
+    const run = await rig.click(`roblox:setup:roleplay:${IDS.ada}`);
+    assert.match(answer(run), /is verification's role/);
+    assert.deepEqual(rig.query<{ role_id: string }>("select role_id from roblox_binds where guild_id = ? and kind = 'rank'", IDS.guildA), []);
+    // The rest of the preset still ran: the Group Member role is made and bound.
+    const kinds = rig.query<{ kind: string }>("select kind from roblox_binds where guild_id = ?", IDS.guildA).map(row => row.kind);
+    assert.deepEqual(kinds, ["group"]);
+  } finally { rig.close(); }
+});
+
+test("whois acts on the member asked about, and discordOf skips a held holder, when two members share an account (should-fix 2)", { skip, timeout: 120_000 }, async () => {
+  const { rig, roblox } = await robloxBot();
+  try {
+    setup(rig);
+    bind(rig, { min_rank: 50, max_rank: 50, role_id: ROLE.sergeant });
+    // Cy first linked another account, long ago: linked_at keeps that first sight through a relink.
+    roblox.account(31, "cy_old", { days: 900 }).join(31, GROUP, 50).link(IDS.cy, 31);
+    ok(await press(rig, cy));
+    rig.exec("update roblox_people set linked_at = ? where guild_id = ? and user_id = ?", Date.now() - 3 * DAY, IDS.guildA, IDS.cy);
+    // Bo links X (his account, 20); then Cy relinks to X, and the one-account rule holds him.
+    ok(await press(rig, bo));
+    roblox.link(IDS.cy, 20);
+    ok(await press(rig, cy));
+    assert.equal(person(rig, IDS.cy)!.flag, "shared");
+    assert.deepEqual(held(rig, IDS.cy), [], "a held new account loses the old account's roles");
+    // whois @Cy: Bo's is the account's first row, but the buttons are Cy's.
+    const looked = await rig.command("roblox whois", { member: IDS.cy }, { user: ada });
+    const shown = JSON.stringify(lastMessage(looked));
+    assert.match(answer(looked), /Linked to <@300000000000000002>/);
+    assert.match(shown, new RegExp(`roblox:who:u:${IDS.cy}`));
+    assert.match(shown, new RegExp(`roblox:who:l:${IDS.cy}`));
+    assert.doesNotMatch(shown, new RegExp(`roblox:who:[ul]:${IDS.bo}`));
+    // The account's member here is the one a requirement doesn't hold.
+    assert.equal(JSON.parse(answer(await rig.command("probe read", { what: "discord", who: "20" }))), IDS.bo);
+    // Letting Cy in acts on Cy and gives him the roles of the account they now share.
+    const letIn = await rig.click(`roblox:who:l:${IDS.cy}`, { user: ada });
+    assert.match(answer(letIn), /Let <@300000000000000003> in/);
+    assert.deepEqual(held(rig, IDS.cy), [ROLE.linked, ROLE.sergeant]);
+    // With the one-account rule off neither row is flagged: the holder who linked the account first is its person, not
+    // the member first seen here (Cy's linked_at is three days older).
+    rig.exec("update roblox_people set flag = null where guild_id = ? and user_id = ?", IDS.guildA, IDS.cy);
+    assert.equal(JSON.parse(answer(await rig.command("probe read", { what: "discord", who: "20" }))), IDS.bo);
+  } finally { rig.close(); }
+});
+
+test("check() keeps nothing, so the check after verification:verified logs the link and emits roblox:linked (should-fix 3)", { skip, timeout: 120_000 }, async () => {
+  const { rig, roblox } = await robloxBot();
+  try {
+    setup(rig, { minAge: 30 * DAY });
+    roblox.account(30, "cy_rbx", { days: 12 }).join(30, GROUP, 50).link(IDS.cy, 30);
+    // Verification's read: too young, and the module writes nothing about it.
+    const gate = await check(rig, IDS.cy);
+    assert.deepEqual([gate.ok, gate.why], [false, "young"]);
+    assert.equal(person(rig, IDS.cy), undefined, "check() is read only");
+    // Verified: the check that follows sees the new link, logs both lines and tells the bus.
+    const run = await rig.command("probe bus", { what: "verified", who: IDS.cy }, { user: cy });
+    assert.match(sent(run, LOG), /linked Roblox \*\*cy\\?_rbx\*\*/);
+    assert.match(sent(run, LOG), /12 days old/, "the held log line isn't skipped");
+    assert.deepEqual(JSON.parse(answer(await rig.command("probe read", { what: "links" }))), [{ user_id: IDS.cy, roblox_id: 30, first: 1 }]);
+    assert.equal(person(rig, IDS.cy)!.flag, "young");
+  } finally { rig.close(); }
+});
+
+test("losing verification's Verified role takes the rank roles too (should-fix 4)", { skip, timeout: 120_000 }, async () => {
+  const { rig, roblox } = await robloxBot({ verification: true });
+  try {
+    setup(rig);
+    bind(rig, { min_rank: 50, max_rank: 50, role_id: ROLE.sergeant });
+    roblox.account(30, "cy_rbx", { days: 400 }).join(30, GROUP, 50).link(IDS.cy, 30);
+    rig.roles.set(IDS.cy, new Set([VERIFIED]));
+    ok(await press(rig, cy));
+    assert.deepEqual(held(rig, IDS.cy), [ROLE.sergeant, VERIFIED]);
+    // Verification takes its role back: the next check takes every role this module manages.
+    rig.roles.set(IDS.cy, new Set());
+    const run = await press(rig, cy);
+    assert.match(answer(run), /Press \*\*Verify\*\* on the server's verify panel/);
+    assert.deepEqual(held(rig, IDS.cy), []);
+    assert.equal(person(rig, IDS.cy)!.flag, null);
+  } finally { rig.close(); }
+});
+
+test("an accepted application ranks the account they have now, not this server's stale row (should-fix 5)", { skip, timeout: 120_000 }, async () => {
+  const { rig, roblox } = await robloxBot();
+  try {
+    setup(rig);
+    bind(rig, { min_rank: 10, max_rank: 10, role_id: ROLE.private });
+    setRoblox(rig, { rankFromApplications: true });
+    rig.secrets.add("ROBLOX_API_KEY");
+    ok(await press(rig, bo));
+    assert.equal(person(rig, IDS.bo)!.roblox_id, 20);
+    // Bo relinks to 21 and nobody has checked him yet: the row still says 20.
+    roblox.account(21, "bo2_rbx", { days: 900 }).join(21, GROUP, 1).link(IDS.bo, 21);
+    ok(await rig.command("probe bus", { what: "accepted", who: IDS.bo, role: ROLE.private }, { user: ada }));
+    assert.deepEqual(roblox.changes.map(change => [change.user, change.role]), [[21, 10]], "the account they have now is the one ranked");
+    assert.equal(roblox.rankOf(20, GROUP), 50, "the old account is untouched");
+    const [row] = rig.query<{ roblox_id: number }>("select roblox_id from roblox_ranks where guild_id = ? order by n desc limit 1", IDS.guildA);
+    assert.equal(row!.roblox_id, 21);
+  } finally { rig.close(); }
+});
+
+test("a check Roblox is busy in the middle of keeps the roles they have (should-fix 4)", { skip, timeout: 120_000 }, async () => {
+  const { rig, roblox } = await robloxBot();
+  try {
+    setup(rig);
+    bind(rig, { min_rank: 50, max_rank: 50, role_id: ROLE.sergeant });
+    ok(await press(rig, bo));
+    assert.deepEqual(held(rig, IDS.bo), [ROLE.linked, ROLE.sergeant]);
+    const real = roblox.groups.bind(roblox);
+    roblox.groups = async () => { throw new Error("Roblox's rate limit for groups is used up: try again in 30 s"); };
+    const run = await press(rig, bo);
+    assert.match(answer(run), /Roblox is busy right now/);
+    assert.deepEqual(held(rig, IDS.bo), [ROLE.linked, ROLE.sergeant], "a check it can't finish takes nothing");
+    roblox.groups = real;
+  } finally { rig.close(); }
+});
+
+test("a module can't set an officer rank on the bus, and a held row isn't ranked at all (should-fix 5)", { skip, timeout: 120_000 }, async () => {
+  const { rig, roblox } = await robloxBot();
+  try {
+    setup(rig);
+    rig.secrets.add("ROBLOX_API_KEY");
+    ok(await press(rig, bo));
+    const [above] = JSON.parse(answer(await rig.command("probe bus", { what: "rank", who: IDS.bo, rank: "200" }, { user: ada })));
+    assert.equal(above.ok, false);
+    assert.match(above.text, /above the 100/);
+    assert.equal(roblox.changes.length, 0);
+    // Held by a requirement: even a rank under the cap waits for staff's Let in anyway.
+    rig.exec("update roblox_people set flag = 'young' where guild_id = ? and user_id = ?", IDS.guildA, IDS.bo);
+    const [heldRow] = JSON.parse(answer(await rig.command("probe bus", { what: "rank", who: IDS.bo, rank: "60" }, { user: ada })));
+    assert.equal(heldRow.ok, false);
+    assert.match(heldRow.text, /requirement/);
+    assert.equal(roblox.changes.length, 0);
+  } finally { rig.close(); }
+});
+
+test("the sweep queues no checks for a server the bot was removed from", { skip, timeout: 120_000 }, async () => {
+  const { rig } = await robloxBot();
+  try {
+    setup(rig);
+    setup(rig, {}, IDS.guildB);
+    ok(await press(rig, bo));
+    ok(await rig.command("roblox verify", {}, { user: bo, guild: IDS.guildB }));
+    rig.exec("update roblox_people set checked_at = ?", Date.now() - 2 * DAY);
+    rig.refusals.set(`getServer:${IDS.guildB}`, "camelBot isn't in this server anymore");
+    ok(await rig.schedule("core:sweep"));
+    const jobs = rig.query<{ guild: string }>("select guild from core_queue where module = 'roblox'").map(row => row.guild);
+    assert.ok(jobs.includes(IDS.guildA), "the server it is in is still checked");
+    assert.ok(!jobs.includes(IDS.guildB), "nothing is queued for the server it left");
   } finally { rig.close(); }
 });

@@ -9,7 +9,7 @@ import { getCard, getPerson, linkedTo, saveCard, type Card } from "./store.ts";
 import { givableRanks } from "./binds.ts";
 import { canRank, type RankTarget } from "./authority.ts";
 import { changeRank } from "./ranks.ts";
-import { isRobloxBusy, linkOf } from "./reads.ts";
+import { isRobloxBusy, liveLinkOf } from "./reads.ts";
 import { checkMember } from "./sync.ts";
 import { headshot, show } from "./views.ts";
 
@@ -19,7 +19,8 @@ export const RK = "roblox:rk";
 async function findTarget(ctx: Ctx, guild: string, group: number, member: string | null, username: string): Promise<RankTarget | { text: string }> {
   let roblox = 0, name = "", user: string | null = member;
   if (member) {
-    const link = await linkOf(ctx, guild, member);
+    // The account camel has now: a rank card writes, so this server's row (a check behind a relink) isn't enough.
+    const link = await liveLinkOf(ctx, member);
     if (!link) return { text: TEXT.hasntLinked(userMention(member)) };
     ({ roblox, name } = link);
   } else if (username) {

@@ -10,11 +10,11 @@ import { escapeMarkdown, roleMention, userMention, type Events, type Listener } 
 import type { RobloxAccount, RobloxApi, RobloxCheck, RobloxOn } from "./api.ts";
 import { NICKNAMES, RANKING, TEXT } from "./config.ts";
 import { nicknameTemplate, type RobloxCore, type RobloxSettings } from "./settings.ts";
-import { blankPerson, deletePending, firstTime, getPerson, linkedTo, listBinds, parseRanks, rankFromApplication, savePending, savePerson, type Person } from "./store.ts";
+import { blankPerson, deletePending, firstTime, getPerson, linkedTo, listBinds, parseRanks, rankFromApplication, savePending, type Person } from "./store.ts";
 import { singleRank } from "./binds.ts";
 import { busRankRule } from "./authority.ts";
 import { applicationRank, changeRank } from "./ranks.ts";
-import { groupName, isRobloxBusy, linkOf, logLine, rankingKey, readGroup } from "./reads.ts";
+import { groupName, isRobloxBusy, liveLinkOf, logLine, rankingKey, readGroup } from "./reads.ts";
 import { heldText, holdFor, staffReason } from "./requirements.ts";
 import { checkMember, queueCheck, ranksIn, readAccount } from "./sync.ts";
 import { staffAnswer } from "./everyone.ts";
@@ -42,8 +42,12 @@ export const LISTENERS: On & RobloxOn = {
     const bind = bound[0]!;
     const group = escapeMarkdown(bind.group_name || (await groupName(ctx, data.guild, bind.group_id)));
     const rankName = (await ctx.roblox.group(bind.group_id).catch(() => null))?.roles.find(role => role.rank === bind.min_rank)?.name ?? String(bind.min_rank);
-    const link = await linkOf(ctx, data.guild, data.user);
-    const current = link ? (await ctx.roblox.groups(link.roblox)).find(entry => entry.group.id === bind.group_id)?.role : undefined;
+    // The account camel has now, not this server's row: it can be 12 hours behind a relink.
+    const link = await liveLinkOf(ctx, data.user);
+    const person = await getPerson(ctx, data.guild, data.user);
+    // A held member's accepted rank waits for staff's Let in anyway, as their other roles do.
+    const held = person !== null && person.flag !== null && !person.allowed_by;
+    const current = link && !held ? (await ctx.roblox.groups(link.roblox)).find(entry => entry.group.id === bind.group_id)?.role : undefined;
     if (link && current) {
       if (current.rank >= bind.min_rank) return;
       const done = await applicationRank(ctx, core, data.guild, settings, { ...link, user: data.user }, bind.group_id, group, current, bind.min_rank, data.number);
@@ -73,8 +77,10 @@ export const LISTENERS: On & RobloxOn = {
     try {
       const group = await readGroup(ctx, core, data.guild, settings.group);
       if (!group) return { ok: false, text: TEXT.noGroupSet(core.command("setup")) };
-      const link = await linkOf(ctx, data.guild, data.user);
+      const link = await liveLinkOf(ctx, data.user);
       if (!link) return { ok: false, text: TEXT.hasntLinked(userMention(data.user)) };
+      const person = await getPerson(ctx, data.guild, data.user);
+      if (person?.flag && !person.allowed_by) return { ok: false, text: TEXT.rankHeld(core.command("whois")) };
       const asked = String(data.rank).trim().toLowerCase();
       const to = group.roles.find(role => role.name.toLowerCase() === asked || String(role.rank) === asked);
       if (!to) return { ok: false, text: TEXT.noSuchRank(escapeMarkdown(String(data.rank)), escapeMarkdown(group.name)) };
@@ -147,8 +153,8 @@ export function robloxApi(ctx: Ctx, core: RobloxCore): RobloxApi {
       person.ranks = JSON.stringify(ranks);
       // Keep what staff let them past as it was (its whois line); a member let in is never held by it again.
       const flag = person.allowed_by ? person.flag : await holdFor(ctx, guild, settings, person, ranks, banned, now);
-      // Verification's gate reads and keeps the row (nothing in Discord): the next check can trust it.
-      await savePerson(ctx, guild, { ...person, flag, checked_at: now });
+      // Read only: the check that follows verification:verified keeps the row, so it still sees a new link (its log line,
+      // roblox:linked) and a held one, and takes the old account's roles when a new account fails.
       if (!flag || flag === "unlinked" || person.allowed_by) return { ok: true, account: accountOf(person, settings.group) };
       const name = escapeMarkdown(await groupName(ctx, guild, settings.group));
       return {
@@ -158,7 +164,8 @@ export function robloxApi(ctx: Ctx, core: RobloxCore): RobloxApi {
     },
 
     async discordOf(guild, robloxId) {
-      return (await linkedTo(ctx, guild, robloxId))[0]?.user_id ?? null;
+      // A member a requirement holds isn't the account's person here (a shared account's second holder, say).
+      return (await linkedTo(ctx, guild, robloxId)).find(holder => holder.flag === null)?.user_id ?? null;
     },
 
     async boundRoles(guild) {

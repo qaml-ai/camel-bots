@@ -3,9 +3,9 @@
 //  1. Not in the server: marked left. 2. Not linked on camel's page: the unlink steps if they were linked, else nothing
 //  (a member who never linked is never touched). 3. A new or changed account: its date and ban, the requirements, the
 //  log line, roblox:linked. 4. Their ranks in every bound group (one read). 5. An accepted application's rank waiting
-//  for them. 6. The read-back hold. 7. The gate: with verification, only members with its Verified role get Roblox
-//  roles; alone, a held member gets none. 8-9. Wanted and managed roles, given and taken. 10. The nickname. 11. A rank
-//  changed on Roblox: the rank log. 12. The row.
+//  for them (a held member's waits). 6. The read-back hold. 7. The gate: with verification, only members with its
+//  Verified role get Roblox roles; alone, a held member gets none. 8-9. Wanted and managed roles, given and taken (a
+//  held or gated member's ranks go). 10. The nickname. 11. A rank changed on Roblox: the rank log. 12. The row.
 // No step reads a Discord role to decide a rank, and only step 5 sets one: that is what keeps it free of loops.
 import type { Ctx, GuildMember, RobloxLink, RobloxMembership } from "camel-bots";
 import { errorText, escapeMarkdown, hasAnyRole, isBusy, roleMention, userMention } from "../core/index.ts";
@@ -85,10 +85,19 @@ export async function checkMember(ctx: Ctx, core: RobloxCore, guild: string, use
   const { person, ranks, banned, changed } = read;
   if (member.name !== person.nick) person.dname = member.name;
 
-  // 5-6. An application's rank waiting for them, and the read-back hold.
+  // 5-6. The read-back hold, then the requirements, then an application's rank waiting for them. A held member's rank
+  // waits: staff let them in first.
+  if (person.ranked_at > now - READBACK_HOLD && ranks[String(person.ranked_group)]) ranks[String(person.ranked_group)] = [person.ranked_to, person.ranked_name];
+
+  // The requirements: at linking, and again while they hold someone (an account grows old enough, they join the group).
+  const wasFlag = person.flag;
+  if (changed || (person.flag && !person.allowed_by) || REQUIREMENTS_ONGOING) person.flag = await holdFor(ctx, guild, settings, person, ranks, banned, now);
+  const held = person.flag !== null && !person.allowed_by;
+  const heldLine = held && person.flag !== wasFlag ? await heldLogLine(ctx, guild, person.flag!, person, settings, escapeMarkdown(await groupName(ctx, guild, settings.group)), now) : "";
+
   let pending = await getPending(ctx, guild, user);
   let applied = false;
-  if (pending && settings.rankFromApplications && rankingKey(ctx, settings)) {
+  if (pending && !held && settings.rankFromApplications && rankingKey(ctx, settings)) {
     const current = ranks[String(pending.group_id)]?.[0] ?? 0;
     if (current >= pending.rank) {
       await deletePending(ctx, guild, user);
@@ -105,13 +114,6 @@ export async function checkMember(ctx: Ctx, core: RobloxCore, guild: string, use
       }
     }
   }
-  if (person.ranked_at > now - READBACK_HOLD && ranks[String(person.ranked_group)]) ranks[String(person.ranked_group)] = [person.ranked_to, person.ranked_name];
-
-  // The requirements: at linking, and again while they hold someone (an account grows old enough, they join the group).
-  const wasFlag = person.flag;
-  if (changed || (person.flag && !person.allowed_by) || REQUIREMENTS_ONGOING) person.flag = await holdFor(ctx, guild, settings, person, ranks, banned, now);
-  const held = person.flag !== null && !person.allowed_by;
-  const heldLine = held && person.flag !== wasFlag ? await heldLogLine(ctx, guild, person.flag!, person, settings, escapeMarkdown(await groupName(ctx, guild, settings.group)), now) : "";
 
   // 7. The gate. With verification in the bot, its Verified role opens the server: nothing here gives a role before it.
   const verifiedRole = verification ? await verification.verifiedRole(guild) : null;
@@ -121,12 +123,13 @@ export async function checkMember(ctx: Ctx, core: RobloxCore, guild: string, use
   const managed = managedRoles(binds, linkedRole);
   const wanted = new Set(held || gated ? [] : [...(linkedRole ? [linkedRole] : []), ...wantedFromBinds(binds, ranks), ...(pending ? [pending.role_id] : [])]);
   let give: string[] = [], take: string[] = [];
-  if (!gated) {
-    give = [...wanted].filter(role => !member.roles.includes(role));
-    // A held member gets nothing; one who switched to an account that fails loses what the old one gave.
-    const mayTake = held ? changed && before.roblox_id > 0 : settings.takeRoles;
-    if (mayTake) take = [...managed].filter(role => member.roles.includes(role) && !wanted.has(role));
-  }
+  if (!gated) give = [...wanted].filter(role => !member.roles.includes(role));
+  // A held or gated member gets nothing. One who passed at their last check on this same account (staff's Let in counts),
+  // or who switched to an account that fails, loses what this module manages: losing verification's Verified role takes
+  // their Roblox roles too.
+  const passedBefore = before.roblox_id > 0 && before.roblox_id === link.id && (before.flag === null || before.allowed_by !== "");
+  const mayTake = held || gated ? (changed && before.roblox_id > 0) || passedBefore : settings.takeRoles;
+  if (mayTake) take = [...managed].filter(role => member.roles.includes(role) && !wanted.has(role));
   const roles = await changeRoles(ctx, core, guild, user, give, take, why);
   if (roles.given.length || roles.taken.length) person.nick_blocked = 0;
 
@@ -166,8 +169,8 @@ export async function checkMember(ctx: Ctx, core: RobloxCore, guild: string, use
 export async function readAccount(ctx: Ctx, before: Person, link: RobloxLink, groups: readonly number[], now: number) {
   const changed = before.roblox_id !== link.id;
   const person: Person = changed
-    ? { ...before, roblox_id: link.id, roblox_name: link.name, display_name: link.displayName, ranks: "{}", main_rank: -1, ranked_group: 0, ranked_to: 0, ranked_at: 0, flag: null, allowed_by: "", named_at: now, linked_at: before.linked_at || now }
-    : { ...before, flag: before.flag === "unlinked" ? null : before.flag };
+    ? { ...before, roblox_id: link.id, roblox_name: link.name, display_name: link.displayName, ranks: "{}", main_rank: -1, ranked_group: 0, ranked_to: 0, ranked_at: 0, flag: null, allowed_by: "", named_at: now, linked_at: before.linked_at || now, account_linked_at: now }
+    : { ...before, flag: before.flag === "unlinked" ? null : before.flag, account_linked_at: before.account_linked_at || before.linked_at || now };
   Object.assign(person, { status: "linked", via: link.via, left_at: 0 });
   let banned = person.flag === "banned";
   if (changed) {

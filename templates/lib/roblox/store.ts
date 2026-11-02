@@ -32,14 +32,16 @@ export const MIGRATIONS = [
   `create table if not exists roblox_cards (guild_id text not null, id integer not null, actor text not null, target_roblox integer not null,
     target_user text not null default '', reason text not null default '', made_at integer not null, primary key (guild_id, id))`,
   "create table if not exists roblox_counters (guild_id text not null, name text not null, n integer not null, primary key (guild_id, name))",
+  // When they linked this account (linked_at is when they were first seen here, which a changed account keeps).
+  "alter table roblox_people add column account_linked_at integer not null default 0",
 ];
 
 /** A member as this server knows them. `ranks`: their rank and its name in each bound group, by group id. */
 export interface Person {
   user_id: string; status: "linked" | "none" | "left"; roblox_id: number; roblox_name: string; display_name: string; via: string;
   account_at: number; ranks: string; main_rank: number; ranked_group: number; ranked_to: number; ranked_name: string; ranked_at: number;
-  checked_at: number; named_at: number; linked_at: number; flag: Flag | null; allowed_by: string; nick: string; nick_blocked: number;
-  dname: string; left_at: number;
+  checked_at: number; named_at: number; linked_at: number; account_linked_at: number; flag: Flag | null; allowed_by: string; nick: string;
+  nick_blocked: number; dname: string; left_at: number;
 }
 /** Why a linked member gets no Roblox roles (until staff press Let in anyway); "unlinked": kept by "Leave them until staff update". */
 export type Flag = "young" | "group" | "banned" | "shared" | "unlinked";
@@ -69,8 +71,8 @@ export async function getPerson(ctx: Ctx, guild: string, user: string): Promise<
 export function blankPerson(user: string): Person {
   return {
     user_id: user, status: "none", roblox_id: 0, roblox_name: "", display_name: "", via: "", account_at: 0, ranks: "{}", main_rank: -1,
-    ranked_group: 0, ranked_to: 0, ranked_name: "", ranked_at: 0, checked_at: 0, named_at: 0, linked_at: 0, flag: null, allowed_by: "",
-    nick: "", nick_blocked: 0, dname: "", left_at: 0,
+    ranked_group: 0, ranked_to: 0, ranked_name: "", ranked_at: 0, checked_at: 0, named_at: 0, linked_at: 0, account_linked_at: 0,
+    flag: null, allowed_by: "", nick: "", nick_blocked: 0, dname: "", left_at: 0,
   };
 }
 
@@ -78,10 +80,10 @@ export function blankPerson(user: string): Person {
 export async function savePerson(ctx: Ctx, guild: string, p: Person): Promise<void> {
   await ctx.sql.exec(
     `replace into roblox_people (guild_id, user_id, status, roblox_id, roblox_name, display_name, via, account_at, ranks, main_rank, ranked_group,
-       ranked_to, ranked_name, ranked_at, checked_at, named_at, linked_at, flag, allowed_by, nick, nick_blocked, dname, left_at)
-     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ranked_to, ranked_name, ranked_at, checked_at, named_at, linked_at, account_linked_at, flag, allowed_by, nick, nick_blocked, dname, left_at)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     guild, p.user_id, p.status, p.roblox_id, p.roblox_name, p.display_name, p.via, p.account_at, p.ranks, p.main_rank, p.ranked_group, p.ranked_to,
-    p.ranked_name, p.ranked_at, p.checked_at, p.named_at, p.linked_at, p.flag, p.allowed_by, p.nick, p.nick_blocked, p.dname, p.left_at,
+    p.ranked_name, p.ranked_at, p.checked_at, p.named_at, p.linked_at, p.account_linked_at, p.flag, p.allowed_by, p.nick, p.nick_blocked, p.dname, p.left_at,
   );
 }
 
@@ -110,9 +112,14 @@ export async function markLeft(ctx: Ctx, guild: string, user: string, now: numbe
   await ctx.sql.exec("update roblox_people set status = 'left', left_at = ? where guild_id = ? and user_id = ? and status <> 'left'", now, guild, user);
 }
 
-/** The members here linked to a Roblox account (not those who left), first linked first. */
-export async function linkedTo(ctx: Ctx, guild: string, roblox: number): Promise<Array<{ user_id: string; via: string; linked_at: number; allowed_by: string; flag: Flag | null }>> {
-  return ctx.sql.query("select user_id, via, linked_at, allowed_by, flag from roblox_people where guild_id = ? and roblox_id = ? and status = 'linked' order by linked_at, user_id", guild, roblox);
+/**
+ * The members here linked to a Roblox account (not those who left): those a requirement doesn't hold first, then by when
+ * they linked this account. A member who switched accounts keeps their first-seen `linked_at`, so it can't order them.
+ */
+export async function linkedTo(ctx: Ctx, guild: string, roblox: number): Promise<Array<{ user_id: string; via: string; linked_at: number; account_linked_at: number; allowed_by: string; flag: Flag | null }>> {
+  return ctx.sql.query(
+    `select user_id, via, linked_at, account_linked_at, allowed_by, flag from roblox_people where guild_id = ? and roblox_id = ? and status = 'linked'
+     order by case when flag is null then 0 else 1 end, coalesce(nullif(account_linked_at, 0), linked_at), user_id`, guild, roblox);
 }
 
 export async function countLinked(ctx: Ctx, guild: string): Promise<number> {

@@ -156,6 +156,13 @@ export async function trickle(sweep: Sweep, ctx: Ctx, core: RobloxCore, guilds: 
     if (core.timeLeft() < 5_000 || core.callsLeft() < 100) return;
     const settings = await core.settings(guild);
     if (!settings.ready || (await core.raid.get(guild)) || (await core.queue.pending(guild, "check")) > 0) continue;
+    // A server the bot was removed from keeps its row, but nothing is checked there: Discord refuses every read.
+    try {
+      await ctx.discord.getServer(guild);
+    } catch (error) {
+      if (isBusy(error)) throw error;
+      continue;
+    }
     const due = await ctx.sql.query<{ user_id: string }>(
       `update roblox_people set checked_at = ? where guild_id = ? and user_id in
          (select user_id from roblox_people where guild_id = ? and status = 'linked' and checked_at <= ? order by checked_at limit ?)

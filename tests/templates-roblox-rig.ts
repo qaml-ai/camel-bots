@@ -186,10 +186,18 @@ export default defineModule({
       { name: "who", description: "A user, or ids separated by commas", type: "string" },
     ] },
     { name: "bus", group: "probe", description: "Ask roblox's bus", options: [
-      { name: "what", description: "rank, sync, verified", type: "string", required: true },
+      { name: "what", description: "rank, sync, verified, accepted", type: "string", required: true },
       { name: "who", description: "A user", type: "string" }, { name: "rank", description: "A rank", type: "string" },
+      { name: "role", description: "A role id", type: "string" },
     ] },
   ] },
+  // roblox:linked is roblox's own event (roblox/api.ts: core's Events has no entry yet), so it is read untyped here.
+  migrations: ["create table if not exists probe_links (id integer primary key, user_id text not null, roblox_id integer not null, first integer not null, at integer not null)"],
+  on: {
+    "roblox:linked": async (data, ctx) => {
+      await ctx.sql.exec("insert into probe_links (user_id, roblox_id, first, at) values (?, ?, ?, ?)", data.user.id, data.account.id, data.first ? 1 : 0, Date.now());
+    },
+  } as never,
   async command(event, ctx, core) {
     const guild = event.guild ?? "";
     const api = core.module("roblox");
@@ -204,27 +212,32 @@ export default defineModule({
       if (what === "bound") return say(await api.boundRoles(guild));
       if (what === "group") return say(await api.group(guild));
       if (what === "ranks") return say(await api.ranksFromDiscord(guild));
+      if (what === "links") return say(await ctx.sql.query("select user_id, roblox_id, first from probe_links order by at"));
     }
     if (event.name === "bus") {
       if (what === "rank") return say(await emitRoblox(core, "roblox:set-rank", { guild, user: who, rank: String(event.options.rank), by: event.user.id, reason: "a probe", from: "probe" }));
       if (what === "sync") return say(await emitRoblox(core, "roblox:sync", { guild, user: who }));
       if (what === "verified") return say(await emitRoblox(core, "verification:verified", { guild, user: { id: who, name: "Someone" } }));
+      if (what === "accepted") return say(await core.emit("applications:decided", { guild, number: 7, user: who, name: "Someone", position: { id: "probe", name: "Member" }, outcome: "accepted", by: event.user.id, gaveRoles: [String(event.options.role ?? "")], tookRoles: [] }));
     }
   },
 });`;
 
 /** verification's side of the seam (the module in the bot asks it for its Verified role): the role it gives opens the server. */
-const VERIFICATION = `import { defineModule } from "../core/index.ts";
+const verification = (role: string) => `import { defineModule } from "../core/index.ts";
 export default defineModule({
   id: "verification", title: "Verification (test double)",
-  api: () => ({ verifiedRole: async () => "${VERIFIED}", levelOf: async () => 0 }),
+  api: () => ({ verifiedRole: async () => "${role}", levelOf: async () => 0 }),
 });`;
 
-/** A bot of the roblox module, its probe, and (with `verification`) verification's double in front of it. */
-export async function robloxBot(options: { verification?: boolean } = {}): Promise<{ rig: TemplateRig; roblox: FakeRoblox }> {
+/**
+ * A bot of the roblox module, its probe, and (with `verification`) verification's double in front of it. `verifiedRole`:
+ * the role its double says opens the server (VERIFIED, unless a test needs a role the test server has).
+ */
+export async function robloxBot(options: { verification?: boolean; verifiedRole?: string } = {}): Promise<{ rig: TemplateRig; roblox: FakeRoblox }> {
   const { files, modules } = await assembleTemplate(["roblox"]);
   const all: Record<string, string> = { ...files, "lib/probe/index.ts": PROBE, "bot.ts": botTs([...modules, "probe", ...(options.verification ? ["verification"] : [])]) };
-  if (options.verification) all["lib/verification/index.ts"] = VERIFICATION;
+  if (options.verification) all["lib/verification/index.ts"] = verification(options.verifiedRole ?? VERIFIED);
   const rig = await TemplateRig.start(all, pool);
   const roblox = specRoblox();
   rig.roblox = roblox;

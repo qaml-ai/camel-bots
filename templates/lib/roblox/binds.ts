@@ -2,7 +2,7 @@
 // (`group`), not being in it (`guest`), or being linked (`linked`). The group decides and Discord follows: a check gives
 // a member the roles whose binds fit and (with Take roles that no longer fit) takes the bound ones that don't. A role
 // another module keeps in sync (verification's Verified role, level rewards, roster ranks) is never a bind.
-import type { Ctx, GuildRole, RobloxRole } from "camel-bots";
+import type { CommandPermission, Ctx, GuildRole, RobloxRole } from "camel-bots";
 import { errorText, isBusy, isDayBudget, roleMention } from "../core/index.ts";
 import { rosterApi } from "./api.ts";
 import { MAX_BINDS, MAX_GROUPS, TEXT, matchKey } from "./config.ts";
@@ -41,6 +41,22 @@ export function bindText(bind: Bind, main: number): string {
   if (bind.kind === "group") return TEXT.bindGroup(group);
   if (bind.kind === "guest") return TEXT.bindGuest(group);
   return TEXT.bindLinked;
+}
+
+/** Permissions a rank must not hand out by a name match: staff may still bind them by hand on the Roles page. */
+const DANGEROUS: readonly CommandPermission[] = ["administrator", "manageServer", "manageRoles", "ban", "kick"];
+const POWER_WORDS: Partial<Record<CommandPermission, string>> = {
+  administrator: "Administrator", manageServer: "Manage Server", manageRoles: "Manage Roles", ban: "Ban Members", kick: "Kick Members",
+};
+
+/**
+ * Why name matching leaves a role alone, or null: it carries one of `DANGEROUS`, which a rank shouldn't grant because
+ * the role's name looks like the rank's. Staff add such a role on the Roles page when they mean to.
+ */
+export function dangerousMatch(role: GuildRole | undefined): string | null {
+  if (!role) return null;
+  const powers = DANGEROUS.filter(permission => role.permissions.includes(permission)).map(permission => POWER_WORDS[permission]!);
+  return powers.length ? TEXT.refuseDangerous(roleMention(role.id), powers.join(", ")) : null;
 }
 
 /**

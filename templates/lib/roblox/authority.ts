@@ -3,7 +3,7 @@
 // cap per staff member would be one more rule here.
 import type { Ctx, RobloxGroup, RobloxRole } from "camel-bots";
 import { escapeMarkdown, hasAnyRole } from "../core/index.ts";
-import { RANKING, TEXT } from "./config.ts";
+import { MODULE_RANK_CAP, RANKING, TEXT } from "./config.ts";
 import type { RobloxCore, Values } from "./settings.ts";
 import { isRobloxBusy, rankingKey, readGroup } from "./reads.ts";
 
@@ -46,10 +46,14 @@ export async function canRank(ctx: Ctx, core: RobloxCore, guild: string, setting
   }
 }
 
-/** Rules 5 and 6 alone, for a rank asked on the bus (the asker answers for who may ask). */
+/**
+ * Rules 5 and 6 alone, plus the cap a module may set, for a rank asked on the bus (the asker answers for who may ask).
+ * Officer ranks wait for a staff member's rank card.
+ */
 export function busRankRule(target: RankTarget, to: number, group: string): string | null {
   if (target.rank >= 255 || to >= 255) return TEXT.ownerRank;
   if (to <= 0) return TEXT.removeOnRoblox;
   if (target.rank <= 0) return TEXT.targetNotInGroup(escapeMarkdown(target.name), escapeMarkdown(group));
+  if (to > MODULE_RANK_CAP) return TEXT.moduleRankCap(to, MODULE_RANK_CAP, escapeMarkdown(group));
   return null;
 }

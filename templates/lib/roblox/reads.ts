@@ -73,6 +73,15 @@ export async function linkOf(ctx: Ctx, guild: string, user: string): Promise<{ r
   return link ? { roblox: link.id, name: link.name } : null;
 }
 
+/**
+ * A member's account as camel has it now: for a write, never this server's row, which can be a check (12 hours) behind
+ * and still name the account they had before they relinked.
+ */
+export async function liveLinkOf(ctx: Ctx, user: string): Promise<{ roblox: number; name: string } | null> {
+  const link = await ctx.roblox.linked(user);
+  return link ? { roblox: link.id, name: link.name } : null;
+}
+
 /** A group's id from what someone typed: a roblox.com group or community link, or the number. */
 export function groupIdFrom(text: string): number | null {
   const found = /(?:groups|communities)\/(\d+)/i.exec(text) ?? /^\s*(\d+)\s*$/.exec(text);
