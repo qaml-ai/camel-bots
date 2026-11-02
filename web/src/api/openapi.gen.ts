@@ -1568,6 +1568,8 @@ export interface components {
             step: "describe" | "app" | "connect" | "name";
             /** @description The start screen the flow opened on (/new?for=<slug>, a camelai.com page's), when it is one the web app knows */
             startScreen?: string;
+            /** @description The start screen's idea (chip) the person clicked, by its label: which ideas get used, and which do not */
+            idea?: string;
         };
         AppBooted: {
             /**
