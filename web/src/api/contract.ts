@@ -46,6 +46,12 @@ export interface BuilderChat {
 /** Everything the web app asks of the server; `real.ts` calls it, `mock.ts` imitates it. */
 export interface Api {
   mode: "mock" | "real";
+  creatorMe(): Promise<import("./types").CreatorMe>;
+  checkCreatorCode(code: string): Promise<import("./types").CreatorCodeCheck>;
+  applyCreator(input: import("./types").ApplyCreator): Promise<import("./types").CreatorMe>;
+  addCreatorVideo(input: import("./types").AddCreatorVideo): Promise<import("./types").CreatorMe>;
+  withdrawCreator(): Promise<import("./types").CreatorMe>;
+  opsCreator(user: string, input: import("./types").OpsCreator): Promise<import("./types").CreatorMe>;
   redeemCode(code: string): Promise<import("./types").RedeemedCode>;
   rewards(): Promise<import("./types").Rewards>;
   referrals(): Promise<import("./types").Referrals>;
@@ -227,6 +233,7 @@ export interface Api {
 
   /** The team's dashboard (`/ops`, GET /api/ops/:tool): 403 not_team for anyone off the team. */
   ops: {
+    creators(): Promise<import("./types").OpsCreators>;
     users(): Promise<OpsUser[]>;
     bots(): Promise<OpsBot[]>;
     signupsDaily(days: number): Promise<OpsSignup[]>;

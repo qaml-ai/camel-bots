@@ -4,6 +4,92 @@
  */
 
 export interface paths {
+    "/api/creators/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Creator eligibility, application, limits, growth and 10 newest videos */
+        get: operations["getApiCreatorsMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/creators/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check a creator code while typing; 30 a minute per user */
+        get: operations["getApiCreatorsCode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/creators/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply for a creator account or edit a pending application; 10 attempts per user per minute */
+        post: operations["postApiCreatorsApply"];
+        /** Withdraw a pending creator application */
+        delete: operations["deleteApiCreatorsApply"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/creators/videos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a new creator video for a week of higher limits; videos do not stack; 10 attempts per user per minute */
+        post: operations["postApiCreatorsVideos"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/creators/{user}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Team-only creator decision, extension or video rejection (reject_video with video id and optional reason) */
+        post: operations["postApiOpsCreatorsBy_user"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/rewards/redeem": {
         parameters: {
             query?: never;
@@ -301,7 +387,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -1399,6 +1485,11 @@ export interface components {
             notifyOffline: boolean;
             /** @description Whether they get a DM when they earn free credits ("Free credit updates") */
             notifyReferrals: boolean;
+            /**
+             * @description Creator program state; absent when locked or uncovered
+             * @enum {string}
+             */
+            creator?: "offer" | "pending" | "approved" | "ended" | "declined" | "removed";
             /** @description Whether earned credits are open to them (CREDIT_REWARDS covers them) */
             rewards?: boolean;
             /** @description Whether referrals are open to them (REFERRALS covers them): the account menu shows Invite friends and asks GET /api/referrals only then */
@@ -1421,8 +1512,8 @@ export interface components {
                  */
                 bucket: "shown" | "holdout";
             } | null;
-            /** @description The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
-            announcements: ("invite-2026-10" | "voice-2026-10")[];
+            /** @description The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
+            announcements: ("creator-2026-11" | "invite-2026-10" | "voice-2026-10")[];
             /** @description Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset) */
             credits?: {
                 /** @description Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down) */
@@ -1512,7 +1603,7 @@ export interface components {
              * @description Which announcement (one of the signed-in user's announcements)
              * @enum {string}
              */
-            announcement: "invite-2026-10" | "voice-2026-10";
+            announcement: "creator-2026-11" | "invite-2026-10" | "voice-2026-10";
             /**
              * @description shown: the bar showed; tried: its button (Try it); dismissed: its ×. Try it and × close it for good
              * @enum {string}
@@ -2744,6 +2835,7 @@ export interface components {
                 name: string;
             };
             rewards: boolean;
+            creator: boolean;
         };
         Referrals: {
             enabled: boolean;
@@ -2817,6 +2909,61 @@ export interface components {
             credits: number;
             waiting: boolean;
         };
+        CreatorMe: {
+            enabled: boolean;
+            /** @enum {string} */
+            status: "locked" | "offer" | "pending" | "approved" | "ended" | "declined" | "removed";
+            activeDays: number;
+            needDays: number;
+            live: boolean;
+            code: string | null;
+            link: string | null;
+            socialUrl: string | null;
+            videoUrl: string | null;
+            appliedAt: string | null;
+            activeUntil: string | null;
+            /** @enum {string|null} */
+            declineReason: "not_about_camelbot" | "not_found" | "other" | null;
+            suggestedCode: string | null;
+            videos: {
+                id: string;
+                url: string;
+                addedAt: string;
+                rejected: boolean;
+                /** @enum {string|null} */
+                reason: "not_about_camelbot" | "not_found" | "other" | "not_new" | null;
+            }[];
+            stats: {
+                views: number;
+                signups: number;
+                makers: number;
+            };
+            dailyCredits: number;
+        };
+        CreatorCodeCheck: {
+            code: string;
+            available: boolean;
+            /** @enum {string|null} */
+            reason: "bad_code" | "taken" | null;
+            suggestion: string | null;
+        };
+        ApplyCreator: {
+            socialUrl: string;
+            videoUrl: string;
+            code: string;
+            disclosure: boolean;
+        };
+        AddCreatorVideo: {
+            url: string;
+        };
+        OpsCreator: {
+            /** @enum {string} */
+            action: "approve" | "decline" | "remove" | "extend" | "reject_video";
+            code?: string;
+            video?: string;
+            reason?: string;
+            days?: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -2826,6 +2973,197 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getApiCreatorsMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatorMe"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiCreatorsCode: {
+        parameters: {
+            query?: {
+                /** @description The creator code to check; trimmed and upper-cased */
+                code?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatorCodeCheck"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiCreatorsApply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyCreator"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatorMe"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiCreatorsApply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatorMe"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiCreatorsVideos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddCreatorVideo"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatorMe"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiOpsCreatorsBy_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpsCreator"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatorMe"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     postApiRewardsRedeem: {
         parameters: {
             query?: never;

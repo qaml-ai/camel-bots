@@ -202,6 +202,8 @@ has changed in production, so a mistaken apply is undone by applying the previou
 
 ## Budgets and limits
 
+Creator accounts get higher builder and bot allowances while active; the greater of the tenant default, the owner's bot budget and the creator allowance applies. Approve, decline, extend, remove or reject a video (`scripts/ops.ts creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other]`) only on the operator's word; see [creators](../creators.md).
+
 | Limit | Default | Where | Reviewed: date, why it exists, hits at last review |
 |---|---|---|---|
 | A bot's AI a UTC day (`ctx.ai`, agents, transcribe, images) | $1 a bot, `AI_DAILY_USD` (production's `app_env`: $1 since paid credits launched, 2026-10-29; $5 before) | camelRun's end-user credits ("End-user credits" below). Past it the owner's paid credits pay, if they have any; else camelRun refuses a call or cuts a run, and the bot is told its day's budget is used | 2026-10-30. Why: bounds what free bots cost us. Hits, 7 days from logs: 597 agent sends, 1,344 voice calls, 67 `ctx.ai` calls. Past it: credits, `budget` |

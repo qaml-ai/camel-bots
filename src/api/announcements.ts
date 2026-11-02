@@ -1,3 +1,4 @@
+import { CREATOR_OFFER_SQL } from "../app/creator-sql.ts";
 import type { Db } from "../db.ts";
 import { opsEvent } from "../ops/events.ts";
 import { announcementsFor, type Announcement, type AnnouncementAction } from "../shared/announcements.ts";
@@ -15,15 +16,16 @@ import { announcementsFor, type Announcement, type AnnouncementAction } from "..
  * index lookup per bot (app_bots by owner, then a primary key).
  */
 export const ANNOUNCEMENT_SQL = `
+  ${CREATOR_OFFER_SQL} as announcement_creator_offer,
   exists (select 1 from app_bots b join bot_versions v using (bot) where b.owner = users.id) as announcement_live_bot,
   exists (select 1 from app_bots b join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
     where b.owner = users.id and v.manifest @> '{"listen": true}') as announcement_voice_bot,
   array(select a.announcement from user_announcements a where a.user_id = users.id and a.closed is not null) as announcements_closed`;
 
 /** The announcements for a `users` row selected with ANNOUNCEMENT_SQL. */
-export function announcementsOf(row: { announcement_live_bot?: boolean; announcement_voice_bot?: boolean; announcements_closed?: string[] } | undefined, now = Date.now()): Announcement[] {
+export function announcementsOf(row: { announcement_creator_offer?: boolean; announcement_live_bot?: boolean; announcement_voice_bot?: boolean; announcements_closed?: string[] } | undefined, now = Date.now()): Announcement[] {
   if (!row) return [];
-  return announcementsFor({ liveBot: !!row.announcement_live_bot, voiceBot: !!row.announcement_voice_bot, closed: row.announcements_closed ?? [] }, now);
+  return announcementsFor({ creatorOffer: !!row.announcement_creator_offer, liveBot: !!row.announcement_live_bot, voiceBot: !!row.announcement_voice_bot, closed: row.announcements_closed ?? [] }, now);
 }
 
 /** The announcements `user` gets now, from the database. */

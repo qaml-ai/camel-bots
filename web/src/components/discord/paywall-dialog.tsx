@@ -7,6 +7,7 @@ import { keys, useMe, useReferrals } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { creditsLine, planLine } from "@/lib/credits";
+import { CREATOR_WORDS } from "@/lib/creators-copy";
 import { FREE_CREDITS_COPY } from "@/lib/free-credits-copy";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
 import { closePaywall, type Offer, PAYWALL_WORDS, paywallOffers, paywallReturnFocus, tellPaywall, usePaywall } from "@/lib/paywall";
@@ -96,7 +97,7 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
   const giftFirst = trigger === "gift";
   const canInvite = !!invites?.eligible && !!invites.link;
   const buying = credits ? <Buying credits={credits} trigger={trigger} waiting={!!left} onBuy={buy} /> : null;
-  const inviting = invites ? <Inviting invites={invites} trigger={trigger} withHeading={!giftFirst} earning={me.rewards === true} /> : null;
+  const inviting = invites ? <Inviting invites={invites} trigger={trigger} withHeading={!giftFirst} earning={me.rewards === true} canApply={me.creator === "offer" || me.creator === "declined"} /> : null;
   const words = giftFirst || trigger === "referrals" ? null : PAYWALL_WORDS[trigger];
   const held = credits ? [creditsLineWhenAny(credits), planLine(credits)].filter(Boolean).join(" ") : "";
 
@@ -202,7 +203,7 @@ function OfferCard({ offer, lead, href, onBuy }: { offer: Offer; lead: boolean; 
 }
 
 /** The free way: a friend's new account pays you both. Short. Before a first bot, what unlocks it; after the month's 10, what's left of it. */
-function Inviting({ invites, trigger, withHeading, earning }: { invites: Referrals; trigger: PaywallTrigger; withHeading: boolean; earning: boolean }) {
+function Inviting({ invites, trigger, withHeading, earning, canApply }: { invites: Referrals; trigger: PaywallTrigger; withHeading: boolean; earning: boolean; canApply: boolean }) {
   const canInvite = invites.eligible && !!invites.link;
   if (!canInvite && !withHeading) return null;
   return (
@@ -226,8 +227,15 @@ function Inviting({ invites, trigger, withHeading, earning }: { invites: Referra
         ) : null}
       </div>
       {canInvite && invites.thisMonth >= invites.cap ? <p className="text-[13px] text-dc-text">{REFERRAL_COPY.cap(referralDate(invites.resetsOn))}</p> : null}
-      {/* The other ways to earn, one line: the page has the rest. */}
-      {earning ? (
+      {/* The other ways to earn, one line: the page has the rest. Someone who can apply to be a creator gets that line instead: they just ran out, which is when higher limits matter. */}
+      {canApply ? (
+        <p className="border-t border-brand/20 pt-2.5 text-[13px] leading-[18px] text-dc-text">
+          {CREATOR_WORDS.paywall.line}{" "}
+          <Link to="/creators" onClick={closePaywall} className="whitespace-nowrap text-dc-link hover:underline">
+            {CREATOR_WORDS.paywall.all}
+          </Link>
+        </p>
+      ) : earning ? (
         <p className="border-t border-brand/20 pt-2.5 text-[13px] leading-[18px] text-dc-text">
           {FREE_CREDITS_COPY.paywall.line}{" "}
           <Link to="/free-credits" onClick={closePaywall} className="whitespace-nowrap text-dc-link hover:underline">

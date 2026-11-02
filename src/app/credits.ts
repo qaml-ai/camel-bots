@@ -26,6 +26,8 @@
  * docs/operations/staged-rollouts.md), which nodes then leave off as they start (configure). camel-bots has no
  * budgets of its own to fall back on: while it is off only each turn's own limit and the tenant's monthly cap hold.
  */
+import { transaction, type Sql } from "../db.ts";
+import { creatorActiveSql, dailyAllowanceSql } from "./creator-sql.ts";
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import { AgentError, Agents, endUserCredit, type EndUser, type EndUserEntryInput, type EndUserLedgerEntry, type EndUsers } from "@camelai/run";
@@ -106,6 +108,8 @@ export interface CreditsOptions {
   triageDailyUsd: number;
   /** Paid credits are on (CREDIT_SKUS set): configure sends their markup and limits too. */
   paid?: boolean;
+  /** Leave creator overrides alone outside the rollout, including at startup. */
+  creatorCovered?: (owner: string) => boolean;
 }
 
 /** A ledger entry posted: the first time, or its key's first entry again (`replayed`). */
@@ -137,7 +141,7 @@ export class EndUserCredits {
 
   /**
    * Metering on with the allowances (PUT /v1/end-user-settings), then each person the team gave their own bots' budget
-   * (users.ai_daily_usd) that allowance for every bot. With `paid`, paid credits' markup, daily limit and bucket limits
+   * (users.ai_daily_usd), plus creators whose allowances are on, their effective allowances. With `paid`, paid credits' markup, daily limit and bucket limits
    * too; without, those and the low balance are left as they are. Every node does it as it starts: the same settings
    * again change nothing. A tenant whose metering an operator turned off (off, and set before: the rollback) is left
    * off, its allowances still brought up to date, and says so (`paused`).
@@ -146,16 +150,35 @@ export class EndUserCredits {
     const settings = await this.endUsers.settings();
     const paused = !settings.enabled && settings.updatedAt !== null;
     await this.endUsers.configure({ ...(paused ? {} : { enabled: true }), allowances: this.allowances(), ...(paid ? this.paidSettings() : {}) });
-    const { rows } = await this.options.db.query("select id, ai_daily_usd from users where ai_daily_usd is not null order by id");
-    for (const row of rows) await this.setBotAllowance(row.id, Number(row.ai_daily_usd));
+    const { rows } = await this.options.db.query("select id, exists(select 1 from creators c where c.user_id=users.id) as creator from users where ai_daily_usd is not null or exists(select 1 from creators c where c.user_id=users.id and c.limits_on) order by id");
+    for (const row of rows) {
+      if (row.creator && this.options.creatorCovered?.(row.id) === false) continue;
+      await this.applyAllowances(row.id);
+    }
     if (paused) console.error(JSON.stringify({ type: "end_user_credits_paused", reason: "the tenant's metering is off (PUT /v1/end-user-settings): no daily budgets hold" }));
     console.log(JSON.stringify({ type: "end_user_credits_configured", allowances: this.allowances(), own: rows.length, paused, ...(paid ? { paid: this.paidSettings() } : {}) }));
     return { paused };
   }
 
-  /** A person's own daily AI allowance for each of their bots (`scripts/ops.ts budget`); null: everyone's again. */
-  async setBotAllowance(owner: string, usd: number | null): Promise<void> {
-    await this.endUsers.update(owner, { allowances: { "bot:*": usd === null ? null : microUsd(usd) } });
+  /** Commit the retry mark first: camelRun may apply an update whose answer is lost. */
+  async applyAllowances(owner: string, now = new Date(), change?: (sql: Sql) => Promise<void>): Promise<void> {
+    await this.options.db.query("update creators set limits_dirty=true where user_id=$1", [owner]);
+    await transaction(this.options.db, async sql => {
+      await sql.query("select id from users where id=$1 for no key update", [owner]);
+      await sql.query("select user_id from creators where user_id=$1 for update", [owner]);
+      await change?.(sql);
+      const { builderDailyUsd, botDailyUsd } = this.options;
+      const { rows: [row] } = await sql.query(`select
+        ${dailyAllowanceSql("u", "$2", "builder", "$4")} as builder,
+        ${dailyAllowanceSql("u", "$3", "bot", "$4")} as bot,
+        ${creatorActiveSql("u.id", "$4")} as active from users u where u.id=$1`, [owner, builderDailyUsd, botDailyUsd, now]);
+      if (!row) return;
+      await this.endUsers.update(owner, { allowances: {
+        [BUILDER_BUCKET]: Number(row.builder) !== builderDailyUsd ? microUsd(Number(row.builder)) : null,
+        "bot:*": Number(row.bot) !== botDailyUsd ? microUsd(Number(row.bot)) : null,
+      } });
+      await sql.query("update creators set limits_on=$2, limits_dirty=false where user_id=$1", [owner, row.active]);
+    });
   }
 
   /** A person's credit now, with today's spend of each of `buckets`. */

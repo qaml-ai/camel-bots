@@ -1,10 +1,12 @@
+import { CREATOR_STATUSES, type CreatorStatus } from "@shared/creators";
+import type { CreatorMe, OpsCreators } from "../types";
 import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type NextSteps, type HelloAction, type HelloDraft, type TeamMessage, type TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 import { mockMadeWith } from "./made-with";
 import { usesInLastDay } from "@/lib/activity";
 import { DEFAULT_VOICE } from "@shared/voices";
 import { MAX_APPS } from "@/lib/app-setup";
-import { INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
+import { CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
 
@@ -63,6 +65,12 @@ export interface MockTurn {
 }
 export interface MockState {
   signedIn: boolean;
+  creatorStatus?: CreatorStatus;
+  creator?: CreatorMe;
+  creatorVideos?: Array<CreatorMe["videos"][number] & { creator: string }>;
+  creatorReferred?: boolean;
+  opsCreators?: OpsCreators;
+  opsCreatorAccounts?: Record<string, CreatorMe>;
   referralsMode?: string;
   rewardsMode?: string;
   redeemedCodes?: string[];
@@ -602,6 +610,12 @@ export function load(): MockState {
     // Tests run with storage on.
   }
   const state = loadState(params);
+  const creator = params.get("mockCreator");
+  if (creator && CREATOR_STATUSES.includes(creator as CreatorStatus)) { state.creatorStatus = creator as CreatorStatus; delete state.creator; save(state); }
+  if (params.get("mockAnnouncement") === "creator") {
+    state.creatorStatus = "offer"; delete state.creator;
+    state.announcement = { id: CREATOR_ANNOUNCEMENT, actions: [] }; save(state);
+  }
   // `?mockTerms=ask`: an account that hasn't agreed to the Terms as they are now, as every account made before them
   // (the dialog asks); `fail` and `changed`, the same, and its first I agree fails (mock/index.ts says how). `again`:
   // one that agreed to an earlier version (the dialog asks, and says what changed).

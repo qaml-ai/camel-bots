@@ -13,6 +13,7 @@ export const REFERRAL_COPY = {
   cap: (date: string) => `You've earned credits for 10 friends this month. Friends who sign up now still get their ${REFERRAL_CREDITS} credits. Your count starts again on ${date}.`,
   terms: "Terms",
   heading: (name: string) => `${name} invited you to camelBot`,
+  creatorHeading: (name: string) => `Get ${REFERRAL_CREDITS} free credits from ${name}`,
   body: `Describe a Discord bot and camel-builder makes it. Sign in with Discord and get ${REFERRAL_CREDITS} free credits for camel-builder and your bots.`,
   preview: `Sign up and get ${REFERRAL_CREDITS} free credits to make a Discord bot. Just describe what it should do.`,
   invalid: "This invite link doesn't work any more. You can still sign up, free.",

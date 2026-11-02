@@ -1,3 +1,4 @@
+import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import { REWARDS } from "@shared/rewards";
 import { ApiError, type Rewards } from "../types";
 import { save, type MockState } from "./db";
@@ -28,6 +29,11 @@ export function mockRewards(state: MockState, search: string): Rewards {
 
 export function mockRedeemCode(state: MockState, input: string) {
   const code = input.trim().toUpperCase();
+  if (code === "OLD") throw new ApiError(409, "code_new_accounts", "Creator codes are for new accounts.");
+  if (code === "SKY") {
+    if (state.creatorReferred) throw new ApiError(409, "code_already_referred", "You already used an invite or creator code.");
+    state.creatorReferred = true; save(state); return { credits: REFERRAL_CREDITS, waiting: false };
+  }
   if (code === "USED" || state.redeemedCodes?.includes(code)) throw new ApiError(409, "already_redeemed", "Code already redeemed.");
   if (code !== "CAMEL50") throw new ApiError(404, "unknown_code", "Code not found.");
   (state.redeemedCodes ??= []).push(code);

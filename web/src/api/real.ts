@@ -1,3 +1,4 @@
+import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
@@ -40,6 +41,12 @@ const rowsOf = <T extends z.ZodType>(row: T) => z.object({ rows: z.array(row) })
 
 export const realApi: Api = {
   mode: "real",
+  creatorMe: () => json(creatorMeSchema, "GET", "/api/creators/me"),
+  checkCreatorCode: (code) => json(creatorCodeCheckSchema, "GET", `/api/creators/code?code=${enc(code)}`),
+  applyCreator: (input) => json(creatorMeSchema, "POST", "/api/creators/apply", input),
+  addCreatorVideo: (input) => json(creatorMeSchema, "POST", "/api/creators/videos", input),
+  withdrawCreator: () => json(creatorMeSchema, "DELETE", "/api/creators/apply"),
+  opsCreator: (user, input) => json(creatorMeSchema, "POST", `/api/ops/creators/${enc(user)}`, input),
   async paywallEvent(body) { await request("POST", "/api/me/paywall", body); },
   redeemCode: (code) => json(redeemedCodeSchema, "POST", "/api/rewards/redeem", { code }),
   rewards: () => json(rewardsSchema, "GET", "/api/rewards"),
@@ -266,6 +273,7 @@ export const realApi: Api = {
   setMadeWith: (id, shown, expect) => json(botSchema, "PUT", `/api/bots/${enc(id)}/made-with`, { shown, ...(expect === undefined ? {} : { expect }) }),
 
   ops: {
+    creators: () => json(opsCreatorsSchema, "GET", "/api/ops/creators"),
     users: async () => (await json(rowsOf(opsUserSchema), "GET", "/api/ops/users")).rows,
     bots: async () => (await json(rowsOf(opsBotSchema), "GET", "/api/ops/bots")).rows,
     signupsDaily: async (days) => (await json(rowsOf(opsSignupSchema), "GET", `/api/ops/signups_daily?days=${days}`)).rows,

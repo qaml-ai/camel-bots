@@ -1,5 +1,6 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { Gift, Volume2, X } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { Gift, Video, Volume2, X } from "lucide-react";
 import { type MouseEvent, useEffect, useId, useState } from "react";
 import { api, type Bot, type Me } from "@/api";
 import { keys, useMe, useBuilderBudget } from "@/api/queries";
@@ -68,6 +69,7 @@ const RING = "focus-visible:outline-white";
 export function AnnouncementBar({ announcement, bot, bots }: { announcement: Announcement; bot: Bot | null; bots: readonly Bot[] }) {
   const id = useId();
   const client = useQueryClient();
+  const navigate = useNavigate();
   const copy: AnnouncementCopy = ANNOUNCEMENT_COPY[announcement];
   const [enter] = useState(() => !entered);
   useEffect(() => {
@@ -81,7 +83,8 @@ export function AnnouncementBar({ announcement, bot, bots }: { announcement: Ann
   };
   const tryIt = () => {
     close("tried");
-    if (copy.opens) openPaywall(copy.opens);
+    if (copy.to) void navigate({ to: copy.to });
+    else if (copy.opens) openPaywall(copy.opens);
     else if (copy.prompt) fillBox(withPrompt(chatUi().draft, copy.prompt(bot), bots));
   };
   const dismiss = (event: MouseEvent<HTMLButtonElement>) => {
@@ -98,7 +101,7 @@ export function AnnouncementBar({ announcement, bot, bots }: { announcement: Ann
       <div className="flex items-center gap-3 rounded-lg bg-[linear-gradient(100deg,#5865f2_0%,#6656ea_50%,#7e45d8_100%)] py-2.5 pr-2 pl-3 text-white shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)] @max-lg:gap-2 @max-lg:py-2 @max-lg:pr-1.5 @max-lg:pl-2.5">
         {/* A speaker, Discord's voice-channel icon: bots that speak (the test channel's mic is for recording). */}
         <span aria-hidden className="grid size-10 flex-none place-items-center rounded-full bg-white/15 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.22)] @max-lg:hidden">
-          {copy.opens ? <Gift className="size-5" /> : <Volume2 className="size-5" />}
+          {copy.to ? <Video className="size-5" /> : copy.opens ? <Gift className="size-5" /> : <Volume2 className="size-5" />}
         </span>
         <div className="mr-2 min-w-0 flex-1 @max-lg:mr-0">
           <h2 className="text-[15px] leading-5 font-semibold text-pretty text-white @max-lg:text-[13.5px] @max-lg:leading-[18px]">

@@ -1,3 +1,4 @@
+import { dailyAllowanceSql } from "../app/creator-sql.ts";
 import { REFERRAL_COPY } from "../shared/referral-copy.ts";
 import { notAddedChannel } from "../discord/manage.ts";
 import { escapeMarkdown } from "../discord/index.ts";
@@ -1254,8 +1255,8 @@ export class OwnerNotices {
     const { rows } = await db.query(`
       select s.bot, b.owner, d.name as bot_name, to_char(s.day, 'YYYY-MM-DD') as day
       from bot_ai_spend s join app_bots b using (bot) join discord_bots d using (bot) join users u on u.id = b.owner
-      where s.day = (now() at time zone 'utc')::date and coalesce(u.ai_daily_usd, $1) > 0
-        and (s.usd - s.decide_usd >= coalesce(u.ai_daily_usd, $1) * $2 or (s.usd - s.decide_usd >= coalesce(u.ai_daily_usd, $1) * $4 and ${REFUSED_TODAY_SQL}))
+      where s.day = (now() at time zone 'utc')::date and ${dailyAllowanceSql("u", "$1")} > 0
+        and (s.usd - s.decide_usd >= ${dailyAllowanceSql("u", "$1")} * $2 or (s.usd - s.decide_usd >= ${dailyAllowanceSql("u", "$1")} * $4 and ${REFUSED_TODAY_SQL}))
         and not exists (select 1 from permission_notices n where n.bot = s.bot and n.kind = $3 and n.incident = to_char(s.day, 'YYYY-MM-DD'))
       order by s.bot`, [this.options.botDailyUsd ?? 1, FREE_AI_LIMITS.usedShare, FREE_AI_USED, FREE_AI_LIMITS.refusedShare]);
     const wallets = new Map<string, Promise<number | null>>();

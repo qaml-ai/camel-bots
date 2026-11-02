@@ -285,3 +285,10 @@ export function emailCodeEmail(code: string, publicUrl?: string): Email {
   });
   return { subject, text: `${lines.join(" ")}\n`, html };
 }
+
+/** A new application, to the team only. User-supplied links are escaped like Get help's. */
+export function creatorApplicationEmail(application: { name: string; socialUrl: string; videoUrl: string }, publicUrl: string): Email {
+  const subject = `New creator application: ${oneLine(application.name)}`;
+  const rows: Rows = [["Social profile", link(application.socialUrl)], ["Video", link(application.videoUrl)], ["Review", link(new URL("/ops?tab=creators", publicUrl).toString())]];
+  return { subject, text: `${subject}\n\n${textRows(rows)}\n`, html: page(subject, subject, htmlRows(rows)) };
+}

@@ -277,7 +277,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await db.query("insert into app_bots(bot,owner) values($1,$2)", [referralBot, USERS.ana.id]);
   await db.query("insert into bot_versions(bot,version,script,manifest) values($1,1,'','{}')", [referralBot]);
   const referralCode = await node.referrals.codeFor(USERS.ana.id);
-  assert.deepEqual((await call(null, "GET", `/api/referrals/invite/${referralCode}`)).body, { referrer: { name: "Ana" }, rewards: false });
+  assert.deepEqual((await call(null, "GET", `/api/referrals/invite/${referralCode}`)).body, { referrer: { name: "Ana" }, rewards: false, creator: false });
   node.referrals.options.mode = "team";
   node.referrals.options.team = [USERS.ana.id];
   const referralView = (await call(ana, "GET", "/api/referrals")).body;
@@ -285,7 +285,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(referralView.eligible, true);
   assert.equal(referralView.link, `${publicUrl}/r/${referralCode}`);
   assert.equal((await call(bo, "GET", "/api/referrals")).body.enabled, false);
-  assert.deepEqual((await call(null, "GET", `/api/referrals/invite/${referralCode}`)).body, { referrer: { name: "Ana" }, rewards: true });
+  assert.deepEqual((await call(null, "GET", `/api/referrals/invite/${referralCode}`)).body, { referrer: { name: "Ana" }, rewards: true, creator: false });
   await db.query("update referral_codes set disabled_at=now() where user_id=$1", [USERS.ana.id]);
   assert.equal((await call(null, "GET", `/api/referrals/invite/${referralCode}`)).status, 404);
   await db.query("delete from referral_codes where user_id=$1", [USERS.ana.id]);

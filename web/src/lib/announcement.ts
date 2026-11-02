@@ -1,6 +1,7 @@
+import { CREATOR_DAILY_CREDITS } from "@shared/creators";
 import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import type { Me } from "@/api/types";
-import { announcementRunning, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
+import { announcementRunning, CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
 import type { ChatDraft } from "./chat-draft";
 import type { BotRef } from "./current-bot";
 import type { LiveBarState } from "./live-bar";
@@ -20,8 +21,16 @@ export interface AnnouncementCopy {
   /** About the bot the chat is about, or, with none, a new one. */
   prompt?: (bot: BotRef | null) => string;
   opens?: "gift";
+  /** A page of its own, in place of a message or the paywall. */
+  to?: "/creators";
 }
 export const ANNOUNCEMENT_COPY = {
+  [CREATOR_ANNOUNCEMENT]: {
+    headline: "Post videos, get 5× the free AI",
+    line: `Creators get ${CREATOR_DAILY_CREDITS} credits a day for camel-builder and for each bot. No big following needed.`,
+    button: "See how",
+    to: "/creators" as const,
+  },
   [INVITE_ANNOUNCEMENT]: {
     headline: `Invite friends, get ${REFERRAL_CREDITS} free credits`,
     line: `A friend who signs up with your link gets ${REFERRAL_CREDITS} too.`,

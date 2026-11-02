@@ -52,7 +52,7 @@ test("codes are idempotent, case insensitive and require a live referrer at clai
   const f = await fixture();
   assert.equal(await f.service.codeFor(f.referrer), f.code);
   assert.equal(f.code.length, 8);
-  assert.deepEqual(await f.service.lookup(f.code.toLowerCase()), { referrer: { id: f.referrer, name: f.referrer } });
+  assert.deepEqual(await f.service.lookup(f.code.toLowerCase()), { referrer: { id: f.referrer, name: f.referrer }, creator: false });
   const nobody = await person();
   assert.equal(await f.service.codeFor(nobody), null);
   await db.query("delete from bot_versions where bot in (select bot from app_bots where owner=$1)", [f.referrer]);

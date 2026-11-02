@@ -16,10 +16,13 @@ export const VOICE_ANNOUNCEMENT_ENDS = Date.parse("2026-11-10T00:00:00Z");
 export const INVITE_ANNOUNCEMENT = "invite-2026-10";
 export const INVITE_ANNOUNCEMENT_ENDS = Date.parse("2027-01-01T00:00:00Z");
 
-export const ANNOUNCEMENTS = [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT] as const;
+export const CREATOR_ANNOUNCEMENT = "creator-2026-11";
+export const CREATOR_ANNOUNCEMENT_ENDS = Date.parse("2027-03-01T00:00:00Z");
+
+export const ANNOUNCEMENTS = [CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT] as const;
 export type Announcement = (typeof ANNOUNCEMENTS)[number];
 /** When each stops showing, in epoch ms. */
-export const ANNOUNCEMENT_ENDS: Record<Announcement, number> = { [INVITE_ANNOUNCEMENT]: INVITE_ANNOUNCEMENT_ENDS, [VOICE_ANNOUNCEMENT]: VOICE_ANNOUNCEMENT_ENDS };
+export const ANNOUNCEMENT_ENDS: Record<Announcement, number> = { [CREATOR_ANNOUNCEMENT]: CREATOR_ANNOUNCEMENT_ENDS, [INVITE_ANNOUNCEMENT]: INVITE_ANNOUNCEMENT_ENDS, [VOICE_ANNOUNCEMENT]: VOICE_ANNOUNCEMENT_ENDS };
 
 /** What the page tells the server: the bar showed, its button (Try it), its ×. The button and × close it for good. */
 export const ANNOUNCEMENT_ACTIONS = ["shown", "tried", "dismissed"] as const;
@@ -32,12 +35,14 @@ export const announcementRunning = (announcement: Announcement, now: number): bo
 export interface AnnouncementFacts {
   /** A bot of theirs went live (it has a first version). */
   liveBot: boolean;
+  creatorOffer?: boolean;
   /** A bot of theirs joins voice calls already (its live version's manifest has `listen: true`). */
   voiceBot: boolean;
   closed: readonly string[];
 }
 /** Invite: builders with a live bot. Voice: the same, with none that uses voice yet. */
 const AUDIENCE: Record<Announcement, (facts: AnnouncementFacts) => boolean> = {
+  [CREATOR_ANNOUNCEMENT]: (facts) => facts.creatorOffer === true,
   [INVITE_ANNOUNCEMENT]: (facts) => facts.liveBot,
   [VOICE_ANNOUNCEMENT]: (facts) => facts.liveBot && !facts.voiceBot,
 };

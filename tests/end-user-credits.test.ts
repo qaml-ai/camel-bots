@@ -63,7 +63,8 @@ test("a node's settings: the allowances from config, people's own bots' budgets,
   assert.deepEqual(camelRun.endUser("rich").allowances, { "bot:*": 5_000_000 });
   assert.deepEqual(camelRun.endUser("plain").allowances, {});
   // Given back everyone's (scripts/ops.ts budget <user> default).
-  await credits.setBotAllowance("rich", null);
+  await db.query("update users set ai_daily_usd=null where id='rich'");
+  await credits.applyAllowances("rich");
   assert.deepEqual(camelRun.endUser("rich").allowances, {});
 
   // The rollback: an operator turned the tenant's metering off. A node starting keeps it off, its allowances brought

@@ -1,3 +1,4 @@
+import { CREATOR_DAILY_CREDITS } from "../shared/creators.ts";
 import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
 import { REWARDS } from "../shared/rewards.ts";
 import { createHash, randomBytes } from "node:crypto";
@@ -172,6 +173,7 @@ export interface BuilderConfig {
    * credits. Not while they're off or for the team only: the prompt is everyone's.
    */
   referrals?: boolean;
+  creators?: boolean;
   /**
    * camelRun's end-user credits (src/app/credits.ts), which keep each person's camel-builder day (bucket "builder": their
    * builder's turns, its workers, drawings, pictures described and previews' AI) and refuse or stop their work at the
@@ -231,14 +233,15 @@ const FREE_LOW_USD = 4 * BUILDER_MESSAGE_USD;
  * instructions: the free amounts as configured (`free`: BUILDER_DAILY_USD and AI_DAILY_USD), where credits are bought,
  * and never to promise free AI it can't give.
  */
-export const creditsNote = (applicationId: string, free: { builderUsd: number; botUsd: number }, referrals = false) => [
+export const creditsNote = (applicationId: string, free: { builderUsd: number; botUsd: number }, referrals = false, creators = false) => [
   "## Free AI and credits",
-  `- Free AI comes every UTC day: ${Math.round(creditsOfCostUsd(free.builderUsd))} credits of yours (about ${Math.max(1, Math.round(free.builderUsd / BUILDER_MESSAGE_USD))} messages) and ${Math.round(creditsOfCostUsd(free.botUsd))} credits for each of the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC.`,
+  `- The standard free AI comes every UTC day: ${Math.round(creditsOfCostUsd(free.builderUsd))} credits of yours (about ${Math.max(1, Math.round(free.builderUsd / BUILDER_MESSAGE_USD))} messages) and ${Math.round(creditsOfCostUsd(free.botUsd))} credits for each of the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC.`,
   "- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out.",
   `- Credits are bought in Discord: the buy buttons camelBot shows in their DMs, or the store (${storeUrl(applicationId)}). On the web, the account menu (their avatar) has Buy credits. ${PRODUCT_CREDITS.pack1000.toLocaleString("en-US")} credits are $9.99; there are packs of ${PRODUCT_CREDITS.pack500} and ${PRODUCT_CREDITS.pack2500.toLocaleString("en-US")}, and a monthly plan.`,
   ...(referrals ? [`- Anyone with a published bot can also invite friends: \`/camel invite\` in Discord, or Invite friends in the web's account menu. When a friend makes a new account with their link, both get ${REFERRAL_CREDITS} credits, for up to 10 friends a month.`] : []),
   ...(referrals ? [`- People can also earn credits free, and the web app's Get free credits page (the gift in the rail, /free-credits) shows them all: ${REWARDS.person.credits} for each new person who uses one of their bots, ${REWARDS.server.credits} when someone else uses a bot in a server with ${REWARDS.server.minMembers} or more people, ${REWARDS.maker.credits} when someone who used their bot publishes their own, and codes we post in the camelAI Discord. Say this when they ask how to get more; never push them to add a bot to servers just for credits.`] : []),
-  `- Never promise free AI you can't give, or more of it. When they ask how to get more, say credits${referrals ? ", invites and the Get free credits page; never promise credits for anything else" : ""}.`,
+  ...(creators ? [`- People who post videos about camelBot can apply for a creator account, with ${CREATOR_DAILY_CREDITS} credits a day for themselves and for each bot, on the web app's /creators page. Mention it only if they ask about making videos or promoting camelBot, or say they have one. Don't bring it up. Only people who have used camelBot for a few days can apply.`] : []),
+  `- Never promise free AI you can't give${creators ? ", or approval for a creator account" : ""}. When they ask how to get more, say credits${referrals ? ", invites and the Get free credits page; never promise credits for anything else" : ""}.`,
 ].join("\n");
 
 /** Why a message isn't taken now (Builder.admit): the words for the person, and whether camelRun's credit stops it (false: the rate). */
@@ -784,7 +787,7 @@ export class Builder {
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
       // Paid credits on: what it says of free AI and credits follows (creditsNote), so it never promises free AI it can't give;
       // and a bot's made-with line can be taken off (withMadeWithSwitch).
-      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, this.config.twitch === true, templates), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true)}\n`] : [])].join(""),
+      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, this.config.twitch === true, templates), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true, this.config.creators === true)}\n`] : [])].join(""),
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It

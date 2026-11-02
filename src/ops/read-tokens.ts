@@ -54,7 +54,7 @@ export class OpsReadTokens {
  * agent's issues with the text it wrote and who asked for each. The agent it is for files issues about production's
  * health and needs none of them (`errors` has camel-builder's failures); the team's session and /ops/mcp have them.
  */
-export const READ_TOKEN_EXCLUDED: readonly string[] = ["spend", "purchases", "money", "referrals", "rewards", "blockers", "triage", "triage_problem"];
+export const READ_TOKEN_EXCLUDED: readonly string[] = ["spend", "purchases", "money", "referrals", "rewards", "creators", "blockers", "triage", "triage_problem"];
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 /** How a token is named in the logs: the first 6 hex of its sha256. */

@@ -216,6 +216,37 @@ export function useRewards(wanted = true) {
 export function useRedeemCode() {
   const client = useQueryClient();
   return useMutation({ mutationFn: (code: string) => api.redeemCode(code), onSuccess: async () => {
-    await Promise.all([client.invalidateQueries({ queryKey: keys.me }), client.invalidateQueries({ queryKey: ["rewards"] })]);
+    await Promise.all([client.invalidateQueries({ queryKey: keys.me }), client.invalidateQueries({ queryKey: ["rewards"] }), client.invalidateQueries({ queryKey: ["referrals"] }), client.invalidateQueries({ queryKey: ["creator"] })]);
+  } });
+}
+
+export function useCreatorMe(wanted = true) {
+  const me = useMe();
+  return useQuery({ queryKey: ["creator", me.data?.id], queryFn: () => api.creatorMe(), enabled: !!me.data && wanted, staleTime: 30_000 });
+}
+export function useCreatorCodeCheck(code: string) {
+  const me = useMe(), upper = code.toUpperCase();
+  return useQuery({ queryKey: ["creator-code", me.data?.id, upper], queryFn: () => api.checkCreatorCode(upper),
+    enabled: !!me.data && upper.length >= 3 && upper.length <= 20, staleTime: 30_000, retry: false });
+}
+export function useApplyCreator() {
+  const client = useQueryClient(), me = useMe();
+  return useMutation({ mutationFn: (input: import("./types").ApplyCreator) => api.applyCreator(input), onSuccess: async result => {
+    client.setQueryData(["creator", me.data?.id], result);
+    await client.invalidateQueries({ queryKey: keys.me });
+  } });
+}
+export function useAddCreatorVideo() {
+  const client = useQueryClient(), me = useMe();
+  return useMutation({ mutationFn: (input: import("./types").AddCreatorVideo) => api.addCreatorVideo(input), onSuccess: async result => {
+    client.setQueryData(["creator", me.data?.id], result);
+    await client.invalidateQueries({ queryKey: keys.me });
+  } });
+}
+export function useWithdrawCreator() {
+  const client = useQueryClient(), me = useMe();
+  return useMutation({ mutationFn: () => api.withdrawCreator(), onSuccess: async result => {
+    client.setQueryData(["creator", me.data?.id], result);
+    await client.invalidateQueries({ queryKey: keys.me });
   } });
 }
