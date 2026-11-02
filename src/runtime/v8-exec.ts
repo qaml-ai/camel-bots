@@ -132,12 +132,13 @@ export function v8ExecBinary(env: NodeJS.ProcessEnv = process.env) {
 }
 
 /**
- * A runner's settings from `env`: AGENT_V8_EXEC, AGENT_V8_JITLESS and AGENT_V8_SECCOMP (both on by default),
+ * A runner's settings from `env`: AGENT_V8_EXEC, AGENT_V8_JITLESS (off by default: V8 compiles hot code, about 20x faster on
+ * number-heavy work such as encoding an image) and AGENT_V8_SECCOMP (on by default),
  * AGENT_V8_PRESPAWN processes started ahead (camel-bots: 2 by default, so an event never waits for V8's setup), AGENT_V8_MAX at once (64).
  */
 export function v8Settings(env: NodeJS.ProcessEnv) {
   return {
-    binary: v8ExecBinary(env), jitless: envFlag(env, "AGENT_V8_JITLESS", true), seccomp: envFlag(env, "AGENT_V8_SECCOMP", true),
+    binary: v8ExecBinary(env), jitless: envFlag(env, "AGENT_V8_JITLESS", false), seccomp: envFlag(env, "AGENT_V8_SECCOMP", true),
     prespawn: Number(env.AGENT_V8_PRESPAWN || 2), max: Number(env.AGENT_V8_MAX || 64),
   };
 }

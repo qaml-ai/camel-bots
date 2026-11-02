@@ -149,7 +149,7 @@ export const tools = {
 - `input` is a JSON Schema for an object (8 KB at most, and 48 KB for all of a bot's tools); camelRun checks the model's arguments against it. Names are
   1-64 lowercase letters, digits and `_`; at most 32 tools; descriptions 1-1,000 characters.
 - `run(args, ctx, call)` runs as a **tool event** in a fresh v8-exec process on the bot's owner node, as every event
-  does: the same `ctx` (sql, kv, fetch, ai, discord.send to the bot's channels), CPU 2 s by default (`cpuMs`, 10 s at
+  does: the same `ctx` (sql, kv, fetch, ai, discord.send to the bot's channels), CPU 5 s by default (`cpuMs`, 10 s at
   most), wall time its `timeoutMs`. `call` is `{ id, agent: { name, key }, turn, user, channel, guild }`: `id` is the
   same for every attempt of one call (key side effects by it), and the rest is the turn's (`turn` null when none runs). `ctx.reply` throws (a tool call
   answers the model, not Discord).

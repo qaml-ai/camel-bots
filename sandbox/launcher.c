@@ -236,8 +236,10 @@ int main(int argc, char **argv) {
   // The settings the confined processes take, fixed here: they get no environment.
   int n = 0;
   argvs[V8][n++] = "v8-exec";
+  // V8 compiles hot code (2026-11-02): an interpreted image encoder ran about 20x slower and out of CPU. AGENT_V8_JITLESS=1
+  // turns the compiler off again; each execution stays its own process under seccomp either way.
   const char *jitless = getenv("AGENT_V8_JITLESS");
-  if (!jitless || (strcmp(jitless, "0") && strcasecmp(jitless, "false"))) argvs[V8][n++] = "--jitless";
+  if (jitless && (!strcmp(jitless, "1") || !strcasecmp(jitless, "true"))) argvs[V8][n++] = "--jitless";
   // RLIMIT_DATA, behind its heap (128 MB) and ArrayBuffer (128 MB) limits.
   argvs[V8][n++] = "--max-data-mb";
   argvs[V8][n++] = "512";

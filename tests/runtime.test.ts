@@ -176,6 +176,28 @@ async function version(source: string, files: Record<string, string> = {}): Prom
 }
 const run = (bot: BotVersion, event: BotEvent, host: BotHost, limits?: Parameters<typeof runEvent>[0]["limits"]) => runEvent({ version: bot, event, host, pool, ...(limits ? { limits } : {}) });
 
+test("number-heavy work compiles: a card image's worth of pixels takes a fraction of the CPU limit", { skip, timeout: 30_000 }, async () => {
+  // V8 runs with its compiler (AGENT_V8_JITLESS off): interpreted, this took about 1.4 s of CPU on a laptop, compiled
+  // about 70 ms (2026-11-02: an image encoder ran out of CPU on every command).
+  const bot = await version(`export default { async message(event, ctx) {
+    const W = 400, H = 560, px = new Uint8Array(W * H * 4);
+    let sum = 0;
+    for (let round = 0; round < 3; round++) {
+      for (let layer = 0; layer < 6; layer++)
+        for (let y = 0; y !== H; y++) for (let x = 0; x !== W; x++) {
+          const i = (y * W + x) * 4, a = ((x * 7 + y * 3 + layer * 31) & 255) / 255;
+          for (let c = 0; c !== 3; c++) px[i + c] = px[i + c] * (1 - a) + ((x ^ y ^ (layer * 40 + c * 20)) & 255) * a;
+        }
+      for (let i = 0; i !== px.length; i++) sum = (sum + px[i]) % 65521;
+    }
+    console.log(String(sum));
+  } };`);
+  const { host } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.ok(outcome.cpuMs !== undefined && outcome.cpuMs < 700, `${outcome.cpuMs} ms of CPU: is V8 running without its compiler?`);
+});
+
 test("the prelude has no less-than sign, so v8-exec never runs it through its TypeScript stripper", () => {
   assert.ok(!PRELUDE.includes("<"));
 });
