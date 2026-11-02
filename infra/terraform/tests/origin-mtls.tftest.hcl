@@ -83,12 +83,6 @@ run "reject_unversioned_s3_object" {
   expect_failures = [var.origin_mtls_ca_bucket]
 }
 
-run "parallel_origin_requires_ca" {
-  command = plan
-  plan_options { target = [aws_lb_listener.origin_mtls_parallel] }
-  variables { origin_mtls_parallel_enabled = true }
-  expect_failures = [var.origin_mtls_parallel_enabled]
-}
 run "ingress_enforces_mtls" {
   command = plan
   plan_options { target = [aws_lb_listener.origin_mtls_parallel] }
@@ -96,14 +90,13 @@ run "ingress_enforces_mtls" {
     origin_mtls_ca_bucket        = "test-origin-ca"
     origin_mtls_ca_key           = "origin-ca.pem"
     origin_mtls_ca_version       = "v1"
-    origin_mtls_parallel_enabled = true
   }
   assert {
-    condition     = aws_lb_listener.origin_mtls_parallel[0].mutual_authentication[0].mode == "verify" && !aws_lb_listener.origin_mtls_parallel[0].mutual_authentication[0].ignore_client_certificate_expiry
+    condition     = aws_lb_listener.origin_mtls_parallel.mutual_authentication[0].mode == "verify" && !aws_lb_listener.origin_mtls_parallel.mutual_authentication[0].ignore_client_certificate_expiry
     error_message = "The one load balancer must authenticate Cloudflare's certificate, and check its expiry."
   }
   assert {
-    condition     = aws_lb.origin_mtls_parallel[0].connection_logs[0].enabled && aws_lb.origin_mtls_parallel[0].access_logs[0].enabled
+    condition     = aws_lb.origin_mtls_parallel.connection_logs[0].enabled && aws_lb.origin_mtls_parallel.access_logs[0].enabled
     error_message = "The load balancer keeps both TLS diagnostics on."
   }
 }

@@ -263,7 +263,7 @@ resource "aws_ecs_service" "app" {
 
   # One target group. Dropping the original's is what rolls both services in this stage (origin-mtls.md).
   load_balancer {
-    target_group_arn = aws_lb_target_group.origin_mtls_parallel[0].arn
+    target_group_arn = aws_lb_target_group.origin_mtls_parallel.arn
     container_name   = local.container_name
     container_port   = local.app_port
   }
