@@ -14,7 +14,9 @@ test.after(() => pool.close());
 
 
 
-test("every catalog entry, and core alone, assembles to a bot that checks clean: no problems, no warnings, within limits", { skip, timeout: 120_000 }, async () => {
+// Assembly typechecks and bundles every entry, then the all-in-one bot (now 710 KiB with verification): about a minute on
+// a fast machine, which the old 120 s cut close enough that CI timed out.
+test("every catalog entry, and core alone, assembles to a bot that checks clean: no problems, no warnings, within limits", { skip, timeout: 300_000 }, async () => {
   const entries: Array<[string, string[]]> = [["core alone", []], ...readCatalog().map((entry): [string, string[]] => [entry.id, [entry.id]])];
   const sizes = new Map<string, number>();
   for (const [name, ids] of entries) {
