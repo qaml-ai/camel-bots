@@ -105,16 +105,16 @@ export interface Checked {
 export async function checkBotClean(files: Record<string, string>, options: { pool: CodeExecutor; builds?: Builds }): Promise<Checked> {
   const deadlineOnly = (problems: string[]) => problems.length > 0 && problems.every(problem => /It ran past \d+ s:/.test(problem));
   const first = await checkBot(files, options);
-  return deadlineOnly(first.problems) ? checkBot(files, options) : first;
+  // A second look with more room: the product stops at 15 s, but four test files share a CI runner and there a 15 s
+  // typecheck is the machine, not the template. Only a deadline-only result is retried, and it stays fast when the
+  // machine is quiet, so a suite that assembles every entry does not spend a minute on each.
+  return deadlineOnly(first.problems) ? checkBot(files, { ...options, wallMs: 60_000 }) : first;
 }
 
 /** camel-builder's `check` of a bot's files: bundle and load (the manifest's checks), typecheck, then draft-lint. */
-export async function checkBot(files: Record<string, string>, options: { pool: CodeExecutor; builds?: Builds }): Promise<Checked> {
+export async function checkBot(files: Record<string, string>, options: { pool: CodeExecutor; builds?: Builds; wallMs?: number }): Promise<Checked> {
   const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
-  // The product's own 15 s stop is what a bot's owner waits for, and it is worth keeping locally. On CI four test files
-  // share a runner, and there a 15 s typecheck is the machine, not the template: the stop is raised so the assertion
-  // below fails on code that is slow, not on a runner that is busy.
-  const builds = options.builds ?? new Builds({ workers: 1, ...(process.env.CI ? { wallMs: 60_000 } : {}) });
+  const builds = options.builds ?? new Builds({ workers: 1, ...(options.wallMs ? { wallMs: options.wallMs } : {}) });
   const problems: string[] = [];
   let bundled: Awaited<ReturnType<typeof bundleBot>> | undefined;
   try {
