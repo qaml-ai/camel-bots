@@ -90,9 +90,10 @@ else if (tool === 'curl') {
 } else fail();
 `;
 
-type Change = { address: string; change: { actions: string[] } };
+type Change = { address: string; previous_address?: string; change: { actions: string[] } };
 const replaced = (key: string): Change => ({ address: `aws_ecs_task_definition.app["${key}"]`, change: { actions: ["delete", "create"] } });
 const created = (address: string): Change => ({ address, change: { actions: ["create"] } });
+const moved = (address: string, previous: string): Change => ({ address, previous_address: previous, change: { actions: ["no-op"] } });
 
 function apply({ nodes = 1, gateway = 1, changes = [replaced("nodes"), replaced("gateway")], mode = "", env = {} }: {
   nodes?: number; gateway?: number; changes?: Change[]; mode?: string; env?: Record<string, string>;
@@ -186,6 +187,13 @@ test("no roll of services the plan creates: they start on Terraform's definition
     created('aws_ecs_task_definition.app["nodes"]'), created('aws_ecs_task_definition.app["gateway"]'),
     created('aws_ecs_service.app["nodes"]'), created('aws_ecs_service.app["gateway"]'),
   ] }));
+});
+
+test("a plan whose only work is a moved block applies it, and rolls nothing", () => {
+  // Its actions are a no-op, so it used to read as "Nothing to do" and the state kept the old address.
+  const result = apply({ changes: [moved("aws_lb.main", "aws_lb.main[0]")] });
+  assertNoRoll(result);
+  assert.match(result.out, /moved\s+aws_lb\.main\[0\] -> aws_lb\.main/, result.out);
 });
 
 test("NO_ROLL=1 applies without reading or rolling", () => {

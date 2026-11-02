@@ -46,7 +46,12 @@ plan=$work/plan
 echo "==> tofu plan"
 tofu plan -input=false -lock-timeout=60s -var-file="$tfvars" -out="$plan" >"$work/plan.log" 2>&1 || { cat "$work/plan.log"; exit 1; }
 tofu show -json "$plan" > "$plan.json"
-jq -r '.resource_changes[] | select(.change.actions != ["no-op"] and .change.actions != ["read"]) | "\(.change.actions | join("+"))\t\(.address)"' "$plan.json" | LC_ALL=C sort > "$plan.changes"
+jq -r '.resource_changes[] | select(.change.actions != ["no-op"] and .change.actions != ["read"]) | "\(.change.actions | join("+"))\t\(.address)"' "$plan.json" > "$plan.changes"
+# A moved block re-addresses state without touching the resource, so its actions are a no-op and it would look like
+# nothing to do. It is work all the same: while the plan is skipped, the state keeps the old address and every later
+# plan offers the move again (2026-11-01: the retirement's fourteen moves were reported as "Nothing to do").
+jq -r '.resource_changes[] | select(.previous_address != null) | "moved\t\(.previous_address) -> \(.address)"' "$plan.json" >> "$plan.changes"
+LC_ALL=C sort -o "$plan.changes" "$plan.changes"
 echo; echo "==> Changes"
 if [[ -s "$plan.changes" ]]; then column -t -s $'\t' "$plan.changes"; else echo "    none"; fi
 grep -E '^Plan:|No changes' "$work/plan.log" || true
