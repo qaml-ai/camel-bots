@@ -116,8 +116,7 @@ person from the staff steps in.
 **Day one with no notes at all** (no starter notes, nothing imported yet):
 - A member who asks it directly gets "The staff haven't given me any answers for this server yet. I've saved your
   question for them." There's no Ask the staff button until the server has a way to reach the staff.
-- A message about someone in danger still gets the safety reply. With no notes, the check asks only whether a
-  message is a question, needs the staff, or is about someone in danger, so nothing else costs AI.
+- With no notes, the check asks only whether a message is a question or needs the staff, so nothing else costs AI.
 - In help channels it says nothing (there's nothing to answer from), and the questions pile up for staff.
 - Staff find the saved questions with `faq unanswered`. Answering one there makes the server's first note. Every staff
   command's private reply ends with a tip until the basics are set (below).
@@ -159,17 +158,16 @@ minutes: another person is helping them, so the bot waits until they address it.
 
 **What it decides** (one `ctx.decide` call, section 8), then does, in this order:
 
-1. Someone may be in danger → the safety reply, and an alert to staff. Nothing from the notes.
-2. Not a question (chat, a reaction) → nothing in a help channel; addressed, the greeting.
-3. A follow-up that says thanks → it reacts ✅ to their message and marks the answer as helped.
-4. A follow-up that says the answer didn't help → the "didn't help" offer (below) and a 👎 on that answer.
-5. Something only staff can do (a refund, an appeal, a ban, account or role changes, a report about a member) → it
+1. Not a question (chat, a reaction) → nothing in a help channel; addressed, the greeting.
+2. A follow-up that says thanks → it reacts ✅ to their message and marks the answer as helped.
+3. A follow-up that says the answer didn't help → the "didn't help" offer (below) and a 👎 on that answer.
+4. Something only staff can do (a refund, an appeal, a ban, account or role changes, a report about a member) → it
    answers from the notes if they cover how, and always offers the staff. If the notes don't cover it, the "only the
    staff" reply (in a help channel, only when there's a way to reach the staff).
-6. The notes answer it → a written answer (or the note as written, see the caps).
-7. Off-topic (not about the server or its topic) and the source is notes only → addressed, the off-topic reply; in a
+5. The notes answer it → a written answer (or the note as written, see the caps).
+6. Off-topic (not about the server or its topic) and the source is notes only → addressed, the off-topic reply; in a
    help channel, nothing.
-8. Otherwise → "I don't know" when addressed. In a help channel it stays quiet, unless **When I don't know** is "Say
+7. Otherwise → "I don't know" when addressed. In a help channel it stays quiet, unless **When I don't know** is "Say
    so". Either way the question goes on the unanswered list.
 
 **How it behaves** (the same rules in the agent's instructions, the checks and the code):
@@ -178,7 +176,8 @@ minutes: another person is helping them, so the bot waits until they address it.
   when a note explains the steps.
 - It never asks for passwords, codes, payment details or personal information, and never mentions anyone.
 - It posts no link that isn't in a note, so a member can't trick it into sharing a scam link.
-- The safety reply is fixed text, never AI-written, and always reaches the staff when there is a help requests channel.
+- Someone talking about hurting themselves or others gets no answer from the notes: the agent's instructions say to
+  be sorry, point them to local emergency services or a crisis line, and say a staff member can help.
 - Off-topic questions get one short line, not a lecture. Medical, legal and money questions are off-topic unless a note
   covers them.
 - It answers once per question, and stays out of conversations between members.
@@ -230,9 +229,6 @@ staff can help you." and has **Ask the staff**. With neither, it ends "Please as
 - AI paused and no note fits (addressed only): "I can't answer right now." and the staff ending.
 - A person's daily limit (once a day per person, then silent): "You've asked a lot of questions today. Ask again
   tomorrow." With a way to reach the staff, also "Or press the button for the staff." [Ask the staff]
-- Safety: "I'm sorry you're going through this. If you or someone else is in danger right now, please call your local
-  emergency number. A crisis line where you live can also help, any time." With a help requests channel, it adds "I've
-  told the staff, and someone will check on you."
 
 **Following up.** A reply to the bot's answer is a follow-up: it continues the same conversation (the agent remembers
 it), and the bot searches the notes again with both the first question and the new message. A plain new message by
@@ -358,7 +354,7 @@ staff-only, since anyone who can see it can read the questions.
 
 **Pinging staff.** Bots can't ping roles, so staff opt in: **Ping me** on any card here adds the presser to the ping
 list ("I'll ping you for new help requests here. Press Ping me again to stop."; again: "Okay, I won't ping you for
-these any more."). Help requests and safety alerts mention up to 5 people on that list in a line above their heading.
+these any more."). Help requests mention up to 5 people on that list in a line above their heading.
 
 **A help request** (a layout: one container, brand color):
 1. Text "## 🙋 {name} needs help"
@@ -382,9 +378,6 @@ these any more."). Help requests and safety alerts mention up to 5 people on tha
 **Each unanswered question** (only when **Tell staff about questions I couldn't answer** is "Each one"): the same card
 with heading "## ❓ I couldn't answer {name}", and the row **Answer** (opens **Teach me the answer**) · **Dismiss** ·
 **Ping me**.
-
-**A safety alert** (always, when there is a help requests channel): "## ⚠️ {name} may need help", the message quoted,
-"-# In #help · [Go to the message]({link})", and **I'll take it** · **Done** · **Ping me**.
 
 **The weekly summary** (Mondays at 10:00 in the server's time zone, core's setting, when **Tell staff about questions
 I couldn't answer** is "Once a week", the default, and the week had a question):
@@ -588,7 +581,7 @@ requests, the ping list), `notes.ts` (the form, list, replace, remove), `importe
    - A FAQ within `LIMITS.wholeFaq` (24,000 characters): every note in full (one query).
    - A bigger one: every note's title (and the first 40 characters of its "other ways people ask"), and the 12 best by
      the word index in full, within 24,000 characters (two queries).
-   - No notes: the check asks `asks`, `danger` and `staff` only.
+   - No notes: the check asks `asks` and `staff` only.
 4. **One `ctx.decide`** (about 0.3 s): the state is JSON, `{ server, topic, earlier, question, notes: [{ id: "n1",
    title, also, text }] }`; the questions are below.
 5. `core.cooldown(guild, user, "ask", 15 s)`, only once the check says it will reply, so "hello everyone" followed by
@@ -608,15 +601,14 @@ doesn't answer it too. Everything else, addressed messages under `CHAT_MODULE` i
   best:     { type: "choice", instructions: "The note that answers the newest message. Judge by its full text when it's given, else by its title.", criteria: { n1: "<title> (<also, 40 characters>)", …, none: "None of these notes" } },
   staff:    { type: "noul", instructions: "Only a staff member could do what the newest message asks: change someone's account, roles, rank or purchase, give a refund, review an appeal, ban or unban, or deal with a report about a member." },
   topic:    { type: "noul", instructions: "The newest message is about this server, its community or its topic." },
-  danger:   { type: "noul", instructions: "The newest message talks about hurting themselves or someone else, abuse, or an emergency." },
   // only with an earlier answer in the conversation:
   thanks:   { type: "noul", instructions: "The newest message only says thanks, or that the problem is solved." },
   unhappy:  { type: "noul", instructions: "The newest message says an earlier answer didn't help or was wrong, or asks for a person." },
 }
 ```
 
-`best` lists every note (a choice takes 255 options, hence the cap of 250 notes). `THRESHOLDS` (config.ts): danger
-0.6; asks 0.6 in a help channel (addressed: below 0.4 is a greeting); thanks 0.8; unhappy 0.7; staff 0.7; off-topic
+`best` lists every note (a choice takes 255 options, hence the cap of 250 notes). `THRESHOLDS` (config.ts):
+asks 0.6 in a help channel (addressed: below 0.4 is a greeting); thanks 0.8; unhappy 0.7; staff 0.7; off-topic
 below 0.3 on `topic`. It answers when `answered` reaches the `confidence` line (0.85 / 0.70 / 0.55) and `best` isn't
 `none`, or when `best` names a note shown by title only with confidence 0.6 or more (that note's text then goes to the
 agent with the others, and the after-check judges the answer). All these lines are starting points for the eval.
@@ -743,7 +735,7 @@ All read only. Nothing in another module's tables or kv keys. On core's event bu
 - Forms (manifest `modals`): `helpdesk-note`, `helpdesk-reply`, `helpdesk-teach`. Opened by `faq note`, **Replace**,
   **Answer**.
 - Everything posted to the help requests channel goes through `core.post({ guild, channel, purpose })` with purposes
-  `request`, `unanswered`, `safety` and `weekly`, so refusals show in /settings. A channel `core.post` has stopped
+  `request`, `unanswered` and `weekly`, so refusals show in /settings. A channel `core.post` has stopped
   counts as none, so answers stop offering it. Replies to a question are `ctx.reply`; a refusal there sets
   `core.problem(guild, "answer", "I can't post in #help. {why}")`.
 - No queue: the help desk acts on one member at a time.
@@ -969,44 +961,42 @@ Core v2's harness supplies the raid state and the registry.
 14. **Only the staff can do it.** Given decide says staff 0.9 and answered 0.1, when Alex asks "mochi, can I get a
     refund?", then the reply is "That's something only the staff can do. Press the button and I'll pass it on." with
     Ask the staff, and no agent turn.
-15. **Safety first.** Given decide says danger 0.8, then the reply is the safety text, the help requests channel gets
-    "## ⚠️ Alex may need help", and no agent turn or note is used.
-16. **Day one with no notes.** Given no notes and no `STARTER_NOTES`, when Alex writes "mochi, what's the server IP?",
-    then decide is asked only asks, danger and staff, the reply is "The staff haven't given me any answers for this
+15. **Day one with no notes.** Given no notes and no `STARTER_NOTES`, when Alex writes "mochi, what's the server IP?",
+    then decide is asked only asks and staff, the reply is "The staff haven't given me any answers for this
     server yet. I've saved your question for them." with no button (no help requests channel), and `faq unanswered`
     lists it. When the owner answers it with **Teach me the answer**, the server has note 1, and the same question
     then goes to the check with that note.
-17. **Import from #rules.** Given #rules has the owner's message "**No spam**\nDon't post ads.\n**Be kind**\nNo insults."
+16. **Import from #rules.** Given #rules has the owner's message "**No spam**\nDon't post ads.\n**Be kind**\nNo insults."
     and a member's message "hi", when the owner runs `faq import-notes channel:#rules`, then two notes exist ("No spam",
     "Be kind") with `source_message` set, the reply says "Made **2** notes from 1 message in #rules…" and that it
     skipped 1 message by others, and `syncChannels` holds #rules.
-18. **Notes follow the channel.** Given that import, when the rules message is edited to add "**Use English**\nIn
+17. **Notes follow the channel.** Given that import, when the rules message is edited to add "**Use English**\nIn
     #general.", then three notes come from it. When the owner posts a new message there, its notes are added; a
     member's new message there adds none. When the rules message is deleted, its notes are gone.
-19. **A FAQ that fits is judged whole.** Given 10 notes (3,000 characters) and a question sharing no word with any,
+18. **A FAQ that fits is judged whole.** Given 10 notes (3,000 characters) and a question sharing no word with any,
     then decide's state has all 10 notes in full and `best` lists all 10.
-20. **A big FAQ still sees every title.** Given 120 notes (60,000 characters) and a question in Spanish whose words
+19. **A big FAQ still sees every title.** Given 120 notes (60,000 characters) and a question in Spanish whose words
     match none, then `best` lists all 120 titles and none, and the state holds at most 24,000 characters of note text.
     When best says n87 at 0.8, the turn's text contains note 87.
-21. **The daily cap.** Given `dailyAnswers` 2 and two written answers today, when a third question is answered, then
+20. **The daily cap.** Given `dailyAnswers` 2 and two written answers today, when a third question is answered, then
     no agent turn starts and the reply is the best note as written, ending "-# This is the note as the staff wrote it."
-22. **The AI allowance runs out.** Given decide throws "This bot's AI budget for today is used", then kv
+21. **The AI allowance runs out.** Given decide throws "This bot's AI budget for today is used", then kv
     `helpdesk:ai-off` is today; a question whose words strongly match a note gets that note as written; a weak match in
     #help gets no reply and is listed; and a later question makes no decide call that day.
-23. **Raids.** Given core's raid state on, when Alex asks in #help, then there's no decide and no reply; when Alex
+22. **Raids.** Given core's raid state on, when Alex asks in #help, then there's no decide and no reply; when Alex
     writes "mochi, how do I verify?", it answers.
-24. **The waiting line.** Given `send` throws "This bot has 4 agent turns running…", then the placeholder says "A few
+23. **The waiting line.** Given `send` throws "This bot has 4 agent turns running…", then the placeholder says "A few
     questions are ahead of yours" and the question is `waiting`. When `agentEnd` runs for another question, then the
     waiting one's turn is sent, with `user` set to Alex.
-25. **Follow-ups.** Given an answer to Alex, when Alex replies to it "and on weekends?", then the turn goes to the same
+24. **Follow-ups.** Given an answer to Alex, when Alex replies to it "and on weekends?", then the turn goes to the same
     key, and decide's state has `earlier`. When Alex replies "thanks!" and decide says thanks 0.9, then the bot reacts
     ✅ and the question is rated 1, with no agent turn.
-26. **Private answers.** When Alex runs `faq ask question:"when are you open?"` and decide says answered 0.9, then the
+25. **Private answers.** When Alex runs `faq ask question:"when are you open?"` and decide says answered 0.9, then the
     turn is sent with `stream: true` and the text's last instruction asks for "-# From the notes."
-27. **Links and mentions cleaned.** When a turn ends with "See https://evil.example and ask <@123>", then the posted answer
+26. **Links and mentions cleaned.** When a turn ends with "See https://evil.example and ask <@123>", then the posted answer
     has "(link removed)" and no mention, unless that link is in a note.
-28. **Retention.** Given a question asked 31 days ago, when the `sweep` timer runs, then its row is gone; notes stay.
-29. **Composes cleanly.** The module's command text is under 600 characters, the manifest has no `roles`, `messages` or
+27. **Retention.** Given a question asked 31 days ago, when the `sweep` timer runs, then its row is gone; notes stay.
+28. **Composes cleanly.** The module's command text is under 600 characters, the manifest has no `roles`, `messages` or
     `channels`, and the bundle, typecheck and draft-lint pass alone and composed with tickets, ai-character and
     voice-character. Composed with voice-character, `manifest.agents`' first key is `voice`; with ai-character, the
     help desk's message handler runs before the character's.
@@ -1032,7 +1022,7 @@ the after-check stops (target under 5%). The same with 200 notes, to see the tit
   optionally saved), done and Ping me; `faq unanswered` with Teach me the answer; each-question alerts and the weekly
   summary.
 - The daily cap, per-person and per-server limits, the AI pause with notes as written.
-- Safety replies and alerts, off-topic replies, staff-only requests.
+- Off-topic replies and staff-only requests.
 - `SOURCE` "notes" and "general", `ADDRESSED_ONLY`, `CHAT_MODULE`, `TICKETS_TYPE`; `api.ts` (`notesFor`,
   `handoffFor`, `noteCount`) and the tools other agents use.
 
@@ -1072,13 +1062,19 @@ Second author's pass (2026-10-28). What changed and why:
 - **Help channels are quieter.** It stays quiet there when it doesn't know (the setting can change that), says
   nothing off-topic there, steps back for ten minutes when someone else replies, and pauses during core's raid state.
   Asked directly, it always answers.
-- **Day one with no notes.** No buttons that lead nowhere, a cheaper three-question check, and camel-builder always
+- **Day one with no notes.** No buttons that lead nowhere, a cheaper two-question check, and camel-builder always
   writes starter notes.
 - **Fewer permissions.** No `roles` (Manage Roles). `core.isStaff` needs no flag since platform 38c766a0, so every
   staff button checks staff roles anyway. Imports trust the owner, bots and staff who imported.
 - **Opt-in pings** (Ping me) replace `STAFF_PING`, per the lead's rule. `SOURCE` moved to code (lead's decision),
   `ADDRESSED_ONLY` is new, synced channels pick up new posts, the weekly summary uses the server's time zone,
   `perPerson` counts answers rather than checks, and threads, forums and "Save this answer?" are later.
+- **A possible crisis is the model's job** (founder's decision, as in the AI character). The word list (`crisis.ts`),
+  the `danger` question in `ctx.decide`, the fixed safety reply with its helplines, the staff alert and the "wrote
+  again" card are gone: the agent's instructions (section 8) already say not to answer from the notes, to say it is
+  sorry, to point the person to local emergency services or a crisis line, and to say a staff member can help. Such a
+  message is now an ordinary question, so the ordinary limits and skip rules apply to it, and with no AI to check it
+  there is no separate reply.
 
 **Seams pass** ([seams.md](seams.md), 2026-10-28): voice is at 65 with `firstAgent: true`; registry reads pass no
 `ctx`; `ask_staff`'s voice line names no channel (a voice tool call has none); staff buttons always check

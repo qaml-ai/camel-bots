@@ -1,21 +1,20 @@
-// The help requests channel: help requests (Ask the staff), each unanswered question (Tell staff "Each one"), safety
-// alerts and the weekly summary, all through core.post. Every button on these cards is `helpdesk:card:…` and checks
-// core.isStaff (General's staff roles, or the owner), since anyone who can see the channel can press them. Staff who
-// press Ping me are mentioned on new help requests and safety alerts, and so is Ping a role when it's set.
+// The help requests channel: help requests (Ask the staff), each unanswered question (Tell staff "Each one") and the
+// weekly summary, all through core.post. Every button on these cards is `helpdesk:card:…` and checks core.isStaff
+// (General's staff roles, or the owner), since anyone who can see the channel can press them. Staff who press Ping me
+// are mentioned on new help requests, and so is Ping a role when it's set.
 import type { Button, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import {
-  COLORS, card, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, idParts, isBusy, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
+  COLORS, card, channelMention, escapeMarkdown, fillTemplate, fitText, idParts, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
 } from "../core/index.ts";
-import { COPY, CRISIS_EVERY_MS, LIMITS, ROLE_PINGS, times } from "./config.ts";
+import { COPY, LIMITS, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { closeSameWording, endAlert, getQuestion, markSafety, readState, setStaffDown, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question } from "./store.ts";
+import { closeSameWording, getQuestion, readState, setStaffDown, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question } from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
 import { saveNote, teach } from "./notes.ts";
 import { named, unansweredCard } from "./views.ts";
 
-/** "safety": someone may need help; "again": they wrote again while the staff already knew. */
-export type CardKind = "request" | "unanswered" | "safety" | "again";
-const alertKind = (kind: CardKind) => kind === "safety" || kind === "again";
+/** "request": someone asked the staff; "unanswered": a question it couldn't answer. */
+export type CardKind = "request" | "unanswered";
 /** A question's cards in the help requests channel, oldest first: each message's id and kind. */
 export const cardsOf = (row: Pick<Question, "cards">) => JSON.parse(row.cards || "[]") as Array<[string, CardKind]>;
 /** A card's state before staff did anything: not done, no lines. The row keeps its newest card's. */
@@ -29,25 +28,25 @@ export const quoted = (text: string) => unmentioned(text).split("\n").map(line =
 const canAnswer = (row: Question) => row.mode !== "private" && row.channel_id !== "" && row.user_id !== "";
 
 /** Where a question was asked, as a card's small line. */
-function whereLine(core: HelpdeskCore, guild: string, row: Question, kind: CardKind): string {
+function whereLine(core: HelpdeskCore, guild: string, row: Question): string {
   const values = { channel: channelMention(row.channel_id), time: timestamp(row.asked_at), link: messageLink(guild, row.channel_id, row.message_id) };
   if (row.mode === "private") return named(core, COPY.askedPrivately);
-  if (row.message_id) return fillTemplate(alertKind(kind) ? COPY.safetyIn : COPY.askedIn, values);
+  if (row.message_id) return fillTemplate(COPY.askedIn, values);
   return fillTemplate(row.channel_id ? COPY.askedThrough : COPY.askedInVoice, values);
 }
 
 /** A card, from its question's row. `mentions`: the line above its heading, when it's first posted. */
 function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: CardKind, mentions = ""): LayoutMessage {
-  const title = { safety: COPY.safetyTitle, again: COPY.safetyAgainTitle, unanswered: COPY.unansweredTitle, request: row.user_id ? COPY.requestTitle : COPY.someoneInVoice }[kind];
+  const title = { unanswered: COPY.unansweredTitle, request: row.user_id ? COPY.requestTitle : COPY.someoneInVoice }[kind];
   const texts = [mentions, `## ${fillTemplate(title, { name: escapeMarkdown(row.user_name) })}`, quoted(fitText(row.text, 500))];
-  if (!alertKind(kind)) texts.push(`${COPY.iSaid}\n${isAnswer(row.mode) && row.answer ? fitText(row.answer, 300) : COPY.iDidntKnow}`);
-  texts.push(whereLine(core, guild, row, kind), (JSON.parse(row.card_lines || "[]") as string[]).join("\n"));
+  texts.push(`${COPY.iSaid}\n${isAnswer(row.mode) && row.answer ? fitText(row.answer, 300) : COPY.iDidntKnow}`);
+  texts.push(whereLine(core, guild, row), (JSON.parse(row.card_lines || "[]") as string[]).join("\n"));
   const button = (action: string, label: string, style: Button["style"], modal?: string): Button =>
     ({ type: "button", customId: `helpdesk:card:${action}`, label, style, ...(modal ? { modal } : {}) });
   const buttons = kind === "unanswered"
     ? [button(`teach:${row.id}`, COPY.answer, "primary", "helpdesk-teach"), button(`dismiss:${row.id}`, COPY.dismiss, "secondary")]
     : [
-      ...(row.claimed_by || kind === "again" ? [] : [button(`take:${row.id}`, COPY.take, "primary")]),
+      ...(row.claimed_by ? [] : [button(`take:${row.id}`, COPY.take, "primary")]),
       ...(kind === "request" && canAnswer(row) ? [button(`answer:${row.id}`, COPY.answer, "secondary", "helpdesk-reply")] : []),
       button(`done:${row.id}`, COPY.done, "success"),
     ];
@@ -58,19 +57,16 @@ function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: Car
 }
 
 /**
- * Post a card for a question: "posted" (the card or an owner DM went); "busy" (a `card` timer tries in 30 s);
- * "refused" (neither could go). A safety card that posts notes `alert_at`, and clears the problem; an
- * alert or "wrote again" that is refused is a problem in /settings and the owner is told (`unreached`).
+ * Post a card for its question: "posted" (the card went), "refused" (it didn't), or "busy" (a `card` timer tries in
+ * 30 s).
  */
 export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: number, kind: CardKind, settings: HelpdeskSettings): Promise<"posted" | "busy" | "refused"> {
   const channel = settings.staffChannel;
   const row = await getQuestion(ctx, guild, id);
-  if (!row) return "refused";
-  if (!channel) return alertKind(kind) && await unreached(ctx, core, guild, row, kind, "No staff channel is set.") ? "posted" : "refused";
-  // A "wrote again" card pings no one: the first alert did, and a troll or a raid could ping all day.
-  const people = kind === "unanswered" || kind === "again" ? [] : await ctx.sql.query<{ user_id: string }>("select user_id from helpdesk_pings where guild_id = ? order by rowid limit ?", guild, LIMITS.pings);
+  if (!row || !channel) return "refused";
+  const people = kind === "unanswered" ? [] : await ctx.sql.query<{ user_id: string }>("select user_id from helpdesk_pings where guild_id = ? order by rowid limit ?", guild, LIMITS.pings);
   // The one place a role is mentioned, where the ping is meant (mentionRoles makes role mentions ping bot-wide).
-  const role = ROLE_PINGS && settings.pingRole && kind !== "again" ? [roleMention(settings.pingRole)] : [];
+  const role = ROLE_PINGS && settings.pingRole ? [roleMention(settings.pingRole)] : [];
   const mentions = [...people.map(person => userMention(person.user_id)), ...role].join(" ");
   // A new card starts clean: the done state and lines on the row are the question's newest card's, not an older one's.
   const posted = await core.post({ guild, channel, purpose: kind }, cardMessage(core, guild, { ...row, ...CLEAN }, kind, mentions));
@@ -79,10 +75,6 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
     await updateQuestion(ctx, guild, id, { cards: JSON.stringify([...cards, [posted.id, kind]]), ...CLEAN });
     // A person asked for help: the "I couldn't answer" card for the same question has done its job, so its buttons go.
     if (kind !== "unanswered") for (const [message, before] of cards) if (before === "unanswered") await closeCard(ctx, core, guild, channel, message, row);
-    if (kind === "safety") {
-      await markSafety(ctx, guild, row.user_id, "alert_at");
-      await core.problem(guild, "safety-alert", null);
-    }
     return "posted";
   }
   if (posted.problem === "busy") {
@@ -90,34 +82,7 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
     return "busy";
   }
   if (DOWN.includes(posted.problem)) await setStaffDown(ctx, guild, channel);
-  if (alertKind(kind) && await unreached(ctx, core, guild, row, kind, posted.text)) return "posted";
   return "refused";
-}
-
-/**
- * No one on the staff could be told that someone may need help: a problem in /settings, and the server's owner told in
- * a DM, at most once per crisis cooldown for a person. The platform also limits owner DMs without `messages`.
- */
-async function unreached(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, kind: CardKind, why: string): Promise<boolean> {
-  const name = escapeMarkdown(row.user_name);
-  await core.problem(guild, "safety-alert", `${fillTemplate(COPY.unreached, { name })} ${why}`);
-  const [cooldown] = await ctx.sql.query<{ until: number }>("select until from core_cooldowns where guild = ? and module = 'helpdesk' and name = 'owner' and user_id = ?", guild, row.user_id);
-  if ((cooldown?.until ?? 0) > Date.now()) return false;
-  try {
-    const server = await ctx.discord.getServer(guild);
-    const headline = fillTemplate(COPY.unreachedOwner, { name: userMention(row.user_id), server: escapeMarkdown(server.name) });
-    const lines = [headline, quoted(fitText(row.text, 500)), whereLine(core, guild, row, "safety"), `${why} ${COPY.unreachedFix}`];
-    await ctx.discord.dm(server.owner, fitText(lines.join("\n"), 2_000), { guild });
-    await core.cooldown(guild, row.user_id, "owner", CRISIS_EVERY_MS);
-    if (kind === "safety") await markSafety(ctx, guild, row.user_id, "alert_at");
-    return true;
-  } catch (error) {
-    core.log(`Couldn't tell the owner: ${errorText(error)}`);
-    if (isBusy(error) && !/already DMed in the last 10 minutes/.test(errorText(error))) {
-      await core.timers.set({ guild, kind: "card", key: `${row.id}-${kind}`, when: 30_000 });
-    }
-    return false;
-  }
 }
 
 /** An "I couldn't answer" card made moot by a help request: greyed, no buttons. Best effort, since it is only tidying. */
@@ -161,8 +126,6 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
   };
   if (action === "take") return update(row.claimed_by ? [] : [fillTemplate(COPY.onIt, { staff })], row.claimed_by ? {} : { claimed_by: event.user.name });
   if (action === "done") {
-    // Done with someone who may need help: what they write next is a new alert.
-    if (alertKind(kind)) await endAlert(ctx, guild, row.user_id);
     return update([fillTemplate(COPY.doneBy, { staff })], { card_done: 1 });
   }
   if (action === "dismiss") {

@@ -96,7 +96,7 @@ const ANSWERS: Readonly<Record<string, { from: string[]; to: string; learn: numb
   onit: { from: ["open"], to: "onit", learn: 0, prefix: CARD.handled.onIt, reply: "Thanks for checking on them." },
 };
 
-const ACTIONS = ["undo", "right", "hist", "to", "kick", "ban", "rm", "del", "fine", "onit", "support", "joke", "sundo", "allow", "back", "pingme", "pingstop", "unstrike", "note"];
+const ACTIONS = ["undo", "right", "hist", "to", "kick", "ban", "rm", "del", "fine", "onit", "joke", "sundo", "allow", "back", "pingme", "pingstop", "unstrike", "note"];
 
 /** A card's button, select or form (customId `moderation:<action>:…`). False when it isn't one of these. */
 export async function cardButton(event: InteractionEvent, ctx: Ctx, core: ModCore, parts: string[]): Promise<boolean> {
@@ -142,7 +142,6 @@ async function caseButton(event: InteractionEvent, ctx: Ctx, core: ModCore, serv
   }
   if (action === "sundo") return privately(await undoStaff(ctx, core, server, c, by));
   if (action === "allow") return privately(await allowFrom(core, server.guild, settings, c));
-  if (action === "support") return privately(await support(ctx, core, server, c, by.id));
   if (action === "undo" || action === "back") {
     const done = await undo(ctx, core, server, settings, c, by, { learns: true, merged: action === "undo" });
     if (!done) return already;
@@ -185,16 +184,6 @@ export async function deleteHeld(ctx: Ctx, core: ModCore, server: Server, caseId
   // Camel's rate or limit: tried again soon. Anything else (no permission): staff are told on the card, and it stays open.
   if (["rate", "busy", "held"].includes(refusal.why)) return core.timers.set({ guild: server.guild, kind: "minors", key: String(caseId), when: 60_000 });
   await noteOnCard(ctx, server.guild, caseId, refusalWords(refusal, c.channel_id));
-}
-
-/** Send them support (a safety card): one kind DM, never naming who asked; a second press says who did. */
-async function support(ctx: Ctx, core: ModCore, server: Server, c: Case, by: string): Promise<string> {
-  const [sent] = await ctx.sql.query<{ value: string }>("select value from moderation_server where guild_id = ? and key = ?", server.guild, `support:${c.case_id}`);
-  if (sent) return CARD.alreadySent(userMention(JSON.parse(sent.value) as string));
-  await saveRow(ctx, server.guild, `support:${c.case_id}`, by);
-  const { name } = await serverFacts(ctx, server);
-  await core.queue.add(server.guild, "dm", [{ user: c.user_id, message: { embeds: [{ title: DM.supportTitle(name), description: DM.support.join("\n"), color: COLORS.brand }] }, at: Date.now() }], "dm");
-  return "Sent. It doesn't say who asked.";
 }
 
 /** Ping me / Stop pinging me: the urgent ping list (5 people), the owner on it to start with. */

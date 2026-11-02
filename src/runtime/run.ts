@@ -21,7 +21,7 @@ export const PRELUDE = readFileSync(new URL("./prelude.js", import.meta.url), "u
 export interface EventLimits { cpuMs: number; wallMs: number; waitingWallMs: number; logs: number; logCharacters: number }
 
 export const EVENT_LIMITS = Object.freeze({
-  defaults: { cpuMs: 2_000, wallMs: 30_000, waitingWallMs: 120_000, logs: 100, logCharacters: 32_000 } satisfies EventLimits,
+  defaults: { cpuMs: 5_000, wallMs: 30_000, waitingWallMs: 120_000, logs: 100, logCharacters: 32_000 } satisfies EventLimits,
   max: { cpuMs: 10_000, wallMs: 120_000, waitingWallMs: 120_000, logs: 500, logCharacters: 64_000 } satisfies EventLimits,
   /** One log line's characters, before it is cut. */
   logLength: 4_000,

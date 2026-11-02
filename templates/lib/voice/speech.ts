@@ -1,19 +1,17 @@
 // What people say in a call, as camel's transcripts (the `speech` event, a few a minute). camel's voice has already
 // answered aloud: this keeps and acts in text. It notes who spoke (for who asked), starts a call's record (the ignore
-// list, the how-to and notes lines, cleanup), posts what tools left waiting, leaves a quiet call, keeps call notes, and
-// posts the crisis line.
+// list, the how-to and notes lines, cleanup), posts what tools left waiting, leaves a quiet call, and keeps call notes.
 //
 // The cheap path: a speech in a call going on costs two queries here (the person, the call), after core's two (its
 // migration check, the settings), and no Discord or voice call. Only when the call's row is of another channel or a
 // minute quiet does it ask camel (ctx.voice.list) whether this is a new call.
 import type { Ctx, Message, SpeechEvent } from "camel-bots";
 import { errorText, isBusy } from "../core/index.ts";
-import { CRISIS_EVERY_MS, HINT_EVERY_MS, TALKS } from "./config.ts";
+import { HINT_EVERY_MS, TALKS } from "./config.ts";
 import { commandWords } from "./commands.ts";
 import { CALL } from "./copy.ts";
 import { applyIgnore, armQuiet, callIn, leaveCall } from "./calls.ts";
 import { keepLine } from "./notes.ts";
-import { isCrisis, mayBeCrisis } from "./safety.ts";
 import type { VoiceCore } from "./settings.ts";
 import { cleanUp, getCall, heard, queuePost, saveCall, takePosts, touchCall, type CallRow } from "./store.ts";
 
@@ -21,37 +19,30 @@ export async function onSpeech(event: SpeechEvent, ctx: Ctx, core: VoiceCore): P
   const { guild, channel, user } = event;
   const now = Date.now();
   const settings = await core.settings(guild);
-  const person = await heard(ctx, guild, user, now);
+  const ignored = await heard(ctx, guild, user, now);
   const touched = await touchCall(ctx, guild, channel, now, event.addressed);
   const call = touched?.since ? { row: touched, isNew: false } : await startOrResume(event, ctx, core, settings.idleLeave, now);
   // camel isn't in this channel (a speech that arrived after it left): nothing to keep, nothing to say.
   if (!call) return;
   const { row, isNew } = call;
   // Someone tuned out was heard: the call hasn't had the list yet (their first words after it joined by itself).
-  if (person.ignored && !isNew) {
+  if (ignored && !isNew) {
     const live = await callIn(ctx, guild);
     await applyIgnore(ctx, core, live?.channel === channel ? live : null, user.id);
   }
 
-  // A line in the call's chat. When Discord says wait it is kept for the call's next speech (the crisis line for longer).
+  // A line in the call's chat. When Discord says wait it is kept for the call's next speech.
   const say = async (message: Message) => {
     try {
       await ctx.reply(message);
     } catch (error) {
       if (!isBusy(error)) throw error;
-      await queuePost(ctx, guild, channel, message, now, message === CALL.crisis);
+      await queuePost(ctx, guild, channel, message, now);
     }
   };
 
   // Posts a tool left for the chat, taken out now and said last: the lines below may queue posts of their own.
   const waiting = row.outbox ? await takePosts(ctx, guild, row, now) : [];
-
-  // The helpline before every other line, so none of them being refused can lose it. Once an hour a person, and set as
-  // given when it is only waiting for the next speech.
-  if (!person.ignored && event.addressed && mayBeCrisis(event.text) && now - person.crisis_at >= CRISIS_EVERY_MS && await isCrisis(ctx, event.text)) {
-    await say(CALL.crisis);
-    await ctx.sql.exec("update voice_people set crisis_at = ? where guild_id = ? and user_id = ?", now, guild, user.id);
-  }
 
   // The how-to line at a call's start, and the notes line at the start of every call while notes are on: one message.
   const hint = isNew && settings.hint && now - row.hint_at >= HINT_EVERY_MS;
@@ -74,9 +65,8 @@ export async function onSpeech(event: SpeechEvent, ctx: Ctx, core: VoiceCore): P
       return;
     }
   }
-  if (person.ignored) return;
-  // Words that may mean they are in danger are never kept for the notes: the summary is posted for everyone to read.
-  if (settings.notes && !mayBeCrisis(event.text)) await keepLine(ctx, core, event, row.started);
+  if (ignored) return;
+  if (settings.notes) await keepLine(ctx, core, event, row.started);
   // A typed trivia round running in this call's chat scores what is said too.
   if (core.module("trivia")) await core.emit("trivia:guess", { guild, channel, user: user.id, name: user.name, text: event.text, at: now, via: "voice" });
 }

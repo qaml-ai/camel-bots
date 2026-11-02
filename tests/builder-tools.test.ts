@@ -171,7 +171,6 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   assert.equal((await api(ana, "DELETE", `/api/bots/${half.value.bot.id}`)).status, 204);
 
   // The arguments, by the tool's names.
-  assert.match((await tool("create_bot", { description: "x" })).value, /Give either name .* or app/);
   assert.match((await tool("create_bot", { description: "x", name: "Bad Name!" })).value, /^Error: name: 1-32 letters, digits, - or _/);
   assert.match((await tool("create_bot", { description: "x", name: "Carl Bot" })).value, /carl-bot is already a well-known Discord bot\. .*Pick a different one\.$/);
   assert.match((await tool("create_bot", { description: "x", name: "ok", emoji: "" })).value, /^Error: emoji: /);
@@ -182,13 +181,17 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   assert.equal(glm.error, false, glm.value);
   assert.deepEqual([glm.value.bot.name, glm.value.app, glm.value.opened], ["dicey", null, true]);
   assert.match(glm.value.read, /"dicey" is none: this bot is on camel's app, named dicey$/);
-  for (const app of ["camel", "null", "", "Not A Name!"]) assert.match((await tool("create_bot", { description: "x", app })).value, new RegExp(`${fix}"<its name>"$`));
+  assert.match((await tool("create_bot", { description: "x", app: "Not A Name!" })).value, new RegExp(`${fix}"<its name>"$`));
+  // A placeholder in `app` and no name: the call lost its name, so it is named from its description.
+  const placeholder = await tool("create_bot", { description: "Counts votes in polls", app: "camel" });
+  assert.deepEqual([placeholder.error, placeholder.value.bot?.name, placeholder.value.app], [false, "counts-votes-polls", null]);
+  assert.match(placeholder.value.read, /no name or app was given/);
   const greeter = await tool("create_bot", { description: "Greets", name: "greeter", app: "camel" });
   assert.deepEqual([greeter.error, greeter.value.bot?.name, greeter.value.read], [false, "greeter", undefined]);
   const waver = await tool("create_bot", { description: "Waves", name: "waver", app: "wavy" });
   assert.deepEqual([waver.error, waver.value.bot?.name], [false, "waver"]);
   assert.match(waver.value.read, /"wavy" is none: this bot is on camel's app$/);
-  for (const made of [glm, greeter, waver]) assert.equal((await api(ana, "DELETE", `/api/bots/${made.value.bot.id}`)).status, 204);
+  for (const made of [glm, greeter, waver, placeholder]) assert.equal((await api(ana, "DELETE", `/api/bots/${made.value.bot.id}`)).status, 204);
 
   // Under the person's own app: named after it. Discord is slow to take its commands, and camelRun calls again
   // meanwhile: that call waits for the first, and answers as it does.
@@ -219,6 +222,25 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   const bosApp = apps.add({ username: "Bo App", owner: USERS.bo.id });
   assert.equal((await api(bo, "POST", "/api/apps", { token: bosApp.token })).status, 200);
   assert.match((await tool("create_bot", { description: "x", app: bosApp.id })).value, /No such Discord application/);
+});
+
+test("create_bot without name or app: on the camel app, named from its description, and the answer says so", async () => {
+  const made = await tool("create_bot", { description: "Rolls the dice for a tabletop game", emoji: "🎲" }, { key: "call-noname-1" });
+  assert.equal(made.error, false, String(made.value));
+  assert.equal(made.value.bot.name, "rolls-dice-tabletop");
+  assert.match(made.value.read, /no name or app was given: it is on camel's app, named rolls-dice-tabletop/);
+  const again = await tool("create_bot", { description: "Rolls the dice for a tabletop game" }, { key: "call-noname-2" });
+  assert.equal(again.value.bot.name, "rolls-dice-tabletop-2", "a name the person has is not taken twice");
+  for (const bot of [made.value.bot.id, again.value.bot.id]) await db.query("delete from app_bots where bot = $1", [bot]);
+});
+
+test("the same error from one tool three times in a row says to stop resending the call", async () => {
+  const errors = [];
+  for (let at = 0; at < 4; at++) errors.push((await tool("update_bot", { bot: "b0000000000000000", emoji: "🎲" })).value as string);
+  assert.doesNotMatch(errors[1], /in a row/);
+  assert.match(errors[2], /This exact call has now failed 3 times in a row with this error/);
+  assert.match(errors[3], /failed 4 times in a row/);
+  assert.equal(errors[2].split("\n\n")[0], errors[0], "after the tool's own words");
 });
 
 test("update_bot: name, emoji, description, pause; under its own app a new name renames the app, and the bot follows", async () => {

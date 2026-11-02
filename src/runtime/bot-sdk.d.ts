@@ -1686,7 +1686,7 @@ declare module "camel-bots" {
     input: { type: "object"; [key: string]: unknown };
     /** ms: 30,000 by default, 120,000 at most. */
     timeoutMs?: number;
-    /** CPU ms: 2,000 by default, 10,000 at most. */
+    /** CPU ms: 5,000 by default, 10,000 at most. */
     cpuMs?: number;
     /** Returns JSON for the model (64 KB at most); a throw is the call's error. */
     run(args: Args, ctx: Ctx, call: ToolCall): Promise<unknown> | unknown;

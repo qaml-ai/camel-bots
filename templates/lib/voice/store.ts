@@ -8,10 +8,10 @@
 // - voice_chats: text chats with an agent conversation (`voice forget` resets them), and when each was last used.
 // - voice_notes (memory.ts), voice_game (scores.ts), voice_lines and voice_summaries (notes.ts, by `started`).
 import type { Ctx, Message } from "camel-bots";
-import { CHATS_MS, IGNORE_MAX, LINES_MS, OUTBOX_KEEP_MS, OUTBOX_MAX, OUTBOX_MS, PEOPLE_MS, QUIET_CALL_MS, SAVED_NOTES_MS } from "./config.ts";
+import { CHATS_MS, IGNORE_MAX, LINES_MS, OUTBOX_MAX, OUTBOX_MS, PEOPLE_MS, QUIET_CALL_MS, SAVED_NOTES_MS } from "./config.ts";
 
 export const MIGRATIONS = [
-  "create table if not exists voice_people (guild_id text not null, user_id text not null, name text not null default '', spoke_at integer not null default 0, ignored integer not null default 0, ignored_at integer not null default 0, crisis_at integer not null default 0, primary key (guild_id, user_id))",
+  "create table if not exists voice_people (guild_id text not null, user_id text not null, name text not null default '', spoke_at integer not null default 0, ignored integer not null default 0, ignored_at integer not null default 0, primary key (guild_id, user_id))",
   "create table if not exists voice_calls (guild_id text primary key not null, channel_id text not null, since integer not null default 0, last_speech_at integer not null default 0, last_addressed_at integer not null default 0, hint_at integer not null default 0, notes_line_started integer not null default 0, outbox text not null default '', started integer not null default 0)",
   "create table if not exists voice_notes (guild_id text not null, user_id text not null, id integer not null, text text not null, at integer not null, primary key (guild_id, user_id, id))",
   "create table if not exists voice_game (guild_id text primary key not null, name text not null, channel_id text not null, started_at integer not null, scores text not null)",
@@ -22,18 +22,18 @@ export const MIGRATIONS = [
 ];
 
 export interface CallRow { channel_id: string; since: number; started: number; last_speech_at: number; last_addressed_at: number; hint_at: number; notes_line_started: number; outbox: string }
-type Post = { channel: string; message: Message; at: number; keep?: true };
+type Post = { channel: string; message: Message; at: number };
 
-/** Someone spoke: their name and time kept, unless they're tuned out. Whether they are, and their last crisis line. */
-export async function heard(ctx: Ctx, guild: string, user: { id: string; name: string }, now: number): Promise<{ ignored: boolean; crisis_at: number }> {
-  const [row] = await ctx.sql.query<{ crisis_at: number }>(
+/** Someone spoke: their name and time kept, unless they're tuned out. Whether they are. */
+export async function heard(ctx: Ctx, guild: string, user: { id: string; name: string }, now: number): Promise<boolean> {
+  const [row] = await ctx.sql.query<{ user_id: string }>(
     `insert into voice_people (guild_id, user_id, name, spoke_at) values (?, ?, ?, ?)
      on conflict (guild_id, user_id) do update set name = excluded.name, spoke_at = excluded.spoke_at where voice_people.ignored = 0
-     returning crisis_at`,
+     returning user_id`,
     guild, user.id, user.name, now,
   );
   // No row back: they're tuned out (the update's `where` left their row as it was).
-  return row ? { ignored: false, crisis_at: row.crisis_at } : { ignored: true, crisis_at: 0 };
+  return !row;
 }
 
 /**
@@ -112,21 +112,18 @@ export async function ignoreList(ctx: Ctx, guild: string): Promise<string[]> {
   return rows.map(row => row.user_id);
 }
 
-/**
- * Keep a post for the call's next speech: OUTBOX_MAX wait at most, the oldest dropped. A `keep` post (the crisis line)
- * is dropped last and waits OUTBOX_KEEP_MS instead of OUTBOX_MS.
- */
-export async function queuePost(ctx: Ctx, guild: string, channel: string, message: Message, now: number, keep = false): Promise<void> {
-  const posts: Post[] = [...waitingPosts(await getCall(ctx, guild)), { channel, message, at: now, ...(keep ? { keep: true } : {}) }];
-  while (posts.length > OUTBOX_MAX) posts.splice(Math.max(0, posts.findIndex(post => !post.keep)), 1);
+/** Keep a post for the call's next speech: OUTBOX_MAX wait at most, the oldest dropped. */
+export async function queuePost(ctx: Ctx, guild: string, channel: string, message: Message, now: number): Promise<void> {
+  const posts: Post[] = [...waitingPosts(await getCall(ctx, guild)), { channel, message, at: now }];
+  while (posts.length > OUTBOX_MAX) posts.shift();
   // A server's first call may have no row yet (nobody has spoken in it).
   await ctx.sql.exec("insert into voice_calls (guild_id, channel_id, outbox) values (?, ?, ?) on conflict (guild_id) do update set outbox = excluded.outbox", guild, channel, JSON.stringify(posts));
 }
 
-/** The posts waiting for this call's chat (none older than OUTBOX_MS, or OUTBOX_KEEP_MS for a `keep` post), taken out. */
+/** The posts waiting for this call's chat (none older than OUTBOX_MS), taken out. */
 export async function takePosts(ctx: Ctx, guild: string, call: CallRow, now: number): Promise<Message[]> {
   await ctx.sql.exec("update voice_calls set outbox = '' where guild_id = ?", guild);
-  return waitingPosts(call).filter(post => post.channel === call.channel_id && post.at >= now - (post.keep ? OUTBOX_KEEP_MS : OUTBOX_MS)).map(post => post.message);
+  return waitingPosts(call).filter(post => post.channel === call.channel_id && post.at >= now - OUTBOX_MS).map(post => post.message);
 }
 
 const waitingPosts = (call: CallRow | null): Post[] => (call?.outbox ? JSON.parse(call.outbox) as Post[] : []);

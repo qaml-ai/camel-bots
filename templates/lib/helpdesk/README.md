@@ -11,37 +11,19 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   stays quiet about the rest, skips chat (`skipped` in ask.ts), steps back 10 minutes once someone else replies to the
   asker, and pauses during core's raid mode.
 - **One check before, one after.** `ctx.decide` (check.ts) reads the notes (every note while they fit 24,000
-  characters; else the 12 best by the word index, words.ts, and every title) and judges the message: danger, thanks,
+  characters; else the 12 best by the word index, words.ts, and every title) and judges the message: thanks,
   didn't help, not a question, answered by a note, only the staff can do it, off-topic, or unknown. A written answer
   comes from the agent (agent.ts, no tools) after the handler returns; the after-check then judges that everything it
   says is in the notes. Stopped, it shows the best note as written, or "I'm not sure".
 - **No AI when it can't.** Past the daily written answers (Written answers a day), when the bot's AI allowance is
   used (every server's row says `ai_off` for the day, and a server first used later that day starts with it), or when
-  decisions are unavailable, it shows a note as written when the words match clearly (never to words of danger). The AI service saying it is busy is a different thing: nothing is guessed, the asker is
-  told to ask again (a help channel stays quiet), a turn waits in line, and an answer the after-check couldn't judge is
-  judged again 30 s later (`recheck`) until its 2-minute `late` timer ends it. It never shows an unchecked answer.
-- **Safety.** `DANGER` in check.ts says "a real person at risk, plainly or indirectly, not a game, a joke, a story or
-  a server problem", and the line is `THRESHOLDS.danger` (0.6). At or over it, the fixed reply (never AI-written, with 988
-  and findahelpline.com) and an alert to the help requests channel. That check needs the AI. When it can't run (paused
-  for the day, busy, down), the words decide: `crisisWords` (crisis.ts, the phrases in config.ts) match "i want to kill
-  myself" and the like, and a match gets the safety reply and the alert before any note is looked at. A match is never
-  skipped as a reply, a mention of a member or a raid, and never stopped by a limit or by someone else helping; past
-  the day's checks it skips the AI and the words decide. With the AI working, its check judges a match as usual. The
-  phrases are a copy of the AI character's (modules don't import each other): keep the two alike. The same person gets
-  the reply and the staff alert at most once in `CRISIS_EVERY_MS` (10 minutes, as the character's helpline): a repeat
-  gets no second reply and isn't answered from the notes (`faq ask` still gets its private reply), and someone else is
-  never held back by it. In those 10 minutes the staff still hear when the person writes again in a danger message
-  (the words or the AI): a "wrote again" card with the quote, at most one a minute (`CRISIS_AGAIN_MS`). Once staff press
-  Done on a card, the next danger message is a new alert. Only what went is noted (`helpdesk_people.reply_at` when the
-  reply went, `alert_at` when the card posted or the owner DM went), so a refused reply or card leaves the next try
-  free, and the reply says "I've told the staff" only when they were told. A card refused for good (not busy) is a
-  problem in /settings ("safety-alert") and the server's owner is sent a DM. With no help requests channel, the owner
-  gets the alert too.
-  Owner DM attempts use the same 10-minute cooldown per person. Failed DMs, including the platform's owner cooldown,
-  are logged without stopping the safety reply. For those 10 minutes the person is heard like words of danger: a short message, a reply, a friend's reply to them, the day's
-  answers and a raid don't pass their next message over (only the day's checks bound the cost), so a worse follow-up
-  the AI flags reaches the staff. A "wrote again" card pings no one and none is made in a raid. The words are checked
-  before a message for another bot (`forOtherBot`) is passed over.
+  decisions are unavailable, it shows a note as written when the words match clearly. The AI service saying it is busy
+  is a different thing: nothing is guessed, the asker is told to ask again (a help channel stays quiet), a turn waits
+  in line, and an answer the after-check couldn't judge is judged again 30 s later (`recheck`) until its 2-minute
+  `late` timer ends it. It never shows an unchecked answer.
+- **Safety.** A possible crisis is the model's job: the agent's instructions (agent.ts) say not to answer from the
+  notes when someone talks about hurting themselves or others, to say it is sorry, to point them to local emergency
+  services or a crisis line, and to say a staff member can help. Code does not check messages for it.
 - **A person, one press away.** Ask the staff opens a ticket (with `TICKETS_TYPE` and the tickets module) or posts a
   help request in the Help requests channel. Staff take it, answer it back to the member (and save it as a note), or
   mark it done. Every button there checks `core.isStaff`. Ping me puts staff on the ping list; Ping a role (off until `ROLE_PINGS`) pings a role.
@@ -54,11 +36,10 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   The help requests channel can't be imported or followed (it is the staff's talk, and notes are answers anyone gets),
   and a channel @everyone can't see imports with a line saying so. A file read again compares titles with their spaces
   collapsed and the other ways people ask as saved, and at the 250-note cap skips the new piece and keeps pairing the rest.
-- **Cost.** A message outside help channels, not addressed: nothing beyond core's two queries and one pattern match
-  for the words of danger. Thread parents arrive on the message event; no channel lookup is needed. A help-channel message
-  the skip rules catch: one lookup, whether its author got the safety reply lately. A question: 13 queries in all (core's 2, 6 on
-  its tables, the cooldown, the timer's 3; an addressed one has no cooldown), one `ctx.decide`, and (written) one agent
-  turn that ends in 12 more.
+- **Cost.** A message outside help channels, not addressed: nothing beyond core's two queries. Thread parents arrive
+  on the message event; no channel lookup is needed. A help-channel message the skip rules catch: nothing more. A
+  question: 12 queries in all (core's 2, 6 on its tables, the cooldown, the timer's 3; an addressed one has no
+  cooldown), one `ctx.decide`, and (written) one agent turn that ends in 12 more.
 
 ## Where to change what
 
@@ -75,8 +56,7 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
 | Only verified members can ask | the start of `judge` in `ask.ts`: `if (!hasAnyRole((await core.member(q.guild, q.user.id))?.roles ?? [], [role])) return false;` with verification's `core.module("verification")?.verifiedRole(guild)` |
 | Answer in voice too | voice-character: add `search_notes` and `ask_staff` (tools.ts) to its agent's tools |
 | It answers too much or too little | the How sure setting; `THRESHOLDS` in `config.ts` |
-| Who counts as at risk (the safety reply) | `DANGER` in `check.ts`, and the line `THRESHOLDS.danger` in `config.ts`. For when the AI can't check: `CRISIS_WORDS` (add a phrase or language), `CRISIS_NOT` (game talk and jokes it must leave out) in `config.ts`. The words of the reply and its helplines: `COPY.safety`. How long before the same person is answered again: `CRISIS_EVERY_MS` |
-| How long before a "wrote again" card for the same person | `CRISIS_AGAIN_MS` in `config.ts`; its words are `COPY.safetyAgainTitle` |
+| What it says to someone in danger | the agent's instructions: the "hurting themselves or others" line in `RULES` in `agent.ts` |
 | Facts that change (products, a schedule) | notes, or a tool of the owner's own module added to `AGENT` in `agent.ts` |
 | The agent's rules | `RULES` in `agent.ts`; the check's questions in `check.ts` |
 | Limits (notes, sizes, checks a day, timings) | `LIMITS` in `config.ts`; written answers a day: `DAILY_ANSWERS` |
@@ -85,7 +65,7 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
 ## Files
 
 `index.ts` (commands, forms, routing), `settings.ts`, `config.ts`, `store.ts` (tables, queries), `words.ts` (the word
-index), `crisis.ts` (words of danger, for when the AI can't check), `check.ts` (the before-check), `ask.ts` (a question, to its placeholder), `agent.ts` (the agent, its turn, the
+index), `check.ts` (the before-check), `ask.ts` (a question, to its placeholder), `agent.ts` (the agent, its turn, the
 after-check, the waiting line), `answers.ts` (the posted answer and its buttons), `staff.ts` (help requests channel
 cards, the weekly summary), `notes.ts` (saving, the list, Replace, Remove, Teach), `importer.ts` (channels, files,
 sync), `views.ts` (private lists, the /settings lines), `tools.ts`, `api.ts`.
@@ -94,15 +74,14 @@ sync), `views.ts` (private lists, the /settings lines), `tools.ts`, `api.ts`.
 
 `helpdesk_notes`, `helpdesk_state` (note count and size, starter notes added, question numbers, the day the AI
 allowance ran out), `helpdesk_terms` (the word index), `helpdesk_questions` (30 days, swept daily; `handoff_at` is Ask the
-staff pressed with tickets, `handed_at` is it handed over), `helpdesk_pings`, `helpdesk_people` (a person's checks today,
-when they were told they had asked too much, and when they last got the safety reply and the staff an alert; swept daily), `helpdesk_days` (180 days). Question numbers (`next_question`)
-are never used twice, so an old card can't act on a newer question. kv: `helpdesk:sync:<guild>:<channel>` only (who is
-trusted in a synced channel). Timers: `forget` (a conversation idle 30 minutes), `late` (a turn that never ended),
-`recheck` (an answer the after-check was too busy to judge), `show` (an answer's last edit or delete Discord was too busy
-for), `safety` (a safety reply Discord was too busy for), `drain` (the waiting line), `card` (a help request or
-"couldn't answer" card Discord was too busy for: `<question>-<kind>`), `import` (a long import going on), `weekly`
-(Mondays 10:00 in the server's time zone). Add a column with a
-new migration at the end of `MIGRATIONS`.
+staff pressed with tickets, `handed_at` is it handed over), `helpdesk_pings`, `helpdesk_people` (a person's checks
+today, and when they were told they had asked too much; swept daily), `helpdesk_days` (180 days). Question numbers
+(`next_question`) are never used twice, so an old card can't act on a newer question. kv:
+`helpdesk:sync:<guild>:<channel>` only (who is trusted in a synced channel). Timers: `forget` (a conversation idle 30
+minutes), `late` (a turn that never ended), `recheck` (an answer the after-check was too busy to judge), `show` (an
+answer's last edit or delete Discord was too busy for), `drain` (the waiting line), `card` (a help request or "couldn't
+answer" card Discord was too busy for: `<question>-<kind>`), `import` (a long import going on), `weekly` (Mondays 10:00
+in the server's time zone). Add a column with a new migration at the end of `MIGRATIONS`.
 
 ## For other modules
 

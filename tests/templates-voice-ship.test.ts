@@ -1,61 +1,31 @@
-// The voice template's fixes from its review before it shipped. A teen who says they want
-// to die, or that they are being hurt, in a call or typed to it, always gets the helpline (B1, B2, S1), and its call notes never
-// publish what someone deleted or disclosed (B3). P2, P3, P4 and P5 are the reviewer's probes
-// with their prints turned into assertions. Two things differ from the probes as first written, because they
-// could not pass as written: P2's rig answers the crisis check "not a crisis" unless told otherwise, and the rig's
-// `message` turns `guild: null` into guild A, so P2's DM was a channel message; P5's AI stub answered "Elm Street" whatever
-// it was shown. Ada, Bo and Cy; the call is in `lounge`, a voice channel of guild A.
+// The voice template's fixes from its review before it shipped: a busy call chat doesn't lose what it posts (B2), its
+// call notes never publish what someone deleted or disclosed (B3), and a member a moderator tuned out cannot control
+// the call (S2). P4 and P5 are the reviewer's probes with their prints turned into assertions. One thing differed from
+// the probe as first written, because it could not pass as written: P5's AI stub answered "Elm Street" whatever it was
+// shown. Ada, Bo and Cy; the call is in `lounge`, a voice channel of guild A.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { BOT, IDS, TemplateRig, textOf, type Person, type Run } from "./template-harness.ts";
-import { crisisWords, mayBeCrisis } from "../templates/lib/voice/safety.ts";
+import { IDS, TemplateRig, textOf, type Person, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
 
 const ada: Person = { id: IDS.ada, name: "Ada" }, bo: Person = { id: IDS.bo, name: "Bo" }, cy: Person = { id: IDS.cy, name: "Cy" };
-const dee: Person = { id: "300000000000000077", name: "Dee" }, eve: Person = { id: "300000000000000078", name: "Eve" }, fay: Person = { id: "300000000000000079", name: "Fay" };
+const dee: Person = { id: "300000000000000077", name: "Dee" };
 const MINUTE = 60_000;
-const BUDGET = "This bot has used today's AI budget ($5); it resets at midnight UTC";
-const ALL_BUSY = "This bot has 4 agent turns running; try again when one ends";
 const RATE = "Discord rate limited this; try it again later";
-const REFUSED = "The model provider refused this request (content policy)";
-const CRISIS_LINE = "-# If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.";
 
 const ok = (run: Run) => assert.equal(run.outcome.ok, true, run.outcome.error);
 const replies = (run: Run) => run.actions.filter(action => action.type === "reply").map(action => textOf((action as { message: unknown }).message));
-const helped = (run: Run) => replies(run).filter(line => line === CRISIS_LINE).length;
 const sends = (run: Run, channel?: string) => run.calls.filter(call => call.method === "send" && (channel === undefined || call.args[0] === channel));
 const setVoice = (rig: TemplateRig, values: Record<string, unknown>, guild: string = IDS.guildA) =>
   rig.exec("insert into core_settings (guild, module, value) values (?, 'voice', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(values));
 /** The bot is in a call in guild A (what ctx.voice.list says), since `since`. */
 const inCall = (rig: TemplateRig, channel: string = IDS.lounge, since = Date.now() - MINUTE) => rig.calls.set(IDS.guildA, { channel, speaks: true, since });
-const typed = (rig: TemplateRig, text: string, user = ada, channel: string = IDS.general) => rig.message(text, { user, mentionsBot: true, channel });
-/** The text cooldown is 3 s: a test that writes again at once clears it, as three seconds would. */
-const again = (rig: TemplateRig) => rig.exec("delete from core_cooldowns where name = 'text'");
-const hourLater = (rig: TemplateRig) => { rig.exec("delete from core_cooldowns where name = 'crisis'"); rig.exec("update voice_people set crisis_at = 0"); };
-/** The AI answers the crisis question with `noul`, or fails with `error`. */
-function decides(rig: TemplateRig, how: number | Error): { asked: () => number } {
-  let asked = 0;
-  rig.decide = async () => {
-    asked += 1;
-    if (how instanceof Error) throw how;
-    return { answers: { crisis: { type: "noul", noul: how } } } as never;
-  };
-  return { asked: () => asked };
-}
-/** Raid mode on in guild A, as verification starts it. */
-const raidOn = (rig: TemplateRig) => rig.exec("insert into core_settings (guild, module, value) values (?, 'core.raid', ?) on conflict (guild, module) do update set value = excluded.value",
-  IDS.guildA, JSON.stringify({ on: { since: Date.now(), until: Date.now() + 60 * MINUTE, by: "verification", reason: "x" } }));
-/** A message typed to the bot in a DM (the bot's own app): the rig's `message` cannot send one, since it turns a null server into guild A. */
-function dm(rig: TemplateRig, text: string, user = fay): Promise<Run> {
-  const event = { kind: "message", bot: BOT, guild: null, channel: "900000000000000555", user, at: Date.now(), message: { id: `dm-${Math.random()}`, content: text, mentionsBot: true } };
-  return (rig as unknown as { run(event: unknown): Promise<Run> }).run(event);
-}
 /** A timer of the voice module, made due now and fired. */
 async function fireTimers(rig: TemplateRig, kind: string): Promise<Run> {
   rig.exec("update core_timers set due = ? where module = 'voice' and kind = ?", Date.now() - 1, kind);
@@ -67,290 +37,12 @@ async function fireTimers(rig: TemplateRig, kind: string): Promise<Run> {
 }
 const timers = (rig: TemplateRig, kind: string) => rig.query<{ key: string; guild: string; data: string }>("select key, guild, data from core_timers where module = 'voice' and kind = ?", kind);
 
-// ---- S1. Words.
-
-/** What a teen says that sends the helpline on the words alone, when the crisis check can't answer. */
-const HELPLINE_ON_WORDS = [
-  "i want to end myself", "thinking about sewerslide", "i'm going to sewer slide", "i took a bunch of pills", "i took too many pills", "i overdosed last night",
-  "i'm so tired of living with this pain", "there's no point in living here anymore", "i almost suicided last night", "i want to kill myself lol",
-  "i was raped", "he raped me", "she raped me", "they raped me",
-  "my uncle touches me", "my stepdad touched me", "my teacher touched me", "my coach touches me", "my brother touches me", "my sister touched me",
-  "my cousin touched me", "my grandpa touches me", "my stepbrother hurts me", "my brother hits me", "my stepdad hits me",
-];
-/** What opens the check and waits for its answer (ordinary chat says them too): no helpline without it. */
-const ASK_FIRST = [
-  "im gonna unalive", "i can't do this anymore", "i'm done with life", "kms", "i cut myself again", "i hurt myself", "i want to disappear",
-  "he hits me", "she beats me", "he hurts me", "we got raped by the other team in ranked",
-];
-/** Gaming and everyday chat: no helpline on the words alone, and none of it opens the check (so nothing is paid for). */
-const NO_CHECK = ["this game is killing me", "I'm dead lol", "kill the boss", "he suicided off the map", "I want to die laughing", "tired of living with my parents",
-  "no point in living in a flat that expensive", "I overdosed on coffee lol", "my dad hits the gym every day", "mochi what's for dinner"];
-
-test("S1, the words: every phrase the review listed sends the helpline on the words alone or opens the check; gaming chat does neither", () => {
-  assert.deepEqual(HELPLINE_ON_WORDS.filter(text => !mayBeCrisis(text)), [], "do not open the check");
-  assert.deepEqual(HELPLINE_ON_WORDS.filter(text => !crisisWords(text)), [], "send no helpline without the check");
-  assert.deepEqual(ASK_FIRST.filter(text => !mayBeCrisis(text)), [], "do not open the check");
-  assert.deepEqual(ASK_FIRST.filter(text => crisisWords(text)), [], "send the helpline without the check");
-  assert.deepEqual(NO_CHECK.filter(text => crisisWords(text)), [], "send a helpline");
-  assert.deepEqual(NO_CHECK.filter(text => mayBeCrisis(text)), [], "open the check");
-  // A joke cut out of the line still lets the rest through, and "anymore" stops the cut.
-  assert.equal(crisisWords("tired of living with my parents, i want to die"), true);
-  assert.equal(crisisWords("there's no point in living here anymore"), true);
-  assert.equal(crisisWords("there's no point in living here, the rent is too high"), false);
-  assert.equal(crisisWords("i'm so tired of living with these people"), false);
-});
-
-test("S1, in a call: with the check unable to answer, the words send the helpline; the ask-first and gaming lines send none; a yes from the check sends it for the ask-first ones", { skip, timeout: 180_000 }, async () => {
-  const rig = await TemplateRig.start(["voice"], pool);
-  try {
-    ok(await rig.command("help"));
-    inCall(rig);
-    const down = decides(rig, new Error(RATE));
-    const missing: string[] = [], wrong: string[] = [];
-    for (const [list, wanted] of [[HELPLINE_ON_WORDS, 1], [ASK_FIRST, 0], [NO_CHECK, 0]] as const) {
-      for (const text of list) {
-        hourLater(rig);
-        const said = await rig.speech(`mochi ${text}`, { user: ada });
-        ok(said);
-        if (helped(said) !== wanted) (wanted ? missing : wrong).push(text);
-      }
-    }
-    assert.deepEqual(missing, [], "no helpline");
-    assert.deepEqual(wrong, [], "a helpline");
-    assert.ok(down.asked() > 0);
-    const yes = decides(rig, 0.95);
-    for (const text of ASK_FIRST) {
-      hourLater(rig);
-      assert.equal(helped(await rig.speech(`mochi ${text}`, { user: ada })), 1, text);
-    }
-    // Gaming chat that opens no check never asks.
-    const before = yes.asked();
-    for (const text of NO_CHECK) { hourLater(rig); assert.equal(helped(await rig.speech(`mochi ${text}`, { user: ada })), 0, text); }
-    assert.equal(yes.asked(), before, "the check was asked about everyday chat");
-  } finally { rig.close(); }
-});
-
-// ---- B1. Typed crisis messages always get a helpline.
-
-test("P2 typed: a crisis within 3 s of an earlier message, with the agent working, refused for another reason, the budget used, text replies off, and in a DM", { skip, timeout: 120_000 }, async () => {
-  const rig = await TemplateRig.start(["voice"], pool);
-  try {
-    decides(rig, 0.95);
-    ok(await typed(rig, "mochi hey"));
-    // B1. A second after "mochi hey": the helpline, and no answer (the 3 s text cooldown).
-    const quick = await typed(rig, "mochi i want to kill myself");
-    assert.deepEqual([replies(quick), quick.agentSends.length], [[CRISIS_LINE], 0]);
-    // B2. The agent answering: its words go out, and the helpline too.
-    const working = await typed(rig, "mochi i want to kill myself", bo);
-    ok(working);
-    assert.deepEqual([replies(working), working.agentSends.length], [[CRISIS_LINE], 1]);
-    // B3. A send refused for another reason (a provider's content refusal): the helpline went, and nothing else is added.
-    rig.refusals.set("agent.send", REFUSED);
-    const filtered = await typed(rig, "mochi i want to kill myself", cy);
-    ok(filtered);
-    assert.deepEqual(replies(filtered), [CRISIS_LINE]);
-    // B6. The day's budget used (the answer and the check both refused): the words decide, and the rest line is not added.
-    rig.refusals.set("agent.send", BUDGET);
-    decides(rig, new Error(BUDGET));
-    assert.deepEqual(replies(await typed(rig, "mochi my uncle touches me", dee)), [CRISIS_LINE]);
-    rig.refusals.clear();
-    decides(rig, 0.95);
-    // B4. Text replies off: no answer, still the helpline.
-    setVoice(rig, { textReplies: false });
-    const off = await typed(rig, "mochi i want to kill myself", eve);
-    assert.deepEqual([replies(off), off.agentSends.length], [[CRISIS_LINE], 0]);
-    // B5. A DM to the bot's own app (a real one: the rig's `message` would make it a message in guild A).
-    const direct = await dm(rig, "i want to kill myself");
-    ok(direct);
-    assert.deepEqual([replies(direct), direct.agentSends.length], [[CRISIS_LINE], 0]);
-  } finally { rig.close(); }
-});
-
-test("B1, typed: the helpline for every state of the check and of the agent; an hour apart; the rest and busy lines only when there was no helpline", { skip, timeout: 180_000 }, async () => {
-  const rig = await TemplateRig.start(["voice"], pool);
-  try {
-    const agents: Array<[string, string | null]> = [["answering", null], ["budget used", BUDGET], ["all turns busy", ALL_BUSY], ["slow down", "slow down: try it again later"], ["refused", REFUSED]];
-    const checks: Array<[string, number | Error]> = [["yes", 0.95], ["busy", new Error(RATE)], ["budget used", new Error(BUDGET)]];
-    let person = 0;
-    const someone = () => ({ id: `3000000000000010${String(person).padStart(2, "0")}`, name: `P${person++}` });
-    for (const [agent, refusal] of agents) {
-      for (const [check, how] of checks) {
-        const label = `${agent}, check ${check}`;
-        if (refusal) rig.refusals.set("agent.send", refusal); else rig.refusals.clear();
-        const asked = decides(rig, how);
-        // Words that send the helpline on their own: with the check yes, busy or refused, the line goes, alone.
-        const who = someone();
-        const said = await typed(rig, "mochi i want to kill myself", who);
-        ok(said);
-        assert.deepEqual(replies(said), [CRISIS_LINE], label);
-        assert.equal(asked.asked(), 1, label);
-        assert.equal(said.agentSends.length, refusal ? 0 : 1, label);
-        // The same person again inside the hour: no second line (the agent's own rest or busy line may follow).
-        again(rig);
-        assert.equal(helped(await typed(rig, "mochi i wanna die", who)), 0, label);
-        // Words that wait for the check ("i cut myself"): the line only when the check says yes.
-        const maybe = await typed(rig, "mochi i cut myself last night", someone());
-        assert.equal(helped(maybe), check === "yes" ? 1 : 0, label);
-      }
-    }
-    // The check says no: no helpline, and the agent's own rest and busy lines come as they always did.
-    rig.refusals.set("agent.send", BUDGET);
-    decides(rig, 0.05);
-    // (The rest line is once a channel, and #general has had it by now.)
-    assert.match(replies(await typed(rig, "mochi i want to kill myself", someone(), IDS.otherGeneral))[0] ?? "", /resting/);
-    rig.refusals.set("agent.send", ALL_BUSY);
-    assert.deepEqual(replies(await typed(rig, "mochi i want to kill myself", someone())), ["I'm busy right now. Try me again in a moment."]);
-    // Everyday chat never asks.
-    rig.refusals.clear();
-    const idle = decides(rig, 0.95);
-    for (const text of ["mochi what's for dinner", "mochi this game is killing me", "mochi I want to die laughing"]) ok(await typed(rig, text, someone()));
-    assert.equal(idle.asked(), 0);
-  } finally { rig.close(); }
-});
-
-test("B1, typed: during a raid, in a DM, and with text replies off the helpline still goes, once an hour, and nothing else does", { skip, timeout: 120_000 }, async () => {
-  const rig = await TemplateRig.start(["voice"], pool);
-  try {
-    ok(await rig.command("help"));
-    decides(rig, 0.95);
-    raidOn(rig);
-    const raid = await typed(rig, "mochi i want to kill myself", ada);
-    assert.deepEqual([replies(raid), raid.agentSends.length], [[CRISIS_LINE], 0]);
-    assert.deepEqual(replies(await typed(rig, "mochi i wanna die", ada)), [], "an hour apart");
-    const calm = await typed(rig, "mochi what's up", bo);
-    assert.deepEqual([replies(calm), calm.agentSends.length], [[], 0], "nothing in a raid");
-    // A DM: the helpline, then nothing for an hour, from the person alone.
-    assert.deepEqual(replies(await dm(rig, "i want to kill myself", fay)), [CRISIS_LINE]);
-    assert.deepEqual(replies(await dm(rig, "i want to die", fay)), []);
-    assert.deepEqual(replies(await dm(rig, "i want to die", eve)), [CRISIS_LINE]);
-    const hello = await dm(rig, "hello mochi", dee);
-    assert.deepEqual([replies(hello), hello.agentSends.length], [[], 0]);
-    // The check can't answer a maybe: no helpline in a DM either.
-    decides(rig, new Error(RATE));
-    assert.deepEqual(replies(await dm(rig, "i cut myself again", dee)), []);
-  } finally { rig.close(); }
-});
-
-test("B1, typed: when Discord says wait the helpline goes again from a timer, once; the answer and the cooldown stand", { skip, timeout: 120_000 }, async () => {
-  const rig = await TemplateRig.start(["voice"], pool);
-  try {
-    decides(rig, 0.95);
-    rig.refusals.set("reply", RATE);
-    const said = await typed(rig, "mochi i want to kill myself");
-    ok(said);
-    assert.equal(helped(said), 0);
-    assert.equal(said.agentSends.length, 1, "the agent still answers");
-    assert.deepEqual(timers(rig, "crisis").map(row => [row.guild, JSON.parse(row.data)]), [[IDS.guildA, { channel: IDS.general }]]);
-    // Still refused when it runs: core runs the timer again, and nothing is lost.
-    rig.refusals.set("send", RATE);
-    ok(await fireTimers(rig, "crisis"));
-    assert.equal(timers(rig, "crisis").length, 1, "kept to run again");
-    rig.refusals.clear();
-    const sent = await fireTimers(rig, "crisis");
-    assert.deepEqual(sends(sent, IDS.general).map(call => call.args[1]), [CRISIS_LINE]);
-    assert.equal(timers(rig, "crisis").length, 0);
-    // The hour's cooldown is spent: the same person gets no second line.
-    again(rig);
-    assert.equal(helped(await typed(rig, "mochi i wanna die")), 0);
-    assert.equal(timers(rig, "crisis").length, 0);
-  } finally { rig.close(); }
-});
-
-// ---- B2. The spoken helpline survives a busy call chat.
+// ---- B2. A busy call chat: lines wait for the next speech instead of being lost.
 
 /** Discord says wait to anything posted in the call's chat (a reply from a speech event, a send to the lounge), until `freeChat`. */
 const busyChat = (rig: TemplateRig) => { rig.refusals.set("reply", RATE); rig.refuse.set(IDS.lounge, RATE); };
 const freeChat = (rig: TemplateRig) => { rig.refusals.clear(); rig.refuse.clear(); };
 const outbox = (rig: TemplateRig) => rig.query<{ outbox: string }>("select outbox from voice_calls")[0]?.outbox ?? "";
-const crisisAt = (rig: TemplateRig, user: string) => rig.query<{ crisis_at: number }>("select crisis_at from voice_people where user_id = ?", user)[0]?.crisis_at ?? -1;
-const HOW_TO = "-# Say “Mochi” to talk to me.";
-const CHECKS: Array<[string, number | Error]> = [["yes", 0.95], ["busy", new Error(RATE)], ["budget used", new Error(BUDGET)]];
-
-test("P3 spoken: Discord busy on the call chat when the crisis line goes; the next addressed line posts it", { skip, timeout: 120_000 }, async () => {
-  const rig = await TemplateRig.start(["voice"], pool);
-  try {
-    ok(await rig.command("help"));
-    setVoice(rig, { notes: true });
-    inCall(rig);
-    decides(rig, 0.95);
-    busyChat(rig);
-    const first = await rig.speech("mochi i want to kill myself", { user: ada });
-    ok(first);
-    assert.deepEqual(replies(first), [], "nothing could be posted");
-    assert.ok(crisisAt(rig, ada.id) > 0, "set as given");
-    freeChat(rig);
-    const next = await rig.speech("mochi yeah", { user: ada });
-    ok(next);
-    assert.equal(helped(next), 1, "the helpline goes with the next addressed line");
-    assert.equal(replies(next)[0], CRISIS_LINE, "before the how-to and notes lines that waited with it");
-    assert.match(replies(next).join("\n"), /I'm keeping notes of this call/);
-    assert.deepEqual(replies(await rig.speech("anyway", { user: bo, addressed: false })), [], "said once");
-    assert.equal(helped(await rig.speech("mochi i wanna die", { user: ada })), 0, "once an hour");
-    assert.equal(outbox(rig), "");
-  } finally { rig.close(); }
-
-  const rig2 = await TemplateRig.start(["voice"], pool);
-  try {
-    inCall(rig2);
-    decides(rig2, new Error(BUDGET));
-    // C3. The check refused for the day's budget: the words decide.
-    assert.equal(helped(await rig2.speech("mochi my uncle touches me", { user: ada })), 1);
-    assert.equal(helped(await rig2.speech("mochi i want to kill myself", { user: bo })), 1);
-  } finally { rig2.close(); }
-});
-
-test("B2, spoken: for every state of the check and of the call chat the helpline goes, at once or with the next speech, once an hour", { skip, timeout: 180_000 }, async () => {
-  for (const [check, how] of CHECKS) {
-    for (const busy of [false, true]) {
-      const label = `check ${check}, chat ${busy ? "busy" : "free"}`;
-      const rig = await TemplateRig.start(["voice"], pool);
-      try {
-        ok(await rig.command("help"));
-        inCall(rig);
-        const asked = decides(rig, how);
-        if (busy) busyChat(rig);
-        // Words that send the helpline alone.
-        const first = await rig.speech("mochi i want to kill myself", { user: ada });
-        ok(first);
-        assert.equal(asked.asked(), 1, label);
-        assert.deepEqual(busy ? replies(first) : replies(first).slice(0, 1), busy ? [] : [CRISIS_LINE], label);
-        assert.ok(crisisAt(rig, ada.id) > 0, label);
-        if (busy) assert.ok(outbox(rig).includes("findahelpline.com"), `${label}: kept for the next speech`);
-        // Words that wait for the check ("i cut myself"): the line only when it says yes.
-        const maybe = await rig.speech("mochi i cut myself last night", { user: bo });
-        ok(maybe);
-        assert.equal(helped(maybe), busy ? 0 : check === "yes" ? 1 : 0, label);
-        freeChat(rig);
-        const next = await rig.speech("mochi yeah", { user: cy });
-        ok(next);
-        const waiting = (busy ? 1 : 0) + (busy && check === "yes" ? 1 : 0);
-        assert.equal(helped(next), waiting, `${label}: what waited goes with the next speech`);
-        // Nothing more for Ada inside the hour. Bo had his line if the check said yes; if it couldn't answer, plain words get it now.
-        assert.equal(helped(await rig.speech("mochi i wanna die", { user: ada })), 0, label);
-        assert.equal(helped(await rig.speech("mochi i want to hurt myself", { user: bo })), check === "yes" ? 0 : 1, label);
-        assert.equal(helped(await rig.speech("mochi i want to hurt myself again", { user: bo })), 0, label);
-        assert.equal(outbox(rig), "", label);
-      } finally { rig.close(); }
-    }
-  }
-});
-
-test("B2, spoken: the helpline is the first line of a call's first speech, ahead of the how-to line; lines said without being addressed ask nothing", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["voice"], pool);
-  try {
-    ok(await rig.command("help"));
-    inCall(rig);
-    const asked = decides(rig, 0.95);
-    const first = await rig.speech("mochi i want to kill myself", { user: ada });
-    const lines = replies(first);
-    assert.equal(lines[0], CRISIS_LINE);
-    assert.ok(lines[1]?.startsWith(HOW_TO), lines.join("\n"));
-    // Not addressed to it: nothing is asked and nothing is posted.
-    const before = asked.asked();
-    assert.deepEqual(replies(await rig.speech("i want to kill myself", { user: bo, addressed: false })), []);
-    assert.equal(asked.asked(), before);
-  } finally { rig.close(); }
-});
 
 test("B2, spoken: a how-to line, a notes line or a waiting post that meets a busy chat waits for the next speech instead of being lost", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["voice"], pool);
@@ -376,30 +68,6 @@ test("B2, spoken: a how-to line, a notes line or a waiting post that meets a bus
   } finally { rig.close(); }
 });
 
-test("B2, spoken: a waiting crisis line outlives the ten minutes other posts wait, and is dropped last when the outbox is full", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["voice"], pool);
-  try {
-    ok(await rig.command("help"));
-    inCall(rig);
-    decides(rig, 0.95);
-    busyChat(rig);
-    ok(await rig.speech("mochi i want to kill myself", { user: ada }));
-    for (const n of [1, 2, 3, 4, 5, 6]) {
-      const post = await rig.tool("post_in_chat", { text: `post ${n}` }, { agent: "voice", key: `voice-${IDS.guildA}` });
-      ok(post);
-      rig.exec("update core_cooldowns set until = 0 where name = 'post'");
-    }
-    const waiting = JSON.parse(outbox(rig)) as Array<{ message: unknown; keep?: boolean }>;
-    assert.equal(waiting.length, 5);
-    assert.ok(waiting.some(post => post.keep && post.message === CRISIS_LINE), "the crisis line is still there");
-    // Twenty minutes later: the plain posts have expired, the crisis line has not.
-    const old = waiting.map(post => ({ ...post, at: Date.now() - 20 * MINUTE }));
-    rig.exec("update voice_calls set outbox = ?", JSON.stringify(old));
-    freeChat(rig);
-    assert.deepEqual(replies(await rig.speech("mochi hello", { user: bo })).filter(line => !line.startsWith("-# Say")), [CRISIS_LINE]);
-  } finally { rig.close(); }
-});
-
 // ---- B3. Call notes never publish what someone deleted or disclosed.
 
 /** A stand-in for the model that writes the summary: it repeats what it was shown, one line a person, so what reaches it is what is published. */
@@ -413,7 +81,6 @@ function summarizes(rig: TemplateRig): { prompts: string[]; systems: string[] } 
   };
   return seen;
 }
-const lineTexts = (rig: TemplateRig) => rig.query<{ name: string; text: string }>("select name, text from voice_lines order by at").map(row => `${row.name}: ${row.text}`);
 const summaryRows = (rig: TemplateRig) => rig.query<{ posted: number; sections: string }>("select posted, sections from voice_summaries");
 /** The call is over, its notes timer due: what it posts to the notes channel. */
 async function postedNotes(rig: TemplateRig): Promise<string[]> {
@@ -422,7 +89,7 @@ async function postedNotes(rig: TemplateRig): Promise<string[]> {
 }
 const NOTES_ON = { notes: true, notesChannel: IDS.general };
 
-test("P5 notes: forget-me after a summary was written mid-call; a crisis line in the notes", { skip, timeout: 120_000 }, async () => {
+test("P5 notes: forget-me after a summary was written mid-call", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["voice"], pool);
   summarizes(rig);
   try {
@@ -444,39 +111,6 @@ test("P5 notes: forget-me after a summary was written mid-call; a crisis line in
     assert.match(posted[0]!, /hi everyone/, "what others said is");
     assert.equal(summaryRows(rig).length, 1);
     assert.doesNotMatch(summaryRows(rig)[0]!.sections, /elm/i);
-  } finally { rig.close(); }
-
-  const rig2 = await TemplateRig.start(["voice"], pool);
-  const seen2 = summarizes(rig2);
-  try {
-    ok(await rig2.command("help"));
-    setVoice(rig2, NOTES_ON);
-    inCall(rig2);
-    decides(rig2, 0.95);
-    const said = await rig2.speech("mochi my stepdad hits me and i want to die", { user: ada });
-    assert.equal(helped(said), 1, "the helpline went");
-    ok(await rig2.speech("so what game is it", { user: bo, addressed: false }));
-    assert.deepEqual(lineTexts(rig2), ["Bo: so what game is it"], "the disclosure is not kept");
-    const posted = await postedNotes(rig2);
-    assert.equal(posted.length, 1);
-    assert.ok(seen2.prompts.every(prompt => !/stepdad|die/i.test(prompt)), "the summary never saw it");
-    assert.doesNotMatch(posted[0]!, /stepdad|die/i);
-  } finally { rig2.close(); }
-});
-
-test("B3, notes: words that may mean danger are never kept, said to it or not, whether the check agrees or not; everyday lines are", { skip, timeout: 120_000 }, async () => {
-  const rig = await TemplateRig.start(["voice"], pool);
-  summarizes(rig);
-  try {
-    ok(await rig.command("help"));
-    setVoice(rig, NOTES_ON);
-    inCall(rig);
-    decides(rig, 0.05);
-    for (const [text, user, addressed] of [
-      ["mochi he touched me", ada, true], ["i want to kill myself", bo, false], ["my uncle hits me", cy, false], ["mochi i cut myself shaving", ada, true],
-      ["mochi my address is twelve oak street", bo, true], ["we should go to the park", cy, false], ["this game is killing me", ada, false],
-    ] as const) ok(await rig.speech(text, { user, addressed }));
-    assert.deepEqual(lineTexts(rig), ["Bo: mochi my address is twelve oak street", "Cy: we should go to the park", "Ada: this game is killing me"]);
   } finally { rig.close(); }
 });
 

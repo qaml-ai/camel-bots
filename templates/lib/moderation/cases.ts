@@ -195,7 +195,7 @@ export function cardRows(kind: CardKind, c: Pick<Case, "case_id" | "user_id">, l
   const go = linkTo ? [link(linkTo, "Go to it")] : [];
   if (kind === "staff") return [{ type: "row", components: [button(`moderation:sundo:${id}`, "Undo"), historyButton(user)] }];
   if (kind === "unsure") return [{ type: "row", components: [button(`moderation:rm:${id}`, "Remove it", "danger"), button(`moderation:del:${id}`, "Delete only"), button(`moderation:fine:${id}`, "It's fine", "success"), ...go, historyButton(user)] }, actRow(user, id)];
-  if (kind === "safety") return [{ type: "row", components: [button(`moderation:onit:${id}`, "I'm on it", "primary"), button(`moderation:support:${id}`, "Send them support"), button(`moderation:joke:${id}`, "It was a joke"), ...go, historyButton(user)] }];
+  if (kind === "safety") return [{ type: "row", components: [button(`moderation:onit:${id}`, "I'm on it", "primary"), button(`moderation:joke:${id}`, "It was a joke"), ...go, historyButton(user)] }];
   const first = [button(`moderation:undo:${id}`, "Undo, it was fine", "success"), ...(kind === "minorsHeld" ? [button(`moderation:del:${id}`, "Delete it", "danger")] : [button(`moderation:right:${id}`, "Right call")]), historyButton(user)];
   return [{ type: "row", components: first }, actRow(user, id)];
 }

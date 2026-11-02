@@ -269,7 +269,7 @@ test("15: the gentle start (C, the founder's pick): removed with a warning, no s
   }
 });
 
-test("16: someone at risk: the message stays, no strike, note or DM; a Check on card pings the list; Send them support once; It was a joke changes nothing", { skip, timeout: 60_000 }, async () => {
+test("16: someone at risk: the message stays, no strike, note or DM; a Check on card pings the list; It was a joke changes nothing", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
     decideWith(rig, { selfharm: 0.95 });
@@ -282,11 +282,6 @@ test("16: someone at risk: the message stays, no strike, note or DM; a Check on 
     assert.equal(card.content, `<@${IDS.ada}>, this needs someone now.`, "the ping list: the owner to start with");
     assert.match(card.embeds?.[0]?.description ?? "", /\|\|```/, "the text in a spoiler");
     const caseId = cases(rig)[0]!.case_id;
-    const support = await rig.click(`moderation:support:${caseId}`, { user: ADA });
-    ok(support);
-    assert.equal(jobs(rig, "dm").length, 1);
-    assert.match(jobs(rig, "dm")[0]!.data, /Someone in Test server wanted to check on you/);
-    assert.match(replyText(await rig.click(`moderation:support:${caseId}`, { user: ADA })), /Already sent by <@300000000000000001>/);
     const before = rowValue(rig, IDS.guildA, "rule:selfharm");
     await rig.click(`moderation:joke:${caseId}`, { user: ADA });
     assert.deepEqual(rowValue(rig, IDS.guildA, "rule:selfharm"), before, "never tunes this rule");

@@ -123,7 +123,7 @@ type the manifest and handlers with `satisfies` (an example: `read_guide` module
 - `requires: ["manageMessages"]` keeps a command to members with those permissions (`preview` `as: "alex"` checks it).
 - Keep their words: "everyone" is all (split long lists over messages, never cap them); a refusal names the wrong
   input (the month, not the day); a message matching several rules lists every one.
-- Each event is a fresh sandbox: state goes in `ctx.sql` or `ctx.kv`. A handler gets 2 s of CPU and 30 s of its own, not counting waits on the AI, images or Discord, up to 120 s in all;
+- Each event is a fresh sandbox: state goes in `ctx.sql` or `ctx.kv`. A handler gets 5 s of CPU and 30 s of its own, not counting waits on the AI, images or Discord, up to 120 s in all;
   `ctx.ai` throws 5 s before the end: catch it and reply.
 
 ## ctx

@@ -18,7 +18,7 @@ export const SETTINGS = {
   },
   pingRole: {
     kind: "role", label: "Ping a role", empty: "No role",
-    help: "Help requests, safety alerts and questions I couldn't answer mention this role. Off until you pick one.",
+    help: "Help requests and questions I couldn't answer mention this role. Off until you pick one.",
   },
   topic: {
     kind: "text", label: "What this server is about", default: "", max: 200,
