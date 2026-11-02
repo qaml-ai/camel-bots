@@ -20,7 +20,11 @@ const CHIP =
  * Step 1, "What should your bot do?": one big box with no resize handle, ideas, and on some start screens add-ons.
  * Enter continues. Every text and list here is the start screen's (`/new?for=`, lib/start-screens.ts).
  */
-export function DescribeStep({ screen, words, onWords, onNext }: { screen: StartScreen; words: string; onWords: (words: string) => void; onNext: () => void }) {
+export function DescribeStep({ screen, words, onWords, onIdea, onNext }: {
+  screen: StartScreen; words: string; onWords: (words: string) => void;
+  /** The chip they clicked, by its label: operations counts which ideas are used, and which nobody picks. */
+  onIdea?: (label: string) => void; onNext: () => void;
+}) {
   const box = useRef<HTMLTextAreaElement>(null);
   // How many sentences add-ons have added: each one flashes the box's border.
   const [flashes, setFlashes] = useState(0);
@@ -120,6 +124,7 @@ export function DescribeStep({ screen, words, onWords, onNext }: { screen: Start
                 onClick={() => {
                   // An idea is a new start: the add-ons' sentences go with the words it replaces.
                   onWords(idea.prompt);
+                  onIdea?.(idea.label);
                   box.current?.focus();
                 }}
                 className={cn(CHIP, "border-input bg-muted pl-2.5 text-foreground hover:border-[#3f4048] hover:bg-[#222226] hover:text-dc-strong active:bg-[#2a2a30]")}

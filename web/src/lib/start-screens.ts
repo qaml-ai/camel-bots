@@ -94,9 +94,10 @@ export const START_SCREEN_LIMITS = { slug: 32, id: 32, title: 60, subtitle: 140,
 export const VOICE_NEW_UNTIL = Date.parse("2026-11-17T00:00:00Z");
 
 /**
- * The default screen, which every other one starts from. Its ideas: a voice chat bot first (it joins a voice channel
- * and answers out loud; marked New for a while), then the four simple ones the previews know, then what the first
- * people from camelai.com/discord built most (an AI to chat with, support tickets, moderation, verification and roles).
+ * The default screen, which every other one starts from. Its ideas are in the order people ask for them: of 1,662 first
+ * messages to camel-builder (2026-11-01, ops: `scripts/ops.ts prompts`), AI chat buddy 147, Welcome people 97, Support
+ * tickets 85, Verify and roles 76, Moderation 71, Voice chat bot 66, then the rest (Game buddy 18, Voice helper 16,
+ * Trivia 11, Dice 10, Fun facts 6). The voice chat bot was first while it was new; demand puts it sixth.
  */
 export const DEFAULT_START_SCREEN: Required<Omit<StartScreenEntry, "kind">> = {
   title: "What should your bot do?",
@@ -105,15 +106,15 @@ export const DEFAULT_START_SCREEN: Required<Omit<StartScreenEntry, "kind">> = {
   placeholder: "Roll dice for our D&D group, with a button to roll again",
   ideasLabel: "Or start from an idea:",
   ideas: [
+    { emoji: "💬", label: "AI chat buddy", prompt: "A friendly AI character people can chat with when they mention it, that remembers the conversation" },
+    { emoji: "👋", label: "Welcome people", prompt: "Welcome new members with a friendly message and show them the rules" },
+    { emoji: "🎫", label: "Support tickets", prompt: "Let members open a support ticket with a button, so staff can claim, answer and close it" },
+    { emoji: "✅", label: "Verify and roles", prompt: "Post a verify button that gives new members a role, and let people pick their own roles" },
+    { emoji: "🛡️", label: "Moderation", prompt: "Give moderators /warn, /kick and /ban commands, and keep a list of each member's warnings" },
     { emoji: "🎙️", label: "Voice chat bot", prompt: "A voice chat bot that joins our voice channel and answers out loud when someone says its name", newUntil: VOICE_NEW_UNTIL },
     { emoji: "🎲", label: "Dice roller", prompt: "Roll dice for our D&D group, with a button to roll again" },
     { emoji: "🧠", label: "Trivia night", prompt: "Post a trivia question when asked, with answer buttons, and keep score" },
-    { emoji: "👋", label: "Welcome people", prompt: "Welcome new members with a friendly message and show them the rules" },
     { emoji: "💡", label: "Fun facts", prompt: "Share a fun fact when asked, and one every morning" },
-    { emoji: "💬", label: "AI chat buddy", prompt: "A friendly AI character people can chat with when they mention it, that remembers the conversation" },
-    { emoji: "🎫", label: "Support tickets", prompt: "Let members open a support ticket with a button, so staff can claim, answer and close it" },
-    { emoji: "🛡️", label: "Moderation", prompt: "Give moderators /warn, /kick and /ban commands, and keep a list of each member's warnings" },
-    { emoji: "✅", label: "Verify and roles", prompt: "Post a verify button that gives new members a role, and let people pick their own roles" },
   ],
   addOnsLabel: "Add a line:",
   addOns: [],
