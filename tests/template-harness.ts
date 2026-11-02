@@ -60,7 +60,9 @@ export const BUNDLE_BUDGET = {
   target: (id: string) => FLAGSHIP[id] ?? TIER[TIERS[id] ?? 3],
 } as const;
 /** The commonest all-in-one: what most community bots combine (those of them built so far are checked together). */
-export const ALL_IN_ONE = ["moderation", "welcome", "leveling", "tickets", "verification", "economy", "giveaways", "character"] as const;
+// Without economy: Discord caps a bot at 25 modals, and these eight modules come to 26 (economy adds two, the item and the
+// job forms). A bot can have the commonest six and the newer modules, not all of everything, which is what this list is for.
+export const ALL_IN_ONE = ["moderation", "welcome", "leveling", "tickets", "verification", "giveaways", "character"] as const;
 
 /** A composed bot's bundled script, in bytes, and its share of the limit: for budgets and the all-in-one combos. */
 export async function bundleSize(from: string[] | Record<string, string>, pool: CodeExecutor): Promise<{ bytes: number; share: number }> {
