@@ -2876,9 +2876,17 @@ export class Builder {
               app = undefined;
               const placeholder = ["", "camel", "null", "none", "undefined"].includes(given.toLowerCase());
               if (name === undefined && !placeholder && /^[A-Za-z0-9_-]{1,32}$/.test(given)) name = given;
-              if (name === undefined) throw new Error(`app is the id of one of the person's own Discord apps (list_apps). For a bot on camel's app, leave app out and pass name: "<its name>"`);
+              // A placeholder with no name either is the call below that lost its name: named from its description.
+              if (name === undefined && !placeholder) throw new Error(`app is the id of one of the person's own Discord apps (list_apps). For a bot on camel's app, leave app out and pass name: "<its name>"`);
               if (!placeholder) read = `app takes the id of one of the person's own Discord apps (list_apps), and "${given}" is none: this bot is on camel's app${name === given ? `, named ${given}` : ""}`;
             }
+          }
+          // Neither: a call that lost its name (some model hosts drop an argument called `name`: 2026-11-02, a loop of
+          // "Give either name" until the person gave up) makes the bot on camel's app, named from its description, and
+          // says so; the person can rename it.
+          if (name === undefined && app === undefined) {
+            name = await bots.freeName(caller.owner, nameFromDescription(args.description));
+            read = `no name or app was given: it is on camel's app, named ${name} from its description (update_bot renames it)`;
           }
           const input = parsed(S.CreateBot, { name, description: args.description, avatarEmoji: args.emoji, appId: app });
           // Made once per call (camelRun calls again with the same key after a lost connection), and kept as soon as it
@@ -3449,18 +3457,65 @@ export function downloadRefused(host: string, status: number): string {
   return `${host} refused the download (HTTP ${status}): that site doesn't give the file to our server, so trying it again won't help; ${upload}`;
 }
 
+const NAME_FILLER = new Set(["a", "an", "the", "bot", "discord", "that", "which", "who", "for", "to", "and", "of", "with", "my", "our", "your", "in", "on", "it", "makes", "lets", "helps"]);
+
+/** A bot's name from what it does: its first words that say something, as a slash command (`dice-roller`), else `my-bot`. */
+export function nameFromDescription(description: unknown): string {
+  const words = String(description ?? "").normalize("NFKD").toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const kept = words.filter(word => !NAME_FILLER.has(word)).slice(0, 3);
+  let name = "";
+  for (const word of kept) if ((name ? `${name}-${word}` : word).length <= 24) name = name ? `${name}-${word}` : word;
+  return /[a-z]/.test(name) ? name : "my-bot";
+}
+
+/** After this many failures in a row of one tool with one error, the error says to stop resending the call. */
+export const REPEATED_FAILURES = 3;
+const REPEAT_WINDOW_MS = 15 * 60_000;
+
+/**
+ * An agent's failures in a row, by tool: a model that resends a call the same way gets the same error each time, and
+ * some keep at it for dozens of calls (2026-11-02: create_bot without its name, about 25 times in two minutes, then the
+ * person was told the platform was broken). The third time, the error says so and what to do instead.
+ */
+class RepeatedFailures {
+  private readonly runs = new Map<string, { error: string; count: number; at: number }>();
+  failed(key: string, error: string, now = Date.now()): number {
+    const last = this.runs.get(key);
+    const count = last && last.error === error && now - last.at < REPEAT_WINDOW_MS ? last.count + 1 : 1;
+    this.runs.delete(key);
+    this.runs.set(key, { error, count, at: now });
+    // The oldest first: a node's agents come and go.
+    for (const [old] of this.runs) { if (this.runs.size <= 5_000) break; this.runs.delete(old); }
+    return count;
+  }
+  succeeded(key: string) { this.runs.delete(key); }
+}
+
+/** What a repeated error says after its own words. */
+export const repeatedFailureNote = (count: number) => `\n\nThis exact call has now failed ${count} times in a row with this error, so sending it again as it is will fail again. Change what you send as the error says. If you can't tell what to change, stop calling this tool: tell the person what went wrong, and report_issue if it looks like a problem on our side.`;
+
 /** The tools, each one's errors recorded for operations (ops_events builder_tool_error: the tool, the person, the error). */
 function recordToolErrors<T extends Record<string, { execute: (args: any, context: ToolContext) => unknown }>>(tools: T, db: Db): T {
+  const repeats = new RepeatedFailures();
   return Object.fromEntries(Object.entries(tools).map(([name, definition]) => [name, {
     ...definition,
     execute: async (args: unknown, context: ToolContext) => {
-      try { return await definition.execute(args, context); }
-      catch (error) {
+      const key = `${context.identity?.agent ?? context.identity?.subject ?? ""}:${name}`;
+      try {
+        const result = await definition.execute(args, context);
+        repeats.succeeded(key);
+        return result;
+      } catch (error) {
         // Asking the person (InputRequired) is how a call waits, not a failure. A 4xx the tool answered (a preview as
         // Alex of a command that needs Manage Server, a schedule the bot never set) is the call refused for what it
         // asked, not the tool failing: `refused`, which the watcher's builder_tool check leaves out (#213). A 429 is not one.
         const refused = error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 429;
         if (!(error instanceof InputRequired)) void opsEvent(db, "builder_tool_error", name, { owner: context.identity?.subject ?? null, error: clipError(error), ...(refused ? { refused: true, status: (error as ApiError).status } : {}) });
+        // Recorded as the tool said it, so ops counts one error, however many times in a row.
+        if (!(error instanceof InputRequired) && error instanceof Error) {
+          const count = repeats.failed(key, error.message);
+          if (count >= REPEATED_FAILURES) error.message += repeatedFailureNote(count);
+        }
         throw error;
       }
     },
