@@ -2925,6 +2925,12 @@ export interface components {
             /** @enum {string|null} */
             declineReason: "not_about_camelbot" | "not_found" | "other" | null;
             suggestedCode: string | null;
+            profiles: {
+                /** @enum {string} */
+                platform: "tiktok" | "youtube" | "instagram" | "x" | "other";
+                handle: string;
+                url: string;
+            }[];
             videos: {
                 id: string;
                 url: string;
@@ -2932,6 +2938,9 @@ export interface components {
                 rejected: boolean;
                 /** @enum {string|null} */
                 reason: "not_about_camelbot" | "not_found" | "other" | "not_new" | null;
+                author: string | null;
+                /** @enum {string} */
+                authorCheck: "link" | "lookup" | "unchecked";
             }[];
             stats: {
                 views: number;
@@ -2948,7 +2957,12 @@ export interface components {
             suggestion: string | null;
         };
         ApplyCreator: {
-            socialUrl: string;
+            profiles?: {
+                /** @enum {string} */
+                platform: "tiktok" | "youtube" | "instagram" | "x" | "other";
+                handle: string;
+            }[];
+            socialUrl?: string;
             videoUrl: string;
             code: string;
             disclosure: boolean;

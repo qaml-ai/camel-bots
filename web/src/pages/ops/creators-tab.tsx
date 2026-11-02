@@ -6,7 +6,7 @@ import { api, type OpsCreatorAction, type OpsCreatorApplication, type OpsCreator
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { count, money } from "@/lib/ops";
-import { CREATORS, DECLINE_REASONS, DECLINE_WORDS, VIDEO_REASONS } from "@shared/creators";
+import { CREATORS, CREATOR_DAILY_CREDITS, CREATOR_PLATFORM_NAMES, DECLINE_REASONS, DECLINE_WORDS, VIDEO_REASONS } from "@shared/creators";
 import { referralDate } from "@shared/referral-copy";
 import { Stat } from "./charts";
 import { Card, Empty, Figure, Hint, OPS_OPTIONS, Pill, opsKey } from "./parts";
@@ -46,6 +46,29 @@ function Sent({ label, url }: { label: string; url: string }) {
   );
 }
 
+type Profile = OpsCreatorRow["profiles"][number];
+/** A claimed profile as people say it: the app and the @name; another site by its link. */
+const profileName = (profile: Profile) => `${CREATOR_PLATFORM_NAMES[profile.platform]} ${profile.platform === "other" ? host(profile.url) : `@${profile.handle}`}`;
+
+function Profiles({ profiles }: { profiles: Profile[] }) {
+  return (
+    <p className="flex flex-wrap gap-x-3 gap-y-0.5">
+      {profiles.map((profile) => (
+        <a key={profile.url} href={profile.url} target="_blank" rel="noreferrer noopener" className="inline-flex max-w-full items-center gap-1 text-[13px] text-dc-link hover:underline">
+          <span className="truncate">{profileName(profile)}</span>
+          <ExternalLink aria-hidden className="size-3 flex-none" />
+        </a>
+      ))}
+    </p>
+  );
+}
+
+/** Whose video it is: matched to their profiles from the link or the platform, or left for a person to look at. */
+function Owner({ author, check }: { author: string | null; check: OpsCreatorVideo["author_check"] }) {
+  if (check === "unchecked" || !author) return <Pill>Owner not checked</Pill>;
+  return <span className="text-xs text-muted-foreground">By @{author}, one of their profiles</span>;
+}
+
 function Application({ row }: { row: OpsCreatorApplication }) {
   const act = useAct();
   const facts = [
@@ -62,8 +85,8 @@ function Application({ row }: { row: OpsCreatorApplication }) {
           <span className="min-w-0 wrap-anywhere">{row.name}</span>
           <span className="text-xs font-normal text-muted-foreground">wants code {row.code}</span>
         </p>
-        <Sent label="Video" url={row.video_url} />
-        <Sent label="Profile" url={row.social_url} />
+        <Profiles profiles={row.profiles} />
+        <span className="flex flex-wrap items-center gap-x-2"><Sent label="Video" url={row.video_url} /><Owner author={row.video_author} check={row.video_check} /></span>
         <p className="text-xs text-muted-foreground">{facts.join(" · ")}</p>
       </div>
       <div className="flex gap-2">
@@ -93,7 +116,7 @@ function NewVideo({ row }: { row: OpsCreatorVideo }) {
           <span className="min-w-0 wrap-anywhere">{row.name}</span>
           <span className="text-xs font-normal text-muted-foreground">{row.code} · {day(row.added_at)}</span>
         </p>
-        <Sent label="Video" url={row.url} />
+        <span className="flex flex-wrap items-center gap-x-2"><Sent label="Video" url={row.url} /><Owner author={row.author} check={row.author_check} /></span>
       </div>
       {row.rejected ? (
         <Pill tone="bad">Not counted</Pill>
@@ -129,6 +152,7 @@ function CreatorRow({ row }: { row: OpsCreatorRow }) {
       <td className="max-w-48 py-2 pr-2 wrap-anywhere text-dc-strong">
         {row.name}
         {row.flags.length ? <span className="ml-1.5"><Pill tone="bad">{row.flags.join(", ")}</Pill></span> : null}
+        {row.profiles.length ? <span className="block text-xs font-normal text-muted-foreground">{row.profiles.map(profileName).join(", ")}</span> : null}
       </td>
       <td className="px-2 py-2 font-medium">{row.code}</td>
       <td className="px-2 py-2 whitespace-nowrap"><Limits row={row} /></td>
@@ -170,7 +194,7 @@ export function CreatorsTab() {
           <Stat label="AI per new maker" sub="The number to watch">{s.usd_per_maker_30d === null ? "None yet" : money(s.usd_per_maker_30d)}</Stat>
         </div>
       ) : null}
-      <Card title="Applications" query={query} figure={data ? <Figure value={count(data.pending.length)}>waiting</Figure> : null} note={`Is it a real video about camelBot? That's the whole question. No follower minimum. Approving starts ${CREATORS.weekDays} days of 5× free AI and sends a DM.`}>
+      <Card title="Applications" query={query} figure={data ? <Figure value={count(data.pending.length)}>waiting</Figure> : null} note={`Is it a real video about camelBot? That's the whole question. No follower minimum. Approving starts ${CREATORS.weekDays} days of ${CREATOR_DAILY_CREDITS} extra credits a day for camel-builder and sends a DM.`}>
         {data?.pending.length ? (
           <ul className="divide-y divide-input">{data.pending.map((row) => <Application key={row.id} row={row} />)}</ul>
         ) : (

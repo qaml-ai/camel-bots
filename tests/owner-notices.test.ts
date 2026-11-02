@@ -742,15 +742,13 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
 
   await db.query(`insert into creators(user_id,status,code,social_url,video_url,disclosure_agreed_at,active_until)
     values($1,'approved','ANA','https://example.org/ana','https://example.org/video',now(),now()+interval '1 day')`, [USERS.ana.id]);
-  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), [], "a creator has more than the standard free day");
-  await spent("ana", "1", 5);
-  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free1"]);
+  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free1"], "a creator's extra is camel-builder's: bots keep the standard day");
   await db.query("update users set ai_daily_usd=8 where id=$1", [USERS.ana.id]);
   assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), [], "a higher operator budget wins");
   await db.query("update users set ai_daily_usd=2 where id=$1", [USERS.ana.id]);
   await db.query("update creators set active_until=now()-interval '1 second' where user_id=$1", [USERS.ana.id]);
   await spent("ana", "1", 2);
-  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free1"], "expiry restores the owner's budget");
+  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free1"], "the owner's budget holds after expiry");
   await db.query("delete from creators where user_id=$1", [USERS.ana.id]);
   await db.query("update users set ai_daily_usd=null where id=$1", [USERS.ana.id]);
   await spent("ana", "1", 1);

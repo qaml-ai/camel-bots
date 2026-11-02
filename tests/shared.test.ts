@@ -1,3 +1,4 @@
+import { CREATORS, CREATOR_PLATFORMS, creatorProfile, videoAccount, type CreatorPlatform } from "../src/shared/creators.ts";
 // src/shared: the files the server and the web app share (web/vite.config.ts and web/tsconfig.json, "@shared/*"). The
 // Dockerfile's web stage copies only that folder, so imports must stay inside that folder.
 import { test } from "node:test";
@@ -26,4 +27,54 @@ test("referral words use the current amount for new claims and the saved amount 
   assert.match(copy.tenth("Alex", "December 1", 500), /500 credits added.*still get their 100 credits/);
   assert.equal(copy.statuses(500).granted, "Earned you 500 credits");
   assert.equal(copy.statuses(100).granted, "Earned you 100 credits");
+});
+
+test("creator profiles normalize handles, select pasted hosts and keep canonical claim keys", () => {
+  const cases: Array<[CreatorPlatform, string, CreatorPlatform, string, string]> = [
+    ["tiktok", " @Sky.Name ", "tiktok", "Sky.Name", "https://www.tiktok.com/@Sky.Name"],
+    ["youtube", "sky", "youtube", "sky", "https://www.youtube.com/@sky"],
+    ["instagram", "@sky", "instagram", "sky", "https://www.instagram.com/sky"],
+    ["x", "sky", "x", "sky", "https://x.com/sky"],
+    ["other", "tiktok.com/@sky/?tracking=1#bio", "tiktok", "sky", "https://www.tiktok.com/@sky"],
+    ["tiktok", "https://m.youtube.com/@Sky", "youtube", "Sky", "https://www.youtube.com/@Sky"],
+    ["other", "youtube.com/c/Sky", "youtube", "c/Sky", "https://www.youtube.com/c/Sky"],
+    ["other", "youtube.com/user/Sky", "youtube", "user/Sky", "https://www.youtube.com/user/Sky"],
+    ["other", "youtube.com/channel/UCabc", "youtube", "channel/UCabc", "https://www.youtube.com/channel/UCabc"],
+    ["x", "www.instagram.com/Sky/", "instagram", "Sky", "https://www.instagram.com/Sky"],
+    ["instagram", "http://m.twitter.com/Sky/?s=1", "x", "Sky", "https://x.com/Sky"],
+    ["tiktok", "https://EXAMPLE.org/People/Sky/?x=1#bio", "other", "example.org/People/Sky", "https://example.org/People/Sky"],
+    ["other", "https://example.org", "other", "example.org", "https://example.org"],
+  ];
+  for (const [chosen, input, platform, handle, url] of cases) {
+    assert.deepEqual(creatorProfile(chosen, input), { platform, handle, url, key: `${platform}:${handle.toLowerCase()}` }, input);
+  }
+  assert.equal(CREATORS.maxProfiles, 3);
+  assert.deepEqual(CREATOR_PLATFORMS, ["tiktok", "youtube", "instagram", "x", "other"]);
+});
+
+test("creator profiles refuse reserved paths, incomplete links and junk", () => {
+  const bad: Array<[CreatorPlatform, string]> = [
+    ...["p", "reel", "reels", "explore"].map(path => ["instagram", `instagram.com/${path}`] as [CreatorPlatform, string]),
+    ...["home", "i", "search"].map(path => ["x", `twitter.com/${path}`] as [CreatorPlatform, string]),
+    ["tiktok", "tiktok.com/sky"], ["tiktok", "tiktok.com"], ["youtube", "youtube.com/watch?v=123"],
+    ["youtube", "youtube.com/shorts/123"], ["youtube", "channel/UCabc"], ["other", "@sky"], ["other", "sky"],
+    ["tiktok", ""], ["tiktok", "@@sky"], ["x", "two words"], ["x", "a".repeat(51)], ["instagram", "p"],
+    ["other", "ftp://example.org/profile"], ["other", "http://localhost/profile"], ["other", "https://user:pass@example.org/profile"],
+    ["youtube", "youtube.com/@sky/shorts/123"], ["x", "https://not a link/sky"],
+  ];
+  for (const [platform, input] of bad) assert.equal(creatorProfile(platform, input), null, input);
+});
+
+test("video accounts only trust a handle in a known platform's video path", () => {
+  for (const [url, platform] of [
+    ["tiktok.com/@Sky/video/123?tracking=1", "tiktok"], ["https://m.tiktok.com/@Sky/video/123/", "tiktok"],
+    ["https://twitter.com/Sky/status/123", "x"], ["https://www.x.com/Sky/status/123", "x"], ["https://x.com/Sky/status/123/video/1", "x"],
+    ["https://www.youtube.com/@Sky/shorts/123", "youtube"], ["https://instagram.com/Sky/reel/123", "instagram"],
+    ["https://www.instagram.com/Sky/p/123/", "instagram"],
+  ]) assert.deepEqual(videoAccount(url), { platform, handle: "Sky" }, url);
+  for (const url of ["https://youtube.com/watch?v=123", "https://youtu.be/123", "https://youtube.com/shorts/123",
+    "https://vm.tiktok.com/123", "https://vt.tiktok.com/123", "https://instagram.com/reel/123", "https://instagram.com/p/123",
+    "https://example.org/@Sky/video/123", "https://tiktok.com.evil.org/@Sky/video/123", "https://x.com/i/status/123",
+    "https://youtube.com/@Sky", "https://tiktok.com/@Sky/video/", "garbage"])
+    assert.equal(videoAccount(url), null, url);
 });

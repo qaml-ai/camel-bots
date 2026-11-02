@@ -9,9 +9,9 @@ export const CREATOR_STATUS_SQL = `coalesce((select case when c.status = 'approv
 export const creatorActiveSql = (owner: string, now = "now()") => `exists(select 1 from creators c where c.user_id = ${owner} and c.status = 'approved' and c.active_until > ${now})`;
 /**
  * One allowance rule for camelRun, turn budgets and the reports. A team-set bot budget replaces everyone's, higher or
- * lower. While a creator's limits run they get the greatest of everyone's, that budget and the creator amount.
+ * lower. While a creator's limits run, camel-builder gets everyone's plus the creator's extra; bots are unchanged.
  */
-export const dailyAllowanceSql = (user: string, fallback: string, bucket: "builder" | "bot" = "bot", now = "now()") => {
-  const own = bucket === "bot" ? `${user}.ai_daily_usd` : "null::numeric";
-  return `case when ${creatorActiveSql(`${user}.id`, now)} then greatest((${fallback})::numeric, ${own}, ${bucket === "bot" ? CREATORS.botDailyUsd : CREATORS.builderDailyUsd}) else coalesce(${own}, (${fallback})::numeric) end`;
-};
+export const dailyAllowanceSql = (user: string, fallback: string, bucket: "builder" | "bot" = "bot", now = "now()") =>
+  bucket === "builder"
+    ? `((${fallback})::numeric + case when ${creatorActiveSql(`${user}.id`, now)} then ${CREATORS.extraDailyUsd} else 0 end)`
+    : `coalesce(${user}.ai_daily_usd, (${fallback})::numeric)`;

@@ -769,7 +769,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.CreatorMe, config.creators ? await config.creators.status(user.id) : {
       enabled: false, status: "locked", activeDays: 0, needDays: CREATORS.minActiveDays, live: false,
       code: null, link: null, socialUrl: null, videoUrl: null, appliedAt: null, activeUntil: null, declineReason: null, suggestedCode: null,
-      videos: [],
+      profiles: [], videos: [],
       stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: CREATOR_DAILY_CREDITS,
     });
   });

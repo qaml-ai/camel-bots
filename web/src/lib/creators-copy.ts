@@ -13,12 +13,11 @@ export const CREATOR_WORDS = {
   locked: "Creator accounts open up after you've used camelBot for a few days and published a bot.",
   removed: { title: "Your creator account has ended", line: "Use Get help if that looks wrong." },
   offer: {
-    title: "Post videos, get 5× the free AI",
+    title: `Post videos, get ${DAILY} extra credits a day`,
     lead: "Post a video about camelBot each week and get much higher limits. You don't need a big following.",
   },
   tiles: [
-    { credits: DAILY, what: "a day for camel-builder", note: `Everyone else gets ${EVERYONE}` },
-    { credits: DAILY, what: "a day for each bot", note: `Everyone else gets ${EVERYONE}` },
+    { credits: DAILY, what: "a day for camel-builder", note: `On top of everyone's ${EVERYONE}` },
   ],
   how: {
     title: "How it works",
@@ -41,8 +40,14 @@ export const CREATOR_WORDS = {
   },
   form: {
     title: "Apply",
-    profile: "Your profile",
-    profileHint: "tiktok.com/@yourname",
+    profiles: "Where you post",
+    profilesHelp: "Pick the app and type your @name, or paste your profile's link. Each profile belongs to one creator, and your videos need to come from these.",
+    platformLabel: (n: number) => `App for profile ${n}`,
+    handleLabel: (n: number) => `Profile ${n}`,
+    handleHint: "@yourname",
+    otherHint: "Link to your profile",
+    addProfile: "Add another profile",
+    removeProfile: (n: number) => `Remove profile ${n}`,
     video: "Your video about camelBot",
     videoHint: "tiktok.com/@yourname/video/...",
     code: "Pick your code",
@@ -57,6 +62,8 @@ export const CREATOR_WORDS = {
     failed: "Couldn't send that. Try again.",
     refused: {
       bad_social_url: "That profile link doesn't look right. Use one like tiktok.com/@yourname.",
+      bad_profiles: "Add at least one profile.",
+      bad_profile: "One of your profiles doesn't look right. Type your @name, or paste your profile's link.",
       bad_video_url: "That video link doesn't look right. Copy the video's link and paste it here.",
       bad_code: "Pick another code. It needs 3 to 20 letters and numbers, and can't sound like it's from us.",
       code_taken: "Someone already has that code. Pick another.",
@@ -73,7 +80,7 @@ export const CREATOR_WORDS = {
     title: "We got your application",
     lead: "We watch every video. camelBot will DM you with the answer, and it'll show here too.",
     sent: "What you sent",
-    profile: "Your profile",
+    profiles: "Your profiles",
     video: "Your video",
     code: "Your code",
     change: "Change it",
@@ -128,16 +135,16 @@ export const CREATOR_WORDS = {
   /** The card on the free credits page. */
   card: {
     offer: {
-      title: "Post videos, get 5× the free AI",
-      tag: `${DAILY} a day`,
-      line: `Post a video about camelBot each week and get ${DAILY} credits a day for camel-builder and for each bot. You don't need a big following.`,
+      title: `Post videos, get ${DAILY} extra credits a day`,
+      tag: `+${DAILY} a day`,
+      line: `Post a video about camelBot each week and get ${DAILY} extra credits a day for camel-builder. You don't need a big following.`,
       button: "See how it works",
     },
     declined: { title: "Your creator application", line: "We couldn't approve your last one. Post another video and apply again.", button: "Apply again" },
     pending: { title: "Your creator application", line: "We're watching your video. camelBot will DM you with the answer.", button: "See my application" },
-    approved: { title: "You're a creator", tag: `${DAILY} a day`, line: (code: string, date: string) => `Your code is ${code}. Your higher limits run until ${date}.`, button: "Add a video" },
+    approved: { title: "You're a creator", tag: `+${DAILY} a day`, line: (code: string, date: string) => `Your code is ${code}. Your higher limits run until ${date}.`, button: "Add a video" },
     ended: { title: "Your creator limits ended", line: "Add a new video to turn them back on for a week.", button: "Add a video" },
   },
   /** The paywall's one line, in place of the bots' line, for someone who can apply. */
-  paywall: { line: `Make videos? Creators get ${DAILY} free credits a day.`, all: "See how" },
+  paywall: { line: `Make videos? Creators get ${DAILY} extra free credits a day.`, all: "See how" },
 };

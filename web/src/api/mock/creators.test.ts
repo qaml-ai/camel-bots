@@ -74,6 +74,11 @@ test("ops decisions update the target and report without changing the signed-in 
   expect(state.creatorStatus).toBe("offer");
   expect(mockOpsCreator(state, "creator-pending", { action: "remove" }).status).toBe("removed");
   expect(state.opsCreators?.summary.removed).toBe(1);
+  for (const action of ["approve", "extend"] as const) {
+    expect(() => mockOpsCreator(state, "creator-pending", { action, days: 7 })).toThrow(expect.objectContaining({
+      status: 409, code: "creator_state", message: "Removed accounts can't be approved again.",
+    }));
+  }
 });
 
 test("videos renew ended limits without stacking, refuse duplicates and retain only ten newest in status", () => {
@@ -121,4 +126,57 @@ test("unapproved mock creators cannot add videos and approvals cannot be reappli
   state.creatorStatus = "approved";
   expect(() => mockApplyCreator(state, { socialUrl: "https://example.org/profile", videoUrl: "https://youtu.be/new", code: "NEW", disclosure: true })).toThrow(expect.objectContaining({ code: "already_applied" }));
   expect(() => mockWithdrawCreator(state)).toThrow(expect.objectContaining({ code: "creator_state" }));
+});
+
+test("mock applications share profile parsing, dedupe claims, replace edits and enforce ownership", () => {
+  const state = seedState("seeded"); state.creatorStatus = "offer";
+  const base = { videoUrl: "https://www.tiktok.com/@rowan/video/1", code: "ROWAN", disclosure: true };
+  const profiles = [{ platform: "tiktok" as const, handle: "@rowan" }, { platform: "x" as const, handle: "rowan" }];
+  const applied = mockApplyCreator(state, { ...base, profiles: [...profiles, { platform: "other", handle: "tiktok.com/@ROWAN" }, { platform: "youtube", handle: " " }] });
+  expect(applied.profiles).toEqual([{ platform: "tiktok", handle: "rowan", url: "https://www.tiktok.com/@rowan" }, { platform: "x", handle: "rowan", url: "https://x.com/rowan" }]);
+  expect(applied.socialUrl).toBe("https://www.tiktok.com/@rowan");
+  expect(() => mockApplyCreator(state, { ...base, profiles: [] })).toThrow(expect.objectContaining({ code: "bad_profiles" }));
+  expect(() => mockApplyCreator(state, { ...base, profiles: [...profiles, { platform: "youtube", handle: "rowan" }, { platform: "instagram", handle: "rowan" }] })).toThrow(expect.objectContaining({ code: "bad_profiles" }));
+  expect(() => mockApplyCreator(state, { ...base, profiles: [{ platform: "other", handle: "junk" }] })).toThrow(expect.objectContaining({ code: "bad_profile" }));
+  expect(() => mockApplyCreator(state, { ...base, profiles, videoUrl: "tiktok.com/@other/video/1" })).toThrow(expect.objectContaining({ code: "video_not_yours" }));
+  expect(() => mockApplyCreator(state, { ...base, profiles: [{ platform: "youtube", handle: "mira" }], videoUrl: "https://youtu.be/new" })).toThrow(expect.objectContaining({ code: "profile_taken" }));
+  state.creator = { ...applied, status: "declined" };
+  expect(mockApplyCreator(state, { ...base, profiles }).profiles).toHaveLength(2);
+  const edited = mockApplyCreator(state, { ...base, profiles: [profiles[0]] });
+  state.creator = { ...edited, status: "approved", activeUntil: new Date().toISOString() };
+  expect(() => mockAddCreatorVideo(state, { url: "https://tiktok.com/@other/video/2" })).toThrow(expect.objectContaining({ code: "video_not_yours" }));
+  expect(mockAddCreatorVideo(state, { url: "https://tiktok.com/@rowan/video/2" }).videos[0]).toMatchObject({ author: "rowan", authorCheck: "link" });
+  expect(mockAddCreatorVideo(state, { url: "https://youtu.be/unchecked" }).videos[0]).toMatchObject({ author: null, authorCheck: "unchecked" });
+});
+
+test("mock YouTube aliases accept known owners as unchecked, including mixed handle claims", () => {
+  for (const alias of ["channel/UCabc", "c/name", "user/name"]) {
+    for (const handle of [null, "rowan", "different"]) {
+      const state = seedState("seeded"); state.creatorStatus = "offer";
+      const profiles = [{ platform: "youtube" as const, handle: `https://youtube.com/${alias}` },
+        ...(handle ? [{ platform: "youtube" as const, handle }] : [])];
+      const applied = mockApplyCreator(state, { profiles, videoUrl: "https://youtube.com/@rowan/shorts/app", code: "ROWAN", disclosure: true });
+      state.creator = { ...applied, status: "approved", activeUntil: new Date().toISOString() };
+      expect(mockAddCreatorVideo(state, { url: "https://youtube.com/@rowan/shorts/week" }).videos[0])
+        .toMatchObject({ author: "rowan", authorCheck: "unchecked" });
+      expect(() => mockAddCreatorVideo(state, { url: "https://tiktok.com/@rowan/video/1" }))
+        .toThrow(expect.objectContaining({ code: "video_not_yours" }));
+    }
+  }
+});
+
+test("mock decline keeps claims and removal frees them; reports carry profiles and authors", () => {
+  const state = seedState("seeded"); state.creatorStatus = "offer";
+  const input = { profiles: [{ platform: "youtube" as const, handle: "mira" }], videoUrl: "https://youtu.be/new-mira", code: "ROWAN", disclosure: true };
+  mockOpsCreator(state, "creator-pending", { action: "decline" });
+  expect(() => mockApplyCreator(state, input)).toThrow(expect.objectContaining({ code: "profile_taken" }));
+  mockOpsCreator(state, "creator-pending", { action: "remove" });
+  expect(mockApplyCreator(state, input).profiles[0].handle).toBe("mira");
+  expect(mockWithdrawCreator(state).profiles).toEqual([]);
+  const report = opsCreatorsSchema.parse(mockOpsCreators());
+  expect(report.pending[0].profiles[0].handle).toBe("mira");
+  expect(report.pending[0].video_check).toBe("unchecked");
+  expect(report.creators[0].profiles[0].handle).toBe("sky");
+  expect(report.recent_videos[0]).toMatchObject({ author: "sky", author_check: "link" });
+  expect(report.recent_videos.some(v => v.author_check === "unchecked")).toBe(true);
 });

@@ -11,12 +11,15 @@ vi.stubGlobal("window", { location: { host: "bots.test" } });
 
 const base: CreatorMe = {
   enabled: true, status: "offer", activeDays: 4, needDays: 3, live: true, code: null, link: null, socialUrl: null, videoUrl: null, appliedAt: null,
-  activeUntil: null, declineReason: null, suggestedCode: "ROWAN", videos: [], stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: 875,
+  activeUntil: null, declineReason: null, suggestedCode: "ROWAN", profiles: [], videos: [], stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: 875,
 };
-const applied = { code: "SKY", socialUrl: "https://www.tiktok.com/@sky", videoUrl: "https://www.tiktok.com/@sky/video/1", appliedAt: "2026-11-01T00:00:00Z" };
+const applied = {
+  code: "SKY", socialUrl: "https://www.tiktok.com/@sky", videoUrl: "https://www.tiktok.com/@sky/video/1", appliedAt: "2026-11-01T00:00:00Z",
+  profiles: [{ platform: "tiktok" as const, handle: "sky", url: "https://www.tiktok.com/@sky" }, { platform: "youtube" as const, handle: "skymakes", url: "https://www.youtube.com/@skymakes" }],
+};
 const videos = [
-  { id: "2", url: "https://www.tiktok.com/@sky/video/2", addedAt: "2026-11-08T09:00:00Z", rejected: true, reason: "not_new" as const },
-  { id: "1", url: applied.videoUrl, addedAt: "2026-11-02T09:00:00Z", rejected: false, reason: null },
+  { id: "2", url: "https://www.tiktok.com/@sky/video/2", addedAt: "2026-11-08T09:00:00Z", rejected: true, reason: "not_new" as const, author: "sky", authorCheck: "link" as const },
+  { id: "1", url: applied.videoUrl, addedAt: "2026-11-02T09:00:00Z", rejected: false, reason: null, author: "sky", authorCheck: "link" as const },
 ];
 const live = { ...applied, link: "https://bots.camelai.com/r/SKY", activeUntil: "2026-12-20T12:00:00Z", videos, stats: { views: 41, signups: 6, makers: 2 } };
 const html = (creator: CreatorMe) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(CreatorsView, { creator }))).replaceAll("&#x27;", "'");
@@ -42,15 +45,39 @@ test("declined says why, and they can apply again with their profile and code ke
   expect(page).toContain(copy.declined.title);
   expect(page).toContain("Check that it's public.");
   expect(page).toContain(copy.form.sponsored);
-  expect(page).toContain(`value="${applied.socialUrl}"`);
+  expect(page).toContain(`value="@sky"`);
   expect(page).toContain('value="SKY"');
   expect(page).not.toContain(`value="${applied.videoUrl}"`);
+});
+
+test("the form starts with one TikTok profile row, and a declined applicant keeps their claimed profiles", () => {
+  expect(html(base)).toContain(`aria-label="${copy.form.handleLabel(1)}"`);
+  expect(html(base)).not.toContain(copy.form.handleLabel(2));
+  const again = html({ ...base, ...applied, status: "declined", declineReason: "not_found" });
+  expect(again).toContain('value="@sky"');
+  expect(again).toContain('value="@skymakes"');
+  expect(again).toContain(copy.form.addProfile);
+});
+
+test("profile prefills keep YouTube aliases and Other profiles as URLs, with plain handles still prefixed by @", () => {
+  for (const handle of ["channel/UCabc", "c/name", "user/name"]) {
+    const url = `https://www.youtube.com/${handle}`;
+    const page = html({ ...base, ...applied, status: "declined", profiles: [
+      { platform: "youtube", handle, url }, { platform: "other", handle: "example.org", url: "https://example.org" }, applied.profiles[0],
+    ] });
+    expect(page).toContain(`value="${url}"`);
+    expect(page).not.toContain(`value="@${handle}"`);
+    expect(page).toContain('value="https://example.org"');
+    expect(page).toContain('value="@sky"');
+  }
 });
 
 test("pending shows what they sent, with no form, and lets them change or withdraw it", () => {
   const page = html({ ...base, ...applied, status: "pending" });
   expect(page).toContain(copy.pending.title);
   expect(page).toContain(applied.videoUrl);
+  expect(page).toContain("TikTok @sky");
+  expect(page).toContain("YouTube @skymakes");
   expect(page).not.toContain(copy.form.sponsored);
   expect(page).toContain(copy.pending.change);
   expect(page).toContain(copy.pending.withdraw);

@@ -8,13 +8,14 @@ The code is `src/app/creators.ts`, the numbers and DMs `src/shared/creators.ts`.
 
 1. **The offer.** Someone with a published bot and at least 3 active days (`user_days`: their first day and two returns)
    sees it. On 2026-11-02, 444 people qualified and about 25% of a sign-up week got there, so about 200 more a week.
-2. **Applying.** `/creators` asks for a social profile link, a link to one video already posted, a code they pick and an
+2. **Applying.** `/creators` asks for 1 to 3 social profiles (platform and handle or link), a link to one video already posted, a code and an
    agreement to say the video is sponsored. There is no follower minimum. While pending, they can edit or withdraw
    the application. Edits keep its place in the queue and do not send another team email.
 3. **Review.** The team approves or declines on `/ops` (Creators tab) or with `scripts/ops.ts creator`. Each application
    emails the team. Nothing is approved by itself: approvals are what bound the program's cost.
-4. **Limits.** While a creator's limits run, they get $5 of free AI a UTC day (875 credits) for camel-builder and $5 for
-   each bot, 5× everyone's $1.
+4. **Limits.** While a creator's limits run, they get $5 of extra free AI a UTC day (875 credits) on top of everyone's
+   $1 (175). For now it all goes to camel-builder, which reads $6 (1,050 credits); bots keep everyone's $1. The founder's
+   model is one extra 875 shared by camel-builder and all their bots, which needs a shared allowance in camelRun first.
 5. **Weekly videos.** Approval records the application video and starts 7 days of higher limits. An approved creator
    adds a new video link and it counts at once, with no review wait. The date becomes the later of its current value
    and 7 days from now. Videos do not stack: several added at once cannot bank weeks. A DM warns 2 days before the date.
@@ -34,6 +35,24 @@ this creator and who owns a bot with a published version. Their Discord account 
 claimed: snowflake time, as `oldEnough` in rewards.ts. Too new is recorded once with `counted = false` and never counts.
 Both a creator's code and their old invite link count: everything reads `referrals.referrer`. Makers feed stats only;
 they do not change the date or send a creator-program DM.
+
+## Profiles
+
+An applicant claims 1 to 3 profiles. Each profile belongs to one person, across pending, approved and declined
+applications. Handles compare without case; links are cleaned and known hosts select the platform. Duplicate rows
+count once. Pending edits replace the claims. Withdrawal and removal free them; declining keeps them for a re-apply.
+The three-profile limit keeps claims focused on the accounts used for the program; pick up to three to continue.
+After approval, profile changes go through Get help. Claims live in `creator_profiles`; `creators.social_url` keeps
+the first profile link for old readers. Older clients can still apply with `socialUrl` alone.
+
+The application video and every weekly video must match a claimed profile when its owner is known. We first read
+the handle from the link (`link`). Otherwise YouTube and TikTok links use the platform's public oEmbed endpoint
+(`lookup`), with a 4-second timeout before opening a transaction. Only a YouTube author URL with an `@handle` or
+TikTok's `author_unique_id` counts. Failed lookups, channel IDs and links that do not name an account are accepted
+as `unchecked` and shown to the team. If any claim on the video's platform is a YouTube `channel/`, `c/` or `user/`
+alias, a known author is also `unchecked`: aliases cannot be compared with handles. Otherwise a known author must
+match a claimed handle on that platform. This compares handles; it does not prove control of a profile. Remove an
+impostor to free their claims. The author handle and check are kept with the application and each video.
 
 ## Codes
 
@@ -58,7 +77,7 @@ link becomes the code's. The old link still works.
 | Limit | Value | Why this number |
 |---|---|---|
 | Who sees the offer | 3 active days and a published bot | Founder's "come back more than once". 444 people on 2026-11-02 |
-| Creator free AI | $5 a day for camel-builder, $5 for each bot | 5× is felt at once and rarely reached. With $50 and $5 limits, the heaviest person in 14 days used $39 in all ($2.80 a day) |
+| Creator extra free AI | $5 a day (875 credits), on camel-builder for now | One fixed amount a day per creator, however many bots. With $50 and $5 limits, the heaviest person in 14 days used $39 in all ($2.80 a day) |
 | Each new video (`weekDays`) | 7 days | One new video a week keeps the higher limits; videos do not stack |
 | Ending DM (`endingNoticeDays`) | 2 days before | Time to post the next video |
 | Typing a code | 14 days after sign-up | Typed codes are for new accounts |
@@ -69,7 +88,7 @@ Credits use the existing budgets: viewers and invite rewards the 1,000,000-credi
 the 1,000,000-credit rewards budget. Past those they wait for the next month.
 
 Expected cost is about $10 to $60 a creator a month, what they'd use with the limit out of the way. The most one can cost
-is $150 a month for camel-builder plus $150 per bot used to its limit every day. Read the tab's `usd_per_maker` after a
+is $150 a month: the $5 extra used every day. Read the tab's `usd_per_maker` after a
 month: it is the number to compare.
 
 ## Where people see it
@@ -100,11 +119,11 @@ count anything of value. So the form asks them to agree to say the video is spon
 |---|---|---|
 | no row, not qualified | | `locked` |
 | no row, qualified | | `offer` |
-| `pending` | null | `pending`: can edit or withdraw |
-| `declined` | null | `declined`: can apply again, with `declineReason` |
+| `pending` | null | `pending`: can edit profiles or withdraw to free them |
+| `declined` | null | `declined`: keeps profile claims; can apply again, with `declineReason` |
 | `approved` | future | `approved`: can add a new video |
 | `approved` | past | `ended`: a new video turns limits back on; no new application |
-| `removed` | | `removed`: the code stops; can't apply again |
+| `removed` | | `removed`: final; the code stops and profiles are freed; can't apply, be approved or extended again |
 
 `limits_on` says whether the last confirmed allowance post was for an active creator. `limits_dirty` is committed
 before each post; after success, the transaction updates `limits_on` and clears `limits_dirty`, so a lost answer
@@ -116,18 +135,20 @@ and the creator row and sends both buckets, so a team-set budget above $5 stays 
 ## Operations
 
 `scripts/ops.ts creators`, `/ops/creators`, the ops MCP's `creators` tool and the `/ops` Creators tab (not on read
-tokens) show pending applications and every creator: code, date, link views, sign-ups, sign-ups who messaged, makers,
+tokens) show pending applications and every creator: claimed profiles, code, date, link views, sign-ups, sign-ups who messaged, makers,
 non-rejected video count (`videos`), newest non-rejected video date (`last_video_at`), AI spent in 30 days, and
 `idle_friends` at 5 or more sign-ups most of whom never messaged. The summary has the totals and
 `usd_per_maker`. The `recent_videos` list shows videos added in the last 14 days, newest first, at most 200:
-`id`, `creator`, `name`, `code`, `url`, `added_at`, `rejected`. Use it to spot-check new videos.
+`id`, `creator`, `name`, `code`, `url`, `added_at`, `rejected`, `author`, `author_check`. Pending applications also show
+`video_author` and `video_check`. The CLI and MCP show `by @handle (link)` or `(lookup)`, or `owner not checked`.
+Use these to spot-check new videos.
 
 Writes, on the operator's word only, each an ops event with the author:
 
-- `scripts/ops.ts creator approve <user> [--code CODE]`
+- `scripts/ops.ts creator approve <user> [--code CODE]`: refuses removed accounts
 - `scripts/ops.ts creator decline <user> [--reason not_about_camelbot|not_found|other]`
-- `scripts/ops.ts creator extend <user> <days>`: adds days from the later of now and the current date
-- `scripts/ops.ts creator remove <user> [reason...]`
+- `scripts/ops.ts creator extend <user> <days>`: adds days from the later of now and the current date; refuses removed accounts
+- `scripts/ops.ts creator remove <user> [reason...]`: final; frees their profile claims
 - `scripts/ops.ts creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other]`: defaults to `other`
 
 The operator API writes at `POST /ops/creators` with `{ user, action, author, code?, reason?, days?, video? }` and the operator token.

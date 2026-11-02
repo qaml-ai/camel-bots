@@ -1,4 +1,4 @@
-import { CREATOR_STATUSES, DECLINE_REASONS, VIDEO_REASONS } from "@shared/creators";
+import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, DECLINE_REASONS, VIDEO_REASONS } from "@shared/creators";
 import { z } from "zod";
 import { DEFAULT_VOICE, type VoiceCharacter } from "@shared/voices";
 import { ANNOUNCEMENTS, type Announcement } from "@shared/announcements";
@@ -1267,7 +1267,9 @@ export const creatorMeSchema = z.object({
   enabled: z.boolean(), status: z.enum(CREATOR_STATUSES), activeDays: z.number().int(), needDays: z.number().int(), live: z.boolean(),
   code: z.string().nullable(), link: z.string().nullable(), socialUrl: z.string().nullable(), videoUrl: z.string().nullable(),
   appliedAt: z.string().nullable(), activeUntil: z.string().nullable(), declineReason: z.enum(DECLINE_REASONS).nullable(), suggestedCode: z.string().nullable(),
-  videos: z.array(z.object({ id: z.string(), url: z.string(), addedAt: z.string(), rejected: z.boolean(), reason: z.enum(VIDEO_REASONS).nullable() })),
+  profiles: z.array(z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() })),
+  videos: z.array(z.object({ id: z.string(), url: z.string(), addedAt: z.string(), rejected: z.boolean(), reason: z.enum(VIDEO_REASONS).nullable(),
+    author: z.string().nullable(), authorCheck: z.enum(VIDEO_AUTHOR_CHECKS) })),
   stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), dailyCredits: z.number().int(),
 });
 export type CreatorMe = z.infer<typeof creatorMeSchema>;
@@ -1275,17 +1277,19 @@ export const creatorCodeCheckSchema = z.object({
   code: z.string(), available: z.boolean(), reason: z.enum(["bad_code", "taken"]).nullable(), suggestion: z.string().nullable(),
 });
 export type CreatorCodeCheck = z.infer<typeof creatorCodeCheckSchema>;
-export interface ApplyCreator { socialUrl: string; videoUrl: string; code: string; disclosure: boolean }
+export type ApplyCreator = import("./openapi.gen").components["schemas"]["ApplyCreator"];
 export interface AddCreatorVideo { url: string }
 export interface OpsCreator { action: "approve" | "decline" | "remove" | "extend" | "reject_video"; code?: string; reason?: string; days?: number; video?: string }
 export const opsCreatorsSchema = z.object({
   summary: z.object({ pending: z.number(), active: z.number(), ended: z.number(), removed: z.number(), signups_30d: z.number(), makers_30d: z.number(), ai_usd_30d: z.number(), usd_per_maker_30d: z.number().nullable() }),
-  pending: z.array(z.object({ id: z.string(), name: z.string(), applied_at: z.string(), code: z.string(), social_url: z.string(), video_url: z.string(), joined: z.string(),
+  pending: z.array(z.object({ id: z.string(), name: z.string(), applied_at: z.string(), code: z.string(), social_url: z.string(), video_url: z.string(),
+    profiles: creatorMeSchema.shape.profiles, video_author: z.string().nullable(), video_check: z.enum(VIDEO_AUTHOR_CHECKS), joined: z.string(),
     active_days: z.number(), live_bots: z.number(), people_reached_7d: z.number(), discord_account_days: z.number().nullable(), team: z.boolean() })),
   creators: z.array(z.object({ id: z.string(), name: z.string(), status: z.string(), code: z.string(), approved_at: at, active_until: at, limits_on: z.boolean(),
-    videos: z.number(), last_video_at: at,
+    profiles: creatorMeSchema.shape.profiles, videos: z.number(), last_video_at: at,
     views: z.number(), signups: z.number(), messaged: z.number(), makers: z.number(), ai_usd_30d: z.number(), flags: z.array(z.string()), team: z.boolean() })),
-  recent_videos: z.array(z.object({ id: z.string(), creator: z.string(), name: z.string(), code: z.string(), url: z.string(), added_at: z.string(), rejected: z.boolean() })),
+  recent_videos: z.array(z.object({ id: z.string(), creator: z.string(), name: z.string(), code: z.string(), url: z.string(), added_at: z.string(), rejected: z.boolean(),
+    author: z.string().nullable(), author_check: z.enum(VIDEO_AUTHOR_CHECKS) })),
 });
 export type OpsCreators = z.infer<typeof opsCreatorsSchema>;
 export type OpsCreatorAction = OpsCreator;
