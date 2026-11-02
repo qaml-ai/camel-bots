@@ -82,7 +82,10 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Verifi
   }
   if (step === "done") {
     const now = Date.now();
-    const server = await saveServer(ctx, guild, { step2_at: now, started_at: now });
+    const before = await getServer(ctx, guild);
+    // started_at is the gate's start, set the first time step 2 is done: pressing I've done it again must not make
+    // people who joined since look like members from before setup.
+    const server = await saveServer(ctx, guild, { step2_at: now, ...((before?.step2_at ?? null) === null ? { started_at: now } : {}) });
     await armCleanup(core, guild);
     return edit(await checklist(ctx, core, guild, caller, await gateWarnings(ctx, guild, await core.settings(guild), server)));
   }
@@ -94,6 +97,38 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Verifi
   }
 }
 
+/** Why a role can't be the Verified (or an Also give) role, in plain words: it would hand out staff powers, or an
+ * integration manages it. Null when it's fine (or one the bot can't read, where the give test catches what it can't do). */
+export async function roleRefusal(ctx: Ctx, core: VerificationCore, guild: string, role: string): Promise<string | null> {
+  if ((await core.staffRoles(guild)).includes(role)) return TEXT.roleIsStaff(roleMention(role));
+  const found = (await ctx.discord.listRoles(guild)).find(entry => entry.id === role);
+  if (!found) return null;
+  if (found.managed) return TEXT.roleManaged(roleMention(role));
+  if (found.permissions.some(permission => permission === "administrator" || permission === "ban" || permission === "manageServer")) return TEXT.roleTooStrong(roleMention(role));
+  return null;
+}
+
+/**
+ * /settings changed the Verified or Also give roles: undo a role that can manage the server or ban people (or one an
+ * integration manages), and say why on the page. A pass gives these roles, so they must not hand out staff powers.
+ */
+export async function refuseStrongRoles(ctx: Ctx, core: VerificationCore, guild: string): Promise<void> {
+  const settings = await core.settings(guild);
+  let said: string | null = null;
+  if (settings.verifiedRole) {
+    said = await roleRefusal(ctx, core, guild, settings.verifiedRole);
+    if (said) await core.setSetting(guild, "verifiedRole", null);
+  }
+  const keep: string[] = [];
+  for (const role of settings.alsoGive) {
+    const why = await roleRefusal(ctx, core, guild, role);
+    if (why) said ??= why;
+    else keep.push(role);
+  }
+  if (keep.length !== settings.alsoGive.length) await core.setSetting(guild, "alsoGive", keep);
+  if (said) await core.problem(guild, "verified-role", said);
+}
+
 /**
  * Step 1: the role (picked, the setting, or a "Verified" made with View Channels on, just above @everyone and below the
  * bot's role), the test, then the panel (in this channel, or in a #verify the bot makes with CHANNELS). Each is said.
@@ -103,7 +138,6 @@ async function stepOne(event: InteractionEvent, ctx: Ctx, core: VerificationCore
   const settings = await core.settings(guild);
   const picked = step === "role" ? event.values?.find(role => role !== guild) : undefined;
   let role = picked ?? settings.verifiedRole;
-  if (picked) notes.push(TEXT.roleExisting(roleMention(picked)));
   if (!role) {
     try {
       role = (await ctx.discord.createRole({ guild, name: "Verified", permissions: ["view"] })).id;
@@ -114,6 +148,11 @@ async function stepOne(event: InteractionEvent, ctx: Ctx, core: VerificationCore
       return [TEXT.testRefused("@Verified")];
     }
   }
+  // A role that can manage the server or ban people (or one an integration manages) would hand that to everyone who
+  // passes: refuse it before anything is stored or given.
+  const refusal = await roleRefusal(ctx, core, guild, role);
+  if (refusal) return picked ? [refusal] : [...notes, refusal];
+  if (picked) notes.push(TEXT.roleExisting(roleMention(picked)));
   await core.setSetting(guild, "verifiedRole", role);
   // The order first, without changing roles: Discord gives only roles below the bot's own. botRole is that highest role.
   const bot = await ctx.discord.botRole(guild).catch(() => null);

@@ -4,14 +4,15 @@
 // Unverified role fails open: a join the bot misses (or the bot being down) leaves that person without it.
 import type { Ctx, MemberEvent } from "camel-bots";
 import { userMention, type Job, type Timer } from "../core/index.ts";
-import { KICKS, RAID_NEW_ACCOUNT_MS, TEXT } from "./config.ts";
+import { KICK_WINDOW_MS, KICKS, KICKS_PER_WINDOW, RAID_NEW_ACCOUNT_MS, TEXT } from "./config.ts";
 import { isVerified } from "./check.ts";
 import { changeRoles, log } from "./gate.ts";
 import type { VerificationCore } from "./settings.ts";
-import { addEvent, getMember, saveMember } from "./store.ts";
+import { addEvent, countEvents, getMember, saveMember } from "./store.ts";
 import { madeAt, span } from "./views.ts";
 import { countJoin } from "./raid.ts";
 import { leftWhileWaiting } from "./review.ts";
+import { queueKick } from "./kicks.ts";
 
 /** One insert, one count for raid mode, the Unverified role (now or queued), and a removal timer with KICKS. */
 export async function memberEvent(event: MemberEvent, ctx: Ctx, core: VerificationCore): Promise<void> {
@@ -44,15 +45,18 @@ export async function removeTimer(timer: Timer, ctx: Ctx, core: VerificationCore
   if (row && (row.status === "verified" || row.status === "approved" || row.status === "pending")) return;
   const member = await core.member(timer.guild, timer.key);
   if (!member || isVerified(member, settings) || (await core.isStaff(timer.guild, timer.key, member.roles))) return;
-  await core.queue.add(timer.guild, "kick", [{ user: timer.key, reason: TEXT.kickNoVerify(span(settings.removeAfter)) }], "moderation");
+  await queueKick(ctx, core, timer.guild, timer.key, TEXT.kickNoVerify(span(settings.removeAfter)));
 }
 
-/** A queued removal (KICKS), checked again first: someone who verified meanwhile stays. */
+/** A queued removal (KICKS), checked again first: someone who verified meanwhile stays, and camel's kick line holds. */
 export async function kickJob(job: Job, ctx: Ctx, core: VerificationCore): Promise<void> {
   const { user, reason } = job.data as { user: string; reason: string };
   const settings = await core.settings(job.guild);
   const member = await core.member(job.guild, user);
   if (!KICKS || !member || isVerified(member, settings) || (await core.isStaff(job.guild, user, member.roles))) return;
+  // Past camel's line (20 kicks in 10 minutes) it stops the bot's kicks and bans for 30 minutes: this one waits.
+  if ((await countEvents(ctx, job.guild, "kick", Date.now() - KICK_WINDOW_MS)).people >= KICKS_PER_WINDOW) return queueKick(ctx, core, job.guild, user, reason);
   await ctx.discord.kick(job.guild, user, { reason });
+  await addEvent(ctx, job.guild, "kick", user);
   await log(core, job.guild, settings, TEXT.log.removed(userMention(user), `${reason}.`), false);
 }

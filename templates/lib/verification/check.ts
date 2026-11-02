@@ -5,7 +5,7 @@
 // and why staff look. Each step is a private card, edited in place, whose buttons carry the step's id (an attempt):
 // the plan and the answer are only in its row.
 import type { Ctx, GuildMember, InteractionEvent, LayoutMessage } from "camel-bots";
-import { isDayBudget, isBusy, privately, timestamp, type Raid } from "../core/index.ts";
+import { isBusy, isDayBudget, privately, timestamp, type Raid } from "../core/index.ts";
 import {
   ANSWER_QUESTIONS, ATTEMPT_MS, BUDGET_OR_REFUSED, DAY, DAY_MISS_LIMIT, GAME, KICKS, MISS_BREAK_MS, MISS_LIMIT, MISS_WINDOW_MS, NAME_AT,
   PRESS_COOLDOWN_MS, RAID_NEW_ACCOUNT_MS, RAID_YOUNG_MS, TEXT,
@@ -18,6 +18,7 @@ import { minecraftCard, robloxStep } from "./link.ts";
 import { alreadyCard, grant, passCard, toStaff, type Person } from "./gate.ts";
 import { countStart } from "./raid.ts";
 import { robloxApi } from "./roblox.ts";
+import { queueKick } from "./kicks.ts";
 
 /** Why someone is asked the question (the card's first line). */
 export type QuestionWhy = keyof typeof TEXT.questionWhy;
@@ -90,9 +91,11 @@ export async function press(event: InteractionEvent, ctx: Ctx, core: Verificatio
     const answer = await answerPress(flow);
     if (answer) await show(flow, answer);
   } catch (error) {
-    // Discord or camel said wait (a rate limit, an outage) and it isn't the day's AI budget: no check started, so they
-    // press again, rather than passing or failing on a lookup that never happened. Anything else is core's to count.
-    if (!isBusy(error) || isDayBudget(error)) throw error;
+    // camel's AI out or too slow (DECIDE_UNAVAILABLE, DECIDE_TOO_SLOW, a failed decision) or Discord saying wait: no
+    // check started, so they press again, rather than seeing Discord's "This interaction failed". The name check is on
+    // by default, so any press can meet this. Anything else is core's to count.
+    if (!(error instanceof DecideDown) && !isBusy(error)) throw error;
+    core.log("press stopped before a check:", String(error));
     await ctx.reply(privately(TEXT.aiBusy));
   }
 }
@@ -112,9 +115,12 @@ async function answerPress(flow: Flow): Promise<LayoutMessage | null> {
   if (row?.status === "denied") return privateCard(null, [TEXT.turnedAway(row.deny_reason)]);
   if (row && row.break_until > flow.now) return privateCard(null, [TEXT.onBreak(timestamp(row.break_until))]);
   if (row && known) {
-    // Verified here before (they left and came back), or let in by staff while they were away.
-    const approved = row.status === "approved";
-    return passCard(flow, await grant(flow, approved ? "staff" : "returning", { by: row.by, newHere: approved }), TEXT.welcomeBack);
+    // One tap only for someone who really left and came back. A role staff took by hand (or a jail or mute module
+    // stripped) would otherwise be back with one press.
+    if (member.joinedAt > row.at) {
+      const approved = row.status === "approved";
+      return passCard(flow, await grant(flow, approved ? "staff" : "returning", { by: row.by, newHere: approved }), TEXT.welcomeBack);
+    }
   }
   const server = await getServer(ctx, guild);
   if (settings.beforeSetup && server?.started_at && member.joinedAt < server.started_at && (!row || row.status === "started")) {
@@ -180,6 +186,9 @@ async function rulesOn(flow: Flow): Promise<boolean> {
   return welcome ? (await welcome.rules(flow.guild)).length > 0 : true;
 }
 
+/** camel's AI couldn't answer the name check (out, too slow, a failed decision): the press answers with TEXT.aiBusy. */
+class DecideDown extends Error {}
+
 /** The name check on its own (a check with a question asks it with the answer): a signal for staff, never a refusal. */
 async function judgeName(flow: Flow, plan: Plan): Promise<void> {
   plan.named = true;
@@ -189,7 +198,7 @@ async function judgeName(flow: Flow, plan: Plan): Promise<void> {
   } catch (error) {
     // Only the day's AI budget skips it (the spec says so, and it is logged): camel saying wait, or being out, is no
     // verdict on the name, so the press stops here and nothing is written.
-    if (!isDayBudget(error, BUDGET_OR_REFUSED)) throw error;
+    if (!isDayBudget(error, BUDGET_OR_REFUSED)) throw new DecideDown(String(error));
     flow.core.log("name check skipped (the day's AI budget):", String(error));
   }
 }
@@ -208,9 +217,15 @@ export async function advance(flow: Flow, plan: Plan): Promise<void> {
 /** The end of a check: they come back later (nobody can look), staff look, or they're in. */
 export async function finish(flow: Flow, plan: Plan): Promise<void> {
   const { settings, person } = flow;
+  // Raid mode as it is now, not as it was when the card was made: a card up to 15 minutes old follows today's rules.
   const raid = await flow.core.raid.get(flow.guild);
+  if (raid && settings.raidMode === "pause") return show(flow, privateCard(null, [TEXT.paused(timestamp(raid.until))]));
   if (plan.wait === "young") return show(flow, privateCard(null, [TEXT.tooNew(timestamp(madeAt(person.id) + settings.staffYounger), span(settings.staffYounger))]));
   if (plan.wait === "raid" && raid) return show(flow, privateCard(null, [TEXT.raidWait(timestamp(raid.until))]));
+  if (raid && (settings.raidMode === "staff" || (settings.raidMode === "stricter" && flow.now - madeAt(person.id) < RAID_YOUNG_MS))) {
+    if (!reachable(settings)) return show(flow, privateCard(null, [TEXT.raidWait(timestamp(raid.until))]));
+    if (!plan.staff.includes(TEXT.reasons.raid)) plan.staff.push(TEXT.reasons.raid);
+  }
   if (plan.staff.length) return toStaff(flow, plan);
   const result = await grant(flow, plan.gate ?? (plan.answer ? "question" : plan.challenge), { newHere: true, plan });
   await show(flow, passCard(flow, result, null));
@@ -243,7 +258,7 @@ export async function miss(flow: Flow, plan: Plan): Promise<"break" | "day" | "s
   await addEvent(ctx, guild, "miss", person.id);
   const { recent, today } = await signalsOf(ctx, guild, person.id, MISS_WINDOW_MS);
   const remove = KICKS && settings.removeMisses && today >= DAY_MISS_LIMIT;
-  if (remove) await core.queue.add(guild, "kick", [{ user: person.id, reason: TEXT.kickMisses }], "moderation");
+  if (remove) await queueKick(ctx, core, guild, person.id, TEXT.kickMisses);
   if (today >= DAY_MISS_LIMIT && !remove && reachable(settings)) {
     plan.staff.push(TEXT.reasons.manyMisses);
     return "staff";

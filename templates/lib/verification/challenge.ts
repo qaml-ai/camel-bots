@@ -5,7 +5,7 @@
 // without reading. A random tap passes one time in five, so a miss adds the question. A script written for this bot
 // passes it: account age, the question, raid mode and staff review are the layers for that.
 import type { Ctx, InteractionEvent, NoulQuestion, Row } from "camel-bots";
-import { channelMention, isBusy, isDayBudget, timestamp, userMention } from "../core/index.ts";
+import { channelMention, errorText, isBusy, isDayBudget, timestamp, userMention } from "../core/index.ts";
 import { ANSWER_QUESTIONS, BAD_AT, BUDGET_OR_REFUSED, EMOJI, FAST_TAP_MS, MISS_AT, MISS_BREAK_MS, NAME_AT, PASS_AT, TEXT, UNSURE_PASS_AT } from "./config.ts";
 import { advance, finish, miss, reachable, resume, show, type Flow, type Plan } from "./check.ts";
 import { log } from "./gate.ts";
@@ -141,6 +141,9 @@ async function judge(flow: Flow, plan: Plan, answer: string): Promise<"pass" | "
     const server = (await flow.ctx.discord.getServer(flow.guild)).name;
     ({ answers } = await flow.ctx.decide({ state: { server, question: settings.question, answer, ...(askName ? { name: flow.person.name } : {}) }, questions }));
   } catch (error) {
+    // camel's own request refused (a provider's refusal, usually the answer: hateful, sexual or threatening): the
+    // answer didn't pass. It is not the day's budget, so it is a miss, not a pass with a budget line in the log.
+    if (/request was refused/i.test(errorText(error))) return "miss";
     // Only the day's AI budget falls back to the free checks (logged once a day). camel saying wait, or being out, is
     // no verdict: the answer is asked again, never counted as a miss or let through unjudged.
     if ((isBusy(error) && !isDayBudget(error)) || !isDayBudget(error, BUDGET_OR_REFUSED)) return "busy";

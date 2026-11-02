@@ -12,9 +12,10 @@ import { minecraftStep, robloxDone } from "./link.ts";
 import { grantFromApplication, roleJob } from "./gate.ts";
 import { cardJob, lookupCommand, pendingClick, pendingCommand, recordClick, reviewClick } from "./review.ts";
 import { raidClick, raidCommand, raidEnded, raidStarted, raidTick } from "./raid.ts";
-import { cleanupTimer, editPanel, seesJoins, setupClick, setupCommand } from "./setup.ts";
+import { cleanupTimer, editPanel, refuseStrongRoles, seesJoins, setupClick, setupCommand } from "./setup.ts";
 import { permJob, verifyChannelChanged } from "./channels.ts";
 import { kickJob, memberEvent, removeTimer } from "./join.ts";
+import { kickTimer } from "./kicks.ts";
 import { robloxApi } from "./roblox.ts";
 
 // Staff commands have `requires`, so Discord hides them from members (servers change who sees them in Server Settings >
@@ -104,6 +105,7 @@ export default defineModule({
     }
     if (timer.kind === "raidlog") await raidTick(timer, ctx, core);
     if (timer.kind === "remove") await removeTimer(timer, ctx, core);
+    if (timer.kind === "kick") await kickTimer(timer, ctx, core);
     if (timer.kind === "cleanup") await cleanupTimer(timer, ctx, core);
   },
 
@@ -139,6 +141,7 @@ export default defineModule({
   async settingsChanged(guild, changed, ctx, core) {
     const panel = ["panelMessage", "robloxRequired", "minecraftRequired"] as const;
     if (changed.some(key => (panel as readonly string[]).includes(key))) await editPanel(ctx, core, guild);
+    if (changed.some(key => key === "verifiedRole" || key === "alsoGive")) await refuseStrongRoles(ctx, core, guild);
     if (CHANNELS && changed.some(key => key === "hideVerify" || key === "core.staffRoles")) await verifyChannelChanged(ctx, core, guild);
   },
 

@@ -25,7 +25,7 @@ export const MIGRATIONS = [
 ];
 
 export type Status = "started" | "verified" | "pending" | "denied" | "approved" | "removed";
-export type EventKind = "start" | "pass" | "miss" | "join" | "staff";
+export type EventKind = "start" | "pass" | "miss" | "join" | "staff" | "kick";
 
 const EMPTY_SERVER = {
   started_at: null as number | null, panel_channel: null as string | null, panel_message: null as string | null, verify_channel: null as string | null,
@@ -111,7 +111,13 @@ export async function countEvents(ctx: Ctx, guild: string, kind: EventKind, sinc
 /** People of each kind since `since`: raid mode's minute line and /settings' week. */
 export async function eventCounts(ctx: Ctx, guild: string, since: number): Promise<Record<EventKind, number>> {
   const rows = await ctx.sql.query<{ kind: EventKind; n: number }>("select kind, count(distinct user_id) as n from verification_events where guild_id = ? and at > ? group by kind", guild, since);
-  return Object.assign({ start: 0, pass: 0, miss: 0, join: 0, staff: 0 }, Object.fromEntries(rows.map(row => [row.kind, row.n])));
+  return Object.assign({ start: 0, pass: 0, miss: 0, join: 0, staff: 0, kick: 0 }, Object.fromEntries(rows.map(row => [row.kind, row.n])));
+}
+
+/** When the first event of `kind` since `since` happened, or null (the kick window's oldest). */
+export async function firstEventAt(ctx: Ctx, guild: string, kind: EventKind, since: number): Promise<number | null> {
+  const [row] = await ctx.sql.query<{ at: number | null }>("select min(at) as at from verification_events where guild_id = ? and kind = ? and at > ?", guild, kind, since);
+  return row?.at ?? null;
 }
 
 /** Someone's misses in the last 10 minutes and the day, and the other accounts made within a minute of theirs that tried today. */

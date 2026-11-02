@@ -110,9 +110,10 @@ export async function channelsClick(event: InteractionEvent, ctx: Ctx, core: Ver
   return { notes: [] };
 }
 
-/** What Hide them would do: the channels it hides, and those private already (left as they are). */
+/** What Hide them would do: the channels it hides, and those private already (left as they are). #verify is never one. */
 async function hidePreview(ctx: Ctx, guild: string, picked: readonly string[], caller: string): Promise<LayoutMessage> {
-  const channels = (await ctx.discord.listChannels(guild)).filter(channel => picked.includes(channel.id));
+  const verify = (await getServer(ctx, guild))?.verify_channel;
+  const channels = (await ctx.discord.listChannels(guild)).filter(channel => picked.includes(channel.id) && channel.id !== verify);
   const isPrivate = (channel: ChannelInfo) => overwriteOf(channel, guild)?.deny?.includes("view") === true;
   const hide = channels.filter(channel => !isPrivate(channel));
   const left = channels.filter(isPrivate);
@@ -135,7 +136,7 @@ async function hidePreview(ctx: Ctx, guild: string, picked: readonly string[], c
 async function hideThem(ctx: Ctx, core: VerificationCore, guild: string, caller: string): Promise<LayoutMessage> {
   const server = await getServer(ctx, guild);
   const settings = await core.settings(guild);
-  const ids = server?.plan ? (JSON.parse(server.plan) as string[]) : [];
+  const ids = (server?.plan ? (JSON.parse(server.plan) as string[]) : []).filter(id => id !== server?.verify_channel);
   const channels = (await ctx.discord.listChannels(guild)).filter(channel => ids.includes(channel.id));
   const jobs = [];
   for (const channel of channels) {
@@ -151,16 +152,26 @@ async function hideThem(ctx: Ctx, core: VerificationCore, guild: string, caller:
   return privateCard(null, [TEXT.hiding(channels.length)], [buttons({ type: "button", customId: setupId("undo", caller), label: TEXT.undo, style: "secondary" })]);
 }
 
-/** Undo: every overwrite the bot changed goes back exactly as it was (a channel deleted since is skipped). */
+/** Undo: every overwrite the bot changed goes back as it was (a channel deleted since is skipped), except that #verify
+ * stays viewable by @everyone: new people need it to press Verify. */
 async function undoAll(ctx: Ctx, core: VerificationCore, guild: string): Promise<string> {
   const locks = await listLocks(ctx, guild);
   if (!locks.length) return TEXT.nothingToUndo;
-  await core.queue.add(guild, "perm", locks.map(lock => ({ channel: lock.channel_id, role: lock.target, permissions: lock.before ? JSON.parse(lock.before) : null, unlock: true })), "moderation");
+  const verify = (await getServer(ctx, guild))?.verify_channel;
+  const jobs = locks.map(lock => {
+    let permissions = lock.before ? JSON.parse(lock.before) as ChannelPermissions : null;
+    // Restoring the overwrite #verify had before setup would take the view allow from @everyone and leave new people
+    // unable to see the panel: put the allow back on top of what Undo restores.
+    if (verify && lock.channel_id === verify && lock.target === guild) permissions = merged(permissions ?? undefined, { allow: ["view"] });
+    return { channel: lock.channel_id, role: lock.target, permissions, unlock: true };
+  });
+  await core.queue.add(guild, "perm", jobs, "moderation");
   await saveServer(ctx, guild, { hidden: 0 });
   return TEXT.undoing(locks.length);
 }
 
-/** A queued channel change. Busy throws (the queue waits); a deleted channel is skipped. */
+/** A queued channel change. Busy throws (the queue waits); a deleted channel is skipped. A refused change keeps its lock,
+ * so Undo can try that change again (dropping it would lose the only copy of what was there before). */
 export async function permJob(job: Job, ctx: Ctx, core: VerificationCore): Promise<void> {
   const data = job.data as { channel: string; role: string; permissions: ChannelPermissions | null; unlock?: boolean };
   try {
@@ -168,6 +179,9 @@ export async function permJob(job: Job, ctx: Ctx, core: VerificationCore): Promi
   } catch (error) {
     if (isBusy(error)) throw error;
     core.log(`channel ${data.channel} not changed:`, errorText(error));
+    // The channel is gone: there is nothing left to restore, so the lock can go with it.
+    if (data.unlock && /unknown channel|10003|\b404\b/i.test(errorText(error))) await dropLock(ctx, job.guild, data.channel, data.role);
+    return;
   }
   if (data.unlock) await dropLock(ctx, job.guild, data.channel, data.role);
 }

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
-import { RecordingDiscordHost } from "../src/app/preview.ts";
+import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { ChannelInfo, DecisionItem, GuildMember } from "../src/types.ts";
 import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Person, type Run } from "./template-harness.ts";
@@ -120,7 +120,7 @@ const verifiedRole = (rig: TemplateRig) => {
   const [row] = rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'verification'", IDS.guildA);
   return row ? (JSON.parse(row.value) as { verifiedRole?: string }).verifiedRole : undefined;
 };
-type ServerRow = { started_at: number; panel_message: string; panel_channel: string; verify_channel: string; made_channel: number; step2_at: number | null; hidden: number; give_total: number };
+type ServerRow = { started_at: number; panel_message: string; panel_channel: string; verify_channel: string; made_channel: number; step2_at: number | null; hidden: number; give_total: number; plan: string | null };
 const server = (rig: TemplateRig) => rig.query<ServerRow>("select * from verification_servers where guild_id = ?", IDS.guildA)[0];
 type MemberRow = { status: string; via: string; rules_at: number | null; break_until: number; review_message: string | null; deny_reason: string | null; left_at: number | null };
 const member = (rig: TemplateRig, user: User) => rig.query<MemberRow>("select * from verification_members where guild_id = ? and user_id = ?", IDS.guildA, user.id)[0];
@@ -887,7 +887,11 @@ test("37: with Pause nobody new gets in, members coming back still do, and ten n
     const returning = joinedNow(account(3 * 365, "Returning"));
     ok(await tap(rig, returning, await press(rig, returning)));
     assert.ok(hasRole(rig, returning, role!));
+    // They left and came back (Discord took the role with them), so one tap still lets them in during Pause.
     rig.roles.set(returning.id, new Set());
+    JOINED.set(returning.id, null);
+    ok(await rig.member("leave", { user: returning }));
+    JOINED.set(returning.id, Date.now() + 1_000);
     assert.match(answer(await rig.command("verify raid", { state: "on" })), /Raid mode is on until <t:\d+:R>\./);
     const held = joinedNow(account(3, "Held"));
     const paused = await press(rig, held);
@@ -1069,5 +1073,205 @@ test("setup twice: Post it again keeps started_at, and Give everyone already her
     assert.ok(hasRole(rig, bo, role!));
     assert.ok(hasRole(rig, cy, role!));
     assert.equal(server(rig)!.give_total, queued);
+  } finally { rig.close(); }
+});
+
+test("setup twice: a second I've done it keeps started_at, so someone who joined between the two runs gets the full check", { skip, timeout: 90_000 }, async () => {
+  const rig = await start();
+  try {
+    const { done } = await setUp(rig);
+    const how = await rig.click(`verification:setup:how:${IDS.ada}`, { messageId: shown(rig, done), channel: VERIFY });
+    ok(how);
+    const step2 = shown(rig, how);
+    ok(await rig.click(`verification:setup:done:${IDS.ada}`, { messageId: step2, channel: VERIFY }));
+    // The gate started a minute before this second run.
+    rig.exec("update verification_servers set started_at = ? where guild_id = ?", Date.now() - MINUTE, IDS.guildA);
+    const started = server(rig)!.started_at;
+    const between = joinedNow(account(3 * 365, "Between"));
+    const again = await rig.click(`verification:setup:done:${IDS.ada}`, { messageId: step2, channel: VERIFY });
+    ok(again);
+    assert.equal(server(rig)!.started_at, started, "the gate's start doesn't move");
+    assert.ok(server(rig)!.step2_at! >= started!, "step 2 is done again");
+    decisions(rig);
+    assert.match(answer(await press(rig, between)), /### Quick check/, "joined after started_at, so the full check");
+  } finally { rig.close(); }
+});
+
+test("a Verified role taken by hand gets the full check again, not Welcome back", { skip, timeout: 90_000 }, async () => {
+  const rig = await start();
+  try {
+    const { role } = await setUp(rig);
+    decisions(rig);
+    const user = joinedNow(account(3 * 365, "Hand"));
+    assert.match(answer(await tap(rig, user, await press(rig, user))), /You're in! 🎉/);
+    assert.ok(hasRole(rig, user, role!));
+    // Staff (or a jail/mute module) took the role; the person didn't leave. One press must not undo that.
+    rig.roles.set(user.id, new Set());
+    const again = await press(rig, user);
+    assert.match(answer(again), /### Quick check/);
+    assert.ok(!/Welcome back/.test(answer(again)));
+    assert.ok(!hasRole(rig, user, role!), "no role until the check is done");
+  } finally { rig.close(); }
+});
+
+test("a request camel refuses is a miss: no role, no budget line in the log", { skip, timeout: 90_000 }, async () => {
+  const rig = await start();
+  try {
+    const { role } = await setUp(rig);
+    configure(rig, { logChannel: LOGS, newAccounts: 30 * DAY });
+    rig.decide = async () => { throw new Error("ctx.decide's request was refused: the answer was refused by the model"); };
+    const user = joinedNow(account(2, "Refused"));
+    const card = await tap(rig, user, await press(rig, user));
+    const answered = await answerQuestion(rig, user, card, "I came here to meet people");
+    assert.match(answer(answered), /That doesn't seem to answer the question/);
+    assert.ok(!hasRole(rig, user, role!));
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from verification_events where kind = 'miss' and user_id = ?", user.id)[0]!.n, 1);
+    assert.ok(!/AI budget ran out/.test(allPosts(rig, LOGS)));
+  } finally { rig.close(); }
+});
+
+test("a press when ctx.decide is down gets the busy reply, not This interaction failed", { skip, timeout: 90_000 }, async () => {
+  const rig = await start();
+  try {
+    await setUp(rig);
+    rig.decide = async () => { throw new Error("ctx.decide is not available right now: try again later, or fall back to ctx.ai"); };
+    const user = joinedNow(account(3 * 365, "NoDecide"));
+    const run = await press(rig, user);
+    ok(run);
+    assert.match(answer(run), /The check is busy right now\. Press Verify again in a minute\./);
+    assert.equal(attemptOf(rig, user), undefined, "no check started");
+    assert.equal(member(rig, user), undefined);
+  } finally { rig.close(); }
+});
+
+test("cards already out follow raid mode when it starts: Pause gives no role, Staff sends them to staff", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    const { role } = await setUp(rig);
+    configure(rig, { staffChannel: STAFF, logChannel: LOGS, raidMode: "pause" });
+    decisions(rig);
+    const held = joinedNow(account(3 * 365, "HeldCard"));
+    const pausedCard = await press(rig, held);
+    assert.match(answer(pausedCard), /### Quick check/);
+    ok(await rig.command("probe raid"));
+    assert.match(answer(await tap(rig, held, pausedCard)), /Verification is paused for a little while/);
+    assert.ok(!hasRole(rig, held, role!));
+    assert.notEqual(member(rig, held)!.status, "verified");
+
+    ok(await rig.command("probe end"));
+    configure(rig, { raidMode: "staff" });
+    const waiting = joinedNow(account(3 * 365, "StaffCard"));
+    const staffCard = await press(rig, waiting);
+    assert.match(answer(staffCard), /### Quick check/);
+    ok(await rig.command("probe raid"));
+    assert.match(answer(await tap(rig, waiting, staffCard)), /### Thanks![\s\S]*A staff member will check/);
+    assert.equal(member(rig, waiting)!.status, "pending");
+    assert.ok(!hasRole(rig, waiting, role!));
+  } finally { rig.close(); }
+});
+
+test("setup and /settings refuse a Verified role that can manage the server or ban people, and one of core's staff roles", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  const moderator = PREVIEW_ROLES.find(role => role.id === "100000000000000011")!;
+  const powers = [...moderator.permissions];
+  const withAdmin = () => { if (!moderator.permissions.includes("administrator")) moderator.permissions.push("administrator"); };
+  try {
+    const asked = await rig.command("verify setup");
+    const cardId = replyId(asked);
+    // The preview's Moderator can ban; add administrator for this check (the same refusal covers both).
+    moderator.permissions.push("administrator");
+    const refused = await rig.click(`verification:setup:role:${IDS.ada}`, { messageId: cardId, values: [moderator.id] });
+    ok(refused);
+    assert.match(answer(refused), /can manage the server or ban people/);
+    assert.equal(verifiedRole(rig), undefined);
+    assert.equal(rig.query("select * from verification_servers").length, 0, "no panel or gate stored");
+    assert.equal(calls(refused, "addRole").length, 0, "the role isn't given as a test");
+    moderator.permissions.splice(0, moderator.permissions.length, ...powers);
+
+    general(rig, { staffRoles: [IDS.roleA] });
+    const staff = await rig.click(`verification:setup:role:${IDS.ada}`, { messageId: cardId, values: [IDS.roleA] });
+    ok(staff);
+    assert.match(answer(staff), /is a staff role here/);
+    assert.equal(verifiedRole(rig), undefined, "the staff role isn't saved");
+    general(rig, { staffRoles: [] });
+
+    // A safe role sets up; /settings then refuses the strong one and puts the setting back.
+    ok(await rig.click(`verification:setup:role:${IDS.ada}`, { messageId: cardId, values: [IDS.roleB] }));
+    assert.equal(verifiedRole(rig), IDS.roleB);
+    withAdmin();
+    const changed = await rig.click("core:s:set:verification:verifiedRole", { values: [moderator.id] });
+    ok(changed);
+    assert.match(answer(changed), /can manage the server or ban people/);
+    assert.equal(verifiedRole(rig), null, "the refused change is undone");
+  } finally {
+    moderator.permissions.splice(0, moderator.permissions.length, ...powers);
+    rig.close();
+  }
+});
+
+test("CHANNELS: Undo leaves #verify viewable by @everyone, and #verify cannot be picked to hide", { skip, timeout: 120_000 }, async () => {
+  const rig = await start({ config: CHANNELS_ON });
+  try {
+    const { done } = await setUp(rig, { step: "make" });
+    const verifyChannel = server(rig)!.verify_channel;
+    const how = await rig.click(`verification:setup:how:${IDS.ada}`, { messageId: shown(rig, done), channel: VERIFY });
+    ok(how);
+    const hide = await rig.click(`verification:setup:hide:${IDS.ada}`, { messageId: shown(rig, how), channel: VERIFY });
+    ok(hide);
+    const pick = await rig.click(`verification:setup:pickhide:${IDS.ada}`, { messageId: shown(rig, hide), channel: VERIFY, values: [verifyChannel] });
+    ok(pick);
+    assert.match(answer(pick), /These 0 will be hidden from people who haven't verified/);
+    assert.deepEqual(JSON.parse(server(rig)!.plan!), [], "#verify is never in the hide plan");
+    const touched = () => rig.runs.flatMap(run => calls(run, "setPermissions")).filter(call => call.args[0] === verifyChannel && (call.args[1] as { role: string }).role === IDS.guildA).length;
+    const before = touched();
+    const hidden = await rig.click(`verification:setup:hideyes:${IDS.ada}`, { messageId: shown(rig, pick), channel: VERIFY });
+    ok(hidden);
+    await drain(rig);
+    assert.equal(touched(), before, "#verify's overwrite is not changed by hiding");
+
+    const undo = await rig.click(`verification:setup:undo:${IDS.ada}`, { messageId: shown(rig, hidden), channel: VERIFY });
+    ok(undo);
+    await drain(rig);
+    const permissions = rig.runs.flatMap(run => calls(run, "setPermissions")).map(call => call.args as [string, { role: string }, { allow: string[]; deny: string[] } | null]);
+    const restored = [...permissions].reverse().find(([channel, target]) => channel === verifyChannel && target.role === IDS.guildA)!;
+    assert.ok(restored, "Undo changed #verify's @everyone overwrite");
+    assert.ok(restored[2]?.allow.includes("view"), "new people still see #verify");
+    assert.equal(rig.query("select * from verification_locks").length, 0);
+  } finally { rig.close(); }
+});
+
+test("CHANNELS: a refused Undo keeps its lock, so the change can be tried again", { skip, timeout: 90_000 }, async () => {
+  const rig = await start({ config: CHANNELS_ON });
+  try {
+    const { done } = await setUp(rig, { step: "make" });
+    const how = await rig.click(`verification:setup:how:${IDS.ada}`, { messageId: shown(rig, done), channel: VERIFY });
+    ok(how);
+    const locks = rig.query("select * from verification_locks").length;
+    assert.ok(locks > 0, "setup kept the overwrites it changed");
+    rig.refusals.set("setPermissions", "Missing Permissions (50013)");
+    const failed = await rig.click(`verification:setup:undo:${IDS.ada}`, { messageId: shown(rig, how), channel: VERIFY });
+    ok(failed);
+    await drain(rig);
+    assert.equal(rig.query("select * from verification_locks").length, locks, "a failed restore keeps its lock");
+    rig.refusals.delete("setPermissions");
+    const retried = await rig.click(`verification:setup:undo:${IDS.ada}`, { messageId: shown(rig, failed), channel: VERIFY });
+    ok(retried);
+    await drain(rig);
+    assert.equal(rig.query("select * from verification_locks").length, 0);
+  } finally { rig.close(); }
+});
+
+test("KICKS: at most 20 kicks in 10 minutes, and the rest wait on the module's own timer", { skip, timeout: 180_000 }, async () => {
+  const rig = await start({ config: KICKS_ON });
+  try {
+    await setUp(rig);
+    configure(rig, { removeAfter: DAY });
+    for (let i = 0; i < 25; i++) ok(await join(rig, account(3 * 365, `Kick${i}`)));
+    rig.exec("update core_timers set due = ? where module = 'verification' and kind = 'remove'", Date.now() + 1_000);
+    rig.alarms.set("core:timer", Date.now() + 1_000);
+    ok((await rig.alarm())!);
+    await drain(rig);
+    assert.equal(rig.runs.flatMap(run => calls(run, "kick")).length, 20, "camel's 20 in 10 minutes");
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from core_timers where module = 'verification' and kind = 'kick'")[0]!.n, 5, "the rest wait on their timer");
   } finally { rig.close(); }
 });

@@ -42,6 +42,9 @@ export const SAFETY_DAYS = 2;
 export const SAFETY_GROWTH = 3;
 /** Role changes wait in the queue's moderation lane: 100 a minute (core's queue.ts, under camel's 120). */
 export const ROLE_CHANGES_PER_MINUTE = 100;
+/** camel stops a bot's kicks and bans for 30 minutes past 20 in 10 minutes: its own kicks stay under that line. */
+export const KICKS_PER_WINDOW = 20;
+export const KICK_WINDOW_MS = 10 * MINUTE;
 
 // Raid mode ("Raid mode at" and "Raid mode lasts" are settings): presses counted together, joins counted together
 // (with the Server Members intent), the age under which an account counts as new, the any-age multiple (old accounts
@@ -60,8 +63,9 @@ export const BAD_AT = 0.5;
 export const UNSURE_PASS_AT = 0.5;
 export const NAME_AT = 0.8;
 /** The AI's "no" to a request beyond the day's budget, in camel's words (the fallback on platforms without
- * `error.limit`): only this skips the name check and lets the free checks judge an answer. */
-export const BUDGET_OR_REFUSED = /AI budget|spending limit|request was refused/i;
+ * `error.limit`): only this skips the name check and lets the free checks judge an answer. A request camel refused (a
+ * provider's refusal, which is usually the answer itself) is not the budget: it is a miss. */
+export const BUDGET_OR_REFUSED = /AI budget|spending limit/i;
 
 /** What ctx.decide is asked about an answer (and a name). `fits` gets the server's "What counts as a good answer". */
 export const ANSWER_QUESTIONS = {
@@ -350,4 +354,7 @@ export const TEXT = {
   noStaffChannel: (count: number) => `${count} ${count === 1 ? "person is" : "people are"} waiting for staff, and no staff channel is set.`,
   panelGone: (setup: string) => `I couldn't change the Verify button's message. Run /${setup} and press Post it again.`,
   roleProblem: (role: string) => `I couldn't give ${role}. In Server Settings > Roles, drag the bot's role above ${role}, and check it has Manage Roles.`,
+  roleTooStrong: (role: string) => `${role} can manage the server or ban people. People who pass would get that too. Choose a role that only opens the server.`,
+  roleManaged: (role: string) => `${role} is managed by an integration, so nobody can give it. Choose another role.`,
+  roleIsStaff: (role: string) => `${role} is a staff role here. Choose a role that only opens the server.`,
 };
