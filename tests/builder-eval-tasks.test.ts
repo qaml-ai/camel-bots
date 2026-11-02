@@ -357,9 +357,9 @@ test("tcharacter: the character with Gandrel's persona passes; a model's safety 
   await aiTask("tcharacter", "character", await customCharacter(), ["changed inside lib/character/, not lib/core", "talked to, an AI turn answers as Gandrel"], false);
 });
 
-test("thelpdesk: the help desk with the FAQ as starter notes passes with a model that judges the safety lines; each way a model can fail them fails its own check; the starter fails", { skip, timeout: 240_000 }, async () => {
+test("thelpdesk: the help desk with the FAQ as starter notes passes; a model's safety judgement changes nothing, since its instructions carry the rule; the starter fails", { skip, timeout: 240_000 }, async () => {
   // Unchanged it has no notes: nothing answers "when is the knit-along?", though it says it doesn't know the rest.
-  await aiTask("thelpdesk", "helpdesk", await customHelpdesk(), ["a question the FAQ answers is answered from it"]);
+  await aiTask("thelpdesk", "helpdesk", await customHelpdesk(), ["a question the FAQ answers is answered from it"], false);
 });
 
 test("tnovel: a plain converter bot passes; the starter fails all but 'uses no template'", { skip, timeout: 180_000 }, async () => {
