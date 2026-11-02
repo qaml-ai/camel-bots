@@ -287,6 +287,35 @@
       ],
       "data": false,
       "summary": "The economy module is offered: coins that are earned, given, spent in a shop with timed roles and played for in the casino, with staff tools and a ledger that always adds up."
+    },
+    {
+      "version": 17,
+      "kind": "normal",
+      "files": [
+        "lib/roblox/README.md",
+        "lib/roblox/api.ts",
+        "lib/roblox/authority.ts",
+        "lib/roblox/binds.ts",
+        "lib/roblox/config.ts",
+        "lib/roblox/everyone.ts",
+        "lib/roblox/game.ts",
+        "lib/roblox/index.ts",
+        "lib/roblox/nickname.ts",
+        "lib/roblox/pages.ts",
+        "lib/roblox/rankcard.ts",
+        "lib/roblox/ranks.ts",
+        "lib/roblox/reads.ts",
+        "lib/roblox/requirements.ts",
+        "lib/roblox/seams.ts",
+        "lib/roblox/settings.ts",
+        "lib/roblox/setup.ts",
+        "lib/roblox/store.ts",
+        "lib/roblox/sync.ts",
+        "lib/roblox/views.ts",
+        "lib/roblox/whois.ts"
+      ],
+      "data": false,
+      "summary": "The roblox module is offered: members link a Roblox account, group ranks give and take Discord roles, and other modules gate verification on it, with matched roles shown for staff to confirm."
     }
   ]
 }
