@@ -109,6 +109,8 @@ export const STEPS: Record<string, Step> = {
     return same("Trying it in the test channel", "Tried it in the test channel");
   },
   preview_data: same("Looking at its test data", "Looked at its test data"),
+  read_test_server: same("Looking at the test server", "Looked at the test server"),
+  pick_test_server: asks("Waiting for you to pick a server", "Picking the test server", "Picked a server", "Didn't pick a server"),
   preview_call: same("Trying a test call", "Tried a test call"),
   preview_transcript: same("Reading the test channel", "Read the test channel"),
   reset_test_data: same("Clearing its test data", "Cleared its test data"),
@@ -234,7 +236,7 @@ export function workOutcome(parts: readonly ToolPart[], bot: string | null | und
 }
 
 /** Steps that only look around (open, list, read, search): left out when saying what a run of steps did. */
-const LOOKS = new Set(["open_bot", "list_bots", "list_apps", "list_installs", "list_channels", "read", "ls", "glob", "grep", "tool_search", "read_sdk_reference", "read_guide", "preview_transcript", "preview_data", "versions", "read_version_file", "logs", "failures", "web_search", "web_fetch", "present_file"]);
+const LOOKS = new Set(["open_bot", "list_bots", "list_apps", "list_installs", "list_channels", "read", "ls", "glob", "grep", "tool_search", "read_sdk_reference", "read_guide", "preview_transcript", "preview_data", "read_test_server", "versions", "read_version_file", "logs", "failures", "web_search", "web_fetch", "present_file"]);
 
 /** How long it worked, in words: "12s", "2m 5s"; null under a second (or not known). */
 export function workTime(ms: number | null | undefined): string | null {

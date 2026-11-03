@@ -33,7 +33,24 @@ export function cardPrompt(part: ToolPart, bots: readonly Bot[]): string | null 
     return asking(bot ? `Connect ${bot.name}'s Discord app` : "Connect your Discord app");
   }
   if (kind === "hello" && input) return asking(helloParts(input.message).intro);
+  if (kind === "pickServer" && input) return asking(input.kind === "form" ? helloParts(input.message).intro : input.message);
   return null;
+}
+
+/** A form's titled choices, as src/api/builder.ts choiceForm reads them. */
+export function choiceOptions(input: Pick<ChatInput, "kind" | "detail">): { field: string; options: Array<{ value: string; title: string }> } | null {
+  if (input.kind !== "form") return null;
+  const properties = (input.detail.requestedSchema as { properties?: Record<string, { oneOf?: unknown }> } | undefined)?.properties;
+  const fields = Object.entries(properties ?? {});
+  if (fields.length !== 1) return null;
+  const [field, spec] = fields[0]!;
+  if (!Array.isArray(spec?.oneOf) || !spec.oneOf.length) return null;
+  const options: Array<{ value: string; title: string }> = [];
+  for (const option of spec.oneOf as Array<{ const?: unknown; title?: unknown }>) {
+    if (typeof option?.const !== "string" || typeof option.title !== "string") return null;
+    options.push({ value: option.const, title: option.title });
+  }
+  return { field, options };
 }
 
 /**

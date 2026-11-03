@@ -12,7 +12,7 @@ import { allChannelsWarning } from "@/lib/binding";
 import { Button } from "@/components/ui/button";
 import { type ApprovalContext, approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
 import { otherLooks, otherLooksOnceSet, sharesAServer } from "@/lib/look-shown";
-import { appBot, botById, findBot, helloParts } from "@/lib/cards";
+import { appBot, botById, choiceOptions, findBot, helloParts } from "@/lib/cards";
 import { type CardKind, botSecretRequest, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
 import { inputOutcome } from "@/lib/inputs";
@@ -45,6 +45,7 @@ export const CARDS: Record<CardKind, (props: CardProps) => ReactNode> = {
   secret: SecretRequestCard,
   botSecret: BotSecretCard,
   hello: HelloCard,
+  pickServer: PickServerCard,
 };
 
 export const BLURPLE = "#5865f2";
@@ -615,6 +616,68 @@ function BotSecretCard({ part, chat, bots, onMention }: CardProps) {
             <Dots /> Waiting for it…
           </span>
         ) : null}
+      </div>
+    </Embed>
+  );
+}
+
+/** The test server's choices, then a link to the picker when they choose Another server. */
+function PickServerCard({ part, chat }: CardProps) {
+  const input = part.state === "input_required" ? part.input : undefined;
+  const { problem, answer } = useAnswer(chat);
+  const [choice, setChoice] = useState<string | null>(null);
+  const outcome = inputOutcome(part);
+  const data = part.result?.data as { done?: boolean; testServer?: { copies?: string; madeUp?: boolean }; audience?: string } | undefined;
+  if (!input) {
+    if (outcome === "done" && data?.done) {
+      if (data.testServer?.copies) return <Resolved>The test channel copies {data.testServer.copies}.</Resolved>;
+      if (data.testServer?.madeUp) return <Resolved>The test channel keeps the made-up server.</Resolved>;
+      if (data.audience === "many") return <Resolved>For lots of servers: each server's staff pick its channels and roles.</Resolved>;
+    }
+    const closed = closedWords(outcome);
+    if (closed) return <Resolved tone="muted">{closed}</Resolved>;
+    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted">Not now</Resolved>;
+    if (outcome === "failed") return <Resolved tone="warn">{part.result?.text || "The server wasn't picked"}</Resolved>;
+    return null;
+  }
+  const form = choiceOptions(input);
+  const { intro, text } = helloParts(input.message);
+  const busy = input.answering;
+  const url = input.detail.url;
+  return (
+    <Embed accent={BLURPLE}>
+      <p className="text-sm font-semibold text-dc-strong">{input.kind === "url" ? input.message : intro}</p>
+      {input.kind === "form" && text ? <p className="text-[13px] text-muted-foreground">{text}</p> : null}
+      <AnswerError input={input} local={problem} />
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        {form?.options.map((option) => (
+          <Button
+            key={option.value}
+            variant={option.value === "another" || option.value === "many" ? "grey" : "blurple"}
+            size="sm"
+            className="px-3.5"
+            disabled={busy}
+            onClick={() => (setChoice(option.value), void answer(input, { [form.field]: option.value }))}
+          >
+            {busy && choice === option.value ? <Dots /> : null}
+            {option.title}
+          </Button>
+        ))}
+        {input.kind === "url" ? (
+          <>
+            <Button variant="blurple" size="sm" className="px-3.5" disabled={busy} onClick={() => { if (url) window.open(url, "_blank", "noopener"); }}>
+              Pick the server
+            </Button>
+            <Button variant="grey" size="sm" className="px-3.5" disabled={busy} onClick={() => (setChoice("done"), void answer(input, true))}>
+              {busy && choice === "done" ? <Dots /> : null}
+              I picked one
+            </Button>
+          </>
+        ) : null}
+        <Button variant="grey" size="sm" className="px-3.5" disabled={busy} onClick={() => (setChoice("no"), void answer(input, null))}>
+          {busy && choice === "no" ? <Dots /> : null}
+          Not now
+        </Button>
       </div>
     </Embed>
   );

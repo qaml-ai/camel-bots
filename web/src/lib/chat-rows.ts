@@ -12,7 +12,7 @@ import { isWorkerCall, workerAgent } from "./workers";
  */
 
 /** Which card a call shows as: keyed by what it asks (`input.kind`) and its tool, so more can join. */
-export type CardKind = "question" | "approval" | "token" | "install" | "secret" | "botSecret" | "hello";
+export type CardKind = "question" | "approval" | "token" | "install" | "secret" | "botSecret" | "hello" | "pickServer";
 
 /** The tools that ask before they run (camel-builder's approvals, docs/builder.md). */
 const APPROVALS = new Set(["publish_bot", "rollback_bot", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "remove_app", "set_app_pictures"]);
@@ -69,6 +69,7 @@ export function botSecretRequest(url: string | undefined): { bot: string; name: 
 export function cardKind(part: ToolPart): CardKind | null {
   const name = toolName(part.name);
   const kind = part.input?.kind;
+  if (part.name.startsWith("bot__") && name === "pick_test_server") return "pickServer";
   // A bot's hello (a form: Post it, Copy it, Not now; src/api/first-users.ts).
   if (part.name.startsWith("bot__") && name === "post_hello") return "hello";
   if (kind === "question" || name === "ask_user") return "question";
