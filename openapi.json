@@ -9042,6 +9042,35 @@
             "nullable": true,
             "type": "string"
           },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "platform": {
+                  "type": "string",
+                  "enum": [
+                    "tiktok",
+                    "youtube",
+                    "instagram",
+                    "x",
+                    "other"
+                  ]
+                },
+                "handle": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "platform",
+                "handle",
+                "url"
+              ]
+            }
+          },
           "videos": {
             "type": "array",
             "items": {
@@ -9068,6 +9097,18 @@
                     "other",
                     "not_new"
                   ]
+                },
+                "author": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "authorCheck": {
+                  "type": "string",
+                  "enum": [
+                    "link",
+                    "lookup",
+                    "unchecked"
+                  ]
                 }
               },
               "required": [
@@ -9075,7 +9116,9 @@
                 "url",
                 "addedAt",
                 "rejected",
-                "reason"
+                "reason",
+                "author",
+                "authorCheck"
               ]
             }
           },
@@ -9124,6 +9167,7 @@
           "activeUntil",
           "declineReason",
           "suggestedCode",
+          "profiles",
           "videos",
           "stats",
           "dailyCredits"
@@ -9161,6 +9205,33 @@
       "ApplyCreator": {
         "type": "object",
         "properties": {
+          "profiles": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "platform": {
+                  "type": "string",
+                  "enum": [
+                    "tiktok",
+                    "youtube",
+                    "instagram",
+                    "x",
+                    "other"
+                  ]
+                },
+                "handle": {
+                  "type": "string",
+                  "maxLength": 300
+                }
+              },
+              "required": [
+                "platform",
+                "handle"
+              ]
+            }
+          },
           "socialUrl": {
             "type": "string"
           },
@@ -9175,7 +9246,6 @@
           }
         },
         "required": [
-          "socialUrl",
           "videoUrl",
           "code",
           "disclosure"

@@ -12,6 +12,7 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
 - [PLAN.md](PLAN.md): the design and milestones.
 - [docs/referrals.md](docs/referrals.md): referral claims, rewards, review signals and rollout.
 - [docs/creators.md](docs/creators.md): creator applications, limits, weekly videos, codes and operations.
+- [docs/credits-handoff.md](docs/credits-handoff.md): the credit model (daily free amounts per bucket, one pool for bought and rewarded credits), where it lives, the rules to keep and open questions; Miguel owns its restructure.
 - [docs/rewards.md](docs/rewards.md): earned credits for people and servers, caps, budget, notices and reports.
 - [docs/ci.md](docs/ci.md): CI, deploys, what to do when main is red, the flaky tests fixed so far.
 - [docs/bot-authoring.md](docs/bot-authoring.md): what bots can do (`ctx`), as bot authors see it;

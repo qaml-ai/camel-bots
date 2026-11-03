@@ -61,6 +61,7 @@ import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "nod
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { healAttemptReport, healAttemptsReport, healReport } from "../src/ops/heal-report.ts";
+import { compactCreatorsReport } from "../src/ops/creators-report.ts";
 import { templateUpdatesReport } from "../src/ops/template-updates-report.ts";
 
 const TOKEN_FILE = join(homedir(), ".config", "camel-bots", "ops-token");
@@ -288,7 +289,8 @@ const commands: Record<string, () => Promise<void> | void> = {
   async creators() {
     const result = await get("creators");
     if (asJson) return void console.log(JSON.stringify(result, null, 2));
-    kv(result.summary); table("pending creator applications", result.pending); table("creators", result.creators); table("recent creator videos", result.recent_videos);
+    const compact = compactCreatorsReport(result);
+    kv(compact.summary); table("pending creator applications", compact.pending); table("creators", compact.creators); table("recent creator videos", compact.recent_videos);
   },
   async creator() {
     const [action, user, ...extra] = rest;

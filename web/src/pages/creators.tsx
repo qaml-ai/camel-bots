@@ -1,4 +1,4 @@
-import { Check, Copy, ExternalLink, Lightbulb, Send, Ticket, TrendingUp, Video } from "lucide-react";
+import { Check, Copy, ExternalLink, Lightbulb, Send, Ticket, TrendingUp, Video, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { ApiError, type CreatorMe } from "@/api";
 import { useAddCreatorVideo, useApplyCreator, useCreatorCodeCheck, useCreatorMe, useWithdrawCreator } from "@/api/queries";
@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CREATOR_WORDS as copy } from "@/lib/creators-copy";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
-import { DECLINE_WORDS, type DeclineReason } from "@shared/creators";
+import { CREATORS, CREATOR_PLATFORMS, CREATOR_PLATFORM_NAMES, DECLINE_WORDS, creatorProfile, type CreatorPlatform, type DeclineReason } from "@shared/creators";
 import { referralDate } from "@shared/referral-copy";
 
 /**
@@ -135,28 +135,77 @@ function CodeCheck({ code, onUse }: { code: string; onUse: (code: string) => voi
     </p>
   );
 }
-const refusedWords = (error: unknown) => (error instanceof ApiError ? copy.form.refused[error.code] : undefined) ?? copy.form.failed;
+/** The server names the profile or the video's account in these, which no fixed words could. */
+const NAMED = ["profile_taken", "video_not_yours"];
+const refusedWords = (error: unknown, words: Record<string, string> = copy.form.refused, failed = copy.form.failed) =>
+  error instanceof ApiError ? words[error.code] ?? (NAMED.includes(error.code) ? error.message : failed) : failed;
+
+type ProfileRow = { platform: CreatorPlatform; handle: string };
+/** Handles are typed, not links: no url keyboard, and no capitals or corrections added to them. */
+const HANDLE = { type: "text", autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
+const SELECT = "h-9 flex-none rounded-md border border-input bg-transparent px-2 text-base text-dc-text shadow-xs outline-none focus-visible:border-ring md:text-sm dark:bg-input/30";
+
+/** Where they post: an app and an @name for each, up to three. A pasted link sets the app itself once they leave the box. */
+function Profiles({ rows, onChange }: { rows: ProfileRow[]; onChange: (rows: ProfileRow[]) => void }) {
+  const set = (index: number, change: Partial<ProfileRow>) => onChange(rows.map((row, at) => (at === index ? { ...row, ...change } : row)));
+  const settle = (index: number) => {
+    const row = rows[index], parsed = row.handle.trim() ? creatorProfile(row.platform, row.handle) : null;
+    if (parsed && parsed.platform !== row.platform) set(index, { platform: parsed.platform });
+  };
+  return (
+    <fieldset className={FIELD}>
+      <legend className="pb-1 text-sm leading-none font-medium">{copy.form.profiles}</legend>
+      <p className="text-xs text-muted-foreground">{copy.form.profilesHelp}</p>
+      {rows.map((row, index) => (
+        <div key={index} className="flex gap-2">
+          <select aria-label={copy.form.platformLabel(index + 1)} className={SELECT} value={row.platform} onChange={(event) => set(index, { platform: event.target.value as CreatorPlatform })}>
+            {CREATOR_PLATFORMS.map((platform) => <option key={platform} value={platform}>{CREATOR_PLATFORM_NAMES[platform]}</option>)}
+          </select>
+          <Input
+            {...HANDLE}
+            aria-label={copy.form.handleLabel(index + 1)}
+            placeholder={row.platform === "other" ? copy.form.otherHint : copy.form.handleHint}
+            value={row.handle}
+            onChange={(event) => set(index, { handle: event.target.value })}
+            onBlur={() => settle(index)}
+            className="min-w-0 flex-1"
+          />
+          {rows.length > 1 ? (
+            <Button type="button" variant="ghost" size="icon" aria-label={copy.form.removeProfile(index + 1)} onClick={() => onChange(rows.filter((_, at) => at !== index))}>
+              <X aria-hidden />
+            </Button>
+          ) : null}
+        </div>
+      ))}
+      {rows.length < CREATORS.maxProfiles ? (
+        <button type="button" className="justify-self-start text-[13px] text-dc-link hover:underline" onClick={() => onChange([...rows, { platform: rows.at(-1)?.platform ?? "tiktok", handle: "" }])}>{copy.form.addProfile}</button>
+      ) : null}
+    </fieldset>
+  );
+}
+
+/** Their claimed profiles as rows to edit, or one empty TikTok row to start. */
+const profileRows = (creator: CreatorMe): ProfileRow[] =>
+  creator.profiles.length ? creator.profiles.map(({ platform, handle, url }) => ({ platform, handle: platform === "other" || handle.includes("/") ? url : `@${handle}` })) : [{ platform: "tiktok", handle: "" }];
 
 /** The form, to apply or, with onDone, to change an application still waiting: the same request either way. */
 function Apply({ creator, onDone }: { creator: CreatorMe; onDone?: () => void }) {
   const apply = useApplyCreator();
   const editing = !!onDone;
-  const [socialUrl, setSocial] = useState(creator.socialUrl ?? "");
+  const [profiles, setProfiles] = useState(() => profileRows(creator));
   const [videoUrl, setVideo] = useState(editing ? creator.videoUrl ?? "" : "");
   const [code, setCode] = useState(creator.code ?? creator.suggestedCode ?? "");
   const [disclosure, setDisclosure] = useState(editing);
-  const ready = socialUrl.trim() && videoUrl.trim() && code.length >= 3 && disclosure;
+  const filled = profiles.filter((row) => row.handle.trim());
+  const ready = filled.length && videoUrl.trim() && code.length >= 3 && disclosure;
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (ready) apply.mutate({ socialUrl: socialUrl.trim(), videoUrl: videoUrl.trim(), code, disclosure }, { onSuccess: onDone });
+    if (ready) apply.mutate({ profiles: filled.map((row) => ({ platform: row.platform, handle: row.handle.trim() })), videoUrl: videoUrl.trim(), code, disclosure }, { onSuccess: onDone });
   };
   return (
     <Way lead icon={Send} title={editing ? copy.pending.sent : copy.form.title}>
       <form onSubmit={submit} className="grid gap-3">
-        <div className={FIELD}>
-          <Label htmlFor="creator-profile">{copy.form.profile}</Label>
-          <Input id="creator-profile" {...LINK} autoComplete="url" placeholder={copy.form.profileHint} value={socialUrl} onChange={(event) => setSocial(event.target.value)} />
-        </div>
+        <Profiles rows={profiles} onChange={(rows) => { setProfiles(rows); apply.reset(); }} />
         <div className={FIELD}>
           <Label htmlFor="creator-video">{copy.form.video}</Label>
           <Input id="creator-video" {...LINK} autoComplete="off" placeholder={copy.form.videoHint} value={videoUrl} onChange={(event) => setVideo(event.target.value)} />
@@ -209,7 +258,17 @@ function Pending({ creator }: { creator: CreatorMe }) {
     <Page title={copy.pending.title} lead={copy.pending.lead}>
       <Way icon={Video} title={copy.pending.sent}>
         {creator.videoUrl ? <SentLink label={copy.pending.video} url={creator.videoUrl} /> : null}
-        {creator.socialUrl ? <SentLink label={copy.pending.profile} url={creator.socialUrl} /> : null}
+        {creator.profiles.length ? (
+          <div className="grid gap-0.5">
+            <span className="text-muted-foreground">{copy.pending.profiles}</span>
+            {creator.profiles.map((profile) => (
+              <a key={profile.url} href={profile.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 wrap-anywhere text-dc-link hover:underline">
+                {CREATOR_PLATFORM_NAMES[profile.platform]} {profile.platform === "other" ? profile.url : `@${profile.handle}`}
+                <ExternalLink aria-hidden className="size-3 flex-none" />
+              </a>
+            ))}
+          </div>
+        ) : null}
         {creator.code ? <p className="grid gap-0.5"><span className="text-muted-foreground">{copy.pending.code}</span><span className="font-semibold">{creator.code}</span></p> : null}
         <div className="flex flex-wrap gap-2 pt-1">
           <Button type="button" variant="grey" onClick={() => { withdraw.reset(); setEditing(true); }}>{copy.pending.change}</Button>
@@ -230,7 +289,7 @@ function Videos({ creator }: { creator: CreatorMe }) {
     event.preventDefault();
     if (url.trim()) add.mutate({ url: url.trim() }, { onSuccess: () => setUrl("") });
   };
-  const refused = add.error instanceof ApiError ? words.refused[add.error.code] : undefined;
+
   return (
     <Way lead icon={Video} title={words.title}>
       <p>{words.line}</p>
@@ -246,7 +305,7 @@ function Videos({ creator }: { creator: CreatorMe }) {
         />
         <Button type="submit" variant="blurple" disabled={!url.trim() || add.isPending}>{add.isPending ? words.adding : words.add}</Button>
       </form>
-      {add.error ? <p role="alert" className="text-dc-red-text">{refused ?? words.failed}</p> : null}
+      {add.error ? <p role="alert" className="text-dc-red-text">{refusedWords(add.error, words.refused, words.failed)}</p> : null}
       {creator.videos.length ? (
         <ul className="divide-y divide-input">
           {creator.videos.map((video) => (
