@@ -256,6 +256,15 @@ export function choiceForm(input: Pick<AgentInput, "kind" | "detail">): { field:
 const testServerOf = (source: CopySource) => source.kind === "copy"
   ? { copies: source.name, guild: source.guild, chosen: source.chosen }
   : { madeUp: true, ...(source.chosen ? { chosen: true } : {}), ...(source.problem ? { problem: source.problem } : {}) };
+/**
+ * open_bot's testServer, with what to do about it (`next`): said here, where camel-builder reads it, rather than in its
+ * instructions, which are full.
+ */
+const openedTestServer = (source: CopySource) => ({
+  ...testServerOf(source),
+  ...(source.kind === "copy" ? { next: "Say once which server the test channel copies. Name its channels and roles only from read_test_server, by id." }
+    : !source.chosen ? { next: "A bot for one server: pick_test_server once, before writing code." } : {}),
+});
 
 /**
  * post_hello's card: a form whose one field is the person's choice, Post it or Copy it (declined: Not now). Its message
@@ -2082,7 +2091,7 @@ export class Builder {
     });
     const [glance, [listed], secrets, webhooks, testServer] = await Promise.all([
       this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id), this.config.bots.secretNames([bot.id]), this.config.bots.webhooks.list(bot.id),
-      this.config.serverCopies?.source(owner, bot.id).then(testServerOf).catch((error: unknown) => {
+      this.config.serverCopies?.source(owner, bot.id).then(openedTestServer).catch((error: unknown) => {
         console.error(JSON.stringify({ type: "builder_test_server_failed", bot: bot.id, error: error instanceof Error ? error.message : String(error) }));
       }),
     ]);

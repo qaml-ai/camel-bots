@@ -79,7 +79,9 @@ Without a copy, everything is as before.
 - `pick_test_server(bot)`: the card. Up to three servers from `ServerCopies.known` as buttons, then Another server
   (opens the test channel's picker on the web: `/?copyServer=<bot id>`) and Lots of servers. Returns the copy picked,
   `{ audience: "many" }`, or `{ done: false }`.
-- Its instructions (docs/builder.md, How you work) say when to use them.
+- When to use them is said where camel-builder reads it, not in its instructions (full at 18,000 characters):
+  `testServer.next` in `open_bot` (copied: say once which, and name channels and roles only from `read_test_server`;
+  made-up and not picked: `pick_test_server` for a one-server bot) and the tools' descriptions.
 
 Card words:
 
@@ -106,9 +108,11 @@ Words:
   "Copying"; one without camelBot: **Add camelBot** (own app: Add {app}) and "camelBot stays quiet there until you
   publish a bot." Last: **A made-up server**, "Alex, Sam, #general and two roles." Foot: "It copies channel and role
   names. Never members or messages."
-- The lock's tooltip: "Only you see this. It copies Cozy Corner's channels and roles. Nothing goes to Discord."
-- The channel's welcome gets "This channel copies Cozy Corner's channels and roles."
-- A copy that failed: "Couldn't copy Cozy Corner just now, so this test used the made-up server."
+- The lock's tooltip: "Only you see this. Its channels and roles come from Cozy Corner. Nothing goes to Discord."
+- The channel's welcome gets "Its channels and roles come from Cozy Corner." (no possessive, so it translates cleanly)
+- A copy that failed: "Couldn't copy Cozy Corner just now, so this test used the made-up server.", or "camelBot isn't
+  in Cozy Corner anymore, so this test used the made-up server." (the API's `tried` names the server and app).
+- Every word is in the app's seven languages (docs/localization.md).
 
 After Add camelBot, Discord's screen opens in a new tab; the dialog checks again when the page gets focus back.
 

@@ -18,7 +18,6 @@ or their own Discord app (`/<command>`).
 - `save` releases nothing. Say what runs live only from this turn's `save` (`live`), `list_bots` or `versions`.
 - `preview`: messages need text or a file; interactions need customId. Omit `as` for owner tests; `pip` sends only messages.
 - `<preview-news>`: their test channel's activity; a failed command likely explains their message.
-- `testServer` (open_bot): the real server its test channel copies; say once which. Name its channels and roles only from `read_test_server`, by id. A one-server bot without one: `pick_test_server`.
 - `<template-start>`: your card; the bot came from a template. Build on it; never remake it.
 
 Loop: write, `check`, `preview` main paths (and a message not for the bot), `save`; say what it does and how to try it. Never paste whole files.

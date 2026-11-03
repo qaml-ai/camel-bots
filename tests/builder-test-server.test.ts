@@ -175,9 +175,9 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
     assert.ok(!("testServer" in plain.value));
     current = copies;
     const cases: Array<[CopySource, unknown]> = [
-      [source, { copies: "Cozy Corner", guild: GUILD, chosen: false }],
-      [{ kind: "made-up", chosen: false }, { madeUp: true }],
-      [{ kind: "made-up", chosen: false, problem: "Discord couldn't read Cozy Corner" }, { madeUp: true, problem: "Discord couldn't read Cozy Corner" }],
+      [source, { copies: "Cozy Corner", guild: GUILD, chosen: false, next: "Say once which server the test channel copies. Name its channels and roles only from read_test_server, by id." }],
+      [{ kind: "made-up", chosen: false }, { madeUp: true, next: "A bot for one server: pick_test_server once, before writing code." }],
+      [{ kind: "made-up", chosen: false, problem: "Discord couldn't read Cozy Corner" }, { madeUp: true, problem: "Discord couldn't read Cozy Corner", next: "A bot for one server: pick_test_server once, before writing code." }],
       [{ kind: "made-up", chosen: true }, { madeUp: true, chosen: true }],
     ];
     for (const [from, expected] of cases) {
@@ -188,9 +188,9 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
     }
     const created = await call("create_bot", { name: "copied", description: "Has a test server" }, { key: "create-copy" });
     assert.equal(created.error, false, created.value);
-    assert.deepEqual(created.value.testServer, { madeUp: true });
+    assert.deepEqual(created.value.testServer, { madeUp: true, next: "A bot for one server: pick_test_server once, before writing code." });
     copies.sources.set(created.value.bot.id, source);
-    assert.deepEqual((await call("create_bot", { name: "copied", description: "Has a test server" }, { key: "create-copy" })).value.testServer, { copies: "Cozy Corner", guild: GUILD, chosen: false });
+    assert.deepEqual((await call("create_bot", { name: "copied", description: "Has a test server" }, { key: "create-copy" })).value.testServer, { copies: "Cozy Corner", guild: GUILD, chosen: false, next: "Say once which server the test channel copies. Name its channels and roles only from read_test_server, by id." });
     const logged = t.mock.method(console, "error", () => {});
     copies.sourceError = new Error("Copy lookup failed");
     try {
