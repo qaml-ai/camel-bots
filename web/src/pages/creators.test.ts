@@ -34,10 +34,10 @@ test("the offer has the numbers, how it works, ideas and the form", () => {
   expect(page).toContain('value="ROWAN"');
 });
 
-test("nothing is offered to someone who hasn't used it a few days, or when it's off", () => {
-  expect(html({ ...base, status: "locked" })).toContain(copy.locked);
-  expect(html({ ...base, status: "locked" })).not.toContain(copy.form.sponsored);
+test("someone sent to the page before the offer shows can still apply; nobody can while it's off", () => {
+  expect(html({ ...base, status: "locked" })).toContain(copy.form.sponsored);
   expect(html({ ...base, enabled: false })).toContain(copy.closed);
+  expect(html({ ...base, enabled: false })).not.toContain(copy.form.sponsored);
 });
 
 test("declined says why, and they can apply again with their profile and code kept but not the old video", () => {

@@ -76,7 +76,6 @@ test("offer needs a published bot and three active days; coverage hides it", asy
   const f = await fixture();
   const user = await person({ days: 2, live: true });
   assert.equal((await f.service.status(user)).status, "locked");
-  await expectError(f.service.apply(user, input), "not_eligible", 403);
   await db.query("insert into user_days(owner,day) values($1,$2)", [user, new Date(START.getTime() - 2 * DAY)]);
   const offered = await f.service.status(user);
   assert.equal(offered.status, "offer"); assert.equal(offered.activeDays, 3); assert.equal(offered.dailyCredits, CREATOR_DAILY_CREDITS);
@@ -85,6 +84,15 @@ test("offer needs a published bot and three active days; coverage hides it", asy
   assert.equal((await off.status(user)).enabled, false); assert.equal((await off.status(user)).status, "locked");
   const team = new Creators({ ...f.service.options, mode: "team", team: [f.user] });
   assert.equal(team.covered(user), false); assert.equal(team.covered(f.user), true); assert.equal(team.covered("pw_test"), true);
+  await expectError(team.apply(user, input), "not_eligible", 403);
+});
+
+test("the offer is a soft limit: someone sent to the page on their first day, with no bot, can apply", async () => {
+  const f = await fixture();
+  const user = await person({ days: 1 });
+  assert.equal((await f.service.status(user)).status, "locked");
+  assert.equal((await f.service.apply(user, input)).status, "pending");
+  assert.deepEqual(f.applied, [user]);
 });
 
 test("code checks normalize available codes and ignore the person's own pending or declined code", async () => {

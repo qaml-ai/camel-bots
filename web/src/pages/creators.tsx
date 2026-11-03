@@ -12,8 +12,8 @@ import { REFERRAL_TERMS_URL } from "@/lib/legal";
 import { CREATORS, CREATOR_PLATFORMS, CREATOR_PLATFORM_NAMES, DECLINE_WORDS, creatorProfile, type CreatorPlatform, type DeclineReason } from "@shared/creators";
 
 /**
- * The creator program (docs/creators.md): what it is and the form, for someone who can apply; then their application, or
- * their code, numbers and date. Everything else about it is one line somewhere else that leads here.
+ * The creator program (docs/creators.md): what it is and the form, for anyone who opens it; then their application, or
+ * their code, numbers and date. Everything else about it is one line somewhere else that leads here, once they qualify.
  */
 export function CreatorsPage() {
   const words = useCreatorCopy();
@@ -28,7 +28,6 @@ export function CreatorsView({ creator }: { creator: CreatorMe }) {
   const { t, date } = useI18n();
   if (!creator.enabled) return <main className="p-6">{words.closed}</main>;
   const { status } = creator;
-  if (status === "locked") return <main className="p-6">{words.locked}</main>;
   if (status === "removed") return <Page title={words.removed.title} lead={words.removed.line} />;
   if (status === "pending") return <Pending creator={creator} />;
   if (status === "approved" || status === "ended") {
