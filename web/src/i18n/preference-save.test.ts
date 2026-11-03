@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { trackLanguageSave, waitForLanguageSave } from "./preference-save";
+import { holdLanguageSelection, trackLanguageSave, waitForLanguageSave } from "./preference-save";
 
 it("holds a builder submission until the latest queued language is saved", async () => {
   let finishFirst!: () => void;
@@ -23,4 +23,19 @@ it("does not start a turn with the old language when saving failed, and allows a
   await expect(waitForLanguageSave()).rejects.toBe(failure);
   trackLanguageSave(Promise.resolve());
   await expect(waitForLanguageSave()).resolves.toBeUndefined();
+});
+
+
+it("blocks immediately when a picker catalog starts loading, before the API save begins", async () => {
+  holdLanguageSelection();
+  let sent = false;
+  const send = waitForLanguageSave().then(() => { sent = true; });
+  await Promise.resolve();
+  expect(sent).toBe(false);
+  holdLanguageSelection(); // A newer choice replaces a slow catalog.
+  await Promise.resolve();
+  expect(sent).toBe(false);
+  trackLanguageSave(Promise.resolve());
+  await send;
+  expect(sent).toBe(true);
 });

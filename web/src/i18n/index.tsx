@@ -1,3 +1,4 @@
+import { holdLanguageSelection } from "./preference-save";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export const locales = ["en", "es", "pt-BR", "fr", "de", "ja", "hi"] as const;
@@ -93,6 +94,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     setInitialized(true);
   };
   const changeLocale = (next: Locale, explicit: boolean) => {
+    if (explicit) holdLanguageSelection();
     const version = ++selection.current;
     void loadCatalog(next).then(loaded => {
       if (version !== selection.current) return;

@@ -22,12 +22,16 @@ export function AccountLanguage({ children }: { children: ReactNode }) {
     onError: error => { toast.error(errorText(error)); },
   });
   useEffect(() => {
-    if (!me) return;
+    if (!me) {
+      if (me === null) trackLanguageSave(Promise.resolve());
+      return;
+    }
     if (requestedLocale) {
       const key = `${me.id}:${requestedLocale}:${preferenceRevision}`;
       if (attempted.current === key) return;
       attempted.current = key;
       if (me.preferredLocale !== requestedLocale || save.isPending) trackLanguageSave(save.mutateAsync(requestedLocale));
+      else trackLanguageSave(Promise.resolve());
     } else {
       const preferred = validLocale(me.preferredLocale);
       if (preferred && preferred !== locale) accountLocale(preferred);
