@@ -123,6 +123,16 @@ export interface Events {
   "sessions:started": { guild: string; n: number; host: string };
   "sessions:ended": { guild: string; n: number };
   "erlc:status": { guild: string };
+
+  // streams (streams.md 8): a live alert went up, a new video was posted, a live alert ended. `key`: the channel's
+  // login or id; `member`: the linked member for members' channels, else null.
+  "streams:live": {
+    guild: string; channel: string; message: string; platform: "twitch";
+    streamer: { key: string; name: string; url: string }; member: string | null; title: string | null; game: string | null;
+    list: "server" | "members";
+  };
+  "streams:video": { guild: string; channel: string; message: string; streamer: { key: string; name: string; url: string }; title: string; url: string; short: boolean };
+  "streams:ended": { guild: string; platform: "twitch"; streamer: { key: string; name: string; url: string }; member: string | null; ms: number };
 }
 
 /** What a listener may answer, for the events that ask (`emit` gives the answers back, in compose order). */

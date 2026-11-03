@@ -135,11 +135,11 @@ export default defineModule({
 
   // What other modules read (core.module("streams")): welcome's 🔔 Pings preset may offer the ping roles.
   api: (ctx, core) => ({
-    pingRoles: async guild => {
+    pingRoles: async (guild: string) => {
       const role = (await core.settings(guild)).pingRole;
       return [...new Set([...(role ? [role] : []), ...await channelPingRoles(ctx, guild)])];
     },
-    liveNow: async guild => (await serverRows(ctx, guild)).filter(row => row.live && row.state === "on").map(row => ({
+    liveNow: async (guild: string) => (await serverRows(ctx, guild)).filter(row => row.live && row.state === "on").map(row => ({
       name: row.name, platform: row.platform, url: row.url, title: row.title, game: row.game, startedAt: row.started_at ?? 0, member: row.member_id,
     })),
   }),
