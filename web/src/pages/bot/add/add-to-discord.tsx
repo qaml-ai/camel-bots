@@ -265,7 +265,7 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
               // Which server it went to, with its picture: two servers can have near-identical names.
               <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-success/30 bg-success/10 px-3 py-2.5 text-sm">
                 <GuildIcon guild={guild} className="size-9" />
-                <span className="grid min-w-0 flex-1">
+                <span className="grid min-w-32 flex-1">
                   <span className="text-xs text-muted-foreground">{appName}  <T source={"is in"} /></span>
                   <strong className="truncate text-dc-strong">{guild.name}</strong>
                 </span>
