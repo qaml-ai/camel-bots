@@ -16,7 +16,7 @@ import { Builds, BundleError, bundleBot, runEvent, V8Exec, type CodeExecutor } f
 import { BUNDLE_LIMITS } from "../src/runtime/build.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
-import type { AgentSendOptions, BotEvent, BotHost, BotManifest, BotVersion, CommandPermission, DecisionItem, EventOutcome, FetchedMessage, FetchOptions, HandlerName, Json, RobloxHost, SqlRow, SqlValue } from "../src/types.ts";
+import type { AgentSendOptions, BotEvent, BotHost, BotManifest, BotVersion, CommandPermission, DecisionItem, EventOutcome, Feeds, FetchedMessage, FetchOptions, HandlerName, Json, RobloxHost, SqlRow, SqlValue, TwitchHost } from "../src/types.ts";
 
 export const BOT = "btemplatetest0001";
 /** Snowflake-shaped ids: two servers, their channels, three people. */
@@ -217,10 +217,13 @@ export class TemplateRig {
   /** What fetchMessages reads back from a channel or thread, oldest first (a ticket's messages, say). */
   readonly history = new Map<string, FetchedMessage[]>();
   /**
-   * ctx.roblox, when a test answers Roblox itself (tests/templates-roblox-rig.ts makes one): every ctx.roblox call goes
-   * to it, never to roblox.com. Undefined: this server has no Roblox, and ctx.roblox throws as live where it isn't set up.
+   * Roblox, Twitch and feeds: a test sets one, and every call goes to it instead of the platform (the fakes are
+   * tests/templates-roblox-rig.ts and tests/templates-streams-rig.ts). Unset, the module's ctx call throws, as live does
+   * where that platform isn't set up for the bot.
    */
   roblox?: RobloxHost;
+  twitchApi?: TwitchHost;
+  feedsApi?: Feeds;
   /** The bot's secrets by name (ctx.secrets holds a stand-in for each): empty, so a module that reads one sees none. */
   readonly secrets = new Set<string>();
   /** Every ctx.fetch the bot made, in order: what it asked, so a test can see it never reached the network. */
@@ -325,7 +328,7 @@ export class TemplateRig {
   }
 
   /** A click or form submit: Ada has every permission, Bo/Cy none; explicit `permissions: undefined` omits the field. */
-  click(customId: string, options: { messageId?: string; values?: string[]; modal?: string; fields?: Record<string, string>; guild?: string; channel?: string; user?: Person; permissions?: CommandPermission[] } = {}): Promise<Run> {
+  click(customId: string, options: { messageId?: string; values?: string[]; modal?: string; fields?: Record<string, string>; selected?: Record<string, string[]>; guild?: string; channel?: string; user?: Person; permissions?: CommandPermission[] } = {}): Promise<Run> {
     const user = options.user ?? { id: IDS.ada, name: "Ada" };
     const permissions = Object.hasOwn(options, "permissions") ? options.permissions
       : interactionPermissions(String(permissionBits(user.id === OWNER ? ["administrator"] : [])));
@@ -334,6 +337,7 @@ export class TemplateRig {
       ...(permissions !== undefined ? { permissions } : {}),
       customId, interaction: { id: this.id(), token: "rig" }, ...(options.messageId ? { message: { id: options.messageId } } : {}),
       ...(options.values ? { values: options.values } : {}), ...(options.modal ? { modal: options.modal } : {}), ...(options.fields ? { fields: options.fields } : {}),
+      ...(options.selected ? { selected: options.selected } : {}),
     } as BotEvent);
   }
 
@@ -397,21 +401,24 @@ export class TemplateRig {
     } as BotEvent);
   }
 
-  /** A Twitch channel the bot hears going live (with a made-up stream) or offline (its `twitch` handler). */
-  twitch(action: "online" | "offline", login: string, stream: { title?: string; game?: string; type?: string } = {}): Promise<Run> {
+  /**
+   * A Twitch channel the bot hears going live or offline (its `twitch` handler): the stream's `id` and `startedAt` as
+   * Twitch gives them (the same id twice is one stream), its title, game and type when Twitch had them.
+   */
+  twitch(action: "online" | "offline", login: string, stream: { id?: string; startedAt?: number; name?: string; title?: string; game?: string; type?: string; avatar?: string } = {}): Promise<Run> {
     const now = Date.now();
     return this.run({
       kind: "twitch", bot: BOT, at: now, guild: null, channel: null, user: null, action,
-      streamer: { id: `tw-${login}`, login, name: login, url: `https://www.twitch.tv/${login}` },
-      ...(action === "online" ? { stream: { id: `st-${login}-${now}`, type: stream.type ?? "live", startedAt: now, thumbnail: `https://static-cdn.jtvnw.net/previews-ttv/live_user_${login}-1280x720.jpg`, ...(stream.title ? { title: stream.title } : {}), ...(stream.game ? { game: stream.game } : {}) } } : {}),
+      streamer: { id: `tw-${login}`, login, name: stream.name ?? login, url: `https://www.twitch.tv/${login}`, ...(stream.avatar ? { avatar: stream.avatar } : {}) },
+      ...(action === "online" ? { stream: { id: stream.id ?? `st-${login}-${now}`, type: stream.type ?? "live", startedAt: stream.startedAt ?? now, thumbnail: `https://static-cdn.jtvnw.net/previews-ttv/live_user_${login}-1280x720.jpg`, ...(stream.title ? { title: stream.title } : {}), ...(stream.game ? { game: stream.game } : {}) } } : {}),
     } as BotEvent);
   }
 
-  /** A new item in a feed the bot watches (its `feed` handler). */
-  feed(url: string, item: { title: string; link: string; id?: string; summary?: string; image?: string }, name?: string): Promise<Run> {
+  /** A new item in a feed the bot watches (its `feed` handler): `published` as the feed gave it (ISO-8601), an author's name. */
+  feed(url: string, item: { title: string; link: string; id?: string; summary?: string; image?: string; published?: string; author?: string | null }, name?: string): Promise<Run> {
     return this.run({
       kind: "feed", bot: BOT, at: Date.now(), guild: null, channel: null, user: null, feed: { url, ...(name ? { name } : {}) },
-      item: { id: item.id ?? item.link, title: item.title, link: item.link, published: new Date().toISOString(), author: null, summary: item.summary ?? "", ...(item.image ? { image: item.image } : {}) },
+      item: { id: item.id ?? item.link, title: item.title, link: item.link, published: item.published ?? new Date().toISOString(), author: item.author ?? null, summary: item.summary ?? "", ...(item.image ? { image: item.image } : {}) },
     } as BotEvent);
   }
 
@@ -540,6 +547,8 @@ export class TemplateRig {
       // Nothing here reaches the network: a fetch answers 404, and is kept for a test to read (`fetches`).
       fetch: async (url, init) => { this.fetches.push({ url, method: init?.method ?? "GET" }); return { status: 404, headers: {}, body: "" }; },
       ...(this.roblox ? { roblox: this.roblox } : {}),
+      ...(this.twitchApi ? { twitch: this.twitchApi } : {}),
+      ...(this.feedsApi ? { feeds: this.feedsApi } : {}),
       secrets: {
         names: async () => [...this.secrets],
         values: async names => Object.fromEntries(names.filter(name => this.secrets.has(name)).map(name => [name, `value of ${name}`])),
