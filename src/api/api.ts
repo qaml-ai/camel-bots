@@ -268,15 +268,18 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     for (const cookie of set) if (cookie) response.headers.append("set-cookie", cookie);
     return response;
   };
-  /** Record an eligible page's assignment once sign-in has finished. */
-  const templateLocation = async (owner: string, path: string): Promise<string> => {
+  /**
+   * Record an eligible page's assignment once sign-in has finished. `lang`: the page's language (camelai.com's translated
+   * pages add it), kept on the start's address for the web app.
+   */
+  const templateLocation = async (owner: string, path: string, lang?: string | null): Promise<string> => {
     const url = new URL(path, origin);
     const starts = config.templateStarts;
     const link = url.pathname === "/new" ? starts?.link(url.searchParams) : null;
     const arm = starts?.arm(owner);
     if (!starts || !link || !arm) return path;
     const id = await starts.add(owner, link.slug, link.picks, arm);
-    return arm === "template" ? `/new?start=${id}` : path;
+    return arm === "template" ? `/new?start=${id}${lang && /^[a-z]{2}(?:-[A-Z]{2})?$/.test(lang) ? `&lang=${lang}` : ""}` : path;
   };
   /** A sign-in done (the callback's, or a held one finished): signed in, to the idea's new bot, its `next`, or home. */
   const signedInto = async (signed: SignedIn, status: 302 | 303, set: Array<string | null>) => {
@@ -669,7 +672,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const prompt = cleanIdea(url.searchParams.get("prompt")), ref = cleanRef(url.searchParams.get("ref")), start = startPath(url.searchParams);
     console.log(JSON.stringify({ type: "idea_link", ref, prompt: prompt !== null, session: context.session ? "user" : "none", ...(start !== "/new" ? { start } : {}) }));
     if (!context.session) return signin(request, start, prompt || ref ? { prompt, ref } : undefined);
-    return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}` : await templateLocation(context.session.user.id, start));
+    return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}` : await templateLocation(context.session.user.id, start, url.searchParams.get("lang")));
   });
   /**
    * A tip's email (src/ops/first-user-notices.ts): Stop these tips, by its signed link, with no sign-in. Its GET only
@@ -1397,7 +1400,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
           const session = await auth.session(request);
           if (!session) return signin(request, startPath(url.searchParams));
           const arm = starts.arm(session.user.id);
-          if (arm === "template") return redirect(await templateLocation(session.user.id, startPath(url.searchParams)));
+          if (arm === "template") return redirect(await templateLocation(session.user.id, startPath(url.searchParams), url.searchParams.get("lang")));
           if (arm === "control") await starts.land(session.user.id, link.slug, link.picks);
           return null;
         }

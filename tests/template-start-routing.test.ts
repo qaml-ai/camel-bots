@@ -37,6 +37,17 @@ function rig(mode: TemplateStartsMode) {
   return { rows, user: (id: string | null) => { user = id; }, get: (path: string) => handle(new Request(`https://bots.example${path}`)) };
 }
 
+test("a translated page's language stays on the start's address, when it is one", async () => {
+  for (const [lang, location] of [["pt-BR", "/new?start=start0&lang=pt-BR"], ["es", "/new?start=start0&lang=es"], ["<es>", "/new?start=start0"]] as const) {
+    for (const ref of ["&ref=seo", ""]) {
+      const r = rig("on");
+      r.user(template);
+      const response = await r.get(`/new?for=dnd${ref}&lang=${encodeURIComponent(lang)}`);
+      assert.equal(response?.headers.get("location"), location);
+    }
+  }
+});
+
 for (const mode of ["off", "team", "ab", "on"] as const) for (const owner of [template, control]) {
   test(`/new routes ${mode}, ${templateStartArm(owner)}, directly and through sign-in`, async () => {
     const expected = mode === "off" || mode === "team" && owner !== template ? null : mode === "ab" ? templateStartArm(owner) : "template";
