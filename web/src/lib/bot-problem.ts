@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import type { Bot } from "@/api/types";
 
 /**
@@ -42,7 +43,7 @@ export function botProblem(bot: Pick<Bot, "status" | "app" | "bindings"> & Parti
 /** The channels of a `not_added` problem, as a notice names them: `#name`, or "a channel" for one the app can't see. */
 export function notAddedNames(channels: Array<{ name: string | null }>): string {
   const named = [...new Set(channels.map((channel) => (channel.name ? `#${channel.name}` : "a channel")))];
-  return named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named[0]!;
+  return named.length > 1 ? translateText("{value1} and {value2}", { value1: String(named.slice(0, -1).join(", ")), value2: String(named.at(-1)) }) : named[0]!;
 }
 
 /** A token Discord stopped taking within this many minutes of being added: reset again, or posted somewhere public. */
@@ -51,8 +52,8 @@ export const SOON_MINUTES = 60;
 /** What to say about a token Discord stopped taking `minutes` after it was added, when that was soon: why, and the steps. */
 export function tokenResetSoon(app: string, minutes: number | undefined): string | null {
   if (minutes === undefined || minutes > SOON_MINUTES) return null;
-  const when = minutes < 1 ? "right after" : minutes === 1 ? "a minute after" : `${minutes} minutes after`;
-  return `Discord stopped accepting ${app}'s token ${when} you added it. That happens when Reset Token is clicked again, or the token is pasted somewhere Discord scans (a Discord message, GitHub). On its Bot page, click Reset Token once, copy the token, and paste it here. Then keep it private.`;
+  const when = minutes < 1 ? "right after" : minutes === 1 ? "a minute after" : translateText("{value1} minutes after", { value1: String(minutes) });
+  return translateText("Discord stopped accepting {value1}'s token {value2} you added it. That happens when Reset Token is clicked again, or the token is pasted somewhere Discord scans (a Discord message, GitHub). On its Bot page, click Reset Token once, copy the token, and paste it here. Then keep it private.", { value1: String(app), value2: String(when) });
 }
 
 /** How long to keep asking Discord for a server after its add page was opened: it may have been closed or cancelled. */

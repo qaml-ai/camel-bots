@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveLocale } from "@/i18n";
+import { formatMessage, resolveLocale } from "@/i18n";
 
 describe("locale selection", () => {
   it("uses an explicit URL locale before the saved preference", () => {
@@ -17,5 +17,14 @@ describe("locale selection", () => {
   it("defaults to English for unsupported languages without inferring from region", () => {
     expect(resolveLocale(null, null, ["en-GB"])).toBe("en");
     expect(resolveLocale(null, null, ["IN"])).toBe("en");
+  });
+});
+
+describe("translated messages", () => {
+  it("lets translators reorder named values and preserves user text literally", () => {
+    expect(formatMessage("Create {name}", { name: "$& <Mochi>" }, { "Create {name}": "{name} को बनाएँ" })).toBe("$& <Mochi> को बनाएँ");
+  });
+  it("falls back to the source and keeps unknown placeholders intact", () => {
+    expect(formatMessage("Version {version}: {name}", { version: 7 })).toBe("Version 7: {name}");
   });
 });

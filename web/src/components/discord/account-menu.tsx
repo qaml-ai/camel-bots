@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { REFERRAL_COPY as referralCopy } from "@shared/referral-copy";
 import { referralNotice } from "@/lib/referral-notice";
 import { Link } from "@tanstack/react-router";
@@ -30,6 +32,7 @@ const initial = "text-[0.42em] font-bold text-white";
  * policy and terms (new tabs). It opens beside the rail, from the avatar up.
  */
 export function AccountMenu({ me }: { me: Me }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { locale } = useI18n();
   const signOut = useSignOut();
   const update = useUpdateMe();
@@ -48,7 +51,7 @@ export function AccountMenu({ me }: { me: Me }) {
       <DropdownMenu>
         <DropdownMenuTrigger
           ref={avatar}
-          aria-label={`${me.name}: your account`}
+          aria-label={translateMessage("{value1}: your account", { value1: me.name })}
           className="rounded-full transition-shadow hover:ring-2 hover:ring-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:ring-2 data-[state=open]:ring-input"
         >
           <UserAvatar me={me} className="size-9 text-[36px]" initialClassName={initial} />
@@ -85,7 +88,7 @@ export function AccountMenu({ me }: { me: Me }) {
                  <T source={"Email ·"} /> <span className="wrap-anywhere text-muted-foreground">{me.email.address}</span>
               </span>
             ) : (
-              "Add email"
+              translateMessage("Add email")
             )}
           </DropdownMenuItem>
           <DropdownMenuCheckboxItem
@@ -93,19 +96,19 @@ export function AccountMenu({ me }: { me: Me }) {
             disabled={update.isPending}
             // Stays open: what changed shows on the item.
             onSelect={(event) => event.preventDefault()}
-            onCheckedChange={(checked) => update.mutate({ notifyOffline: checked }, { onError: () => toast.error("Couldn't change that. Try again.") })}
+            onCheckedChange={(checked) => update.mutate({ notifyOffline: checked }, { onError: () => toast.error(translateText("Couldn't change that. Try again.")) })}
             className="items-start"
           >
             <span className="grid min-w-0">
               <span><T source={"Tell me when a bot has a problem"} /></span>
-              <span className="text-xs break-words text-muted-foreground">{me.email ? `A DM from camelBot, and an email to ${me.email.address}` : "A DM from camelBot"}</span>
+              <span className="text-xs break-words text-muted-foreground">{me.email ? translateMessage("A DM from camelBot, and an email to {value1}", { value1: me.email.address }) : translateMessage("A DM from camelBot")}</span>
             </span>
           </DropdownMenuCheckboxItem>
           <DropdownMenuCheckboxItem
             checked={tips}
             disabled={update.isPending}
             onSelect={(event) => event.preventDefault()}
-            onCheckedChange={(checked) => update.mutate({ notifyTips: checked }, { onError: () => toast.error("Couldn't change that. Try again.") })}
+            onCheckedChange={(checked) => update.mutate({ notifyTips: checked }, { onError: () => toast.error(translateText("Couldn't change that. Try again.")) })}
             className="items-start"
           >
             <span className="grid min-w-0">
@@ -115,7 +118,7 @@ export function AccountMenu({ me }: { me: Me }) {
           </DropdownMenuCheckboxItem>
           {referrals?.enabled ? <DropdownMenuCheckboxItem checked={me.notifyReferrals ?? true} disabled={update.isPending}
             onSelect={event => event.preventDefault()}
-            onCheckedChange={checked => update.mutate({ notifyReferrals: checked }, { onError: () => toast.error("Couldn't change that. Try again.") })}>
+            onCheckedChange={checked => update.mutate({ notifyReferrals: checked }, { onError: () => toast.error(translateText("Couldn't change that. Try again.")) })}>
             <span className="grid min-w-0"><span>{referralCopy.updates}</span><span className="text-xs break-words text-muted-foreground">{referralCopy.updatesHelp}</span></span>
           </DropdownMenuCheckboxItem> : null}
           <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />

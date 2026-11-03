@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, Loader2, Lock, Plus } from "lucide-react";
 import { useEffect, useId, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -44,7 +46,7 @@ function movedAnyway(error: unknown): { retry: boolean } | null {
  */
 function incompleteText(error: unknown): string {
   const said = switchError(error).replace(/([^.])$/, "$1.");
-  return error instanceof ApiError && error.code === "manifest_invalid" ? `${said} Ask camel-builder to fix its commands.` : said;
+  return error instanceof ApiError && error.code === "manifest_invalid" ? translateText("{value1} Ask camel-builder to fix its commands.", { value1: String(said) }) : said;
 }
 
 /**
@@ -57,16 +59,16 @@ function switchNotes(from: Bot["app"], to: DiscordApp | null, hasLook: boolean, 
   const was = from?.name ?? camelBot;
   if (!from && to)
     return hasLook
-      ? [`Replies come from ${to.name}, with its name and picture everywhere, DMs too.`, "Its look in Discord stays saved: switch back to Camel's app and it's used again."]
-      : [`Replies come from ${to.name} instead of ${camelBot}, everywhere, DMs too.`];
+      ? [translateText("Replies come from {value1}, with its name and picture everywhere, DMs too.", { value1: String(to.name) }), "Its look in Discord stays saved: switch back to Camel's app and it's used again."]
+      : [translateText("Replies come from {value1} instead of {value2}, everywhere, DMs too.", { value1: String(to.name), value2: String(camelBot) })];
   if (from && !to)
     return [
-      hasLook ? `Replies come from ${camelBot} instead of ${was}, with its saved look in its servers. DMs show ${camelBot}.` : `Replies come from ${camelBot} instead of ${was}.`,
+      hasLook ? translateText("Replies come from {value1} instead of {value2}, with its saved look in its servers. DMs show {value3}.", { value1: String(camelBot), value2: String(was), value3: String(camelBot) }) : translateText("Replies come from {value1} instead of {value2}.", { value1: String(camelBot), value2: String(was) }),
       ...(hasLook ? [] : ["You can give it its own look in its servers in Settings, under Look in Discord."]),
       "Other people can't add it to their servers anymore: only you can.",
       "In a server with other Camel bots, they all show one look: the first one added there with a look of its own.",
     ];
-  return [`Replies come from ${to?.name ?? camelBot} instead of ${was}.`];
+  return [translateText("Replies come from {value1} instead of {value2}.", { value1: String(to?.name ?? camelBot), value2: String(was) })];
 }
 
 const CAMEL = "camel";
@@ -90,6 +92,7 @@ export function SwitchAppDialog({ bot, open, onOpenChange }: { bot: Bot; open: b
 }
 
 function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
   const apps = useApps();
@@ -210,7 +213,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
     const app = await api.connectApp(token);
     storeApp(client, app);
     void client.invalidateQueries({ queryKey: keys.apps, exact: true });
-    toast.success(`${app.name} is connected`);
+    toast.success(translateText("{value1} is connected", { value1: String(app.name) }));
     const free = (!app.botId || app.botId === bot.id) && app.status === "ready";
     if (app.id === current || !free) {
       // Already this bot's, or running another bot: it's in the list, with what it's doing.
@@ -238,7 +241,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         id: CAMEL,
         picture: <CamelAvatar className="size-10" />,
         name: <><T source={"Camel's app"} /></>,
-        sub: `Custom name and picture in your servers. Commands like ${commandText({ name: bot.name, app: null }, cmd)}.`,
+        sub: translateText("Custom name and picture in your servers. Commands like {value1}.", { value1: String(commandText({ name: bot.name, app: null }, cmd)) }),
         pickable: true,
         app: null as DiscordApp | null,
       },
@@ -246,16 +249,16 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         const user = usedBy(app);
         const sub =
           app.status === "deleted"
-            ? `Deleted on Discord, so it can't be used again${user ? ` (${user.id === bot.id ? "this bot's" : `your ${user.name} bot's`} app)` : ""}. Removing it frees its place.`
+            ? translateText("Deleted on Discord, so it can't be used again{value1}. Removing it frees its place.", { value1: String((user ? translateText(" ({value1} app)", { value1: String((user.id === bot.id ? translateText("this bot's") : translateText("your {value1} bot's", { value1: String(user.name) }))) }) : "")) })
             : user?.id === bot.id
-            ? `Your own app, used by this bot. Replies as ${app.name} everywhere, DMs too. Commands like /${cmd}.`
+            ? translateText("Your own app, used by this bot. Replies as {value1} everywhere, DMs too. Commands like /{value2}.", { value1: String(app.name), value2: String(cmd) })
             : user
-              ? `Your own app, used by your ${user.name} bot. One app runs one bot.`
+              ? translateText("Your own app, used by your {value1} bot. One app runs one bot.", { value1: String(user.name) })
               : app.status === "needs_token"
                 ? "Your own app, not used by a bot. Discord stopped accepting its token, the key Discord gives you for your app. Paste a new one to use it."
                 : app.status === "disabled"
                   ? "Your own app, not used by a bot. It's turned off right now."
-                  : `Your own app, not used by a bot. Replies as ${app.name} everywhere, DMs too. Commands like /${cmd}.`;
+                  : translateText("Your own app, not used by a bot. Replies as {value1} everywhere, DMs too. Commands like /{value2}.", { value1: String(app.name), value2: String(cmd) });
         return {
           id: app.id,
           picture: <BotPicture picture={app.avatarUrl} emoji={app.name.slice(0, 1).toUpperCase()} className="size-10 text-[32px]" />,
@@ -281,10 +284,10 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
               ),
               name: <><T source={"Connect your own app"} /></>,
               sub: !full
-                ? `Custom name and picture everywhere, DMs too, and its own commands. You make it in Discord (about 5 minutes). ${counted} of ${MAX_APPS} apps connected.`
+                ? translateText("Custom name and picture everywhere, DMs too, and its own commands. You make it in Discord (about 5 minutes). {value1} of {value2} apps connected.", { value1: String(counted), value2: String(MAX_APPS) })
                 : all.some((app) => !usedBy(app))
-                  ? `You have ${MAX_APPS} of ${MAX_APPS} apps, the most one account can have. Disconnect one you don't use first.`
-                  : `You have ${MAX_APPS} of ${MAX_APPS} apps, the most one account can have.`,
+                  ? translateText("You have {value1} of {value2} apps, the most one account can have. Disconnect one you don't use first.", { value1: String(MAX_APPS), value2: String(MAX_APPS) })
+                  : translateText("You have {value1} of {value2} apps, the most one account can have.", { value1: String(MAX_APPS), value2: String(MAX_APPS) }),
               pickable: !full,
               app: null,
             },
@@ -353,7 +356,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                          <T source={"Discord's developer site"} /> <ExternalLink aria-hidden className="ml-0.5 inline size-3 align-[-1px]" />
                         <span className="sr-only">  <T source={"(opens in a new tab)"} /></span>
                       </a>{" "}
-                       <T source={"(click New Application), then paste its token here."} />{tokenSaid ? "" : " A token is the key Discord gives you for your app."}
+                       <T source={"(click New Application), then paste its token here."} />{tokenSaid ? "" : translateMessage(" A token is the key Discord gives you for your app.")}
                     </p>
                     <TokenField submitLabel="Connect" autoFocus={grab} onToken={connect} />
                   </div>
@@ -367,7 +370,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                   </div>
                 ) : null}
                 {unused && confirming === unused.id ? (
-                  <div role="group" aria-label={`Disconnect ${unused.name}?`} className="grid gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
+                  <div role="group" aria-label={translateMessage("Disconnect {value1}?", { value1: unused.name })} className="grid gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
                     <p id={question}>
                       <strong className="text-dc-strong"><T source={"Disconnect"} /> {unused.name}  <T source={"from Camel?"} /></strong>  <T source={"Its commands are cleared. You can connect it again with its token."} /> </p>
                     {disconnect.isError ? <p role="alert" className="text-[13px] text-dc-red-text">{errorText(disconnect.error)}</p> : null}
@@ -403,7 +406,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             <p role="alert" className="min-w-[180px] flex-1 text-dc-red-text">
                <T source={"Your Discord apps didn't load."} /> </p>
             <Button variant="grey" className={cn(small, "aria-disabled:opacity-60")} aria-disabled={retryingApps || undefined} onClick={() => !retryingApps && void retryApps()}>
-              {retryingApps ? "Trying again…" : "Try again"}
+              {retryingApps ? translateMessage("Trying again…") : translateMessage("Try again")}
             </Button>
           </div>
         ) : null}
@@ -434,7 +437,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
       <>
         <div ref={lead} tabIndex={-1} className="text-sm outline-none">
           <strong className="text-dc-strong">
-            {stands ? `${was.name} moved to ${target ? target.name : "Camel's app"}, but not everything went through.` : `Switch ${was.name} to ${target ? target.name : "Camel's app"}?`}
+            {stands ? translateMessage("{value1} moved to {value2}, but not everything went through.", { value1: was.name, value2: target ? target.name : "Camel's app" }) : translateMessage("Switch {value1} to {value2}?", { value1: was.name, value2: target ? target.name : "Camel's app" })}
           </strong>
         </div>
         <ul className="grid list-disc gap-2 pl-5 text-sm">
@@ -502,7 +505,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         )}
         {/* Stays focusable while it works (so the focus isn't lost), and says so. */}
         <Button key="go" variant="blurple" size="sm" className="px-3.5 aria-disabled:opacity-70" aria-disabled={move.isPending || undefined} onClick={() => !move.isPending && move.mutate()}>
-          {move.isPending ? "Switching…" : stands ? "Try again" : `Switch to ${target ? target.name : "Camel's app"}`}
+          {move.isPending ? translateMessage("Switching…") : stands ? translateMessage("Try again") : translateMessage("Switch to {value1}", { value1: target ? target.name : "Camel's app" })}
         </Button>
       </>
     );
@@ -519,7 +522,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           ? " Its look on Camel's app stays saved."
           : lookQuery.isFetching
             ? ""
-            : ` Its servers show its saved look again${elsewhere ? `, except in ${elsewhere}` : ""}.`;
+            : translateText(" Its servers show its saved look again{value1}.", { value1: String((elsewhere ? translateText(", except in {value1}", { value1: String(elsewhere) }) : "")) });
     body = (
       <>
         <div
@@ -530,8 +533,8 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           {incomplete ? <p>{incomplete}</p> : null}
           <p>
             {/* The bot by its name, the app by its own, never both in one sentence ("pebble" beside "Pebble"). */}
-            {incomplete ? "" : "Done. "}<T source={"It now uses"} /> {bot.app ? `your own app, ${bot.app.name}` : "Camel's app"}.
-            {before && before.name !== bot.name ? ` The bot is called ${bot.name} now.` : ""}  <T source={"It keeps its channels."} />{lookAfter}
+            {incomplete ? "" : translateMessage("Done. ")}<T source={"It now uses"} /> {bot.app ? translateMessage("your own app, {value1}", { value1: bot.app.name }) : translateMessage("Camel's app")}.
+            {before && before.name !== bot.name ? translateMessage(" The bot is called {value1} now.", { value1: bot.name }) : ""}  <T source={"It keeps its channels."} />{lookAfter}
           </p>
         </div>
         <ServersToAdd bot={bot} />
@@ -592,23 +595,24 @@ function NewToken({ app, autoFocus, onSaved }: { app: DiscordApp; autoFocus: boo
  * there: by you next, or by someone who manages one you don't.
  */
 function KeepsChannels({ bot, target }: { bot: Bot; target: DiscordApp | null }) {
+  const { t: translateMessage } = useMessageTranslation();
   const camel = useCamelBot();
   const missing = (useServers(bot, target?.id ?? null) ?? []).filter((server) => !server.added);
   const name = target ? target.name : camel.name;
   const names = (servers: Server[], joiner: string) => servers.map((server) => server.name).join(joiner);
   const addable = missing.filter((server) => server.canAdd);
   const blocked = missing.filter((server) => !server.canAdd);
-  const until = ` but it won't answer in ${names(missing, " or ")} until ${name} is added there`;
-  const others = blocked.length === 1 ? `${names(blocked, "")} needs someone who manages it to add ${name}` : `${names(blocked, " and ")} need someone who manages them to add ${name}`;
+  const until = translateText(" but it won't answer in {value1} until {value2} is added there", { value1: String(names(missing, " or ")), value2: String(name) });
+  const others = blocked.length === 1 ? translateText("{value1} needs someone who manages it to add {value2}", { value1: String(names(blocked, "")), value2: String(name) }) : translateText("{value1} need someone who manages them to add {value2}", { value1: String(names(blocked, " and ")), value2: String(name) });
   return (
     <li>
       {!missing.length
-        ? "It keeps its channels."
+        ? translateMessage("It keeps its channels.")
         : !blocked.length
-          ? `It keeps its channels,${until}. You'll add it next.`
+          ? translateMessage("It keeps its channels,{value1}. You'll add it next.", { value1: until })
           : !addable.length
-            ? `It keeps its channels,${until}. ${others}.`
-            : `It keeps its channels,${until}. You'll add it to ${names(addable, " and ")} next. ${others}.`}
+            ? translateMessage("It keeps its channels,{value1}. {value2}.", { value1: until, value2: others })
+            : translateMessage("It keeps its channels,{value1}. You'll add it to {value2} next. {value3}.", { value1: until, value2: names(addable, " and "), value3: others })}
     </li>
   );
 }
@@ -638,6 +642,7 @@ function useServers(bot: Bot, appId: string | null, poll = false): Server[] | nu
 
 /** After the switch: the servers its app still needs adding to, each on Discord's page in a new tab. */
 function ServersToAdd({ bot }: { bot: Bot }) {
+  const { t: translateMessage } = useMessageTranslation();
   const appId = bot.app?.id ?? null;
   const [opened, setOpened] = useState(false);
   const servers = useServers(bot, appId, opened);
@@ -666,7 +671,7 @@ function ServersToAdd({ bot }: { bot: Bot }) {
   if (!missing.length && !listed) return <p className="text-sm text-muted-foreground">{name}  <T source={"is already in all its servers."} /></p>;
   return (
     <div className="grid gap-2 text-sm">
-      <p>{missing.length && !addable ? `Someone who manages these servers needs to add ${name} so it can answer there:` : `Add ${name} to these servers so it can answer there:`}</p>
+      <p>{missing.length && !addable ? translateMessage("Someone who manages these servers needs to add {value1} so it can answer there:", { value1: name }) : translateMessage("Add {value1} to these servers so it can answer there:", { value1: name })}</p>
       <ul className="grid gap-1.5">
         {servers.map((server) => {
           const link = links.data?.[ids.indexOf(server.id)];
@@ -700,6 +705,7 @@ function ServersToAdd({ bot }: { bot: Bot }) {
 
 /** After moving off one of the person's apps: it's free now, and can be disconnected right here. */
 function Freed({ app }: { app: Pick<DiscordApp, "id" | "name"> }) {
+  const { t: translateMessage } = useMessageTranslation();
   const client = useQueryClient();
   const [sure, setSure] = useState(false);
   const focus = useConfirmFocus();
@@ -724,7 +730,7 @@ function Freed({ app }: { app: Pick<DiscordApp, "id" | "name"> }) {
       </div>
     );
   return (
-    <div role="group" aria-label={`Disconnect ${app.name}?`} className="grid gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
+    <div role="group" aria-label={translateMessage("Disconnect {value1}?", { value1: app.name })} className="grid gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
       <p id={question}>
         <strong className="text-dc-strong"><T source={"Disconnect"} /> {app.name}  <T source={"from Camel?"} /></strong>  <T source={"Its commands are cleared. You can connect it again with its token."} /> </p>
       {disconnect.isError ? <p role="alert" className="text-[13px] text-dc-red-text">{errorText(disconnect.error)}</p> : null}

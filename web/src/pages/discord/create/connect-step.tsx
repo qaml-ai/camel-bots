@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Info, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -53,6 +55,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
   onClear: () => void;
   onCamel: () => void;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
   const free = apps?.filter((candidate) => candidate.status === "ready" && !candidate.botId) ?? [];
@@ -80,7 +83,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
     const mine = ++round.current;
     const check = await api.checkAppToken(token).catch(setupFailed);
     if (mine !== round.current) return;
-    const runsABot = `${check.name} already runs one of your bots, and one app runs one bot. Use another app, or Camel's app.`;
+    const runsABot = translateText("{value1} already runs one of your bots, and one app runs one bot. Use another app, or Camel's app.", { value1: String(check.name) });
     if (apps?.some((candidate) => candidate.id === check.id && candidate.botId)) throw new Error(runsABot);
     if (check.endpointElsewhere && !(elsewhere?.id === check.id && elsewhere.confirmed)) {
       setElsewhere({ id: check.id, name: check.name, url: check.endpointElsewhere, confirmed: false });
@@ -111,11 +114,11 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
   return (
     <>
       <StepHead title={t("Connect your Discord app")} focus>
-        {found?.before ? `Using ${found.app.name}, which you connected before.` : `You make ${appName} in Discord, then paste its token here. About 5 minutes.`}
+        {found?.before ? translateMessage("Using {value1}, which you connected before.", { value1: found.app.name }) : translateMessage("You make {value1} in Discord, then paste its token here. About 5 minutes.", { value1: appName })}
       </StepHead>
       {full && !found ? (
         <Notice tone="warn">
-           <T source={"You've connected"} /> {MAX_APPS}  <T source={"Discord apps, the most one account can have."} /> {free.length ? "Use one you connected before, or" : "Use"}  <T source={"Camel's app instead. A new token for one of yours that needs it works too. To free one up, open a bot's Settings and click Change next to its Discord app."} /> </Notice>
+           <T source={"You've connected"} /> {MAX_APPS}  <T source={"Discord apps, the most one account can have."} /> {free.length ? translateMessage("Use one you connected before, or") : translateMessage("Use")}  <T source={"Camel's app instead. A new token for one of yours that needs it works too. To free one up, open a bot's Settings and click Change next to its Discord app."} /> </Notice>
       ) : null}
       {!found && free.length > 0 ? (
         <div role="group" aria-label={t("Apps you connected before")} className="flex flex-wrap items-center gap-2 text-sm">
@@ -143,7 +146,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
           <SetupStep n={2} state={found ? "done" : "todo"} title={t("Copy its bot token")}>
             <TokenHelp />
           </SetupStep>
-          <SetupStep n={3} state={found && !found.codeGrant ? "done" : "current"} title={found ? "Checked with Discord" : "Paste it here"} last keepBody>
+          <SetupStep n={3} state={found && !found.codeGrant ? "done" : "current"} title={found ? translateMessage("Checked with Discord") : translateMessage("Paste it here")} last keepBody>
             {found ? (
               <Found found={found} reads={reads} onClear={clear} />
             ) : (
@@ -193,6 +196,7 @@ const CamelInstead = ({ onCamel }: { onCamel: () => void }) => (
 
 /** The app that was found: its picture and name, and only what applies (Code Grant, Message Content). */
 function Found({ found, reads, onClear }: { found: FoundApp; reads: boolean; onClear: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const { app, before, codeGrant } = found;
   // As the checks below change it (an intent switched on).
@@ -248,7 +252,7 @@ function Found({ found, reads, onClear }: { found: FoundApp; reads: boolean; onC
       ) : null}
       <AppChecks app={live} codeGrant={codeGrant} reads={reads} />
       <Button variant="text-link" className="-mx-1.5 h-auto justify-self-start px-1.5 py-0 text-[13px] text-dc-link" onClick={onClear}>
-        {before ? "Use a different app" : "Use a different token"}
+        {before ? translateMessage("Use a different app") : translateMessage("Use a different token")}
       </Button>
     </div>
   );

@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import type { ChatMessage, FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { type BotRef, partBot } from "./current-bot";
 import { NO_ANSWER_MESSAGE, REFUSAL_MESSAGE, providerRefusal } from "./refusal";
@@ -281,7 +282,7 @@ export type ChatCredits = { balance: number | null } | null;
  * What the chat says when camelRun's end-user credit stopped it, with paid credits on.
  */
 export function freeAiUsedMessage(): string {
-  return "camel-builder's AI for today is used up. It comes back at midnight UTC.";
+  return translateText("camel-builder's AI for today is used up. It comes back at midnight UTC.");
 }
 
 /** What the chat says under a turn that failed, but for the provider's safety filter and the person's credit. */

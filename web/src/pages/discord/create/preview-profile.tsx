@@ -21,7 +21,7 @@ export function PreviewProfile({ label, face, name, username, banner, bannerColo
   const { t } = useI18n();
   return (
     <div className="relative mt-2.5 ml-11 w-[min(260px,calc(100%-44px))]">
-      <Tag className="absolute -top-2.5 right-2.5 z-10 bg-[#3c45a5] text-white">{label}</Tag>
+      <Tag className="absolute -top-2.5 right-2.5 z-10 bg-[#3c45a5] text-white">{t(label)}</Tag>
       <ProfileCard
         role="group"
         aria-label={t("Its profile in Discord")}

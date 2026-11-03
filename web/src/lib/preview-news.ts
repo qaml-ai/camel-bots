@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 /**
  * What the server puts before the person's own words in their message to camel-builder (src/api/builder.ts `lead`): the
  * camel team's messages to them (`<team-message id="…">…</team-message>`, src/api/team-messages.ts), bots they deleted on
@@ -73,5 +74,5 @@ function teamNote(id: string, json: string): TeamNote | null {
 /** A team message as the server puts it before a message (src/api/team-messages.ts teamMessageBlock): mock mode's. */
 export function teamMessageBlock(note: TeamNote): string {
   const data = JSON.stringify({ from: "camel team", about: note.report ? { report: note.report.id, summary: note.report.summary } : null, text: note.text }).replace(/</g, "\\u003c");
-  return [`<team-message id="${note.id}">`, "The camel-bots team sent the person this message.", data, "</team-message>"].join("\n");
+  return [translateText("<team-message id=\"{value1}\">", { value1: String(note.id) }), "The camel-bots team sent the person this message.", data, "</team-message>"].join("\n");
 }

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { sourceMessages } from "./i18n-source.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/i18n");
 const locales = ["en", "es", "pt-BR", "fr", "de", "ja", "hi"];
@@ -8,6 +9,12 @@ const english = JSON.parse(fs.readFileSync(path.join(root, "en.json"), "utf8"));
 const sourceKeys = new Set(Object.keys(english));
 const placeholders = (text) => [...text.matchAll(/\{([A-Za-z][A-Za-z0-9_]*)\}/g)].map((match) => match[1]).sort();
 let errors = 0;
+for (const message of sourceMessages(path.join(root, ".."))) {
+  if (!sourceKeys.has(message)) {
+    console.error(`English catalog is missing source message: ${JSON.stringify(message)}`);
+    errors++;
+  }
+}
 
 for (const locale of locales.filter((code) => code !== "en")) {
   const file = path.join(root, `${locale}.json`);
@@ -25,7 +32,7 @@ for (const locale of locales.filter((code) => code !== "en")) {
     continue;
   }
   for (const key of sourceKeys) {
-    if (typeof catalog[key] !== "string") {
+    if (typeof catalog[key] !== "string" || !catalog[key].trim()) {
       console.error(`${locale}: missing string for ${JSON.stringify(key)}`);
       errors++;
     } else if (JSON.stringify(placeholders(catalog[key])) !== JSON.stringify(placeholders(key))) {

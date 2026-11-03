@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, type Bot } from "@/api";
@@ -16,6 +18,7 @@ import { T } from "@/i18n";
  * off (Turn it on). With `settingsOpen`, Message Content is left to Settings' Discord app row, so it shows once.
  */
 export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsOpen?: boolean }) {
+  const { t: translateMessage } = useMessageTranslation();
   const client = useQueryClient();
   const own = bot.app?.status === "ready" ? bot.app : null;
   // Own apps' channels, and any released bot's voice permissions (a voice bot on camel's app too).
@@ -29,7 +32,7 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
     onSuccess: (fresh) => {
       storeBot(client, fresh);
       void client.invalidateQueries({ queryKey: keys.reach(bot.id) });
-      toast.success(`${fresh.name} hears that channel now`);
+      toast.success(translateText("{value1} hears that channel now", { value1: String(fresh.name) }));
     },
     onError: (error) => toast.error(errorText(error)),
   });
@@ -37,7 +40,7 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
     mutationFn: () => api.enableMessageContent(own!.id),
     onSuccess: (fresh) => {
       storeApp(client, fresh);
-      toast.success(`Message Content is on for ${fresh.name}`);
+      toast.success(translateText("Message Content is on for {value1}", { value1: String(fresh.name) }));
     },
     onError: (error) => toast.error(errorText(error)),
   });
@@ -48,7 +51,7 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
     const app = own?.name ?? "camel's app";
     const where = problem.guild.name ?? "one of its servers";
     return (
-      <Notice text={`${app} lacks ${listed(problem.missing)} in ${where}, so ${bot.name} can't ${problem.missing.includes("Connect") ? "join its voice channels" : "talk in its voice channels"}. Someone who manages ${where} grants it on Discord's screen.`}>
+      <Notice text={translateMessage("{value1} lacks {value2} in {value3}, so {value4} can't {value5}. Someone who manages {value6} grants it on Discord's screen.", { value1: app, value2: listed(problem.missing), value3: where, value4: bot.name, value5: problem.missing.includes("Connect") ? "join its voice channels" : "talk in its voice channels", value6: where })}>
         <Button variant="blurple" className={small} asChild>
           <a href={problem.grantUrl} target="_blank" rel="noopener noreferrer">
              <T source={"Grant"} /> {listed(problem.missing)}
@@ -67,8 +70,8 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
     return (
       <Notice
         text={
-          `${sees ? `${own.name}'s role lacks ${listed(problem.missing)} in ${where}, so ${bot.name} can't answer there` : `${own.name}'s role can't see ${where}, so ${bot.name} hears nothing there`}` +
-          ` (its slash commands still work). In Discord, open ${where}'s settings, then Permissions, and allow ${listed(problem.missing)} for ${own.name}.`
+          `${sees ? translateText("{value1}'s role lacks {value2} in {value3}, so {value4} can't answer there", { value1: String(own.name), value2: String(listed(problem.missing)), value3: String(where), value4: String(bot.name) }) : translateText("{value1}'s role can't see {value2}, so {value3} hears nothing there", { value1: String(own.name), value2: String(where), value3: String(bot.name) })}` +
+          translateText(" (its slash commands still work). In Discord, open {value1}'s settings, then Permissions, and allow {value2} for {value3}.", { value1: String(where), value2: String(listed(problem.missing)), value3: String(own.name) })
         }
       >
         <Button variant="grey" className={small} disabled={reach.isFetching} onClick={() => void reach.refetch()}>
@@ -79,7 +82,7 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
   if (problem.kind === "unheard") {
     const where = channelLabel(problem.channel.name);
     return (
-      <Notice text={`You wrote in ${where}, but ${bot.name} isn't added there, so it only hears messages there that mention it.`}>
+      <Notice text={translateMessage("You wrote in {value1}, but {value2} isn't added there, so it only hears messages there that mention it.", { value1: where, value2: bot.name })}>
         <Button variant="blurple" className={small} disabled={add.isPending} onClick={() => add.mutate({ guildId: problem.channel.guildId, id: problem.channel.id })}>
            <T source={"Add to"} /> {where}
         </Button>
@@ -89,7 +92,7 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
   return (
     <Notice
       icon="info"
-      text={`${own.name} can only read messages that mention it, reply to it, or are DMs. Discord's Message Content setting lets it read every message in its channels.`}
+      text={translateMessage("{value1} can only read messages that mention it, reply to it, or are DMs. Discord's Message Content setting lets it read every message in its channels.", { value1: own.name })}
     >
       <Button variant="grey" className={small} disabled={content.isPending} onClick={() => content.mutate()}>
          <T source={"Turn it on"} /> </Button>

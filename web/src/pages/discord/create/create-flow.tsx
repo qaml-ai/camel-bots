@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { CircleHelp, Loader2, X } from "lucide-react";
@@ -119,7 +120,12 @@ export function CreateFlow({ me }: { me: Me }) {
   // The kind of bot the previews show, and the name and picture are suggested for: a start screen's own while the words
   // are still its own, else guessed from the words.
   const kindName = screenKind(screen, draft.words);
-  const kind = KINDS[kindName];
+  const kind = useMemo(() => {
+    const source = KINDS[kindName];
+    return { ...source, command: { ...source.command, description: t(source.command.description) },
+      reply: t(source.reply), button: source.button ? t(source.button) : undefined, earlier: t(source.earlier),
+      profile: { status: t(source.profile.status), about: t(source.profile.about) } };
+  }, [kindName, t]);
   const suggested = useMemo(() => suggestName(draft.words, yourNames, kindName), [draft.words, yourNames, kindName]);
   const name = draft.name ?? suggested;
   // Its picture: an emoji on a colour (picked together, else the suggestion), or on Camel's app one uploaded.
@@ -186,18 +192,18 @@ export function CreateFlow({ me }: { me: Me }) {
   };
   const router = useRouter();
   let primary: { label: ReactNode; disabled?: boolean; go: () => void };
-  if (step === "describe") primary = { label: "Continue", disabled: !draft.words.trim(), go: next };
-  else if (step === "app") primary = { label: "Continue", go: next };
-  else if (step === "connect") primary = { label: found?.codeGrant ? "Continue anyway" : "Continue", disabled: !found, go: next };
+  if (step === "describe") primary = { label: t("Continue"), disabled: !draft.words.trim(), go: next };
+  else if (step === "app") primary = { label: t("Continue"), go: next };
+  else if (step === "connect") primary = { label: found?.codeGrant ? t("Continue anyway") : t("Continue"), disabled: !found, go: next };
   else if (ownApp)
     primary = {
       label: create.isPending ? (
         <>
           <Loader2 className="animate-spin" />
-          <span className="truncate"><T source={"Creating"} /> {ownName.trim()}…</span>
+          <span className="truncate">{t("Creating {name}…", { name: ownName.trim() })}</span>
         </>
       ) : (
-        <span className="truncate"><T source={"Create"} /> {ownRefused ? "your bot" : ownName.trim() || ownApp.name}</span>
+        <span className="truncate">{t("Create {name}", { name: ownRefused ? t("your bot") : ownName.trim() || ownApp.name })}</span>
       ),
       disabled: !!ownProblem || create.isPending,
       go: () =>
@@ -214,10 +220,10 @@ export function CreateFlow({ me }: { me: Me }) {
       label: create.isPending ? (
         <>
           <Loader2 className="animate-spin" />
-          <span className="truncate"><T source={"Creating"} /> {name}…</span>
+          <span className="truncate">{t("Creating {name}…", { name })}</span>
         </>
       ) : (
-        <span className="truncate"><T source={"Create"} /> {(isKnownName(name) ? "" : name) || "your bot"}</span>
+        <span className="truncate">{t("Create {name}", { name: (isKnownName(name) ? "" : name) || t("your bot") })}</span>
       ),
       disabled: !!problem || create.isPending,
       go: () => create.mutate({ name, emoji, color, picture: draft.picture, words: draft.words.trim(), look: draft.discordLook ?? true, banner: draft.banner, about: draft.about }),
@@ -423,8 +429,8 @@ function Dots({ steps, at, onPick }: { steps: FlowStep[]; at: number; onPick: (s
               type="button"
               disabled={index >= at}
               aria-current={index === at ? "step" : undefined}
-              aria-label={`Step ${index + 1}: ${STEP_LABEL[step]}${index < at ? ", go back" : ""}`}
-              title={index < at ? `Back to: ${STEP_LABEL[step]}` : undefined}
+              aria-label={t(index < at ? "Step {number}: {label}, go back" : "Step {number}: {label}", { number: index + 1, label: t(STEP_LABEL[step]) })}
+              title={index < at ? t("Back to: {label}", { label: t(STEP_LABEL[step]) }) : undefined}
               onClick={() => onPick(step)}
               className={cn(
                 "relative h-2 w-2 animate-in rounded-full bg-[#3a3b42] transition-[width,background-color,box-shadow] duration-250 zoom-in before:absolute before:-inset-x-1 before:-inset-y-2 before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default",
@@ -582,9 +588,9 @@ function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp
           position: "top-right" as const,
         };
         if (lookFailed === "look") {
-          toast.error(`${bot.name}'s look didn't save`, { description: `${bot.name} is made, but replies as camelBot for now. Try again in Settings, in the Look in Discord section.`, ...notice });
+          toast.error(translateText("{value1}'s look didn't save", { value1: String(bot.name) }), { description: translateText("{value1} is made, but replies as camelBot for now. Try again in Settings, in the Look in Discord section.", { value1: String(bot.name) }), ...notice });
         } else {
-          toast.error(`${bot.name}'s banner didn't save`, { description: "The rest of its look did. Try again in Settings, in the Look in Discord section.", ...notice });
+          toast.error(translateText("{value1}'s banner didn't save", { value1: String(bot.name) }), { description: "The rest of its look did. Try again in Settings, in the Look in Discord section.", ...notice });
         }
       }
     },
@@ -604,7 +610,7 @@ function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp
       // Your bots changed since the flow read them (another tab, say): read them again.
       onRefused(name);
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
-      setRefused((last) => ({ name, text: error.code === "name_taken" ? `You already have a bot called ${name}.` : errorText(error), count: (last?.count ?? 0) + 1 }));
+      setRefused((last) => ({ name, text: error.code === "name_taken" ? translateText("You already have a bot called {value1}.", { value1: String(name) }) : errorText(error), count: (last?.count ?? 0) + 1 }));
     },
   });
   return Object.assign(mutation, { refused, tooSoon, clearTooSoon: () => setTooSoon(null) });

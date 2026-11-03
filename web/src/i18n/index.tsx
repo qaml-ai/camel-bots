@@ -13,7 +13,7 @@ export const localeNames: Record<Locale, string> = {
 };
 const storageKey = "camel-bots:locale";
 type Catalog = Record<string, string>;
-const catalogLoaders = import.meta.glob<Catalog>("./*.json", { import: "default" });
+const catalogLoaders = import.meta.glob<Catalog>(["./*.json", "!./en.json"], { import: "default" });
 let activeLocale: Locale = "en";
 let activeCatalog: Catalog = {};
 
@@ -28,10 +28,13 @@ function validLocale(value: string | null | undefined): Locale | undefined {
 export function resolveLocale(query: string | null, saved: string | null, browserLanguages: string[]): Locale {
   return validLocale(query) ?? validLocale(saved) ?? browserLanguages.map(validLocale).find((locale): locale is Locale => !!locale) ?? "en";
 }
-export function translate(source: string, values: Record<string, string | number> = {}, locale = activeLocale): string {
-  let output = (locale === activeLocale ? activeCatalog[source] : undefined) ?? source;
+export function formatMessage(source: string, values: Record<string, string | number> = {}, catalog: Catalog = {}): string {
+  let output = catalog[source] ?? source;
   for (const [name, replacement] of Object.entries(values)) output = output.replaceAll(`{${name}}`, () => String(replacement));
   return output;
+}
+export function translate(source: string, values: Record<string, string | number> = {}, locale = activeLocale): string {
+  return formatMessage(source, values, locale === activeLocale ? activeCatalog : {});
 }
 function initialLocale(): Locale {
   const queryLocale = new URLSearchParams(window.location.search).get("lang");
@@ -40,6 +43,7 @@ function initialLocale(): Locale {
     saved = window.localStorage.getItem(storageKey);
   } catch { /* Storage can be disabled. */ }
   activeLocale = resolveLocale(queryLocale, saved, [...(navigator.languages ?? []), navigator.language]);
+  activeCatalog = {};
   if (validLocale(queryLocale)) {
     try { window.localStorage.setItem(storageKey, activeLocale); } catch { /* Storage can be disabled. */ }
   }
@@ -58,6 +62,7 @@ const I18nContext = createContext<I18n | null>(null);
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
   const [catalog, setCatalog] = useState<Catalog>({});
+  const [initialized, setInitialized] = useState(locale === "en");
   const setLocale = (next: Locale) => {
     activeLocale = next;
     activeCatalog = {};
@@ -77,33 +82,35 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     activeCatalog = {};
     setCatalog({});
-    if (locale === "en") return;
+    if (locale === "en") { setInitialized(true); return; }
     let current = true;
     const load = catalogLoaders[`./${locale}.json`];
-    if (!load) return;
+    if (!load) { setInitialized(true); return; }
     void load().then((loaded) => {
       if (!current) return;
       activeCatalog = loaded;
       setCatalog(loaded);
+      setInitialized(true);
     }).catch(() => {
       // A missing catalog falls back to the English source strings.
+      if (current) setInitialized(true);
     });
     return () => { current = false; };
   }, [locale]);
   useEffect(() => { activeCatalog = catalog; }, [catalog]);
+  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   const value = useMemo<I18n>(() => {
     return {
       locale,
       setLocale,
       t: (source, values = {}) => {
-        let output = catalog[source] ?? source;
-        for (const [name, replacement] of Object.entries(values)) output = output.replaceAll(`{${name}}`, () => String(replacement));
-        return output;
+        return formatMessage(source, values, catalog);
       },
       number: (number, options) => new Intl.NumberFormat(locale, options).format(number),
       date: (date, options) => new Intl.DateTimeFormat(locale, options).format(new Date(date)),
     };
   }, [locale, catalog]);
+  if (!initialized) return <div className="min-h-dvh" aria-busy="true" />;
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 

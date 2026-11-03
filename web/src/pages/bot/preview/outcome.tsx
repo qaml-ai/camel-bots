@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { Ban, ChevronRight, TriangleAlert, Wand2 } from "lucide-react";
 import { useState } from "react";
 import type { EventOutcome } from "@/api";
@@ -34,16 +35,18 @@ export function LogLines({ logs }: { logs: EventOutcome["logs"] }) {
  * bot's error. Its bot didn't run.
  */
 export function OutcomeRefused({ outcome }: { outcome: EventOutcome }) {
+  const { t: translateMessage } = useMessageTranslation();
   return (
     <div role="status" className="mt-1 flex max-w-[520px] gap-2 rounded-lg border border-dc-muted/30 bg-white/[0.03] p-3 text-sm text-dc-text">
       <Ban aria-hidden className="mt-0.5 size-4 shrink-0 text-dc-muted" />
-      <p>{outcome.error ?? "Discord refused this, as it would live. The bot didn't run."}</p>
+      <p>{outcome.error ?? translateMessage("Discord refused this, as it would live. The bot didn't run.")}</p>
     </div>
   );
 }
 
 /** "Your bot hit an error on /roll: TypeError: …", with the logs behind "Show details". */
 export function OutcomeError({ outcome, on, onFix }: { outcome: EventOutcome; on: string; onFix?: (text: string) => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const [open, setOpen] = useState(false);
   const why = outcome.reason && REASONS[outcome.reason];
   return (
@@ -66,7 +69,7 @@ export function OutcomeError({ outcome, on, onFix }: { outcome: EventOutcome; on
               <Collapsible open={open} onOpenChange={setOpen} className="contents">
                 <CollapsibleTrigger className="inline-flex items-center gap-1 rounded text-xs text-dc-muted hover:text-dc-text">
                   <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
-                  {open ? "Hide details" : "Show details"}
+                  {open ? translateMessage("Hide details") : translateMessage("Show details")}
                 </CollapsibleTrigger>
                 <CollapsibleContent className="basis-full">
                   <LogLines logs={outcome.logs} />
@@ -82,13 +85,14 @@ export function OutcomeError({ outcome, on, onFix }: { outcome: EventOutcome; on
 
 /** A quiet "2 log lines" under a reply that logged something. */
 export function OutcomeLogs({ outcome }: { outcome: EventOutcome }) {
+  const { t: translateMessage } = useMessageTranslation();
   const [open, setOpen] = useState(false);
   if (!outcome.logs.length) return null;
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="mt-1">
       <CollapsibleTrigger className="inline-flex items-center gap-1 rounded text-xs text-dc-muted hover:text-dc-text">
         <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
-        {outcome.logs.length}  <T source={"log"} /> {outcome.logs.length === 1 ? "line" : "lines"} · {outcome.wallMs}  <T source={"ms"} /> </CollapsibleTrigger>
+        {outcome.logs.length}  <T source={"log"} /> {outcome.logs.length === 1 ? translateMessage("line") : translateMessage("lines")} · {outcome.wallMs}  <T source={"ms"} /> </CollapsibleTrigger>
       <CollapsibleContent className="mt-1 max-w-[520px]">
         <LogLines logs={outcome.logs} />
       </CollapsibleContent>

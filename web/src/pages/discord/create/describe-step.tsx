@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { Check, Plus } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -72,7 +73,7 @@ export function DescribeStep({ screen, words, onWords, onIdea, onNext }: {
     if (!element) return;
     const next = withSpoken(element.value, element.selectionEnd, text, MAX_ASK);
     onWords(next.text);
-    if (next.cut) toast.error("That was too long, so some of it was left out.");
+    if (next.cut) toast.error(translateText("That was too long, so some of it was left out."));
     requestAnimationFrame(() => {
       element.focus();
       element.setSelectionRange(next.caret, next.caret);

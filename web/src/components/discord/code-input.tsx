@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useRef, type RefObject } from "react";
 import { CODE_LENGTH, enterDigits, pasteDigits, type CodeBoxes } from "@/lib/email-code";
 
@@ -28,6 +29,7 @@ export function CodeInput({ value, onChange, onEnter, invalid, disabled, describ
   /** The boxes' group (for focusCode). */
   ref?: RefObject<HTMLDivElement | null>;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const boxes = useRef<Array<HTMLInputElement | null>>([]);
   const focusBox = (index: number) => {
@@ -52,7 +54,7 @@ export function CodeInput({ value, onChange, onEnter, invalid, disabled, describ
           inputMode="numeric"
           pattern="[0-9]*"
           autoComplete={index === 0 ? "one-time-code" : "off"}
-          aria-label={`Digit ${index + 1} of ${CODE_LENGTH}`}
+          aria-label={translateMessage("Digit {value1} of {value2}", { value1: index + 1, value2: CODE_LENGTH })}
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
           onFocus={(event) => event.target.select()}

@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, ShieldAlert } from "lucide-react";
 import { useId, useState } from "react";
@@ -24,6 +26,7 @@ const select = "h-8 w-full rounded-md border-input bg-dc-field text-sm text-dc-s
  * risks; anything else saves at once. Only its owner can: camel-builder explains it and links here.
  */
 export function SafetyRow({ bot }: { bot: Bot }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t, number, date } = useI18n();
   const client = useQueryClient();
   const me = useMe();
@@ -37,7 +40,7 @@ export function SafetyRow({ bot }: { bot: Bot }) {
       storeBot(client, saved);
       setDraft(currentLimits(saved));
       setConfirming(false);
-      toast.success(saved.safetyLimits ? `${saved.name}'s safety limits are ${safetyLimitsRaised(currentLimits(saved)) ? "raised" : "saved"}` : `${saved.name} is back on the default safety limits`, { id: `safety-${bot.id}` });
+      toast.success(saved.safetyLimits ? translateText("{value1}'s safety limits are {value2}", { value1: String(saved.name), value2: String((safetyLimitsRaised(currentLimits(saved)) ? translateText("raised") : translateText("saved"))) }) : translateText("{value1} is back on the default safety limits", { value1: String(saved.name) }), { id: `safety-${bot.id}` });
     },
     onError: (error) => toast.error(errorText(error), { id: `safety-${bot.id}` }),
   });
@@ -64,7 +67,7 @@ export function SafetyRow({ bot }: { bot: Bot }) {
         ) : null}
         <CollapsibleContent className="grid gap-3 py-2">
           <p className="text-[13px] text-muted-foreground">
-             <T source={"Camel stops a bot that bans, kicks or deletes too much at once, so a bug or someone misusing it can't wreck a server. If"} /> {bot.name}  <T source={"does big cleanups on purpose (an anti-raid bot, a mass rename), you can raise its limits here. Its rate goes up to"} /> {number(mostRate)}  <T source={"a minute"} />{ownApp ? "" : ` on the camel app (${number(SAFETY_RATE_CEILING.ownApp)} on its own Discord app)`}<T source={", the rest up to 5 times the default. This changes"} /> {bot.name}  <T source={"only."} /> </p>
+             <T source={"Camel stops a bot that bans, kicks or deletes too much at once, so a bug or someone misusing it can't wreck a server. If"} /> {bot.name}  <T source={"does big cleanups on purpose (an anti-raid bot, a mass rename), you can raise its limits here. Its rate goes up to"} /> {number(mostRate)}  <T source={"a minute"} />{ownApp ? "" : translateMessage(" on the camel app ({value1} on its own Discord app)", { value1: number(SAFETY_RATE_CEILING.ownApp) })}<T source={", the rest up to 5 times the default. This changes"} /> {bot.name}  <T source={"only."} /> </p>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <span className="min-w-0 flex-1 text-sm text-dc-strong"><T source={"Moderation and role actions a minute"} /></span>
             <LimitSelect label={t("Moderation and role actions a minute")} value={draft.moderationPerMinute} defaultValue={SAFETY_DEFAULTS.moderationPerMinute} choices={safetyRateChoices(ownApp, draft.moderationPerMinute)} onChange={(value) => setDraft({ ...draft, moderationPerMinute: value })} />
@@ -81,8 +84,8 @@ export function SafetyRow({ bot }: { bot: Bot }) {
           <span className="-mt-2 text-[13px] text-muted-foreground"><T source={"Past one of these in 10 minutes,"} /> {bot.name}<T source={"'s bans, kicks and deletes are stopped for 30 minutes and you're told."} /></span>
           {SAFETY_KINDS.map((kind) => (
             <div key={kind} className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <span className="min-w-0 flex-1 text-sm text-dc-strong first-letter:uppercase">{SAFETY_LABELS[kind]}</span>
-              <LimitSelect label={SAFETY_LABELS[kind]} value={draft.breaker[kind]} defaultValue={SAFETY_DEFAULTS.breaker[kind]} onChange={(value) => setDraft({ ...draft, breaker: { ...draft.breaker, [kind as SafetyKind]: value } })} />
+              <span className="min-w-0 flex-1 text-sm text-dc-strong first-letter:uppercase">{translateText(SAFETY_LABELS[kind])}</span>
+              <LimitSelect label={translateText(SAFETY_LABELS[kind])} value={draft.breaker[kind]} defaultValue={SAFETY_DEFAULTS.breaker[kind]} onChange={(value) => setDraft({ ...draft, breaker: { ...draft.breaker, [kind as SafetyKind]: value } })} />
             </div>
           ))}
           <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
@@ -125,6 +128,7 @@ export function SafetyRow({ bot }: { bot: Bot }) {
 }
 
 function LimitSelect({ label, value, defaultValue, choices = safetyChoices(defaultValue), onChange }: { label: string; value: number; defaultValue: number; choices?: number[]; onChange: (value: number) => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   return (
     <Select value={String(value)} onValueChange={(next) => onChange(Number(next))}>
       <SelectTrigger aria-label={label} className={select}>
@@ -134,7 +138,7 @@ function LimitSelect({ label, value, defaultValue, choices = safetyChoices(defau
         {choices.map((choice) => (
           <SelectItem key={choice} value={String(choice)}>
             {choice}
-            {choice === defaultValue ? " (default)" : ""}
+            {choice === defaultValue ? translateMessage(" (default)") : ""}
           </SelectItem>
         ))}
       </SelectContent>

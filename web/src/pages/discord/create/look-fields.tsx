@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { ABOUT_ME_MAX, type AboutMeApp } from "@shared/made-with";
 import { ImagePlus } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
@@ -39,6 +40,7 @@ export function LookFields({ banner, onBanner, about, onAbout, app, later, field
   /** The About me box's colours, as the step's Name field has them. */
   fieldClassName?: string;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const file = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -56,7 +58,7 @@ export function LookFields({ banner, onBanner, about, onAbout, app, later, field
             onClick={() => file.current?.click()}
           >
             <ImagePlus className="size-4" />
-            {banner ? "Change the banner" : "Add a banner"}
+            {banner ? translateMessage("Change the banner") : translateMessage("Add a banner")}
           </Button>
           {banner ? (
             <Button variant="text-link" className="h-10 px-2 text-[13px]" onClick={() => onBanner(null)}>

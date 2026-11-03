@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { Fragment, type ReactNode } from "react";
 
 /**
@@ -37,7 +38,7 @@ export function Markdown({ text, blocks = false, plain }: { text: string; blocks
         if (items.every((item) => /^\s*[-*] /.test(item)))
           return (
             <ul key={index} className="my-2 list-disc space-y-1 pl-5">
-              {items.map((item, i) => <li key={i}>{inline(item.replace(/^\s*[-*] /, ""), plain, `b${index}i${i}`)}</li>)}
+              {items.map((item, i) => <li key={i}>{inline(item.replace(/^\s*[-*] /, ""), plain, translateText("b{value1}i{value2}", { value1: String(index), value2: String(i) }))}</li>)}
             </ul>
           );
         return <p key={index} className="my-2 first:mt-0 last:mb-0">{lines(block, plain, `b${index}`)}</p>;

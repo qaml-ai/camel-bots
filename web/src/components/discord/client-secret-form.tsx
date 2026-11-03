@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { Loader2 } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
@@ -21,6 +23,7 @@ export function ClientSecretForm({ appName, oauthPortalUrl, installRedirectUri, 
   onSecret: (secret: string) => Promise<unknown>;
   submitLabel?: string;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const [secret, setSecret] = useState("");
   const [copied, setCopied] = useState(false);
@@ -42,11 +45,11 @@ export function ClientSecretForm({ appName, oauthPortalUrl, installRedirectUri, 
               onClick={() =>
                 void navigator.clipboard.writeText(installRedirectUri).then(
                   () => setCopied(true),
-                  () => toast.error("Couldn't copy: select it and copy it instead"),
+                  () => toast.error(translateText("Couldn't copy: select it and copy it instead")),
                 )
               }
             >
-              {copied ? "Copied" : "Copy"}
+              {copied ? translateMessage("Copied") : translateMessage("Copy")}
             </Button>
           </span>
         </li>

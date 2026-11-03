@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useEffect, useId, useRef } from "react";
 import type { Me } from "@/api";
 import { useCamelBot } from "@/api/queries";
@@ -48,6 +49,7 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
   kind: KindInfo;
   onEnter: () => void;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const field = useRef<HTMLInputElement>(null);
   const problemId = useId();
@@ -108,7 +110,7 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
       <div className="grid gap-1.5">
         <FieldLabel><T source={"Picture"} /></FieldLabel>
         <PicturePicker
-          label={`Picture for ${shown || "your bot"}`}
+          label={translateMessage("Picture for {value1}", { value1: shown || "your bot" })}
           value={picture ? null : { emoji, color }}
           onEmoji={onEmoji}
           upload={picture}
@@ -122,7 +124,7 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
           <span className="grid gap-0.5">
             <span className="font-semibold text-dc-strong"><T source={"Use this name and picture in Discord"} /></span>
             <span className="text-[13px] text-muted-foreground">
-               <T source={"In its servers, camelBot replies as"} /> {slugName(shown) || "your bot"}<T source={", with its picture."} /> </span>
+               <T source={"In its servers, camelBot replies as"} /> {slugName(shown) || translateMessage("your bot")}<T source={", with its picture."} /> </span>
           </span>
         </label>
         {/* A banner and an About me are part of that look: without it, camelBot's own show. */}
@@ -144,7 +146,7 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
       <NamePreviews me={me} name={shown} emoji={emoji} color={color} picture={picture} kind={kind} look={look} banner={banner} about={about} />
       {/* A new bot is in no server yet: how servers share a look is explained where it applies (the comparison, Settings). */}
       {look ? null : (
-        <p className="-mt-1 mb-1 text-[13px] text-muted-foreground"><T source={"Your picture shows in Camel. In Discord,"} /> {slugName(shown) || "your bot"}<T source={"'s replies come from camelBot."} /></p>
+        <p className="-mt-1 mb-1 text-[13px] text-muted-foreground"><T source={"Your picture shows in Camel. In Discord,"} /> {slugName(shown) || translateMessage("your bot")}<T source={"'s replies come from camelBot."} /></p>
       )}
     </>
   );
@@ -170,6 +172,7 @@ function NamePreviews({ me, name, emoji, color, picture, kind, look, banner, abo
   banner: string | undefined;
   about: string;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const camel = useCamelBot();
   const slug = slugName(name) || "…";
@@ -215,7 +218,7 @@ function NamePreviews({ me, name, emoji, color, picture, kind, look, banner, abo
             {kind.reply}
           </PeekMessage>
           <PreviewProfile
-            label={look ? "its profile" : `${camel.name}'s profile`}
+            label={look ? translateMessage("its profile") : translateMessage("{value1}'s profile", { value1: camel.name })}
             face={face(48)}
             name={shownAs}
             username={camel.tag}
@@ -232,7 +235,7 @@ function NamePreviews({ me, name, emoji, color, picture, kind, look, banner, abo
         <div className="flex items-center gap-3 rounded-xl border border-border bg-background p-3.5">
           <BotPicture picture={picture} emoji={emoji} color={color} className="size-12 rounded-2xl text-[48px]" />
           <span className="grid min-w-0 gap-0.5">
-            <strong className="truncate font-semibold text-dc-strong">{name || "your bot"}</strong>
+            <strong className="truncate font-semibold text-dc-strong">{name || translateMessage("your bot")}</strong>
             <span className="text-[13px] text-muted-foreground"><T source={"Your picture"} /></span>
           </span>
         </div>

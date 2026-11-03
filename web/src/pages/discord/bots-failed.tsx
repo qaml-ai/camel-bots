@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { TriangleAlert } from "lucide-react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { CamelAvatar } from "@/components/discord/camel-mark";
@@ -13,6 +14,7 @@ import { T } from "@/i18n";
  * stuck: the camelAI Discord.
  */
 export function BotsFailed({ bots }: { bots: Pick<UseQueryResult<unknown>, "isFetching" | "errorUpdateCount" | "refetch"> }) {
+  const { t: translateMessage } = useMessageTranslation();
   const trying = bots.isFetching;
   return (
     <div className="flex h-dvh min-w-0 flex-col">
@@ -24,10 +26,10 @@ export function BotsFailed({ bots }: { bots: Pick<UseQueryResult<unknown>, "isFe
         <div className="grid max-w-sm justify-items-center gap-3 text-center">
           <TriangleAlert aria-hidden className="size-8 text-warning" />
           <p role="alert" className="text-base font-semibold text-dc-strong">
-            {bots.errorUpdateCount > 1 ? "Your bots still didn't load." : "Your bots didn't load."}
+            {bots.errorUpdateCount > 1 ? translateMessage("Your bots still didn't load.") : translateMessage("Your bots didn't load.")}
           </p>
           <Button variant="blurple" className="mt-1 px-4 aria-disabled:opacity-70" aria-disabled={trying || undefined} onClick={() => !trying && void bots.refetch()}>
-            {trying ? "Trying again…" : "Try again"}
+            {trying ? translateMessage("Trying again…") : translateMessage("Try again")}
           </Button>
           <p className="text-[13px] text-muted-foreground">
              <T source={"Still stuck? Get help in our"} />{" "}

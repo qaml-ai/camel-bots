@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { labelProblem, VERSION_LABEL } from "@shared/version-label";
@@ -25,6 +26,7 @@ export function Tag({ live, children }: { live?: boolean; children: ReactNode })
  * own; the label only names it (src/shared/version-label.ts).
  */
 function LabelForm({ bot, version, onDone }: { bot: Bot; version: Version; onDone: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const [text, setText] = useState(version.label ?? "");
   const label = useLabelVersion(bot);
@@ -34,7 +36,7 @@ function LabelForm({ bot, version, onDone }: { bot: Bot; version: Version; onDon
   const save = (value: string | null) => label.mutate({ version: version.version, label: value }, { onSuccess: onDone });
   return (
     <form
-      aria-label={`Label version ${version.version}`}
+      aria-label={translateMessage("Label version {value1}", { value1: version.version })}
       className="flex basis-full flex-wrap items-center justify-end gap-2"
       onSubmit={(event) => {
         event.preventDefault();
@@ -64,7 +66,7 @@ function LabelForm({ bot, version, onDone }: { bot: Bot; version: Version; onDon
       <Button type="button" variant="text-link" className={small} onClick={onDone}>
          <T source={"Cancel"} /> </Button>
       <span id={id} role={problem || label.isError ? "alert" : undefined} className={cn("basis-full text-right text-[13px]", problem || label.isError ? "text-dc-red-text" : "text-muted-foreground")}>
-        {problem ?? (label.isError ? errorText(label.error) : "A name shown beside its number, like 1.1 or 2.0.")}
+        {problem ?? (label.isError ? errorText(label.error) : translateMessage("A name shown beside its number, like 1.1 or 2.0."))}
       </span>
     </form>
   );
@@ -75,6 +77,7 @@ function LabelForm({ bot, version, onDone }: { bot: Bot; version: Version; onDon
  * one can be published, and an older one (with its code kept) rolled back to, after a confirm in its row.
  */
 export function VersionsPanel({ bot }: { bot: Bot }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { date } = useI18n();
   const { t } = useI18n();
   const versions = useVersions(bot.id);
@@ -104,9 +107,9 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
     if (!version.hasSources) return null;
     if (confirming === version.version)
       return (
-        <span role="group" aria-label={`Roll back to version ${version.version}?`} className="flex basis-full flex-wrap items-center justify-end gap-2">
+        <span role="group" aria-label={translateMessage("Roll back to version {value1}?", { value1: version.version })} className="flex basis-full flex-wrap items-center justify-end gap-2">
           <span id={question} className="text-[13px] text-muted-foreground">
-             <T source={"Discord switches to version"} /> {version.version}<T source={"'s code now, as a new version. Saved data stays."} />{pending ? " Your unpublished changes are replaced." : ""}
+             <T source={"Discord switches to version"} /> {version.version}<T source={"'s code now, as a new version. Saved data stays."} />{pending ? translateMessage(" Your unpublished changes are replaced.") : ""}
           </span>
           <Button
             variant="blurple"
@@ -155,13 +158,13 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
                 {newer ? <Tag><T source={"Not published"} /></Tag> : null}
                 {labeling !== version.version ? (
                   <Button variant="text-link" className={cn(small, "ml-1")} onClick={() => setLabeling(version.version)}>
-                    {version.label ? "Edit label" : "Add label"}
+                    {version.label ? translateMessage("Edit label") : translateMessage("Add label")}
                   </Button>
                 ) : null}
               </div>
               <span className="text-[13px] text-muted-foreground">
-                {commands || "No commands"} · {date(version.createdAt, { month: "short", day: "numeric" })}
-                {version.rolledBackFrom !== null ? ` · from version ${version.rolledBackFrom}'s code` : ""}
+                {commands || translateMessage("No commands")} · {date(version.createdAt, { month: "short", day: "numeric" })}
+                {version.rolledBackFrom !== null ? translateMessage(" · from version {value1}'s code", { value1: version.rolledBackFrom }) : ""}
               </span>
             </div>
             {action(version)}

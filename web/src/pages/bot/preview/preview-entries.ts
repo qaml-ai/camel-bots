@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import type { EventOutcome, OutgoingMessage, PreviewAction, PreviewRequest, PreviewRun } from "@/api";
 import { layoutControls, layoutWords } from "./layout";
 
@@ -92,54 +93,54 @@ function described(request: Asked, entries: readonly PreviewEntry[], words: Entr
     const command = words.command(request.command ?? "");
     // Its attachment options' files: by name once the server has them (a local run's are only ids).
     const files = (request.attachments ?? []).map((file) => (typeof file === "string" ? "a file" : file.name));
-    return { trigger: `used ${command}${files.length ? ` with ${files.join(", ")}` : ""}`, failedOn: command };
+    return { trigger: translateText("used {value1}{value2}", { value1: String(command), value2: String((files.length ? translateText(" with {value1}", { value1: String(files.join(", ")) }) : "")) }), failedOn: command };
   }
   if (request.kind === "interaction" && request.fields && request.modal) {
     // A form a button opened: named by its button.
     const shown = label ?? (request.customId ? labelOf(entries, request.customId, request.messageId) : undefined);
-    const form = shown ? `“${shown}”'s form` : `the ${request.modal} form`;
-    return { trigger: `filled in ${form}`, failedOn: form };
+    const form = shown ? translateText("“{value1}”'s form", { value1: String(shown) }) : translateText("the {value1} form", { value1: String(request.modal) });
+    return { trigger: translateText("filled in {value1}", { value1: String(form) }), failedOn: form };
   }
   if (request.kind === "interaction" && request.fields) {
     const command = words.command(request.customId ?? "");
-    return { trigger: `filled in ${command}'s form`, failedOn: `${command}'s form` };
+    return { trigger: translateText("filled in {value1}'s form", { value1: String(command) }), failedOn: translateText("{value1}'s form", { value1: String(command) }) };
   }
   if (request.kind === "interaction") {
     const shown = label ?? (request.customId ? labelOf(entries, request.customId, request.messageId) : undefined);
-    return { trigger: `clicked ${shown ? `“${shown}”` : "a button"}`, failedOn: shown ? `“${shown}”` : "a button" };
+    return { trigger: translateText("clicked {value1}", { value1: String((shown ? `“${shown}”` : translateText("a button"))) }), failedOn: shown ? `“${shown}”` : "a button" };
   }
-  if (request.kind === "agent") return { trigger: `The ${request.agent} agent's answer`, failedOn: `the ${request.agent} agent's answer` };
+  if (request.kind === "agent") return { trigger: translateText("The {value1} agent's answer", { value1: String(request.agent) }), failedOn: translateText("the {value1} agent's answer", { value1: String(request.agent) }) };
   if (request.kind === "reaction") {
-    return { trigger: request.action === "remove" ? `removed the ${request.emoji} reaction` : `reacted ${request.emoji}`, failedOn: `the ${request.emoji} reaction` };
+    return { trigger: request.action === "remove" ? translateText("removed the {value1} reaction", { value1: String(request.emoji) }) : translateText("reacted {value1}", { value1: String(request.emoji) }), failedOn: translateText("the {value1} reaction", { value1: String(request.emoji) }) };
   }
   if (request.kind === "messageEdited") return { trigger: "edited a message", failedOn: "an edited message" };
   if (request.kind === "messageDeleted") return { trigger: "deleted a message", failedOn: "a deleted message" };
   if (request.kind === "voice") {
     const did = request.action === "leave" ? "left voice" : request.action === "move" ? "moved voice channels" : "joined voice";
-    return { trigger: did, failedOn: `someone who ${did}` };
+    return { trigger: did, failedOn: translateText("someone who {value1}", { value1: String(did) }) };
   }
   if (request.kind === "boost") return { trigger: "boosted the server", failedOn: "a boost" };
-  if (request.kind === "speech") return { trigger: `said in voice: “${request.content ?? ""}”`, failedOn: "something said in voice" };
-  if (request.kind === "audit") return { trigger: `made an audit log entry (${request.auditAction ?? "?"})`, failedOn: "an audit log entry" };
+  if (request.kind === "speech") return { trigger: translateText("said in voice: “{value1}”", { value1: String(request.content ?? "") }), failedOn: "something said in voice" };
+  if (request.kind === "audit") return { trigger: translateText("made an audit log entry ({value1})", { value1: String(request.auditAction ?? "?") }), failedOn: "an audit log entry" };
   if (request.kind === "presence") {
-    const did = request.action === "leave" ? "went offline" : request.content ? `set their status to “${request.content}”` : "came online";
+    const did = request.action === "leave" ? "went offline" : request.content ? translateText("set their status to “{value1}”", { value1: String(request.content) }) : "came online";
     return { trigger: did, failedOn: "a presence change" };
   }
   if (request.kind === "twitch") {
-    const channel = request.content ? `Twitch channel ${request.content}` : "A Twitch channel";
-    return { trigger: `${channel} went ${request.action === "offline" ? "offline" : "live"}`, failedOn: "a Twitch alert" };
+    const channel = request.content ? translateText("Twitch channel {value1}", { value1: String(request.content) }) : "A Twitch channel";
+    return { trigger: translateText("{value1} went {value2}", { value1: String(channel), value2: String((request.action === "offline" ? translateText("offline") : translateText("live"))) }), failedOn: "a Twitch alert" };
   }
   if (request.kind === "authorized") return { trigger: "authorized the bot to add them to servers", failedOn: "someone authorizing it" };
   if (request.kind === "erlc") {
-    const did = request.content ? `ran “${request.content}” in ER:LC` : request.action === "leave" ? "left the ER:LC server" : "joined the ER:LC server";
+    const did = request.content ? translateText("ran “{value1}” in ER:LC", { value1: String(request.content) }) : request.action === "leave" ? "left the ER:LC server" : "joined the ER:LC server";
     return { trigger: did, failedOn: "an ER:LC log entry" };
   }
   if (request.kind === "member") return { trigger: request.action === "leave" ? "left the server" : "joined the server", failedOn: request.action === "leave" ? "someone leaving" : "someone joining" };
-  if (request.kind === "webhook") return { trigger: `sent test webhook “${request.webhook}”`, failedOn: "a test webhook" };
-  if (request.kind === "feed") return { trigger: `tested the latest feed item (${request.feed ?? "feed"})`, failedOn: "a feed item" };
+  if (request.kind === "webhook") return { trigger: translateText("sent test webhook “{value1}”", { value1: String(request.webhook) }), failedOn: "a test webhook" };
+  if (request.kind === "feed") return { trigger: translateText("tested the latest feed item ({value1})", { value1: String(request.feed ?? "feed") }), failedOn: "a feed item" };
   if (request.kind === "schedule") {
     const what = `${request.once ? "alarm" : "schedule"} “${request.schedule}”`;
-    return { trigger: request.auto ? `⏰ The ${what} went off` : `ran the ⏰ ${what}`, failedOn: `the ${what}` };
+    return { trigger: request.auto ? translateText("⏰ The {value1} went off", { value1: String(what) }) : translateText("ran the ⏰ {value1}", { value1: String(what) }), failedOn: translateText("the {value1}", { value1: String(what) }) };
   }
   return { trigger: undefined, failedOn: "your message" };
 }
@@ -165,7 +166,7 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
   // What the threads and channels the bot made are called, for what it sends there.
   const names = new Map<string, string>([[PREVIEW_CHANNELS.general, "#general"]]);
   /** Where a bot's message went, when not the test channel (or the run's own channel, for a reply without one). */
-  const destination = (channel?: string) => (!channel || channel === PREVIEW_CHANNELS.try ? undefined : names.get(channel) ?? `channel ${channel}`);
+  const destination = (channel?: string) => (!channel || channel === PREVIEW_CHANNELS.try ? undefined : names.get(channel) ?? translateText("channel {value1}", { value1: String(channel) }));
   /**
    * What a run's handler did, onto the channel: its messages (wherever they went, labelled), edits and reactions on the
    * messages they name, deletes, and what it made. `first`: nothing was posted; `asked`: it did something else visible.
@@ -224,9 +225,9 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
     if (!request) continue;
     // A tool call (by the bot's agent, or camel-builder): a line of its own, with what went wrong.
     if (request.kind === "tool") {
-      const who = request.agent ? `The ${request.agent} agent` : byBuilder ? "camel-builder" : "You";
-      const failed = run.outcome && !run.outcome.ok ? `, which failed: ${run.outcome.error ?? run.outcome.reason}` : "";
-      out.push({ id: `${run.seq}`, at: run.at, author: "system", byBuilder, code: run.code ?? undefined, message: { content: `${who} used the tool ${request.tool}${run.outcome ? failed : "…"}` } });
+      const who = request.agent ? translateText("The {value1} agent", { value1: String(request.agent) }) : byBuilder ? "camel-builder" : "You";
+      const failed = run.outcome && !run.outcome.ok ? translateText(", which failed: {value1}", { value1: String(run.outcome.error ?? run.outcome.reason) }) : "";
+      out.push({ id: `${run.seq}`, at: run.at, author: "system", byBuilder, code: run.code ?? undefined, message: { content: translateText("{value1} used the tool {value2}{value3}", { value1: String(who), value2: String(request.tool), value3: String((run.outcome ? failed : "…")) }) } });
       // What the tool sent, edited or made shows too, as it does on Discord.
       apply(run, run.actions ?? [], (entry) => {
         out.push({ ...entry, byBuilder, ...(request.agent ? { byBot: true } : {}) });
@@ -271,7 +272,7 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
     }
     const { trigger: said, failedOn } = described(request, out, words);
     // Someone else, or elsewhere: the trigger line says so.
-    const place = `${request.as ? ` as ${request.as}` : ""}${request.channel ? ` in #${request.channel}` : ""}`;
+    const place = `${request.as ? translateText(" as {value1}", { value1: String(request.as) }) : ""}${request.channel ? translateText(" in #{value1}", { value1: String(request.channel) }) : ""}`;
     const trigger = said && place ? `${said}${place}` : said;
     if (!run.outcome) {
       // An agent's answer shows as it streams; anything else, as the bot thinking.
@@ -292,11 +293,11 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
     const { first, asked } = apply(run, run.actions ?? [], push, trigger, run.outcome, own);
     if (first && !asked) {
       const content =
-        request.kind === "agent" ? `The ${request.agent} agent's turn ended without a reply.`
-        : request.kind === "schedule" ? `${described(request, out, words).failedOn.replace(/^the/, "The")} ran without posting anything.`
+        request.kind === "agent" ? translateText("The {value1} agent's turn ended without a reply.", { value1: String(request.agent) })
+        : request.kind === "schedule" ? translateText("{value1} ran without posting anything.", { value1: String(described(request, out, words).failedOn.replace(/^the/, "The")) })
         : request.kind !== "message" ? "The bot finished without replying."
         // In its channels the bot gets every message (#222): the note says only that this one didn't address it.
-        : request.mentionsBot === false ? `No reply. This message didn't address the bot (like “${words.address}”); in its channels on Discord it still gets it.`
+        : request.mentionsBot === false ? translateText("No reply. This message didn't address the bot (like “{value1}”); in its channels on Discord it still gets it.", { value1: String(words.address) })
         : "No reply.";
       push({ id: `${run.seq}-none`, at: run.at, author: "system", message: { content }, outcome: run.outcome });
     }

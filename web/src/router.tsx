@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { toast } from "sonner";
 import { CreatorsPage } from "@/pages/creators";
 import { FreeCreditsPage } from "@/pages/free-credits";
@@ -86,7 +87,7 @@ const index = createRoute({
   validateSearch: z.object({ signinError: z.string().optional(), installError: z.string().optional() }),
   component: function Index() {
     const search = index.useSearch();
-    useNotice(search.installError ? `Adding camel bots to a server didn't finish: ${search.installError}` : null);
+    useNotice(search.installError ? translateText("Adding camel bots to a server didn't finish: {value1}", { value1: String(search.installError) }) : null);
     const notice = search.signinError ? signinErrorText(search.signinError) : undefined;
     // Signed out, the sign-in page here is the front door: its views and sign-ins are counted.
     return (

@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { MoreHorizontal, Plus, SquareSlash } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import type { CamelBotProfile, Me } from "@/api";
@@ -169,6 +170,7 @@ function UsedCommand({ children }: { children: ReactNode }) {
  * with the bot's look, under a "used" line.
  */
 function Commands(props: SceneProps) {
+  const { t: translateMessage } = useMessageTranslation();
   const { own, name, kind, me } = props;
   const { start, sent, done, len } = commandsTimes({ name, appName: props.appName, command: kind.command.name });
   const t = Math.min(props.t, len);
@@ -208,7 +210,7 @@ function Commands(props: SceneProps) {
           </SceneMessage>
         ) : null}
       </Log>
-      <SceneInput placeholder={`Message #${kind.channel}`} value={text} caret={!!text}>
+      <SceneInput placeholder={translateMessage("Message #{value1}", { value1: kind.channel })} value={text} caret={!!text}>
         {text ? (
           <Popup>
             <div className="flex items-center gap-1.5 px-2 pt-0.5 text-[11.5px] font-semibold text-muted-foreground">
@@ -236,6 +238,7 @@ function Commands(props: SceneProps) {
 
 /** 2. Chatting: on Camel's app people start with its name; on its own app they @mention it. */
 function Chatting(props: SceneProps) {
+  const { t: translateMessage } = useMessageTranslation();
   const { own, name, appName, kind, me } = props;
   const word = kind.command.name;
   const { start, mention, pick, rest, sent, reply, len } = chattingTimes({ name, appName, command: word });
@@ -284,7 +287,7 @@ function Chatting(props: SceneProps) {
           </SceneMessage>
         ) : null}
       </Log>
-      <SceneInput placeholder={`Message #${kind.channel}`} value={composer} caret={!!composer}>
+      <SceneInput placeholder={translateMessage("Message #{value1}", { value1: kind.channel })} value={composer} caret={!!composer}>
         {popup}
       </SceneInput>
     </>
@@ -298,6 +301,7 @@ function Chatting(props: SceneProps) {
  * line Camel adds after every bot's (AboutMeText, @shared/made-with). Mutual servers and roles are left out.
  */
 function Profile(props: SceneProps) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t: tr } = useI18n();
   const { own, kind, camel } = props;
   const { start, open, len } = profileTimes();
@@ -316,7 +320,7 @@ function Profile(props: SceneProps) {
       {t >= open ? (
         <div className="absolute top-12 right-3.5 z-10 w-[min(250px,calc(100%-28px))] animate-in rounded-[10px] bg-[#111214] shadow-[0_10px_30px_rgb(0_0_0/0.6)] duration-300 fade-in slide-in-from-bottom-2">
           <Tag on={t >= open + 500} className="absolute -top-2.5 right-2.5 z-10 bg-[#3c45a5] text-white">
-            {own ? "its profile everywhere" : `its profile in this server: ${camel.name} in small print`}
+            {own ? translateMessage("its profile everywhere") : translateMessage("its profile in this server: {value1} in small print", { value1: camel.name })}
           </Tag>
           <div className={cn("relative h-10 rounded-t-[10px]", own ? "bg-[#4e5058]" : "bg-brand")} style={own ? undefined : camelBanner(camel)}>
             <span aria-hidden className="absolute top-3 right-2 grid size-5 place-items-center rounded-full bg-black/55 text-white">
@@ -356,6 +360,7 @@ function Profile(props: SceneProps) {
  * starts with its name (src/discord/dm-line.ts) and other DMs go to camel-builder (src/discord/messages.ts, dmRoute).
  */
 function Dms(props: SceneProps) {
+  const { t: translateMessage } = useMessageTranslation();
   const { own, name, appName, kind, me } = props;
   const word = kind.command.name;
   const { start, sent, reply, len } = dmsTimes({ name, appName, command: word });
@@ -384,7 +389,7 @@ function Dms(props: SceneProps) {
           </SceneMessage>
         ) : null}
       </Log>
-      <SceneInput placeholder={`Message @${who.name}`} value={t < sent ? typed(word, t, start) : ""} caret={t >= start && t < sent} />
+      <SceneInput placeholder={translateMessage("Message @{value1}", { value1: who.name })} value={t < sent ? typed(word, t, start) : ""} caret={t >= start && t < sent} />
     </>
   );
 }

@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { LoaderCircle, Mic, Paperclip, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -32,11 +34,11 @@ export function useStaged<F = PreviewFile>(upload: (file: File) => Promise<F>) {
     (files: readonly File[]) => {
       for (const file of files) {
         if (count.current >= MAX_FILES) {
-          toast.error(`A message has ${MAX_FILES} files at most, as on Discord.`);
+          toast.error(translateText("A message has {value1} files at most, as on Discord.", { value1: String(MAX_FILES) }));
           return;
         }
         if (file.size > MAX_BYTES) {
-          toast.error(`${file.name} is over 20 MB, the most a file can be on Discord.`);
+          toast.error(translateText("{value1} is over 20 MB, the most a file can be on Discord.", { value1: String(file.name) }));
           continue;
         }
         const key = `f${counter++}`;
@@ -62,6 +64,7 @@ export function useStaged<F = PreviewFile>(upload: (file: File) => Promise<F>) {
 }
 
 export function AttachButton({ onFiles, disabled, label = "Attach files" }: { onFiles: (files: File[]) => void; disabled?: boolean; label?: string }) {
+  const { t: translateMessage } = useMessageTranslation();
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -73,7 +76,7 @@ export function AttachButton({ onFiles, disabled, label = "Attach files" }: { on
         type="file"
         multiple
         hidden
-        aria-label={label === "Attach files" ? "Files to attach" : `${label}: files`}
+        aria-label={label === "Attach files" ? translateMessage("Files to attach") : translateMessage("{value1}: files", { value1: label })}
         onChange={(event) => {
           onFiles([...(event.target.files ?? [])]);
           event.target.value = "";
@@ -85,6 +88,7 @@ export function AttachButton({ onFiles, disabled, label = "Attach files" }: { on
 
 /** The files picked for the next message: each uploading, ready, or why it didn't upload, with a way to take it off. */
 export function StagedFiles({ staged, onRemove }: { staged: readonly Staged<unknown>[]; onRemove: (key: string) => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   if (!staged.length) return null;
   return (
@@ -94,7 +98,7 @@ export function StagedFiles({ staged, onRemove }: { staged: readonly Staged<unkn
           {entry.file ? <Paperclip aria-hidden className="size-3.5 shrink-0 text-dc-muted" /> : entry.failed ? null : <LoaderCircle aria-label={t("Uploading")} className="size-3.5 shrink-0 animate-spin text-dc-muted" />}
           <span className="truncate text-dc-text" title={entry.failed ?? entry.name}>{entry.name}</span>
           {entry.failed ? <span className="sr-only">{entry.failed}</span> : null}
-          <button type="button" aria-label={`Remove ${entry.name}`} onClick={() => onRemove(entry.key)} className="grid size-5 shrink-0 place-items-center rounded text-dc-muted hover:bg-white/10 hover:text-dc-text">
+          <button type="button" aria-label={translateMessage("Remove {value1}", { value1: entry.name })} onClick={() => onRemove(entry.key)} className="grid size-5 shrink-0 place-items-center rounded text-dc-muted hover:bg-white/10 hover:text-dc-text">
             <X className="size-3.5" />
           </button>
         </li>
@@ -132,7 +136,7 @@ export function VoiceButton({ onRecorded, disabled }: { onRecorded: (file: File,
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (error) {
-      toast.error(`Can't record: ${errorText(error)}`);
+      toast.error(translateText("Can't record: {value1}", { value1: String(errorText(error)) }));
       return;
     }
     const mimeType = RECORDING_TYPES.find((type) => MediaRecorder.isTypeSupported(type));

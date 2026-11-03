@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -78,6 +80,7 @@ function Working({ on, onStop }: { on: boolean; onStop: () => void }) {
  * test channel over it.
  */
 export function ChatPage({ me }: { me: Me }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
   const bots = useBots();
@@ -94,7 +97,7 @@ export function ChatPage({ me }: { me: Me }) {
     // A bot just made: once it's in the list (the create flow adds it as it leaves).
     if (ui.request.quiet && !bots.data.some((bot) => bot.id === ui.request!.bot.id)) return;
     const kept = takeRequest(bots.data, newest);
-    if (kept) toast(`What you were writing about ${kept} is kept. It comes back when you build ${kept} again.`);
+    if (kept) toast(translateText("What you were writing about {value1} is kept. It comes back when you build {value2} again.", { value1: String(kept), value2: String(kept) }));
   }, [ui.request, bots.data, snapshot.loaded, newest]);
 
   // A bot just made: camel-builder starts on what was asked, "@mochi <what it should do>", once (lib/kickoff.ts). Each
@@ -127,7 +130,7 @@ export function ChatPage({ me }: { me: Me }) {
         const named = { getSnapshot: chat.getSnapshot, send: (text: string) => chat.send(`@${bot.name} ${text}`, { data: { viewing: bot.id } }) };
         const result = await kickoff(named, bot, sessionStore());
         // Too long to send (it would fail every time): dropped, and said.
-        if (result === "too-long") toast.error(`What you asked ${bot.name} to do was too long to send. Tell camel-builder again in fewer words.`);
+        if (result === "too-long") toast.error(translateText("What you asked {value1} to do was too long to send. Tell camel-builder again in fewer words.", { value1: String(bot.name) }));
         window.clearTimeout(timers.current.get(bot.id));
         timers.current.delete(bot.id);
         if (result !== "waiting") continue;
@@ -158,7 +161,7 @@ export function ChatPage({ me }: { me: Me }) {
   const scroll = useStickToBottom(`${sent.current}:${snapshot.loaded}`);
   const send = async (typed: string, files: BuilderFile[] = []) => {
     // Not connected yet: the message stays in the box.
-    if (!chat) return void toast("camel-builder is still connecting. Send it again in a moment.");
+    if (!chat) return void toast(translateText("camel-builder is still connecting. Send it again in a moment."));
     // "yes" while an approval card waits answers that card (lib/cards.ts typedApprovalOf), rather than closing it.
     const approving = files.length ? null : typedApprovalOf(typed, waiting, list);
     if (approving) {
@@ -177,7 +180,7 @@ export function ChatPage({ me }: { me: Me }) {
     const { hidden } = masked;
     // Files alone go with a few words (a message has some): the server adds what they are.
     const pictures = files.every((file) => file.contentType.startsWith("image/"));
-    const text = masked.text.trim() || !files.length ? masked.text : `(sent ${files.length === 1 ? `a ${pictures ? "picture" : "file"}` : `${files.length} ${pictures ? "pictures" : "files"}`})`;
+    const text = masked.text.trim() || !files.length ? masked.text : translateText("(sent {value1})", { value1: String((files.length === 1 ? `a ${pictures ? "picture" : "file"}` : `${files.length} ${pictures ? "pictures" : "files"}`)) });
     if (hidden.length) toast.warning(secretsHiddenNotice(hidden));
     setDraftText("");
     sent.current++;
@@ -228,7 +231,7 @@ export function ChatPage({ me }: { me: Me }) {
           <h1 className="text-base font-semibold whitespace-nowrap text-dc-strong"><T source={"camel-builder"} /></h1>
           <span className="flex-1" />
           {panel ? (
-            <Button variant="grey" size="sm" aria-label={`Try ${panel.name} in its test channel`} onClick={() => setTrying(true)} className="px-2.5 min-[901px]:hidden">
+            <Button variant="grey" size="sm" aria-label={translateMessage("Try {value1} in its test channel", { value1: panel.name })} onClick={() => setTrying(true)} className="px-2.5 min-[901px]:hidden">
               <BotPicture {...faceOf(panel)} className="size-4 text-[16px]" />
                <T source={"Try"} /> </Button>
           ) : null}

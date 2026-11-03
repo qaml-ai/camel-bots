@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { AlarmClock, Play } from "lucide-react";
 import type { PreviewSchedule } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -12,27 +14,28 @@ export interface ManifestSchedule {
   every: string | number;
 }
 
-const every = (spec: string | number) => (typeof spec === "number" ? `every ${spec >= 3_600_000 ? `${spec / 3_600_000} h` : `${Math.round(spec / 60_000)} min`}` : `cron ${spec}`);
+const every = (spec: string | number) => (typeof spec === "number" ? translateText("every {value1}", { value1: String((spec >= 3_600_000 ? `${spec / 3_600_000} h` : translateText("{value1} min", { value1: String(Math.round(spec / 60_000)) }))) }) : translateText("cron {value1}", { value1: String(spec) }));
 
 /**
  * The test channel's ⏰: the schedules and alarms the bot set while you tried it, and its manifest's, each with when it
  * would run next and Run now. None of them fires on its own here but an alarm set to go off soon.
  */
 export function Timers({ schedules, manifest, onFire }: { schedules: readonly PreviewSchedule[]; manifest: readonly ManifestSchedule[]; onFire: (name: string) => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const set = new Set(schedules.map((entry) => entry.name));
   const rows = [
     ...schedules.map((entry) => ({
       name: entry.name,
-      what: entry.kind === "at" ? (entry.auto ? `alarm, goes off ${ago(entry.nextAt)}` : `alarm, ${ago(entry.nextAt)}`) : `${every(entry.every ?? "")}, next ${ago(entry.nextAt)}`,
+      what: entry.kind === "at" ? (entry.auto ? translateText("alarm, goes off {value1}", { value1: String(ago(entry.nextAt)) }) : translateText("alarm, {value1}", { value1: String(ago(entry.nextAt)) })) : translateText("{value1}, next {value2}", { value1: String(every(entry.every ?? "")), value2: String(ago(entry.nextAt)) }),
     })),
-    ...manifest.filter((entry) => !set.has(entry.name)).map((entry) => ({ name: entry.name, what: `${every(entry.every)}, in the manifest` })),
+    ...manifest.filter((entry) => !set.has(entry.name)).map((entry) => ({ name: entry.name, what: translateText("{value1}, in the manifest", { value1: String(every(entry.every)) }) })),
   ];
   if (!rows.length) return null;
   return (
     <Popover>
       <PopoverTrigger
-        aria-label={`Schedules and alarms (${rows.length})`}
+        aria-label={translateMessage("Schedules and alarms ({value1})", { value1: rows.length })}
         className="relative grid size-8 place-items-center rounded-md hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-white/5"
       >
         <AlarmClock aria-hidden className="size-[18px]" />
@@ -47,7 +50,7 @@ export function Timers({ schedules, manifest, onFire }: { schedules: readonly Pr
                 <div className="truncate font-mono text-[13px] text-dc-strong">{row.name}</div>
                 <div className="truncate text-xs text-muted-foreground">{row.what}</div>
               </div>
-              <Button variant="grey" size="sm" className="h-7 px-2" onClick={() => onFire(row.name)} aria-label={`Run ${row.name} now`}>
+              <Button variant="grey" size="sm" className="h-7 px-2" onClick={() => onFire(row.name)} aria-label={translateMessage("Run {value1} now", { value1: row.name })}>
                 <Play aria-hidden />
                  <T source={"Run now"} /> </Button>
             </li>

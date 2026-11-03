@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Lock, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -19,6 +21,7 @@ const field = "h-8 w-full rounded-md border border-input bg-dc-field px-2.5 text
  * asked for (`?secret=NAME`, its request_bot_secret card), its form open and the value field focused.
  */
 export function SecretsRow({ bot, asked }: { bot: Bot; asked?: string | undefined }) {
+  const { t: translateMessage } = useMessageTranslation();
   const secrets = useBotSecrets(bot.id);
   const [editing, setEditing] = useState<{ name: string; fixed: boolean } | null>(asked ? { name: secretName(asked), fixed: true } : null);
   const row = useRef<HTMLDivElement>(null);
@@ -51,7 +54,7 @@ export function SecretsRow({ bot, asked }: { bot: Bot; asked?: string | undefine
         <SecretForm key={editing.name} bot={bot} name={editing.name} fixed={editing.fixed} replacing={list.some((secret) => secret.name === editing.name)} onDone={() => setEditing(null)} />
       ) : (
         <div>
-          <Button variant="grey" className={small} disabled={!secrets.data || full} title={full ? `${bot.name} has ${secrets.data?.max} secrets, the most a bot can have` : undefined} onClick={() => setEditing({ name: "", fixed: false })}>
+          <Button variant="grey" className={small} disabled={!secrets.data || full} title={full ? translateMessage("{value1} has {value2} secrets, the most a bot can have", { value1: bot.name, value2: secrets.data?.max }) : undefined} onClick={() => setEditing({ name: "", fixed: false })}>
             <Plus aria-hidden />
              <T source={"Add a secret"} /> </Button>
         </div>
@@ -66,13 +69,14 @@ export function SecretsRow({ bot, asked }: { bot: Bot; asked?: string | undefine
 }
 
 function SecretItem({ bot, name, updatedAt, onReplace }: { bot: Bot; name: string; updatedAt: string; onReplace: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { locale } = useI18n();
   const client = useQueryClient();
   const remove = useMutation({
     mutationFn: () => api.removeBotSecret(bot.id, name),
     onSuccess: () => {
       client.setQueryData<BotSecrets>(keys.secrets(bot.id), (old) => (old ? { ...old, secrets: old.secrets.filter((secret) => secret.name !== name) } : old));
-      toast.success(`${name} is removed`);
+      toast.success(translateText("{value1} is removed", { value1: String(name) }));
     },
     onError: (error) => toast.error(errorText(error)),
   });
@@ -85,7 +89,7 @@ function SecretItem({ bot, name, updatedAt, onReplace }: { bot: Bot; name: strin
       <Button variant="ghost" className={small} onClick={onReplace}>
          <T source={"Replace"} /><span className="sr-only"> {name}</span>
       </Button>
-      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`Remove ${name}`} disabled={remove.isPending} onClick={() => remove.mutate()}>
+      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={translateMessage("Remove {value1}", { value1: name })} disabled={remove.isPending} onClick={() => remove.mutate()}>
         <Trash2 />
       </Button>
     </li>
@@ -93,6 +97,7 @@ function SecretItem({ bot, name, updatedAt, onReplace }: { bot: Bot; name: strin
 }
 
 function SecretForm({ bot, name: given, fixed, replacing, onDone }: { bot: Bot; name: string; fixed: boolean; replacing: boolean; onDone: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
   const nameId = useId();
@@ -107,7 +112,7 @@ function SecretForm({ bot, name: given, fixed, replacing, onDone }: { bot: Bot; 
     onSuccess: (saved) => {
       void client.invalidateQueries({ queryKey: keys.secrets(bot.id) });
       setValue("");
-      toast.success(`${saved.name} is saved for ${bot.name}`);
+      toast.success(translateText("{value1} is saved for {value2}", { value1: String(saved.name), value2: String(bot.name) }));
       onDone();
     },
   });
@@ -137,7 +142,7 @@ function SecretForm({ bot, name: given, fixed, replacing, onDone }: { bot: Bot; 
       </div>
       <div className="grid gap-1">
         <label htmlFor={valueId} className="text-xs font-semibold text-muted-foreground uppercase">
-          {replacing ? "New value" : "Value"}
+          {replacing ? translateMessage("New value") : translateMessage("Value")}
         </label>
         <input
           ref={valueRef}

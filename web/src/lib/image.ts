@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 /** The largest picture file read at all. */
 const MAX_FILE = 10 * 1024 * 1024;
 
@@ -38,7 +39,7 @@ export function emojiPicture(emoji: string, color: string, size = 256): string {
   const context = canvas.getContext("2d")!;
   context.fillStyle = color;
   context.fillRect(0, 0, size, size);
-  context.font = `${Math.round(size * 0.56)}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+  context.font = translateText("{value1}px \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", sans-serif", { value1: String(Math.round(size * 0.56)) });
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.fillText(emoji, size / 2, size * 0.54);

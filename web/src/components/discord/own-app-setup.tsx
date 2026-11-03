@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, ExternalLink, Info, Loader2, RotateCw, TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -162,6 +163,7 @@ export function AppChecks({ app, codeGrant, reads, invite }: {
   codeGrant?: boolean;
   invite?: boolean;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
   // Since Add to server was clicked: Discord is asked every few seconds until the bot is there, for a few minutes.
@@ -243,7 +245,7 @@ export function AppChecks({ app, codeGrant, reads, invite }: {
     <div data-slot="app-checks" className="grid gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[13px] font-semibold text-muted-foreground" aria-live="polite">
-          {done === of ? "Everything's set up" : `${done} of ${of} set up`}
+          {done === of ? translateMessage("Everything's set up") : translateMessage("{value1} of {value2} set up", { value1: done, value2: of })}
         </span>
         <span className="flex flex-wrap items-center gap-2">
           {both.length === 2 ? (

@@ -1,5 +1,5 @@
+import { translate as translateText } from "@/i18n";
 import type { ChatMessage, ToolPart } from "@camelai/run/chat";
-import { versionName } from "@shared/version-label";
 import type { Bot, BotChanges } from "@/api/types";
 import { commandText } from "./commands";
 import { type BotRef, byRef, partBot } from "./current-bot";
@@ -52,7 +52,7 @@ export function releaseCard(bot: { releasedVersion: number | null; draftChanged:
 }
 
 /** Commands as the Publish card lists them: past 4, the first 4 "and 3 more". */
-const someOf = (commands: string[]) => listed(commands.length > 4 ? [...commands.slice(0, 4), `${commands.length - 4} more`] : commands);
+const someOf = (commands: string[]) => listed(commands.length > 4 ? [...commands.slice(0, 4), translateText("{value1} more", { value1: String(commands.length - 4) })] : commands);
 
 /**
  * What publishing changes for the people using a bot, the Publish card's line (the DM's card says the same,
@@ -64,11 +64,11 @@ export function publishSummary(bot: Pick<Bot, "name" | "app" | "releasedVersion"
   const added = changes.commands.added.map((name) => commandText(bot, name));
   const removed = changes.commands.removed.map((name) => commandText(bot, name));
   if (bot.releasedVersion === null) {
-    return `It isn't live yet.${added.length ? ` People will be able to use ${someOf(added)} once you publish it${bot.bindings.length ? "" : " and add it to a server"}.` : ""}`;
+    return translateText("It isn't live yet.{value1}", { value1: String((added.length ? translateText(" People will be able to use {value1} once you publish it{value2}.", { value1: String(someOf(added)), value2: String((bot.bindings.length ? "" : translateText(" and add it to a server"))) }) : "")) });
   }
-  const does = [...(added.length ? [`adds ${someOf(added)}`] : []), ...(removed.length ? [`removes ${someOf(removed)}`] : [])];
-  const what = does.length ? does.join(" and ") : changes.files.length ? "updates its code" : "";
-  return `${versionName(bot.releasedVersion, changes.liveLabel, { capital: true })} is live right now.${what && changes.nextVersion !== undefined ? ` Version ${changes.nextVersion} ${what}.` : ""}`;
+  const does = [...(added.length ? [translateText("adds {value1}", { value1: String(someOf(added)) })] : []), ...(removed.length ? [translateText("removes {value1}", { value1: String(someOf(removed)) })] : [])];
+  const what = does.length ? does.join(translateText(" and ")) : changes.files.length ? translateText("updates its code") : "";
+  return translateText("{value1} is live right now.{value2}", { value1: String(translateText("Version {number}{label}", { number: bot.releasedVersion, label: changes.liveLabel ? ` (${changes.liveLabel})` : "" })), value2: String((what && changes.nextVersion !== undefined ? translateText(" Version {value1} {value2}.", { value1: String(changes.nextVersion), value2: String(what) }) : "")) });
 }
 
 const KEY = "camel-bots:release-cards";

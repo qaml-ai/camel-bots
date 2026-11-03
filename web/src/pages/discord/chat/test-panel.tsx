@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, ChevronDown, Database, Hash, Headphones, Lock, LogIn, LogOut, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -39,10 +41,11 @@ const menu = "min-w-[240px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)
 
 /** "[🎲 mochi ▾]": the bots, and "Keep testing mochi here", which pins the panel to it. */
 function Picker({ bot, bots, pinned, onShow, onPin }: { bot: Bot; bots: readonly Bot[]; pinned: boolean; onShow: (id: string) => void; onPin: (id: string | null) => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`Testing ${bot.name}${pinned ? ", kept here" : ""}. Pick a bot to test`}
+        aria-label={translateMessage("Testing {value1}{value2}. Pick a bot to test", { value1: bot.name, value2: pinned ? ", kept here" : "" })}
         className="flex h-8 min-w-0 items-center gap-2 rounded-md border border-input pr-2 pl-1.5 text-dc-strong hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-white/5"
       >
         <BotPicture {...faceOf(bot)} className="size-5 text-[20px]" />
@@ -84,9 +87,10 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   onBack: () => void;
   className?: string;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t, locale } = useI18n();
   // How a message addresses it in the channel, as on Discord.
-  const address = bot.app ? `@${bot.app.name} hi` : `${slugName(bot.name)}, hi`;
+  const address = bot.app ? translateText("@{value1} hi", { value1: String(bot.app.name) }) : translateText("{value1}, hi", { value1: String(slugName(bot.name)) });
   const preview = usePreview(bot.id, { command: (name) => commandText(bot, name), address });
   const check = useCheck(bot.id);
   const commands = check.data?.manifest?.commands ?? [];
@@ -129,7 +133,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
     const modal = typeof spec?.modal === "string" ? modals[spec.modal] : spec?.modal;
     // As live, someone without the permission it needs is refused before its form opens (#221): the server says so.
     if (spec?.modal && acting.as && spec.requires?.length) return void preview.sendCommand(command, options, acting);
-    if (spec?.modal) return modal ? setForm({ customId: command, from: commandText(bot, command), modal }) : toast.error(`/${command}'s form "${spec.modal}" isn't in the manifest`);
+    if (spec?.modal) return modal ? setForm({ customId: command, from: commandText(bot, command), modal }) : toast.error(translateText("/{value1}'s form \"{value2}\" isn't in the manifest", { value1: String(command), value2: String(spec.modal) }));
     // The attached files are its attachment options' (as Discord's file pickers), when it has any.
     const files = spec?.options?.some(isFile) ? staged.files : [];
     void preview.sendCommand(command, options, acting, files);
@@ -140,7 +144,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   // the form is fetched again (or the fetch under way awaited) before the button is said to open nothing.
   const openForm = async (customId: string, label: string, name: string, messageId?: string) => {
     const spec = modals[name] ?? (await check.refetch({ cancelRefetch: false })).data?.manifest?.modals?.[name];
-    if (!spec) return void toast.error(`“${label}” opens the form "${name}", which the manifest doesn't have`);
+    if (!spec) return void toast.error(translateText("“{value1}” opens the form \"{value2}\", which the manifest doesn't have", { value1: String(label), value2: String(name) }));
     setForm({ customId, from: `“${label}”`, modal: spec, opened: { modal: name, ...(messageId ? { messageId } : {}) } });
   };
   const sendVoice = async (file: File, seconds: number) => {
@@ -184,7 +188,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
 
   return (
     <section
-      aria-label={`${bot.name}'s test channel`}
+      aria-label={translateMessage("{value1}'s test channel", { value1: bot.name })}
       className={cn("flex min-h-0 min-w-0 flex-col bg-[#0c0c0e]", className)}
       // Files dropped on the channel go with the next message.
       onDragOver={(event) => {
@@ -221,7 +225,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         ) : null}
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label={`Ask camel-builder to change ${bot.name}`} onClick={onBuild} className="text-muted-foreground hover:text-dc-strong">
+            <Button variant="ghost" size="icon-sm" aria-label={translateMessage("Ask camel-builder to change {value1}", { value1: bot.name })} onClick={onBuild} className="text-muted-foreground hover:text-dc-strong">
               <Pencil />
             </Button>
           </TooltipTrigger>
@@ -267,7 +271,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         ) : null}
         <Timers schedules={schedules.data ?? []} manifest={check.data?.manifest?.schedules ?? []} onFire={(name) => void preview.fire(name)} />
         <DropdownMenu>
-          <DropdownMenuTrigger aria-label={`More for #${channel}`} className="grid size-8 place-items-center rounded-md hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+          <DropdownMenuTrigger aria-label={translateMessage("More for #{value1}", { value1: channel })} className="grid size-8 place-items-center rounded-md hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
             <MoreHorizontal aria-hidden className="size-5" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className={menu}>
@@ -276,23 +280,23 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
                 <DropdownMenuLabel className="text-xs text-muted-foreground"><T source={"The server (pick who in the message box)"} /></DropdownMenuLabel>
                 <DropdownMenuItem onSelect={() => void preview.member("join", acting)} className="gap-2.5">
                   <LogIn aria-hidden />
-                  {who === "You" ? "You join" : `${who} joins`}  <T source={"the server"} /> </DropdownMenuItem>
+                  {who === "You" ? translateMessage("You join") : translateMessage("{value1} joins", { value1: who })}  <T source={"the server"} /> </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void preview.member("leave", acting)} className="gap-2.5">
                   <LogOut aria-hidden />
-                  {who === "You" ? "You leave" : `${who} leaves`}  <T source={"the server"} /> </DropdownMenuItem>
+                  {who === "You" ? translateMessage("You leave") : translateMessage("{value1} leaves", { value1: who })}  <T source={"the server"} /> </DropdownMenuItem>
                 <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
               </>
             ) : null}
             <DropdownMenuItem onSelect={() => setLooking(true)} className="gap-2.5">
               <Database aria-hidden />
                <T source={"Look at test data"} /> </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void preview.reset()} title={`Clear what ${bot.name} saved while you tried it`} className="gap-2.5">
+            <DropdownMenuItem onSelect={() => void preview.reset()} title={translateMessage("Clear what {value1} saved while you tried it", { value1: bot.name })} className="gap-2.5">
               <RotateCcw aria-hidden />
                <T source={"Reset test data"} /> </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <div ref={scroller} role="log" aria-label={`Messages in #${channel}`} className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
+      <div ref={scroller} role="log" aria-label={translateMessage("Messages in #{value1}", { value1: channel })} className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
         <div className="flex min-h-full flex-col justify-end pb-4">
           <div className="px-4 pt-4 pb-2">
             <BotPicture {...faceOf(bot)} className="size-14 text-[56px]" />
@@ -304,9 +308,9 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
                    <T source={"Try"} /> <code className="rounded-[4px] border border-input bg-dc-embed px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{commandText(bot, commandPath(commands[0]))}</code>  <T source={"or say “"} />{address}”.
                 </>
               ) : (
-                `Say “${address}”, or try a command once camel-builder makes one.`
+                translateMessage("Say “{value1}”, or try a command once camel-builder makes one.", { value1: address })
               )}
-              {bot.releasedVersion !== null ? " What it saves here is kept apart from the live bot's." : ""}  <T source={"camel-builder sees what you try here, and what it tries shows here too."} /> </p>
+              {bot.releasedVersion !== null ? translateMessage(" What it saves here is kept apart from the live bot's.") : ""}  <T source={"camel-builder sees what you try here, and what it tries shows here too."} /> </p>
           </div>
           <PreviewNames.Provider value={names}>
             {preview.entries.map((entry) => (

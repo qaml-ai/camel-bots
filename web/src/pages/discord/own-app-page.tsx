@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
@@ -22,6 +23,7 @@ import {T, useI18n} from "@/i18n";
  * app of theirs connected already, to check and finish.
  */
 export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
   const apps = useApps();
@@ -72,7 +74,7 @@ export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
         <SetupStep n={2} state={connected ? "done" : "todo"} title={t("Copy its bot token")}>
           <TokenHelp />
         </SetupStep>
-        <SetupStep n={3} state={connected ? "done" : "current"} title={connected ? "Connected" : "Paste it here"} keepBody>
+        <SetupStep n={3} state={connected ? "done" : "current"} title={connected ? translateMessage("Connected") : translateMessage("Paste it here")} keepBody>
           {live ? (
             <div data-slot="found-app" className="flex flex-wrap items-center gap-x-3.5 gap-y-1 rounded-xl border border-success/45 bg-success/8 px-4 py-3 max-md:px-3">
               <BotPicture picture={live.avatarUrl} emoji="🤖" className="size-10 text-[40px]" />

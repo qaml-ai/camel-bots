@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { ChevronRight, ExternalLink, Lock } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "@/api";
@@ -56,6 +57,7 @@ export function TokenField({
   bare?: boolean;
   className?: string;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const input = useRef<HTMLInputElement>(null);
   const pause = useRef<number | undefined>(undefined);
@@ -129,7 +131,7 @@ export function TokenField({
             aria-invalid={!!problem}
             aria-describedby={statusId}
             aria-busy={busy}
-            placeholder={problem?.kind === "rejected" || appId ? "Paste a new token" : "Paste your bot token"}
+            placeholder={problem?.kind === "rejected" || appId ? translateMessage("Paste a new token") : translateMessage("Paste your bot token")}
             // A one-time code, to the browser: not a password to offer to save or fill in (if one still offers, it's a
             // prompt to decline, not a leak).
             autoComplete="one-time-code"
@@ -199,7 +201,7 @@ export function TokenField({
       </div>
       <p id={statusId} aria-live="polite" className={cn("text-sm text-muted-foreground empty:hidden", problem && "text-dc-red-text")}>
         {busy ? (
-          "Checking with Discord…"
+          translateMessage("Checking with Discord…")
         ) : problem?.kind === "rejected" ? (
           <><T source={"Discord didn't accept that token. Reset it on your app's"} /> {bot}  <T source={"and paste the new one."} /></>
         ) : problem?.kind === "not_token" ? (
@@ -207,7 +209,7 @@ export function TokenField({
         ) : problem?.kind === "other" ? (
           problem.text
         ) : bare ? (
-          "It's checked with Discord as soon as you paste it."
+          translateMessage("It's checked with Discord as soon as you paste it.")
         ) : null}
       </p>
       {bare ? null : (

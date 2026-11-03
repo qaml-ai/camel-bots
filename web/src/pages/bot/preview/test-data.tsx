@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Database } from "lucide-react";
 import { useState } from "react";
@@ -16,6 +17,7 @@ import {T, useI18n} from "@/i18n";
  * what a SELECT of yours finds. Reading changes nothing.
  */
 export function TestData({ botId, botName, open, onOpenChange }: { botId: string; botName: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
   const tables = useQuery({ queryKey: testDataKey(botId), queryFn: () => api.previewData(botId), enabled: open });
@@ -63,7 +65,7 @@ export function TestData({ botId, botName, open, onOpenChange }: { botId: string
           }}
         >
           <Textarea aria-label={t("A SELECT to run on the test data")} value={sql} onChange={(event) => setSql(event.target.value)} rows={2} placeholder={t("select * from notes limit 10")} className="font-mono text-[13px]" />
-          <Button type="submit" variant="blurple" size="sm" className="self-end" disabled={!sql.trim()}>{running ? "Running…" : "Run"}</Button>
+          <Button type="submit" variant="blurple" size="sm" className="self-end" disabled={!sql.trim()}>{running ? translateMessage("Running…") : translateMessage("Run")}</Button>
         </form>
         {result.error ? <p role="alert" className="text-sm text-destructive">{errorText(result.error)}</p> : null}
         {result.data ? (
@@ -75,7 +77,7 @@ export function TestData({ botId, botName, open, onOpenChange }: { botId: string
               <tbody>
                 {result.data.rows.map((row, index) => (
                   <tr key={index} className="border-t border-input">
-                    {row.map((value, column) => <td key={column} className={cn("max-w-[320px] truncate px-2 py-1 font-mono", value === null && "text-muted-foreground")}>{value === null ? "null" : String(value)}</td>)}
+                    {row.map((value, column) => <td key={column} className={cn("max-w-[320px] truncate px-2 py-1 font-mono", value === null && "text-muted-foreground")}>{value === null ? translateMessage("null") : String(value)}</td>)}
                   </tr>
                 ))}
               </tbody>

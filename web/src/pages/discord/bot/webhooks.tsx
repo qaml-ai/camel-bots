@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { useId, useState } from "react";
@@ -28,7 +29,7 @@ export function WebhooksRow({ bot }: { bot: Bot }) {
     onSuccess: async () => {
       await hooks.refetch();
       setRotating(null);
-      toast.success("URL rotated. Give your service the new one.", { id: `webhooks-${bot.id}` });
+      toast.success(translateText("URL rotated. Give your service the new one."), { id: `webhooks-${bot.id}` });
     },
     onError: (error) => toast.error(errorText(error), { id: `webhooks-${bot.id}` }),
   });
@@ -37,7 +38,7 @@ export function WebhooksRow({ bot }: { bot: Bot }) {
       const result = await api.preview(bot.id, { kind: "webhook", webhook: name, content: body });
       if (!result.outcome?.ok) throw new Error(result.outcome?.error ?? "The test webhook failed: see the test channel.");
     },
-    onSuccess: () => toast.success("Test webhook ran: see the test channel.", { id: `webhooks-${bot.id}` }),
+    onSuccess: () => toast.success(translateText("Test webhook ran: see the test channel."), { id: `webhooks-${bot.id}` }),
     onError: (error) => toast.error(errorText(error), { id: `webhooks-${bot.id}` }),
   });
   if (!hooks.data?.length) return null;
@@ -57,7 +58,7 @@ export function WebhooksRow({ bot }: { bot: Bot }) {
               </label>
               <Input id={`webhook-${bot.id}-${hook.name}`} readOnly value={hook.url} className="font-mono text-xs" onFocus={(event) => event.target.select()} />
               <div className="flex flex-wrap gap-2">
-                <Button variant="grey" className={small} onClick={() => void navigator.clipboard.writeText(hook.url).then(() => toast.success("URL copied"), () => toast.error("Couldn't copy: select the URL and copy it."))}>
+                <Button variant="grey" className={small} onClick={() => void navigator.clipboard.writeText(hook.url).then(() => toast.success(translateText("URL copied")), () => toast.error(translateText("Couldn't copy: select the URL and copy it.")))}>
                    <T source={"Copy"} /> </Button>
                 <Button variant="grey" className={small} disabled={test.isPending} onClick={() => test.mutate(hook.name)}>
                    <T source={"Send test"} /> </Button>

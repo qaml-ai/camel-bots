@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useState, type ReactNode } from "react";
 import type { LayoutComponent, LayoutMedia, OutgoingMessage } from "@/api";
 import { DiscordMarkdown } from "./discord-text";
@@ -46,11 +47,12 @@ function TextView({ content }: { content: string }) {
 
 /** An image or video: where it's kept, or its name when it isn't. */
 function Media({ media, files, className }: { media: LayoutMedia; files?: readonly File[]; className: string }) {
+  const { t: translateMessage } = useMessageTranslation();
   const source = mediaSource(media.url, files);
   const body = !source ? (
     <div className={cn("grid place-items-center bg-dc-muted/15 p-2 text-center text-xs break-all text-dc-muted", className)}>{media.url.slice("attachment://".length)}</div>
   ) : source.video ? (
-    <video src={source.src} controls preload="none" aria-label={media.description ?? "video"} className={cn("bg-black object-cover", className)} />
+    <video src={source.src} controls preload="none" aria-label={media.description ?? translateMessage("video")} className={cn("bg-black object-cover", className)} />
   ) : (
     <img src={source.src} alt={media.description ?? ""} title={media.description} className={cn("object-cover", className)} />
   );

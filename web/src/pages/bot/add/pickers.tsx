@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { Check, ChevronsUpDown, Hash, Layers, Loader2, Lock, RotateCw } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { chatsInDms, noServerHelp } from "@shared/no-server";
@@ -69,6 +70,7 @@ export function GuildIcon({ guild, loading = false, className }: { guild: Pick<G
  * and still none: it says so.
  */
 export function NoServer({ bot, checking, onCheck }: { bot: Pick<Bot, "name" | "app" | "chatsInDms">; checking: boolean; onCheck: () => Promise<unknown> }) {
+  const { t: translateMessage } = useMessageTranslation();
   const [checked, setChecked] = useState(false);
   return (
     <div className="rounded-xl border bg-muted/50 p-4 text-sm">
@@ -89,7 +91,7 @@ export function NoServer({ bot, checking, onCheck }: { bot: Pick<Bot, "name" | "
         >
           {checking ? <Loader2 className="animate-spin" /> : <RotateCw />}
            <T source={"Check again"} /> </Button>
-        <span aria-live="polite" className="text-xs text-muted-foreground">{checked && !checking ? "Still no server you can add it to." : null}</span>
+        <span aria-live="polite" className="text-xs text-muted-foreground">{checked && !checking ? translateMessage("Still no server you can add it to.") : null}</span>
       </div>
     </div>
   );

@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Lock } from "lucide-react";
@@ -17,16 +19,17 @@ import { T } from "@/i18n";
  * camel-builder, and when it can't, the chat's card offers Tell camel-builder.
  */
 export function TokenRequestPage({ requestId }: { requestId: string }) {
+  const { t: translateMessage } = useMessageTranslation();
   const client = useQueryClient();
   const request = useQuery({ queryKey: ["builder", "token-requests", requestId], queryFn: () => api.tokenRequest(requestId), retry: false });
   const [connected, setConnected] = useState<{ app: DiscordApp; codeGrant: boolean; answered: boolean } | null>(null);
   const asked = request.data;
   const replace = asked?.purpose === "replace";
-  const title = replace ? `New token for ${asked.app?.name ?? "your Discord app"}` : asked?.bot ? `Connect ${asked.bot.name}'s Discord app` : "Connect your Discord app";
+  const title = replace ? translateText("New token for {value1}", { value1: String(asked.app?.name ?? "your Discord app") }) : asked?.bot ? translateText("Connect {value1}'s Discord app", { value1: String(asked.bot.name) }) : "Connect your Discord app";
   return (
     <main className="grid min-h-dvh place-items-center bg-background p-4">
       <div className="grid w-full max-w-md gap-3 rounded-xl border bg-card p-5">
-        <h1 className="text-lg font-semibold text-dc-strong">{title}</h1>
+        <h1 className="text-lg font-semibold text-dc-strong">{translateMessage(title)}</h1>
         {request.isPending ? <p aria-busy="true" className="text-sm text-muted-foreground"><T source={"Loading…"} /></p> : null}
         {request.isError ? <p role="alert" className="text-sm text-dc-red-text">{requestError(request.error)}</p> : null}
         {connected ? (
@@ -36,7 +39,7 @@ export function TokenRequestPage({ requestId }: { requestId: string }) {
               <Lock aria-hidden className="mt-0.5 size-3.5 shrink-0" />
               <span>
                  <T source={"Token saved privately. camel-builder never saw it. Keep it private: don't reset it again or paste it anywhere else, or Discord turns it off."} />{" "}
-                {connected.answered ? "You can go back to Discord." : "camel-builder didn't hear it yet. Open camel-builder and click Tell camel-builder."}
+                {connected.answered ? translateMessage("You can go back to Discord.") : translateMessage("camel-builder didn't hear it yet. Open camel-builder and click Tell camel-builder.")}
               </span>
             </p>
             {!replace ? <LiveAppChecks app={connected.app} codeGrant={connected.codeGrant} /> : null}
@@ -77,6 +80,6 @@ export function TokenRequestPage({ requestId }: { requestId: string }) {
 
 /** Why the request didn't load. Not found is most often a browser signed in to another Discord account than the DM's. */
 function requestError(error: unknown): string {
-  if (error instanceof ApiError && error.status === 404) return "This request isn't on this account. Sign in with the Discord account you talk to camelBot from, or ask camel-builder again.";
+  if (error instanceof ApiError && error.status === 404) return translateText("This request isn't on this account. Sign in with the Discord account you talk to camelBot from, or ask camel-builder again.");
   return errorText(error);
 }

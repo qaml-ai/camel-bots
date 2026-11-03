@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
 import type { DiscordApp } from "@/api";
@@ -48,6 +49,7 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, banner, onB
   kind: KindInfo;
   onEnter: () => void;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const field = useRef<HTMLInputElement>(null);
   const problemId = useId();
@@ -87,7 +89,7 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, banner, onB
       <div className="grid gap-1.5">
         <FieldLabel><T source={"Picture"} /></FieldLabel>
         <PicturePicker
-          label={`Picture for ${shown}`}
+          label={translateMessage("Picture for {value1}", { value1: shown })}
           value={picture?.emoji ? { emoji: picture.emoji, color: picture.color ?? pictureColor(picture.emoji) ?? "#4f545c" } : null}
           onEmoji={(chosen) => onPicture({ ...chosen, uri: emojiPicture(chosen.emoji, chosen.color) })}
           upload={picture && !picture.emoji ? picture.uri : null}

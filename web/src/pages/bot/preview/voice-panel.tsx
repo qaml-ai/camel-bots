@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { Mic, PhoneCall, PhoneOff, Volume2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -27,6 +28,7 @@ export function VoicePanel({ botId, me, meId, place, onSay, onHeard, onClose }: 
   onHeard: (session: string, text: string) => Promise<PreviewRun | null>;
   onClose: () => void;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const [typed, setTyped] = useState("");
   const [heard, setHeard] = useState<string | null>(null);
@@ -71,7 +73,7 @@ export function VoicePanel({ botId, me, meId, place, onSay, onHeard, onClose }: 
           <Button
             variant={heard !== null ? "blurple" : "grey"}
             size="sm"
-            aria-label={`Hold to talk as ${speaker}`}
+            aria-label={translateMessage("Hold to talk as {value1}", { value1: speaker })}
             onPointerDown={listen}
             onPointerUp={release}
             onPointerLeave={() => { if (stop.current) release(); }}
@@ -80,7 +82,7 @@ export function VoicePanel({ botId, me, meId, place, onSay, onHeard, onClose }: 
             className="gap-1.5"
           >
             <Mic aria-hidden />
-            {heard !== null ? "Listening…" : "Hold to talk"}
+            {heard !== null ? translateMessage("Listening…") : translateMessage("Hold to talk")}
           </Button>
         ) : null}
         <form
@@ -92,13 +94,13 @@ export function VoicePanel({ botId, me, meId, place, onSay, onHeard, onClose }: 
             setTyped("");
           }}
         >
-          <Input value={typed} onChange={(event) => setTyped(event.target.value)} placeholder={`Say in voice as ${speaker}…`} aria-label={`What ${speaker} says in voice`} className="h-8" />
+          <Input value={typed} onChange={(event) => setTyped(event.target.value)} placeholder={translateMessage("Say in voice as {value1}…", { value1: speaker })} aria-label={translateMessage("What {value1} says in voice", { value1: speaker })} className="h-8" />
           <Button type="submit" variant="grey" size="sm"><T source={"Say"} /></Button>
         </form>
       </div>
       {heard !== null ? <p aria-live="polite" className="text-xs text-muted-foreground"><T source={"Heard so far:"} /> {heard || "…"}</p> : null}
       <p className="text-xs text-muted-foreground">
-        {canListen() ? "Your browser transcribes what you say (not camelRun), and" : "Type what someone says:"}  <T source={"it reaches the bot&apos;s speech handler as a transcript, as live. Nothing is said back: to hear the bot, start a live call. Pick who is talking with the circle in the message box."} /> </p>
+        {canListen() ? translateMessage("Your browser transcribes what you say (not camelRun), and") : translateMessage("Type what someone says:")}  <T source={"it reaches the bot&apos;s speech handler as a transcript, as live. Nothing is said back: to hear the bot, start a live call. Pick who is talking with the circle in the message box."} /> </p>
     </section>
   );
 }
@@ -111,6 +113,7 @@ type Heard = { seq: number; text: string; transcriptMs?: number; decision?: stri
  * saved code's speech handler, when it has one, as a transcript.
  */
 export function LiveCall({ botId, meId, onHeard }: { botId: string; meId: string; onHeard: (session: string, text: string) => Promise<PreviewRun | null> }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const [state, setState] = useState<"idle" | "connecting" | "live">("idle");
   const [heard, setHeard] = useState<Heard[]>([]);
@@ -162,11 +165,11 @@ export function LiveCall({ botId, meId, onHeard }: { botId: string; meId: string
         ) : (
           <Button variant="danger" size="sm" onClick={() => call.current?.stop("hung up")} className="gap-1.5" disabled={state === "connecting"}>
             <PhoneOff aria-hidden />
-            {state === "connecting" ? "Connecting…" : "Hang up"}
+            {state === "connecting" ? translateMessage("Connecting…") : translateMessage("Hang up")}
           </Button>
         )}
         <span className="text-xs text-muted-foreground">
-          {state === "live" ? "Live: talk to it. Its voice model hears you as in Discord and answers as the bot, asking its agent when it needs to." : "Talk to it for real: your microphone, its voice (a bot that only listens just transcribes). Headphones keep it from hearing itself."}
+          {state === "live" ? translateMessage("Live: talk to it. Its voice model hears you as in Discord and answers as the bot, asking its agent when it needs to.") : translateMessage("Talk to it for real: your microphone, its voice (a bot that only listens just transcribes). Headphones keep it from hearing itself.")}
         </span>
       </div>
       {why ? <p className="mt-1.5 text-xs text-muted-foreground">{why}</p> : null}

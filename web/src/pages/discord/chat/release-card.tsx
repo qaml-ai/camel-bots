@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { LoaderCircle, Plug, Rocket } from "lucide-react";
@@ -83,6 +85,7 @@ const NO_CHANGES = { files: [], commands: { added: [], removed: [] } };
  * click to release it (the click is the approval).
  */
 function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
   const changes = useQuery({
@@ -104,13 +107,13 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const capabilityLabels = capabilities.map((capability) => t(CAPABILITY[capability.name]));
   const capabilityText = capabilityLabels.length < 2 ? capabilityLabels[0] : t("{items} and {last}", { items: capabilityLabels.slice(0, -1).join(", "), last: capabilityLabels[capabilityLabels.length - 1] });
   return (
-    <section aria-label={`Publish @${bot.name}`} className="ml-[72px] pr-4 max-md:ml-4">
+    <section aria-label={translateMessage("Publish @{value1}", { value1: bot.name })} className="ml-[72px] pr-4 max-md:ml-4">
       <Embed accent={GREEN}>
         <p className="text-sm font-semibold text-dc-strong">
           {t("Publish @{name}{version}?", { name: bot.name, version: next ? t(" as version {version}", { version: next }) : "" })}
         </p>
         <p className="text-[13px] text-muted-foreground">
-          {publishSummary(bot, changes.data ?? NO_CHANGES)}
+          {translateText(publishSummary(bot, changes.data ?? NO_CHANGES))}
           {files.length ? (
             <>
               {" "}
@@ -159,6 +162,7 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
  * under its own app without a client secret picks on its page instead, which invites the app.
  */
 function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -187,7 +191,7 @@ function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
     return () => clearInterval(timer);
   }, [since, client, bot.id]);
   return (
-    <section aria-label={`Add @${bot.name} to Discord`} className="ml-[72px] pr-4 max-md:ml-4">
+    <section aria-label={translateMessage("Add @{value1} to Discord", { value1: bot.name })} className="ml-[72px] pr-4 max-md:ml-4">
       <Embed accent={BLURPLE}>
         <p className="text-sm font-semibold text-dc-strong">@{bot.name}  <T source={"is published. Add it to a channel?"} /></p>
         <p className="text-[13px] text-muted-foreground">

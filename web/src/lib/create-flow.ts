@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { knownName, knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { slugName, uniqueName } from "./naming";
 import { looksLikeToken } from "./token";
@@ -216,14 +217,14 @@ export const RESERVED_NAMES = ["camel", "help", "settings"];
  * ("Name your bot" makes capitals lowercase and spaces dashes as you type, so neither gets here.)
  */
 export function nameProblem(name: string, yourNames: readonly string[]): string | null {
-  if (!name) return "Give it a name.";
-  if (looksLikeToken(name)) return TOKEN_AS_NAME;
-  if (name.length > 32) return "Use 32 characters or fewer.";
-  if (!/^[a-z0-9_-]+$/.test(name)) return "Use letters, numbers, - or _.";
-  if (RESERVED_NAMES.includes(name)) return `“${name}” is saved for Camel itself. Pick another name.`;
+  if (!name) return translateText("Give it a name.");
+  if (looksLikeToken(name)) return translateText(TOKEN_AS_NAME);
+  if (name.length > 32) return translateText("Use 32 characters or fewer.");
+  if (!/^[a-z0-9_-]+$/.test(name)) return translateText("Use letters, numbers, - or _.");
+  if (RESERVED_NAMES.includes(name)) return translateText("“{value1}” is saved for Camel itself. Pick another name.", { value1: String(name) });
   const known = knownNameRefusal(name);
   if (known) return known.text;
-  if (yourNames.includes(name)) return `You already have a bot called ${name}.`;
+  if (yourNames.includes(name)) return translateText("You already have a bot called {value1}.", { value1: String(name) });
   return null;
 }
 
@@ -385,9 +386,9 @@ export const freePictures = (used: readonly string[]): EmojiPicture[] =>
  */
 export function appNameProblem(name: string, current?: string): string | null {
   const trimmed = name.trim();
-  if (looksLikeToken(trimmed)) return TOKEN_AS_NAME;
-  if (trimmed.length < 2) return "Use at least 2 characters.";
-  if (trimmed.length > 32) return "Use 32 characters or fewer.";
+  if (looksLikeToken(trimmed)) return translateText(TOKEN_AS_NAME);
+  if (trimmed.length < 2) return translateText("Use at least 2 characters.");
+  if (trimmed.length > 32) return translateText("Use 32 characters or fewer.");
   return newNameRefusal(trimmed, current)?.text ?? null;
 }
 

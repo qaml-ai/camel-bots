@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, type DiscordApp } from "@/api";
 import { keys, storeApp } from "@/api/queries";
@@ -11,7 +12,7 @@ export function useNewToken(appId: string, appName: string) {
   const client = useQueryClient();
   return async (token: string): Promise<DiscordApp> => {
     const found = await api.checkAppToken(token);
-    if (found.id !== appId) throw new Error(`That token is for ${found.name}, not ${appName}. Paste ${appName}'s token.`);
+    if (found.id !== appId) throw new Error(translateText("That token is for {value1}, not {value2}. Paste {value3}'s token.", { value1: String(found.name), value2: String(appName), value3: String(appName) }));
     const saved = await api.replaceAppToken(appId, token);
     storeApp(client, saved);
     if (saved.botId) {

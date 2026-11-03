@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Lock } from "lucide-react";
@@ -13,6 +14,7 @@ import { T } from "@/i18n";
  * Discord DM goes (Discord is no place to paste one). The same as the chat's card; the server answers camel-builder.
  */
 export function ClientSecretPage({ requestId }: { requestId: string }) {
+  const { t: translateMessage } = useMessageTranslation();
   const client = useQueryClient();
   const request = useQuery({ queryKey: ["builder", "secret-requests", requestId], queryFn: () => api.secretRequest(requestId), retry: false });
   const save = useMutation({
@@ -27,7 +29,7 @@ export function ClientSecretPage({ requestId }: { requestId: string }) {
   return (
     <main className="grid min-h-dvh place-items-center bg-background p-4">
       <div className="grid w-full max-w-md gap-3 rounded-xl border bg-card p-5">
-        <h1 className="text-lg font-semibold text-dc-strong">{asked ? `${asked.app.name}'s client secret` : "Your app's client secret"}</h1>
+        <h1 className="text-lg font-semibold text-dc-strong">{asked ? translateMessage("{value1}'s client secret", { value1: asked.app.name }) : translateMessage("Your app's client secret")}</h1>
         {request.isPending ? <p aria-busy="true" className="text-sm text-muted-foreground"><T source={"Loading…"} /></p> : null}
         {request.isError ? <p role="alert" className="text-sm text-dc-red-text">{errorText(request.error)}</p> : null}
         {done ? (

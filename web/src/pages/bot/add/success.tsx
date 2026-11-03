@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { voiceChecklist } from "@shared/next-steps";
 import { ExternalLink } from "lucide-react";
 import type { Bot, Channel, Guild, NextSteps } from "@/api";
@@ -18,20 +19,21 @@ import { T } from "@/i18n";
 export function Success({ bot, guild, channel, steps, onClose, onDashboard, onElsewhere }: {
   bot: Bot; guild: Guild; channel: Channel | null; steps?: NextSteps | undefined; onClose: () => void; onDashboard: () => void; onElsewhere?: (() => void) | undefined;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const voiceOnly = !channel && steps?.needsChannel === false;
   const checklist = steps?.voice ? voiceChecklist(steps.voice) : null;
   return (
     <div className="py-4 text-center">
       <div aria-hidden className="mx-auto text-6xl motion-safe:animate-in motion-safe:zoom-in-50 motion-safe:duration-500">🎉</div>
       <DialogTitle className="mt-4 text-2xl">
-        {bot.avatarEmoji} {bot.name}  <T source={"is live in"} /> {channel ? `#${channel.name}` : voiceOnly ? guild.name : "all channels"}
+        {bot.avatarEmoji} {bot.name}  <T source={"is live in"} /> {channel ? `#${channel.name}` : voiceOnly ? guild.name : translateMessage("all channels")}
       </DialogTitle>
       <DialogDescription className="mt-2">
-        {channel ? `On ${guild.name}. Go say hi — type / in that channel to use its commands.`
-          : voiceOnly ? "It's a voice bot, so it needs no text channel: its commands work in every channel there."
-          : `Of ${guild.name}, new ones too. Go say hi — type / in any channel to use its commands.`}
+        {channel ? translateMessage("On {value1}. Go say hi — type / in that channel to use its commands.", { value1: guild.name })
+          : voiceOnly ? translateMessage("It's a voice bot, so it needs no text channel: its commands work in every channel there.")
+          : translateMessage("Of {value1}, new ones too. Go say hi — type / in any channel to use its commands.", { value1: guild.name })}
       </DialogDescription>
-      <div className="mx-auto mt-4 flex w-fit max-w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left" aria-label={`Server: ${guild.name}`}>
+      <div className="mx-auto mt-4 flex w-fit max-w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left" aria-label={translateMessage("Server: {value1}", { value1: guild.name })}>
         <GuildIcon guild={guild} className="size-8" />
         <span className="grid min-w-0">
           <b className="truncate text-sm text-dc-strong">{guild.name}</b>

@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import type { BotReach } from "@/api/types";
 
 /**
@@ -33,5 +34,5 @@ export const channelLabel = (name: string | null) => (name ? `#${name}` : "a cha
 
 /** "A", "A and B", "A, B and C". */
 export function listed(names: string[]): string {
-  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
+  return names.length > 1 ? translateText("{value1} and {value2}", { value1: String(names.slice(0, -1).join(", ")), value2: String(names.at(-1)) }) : (names[0] ?? "");
 }

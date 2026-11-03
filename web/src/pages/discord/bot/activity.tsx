@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, MessageSquare, Minus, MousePointerClick, Slash, Timer, TriangleAlert, X } from "lucide-react";
@@ -25,6 +26,7 @@ const ICONS: Record<string, typeof Slash> = { command: Slash, message: MessageSq
  * event; the switch starts off on every visit, as the ops page's does, and goes while only problems show.
  */
 export function ActivityPanel({ bot }: { bot: Bot }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const navigate = useNavigate();
   const [only, setOnly] = useState(false);
@@ -62,7 +64,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
                 <button
                   type="button"
                   aria-pressed={showing}
-                  title={showing ? "Show everything" : "Show only problems"}
+                  title={showing ? translateMessage("Show everything") : translateMessage("Show only problems")}
                   onClick={() => setOnly(!showing)}
                   className={cn(
                     "inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] font-semibold text-warning transition-colors hover:bg-warning/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
@@ -83,7 +85,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
             </div>
           ) : null}
           {rows.length ? (
-            <ol aria-label={showing ? "Problems" : "Everything it did"} className="rounded-xl border bg-card">
+            <ol aria-label={showing ? translateMessage("Problems") : translateMessage("Everything it did")} className="rounded-xl border bg-card">
               {rows.map((event) => (
                 <Row key={event.id} bot={bot} event={event} open={open === event.id} onOpen={() => setOpen(open === event.id ? null : event.id)} onFix={() => fix(event)} />
               ))}

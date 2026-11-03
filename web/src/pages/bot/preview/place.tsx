@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { Hash, X } from "lucide-react";
 import type { PreviewPlace } from "@/api";
 import {
@@ -14,12 +15,13 @@ import {T, useI18n} from "@/i18n";
 const PEOPLE = { alex: "Alex", sam: "Sam", pip: "Pip" } as const;
 
 export function PlacePicker({ place, me, channel, hearsBots = false, onChange }: { place: PreviewPlace; me: string; channel: string; hearsBots?: boolean; onChange: (place: PreviewPlace) => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const who = place.as ? PEOPLE[place.as] : me;
   const where = place.channel === "general" ? "general" : channel;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`Talking as ${who} in #${where}. Change who or where`}
+        aria-label={translateMessage("Talking as {value1} in #{value2}. Change who or where", { value1: who, value2: where })}
         className={cn(
           "grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
           place.as ? "bg-[#3ba55c]" : "bg-[#5865f2]",

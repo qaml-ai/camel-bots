@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { Loader2, Play, Square } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -20,6 +22,7 @@ type Playing = { voice: string; state: "loading" | "playing" } | null;
  * the picture does. Its code's ctx.voice.join({ voice }) still wins.
  */
 export function VoiceRow({ bot }: { bot: Bot }) {
+  const { t: translateMessage } = useMessageTranslation();
   const update = useUpdateBot(bot.id);
   const lineId = useId();
   const [line, setLine] = useState("");
@@ -63,7 +66,7 @@ export function VoiceRow({ bot }: { bot: Bot }) {
 
   const choose = (voice: BotVoice) => {
     if (voice.id === bot.voice) return;
-    update.mutate({ voice: voice.id }, { onSuccess: () => toast.success(`${bot.name} speaks as ${voice.name} now`, { id: `voice-${bot.id}` }) });
+    update.mutate({ voice: voice.id }, { onSuccess: () => toast.success(translateText("{value1} speaks as {value2} now", { value1: String(bot.name), value2: String(voice.name) }), { id: `voice-${bot.id}` }) });
   };
 
   if (bot.voiceCharacter) {
@@ -72,10 +75,10 @@ export function VoiceRow({ bot }: { bot: Bot }) {
       <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
         <b className="text-sm font-semibold text-dc-strong"><T source={"Voice"} /></b>
         <span className="text-[13px] text-muted-foreground">
-          {character.provider ?? "openai"} · {character.name ?? character.id}
+          {character.provider ?? translateMessage("openai")} · {character.name ?? character.id}
         </span>
         {character.previewUrl ? (
-          <audio controls preload="none" src={character.previewUrl} aria-label={`Preview ${character.name ?? character.id}`} className="max-w-full" />
+          <audio controls preload="none" src={character.previewUrl} aria-label={translateMessage("Preview {value1}", { value1: character.name ?? character.id })} className="max-w-full" />
         ) : null}
         <span className="text-[13px] text-muted-foreground"><T source={"Ask the builder to change this character voice. It takes effect on the next call."} /></span>
       </div>
@@ -89,7 +92,7 @@ export function VoiceRow({ bot }: { bot: Bot }) {
         <span className="text-[13px] text-muted-foreground">
            <T source={"How it sounds when it talks in voice calls:"} /> {current.name}, {current.description.toLowerCase()}<T source={". Press play to hear one; pick one to use it. Its code can still ask for another."} /> </span>
       </div>
-      <div role="radiogroup" aria-label={`${bot.name}'s voice`} className="grid gap-2 sm:grid-cols-2">
+      <div role="radiogroup" aria-label={translateMessage("{value1}'s voice", { value1: bot.name })} className="grid gap-2 sm:grid-cols-2">
         {BOT_VOICES.map((voice) => {
           const chosen = voice.id === current.id;
           const state = playing?.voice === voice.id ? playing.state : null;
@@ -118,7 +121,7 @@ export function VoiceRow({ bot }: { bot: Bot }) {
                 variant="ghost"
                 size="icon-sm"
                 className="flex-none text-muted-foreground"
-                aria-label={state ? `Stop ${voice.name}` : `Play ${voice.name}`}
+                aria-label={state ? translateMessage("Stop {value1}", { value1: voice.name }) : translateMessage("Play {value1}", { value1: voice.name })}
                 aria-pressed={!!state}
                 onClick={() => void play(voice)}
               >

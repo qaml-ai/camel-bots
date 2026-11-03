@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 /** "just now", "5 min ago", "yesterday". */
 export function ago(at: number, now = Date.now(), locale = "en"): string {
   const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: locale === "en" ? "long" : "short" });
@@ -15,10 +16,10 @@ export function discordTime(at: number, now = Date.now(), locale = "en"): string
   if (locale !== "en") return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
   const time = new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   const day = new Date(at).toDateString();
-  if (day === new Date(now).toDateString()) return `Today at ${time}`;
+  if (day === new Date(now).toDateString()) return translateText("Today at {value1}", { value1: String(time) });
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
-  return day === yesterday.toDateString() ? `Yesterday at ${time}` : `${new Date(at).toLocaleDateString("en-US")} ${time}`;
+  return day === yesterday.toDateString() ? translateText("Yesterday at {value1}", { value1: String(time) }) : `${new Date(at).toLocaleDateString("en-US")} ${time}`;
 }
 
 export function clock(at: number, locale = "en-US"): string {

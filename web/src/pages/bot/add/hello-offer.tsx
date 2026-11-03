@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, ExternalLink } from "lucide-react";
@@ -23,6 +25,7 @@ export function HelloOffer({ bot, onLeave }: { bot: Bot; onLeave: () => void }) 
 }
 
 function Offer({ bot, offer, onLeave }: { bot: Bot; offer: HelloDraft; onLeave: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const id = useId();
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -39,7 +42,7 @@ function Offer({ bot, offer, onLeave }: { bot: Bot; offer: HelloDraft; onLeave: 
   const answered = () => client.setQueryData(keys.hello(bot.id), null);
   const post = useMutation({
     mutationFn: () => api.helloAction(bot.id, "post"),
-    onSuccess: (url) => setDone({ posted: url ?? `https://discord.com/channels/${offer.guild.id}/${offer.channel.id}` }),
+    onSuccess: (url) => setDone({ posted: url ?? translateText("https://discord.com/channels/{value1}/{value2}", { value1: String(offer.guild.id), value2: String(offer.channel.id) }) }),
   });
   const copy = () =>
     void navigator.clipboard.writeText(offer.text).then(
@@ -64,10 +67,10 @@ function Offer({ bot, offer, onLeave }: { bot: Bot; offer: HelloDraft; onLeave: 
       <p role="status" className="mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
         <Check aria-hidden className="size-4 text-dc-green-text" />
         {done === "copied" ? (
-          `Copied. Paste it in #${offer.channel.name}.`
+          translateMessage("Copied. Paste it in #{value1}.", { value1: offer.channel.name })
         ) : (
           <>
-            {`${bot.name} said hi in #${offer.channel.name}.`}
+            {translateMessage("{value1} said hi in #{value2}.", { value1: bot.name, value2: offer.channel.name })}
             <a href={done.posted} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-dc-link hover:underline">
                <T source={"See it in Discord"} /> <ExternalLink aria-hidden className="size-3.5" />
             </a>
@@ -95,10 +98,10 @@ function Offer({ bot, offer, onLeave }: { bot: Bot; offer: HelloDraft; onLeave: 
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="green" size="sm" className="px-3.5" disabled={post.isPending} onClick={() => post.mutate()}>
-          {post.isPending ? "Posting…" : "Post it"}
+          {post.isPending ? translateMessage("Posting…") : translateMessage("Post it")}
         </Button>
         <Button variant="grey" size="sm" className="px-3.5" disabled={post.isPending} onClick={copy}>
-          {copyFailed ? "Select it and copy" : "Copy it"}
+          {copyFailed ? translateMessage("Select it and copy") : translateMessage("Copy it")}
         </Button>
         <Button variant="grey" size="sm" className="px-3.5" disabled={post.isPending} onClick={notNow}>
            <T source={"Not now"} /> </Button>

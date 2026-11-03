@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { Check, Copy, Share2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -45,7 +46,7 @@ export function InviteShare({ link, trigger, preview = false }: { link: string; 
       </Button>
       {state === "failed" ? (
         <p role="alert" className="text-[13px] text-dc-red-text">
-          {REFERRAL_COPY.copyFailed}
+          {translateText(REFERRAL_COPY.copyFailed)}
         </p>
       ) : null}
     </div>

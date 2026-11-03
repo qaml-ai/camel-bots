@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import type { ActivityType, AppPatch, DiscordApp, PresenceStatus } from "@/api/types";
 
 /** The status choices, as Discord's own menu names them. */
@@ -36,18 +37,18 @@ export function presencePatch(app: Pick<DiscordApp, "presenceStatus" | "activity
 export function presenceProblem(form: PresenceForm): string | null {
   if (form.type !== "streaming") return null;
   const url = formUrl(form);
-  if (!url) return "Streaming needs its stream's link.";
+  if (!url) return translateText("Streaming needs its stream's link.");
   try {
     if (new URL(url).protocol === "https:") return null;
   } catch {
     // Not a URL.
   }
-  return "The link must start with https://.";
+  return translateText("The link must start with https://.");
 }
 
 /** The line Discord shows under the bot's name, for a preview. */
 export function presenceLine(form: PresenceForm): string {
   const text = form.text.trim();
   if (!text) return "";
-  return form.type === "custom" ? text : `${TYPE_LABELS[form.type]} ${text}`;
+  return form.type === "custom" ? text : `${translateText(TYPE_LABELS[form.type])} ${text}`;
 }

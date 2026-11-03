@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { useSyncExternalStore } from "react";
 import { api } from "@/api";
 import type { BuilderBudget, MeCredits } from "@/api/types";
@@ -122,15 +123,15 @@ export function backIn(now = Date.now()): string {
   const midnight = new Date(now);
   midnight.setUTCHours(24, 0, 0, 0);
   const hours = Math.ceil((midnight.getTime() - now) / 3_600_000);
-  return hours <= 1 ? "in about an hour" : `in ${hours} hours`;
+  return hours <= 1 ? "in about an hour" : translateText("in {value1} hours", { value1: String(hours) });
 }
 
 /** The dialog's headline and the line under it, for each way in that has its own. */
 export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">, { title: string; line: (now?: number) => string }> = {
-  out: { title: "You're out of free AI for today", line: (now) => `It comes back ${backIn(now)}. Credits keep camel-builder going until then.` },
-  low: { title: "You've used most of today's free AI", line: (now) => `It comes back ${backIn(now)}. Credits keep camel-builder going until then.` },
-  menu: { title: "Get more AI", line: () => "You get free AI every day. Credits keep camel-builder and your bots going after it runs out." },
-  made_with: { title: "Take “Made with camelAI” off your bots", line: () => "camelBot Plus takes it off up to 3 bots. Or use 100 credits a month for each bot." },
+  out: { title: "You're out of free AI for today", line: (now) => translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now)) }) },
+  low: { title: "You've used most of today's free AI", line: (now) => translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now)) }) },
+  menu: { title: "Get more AI", line: () => translateText("You get free AI every day. Credits keep camel-builder and your bots going after it runs out.") },
+  made_with: { title: "Take “Made with camelAI” off your bots", line: () => translateText("camelBot Plus takes it off up to 3 bots. Or use 100 credits a month for each bot.") },
 };
 
 /** About how many camel-builder messages are left of the day's free AI: at least 1, as the bar only asks before it's used up. */
@@ -140,8 +141,8 @@ export function messagesLeft(budget: Pick<BuilderBudget, "dailyUsd" | "spentUsd"
 
 /** The bar above the box. `left`: messagesLeft, for the low bar. */
 export function usageBarText(level: "low" | "out", left: number, now?: number): string {
-  if (level === "out") return `You're out of free AI for today. It comes back ${backIn(now)}.`;
-  return `About ${left} ${left === 1 ? "message" : "messages"} of today's free AI left. It comes back ${backIn(now)}.`;
+  if (level === "out") return translateText("You're out of free AI for today. It comes back {value1}.", { value1: String(backIn(now)) });
+  return translateText("About {value1} {value2} of today's free AI left. It comes back {value3}.", { value1: String(left), value2: String((left === 1 ? translateText("message") : translateText("messages"))), value3: String(backIn(now)) });
 }
 
 /** One thing to buy, as a card or a line in the dialog. */
@@ -166,12 +167,12 @@ function pack(product: Exclude<CreditProduct, "plan">): Offer {
   const bonus = credits - Math.round(priceUsd / small.priceUsd) * small.credits;
   return {
     product,
-    name: `${number(credits)} credits`,
+    name: translateText("{value1} credits", { value1: String(number(credits)) }),
     price: price(priceUsd),
     per: "one time",
-    button: `Buy ${number(credits)} credits`,
-    points: [`About ${aboutMessages(credits)} camel-builder messages`, "Your bots can use them too", "They never expire"],
-    ...(bonus > 0 ? { badge: `${number(bonus)} bonus credits` } : {}),
+    button: translateText("Buy {value1} credits", { value1: String(number(credits)) }),
+    points: [translateText("About {value1} camel-builder messages", { value1: String(aboutMessages(credits)) }), "Your bots can use them too", "They never expire"],
+    ...(bonus > 0 ? { badge: translateText("{value1} bonus credits", { value1: String(number(bonus)) }) } : {}),
   };
 }
 

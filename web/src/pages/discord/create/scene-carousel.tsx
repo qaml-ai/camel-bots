@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { AtSign, Hash } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CamelBotProfile, Me } from "@/api";
@@ -27,6 +28,7 @@ export function SceneCarousel({ app, name, appName, look, camelLook, camel, kind
   kind: KindInfo;
   me: Me;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const [reduce] = useState(reducedMotion);
   const [tour, setTour] = useState(() => startTour(reduce));
@@ -72,7 +74,7 @@ export function SceneCarousel({ app, name, appName, look, camelLook, camel, kind
             // The tab that's already picked doesn't change the value, so a click on it plays its scene again here.
             onClick={() => item.id === scene.id && pick(item.id)}
           >
-            {item.label}
+            {t(item.label)}
             {item.id === scene.id ? (
               <span
                 data-slot="scene-progress"
@@ -90,7 +92,7 @@ export function SceneCarousel({ app, name, appName, look, camelLook, camel, kind
           {item.id === scene.id ? (
             <div
               role="img"
-              aria-label={`${item.label}, with ${own ? "your own app" : "Camel's app"}`}
+              aria-label={translateMessage("{value1}, with {value2}", { value1: t(item.label), value2: t(own ? "your own app" : "Camel's app") })}
               className={cn("grid h-[260px] transition-opacity ease-out", leaving && "opacity-0")}
               style={{ transitionDuration: `${FADE_MS}ms` }}
             >

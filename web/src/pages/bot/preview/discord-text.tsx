@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { createContext, useContext, type ReactNode } from "react";
 import { Markdown } from "@/components/markdown";
 
@@ -64,25 +66,26 @@ export function timeText(at: number, style: TimeStyle, now = Date.now(), zone?: 
 function mentionText(token: Extract<DiscordToken, { id: string }>): string {
   if (token.kind === "channel") {
     const thread = token.name && /^thread “(.*)”$/.exec(token.name)?.[1];
-    return thread ? `#${thread}` : token.name?.startsWith("#") ? token.name : `#unknown channel ${token.id}`;
+    return thread ? `#${thread}` : token.name?.startsWith("#") ? token.name : translateText("#unknown channel {value1}", { value1: String(token.id) });
   }
-  if (token.kind === "role") return token.name ? (token.name.startsWith("@") ? token.name : `@${token.name}`) : `@unknown role ${token.id}`;
-  return token.name ? `@${token.name}` : `@unknown user ${token.id}`;
+  if (token.kind === "role") return token.name ? (token.name.startsWith("@") ? token.name : `@${token.name}`) : translateText("@unknown role {value1}", { value1: String(token.id) });
+  return token.name ? `@${token.name}` : translateText("@unknown user {value1}", { value1: String(token.id) });
 }
 
 function rendered(text: string, names: ReadonlyMap<string, string>, key: string): ReactNode {
+  const { t: translateMessage } = useMessageTranslation();
   return discordTokens(text, names).map((token, index) => {
     if (token.kind === "text") return token.text;
     if (token.kind === "time") {
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       return (
-        <time key={`${key}-${index}`} dateTime={new Date(token.at).toISOString()} title={`${new Date(token.at).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC")} · shown in your time zone (${zone}) · ${token.token}`} className="rounded-[3px] bg-white/10 px-0.5">
+        <time key={`${key}-${index}`} dateTime={new Date(token.at).toISOString()} title={translateMessage("{value1} · shown in your time zone ({value2}) · {value3}", { value1: new Date(token.at).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC"), value2: zone, value3: token.token })} className="rounded-[3px] bg-white/10 px-0.5">
           {timeText(token.at, token.style)}
         </time>
       );
     }
     return (
-      <span key={`${key}-${index}`} title={token.name ? `${token.token} · in the test server; nobody is pinged` : `${token.token} · not one of the test server's`} className="rounded-[3px] bg-[#5865f2]/30 px-0.5 font-medium text-[#c9cdfb]">
+      <span key={`${key}-${index}`} title={token.name ? translateMessage("{value1} · in the test server; nobody is pinged", { value1: token.token }) : translateMessage("{value1} · not one of the test server's", { value1: token.token })} className="rounded-[3px] bg-[#5865f2]/30 px-0.5 font-medium text-[#c9cdfb]">
         {mentionText(token)}
       </span>
     );

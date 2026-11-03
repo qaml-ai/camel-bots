@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Check, CircleCheck, ExternalLink, Gift, LoaderCircle } from "lucide-react";
@@ -239,9 +241,9 @@ function Inviting({ invites, trigger, withHeading, earning, canApply }: { invite
         </p>
       ) : earning ? (
         <p className="border-t border-brand/20 pt-2.5 text-[13px] leading-[18px] text-dc-text">
-          {FREE_CREDITS_COPY.paywall.line}{" "}
+          {translateText(FREE_CREDITS_COPY.paywall.line)}{" "}
           <Link to="/free-credits" onClick={closePaywall} className="whitespace-nowrap text-dc-link hover:underline">
-            {FREE_CREDITS_COPY.paywall.all}
+            {translateText(FREE_CREDITS_COPY.paywall.all)}
           </Link>
         </p>
       ) : null}
@@ -260,6 +262,7 @@ function Inviting({ invites, trigger, withHeading, earning, canApply }: { invite
 
 /** The purchase landed: said at once, with the balance, and the way back to what they were doing. */
 function Arrived({ balance }: { balance: number }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { number } = useI18n();
   const { retry } = usePaywall();
   return (
@@ -277,7 +280,7 @@ function Arrived({ balance }: { balance: number }) {
           retry?.();
         }}
       >
-        {retry ? "Send my message" : "Keep building"}
+        {retry ? translateMessage("Send my message") : translateMessage("Keep building")}
       </Button>
     </div>
   );

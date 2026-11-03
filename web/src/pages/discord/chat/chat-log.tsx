@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import type { FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { Check, ChevronRight, FlaskConical, LoaderCircle, Megaphone, Paperclip, RotateCw, Square, Users, Wrench, X } from "lucide-react";
 import { watchAgent, type Watcher } from "@camelai/run/watch";
@@ -29,6 +31,7 @@ const initial = "text-[0.42em] font-bold text-white";
 
 /** Text with the person's bots' @mentions as pills: clicking one opens it for building. */
 function withMentions(bots: readonly Bot[], onMention: (bot: Bot) => void) {
+  const { t: translateMessage } = useMessageTranslation();
   const names = bots.map((bot) => bot.name);
   return (text: string, key: string): ReactNode => {
     const mentions = findMentions(text, names);
@@ -43,7 +46,7 @@ function withMentions(bots: readonly Bot[], onMention: (bot: Bot) => void) {
           key={`${key}-${mention.start}`}
           type="button"
           onClick={() => onMention(bot)}
-          aria-label={`@${bot.name}: open it for building`}
+          aria-label={translateMessage("@{value1}: open it for building", { value1: bot.name })}
           className="rounded-[3px] bg-dc-mention px-0.5 font-medium text-dc-mention-text hover:bg-brand hover:text-white"
         >
           @{text.slice(mention.start + 1, mention.end)}
@@ -126,8 +129,8 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
           <ChevronRight aria-hidden className={cn("size-3.5 flex-none transition-transform", open && "rotate-90")} />
           {live ? <LoaderCircle aria-hidden className="size-3.5 flex-none animate-spin" /> : null}
           <span className="min-w-0">
-            <span>{line.lead}</span>
-            {line.detail ? <span className="text-muted-foreground/70"> · {line.detail}</span> : null}
+            <span>{translateText(line.lead)}</span>
+            {line.detail ? <span className="text-muted-foreground/70"> · {translateText(line.detail)}</span> : null}
           </span>
           {live ? null : failed ? <X aria-hidden className="size-3.5 flex-none" /> : <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" />}
         </button>
@@ -150,7 +153,7 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
                 ) : (
                   <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" />
                 )}
-                {rowStepLabel(row.parts, index, live, words)}
+                {translateText(rowStepLabel(row.parts, index, live, words))}
               </li>,
             ])}
           </ul>
@@ -196,6 +199,7 @@ function useWorkerMessages(agentId: string | null, live: boolean): readonly unkn
  * with a Stop for that worker only), then how it ended; what it answered inside.
  */
 function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots: readonly Bot[] }) {
+  const { t: translateMessage } = useMessageTranslation();
   const [open, setOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
@@ -229,11 +233,11 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
           <button type="button" aria-expanded={open} disabled={!detail} onClick={() => setOpen(!open)} className="flex max-w-full items-center gap-1.5 rounded-sm text-left enabled:hover:text-dc-text focus-visible:outline-2 focus-visible:outline-ring">
             <ChevronRight aria-hidden className={cn("size-3.5 flex-none transition-transform", open && "rotate-90", !detail && "invisible")} />
             {live ? <LoaderCircle aria-hidden className="size-3.5 flex-none animate-spin" /> : null}
-            <span className="min-w-0">{live && stopping ? `Stopping ${name}…` : line.text}</span>
+            <span className="min-w-0">{live && stopping ? translateMessage("Stopping {value1}…", { value1: name }) : line.text}</span>
             {live ? null : line.state === "done" ? <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" /> : <X aria-hidden className="size-3.5 flex-none" />}
           </button>
           {live && row.agentId && !stopping ? (
-            <button type="button" onClick={() => void stop()} aria-label={`Stop working on ${row.bot ?? "this bot"}`} className="flex items-center gap-1 rounded-sm text-xs text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+            <button type="button" onClick={() => void stop()} aria-label={translateMessage("Stop working on {value1}", { value1: row.bot ?? "this bot" })} className="flex items-center gap-1 rounded-sm text-xs text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
               <Square aria-hidden className="size-3" />
                <T source={"Stop"} /> </button>
           ) : null}
@@ -259,6 +263,7 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
 
 /** A worker's notification or message with no line above it (its call scrolled out of what's loaded). */
 function NoticeRow({ row }: { row: Extract<Row, { kind: "notice" }> }) {
+  const { t: translateMessage } = useMessageTranslation();
   const status = row.message.agent?.status;
   return (
     <div className="mt-2 grid grid-cols-[72px_minmax(0,1fr)] py-[3px] pr-12 text-[15px] text-muted-foreground max-md:pr-4 [&+&]:mt-0">
@@ -266,7 +271,7 @@ function NoticeRow({ row }: { row: Extract<Row, { kind: "notice" }> }) {
         <Users className="size-4" />
       </span>
       <p className="min-w-0">
-        {row.message.agent?.kind === "message" ? `A worker wrote to camel-builder (${row.message.agent.name})` : `A worker ${status === "completed" ? "finished" : status === "aborted" ? "was stopped" : "stopped"} (${row.message.agent?.name})`}
+        {row.message.agent?.kind === "message" ? translateMessage("A worker wrote to camel-builder ({value1})", { value1: row.message.agent.name }) : translateMessage("A worker {value1} ({value2})", { value1: status === "completed" ? "finished" : status === "aborted" ? "was stopped" : "stopped", value2: row.message.agent?.name ?? "" })}
       </p>
     </div>
   );
@@ -278,6 +283,7 @@ function NoticeRow({ row }: { row: Extract<Row, { kind: "notice" }> }) {
  * takes it to camel-builder; after that it shows just before that message.
  */
 export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t, locale } = useI18n();
   return (
     <article aria-label={t("camel team")} data-team-message={note.id} className="mt-[17px] grid grid-cols-[72px_minmax(0,1fr)] py-0.5 pr-12 max-md:pr-4">
@@ -295,7 +301,7 @@ export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
         <div className="mt-0.5 max-w-[640px] rounded-md border border-l-4 border-input border-l-brand bg-dc-embed px-3 py-2">
           {note.report ? (
             <p className="mb-1 text-xs text-muted-foreground">
-              {/^HR-/i.test(note.report.id) ? "About your help request" : "About your report"} <code className="font-mono">{note.report.id}</code>
+              {/^HR-/i.test(note.report.id) ? translateMessage("About your help request") : translateMessage("About your report")} <code className="font-mono">{note.report.id}</code>
               {note.report.summary ? `: ${note.report.summary}` : null}
             </p>
           ) : null}

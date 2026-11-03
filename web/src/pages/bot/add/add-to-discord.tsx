@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2, RotateCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -44,6 +45,7 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
   onOpenChange: (open: boolean) => void;
   onDashboard: () => void;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const shared = useGuilds(open);
   const [picked, setGuild] = useState<Guild | null>(null);
   const [channel, setChannel] = useState<Channel | null>(null);
@@ -230,19 +232,19 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                 <BotAvatar emoji={bot.avatarEmoji} imageUrl={bot.app?.avatarUrl} size="sm" />
                 <DiscordIcon className="size-5 text-[#5865f2]" />
               </div>
-              <DialogTitle>{fresh && !problem ? `Pick a channel for ${bot.name}` : bot.bindings.length ? `Add ${bot.name} to another channel` : `Add ${bot.name} to Discord`}</DialogTitle>
+              <DialogTitle>{fresh && !problem ? translateMessage("Pick a channel for {value1}", { value1: bot.name }) : bot.bindings.length ? translateMessage("Add {value1} to another channel", { value1: bot.name }) : translateMessage("Add {value1} to Discord", { value1: bot.name })}</DialogTitle>
               <DialogDescription>
-                {fresh && !problem && autoHere ? `${bot.name} went in as a voice bot, reading no channel. Pick where it reads messages and answers now. You can add more channels later.`
-                  : fresh && !problem ? (voiceOnly ? "Last step. It's a voice bot, so it needs no text channel: All channels is picked." : "Last step: where it reads messages and answers. You can add more channels later.")
-                  : noServers ? "You don't manage a Discord server yet."
-                  : "Pick where it should live. You can add more channels later."}
+                {fresh && !problem && autoHere ? translateMessage("{value1} went in as a voice bot, reading no channel. Pick where it reads messages and answers now. You can add more channels later.", { value1: bot.name })
+                  : fresh && !problem ? (voiceOnly ? translateMessage("Last step. It's a voice bot, so it needs no text channel: All channels is picked.") : translateMessage("Last step: where it reads messages and answers. You can add more channels later."))
+                  : noServers ? translateMessage("You don't manage a Discord server yet.")
+                  : translateMessage("Pick where it should live. You can add more channels later.")}
               </DialogDescription>
             </DialogHeader>
             {problem ? (
               <p role="alert" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">
                 {installedIn
-                  ? `${appName} is in the server, but ${bot.name} couldn't join that channel: ${problem.replace(/\.$/, "")}. Pick a channel here.`
-                  : `Adding ${bot.name} didn't finish: ${problem.replace(/\.$/, "")}. Try again.`}
+                  ? translateMessage("{value1} is in the server, but {value2} couldn't join that channel: {value3}. Pick a channel here.", { value1: appName, value2: bot.name, value3: problem.replace(/\.$/, "") })
+                  : translateMessage("Adding {value1} didn't finish: {value2}. Try again.", { value1: bot.name, value2: problem.replace(/\.$/, "") })}
               </p>
             ) : null}
             {guild && fresh && !problem && guild.botInstalled ? (
@@ -288,11 +290,11 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                 <div className="rounded-xl border bg-muted/50 p-4 text-sm">
                   <p>
                     {appName}  <T source={"isn't in"} /> <strong>{guild.name}</strong>  <T source={"yet."} />{" "}
-                    {bot.app ? "Discord opens in a new tab: approve it there, and this updates by itself." : "Discord will ask you to approve it, then bring you right back."}
+                    {bot.app ? translateMessage("Discord opens in a new tab: approve it there, and this updates by itself.") : translateMessage("Discord will ask you to approve it, then bring you right back.")}
                   </p>
                   <Button className="mt-3 w-full gap-2 bg-[#5865f2] text-white hover:bg-[#4752c4]" onClick={() => install.mutate(guild)} disabled={install.isPending || (!!bot.app && !own.data)}>
                     {install.isPending ? <Loader2 className="animate-spin" /> : <ExternalLink />}
-                    {bot.app ? `Add ${appName} to ${guild.name}` : `Install in ${guild.name}`}
+                    {bot.app ? translateMessage("Add {value1} to {value2}", { value1: appName, value2: guild.name }) : translateMessage("Install in {value1}", { value1: guild.name })}
                   </Button>
                   {bot.app && install.isSuccess ? (
                     <p aria-live="polite" className="mt-2 flex items-center justify-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /><T source={"Waiting for"} /> {appName}  <T source={"to join…"} /></p>
@@ -306,10 +308,10 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                 <div className="space-y-1.5">
                   <label htmlFor="pick-channel" className="text-sm font-medium"><T source={"Channel"} /></label>
                   {channels.isError ? (
-                    <ChannelsProblem text={gone ? `${appName} isn't in ${guild.name} anymore. Add it again to pick a channel.` : errorText(channels.error)} retrying={channels.isFetching} onRetry={() => void channels.refetch()} />
+                    <ChannelsProblem text={gone ? translateMessage("{value1} isn't in {value2} anymore. Add it again to pick a channel.", { value1: appName, value2: guild.name }) : errorText(channels.error)} retrying={channels.isFetching} onRetry={() => void channels.refetch()} />
                   ) : channels.data && !channels.data.length ? (
                     <ChannelsProblem
-                      text={`${guild.name} has no text channels ${appName} can see. Create one (a bot is added to text channels; a voice bot joins voice channels with its /join command), or let ${appName} view one, then try again.`}
+                      text={translateMessage("{value1} has no text channels {value2} can see. Create one (a bot is added to text channels; a voice bot joins voice channels with its /join command), or let {value3} view one, then try again.", { value1: guild.name, value2: appName, value3: appName })}
                       retrying={channels.isFetching}
                       onRetry={() => void channels.refetch()}
                     />
@@ -334,7 +336,7 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                       {allChannelsWarning(bot.name, appName, guild.name)}  <T source={"It takes the place of the channels it's in there."} /> </p>
                   ) : null}
                   <p className="text-xs text-muted-foreground">
-                    {all ? `Private channels ${appName} can't view stay unheard: to let it hear one, open` : `${bot.name} reads messages there and answers its commands. Private channels ${appName} can't view aren't listed: to add it to one, open`}{" "}
+                    {all ? translateMessage("Private channels {value1} can't view stay unheard: to let it hear one, open", { value1: appName }) : translateMessage("{value1} reads messages there and answers its commands. Private channels {value2} can't view aren't listed: to add it to one, open", { value1: bot.name, value2: appName })}{" "}
                      <T source={"the channel's settings in Discord, then Permissions, and allow View Channel for"} /> {appName}.
                   </p>
                 </div>
@@ -348,7 +350,7 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                 className="mt-2 w-full gap-2 bg-brand text-brand-foreground hover:bg-brand/90"
               >
                 {confirm.isPending ? <Loader2 className="animate-spin" /> : null}
-                {all ? `Add ${bot.name} to all channels` : channel ? `Add ${bot.name} to #${channel.name}` : `Add ${bot.name}`}
+                {all ? translateMessage("Add {value1} to all channels", { value1: bot.name }) : channel ? translateMessage("Add {value1} to #{value2}", { value1: bot.name, value2: channel.name }) : translateMessage("Add {value1}", { value1: bot.name })}
               </Button>
             )}
           </>

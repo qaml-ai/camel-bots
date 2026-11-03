@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import type { Bot, BotProfile } from "@/api/types";
 import { ALL_CHANNELS, allChannelsWarning, placeText } from "./binding";
 import type { InputOutcome } from "./inputs";
@@ -81,8 +82,8 @@ function lookChanges(args: Record<string, unknown>, name: string, current: Appro
   const bio = text(args.bio);
   const images: NonNullable<ApprovalWords["images"]> = [];
   const words = [
-    ...(displayName === undefined || (!displayName && !had("displayName")) ? [] : [displayName ? `Name in Discord: “${displayName}”` : `Name in Discord: back to ${name}`]),
-    ...(bio === undefined || (!bio && !had("bio")) ? [] : [bio ? `About me: “${bio}”` : "About me: removed"]),
+    ...(displayName === undefined || (!displayName && !had("displayName")) ? [] : [displayName ? translateText("Name in Discord: “{value1}”", { value1: String(displayName) }) : translateText("Name in Discord: back to {value1}", { value1: String(name) })]),
+    ...(bio === undefined || (!bio && !had("bio")) ? [] : [bio ? translateText("About me: “{value1}”", { value1: String(bio) }) : "About me: removed"]),
   ];
   for (const [label, value, field, gone] of [
     ["Picture", args.avatar, "avatarUrl", "Picture: removed, so camelBot's picture shows"],
@@ -99,7 +100,7 @@ function lookChanges(args: Record<string, unknown>, name: string, current: Appro
 function where(bot: CardBot, name: string): string | null {
   const [first, ...rest] = bot.bindings;
   if (!first) return null;
-  return `${name} in ${placeText(first)}${rest.length ? ` and ${rest.length} more ${rest.length === 1 ? "channel" : "channels"}` : ""}`;
+  return translateText("{value1} in {value2}{value3}", { value1: String(name), value2: String(placeText(first)), value3: String((rest.length ? translateText(" and {value1} more {value2}", { value1: String(rest.length), value2: String((rest.length === 1 ? translateText("channel") : translateText("channels"))) }) : "")) });
 }
 
 export function approvalWords(tool: string, args: Record<string, unknown>, bot: CardBot | null, result?: Record<string, unknown>, context: ApprovalContext = {}): ApprovalWords {
@@ -116,50 +117,50 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       // An earlier version, live again.
       if (asked !== null)
         return {
-          title: `Put v${asked} of ${name} live again?`,
+          title: translateText("Put v{value1} of {value2} live again?", { value1: String(asked), value2: String(name) }),
           detail:
             bot?.status === "paused"
-              ? `v${asked} becomes its published version again. ${name} stays paused until you resume it.`
+              ? translateText("v{value1} becomes its published version again. {value2} stays paused until you resume it.", { value1: String(asked), value2: String(name) })
               : live
-                ? `${live} goes back to v${asked}.`
-                : `v${asked} becomes its published version again.`,
-          confirm: `Publish v${asked}`,
+                ? translateText("{value1} goes back to v{value2}.", { value1: String(live), value2: String(asked) })
+                : translateText("v{value1} becomes its published version again.", { value1: String(asked) }),
+          confirm: translateText("Publish v{value1}", { value1: String(asked) }),
           tone: "green",
-          cancel: "Not now",
+          cancel: translateText("Not now"),
           busy: "Publishing…",
-          done: `You put v${asked} live again`,
-          declined: "Not published",
-          failed: "Didn't publish",
+          done: translateText("You put v{value1} live again", { value1: String(asked) }),
+          declined: translateText("Not published"),
+          failed: translateText("Didn't publish"),
         };
       return {
-        title: `Publish ${name}'s changes?`,
+        title: translateText("Publish {value1}'s changes?", { value1: String(name) }),
         detail:
           bot?.status === "paused"
-            ? `Makes its saved changes a new version. ${name} stays paused until you resume it.`
+            ? translateText("Makes its saved changes a new version. {value1} stays paused until you resume it.", { value1: String(name) })
             : live
-              ? `${live} switches to its saved changes.`
+              ? translateText("{value1} switches to its saved changes.", { value1: String(live) })
               : "Makes its saved changes a new version, ready to add to Discord.",
         confirm: "Publish",
         tone: "green",
-        cancel: "Not now",
+        cancel: translateText("Not now"),
         busy: "Publishing…",
-        done: made === null ? "You published it" : `You published v${made}`,
-        declined: "Not published",
-        failed: "Didn't publish",
+        done: made === null ? "You published it" : translateText("You published v{value1}", { value1: String(made) }),
+        declined: translateText("Not published"),
+        failed: translateText("Didn't publish"),
         note: unsaved,
       };
     }
     case "rollback_bot":
       return {
-        title: asked === null ? `Roll back ${name} to an earlier version?` : `Roll back ${name} to v${asked}?`,
-        detail: `${name} uses ${asked === null ? "it" : `v${asked}`} in Discord right away. Saved data stays as it is; only the code goes back.`,
-        confirm: "Roll back",
+        title: asked === null ? translateText("Roll back {value1} to an earlier version?", { value1: String(name) }) : translateText("Roll back {value1} to v{value2}?", { value1: String(name), value2: String(asked) }),
+        detail: translateText("{value1} uses {value2} in Discord right away. Saved data stays as it is; only the code goes back.", { value1: String(name), value2: String((asked === null ? translateText("it") : `v${asked}`)) }),
+        confirm: translateText("Roll back"),
         tone: "blurple",
-        cancel: "Not now",
-        busy: "Rolling back…",
-        done: asked === null ? "You rolled back" : made === null ? `You rolled back to v${asked}` : `You rolled back to v${asked} (as v${made})`,
-        declined: "Kept the current version",
-        failed: "Didn't roll back",
+        cancel: translateText("Not now"),
+        busy: translateText("Rolling back…"),
+        done: asked === null ? "You rolled back" : made === null ? translateText("You rolled back to v{value1}", { value1: String(asked) }) : translateText("You rolled back to v{value1} (as v{value2})", { value1: String(asked), value2: String(made) }),
+        declined: translateText("Kept the current version"),
+        failed: translateText("Didn't roll back"),
       };
     case "uninstall": {
       // The channel by its name: from the bot while it's there, from the result once it's gone.
@@ -167,33 +168,33 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       if (args.channel === ALL_CHANNELS) {
         // Every channel of a server: it leaves the server.
         const server = bot?.bindings.find((binding) => binding.guildId === args.guild && binding.allChannels)?.guildName ?? (typeof removed?.guildName === "string" ? removed.guildName : null);
-        const from = `every channel of ${server ?? "that server"}`;
+        const from = translateText("every channel of {value1}", { value1: String(server ?? "that server") });
         return {
-          title: `Remove ${name} from ${from}?`,
-          detail: `${name} stops reading and answering in ${server ?? "that server"}. Its code and data stay; you can add it back any time.`,
-          confirm: "Remove it",
+          title: translateText("Remove {value1} from {value2}?", { value1: String(name), value2: String(from) }),
+          detail: translateText("{value1} stops reading and answering in {value2}. Its code and data stay; you can add it back any time.", { value1: String(name), value2: String(server ?? "that server") }),
+          confirm: translateText("Remove it"),
           tone: "danger",
-          cancel: "Keep it",
+          cancel: translateText("Keep it"),
           busy: "Removing…",
-          done: `You removed ${name} from ${from}`,
-          declined: `${name} stays in ${from}`,
-          failed: "Didn't remove it",
+          done: translateText("You removed {value1} from {value2}", { value1: String(name), value2: String(from) }),
+          declined: translateText("{value1} stays in {value2}", { value1: String(name), value2: String(from) }),
+          failed: translateText("Didn't remove it"),
         };
       }
       const channel = typeof args.channel === "string" ? bot?.bindings.find((binding) => binding.channelId === args.channel) : undefined;
       const channelName = channel?.channelName ?? (typeof removed?.channelName === "string" ? removed.channelName : null);
       const guildName = channel?.guildName ?? (typeof removed?.guildName === "string" ? removed.guildName : null);
-      const from = channelName ? `#${channelName}${guildName ? ` on ${guildName}` : ""}` : "that channel";
+      const from = channelName ? `#${channelName}${guildName ? translateText(" on {value1}", { value1: String(guildName) }) : ""}` : "that channel";
       return {
-        title: `Remove ${name} from ${from}?`,
-        detail: `${name} stops reading and answering in ${from}. Its other channels, code and data stay; you can add it back any time.`,
-        confirm: "Remove it",
+        title: translateText("Remove {value1} from {value2}?", { value1: String(name), value2: String(from) }),
+        detail: translateText("{value1} stops reading and answering in {value2}. Its other channels, code and data stay; you can add it back any time.", { value1: String(name), value2: String(from) }),
+        confirm: translateText("Remove it"),
         tone: "danger",
-        cancel: "Keep it",
+        cancel: translateText("Keep it"),
         busy: "Removing…",
-        done: `You removed ${name} from ${from}`,
-        declined: `${name} stays in ${from}`,
-        failed: "Didn't remove it",
+        done: translateText("You removed {value1} from {value2}", { value1: String(name), value2: String(from) }),
+        declined: translateText("{value1} stays in {value2}", { value1: String(name), value2: String(from) }),
+        failed: translateText("Didn't remove it"),
       };
     }
     case "add_all_channels": {
@@ -201,31 +202,31 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       const added = (result?.channels as Array<{ guildId?: unknown; guildName?: unknown; allChannels?: unknown }> | undefined)?.find((entry) => entry.guildId === args.guild && entry.allChannels);
       const server = typeof added?.guildName === "string" ? added.guildName : "that server";
       return {
-        title: `Add ${name} to every channel of ${server}?`,
+        title: translateText("Add {value1} to every channel of {value2}?", { value1: String(name), value2: String(server) }),
         detail: allChannelsWarning(name, bot?.app?.name ?? name, server),
-        confirm: "Add to every channel",
+        confirm: translateText("Add to every channel"),
         tone: "blurple",
-        cancel: "Not now",
+        cancel: translateText("Not now"),
         busy: "Adding…",
-        done: `You added ${name} to every channel of ${server}`,
-        declined: `${name} stays in its channels`,
-        failed: "Didn't add it",
+        done: translateText("You added {value1} to every channel of {value2}", { value1: String(name), value2: String(server) }),
+        declined: translateText("{value1} stays in its channels", { value1: String(name) }),
+        failed: translateText("Didn't add it"),
       };
     }
     case "enable_server_members": {
       // The app by its name: the result's, once it ran.
       const app = (result?.app as { name?: unknown } | undefined)?.name;
-      const which = typeof app === "string" ? app : `${name}'s Discord app`;
+      const which = typeof app === "string" ? app : translateText("{value1}'s Discord app", { value1: String(name) });
       return {
-        title: `Let ${which} see members join and leave?`,
-        detail: `Turns on Discord's Server Members intent for ${which}, so ${name} hears when people join and leave its servers (welcomes, auto-roles). It can then see who is in those servers.`,
-        confirm: "Turn it on",
+        title: translateText("Let {value1} see members join and leave?", { value1: String(which) }),
+        detail: translateText("Turns on Discord's Server Members intent for {value1}, so {value2} hears when people join and leave its servers (welcomes, auto-roles). It can then see who is in those servers.", { value1: String(which), value2: String(name) }),
+        confirm: translateText("Turn it on"),
         tone: "blurple",
-        cancel: "Not now",
-        busy: "Turning it on…",
-        done: `You turned on Server Members for ${which}`,
-        declined: "Left it off",
-        failed: "Didn't turn it on",
+        cancel: translateText("Not now"),
+        busy: translateText("Turning it on…"),
+        done: translateText("You turned on Server Members for {value1}", { value1: String(which) }),
+        declined: translateText("Left it off"),
+        failed: translateText("Didn't turn it on"),
       };
     }
     case "remove_app": {
@@ -234,17 +235,17 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       const app = typeof removed === "string" ? removed : bot?.app?.name ?? "this Discord app";
       const deleted = bot?.app?.status === "deleted";
       return {
-        title: `Remove ${app} from Camel?`,
+        title: translateText("Remove {value1} from Camel?", { value1: String(app) }),
         detail: bot
-          ? `${deleted ? `${app} was deleted on Discord. ` : ""}${name} moves to Camel's app, in no server: its code, versions and data stay, and you can add it to Discord again. ${app} stops counting toward your ${MAX_APPS} apps.`
-          : `${app} stops counting toward your ${MAX_APPS} apps. Its commands are cleared; you can connect it again with its token if it still exists on Discord.`,
-        confirm: "Remove it",
+          ? translateText("{value1}{value2} moves to Camel's app, in no server: its code, versions and data stay, and you can add it to Discord again. {value3} stops counting toward your {value4} apps.", { value1: String((deleted ? translateText("{value1} was deleted on Discord. ", { value1: String(app) }) : "")), value2: String(name), value3: String(app), value4: String(MAX_APPS) })
+          : translateText("{value1} stops counting toward your {value2} apps. Its commands are cleared; you can connect it again with its token if it still exists on Discord.", { value1: String(app), value2: String(MAX_APPS) }),
+        confirm: translateText("Remove it"),
         tone: "danger",
-        cancel: "Keep it",
+        cancel: translateText("Keep it"),
         busy: "Removing…",
-        done: `You removed ${app}`,
-        declined: `Kept ${app}`,
-        failed: "Didn't remove it",
+        done: translateText("You removed {value1}", { value1: String(app) }),
+        declined: translateText("Kept {value1}", { value1: String(app) }),
+        failed: translateText("Didn't remove it"),
       };
     }
     case "set_bot_profile": {
@@ -253,31 +254,31 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       // Change it / Not now, Remove it / Keep it.
       if (args.clear === true)
         return {
-          title: `Remove ${name}'s look in Discord?`,
+          title: translateText("Remove {value1}'s look in Discord?", { value1: String(name) }),
           // One result: camelBot, unless a server has another Camel bot, whose look may show there instead.
-          detail: `${context.shared === false ? "Its servers show camelBot again." : "Its servers show camelBot again, unless another Camel bot there has a look."} You can give it a look again any time.`,
-          confirm: "Remove it",
-          cancel: "Keep it",
+          detail: translateText("{value1} You can give it a look again any time.", { value1: String((context.shared === false ? translateText("Its servers show camelBot again.") : translateText("Its servers show camelBot again, unless another Camel bot there has a look."))) }),
+          confirm: translateText("Remove it"),
+          cancel: translateText("Keep it"),
           tone: "blurple",
           busy: "Removing…",
-          done: `You removed ${name}'s look`,
-          declined: `Kept ${name}'s look`,
-          failed: "Didn't remove its look",
+          done: translateText("You removed {value1}'s look", { value1: String(name) }),
+          declined: translateText("Kept {value1}'s look", { value1: String(name) }),
+          failed: translateText("Didn't remove its look"),
         };
       const { words, images } = lookChanges(args, name, context.current);
       const list = words.join(" · ");
       // Where it shows: only a server sure to show another bot's look is named, and only when there is one.
-      const shows = context.elsewhere ? `It shows in its servers, except in ${context.elsewhere}.` : "It shows in its servers.";
+      const shows = context.elsewhere ? translateText("It shows in its servers, except in {value1}.", { value1: String(context.elsewhere) }) : "It shows in its servers.";
       return {
-        title: `Change ${name}'s look in Discord?`,
-        detail: `${list ? `${list}${/[.!?]”?$/.test(list) ? "" : "."} ` : ""}${shows} DMs still show camelBot.`,
-        confirm: "Change it",
-        cancel: "Not now",
+        title: translateText("Change {value1}'s look in Discord?", { value1: String(name) }),
+        detail: translateText("{value1}{value2} DMs still show camelBot.", { value1: String((list ? `${list}${/[.!?]”?$/.test(list) ? "" : "."} ` : "")), value2: String(shows) }),
+        confirm: translateText("Change it"),
+        cancel: translateText("Not now"),
         tone: "blurple",
         busy: "Changing…",
-        done: `You changed ${name}'s look`,
-        declined: "Look not changed",
-        failed: "Didn't change its look",
+        done: translateText("You changed {value1}'s look", { value1: String(name) }),
+        declined: translateText("Look not changed"),
+        failed: translateText("Didn't change its look"),
         ...(images.length ? { images } : {}),
       };
     }
@@ -290,44 +291,44 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       const images = ([["Picture", args.avatar], ["Banner", args.banner]] as const).flatMap(([label, path]) => (typeof path === "string" && path !== "none" ? [{ label, path }] : []));
       // The same buttons as the Discord DM card's (src/app/builder-dm.ts).
       return {
-        title: `${removes ? "Remove" : "Change"} ${whose}'s ${what} in Discord?`,
-        detail: `Everyone sees the change on Discord, in every server ${whose} is in.`,
+        title: translateText("{value1} {value2}'s {value3} in Discord?", { value1: String((removes ? translateText("Remove") : translateText("Change"))), value2: String(whose), value3: String(what) }),
+        detail: translateText("Everyone sees the change on Discord, in every server {value1} is in.", { value1: String(whose) }),
         confirm: removes ? "Remove it" : "Change it",
         cancel: removes ? "Keep it" : "Not now",
         tone: "blurple",
         busy: removes ? "Removing…" : "Changing…",
-        done: `You ${removes ? "removed" : "changed"} ${whose}'s ${what}`,
-        declined: `Left ${whose}'s ${what} as it was`,
-        failed: `Didn't change ${whose}'s ${what}`,
+        done: translateText("You {value1} {value2}'s {value3}", { value1: String((removes ? translateText("removed") : translateText("changed"))), value2: String(whose), value3: String(what) }),
+        declined: translateText("Left {value1}'s {value2} as it was", { value1: String(whose), value2: String(what) }),
+        failed: translateText("Didn't change {value1}'s {value2}", { value1: String(whose), value2: String(what) }),
         ...(images.length ? { images } : {}),
       };
     }
     case "delete_bot":
       return {
-        title: `Delete ${name}?`,
-        detail: `This erases ${name} for good: its code, its versions and what it saved. It stops answering in Discord.`,
-        confirm: `Delete ${name}`,
+        title: translateText("Delete {value1}?", { value1: String(name) }),
+        detail: translateText("This erases {value1} for good: its code, its versions and what it saved. It stops answering in Discord.", { value1: String(name) }),
+        confirm: translateText("Delete {value1}", { value1: String(name) }),
         tone: "danger",
-        cancel: "Keep it",
+        cancel: translateText("Keep it"),
         busy: "Deleting…",
-        done: `You deleted ${name}`,
-        declined: `Kept ${name}`,
-        failed: "Didn't delete",
+        done: translateText("You deleted {value1}", { value1: String(name) }),
+        declined: translateText("Kept {value1}", { value1: String(name) }),
+        failed: translateText("Didn't delete"),
       };
     default: {
       // Another tool that asks first: what it is, in words, and whom it's for.
       const what = toolName(tool).replace(/[_-]+/g, " ").trim();
       return {
-        title: `Allow “${what}”?`,
-        detail: `camel-builder wants to run this${typeof args.bot === "string" ? ` for ${name}` : ""}. It runs only if you allow it.`,
+        title: translateText("Allow “{value1}”?", { value1: String(what) }),
+        detail: translateText("camel-builder wants to run this{value1}. It runs only if you allow it.", { value1: String((typeof args.bot === "string" ? translateText(" for {value1}", { value1: String(name) }) : "")) }),
         generic: true,
         confirm: "Allow",
         tone: "blurple",
-        cancel: "Not now",
+        cancel: translateText("Not now"),
         busy: "Running…",
-        done: "You allowed it",
-        declined: "Not allowed",
-        failed: "It didn't work",
+        done: translateText("You allowed it"),
+        declined: translateText("Not allowed"),
+        failed: translateText("It didn't work"),
       };
     }
   }
@@ -336,8 +337,8 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
 
 /** A card's call that closed without an answer, in plain words; null when it was answered (or still waits). */
 export function closedWords(outcome: InputOutcome): string | null {
-  if (outcome === "superseded") return "Not answered: you sent a new message";
-  if (outcome === "expired") return "Not answered in time";
-  if (outcome === "cancelled") return "Stopped before you answered";
+  if (outcome === "superseded") return translateText("Not answered: you sent a new message");
+  if (outcome === "expired") return translateText("Not answered in time");
+  if (outcome === "cancelled") return translateText("Stopped before you answered");
   return null;
 }

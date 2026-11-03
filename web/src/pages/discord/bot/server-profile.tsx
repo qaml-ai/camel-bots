@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ExternalLink, Loader2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
@@ -76,12 +78,13 @@ export function ServerProfileRow({ bot, onSwitchApp }: { bot: Bot; onSwitchApp?:
  * A server that shows another bot's look is named only when there is one.
  */
 function LookIntro({ bot, data }: { bot: Bot; data: ServerProfile | undefined }) {
+  const { t: translateMessage } = useMessageTranslation();
   const saved = data?.profile;
   const instead = data ? lookInstead(data.servers, bot.id) : null;
   return (
     <span className="text-[13px] text-muted-foreground">
-      {saved ? `In its servers, people see ${saved.displayName || bot.name} instead of camelBot.` : `Until you set a look, ${bot.name} shows as camelBot in its servers.`}  <T source={"DMs and Discord's add screen always show camelBot."} /> {/* Only where another person's (or bot's) look shows: and the way out. */}
-      {instead ? ` ${instead}. If you want to show your custom look, use your own app.` : null}
+      {saved ? translateMessage("In its servers, people see {value1} instead of camelBot.", { value1: saved.displayName || bot.name }) : translateMessage("Until you set a look, {value1} shows as camelBot in its servers.", { value1: bot.name })}  <T source={"DMs and Discord's add screen always show camelBot."} /> {/* Only where another person's (or bot's) look shows: and the way out. */}
+      {instead ? translateMessage(" {value1}. If you want to show your custom look, use your own app.", { value1: instead }) : null}
     </span>
   );
 }
@@ -100,6 +103,7 @@ async function pictureUri(bot: Bot): Promise<string> {
 }
 
 function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
   const save = useSaveProfile(bot.id);
@@ -142,7 +146,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
     event.target.value = "";
     if (!file) return;
     try {
-      void send({ banner: await profileImage(file, "banner") }, `${bot.name}'s banner is saved`);
+      void send({ banner: await profileImage(file, "banner") }, translateText("{value1}'s banner is saved", { value1: String(bot.name) }));
     } catch (error) {
       setProblem(errorText(error));
     }
@@ -156,10 +160,10 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   const shownName = (nameRefused ? saved?.displayName : name.trim()) || bot.name;
   // Removing it changes every server it's in: camelBot there, unless another Camel bot there has a look of its own.
   const removed = !data.servers.length
-    ? `${bot.name}'s look is removed`
+    ? translateText("{value1}'s look is removed", { value1: String(bot.name) })
     : sharesAServer(data.servers)
-      ? `${bot.name}'s look is removed: it shows as camelBot in its servers, unless another Camel bot there has a look`
-      : `${bot.name}'s look is removed: it shows as camelBot in all its servers`;
+      ? translateText("{value1}'s look is removed: it shows as camelBot in its servers, unless another Camel bot there has a look", { value1: String(bot.name) })
+      : translateText("{value1}'s look is removed: it shows as camelBot in all its servers", { value1: String(bot.name) });
   return (
     <div className="grid gap-3">
       {/* What people see on its profile card in a server it shows in: what the look leaves empty shows camelBot's own,
@@ -191,7 +195,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
       <div className="flex flex-wrap items-center gap-2">
         <input ref={bannerFile} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={pickedBanner} />
         <Button variant="grey" className={small} disabled={pending} onClick={() => bannerFile.current?.click()}>
-          {saved?.bannerUrl ? "Change the banner" : "Add a banner"}
+          {saved?.bannerUrl ? translateMessage("Change the banner") : translateMessage("Add a banner")}
         </Button>
         {saved?.bannerUrl ? (
           <Button variant="text-link" className={small} disabled={pending} onClick={() => void send({ banner: null }, "Banner removed")}>
@@ -283,7 +287,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
 }
 
 /** Names in a list, as people say them: "a", "a and b", "a, b and c". */
-const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+const listed = (names: string[]) => (names.length < 2 ? names.join("") : translateText("{value1} and {value2}", { value1: String(names.slice(0, -1).join(", ")), value2: String(names.at(-1)) }));
 
 /**
  * Each of its servers: whose look shows there, and for a shared server, why and who can change it. In none yet: where
@@ -329,14 +333,14 @@ function ServerLine({ bot, profile, server, onSwitchApp }: { bot: Bot; profile: 
   if (!shown) {
     headline = "camelBot's own look shows here. No bot here has a look yet.";
   } else if (isMe) {
-    headline = server.state === "partial" ? updatedButName(profile) : `${bot.name}'s look shows here.`;
-    if (others.length) detail = `${listed(others)} ${others.length === 1 ? "is in this server too, so it also shows" : "are in this server too, so they also show"} as ${bot.name}.`;
+    headline = server.state === "partial" ? updatedButName(profile) : translateText("{value1}'s look shows here.", { value1: String(bot.name) });
+    if (others.length) detail = translateText("{value1} {value2} as {value3}.", { value1: String(listed(others)), value2: String((others.length === 1 ? translateText("is in this server too, so it also shows") : translateText("are in this server too, so they also show"))), value3: String(bot.name) });
   } else {
-    headline = `${bot.name} shows as ${shown.name}, ${shown.mine ? "your other bot" : "someone else's bot"}, because ${shown.name} was added here first.`;
+    headline = translateText("{value1} shows as {value2}, {value3}, because {value4} was added here first.", { value1: String(bot.name), value2: String(shown.name), value3: String((shown.mine ? translateText("your other bot") : translateText("someone else's bot"))), value4: String(shown.name) });
     // Removing one of your own bots' looks changes that bot in all its servers: said so.
     detail = shown.mine
-      ? `To show ${bot.name}'s look here, remove ${shown.name}'s look (that changes ${shown.name} in all its servers), or remove ${shown.name} from this server.`
-      : `To show ${bot.name}'s look here, ${shown.name}'s owner can remove its look, or someone who manages this server can remove ${shown.name}.`;
+      ? translateText("To show {value1}'s look here, remove {value2}'s look (that changes {value3} in all its servers), or remove {value4} from this server.", { value1: String(bot.name), value2: String(shown.name), value3: String(shown.name), value4: String(shown.name) })
+      : translateText("To show {value1}'s look here, {value2}'s owner can remove its look, or someone who manages this server can remove {value3}.", { value1: String(bot.name), value2: String(shown.name), value3: String(shown.name) });
   }
   const ownApp = shown && !isMe;
   return (
@@ -406,15 +410,16 @@ function ServerLine({ bot, profile, server, onSwitchApp }: { bot: Bot; profile: 
 /** Its look, applied but for the name: "picture and About me updated, name not yet." */
 function updatedButName(profile: BotProfile | null): string {
   const parts = [profile?.avatarUrl && "picture", profile?.bannerUrl && "banner", profile?.bio && "About me"].filter((part): part is string => !!part);
-  return parts.length ? `${listed(parts)} updated, name not yet.` : "name not updated yet.";
+  return parts.length ? translateText("{value1} updated, name not yet.", { value1: String(listed(parts)) }) : "name not updated yet.";
 }
 
 function StateChip({ server }: { server: ServerIdentity }) {
+  const { t: translateMessage } = useMessageTranslation();
   if (server.state === "applied") return null;
   const tone = server.state === "failed" ? "bg-destructive/15 text-dc-red-text" : server.state === "partial" ? "bg-warning/15 text-warning" : "bg-secondary text-muted-foreground";
   return (
     <span className={cn("rounded-full px-2 py-px text-xs font-semibold whitespace-nowrap", tone)}>
-      {server.state === "failed" ? "Not updated" : server.state === "partial" ? "Name not updated" : "Updating in Discord…"}
+      {server.state === "failed" ? translateMessage("Not updated") : server.state === "partial" ? translateMessage("Name not updated") : translateMessage("Updating in Discord…")}
     </span>
   );
 }

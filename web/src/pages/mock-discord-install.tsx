@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useNavigate } from "@tanstack/react-router";
 import { Check } from "lucide-react";
 import { useState } from "react";
@@ -16,6 +17,7 @@ import {T, useI18n} from "@/i18n";
  * pick its channel, or (a voice bot that needs none) into every channel.
  */
 export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?: string }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const navigate = useNavigate();
   const servers = GUILDS.filter((candidate) => candidate.canManage);
@@ -27,7 +29,7 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
       <div className="w-full max-w-sm rounded-lg bg-[#2b2d31] p-6 shadow-2xl">
         <div className="flex items-center gap-2 text-xs text-[#949ba4]">
           <DiscordIcon className="size-4" />  <T source={"Discord (pretend, mock mode)"} /> </div>
-        <h1 className="mt-4 text-lg font-semibold text-white"><T source={"Add camel bots to"} /> {guild?.name ?? "your server"}?</h1>
+        <h1 className="mt-4 text-lg font-semibold text-white"><T source={"Add camel bots to"} /> {guild?.name ?? translateMessage("your server")}?</h1>
         <label className="mt-4 block text-xs font-semibold uppercase text-[#b5bac1]">
            <T source={"Add to server"} /> <select aria-label={t("Server")} value={chosen} disabled={!!guildId} onChange={(event) => setChosen(event.target.value)} className="mt-1 w-full rounded bg-[#1e1f22] p-2 text-sm normal-case">
             {guildId ? null : <option value=""><T source={"Select a server"} /></option>}
@@ -36,7 +38,7 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
         </label>
         <ul className="mt-4 space-y-2 text-sm">
           {["Use slash commands", "Send messages", "Read messages in the channels you pick"].map((item) => (
-            <li key={item} className="flex gap-2"><Check className="size-4 text-[#23a55a]" />{item}</li>
+            <li key={item} className="flex gap-2"><Check className="size-4 text-[#23a55a]" />{t(item)}</li>
           ))}
         </ul>
         <div className="mt-6 flex justify-end gap-2">
@@ -72,6 +74,7 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
 
 /** Mock mode only: Discord's "Add app" page for the user's own app, opened in a new tab. */
 export function MockDiscordAppInstall({ appId, name, guildId }: { appId: string; name: string; guildId?: string }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const [chosen, setChosen] = useState(guildId ?? GUILDS.find((guild) => guild.canManage)?.id ?? "");
   const [added, setAdded] = useState(false);
@@ -91,7 +94,7 @@ export function MockDiscordAppInstall({ appId, name, guildId }: { appId: string;
                 {GUILDS.filter((candidate) => candidate.canManage).map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
               </select>
             )}
-            <p className="mt-2 text-sm">{guild ? `Server: ${guild.name}` : ""}</p>
+            <p className="mt-2 text-sm">{guild ? translateMessage("Server: {value1}", { value1: guild.name }) : ""}</p>
             <div className="mt-6 flex justify-end gap-2">
               <Button
                 className="bg-[#5865f2] text-white hover:bg-[#4752c4]"

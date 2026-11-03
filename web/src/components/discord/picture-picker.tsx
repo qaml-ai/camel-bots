@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { ImagePlus } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { errorText } from "@/api/queries";
@@ -35,6 +36,7 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
   /** Your other bots' pictures (`pictureKey`s). */
   used: readonly string[];
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const id = useId();
   const file = useRef<HTMLInputElement>(null);
@@ -95,7 +97,7 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
           ) : null}
           {shown.map((choice) => (
             <label key={choice.emoji} className="relative">
-              <input type="radio" name={id} className="peer sr-only" aria-label={`Picture ${choice.emoji}`} checked={value?.emoji === choice.emoji} onChange={() => onEmoji(choice)} />
+              <input type="radio" name={id} className="peer sr-only" aria-label={translateMessage("Picture {value1}", { value1: choice.emoji })} checked={value?.emoji === choice.emoji} onChange={() => onEmoji(choice)} />
               <span aria-hidden className={option} style={{ background: choice.color }}>
                 {choice.emoji}
               </span>
@@ -104,7 +106,7 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
         </div>
         {all.length > room ? (
           <Button variant="ghost" aria-expanded={more} className="h-10 rounded-full px-3 text-[13px] text-muted-foreground hover:text-dc-strong" onClick={() => setMore(!more)}>
-            {more ? "Fewer emoji" : "More emoji"}
+            {more ? translateMessage("Fewer emoji") : translateMessage("More emoji")}
           </Button>
         ) : null}
       </div>
@@ -118,12 +120,12 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
               {PICTURE_PALETTE.map(({ color, name }) => {
                 const taken = color !== value.color && used.includes(pictureKey(value.emoji, color));
                 return (
-                  <label key={color} className="relative" title={taken ? "Another of your bots has this picture" : name}>
+                  <label key={color} className="relative" title={taken ? translateMessage("Another of your bots has this picture") : name}>
                     <input
                       type="radio"
                       name={`${id}-color`}
                       className="peer sr-only"
-                      aria-label={taken ? `${name}: another of your bots has this picture` : name}
+                      aria-label={taken ? translateMessage("{value1}: another of your bots has this picture", { value1: name }) : name}
                       checked={value.color === color}
                       disabled={taken}
                       onChange={() => onEmoji({ emoji: value.emoji, color })}
