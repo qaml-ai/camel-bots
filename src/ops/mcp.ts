@@ -7,6 +7,7 @@ import { ApiError, notFound } from "../api/http.ts";
 import { readBotCode, type BotFiles } from "./bot-code.ts";
 import { redactSecrets, scrub } from "./events.ts";
 import { fetchHosts } from "./fetch-hosts.ts";
+import { TEST_SERVER_KINDS } from "../app/test-server-counts.ts";
 import { DM_KINDS } from "../discord/dm-counts.ts";
 import * as Q from "./queries.ts";
 import { afterSignin } from "./after-signin.ts";
@@ -60,7 +61,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "prompt_categories", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "template_starts", "spend", "purchases", "money", "creators", "rewards", "referrals", "blockers", "bio_test", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "test_servers", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "prompt_categories", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "template_starts", "spend", "purchases", "money", "creators", "rewards", "referrals", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -242,6 +243,19 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       "to_builder + to_bot_reply + to_bot_target + to_bot_held + reply_refused are the people's DMs (a held one counts there once picked, and not at all when its question expired); skipped, not_run, heard and failed say what became of those sent to bots (a failed handler may have replied first); switch_button, chat_button, try_here, picked_switch and fallback are switches of who they talk to (chat_button also counts a click that left them where they were). Beside the rows, totals: each kind's count over the days. Counts only: never who, which bot or what was said; own apps' DMs aren't counted. Days before counting began (migrations/107) have no rows.",
     input: z.object({ days: z.number().int().min(1).max(365).default(30).describe("How many UTC days, today's included (1 to 365; 30 by default)") }),
     async run(args) { return await Q.dms(db, args.days); },
+  });
+
+  define({
+    name: "test_servers", title: "Test channels that copy a server",
+    description: "Test channels that copy one of the person's real servers (docs/test-server-copy.md), by UTC day, outside the team unless team is true: rows of day (YYYY-MM-DD), kind, n (how many), person, builder, owners (distinct owners) and bots (distinct bots), oldest first, today's so far included. A day or kind with none has no row. " +
+      `The kinds: ${Object.entries(TEST_SERVER_KINDS).map(([kind, what]) => `${kind} (${what})`).join("; ")}. ` +
+      "person and builder split n by who ran the test (run and caught kinds; 0 for the others). Beside the rows, totals: each kind's counts and distinct owners and bots over the window. people: rows by day and totals over the window, of different people who ran a test themselves on a copy (on_copy), on the made-up server (on_made_up), or at all (ran). People can't be added up across kinds or days, so these are counted apart. Counts and distinct counts only: never ids or names. Days before counting began (migrations/202611032236) have no rows.",
+    input: z.object({
+      days: z.number().int().min(1).max(365).default(30).describe("How many UTC days, today's included (1 to 365; 30 by default)"),
+      team: z.union([z.boolean(), z.enum(["true", "false"]).transform(value => value === "true")]).default(false)
+        .describe("Include the team's accounts"),
+    }),
+    async run(args) { return await Q.testServers(db, team, args.days, args.team); },
   });
 
   define({

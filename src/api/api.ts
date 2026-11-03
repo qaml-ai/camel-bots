@@ -25,6 +25,7 @@ import { startPath } from "../shared/create-flow-steps.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
 import type { ContactEmails } from "./contact-email.ts";
 import type { FrontDoorCounts } from "./front-door.ts";
+import { TEST_SERVER_EVENTS_PER_MINUTE, type TestServerCounter } from "../app/test-server-counts.ts";
 import { ClientLimit } from "./client-limit.ts";
 import { APP_ERROR_PER_CLIENT } from "../ops/events.ts";
 import type { Help } from "./help.ts";
@@ -98,6 +99,8 @@ export interface ApiConfig {
   rewards?: Rewards;
   /** Test channels that copy a real server (docs/test-server-copy.md): absent, /api/bots/:id/preview/server answers 503. */
   serverCopies?: ServerCopies;
+  /** Test channels' counts (src/app/test-server-counts.ts): the web picker's picks and events. Absent, nothing is counted. */
+  testServers?: TestServerCounter;
   creators?: Creators;
 }
 
@@ -228,6 +231,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   /** Code attempts, per signed-in user per minute. */
   const creatorApplications = new ClientLimit(10);
   const creatorCodeChecks = new ClientLimit(30);
+  const testServerEvents = new ClientLimit(TEST_SERVER_EVENTS_PER_MINUTE);
   const creatorVideos = new ClientLimit(10);
   const rewardRedemptions = new ClientLimit(10);
   /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
@@ -1235,7 +1239,19 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       // Not there yet: Discord's screen that adds it, to open before picking it again.
       return json({ error: { code: "not_added", message: `The bot's Discord app isn't in ${choice?.name ?? "that server"} yet. Add it there first.`, ...(choice?.addUrl ? { addUrl: choice.addUrl } : {}) } }, 409);
     }
-    return ok(S.PreviewServer, previewServer(await copies.choose(session.user.id, bot, guild), choices));
+    const source = await copies.choose(session.user.id, bot, guild);
+    config.testServers?.add(guild === null ? "picker_made_up" : "picker_server", { owner: session.user.id, bot, actor: "" });
+    return ok(S.PreviewServer, previewServer(source, choices));
+  });
+  route("POST", "/api/bots/:id/preview/server/events", async (request, params, context) => {
+    const { session: { user }, bot } = await owned(context, params);
+    const { kind } = await body(request, S.PreviewServerEvent);
+    if (!testServerEvents.take(user.id)) {
+      limitHit("test_server_events", bot, user.id, TEST_SERVER_EVENTS_PER_MINUTE);
+      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    }
+    config.testServers?.add(kind, { owner: user.id, bot, actor: "" });
+    return new Response(null, { status: 204 });
   });
 
   route("GET", "/api/bots/:id/versions", async (_request, params, context) => json(await bots.listVersions((await owned(context, params)).bot)));
@@ -1555,12 +1571,12 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, test_servers, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
     query: {
-      days: "signups_daily and daily: 1 to 365 (90 by default); dms and front_door_daily: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
+      days: "signups_daily and daily: 1 to 365 (90 by default); dms, test_servers and front_door_daily: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
       hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
       weeks: "cohorts: 1 to 12 sign-up weeks; bot_cohorts: 1 to 12 go-live weeks (12 by default)", category: "bot_insights: only this category", risk: "bot_insights: review, only bots that need a look",
-      team: "spend: true to count the team's accounts in with everyone's and list them (false by default)",
+      team: "spend and test_servers: true to include the team's accounts (false by default); spend also lists them",
     },
   },
   { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },
@@ -1625,6 +1641,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/preview/schedules", summary: "The schedules and alarms the bot set in its preview (its test data's own), soonest first; its manifest's are in check", response: S.PreviewSchedule.array() },
   { method: "DELETE", path: "/api/bots/{id}/preview", summary: "Start the preview database afresh", status: 204 },
   { method: "GET", path: "/api/bots/{id}/preview/server", summary: "Which server the test channel copies (its channels, roles and server details; never members or messages): copying null for the made-up server, with problem when a copy couldn't be made. choices: the servers the person manages, each ready when the bot's app is in it, else with addUrl. 503 server_copies_unavailable where copies are off", response: S.PreviewServer },
+  { method: "POST", path: "/api/bots/{id}/preview/server/events", summary: "Record the owner's test-server picker opening or Add bot click; 204 even when counting is off; 429 past ten events per person per minute", body: S.PreviewServerEvent, status: 204 },
   { method: "PUT", path: "/api/bots/{id}/preview/server", summary: "Pick the server the test channel copies, or the made-up server (guild null). What earlier tests made of the old one goes; the test data stays. 403 not_a_manager for a server the person doesn't manage; 409 not_added (with addUrl) while the bot's app isn't in it", body: S.SetPreviewServer, response: S.PreviewServer },
   { method: "GET", path: "/api/bots/{id}/versions", summary: "Versions, newest first", response: S.Version.array() },
   { method: "POST", path: "/api/bots/{id}/release", summary: "Release a version, or a new one from the saved code: 422 draft_invalid, with its problems, unless it checks clean (types included)", body: S.Release, response: S.Version },

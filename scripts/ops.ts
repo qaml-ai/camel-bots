@@ -36,6 +36,9 @@
 //   scripts/ops.ts voice [--since 24h]         bots in voice calls: calls, failures, minutes, answers said aloud, latency p50/p95
 //   scripts/ops.ts dms [--days 30]             DMs with camelBot by UTC day: to camel-builder or to bots (and how), what
 //                                              became of those sent to bots, and what bots sent there
+//   scripts/ops.ts test-servers [--days 30] [--team]  test channels that copy a real server, by UTC day: test runs on
+//                                              a copy or the made-up server, what they caught, camel-builder's question
+//                                              and the web picker (outside the team unless --team)
 //   scripts/ops.ts findings [--waiting]        the watcher's open and recent findings
 //   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, or that Discord refuses its
 //                                              sends for Missing Permissions, by which channel (sends nothing)
@@ -429,6 +432,27 @@ const commands: Record<string, () => Promise<void> | void> = {
     table(`DMs with camelBot, the last ${body.days} UTC days (days with none left out)`, [...byDay.values(), ...byDay.size ? [{ day: "total", ...Object.fromEntries(kinds.map(kind => [kind, body.totals[kind] ?? 0])) }] : []]);
     console.log("");
     for (const kind of kinds) console.log(`  ${kind.padEnd(14)} ${body.kinds[kind] ?? ""}`);
+  },
+  async "test-servers"() {
+    const query = new URLSearchParams({ ...(days ? { days } : {}), ...(args.includes("--team") ? { team: "true" } : {}) });
+    const body = await get(`test-servers?${query}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    const kinds = [...Object.keys(body.kinds), ...Object.keys(body.totals).filter(kind => !(kind in body.kinds))]
+      .filter(kind => body.totals[kind]?.n > 0);
+    const byDay = new Map<string, Record<string, unknown>>();
+    for (const row of body.rows) {
+      const day = byDay.get(row.day) ?? Object.fromEntries([["day", row.day], ...kinds.map(kind => [kind, 0])]);
+      day[row.kind] = row.n;
+      byDay.set(row.day, day);
+    }
+    table(`Test channels, the last ${body.days} UTC days (days with none left out${body.team ? "; team included" : "; outside the team"})`,
+      [...byDay.values(), { day: "total", ...Object.fromEntries(kinds.map(kind => [kind, body.totals[kind].n])) }]);
+    table("Each kind over the window", kinds.map(kind => ({ kind, ...body.totals[kind] })));
+    const people = (row: any) => ({ day: row.day, "on a copy": row.on_copy, "made-up": row.on_made_up, ran: row.ran });
+    // Different people over the window: not the days added up.
+    table("Different people who ran tests themselves", [...body.people.rows.map(people), people({ day: `all ${body.days} days`, ...body.people.totals })]);
+    console.log("");
+    for (const [kind, what] of Object.entries(body.kinds)) console.log(`  ${kind}  ${what}`);
   },
   async health() {
     const body = await get("health");

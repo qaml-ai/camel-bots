@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { createApi, type ApiConfig } from "../src/api/api.ts";
 import { ApiError, notFound } from "../src/api/http.ts";
 import type { CopyChoice, CopySource, ServerCopies } from "../src/app/server-copy.ts";
+import { TEST_SERVER_EVENTS_PER_MINUTE, type TestServerCounter } from "../src/app/test-server-counts.ts";
+import { takeLimitHits } from "../src/ops/limit-hits.ts";
 import { DiscordApiError } from "../src/discord/rest.ts";
 
 const OWNER = "100000000000000001", BOT = "200000000000000001";
@@ -38,7 +40,9 @@ class FakeServerCopies implements ServerCopies {
   }
 }
 
-function api(serverCopies?: ServerCopies) {
+function api(serverCopies?: ServerCopies, counting = true) {
+  const counts: Parameters<TestServerCounter["add"]>[] = [];
+  const testServers: TestServerCounter = { add: (...args) => { counts.push(args); } };
   const state: { session: { user: { id: string; name: string } } | null; tokenError?: Error; discordError?: Error } = { session: { user: { id: OWNER, name: "ana" } } };
   const handle = createApi({
     auth: {
@@ -51,13 +55,13 @@ function api(serverCopies?: ServerCopies) {
         return GUILDS;
       },
     },
-    bots: { owned: async (user: string, id: string) => { if (user !== OWNER || id !== BOT) throw notFound("No such bot"); } },
+    bots: { owned: async (user: string, id: string) => { if (user !== OWNER || ![BOT, "200000000000000002"].includes(id)) throw notFound("No such bot"); } },
     ideas: {}, directory: {}, publicUrl: "https://bots.example",
-    discord: { clientId: "400000000000000001", clientSecret: "test-secret" }, serverCopies,
+    discord: { clientId: "400000000000000001", clientSecret: "test-secret" }, serverCopies, ...(counting ? { testServers } : {}),
   } as unknown as ApiConfig);
-  const request = async (method: "GET" | "PUT", body: unknown = { guild: null }) => {
-    const response = await handle(new Request(`https://bots.example/api/bots/${BOT}/preview/server`, {
-      method, ...(method === "PUT" ? {
+  const request = async (method: "GET" | "PUT" | "POST", body: unknown = { guild: null }, bot = BOT) => {
+    const response = await handle(new Request(`https://bots.example/api/bots/${bot}/preview/server${method === "POST" ? "/events" : ""}`, {
+      method, ...(method !== "GET" ? {
         body: JSON.stringify(body),
         headers: { "content-type": "application/json", "x-requested-with": "fetch", origin: "https://bots.example" },
       } : {}),
@@ -65,7 +69,7 @@ function api(serverCopies?: ServerCopies) {
     assert.ok(response);
     return response;
   };
-  return { state, request };
+  return { state, request, counts };
 }
 
 test("the test channel's server: 503 while copies are off, else the bot's owner only", async () => {
@@ -91,7 +95,7 @@ test("the test channel's server: 503 while copies are off, else the bot's owner 
 
 test("the test channel's server: what it copies, the servers they manage, and picking a ready one or the made-up server", async () => {
   const copies = new FakeServerCopies();
-  const { request } = api(copies);
+  const { request, counts } = api(copies);
   const response = await request("GET");
   assert.equal(response.status, 200);
   // The view has no problem or add link for a ready server.
@@ -135,6 +139,10 @@ test("the test channel's server: what it copies, the servers they manage, and pi
     if (status === 409) assert.equal(error.addUrl, copies.choiceValues[1].addUrl);
     assert.deepEqual(copies.chooseCalls, [[OWNER, BOT, OWNED], [OWNER, BOT, null]]);
   }
+  assert.deepEqual(counts, [
+    ["picker_server", { owner: OWNER, bot: BOT, actor: "" }],
+    ["picker_made_up", { owner: OWNER, bot: BOT, actor: "" }],
+  ]);
 });
 
 test("GET keeps the source when managed servers fail; PUT still checks them", async t => {
@@ -157,4 +165,46 @@ test("GET keeps the source when managed servers fail; PUT still checks them", as
     if (status === 403) assert.equal((await refused.json()).error.code, "discord_required");
     assert.deepEqual(copies.chooseCalls, []);
   }
+});
+
+
+test("picker events: the owner only, two kinds, and counting works without server copies", async () => {
+  const { state, request, counts } = api();
+  for (const kind of ["picker_opened", "picker_add_clicked"]) {
+    const response = await request("POST", { kind });
+    assert.equal(response.status, 204);
+    assert.equal(await response.text(), "");
+  }
+  const expected = ["picker_opened", "picker_add_clicked"].map(kind => [kind, { owner: OWNER, bot: BOT, actor: "" }]);
+  assert.deepEqual(counts, expected);
+  const invalid = await request("POST", { kind: "picker_server" });
+  assert.equal(invalid.status, 400);
+  state.session = { user: { id: "100000000000000002", name: "ben" } };
+  assert.equal((await request("POST", { kind: "picker_opened" })).status, 404);
+  assert.equal((await request("POST", {})).status, 404, "ownership is checked before the body");
+  state.session = null;
+  assert.equal((await request("POST", {})).status, 401);
+  assert.deepEqual(counts, expected);
+  const off = api(undefined, false);
+  assert.equal((await off.request("POST", { kind: "picker_opened" })).status, 204);
+  assert.deepEqual(off.counts, []);
+});
+
+test("picker events limit a person's events across bots and record limitHit", async t => {
+  const minute = 1_800_000_000_000;
+  const now = t.mock.method(Date, "now", () => minute);
+  t.mock.method(console, "log", () => {});
+  takeLimitHits();
+  const { request, counts } = api();
+  for (let i = 0; i < TEST_SERVER_EVENTS_PER_MINUTE; i++) {
+    assert.equal((await request("POST", { kind: "picker_opened" })).status, 204);
+  }
+  const response = await request("POST", { kind: "picker_add_clicked" }, "200000000000000002");
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get("retry-after"), "60");
+  assert.deepEqual((await response.json()).error, { code: "rate_limited", message: "Too many at once. Try again in a minute.", retryAfter: 60 });
+  assert.equal(counts.length, TEST_SERVER_EVENTS_PER_MINUTE);
+  assert.deepEqual(takeLimitHits(), [{ limit: "test_server_events", bot: "200000000000000002", owner: OWNER, value: TEST_SERVER_EVENTS_PER_MINUTE, n: 1 }]);
+  now.mock.mockImplementation(() => minute + 60_000);
+  assert.equal((await request("POST", { kind: "picker_opened" })).status, 204);
 });

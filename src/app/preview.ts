@@ -186,6 +186,7 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly writes: PreviewServerWrites | null;
   /** Where it warns of what it did other than asked, as the live host does (the run's logs). */
   private readonly warn: (message: string) => void;
+  private readonly caught: ((kind: "caught_missing_channel" | "caught_plain_channel" | "caught_role_refused") => void) | undefined;
   /** The name line its DMs start with live (a shared-app bot's), or null. */
   private readonly dmLine: string | null;
   private readonly ownApp: boolean;
@@ -197,6 +198,8 @@ export class RecordingDiscordHost implements DiscordHost {
     grant?: string;
     live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>; sent?: (messageId: Snowflake) => Promise<boolean>;
     warn?: (message: string) => void;
+    /** What a run on a copy caught, for the team's counts. */
+    caught?: (kind: "caught_missing_channel" | "caught_plain_channel" | "caught_role_refused") => void;
     /** A shared-app bot's name line (src/discord/dm-line.ts): its DMs keep room for it, as live. */
     dmLine?: string;
     /** An own app's bot: its Chat in DMs buttons are plain ones, as live (validate.ts). */
@@ -209,6 +212,7 @@ export class RecordingDiscordHost implements DiscordHost {
     this.grant = options.grant;
     this.writes = options.server?.writes ?? null;
     this.warn = options.warn ?? (() => {});
+    this.caught = options.caught;
     this.dmLine = options.dmLine ?? null;
     this.ownApp = options.ownApp === true;
     this.live = options.live ?? null;
@@ -271,6 +275,7 @@ export class RecordingDiscordHost implements DiscordHost {
         const channel = this.copy.channels.find(channel => ["text", "announcement", "forum", "media", "voice", "stage"].includes(channel.type) && channel.name.toLowerCase() === key);
         this.warn(channel ? `Says #${channel.name} as plain text: write <#${channel.id}> so it links.`
           : `Says #${name}, but ${this.copy.server.name} has no #${name} channel.`);
+        this.caught?.(channel ? "caught_plain_channel" : "caught_missing_channel");
       }
     }
     if (payload.files?.length) this.attached.push({ message: written, files: payload.files });
@@ -726,6 +731,7 @@ export class RecordingDiscordHost implements DiscordHost {
   private copyRole(id: Snowflake, call: "addRole" | "removeRole" | "editRole" | "deleteRole") {
     const role = this.copy?.roles.find(role => role.id === id);
     if (role && (role.managed || role.position >= (this.copy?.botRole?.position ?? 0))) {
+      if (role.position >= (this.copy?.botRole?.position ?? 0)) this.caught?.("caught_role_refused");
       throw new HostError(hierarchyRefusal(DOES[call], "Manage Roles", this.grant));
     }
   }

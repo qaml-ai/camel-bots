@@ -444,6 +444,9 @@ export const PreviewServer = z.object({
   madeUpChosen: z.boolean().describe("The person picked the made-up server"),
   choices: z.array(CopyChoice).describe("The servers the person manages, as Discord says now"),
 }).meta({ id: "PreviewServer" });
+export const PreviewServerEvent = z.object({
+  kind: z.enum(["picker_opened", "picker_add_clicked"]).describe("The test channel's server picker opened, or its Add bot link was clicked"),
+}).meta({ id: "PreviewServerEvent" });
 export const SetPreviewServer = z.object({ guild: snowflake.nullable().describe("null: the made-up server") }).meta({ id: "SetPreviewServer" });
 export const VoiceTestRequest = z.object({
   voice: z.union([z.string().max(32), VoiceCharacterSchema]).optional(), style: z.string().max(1000).optional(), bargeIn: z.boolean().optional(),

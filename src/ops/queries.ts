@@ -1321,6 +1321,37 @@ export async function dms(db: Db, days: number) {
 }
 
 /**
+ * Test channels that copy a server (test_server_counts, src/app/test-server-counts.ts): UTC days, today's so far
+ * included, oldest first; each kind's counts and distinct owners and bots over the window. The team is left out
+ * unless included. People who ran tests themselves are counted apart, once per day and once over the window.
+ */
+export async function testServers(db: Db, team: string[], days: number, includeTeam = false) {
+  const window = `from test_server_counts where day > (now() at time zone 'utc')::date - $2::int
+    and ($3::boolean or not ${TEAM_SQL("owner")})`;
+  const counts = `sum(n) as n, coalesce(sum(n) filter (where actor = 'person'), 0) as person,
+    coalesce(sum(n) filter (where actor = 'builder'), 0) as builder,
+    count(distinct owner) as owners, count(distinct bot) as bots`;
+  const people = `count(distinct owner) filter (where kind in ('run_copy_picked', 'run_copy_auto')) as on_copy,
+    count(distinct owner) filter (where kind in ('run_made_up', 'run_gone', 'run_failed', 'run_not_manager')) as on_made_up,
+    count(distinct owner) as ran`;
+  const args = [team, days, includeTeam];
+  const [daily, total, dailyPeople, totalPeople] = await Promise.all([
+    db.query(`select to_char(day, 'YYYY-MM-DD') as day, kind, ${counts} ${window} group by day, kind order by day, kind`, args),
+    db.query(`select kind, ${counts} ${window} group by kind order by kind`, args),
+    db.query(`select to_char(day, 'YYYY-MM-DD') as day, ${people} ${window}
+      and actor = 'person' and starts_with(kind, 'run_') group by day order by day`, args),
+    db.query(`select ${people} ${window} and actor = 'person' and starts_with(kind, 'run_')`, args),
+  ]);
+  const countOf = (row: Record<string, unknown>) => ({ n: Number(row.n), person: Number(row.person), builder: Number(row.builder), owners: Number(row.owners), bots: Number(row.bots) });
+  const peopleOf = (row: Record<string, unknown>) => ({ on_copy: Number(row.on_copy), on_made_up: Number(row.on_made_up), ran: Number(row.ran) });
+  return {
+    rows: daily.rows.map(row => ({ day: row.day as string, kind: row.kind as string, ...countOf(row) })),
+    totals: Object.fromEntries(total.rows.map(row => [row.kind as string, countOf(row)])),
+    people: { rows: dailyPeople.rows.map(row => ({ day: row.day as string, ...peopleOf(row) })), totals: peopleOf(totalPeople.rows[0]) },
+  };
+}
+
+/**
  * The front door (front_door_days, src/api/front-door.ts; bots.camelai.com/ signed out) by UTC day over the last `days`
  * UTC days, today's so far included, oldest first. `views` and `sign_ins` are new visits' (direct, ref and referrer),
  * with `sign_in_rate` (sign-ins per view); each source's views and sign-ins beside them, retries (back from a sign-in

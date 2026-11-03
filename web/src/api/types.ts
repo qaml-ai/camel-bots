@@ -268,6 +268,22 @@ export const opsBotInsightsSchema = z.object({
 });
 export type OpsBotInsights = z.infer<typeof opsBotInsightsSchema>;
 /**
+ * Test channels that copy a real server (`test_servers`, src/app/test-server-counts.ts TEST_SERVER_KINDS), outside the
+ * team, over the last UTC days: each kind's count by day (`rows`, oldest first, only days and kinds with one) and over
+ * the window (`totals`), with how many of them the person and camel-builder ran, and how many different owners and
+ * bots; and `people`, how many different people ran a test themselves on a copy, on the made-up server, or at all, by
+ * day and over the window (people can't be added up across kinds or days).
+ */
+const opsTestServerCountSchema = z.object({ n: z.number(), person: z.number(), builder: z.number(), owners: z.number(), bots: z.number() });
+export type OpsTestServerCount = z.infer<typeof opsTestServerCountSchema>;
+const opsTestServerPeopleSchema = z.object({ on_copy: z.number(), on_made_up: z.number(), ran: z.number() });
+export const opsTestServersSchema = z.object({
+  rows: z.array(opsTestServerCountSchema.extend({ day: z.string(), kind: z.string() })),
+  totals: z.record(z.string(), opsTestServerCountSchema),
+  people: z.object({ rows: z.array(opsTestServerPeopleSchema.extend({ day: z.string() })), totals: opsTestServerPeopleSchema }),
+});
+export type OpsTestServers = z.infer<typeof opsTestServersSchema>;
+/**
  * What camelBots' AI cost (`spend`, src/ops/spend.ts), in USD by UTC day (oldest first, today the last): camelRun's
  * total (null: before its meter was read back to), and what it went to, each dollar in one: camel-builder, test runs,
  * bots' own AI, the profiler, the team's accounts (when they aren't counted in the rest), and what we can't attribute

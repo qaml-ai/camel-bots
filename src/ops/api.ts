@@ -7,6 +7,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import type { DefinitionsSweep } from "../app/agents.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { botBucket, bucketSpent, type EndUserCredits } from "../app/credits.ts";
+import { TEST_SERVER_KINDS } from "../app/test-server-counts.ts";
 import { DM_KINDS } from "../discord/dm-counts.ts";
 import { ApiError } from "../api/http.ts";
 import { readBotCode, type BotFiles } from "./bot-code.ts";
@@ -213,6 +214,11 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "inbox": return json(await Q.inbox(db));
         case "health": return json(await Q.health(db));
         case "voice": return json(await Q.voice(db, Q.sinceSeconds(query.get("since"), "24h")));
+        case "test-servers": {
+          const days = Math.min(Math.max(Math.trunc(Number(query.get("days"))) || 30, 1), 365);
+          const team = query.get("team") === "true";
+          return json({ days, team, kinds: TEST_SERVER_KINDS, ...await Q.testServers(db, config.team ?? [], days, team) });
+        }
         case "dms": {
           // UTC days, today's included: 30 by default (as the connector's), up to a year.
           const days = Math.min(Math.max(Math.trunc(Number(query.get("days"))) || 30, 1), 365);
@@ -246,7 +252,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
-        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
