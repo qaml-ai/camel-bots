@@ -100,7 +100,7 @@ Card words:
 
 Words:
 
-- ⋯ menu: "Copied server: Cozy Corner", or "Copy your server" while on the made-up one.
+- ⋯ menu: "Copying Cozy Corner", or "Copy your server" while on the made-up one.
 - Dialog: **Which server should this test channel copy?** "It copies the server's channels and roles, so you can try
   {bot} the way your members will see it. Nothing goes to Discord." Each server: icon and name; the copied one
   "Copying"; one without camelBot: **Add camelBot** (own app: Add {app}) and "camelBot stays quiet there until you

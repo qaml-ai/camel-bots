@@ -423,6 +423,10 @@ export const PreviewServer = z.object({
     chosen: z.boolean().describe("The person picked it; false: worked out (the one server the bot is in)"),
   }).nullable().describe("The server the test channel copies; null: the made-up server"),
   problem: z.string().optional().describe("A copy that couldn't be made, in words for the person: the test channel uses the made-up server meanwhile"),
+  tried: z.object({
+    name: z.string(), app: z.string().describe("The app that reads it: camelBot, or the bot's own"),
+    gone: z.boolean().describe("The app isn't in the server anymore; false: the read failed"),
+  }).optional().describe("With problem: the server it tried to copy, for words in the person's language"),
   madeUpChosen: z.boolean().describe("The person picked the made-up server"),
   choices: z.array(CopyChoice).describe("The servers the person manages, as Discord says now"),
 }).meta({ id: "PreviewServer" });

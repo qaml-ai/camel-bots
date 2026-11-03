@@ -24,7 +24,7 @@ test("the ⋯ menu names the server copied, and the picker copies another, adds 
   await expect(channel).toContainText("This channel copies Dice Goblins' channels and roles.");
   await expect(channel.getByRole("img", { name: "Only you see this. It copies Dice Goblins' channels and roles. Nothing goes to Discord." })).toBeVisible();
   const item = await more(page, "mochi");
-  await expect(item).toHaveText(/Copied server: Dice Goblins$/);
+  await expect(item).toHaveText(/Copying Dice Goblins$/);
   await item.click();
   const dialog = page.getByRole("dialog", { name: "Which server should this test channel copy?" });
   const servers = dialog.getByRole("list", { name: "Servers" });

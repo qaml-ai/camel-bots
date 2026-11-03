@@ -9,7 +9,7 @@ const madeUp: PreviewServer = { copying: null, madeUpChosen: false, choices: [{ 
 
 describe("a test channel that copies a server", () => {
   it("names the server it copies in the menu, the lock and the welcome", () => {
-    expect(copyMenuLabel(copying)).toBe("Copied server: Cozy Corner");
+    expect(copyMenuLabel(copying)).toBe("Copying Cozy Corner");
     expect(lockText(copying)).toBe("Only you see this. It copies Cozy Corner's channels and roles. Nothing goes to Discord.");
     expect(welcomeCopyLine(copying)).toBe("This channel copies Cozy Corner's channels and roles.");
     expect(welcomeCopyLine({ ...copying, copying: { ...COZY, name: "Dice Goblins", chosen: true } })).toBe("This channel copies Dice Goblins' channels and roles.");
@@ -21,14 +21,16 @@ describe("a test channel that copies a server", () => {
       expect(welcomeCopyLine(server)).toBeNull();
     }
   });
-  it("says a copy failed, with the server's words, as one sentence each", () => {
+  it("says which copy failed, and why, in one sentence", () => {
     expect(failedCopyLine(madeUp)).toBeNull();
-    expect(failedCopyLine({ ...madeUp, problem: "camelBot isn't in Study Hall anymore" })).toBe(
-      "Couldn't copy your server just now, so this test used the made-up server. camelBot isn't in Study Hall anymore.",
+    const problem = "camelBot isn't in Study Hall anymore";
+    expect(failedCopyLine({ ...madeUp, problem, tried: { name: "Study Hall", app: "camelBot", gone: true } })).toBe(
+      "camelBot isn't in Study Hall anymore, so this test used the made-up server.",
     );
-    expect(failedCopyLine({ ...madeUp, problem: "camelBot isn't in Study Hall anymore." })).toBe(
-      "Couldn't copy your server just now, so this test used the made-up server. camelBot isn't in Study Hall anymore.",
+    expect(failedCopyLine({ ...madeUp, problem: "Couldn't copy Study Hall just now", tried: { name: "Study Hall", app: "camelBot", gone: false } })).toBe(
+      "Couldn't copy Study Hall just now, so this test used the made-up server.",
     );
+    expect(failedCopyLine({ ...madeUp, problem: `${problem}.` })).toBe("camelBot isn't in Study Hall anymore, so this test used the made-up server.");
     expect(failedCopyLine({ ...madeUp, problem: " " })).toBe("Couldn't copy your server just now, so this test used the made-up server.");
   });
   it("lists the servers they manage with the copied one marked, and one copied they don't manage first", () => {

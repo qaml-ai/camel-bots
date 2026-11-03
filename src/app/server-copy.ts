@@ -38,8 +38,11 @@ export interface ServerCopy {
 /** Which server a bot's test channel copies. `chosen`: the person picked it, rather than it being worked out. */
 export type CopySource =
   | { kind: "copy"; guild: Snowflake; name: string; iconUrl: string | null; chosen: boolean }
-  /** `problem`: a copy that couldn't be made, in words for the person ("camelBot isn't in Cozy Corner anymore"). */
-  | { kind: "made-up"; chosen: boolean; problem?: string };
+  /**
+   * `problem`: a copy that couldn't be made, in words for the person ("camelBot isn't in Cozy Corner anymore"), and
+   * `tried`, the same as facts for words in the person's language: the server, the app, and whether the app left it.
+   */
+  | { kind: "made-up"; chosen: boolean; problem?: string; tried?: { name: string; app: string; gone: boolean } };
 
 /** A server the person could copy: `ready` when the bot's app is in it, else `addUrl`, Discord's screen to add it. */
 export interface CopyChoice { guild: Snowflake; name: string; iconUrl: string | null; ready: boolean; addUrl?: string }
@@ -149,9 +152,9 @@ export class PgServerCopies implements ServerCopies {
         code: error instanceof DiscordApiError ? error.code ?? null : null,
       }));
       const names = await this.#names(app, guild).catch(() => ({ guild: "that server", app: "camelBot" }));
-      const problem = failure instanceof GuildReadError && absent(error)
-        ? `${names.app} isn't in ${names.guild} anymore` : `Couldn't copy ${names.guild} just now`;
-      return { source: { kind: "made-up", chosen, problem }, copy: null };
+      const gone = failure instanceof GuildReadError && absent(error);
+      const problem = gone ? `${names.app} isn't in ${names.guild} anymore` : `Couldn't copy ${names.guild} just now`;
+      return { source: { kind: "made-up", chosen, problem, tried: { name: names.guild, app: names.app, gone } }, copy: null };
     }
   }
 

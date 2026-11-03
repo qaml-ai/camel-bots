@@ -10,7 +10,7 @@ import type { Bot, CopyChoice, PreviewServer } from "@/api";
 const whose = (name: string) => (/s$/i.test(name) ? `${name}'` : `${name}'s`);
 
 /** The ⋯ menu's first item. */
-export const copyMenuLabel = (server: PreviewServer | undefined) => (server?.copying ? `Copied server: ${server.copying.name}` : "Copy your server");
+export const copyMenuLabel = (server: PreviewServer | undefined) => (server?.copying ? `Copying ${server.copying.name}` : "Copy your server");
 
 /** The lock's tooltip by the channel's name. */
 export const lockText = (server: PreviewServer | undefined) =>
@@ -19,14 +19,15 @@ export const lockText = (server: PreviewServer | undefined) =>
 /** In the channel's welcome, while it copies a server. */
 export const welcomeCopyLine = (server: PreviewServer | undefined) => (server?.copying ? `This channel copies ${whose(server.copying.name)} channels and roles.` : null);
 
-/**
- * A copy that couldn't be made: the made-up server stands in, and the server's words say why. The answer doesn't name
- * the server it tried, so "your server".
- */
+/** A copy that couldn't be made, so the made-up server stands in: which server, and why. */
 export function failedCopyLine(server: PreviewServer | undefined): string | null {
   if (!server?.problem || server.copying) return null;
-  const why = server.problem.trim();
-  return `Couldn't copy your server just now, so this test used the made-up server.${why ? ` ${/[.!?]$/.test(why) ? why : `${why}.`}` : ""}`;
+  const tried = server.tried;
+  const why = server.problem.trim().replace(/[.!?]$/, "");
+  if (!tried) return `${why || "Couldn't copy your server just now"}, so this test used the made-up server.`;
+  return tried.gone
+    ? `${tried.app} isn't in ${tried.name} anymore, so this test used the made-up server.`
+    : `Couldn't copy ${tried.name} just now, so this test used the made-up server.`;
 }
 
 /** The app that has to be in a server to copy it: camelBot, or the bot's own. */

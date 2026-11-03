@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { api, ApiError, type Bot, type BuilderChat, type DiscordApp } from "@/api";
-import { errorText, keys, storeApp, useServerProfile } from "@/api/queries";
+import { errorText, keys, storeApp, usePreviewServer, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { LiveAppChecks, NewAppSteps } from "@/components/discord/own-app-setup";
 import { TokenField } from "@/components/discord/token-field";
@@ -21,7 +21,7 @@ import { toolName } from "@/lib/steps";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { AppTag } from "../create/discord-bits";
-import { focusComposer } from "./chat-store";
+import { focusComposer, openServerPicker } from "./chat-store";
 
 /**
  * Cards in camel-builder's messages, for the calls that wait on the person (camelRun inputs): which bot ("Which bot?"),
@@ -644,6 +644,9 @@ function PickServerCard({ part, chat }: CardProps) {
   const { intro, text } = helloParts(input.message);
   const busy = input.answering;
   const url = input.detail.url;
+  // Another server, here on the web: its link is this app's test channel picker (`/?copyServer=<bot id>`), so it opens
+  // in place, and picking there answers the card.
+  const here = url ? pickerHere(url) : null;
   return (
     <Embed accent={BLURPLE}>
       <p className="text-sm font-semibold text-dc-strong">{input.kind === "url" ? input.message : intro}</p>
@@ -665,13 +668,14 @@ function PickServerCard({ part, chat }: CardProps) {
         ))}
         {input.kind === "url" ? (
           <>
-            <Button variant="blurple" size="sm" className="px-3.5" disabled={busy} onClick={() => { if (url) window.open(url, "_blank", "noopener"); }}>
+            <Button variant="blurple" size="sm" className="px-3.5" disabled={busy} onClick={() => (here ? openServerPicker(here, null) : url && window.open(url, "_blank", "noopener"))}>
               Pick the server
             </Button>
             <Button variant="grey" size="sm" className="px-3.5" disabled={busy} onClick={() => (setChoice("done"), void answer(input, true))}>
               {busy && choice === "done" ? <Dots /> : null}
-              I picked one
+              Done
             </Button>
+            {here ? <AnswerOnPick bot={here} onPicked={() => (setChoice("done"), void answer(input, true))} /> : null}
           </>
         ) : null}
         <Button variant="grey" size="sm" className="px-3.5" disabled={busy} onClick={() => (setChoice("no"), void answer(input, null))}>
@@ -681,6 +685,34 @@ function PickServerCard({ part, chat }: CardProps) {
       </div>
     </Embed>
   );
+}
+
+/** The bot whose server picker a link opens, when it's this app's own (`/?copyServer=<bot id>`); else null. */
+function pickerHere(url: string): string | null {
+  try {
+    const link = new URL(url, window.location.origin);
+    return link.origin === window.location.origin ? link.searchParams.get("copyServer") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Answers the card once the bot's test channel copies another server, or the made-up one by choice, than it did. */
+function AnswerOnPick({ bot, onPicked }: { bot: string; onPicked: () => void }) {
+  const server = usePreviewServer(bot);
+  const data = server.data;
+  const now = data ? (data.copying ? `copy:${data.copying.guild}:${data.copying.chosen}` : `made-up:${data.madeUpChosen}`) : undefined;
+  const first = useRef<string | undefined>(undefined);
+  const done = useRef(false);
+  useEffect(() => {
+    if (now === undefined || done.current) return;
+    if (first.current === undefined) first.current = now;
+    else if (now !== first.current) {
+      done.current = true;
+      onPicked();
+    }
+  }, [now, onPicked]);
+  return null;
 }
 
 /**

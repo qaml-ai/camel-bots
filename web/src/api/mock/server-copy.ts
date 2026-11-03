@@ -16,13 +16,14 @@ const serverOf = (guild: string) => {
 };
 const guildsOf = (entries: MockBot[]) => [...new Set(entries.flatMap((entry) => entry.bot.bindings.map((binding) => binding.guildId)))];
 
-function source(state: MockState, entry: MockBot): Pick<PreviewServer, "copying" | "problem" | "madeUpChosen"> {
+function source(state: MockState, entry: MockBot): Pick<PreviewServer, "copying" | "problem" | "tried" | "madeUpChosen"> {
   const picked = state.copies?.[entry.bot.id];
   const copy = (guild: string, chosen: boolean) => ({ copying: { guild, ...serverOf(guild), chosen }, madeUpChosen: false });
   if (picked === null) return { copying: null, madeUpChosen: true };
   if (picked !== undefined) {
     if (appIn(state, entry, picked)) return copy(picked, true);
-    return { copying: null, madeUpChosen: false, problem: `${entry.bot.app?.name ?? "camelBot"} isn't in ${serverOf(picked).name} anymore.` };
+    const app = entry.bot.app?.name ?? "camelBot", name = serverOf(picked).name;
+    return { copying: null, madeUpChosen: false, problem: `${app} isn't in ${name} anymore`, tried: { name, app, gone: true } };
   }
   const own = guildsOf([entry]).filter((guild) => appIn(state, entry, guild));
   if (own.length === 1) return copy(own[0], false);

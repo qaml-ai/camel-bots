@@ -159,6 +159,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const previewServer = (source: CopySource, choices: CopyChoice[]) => ({
     copying: source.kind === "copy" ? { guild: source.guild, name: source.name, iconUrl: source.iconUrl, chosen: source.chosen } : null,
     ...(source.kind === "made-up" && source.problem ? { problem: source.problem } : {}),
+    ...(source.kind === "made-up" && source.tried ? { tried: source.tried } : {}),
     madeUpChosen: source.kind === "made-up" && source.chosen,
     choices: choices.map(({ guild, name, iconUrl, ready, addUrl }) => ({ guild, name, iconUrl, ready, ...(!ready && addUrl ? { addUrl } : {}) })),
   });

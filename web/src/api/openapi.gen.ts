@@ -2274,6 +2274,14 @@ export interface components {
             } | null;
             /** @description A copy that couldn't be made, in words for the person: the test channel uses the made-up server meanwhile */
             problem?: string;
+            /** @description With problem: the server it tried to copy, for words in the person's language */
+            tried?: {
+                name: string;
+                /** @description The app that reads it: camelBot, or the bot's own */
+                app: string;
+                /** @description The app isn't in the server anymore; false: the read failed */
+                gone: boolean;
+            };
             /** @description The person picked the made-up server */
             madeUpChosen: boolean;
             /** @description The servers the person manages, as Discord says now */

@@ -75,7 +75,7 @@ it("renders server buttons and resolved copies as text, with the picker link's o
   const labels = (value: ToolPart) => [...render(value).matchAll(/<button\b[^>]*>(.*?)<\/button>/g)].map(match => match[1]);
   expect(labels(part)).toEqual(["Cozy Corner", "&lt;b&gt;Dice&lt;/b&gt;", "Another server", "Lots of servers", "Not now"]);
   expect(render(part)).toContain("Your test channel will copy its channels and roles, so you can try the bot the way your members will see it.");
-  expect(labels({ ...part, input: { ...part.input!, kind: "url", message: "Pick the server your test channel should copy", detail: { url: "https://bots.example/?copyServer=b1" } } })).toEqual(["Pick the server", "I picked one", "Not now"]);
+  expect(labels({ ...part, input: { ...part.input!, kind: "url", message: "Pick the server your test channel should copy", detail: { url: "https://bots.example/?copyServer=b1" } } })).toEqual(["Pick the server", "Done", "Not now"]);
   for (const [data, words] of [
     [{ done: true, testServer: { copies: "<b>Dice</b>" } }, "The test channel copies &lt;b&gt;Dice&lt;/b&gt;."],
     [{ done: true, testServer: { madeUp: true } }, "The test channel keeps the made-up server."],

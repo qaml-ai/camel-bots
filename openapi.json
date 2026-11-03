@@ -6805,6 +6805,28 @@
             "description": "A copy that couldn't be made, in words for the person: the test channel uses the made-up server meanwhile",
             "type": "string"
           },
+          "tried": {
+            "description": "With problem: the server it tried to copy, for words in the person's language",
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "app": {
+                "type": "string",
+                "description": "The app that reads it: camelBot, or the bot's own"
+              },
+              "gone": {
+                "type": "boolean",
+                "description": "The app isn't in the server anymore; false: the read failed"
+              }
+            },
+            "required": [
+              "name",
+              "app",
+              "gone"
+            ]
+          },
           "madeUpChosen": {
             "type": "boolean",
             "description": "The person picked the made-up server"
