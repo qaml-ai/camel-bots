@@ -146,7 +146,7 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
         const isLive = version.version === live;
         const newer = notPublished(version, live);
         // The live version's commands share the app with its Discord Activity entry point, which camel keeps.
-        const kept = isLive && bot.app?.entryPoint ? ["Discord Activity entry point (kept)"] : [];
+        const kept = isLive && bot.app?.entryPoint ? [t("Discord Activity entry point (kept)")] : [];
         const commands = [...version.manifest.commands.map((command) => commandText(bot, command)), ...kept].join(", ");
         return (
           <li key={version.version} className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 border-t px-3.5 py-2.5 text-sm first:border-t-0", isLive && "bg-success/[0.06]")}>

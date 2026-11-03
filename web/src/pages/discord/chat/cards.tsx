@@ -514,7 +514,7 @@ function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
   const every = part.args?.allChannels === true;
   if (!input) {
     if (outcome === "done" && data?.done) {
-      const where = data.allChannels ? translateText("every channel of {value1}", { value1: String(data.guild?.name ?? "that server") }) : data.channel?.name ? `#${data.channel.name}${data.guild?.name ? translateText(" on {value1}", { value1: String(data.guild.name) }) : ""}` : "Discord";
+      const where = data.allChannels ? translateText("every channel of {value1}", { value1: String(data.guild?.name ?? translateText("that server")) }) : data.channel?.name ? `#${data.channel.name}${data.guild?.name ? translateText(" on {value1}", { value1: String(data.guild.name) }) : ""}` : "Discord";
       return <Resolved>{bot ? translateMessage("@{value1} is in {value2}", { value1: bot.name, value2: where }) : translateMessage("Added to {value1}", { value1: where })}</Resolved>;
     }
     const closed = closedWords(outcome);
@@ -535,7 +535,7 @@ function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
       </p>
       {every ? (
         <p role="note" className="text-[13px] text-dc-strong">
-          {allChannelsWarning(bot ? bot.name : "It", bot?.app?.name ?? "camel bots", "that server")}
+          {allChannelsWarning(bot ? bot.name : translateText("It"), bot?.app?.name ?? "camel bots", translateText("that server"))}
         </p>
       ) : null}
       <AnswerError input={input} local={problem} />

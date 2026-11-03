@@ -2510,5 +2510,7 @@
   "Version {number}{label}": "Version {number}{label}",
   "you": "you",
   "another account": "another account",
-  "your own app": "your own app"
+  "your own app": "your own app",
+  "Discord Activity entry point (kept)": "Discord Activity entry point (kept)",
+  "It": "It"
 }

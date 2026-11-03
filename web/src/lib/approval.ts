@@ -168,10 +168,10 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       if (args.channel === ALL_CHANNELS) {
         // Every channel of a server: it leaves the server.
         const server = bot?.bindings.find((binding) => binding.guildId === args.guild && binding.allChannels)?.guildName ?? (typeof removed?.guildName === "string" ? removed.guildName : null);
-        const from = translateText("every channel of {value1}", { value1: String(server ?? "that server") });
+        const from = translateText("every channel of {value1}", { value1: String(server ?? translateText("that server")) });
         return {
           title: translateText("Remove {value1} from {value2}?", { value1: String(name), value2: String(from) }),
-          detail: translateText("{value1} stops reading and answering in {value2}. Its code and data stay; you can add it back any time.", { value1: String(name), value2: String(server ?? "that server") }),
+          detail: translateText("{value1} stops reading and answering in {value2}. Its code and data stay; you can add it back any time.", { value1: String(name), value2: String(server ?? translateText("that server")) }),
           confirm: translateText("Remove it"),
           tone: "danger",
           cancel: translateText("Keep it"),
@@ -200,7 +200,7 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
     case "add_all_channels": {
       // The server by its name: the result's, once it ran.
       const added = (result?.channels as Array<{ guildId?: unknown; guildName?: unknown; allChannels?: unknown }> | undefined)?.find((entry) => entry.guildId === args.guild && entry.allChannels);
-      const server = typeof added?.guildName === "string" ? added.guildName : "that server";
+      const server = typeof added?.guildName === "string" ? added.guildName : translateText("that server");
       return {
         title: translateText("Add {value1} to every channel of {value2}?", { value1: String(name), value2: String(server) }),
         detail: allChannelsWarning(name, bot?.app?.name ?? name, server),
