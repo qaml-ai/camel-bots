@@ -1,9 +1,8 @@
 {
   "id": "streams",
   "title": "Stream alerts",
-  "summary": "Twitch go-live alerts (camel's own Twitch app, no keys) that end themselves with the replay, and YouTube new-video posts (no key), pinging a role members join with 🔔 Notify me; staff add channels in one form; optional members' own Twitch channels, proved by a bio code.",
+  "summary": "Twitch go-live alerts (camel's own Twitch app, no keys) that end themselves with the replay, and YouTube new-video posts (no key), pinging a role members join with \ud83d\udd14 Notify me; staff add channels in one form; optional members' own Twitch channels, proved by a bio code.",
   "needs": [],
   "kind": "module",
-  "order": 76,
-  "offered": false
+  "order": 76
 }
