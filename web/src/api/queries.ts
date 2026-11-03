@@ -113,7 +113,7 @@ export { errorText };
 export function useUpdateMe() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (patch: { notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean }) => api.updateMe(patch),
+    mutationFn: (patch: { preferredLocale?: import("@/i18n").Locale; notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean }) => api.updateMe(patch),
     onSuccess: (me) => client.setQueryData(keys.me, me),
   });
 }

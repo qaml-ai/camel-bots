@@ -172,7 +172,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals (each only when given) */
+        /** Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals and preferredLocale (each only when given) */
         patch: operations["patchApiMe"];
         trace?: never;
     };
@@ -1486,6 +1486,11 @@ export interface components {
             /** @description Whether they get a DM when they earn free credits ("Free credit updates") */
             notifyReferrals: boolean;
             /**
+             * @description The language they chose for the web app; null when they have not chosen one. Independent of Discord's locale
+             * @enum {string|null}
+             */
+            preferredLocale?: "en" | "es" | "pt-BR" | "fr" | "de" | "ja" | "hi" | null;
+            /**
              * @description Creator program state; absent when locked or uncovered
              * @enum {string}
              */
@@ -1578,6 +1583,8 @@ export interface components {
             notifyOffline?: boolean;
             notifyTips?: boolean;
             notifyReferrals?: boolean;
+            /** @enum {string} */
+            preferredLocale?: "en" | "es" | "pt-BR" | "fr" | "de" | "ja" | "hi";
         };
         AgreeToTerms: {
             /** @description The Terms' version the dialog showed (their date, 2026-10-21): only the current one is taken */

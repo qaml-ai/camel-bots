@@ -9,6 +9,7 @@ import { ApiError } from "@/api";
 import { dropFreshMark, reloadOnStaleBuild } from "@/lib/stale-build";
 import { router } from "./router";
 import { startBotJourney } from "@/lib/bot-journey";
+import { AccountLanguage } from "@/i18n/account-language";
 import { I18nProvider, translate } from "@/i18n";
 
 void startBotJourney(capture => { router.subscribe("onResolved", capture); }).catch(() => {});
@@ -41,7 +42,9 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={client}>
       <I18nProvider>
-        <RouterProvider router={router} context={{ queryClient: client }} />
+        <AccountLanguage>
+          <RouterProvider router={router} context={{ queryClient: client }} />
+        </AccountLanguage>
       </I18nProvider>
     </QueryClientProvider>
   </StrictMode>,

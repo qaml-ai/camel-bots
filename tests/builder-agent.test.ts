@@ -613,24 +613,48 @@ test("a node started with BUILDER_THINKING revises the builder's definition, as 
   assert.equal(definition().revision, revision + 3);
 });
 
-test("camel-builder's language is the person's Discord locale: set as it is made, set again when it changes, none without one", async () => {
+test("camel-builder prefers the explicit app language, then uses Discord locale until one is chosen", async () => {
   const cy = await signIn("cy");
   await call(cy, "POST", "/api/builder/session");
   const agent = camelRun.agents.get(userAgentKey(publicUrl, USERS.cy.id))!;
   const patches = (id: string) => camelRun.calls.filter(entry => entry.method === "PATCH" && entry.path === `/v1/agents/${id}/configuration`);
   assert.equal(agent.language, "es-ES");
   assert.equal(patches(agent.id).at(-1)!.body.language, "es-ES");
-  // Unchanged: camelRun is asked only for a token.
+  // Setting the app language wins without changing Discord's locale.
+  assert.equal((await call(cy, "PATCH", "/api/me", { preferredLocale: "ja" })).body.preferredLocale, "ja");
+  assert.equal((await db.query("select locale from users where id = $1", [USERS.cy.id])).rows[0].locale, "es-ES");
+  const signedInAgain = await signIn("cy");
+  assert.equal((await call(signedInAgain, "GET", "/api/me")).body.preferredLocale, "ja");
+  assert.equal((await db.query("select locale from users where id = $1", [USERS.cy.id])).rows[0].locale, "es-ES");
   let before = camelRun.calls.length;
   await call(cy, "POST", "/api/builder/session");
-  assert.deepEqual(camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path}`), [`POST /v1/agents/${agent.id}/browser-tokens`]);
-  // A locale that changed (a later sign-in from a Discord app in another language): set again on the next turn.
+  assert.equal(agent.language, "ja");
+  assert.deepEqual(camelRun.calls.slice(before).filter(entry => entry.method === "PATCH").map(entry => entry.body.language), ["ja"]);
+  // A changed Discord locale cannot override the explicit app choice; the unchanged agent needs only a token.
   await db.query("update users set locale = 'pt-BR' where id = $1", [USERS.cy.id]);
+  before = camelRun.calls.length;
+  await call(cy, "POST", "/api/builder/session");
+  assert.equal(agent.language, "ja");
+  assert.deepEqual(camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path}`), [`POST /v1/agents/${agent.id}/browser-tokens`]);
+  // A preference change updates camelRun on the next turn.
+  assert.equal((await call(cy, "PATCH", "/api/me", { preferredLocale: "hi" })).body.preferredLocale, "hi");
+  before = camelRun.calls.length;
+  await call(cy, "POST", "/api/builder/session");
+  assert.equal(agent.language, "hi");
+  assert.deepEqual(camelRun.calls.slice(before).filter(entry => entry.method === "PATCH").map(entry => entry.body.language), ["hi"]);
+  // With no selected app language, the Discord locale takes over and changes are picked up as before.
+  await db.query("update users set preferred_locale = null where id = $1", [USERS.cy.id]);
   before = camelRun.calls.length;
   await call(cy, "POST", "/api/builder/session");
   assert.equal(agent.language, "pt-BR");
   assert.deepEqual(camelRun.calls.slice(before).filter(entry => entry.method === "PATCH").map(entry => entry.body.language), ["pt-BR"]);
+  // Unchanged: camelRun is asked only for a token.
+  before = camelRun.calls.length;
+  await call(cy, "POST", "/api/builder/session");
+  assert.deepEqual(camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path}`), [`POST /v1/agents/${agent.id}/browser-tokens`]);
   // Without a locale, none is sent: the builder follows the conversation.
+  const bo = await signIn("bo");
+  await call(bo, "POST", "/api/builder/session");
   const boAgent = camelRun.agents.get(userAgentKey(publicUrl, USERS.bo.id))!;
   assert.equal((await db.query("select locale from users where id = $1", [USERS.bo.id])).rows[0].locale, null);
   assert.equal(boAgent.language, undefined);

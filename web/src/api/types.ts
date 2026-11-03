@@ -39,6 +39,7 @@ export const meSchema = z
     email: z.string().nullable().optional(),
     emailSource: z.enum(EMAIL_SOURCES).nullable().optional().catch("added"),
     /** Whether they're told when a bot of theirs has a problem (its own app offline, Missing Permissions); named for going offline only. */
+    preferredLocale: z.string().nullable().optional(),
     notifyOffline: z.boolean().optional(),
     /** Whether they get tips for getting their bots used (a bot's day-3 follow-up, its first user besides them); absent from a server from before it. */
     notifyTips: z.boolean().optional(),

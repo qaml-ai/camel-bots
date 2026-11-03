@@ -839,10 +839,9 @@ export class Builder {
     const [definition, { rows }, { rows: [user] }] = await Promise.all([
       this.defined(),
       this.config.db.query("select agent, setup from builder_agents where owner = $1", [owner]),
-      this.config.db.query<{ locale: string | null }>("select locale from users where id = $1", [owner]),
+      this.config.db.query<{ locale: string | null }>("select coalesce(preferred_locale, locale) as locale from users where id = $1", [owner]),
     ]);
-    // Its language: the person's Discord locale (users.locale, from a sign-in or an interaction), so it answers in their
-    // language unless they write in another; none without one. A locale that changes sets it again on their next turn.
+    // Its language: the app preference when chosen, else Discord's locale (users.locale). A change sets it on the next turn.
     const language = localeLanguage(user?.locale);
     // The setup names the credit bucket: an agent set up before credits were on is set up again. It names a language
     // only when there is one, so a person without one keeps the setup they had.

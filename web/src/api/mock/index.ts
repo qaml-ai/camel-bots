@@ -373,6 +373,7 @@ export const mockApi: Api = {
   },
   async updateMe(patch) {
     await latency();
+    if (patch.preferredLocale !== undefined) ME.preferredLocale = patch.preferredLocale;
     if (patch.notifyOffline !== undefined) ME.notifyOffline = patch.notifyOffline;
     if (patch.notifyTips !== undefined) ME.notifyTips = patch.notifyTips;
     if (patch.notifyReferrals !== undefined) ME.notifyReferrals = patch.notifyReferrals;

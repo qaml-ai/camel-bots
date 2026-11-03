@@ -1,0 +1,68 @@
+import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+
+async function account(page: Page, initial: string | null) {
+  let preferredLocale = initial;
+  const patches: string[] = [];
+  await page.route("**/api/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/me") {
+      if (request.method() === "PATCH") {
+        preferredLocale = request.postDataJSON().preferredLocale;
+        patches.push(preferredLocale!);
+      }
+      return route.fulfill({ json: { id: "language-user", name: "Rowan", preferredLocale, termsAgreed: true } });
+    }
+    if (path === "/api/bots" || path === "/api/guilds") return route.fulfill({ json: [] });
+    if (request.method() === "POST") return route.fulfill({ status: 204 });
+    return route.fulfill({ status: 503, json: { error: "unavailable" } });
+  });
+  return { patches, language: () => preferredLocale };
+}
+const picker = (page: Page) => page.locator('select:has(option[value="hi"]):visible');
+
+test("saved account language wins over browser storage and changing it survives a fresh visit", async ({ page }) => {
+  const saved = await account(page, "hi");
+  await page.addInitScript(() => localStorage.setItem("camel-bots:locale", "de"));
+  await page.goto("/new?for=ticket");
+  await expect(picker(page)).toHaveValue("hi");
+  const hindi = JSON.parse(readFileSync(new URL("../../src/i18n/hi.json", import.meta.url), "utf8"));
+  await expect(page.locator("textarea").first()).toHaveValue(hindi["Let members open a support ticket with a button. Ask for the topic and details in a form, then open a private channel for them and our Staff role, with Claim and Close buttons. Have AI answer first from our FAQ, and post a summary in #ticket-logs when a ticket closes."]);
+  expect(saved.patches).toEqual([]);
+  await picker(page).selectOption("ja");
+  await expect.poll(saved.language).toBe("ja");
+  expect(saved.patches).toEqual(["ja"]);
+  await page.goto("/new");
+  await expect(picker(page)).toHaveValue("ja");
+  await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+  expect(saved.patches).toEqual(["ja"]);
+});
+
+test("a landing-page language becomes the account and builder preference", async ({ page }) => {
+  const saved = await account(page, "de");
+  await page.goto("/new?for=ticket&lang=hi");
+  await expect(picker(page)).toHaveValue("hi");
+  await expect.poll(saved.language).toBe("hi");
+  expect(saved.patches).toEqual(["hi"]);
+  await expect(page).toHaveURL(/for=ticket/);
+});
+
+test("quick picker changes save in order", async ({ page }) => {
+  const saved = await account(page, "en");
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/me", async route => {
+    if (route.request().method() === "PATCH" && route.request().postDataJSON().preferredLocale === "hi") await blocked;
+    await route.fallback();
+  });
+  await page.goto("/new");
+  await picker(page).selectOption("hi");
+  await expect(picker(page)).toHaveValue("hi");
+  await picker(page).selectOption("en");
+  await expect(picker(page)).toHaveValue("en");
+  release();
+  await expect.poll(saved.language).toBe("en");
+  await expect.poll(() => saved.patches).toEqual(["hi", "en"]);
+  await expect(picker(page)).toHaveValue("en");
+});

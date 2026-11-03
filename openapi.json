@@ -383,7 +383,7 @@
         }
       },
       "patch": {
-        "summary": "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals (each only when given)",
+        "summary": "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals and preferredLocale (each only when given)",
         "operationId": "patchApiMe",
         "requestBody": {
           "required": true,
@@ -4252,6 +4252,20 @@
             "type": "boolean",
             "description": "Whether they get a DM when they earn free credits (\"Free credit updates\")"
           },
+          "preferredLocale": {
+            "description": "The language they chose for the web app; null when they have not chosen one. Independent of Discord's locale",
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "en",
+              "es",
+              "pt-BR",
+              "fr",
+              "de",
+              "ja",
+              "hi"
+            ]
+          },
           "creator": {
             "description": "Creator program state; absent when locked or uncovered",
             "type": "string",
@@ -4494,6 +4508,18 @@
           },
           "notifyReferrals": {
             "type": "boolean"
+          },
+          "preferredLocale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "es",
+              "pt-BR",
+              "fr",
+              "de",
+              "ja",
+              "hi"
+            ]
           }
         }
       },

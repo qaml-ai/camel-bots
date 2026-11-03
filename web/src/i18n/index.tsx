@@ -24,7 +24,7 @@ const catalogLoaders: Record<Exclude<Locale, "en">, () => Promise<Catalog>> = {
 let activeLocale: Locale = "en";
 let activeCatalog: Catalog = {};
 
-function validLocale(value: string | null | undefined): Locale | undefined {
+export function validLocale(value: string | null | undefined): Locale | undefined {
   if (!value) return;
   const exact = locales.find(locale => locale.toLowerCase() === value.toLowerCase());
   if (exact) return exact;
@@ -60,6 +60,9 @@ function initialLocale(): Locale {
 type I18n = {
   locale: Locale;
   setLocale: (locale: Locale) => void;
+  accountLocale: (locale: Locale) => void;
+  requestedLocale: Locale | null;
+  preferenceRevision: number;
   t: (source: string, values?: Record<string, string | number>) => string;
   number: (value: number, options?: Intl.NumberFormatOptions) => string;
   date: (value: Date | number | string, options?: Intl.DateTimeFormatOptions) => string;
@@ -68,6 +71,8 @@ const I18nContext = createContext<I18n | null>(null);
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
+  const [requestedLocale, setRequestedLocale] = useState<Locale | null>(() => validLocale(new URLSearchParams(window.location.search).get("lang")) ?? null);
+  const [preferenceRevision, setPreferenceRevision] = useState(0);
   const [catalog, setCatalog] = useState<Catalog>({});
   const [initialized, setInitialized] = useState(locale === "en");
   const selection = useRef(0);
@@ -87,16 +92,20 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     setCatalog(loaded);
     setInitialized(true);
   };
-  const setLocale = (next: Locale) => {
+  const changeLocale = (next: Locale, explicit: boolean) => {
     const version = ++selection.current;
     void loadCatalog(next).then(loaded => {
       if (version !== selection.current) return;
       // Keep the previous language visible until the next catalog is ready.
       // Applying both together also keeps forms mounted and their drafts intact.
       applyLocale(next, loaded);
+      if (explicit) {
+        setRequestedLocale(next);
+        setPreferenceRevision(revision => revision + 1);
+      }
       try { window.localStorage.setItem(storageKey, next); } catch { /* Storage can be disabled. */ }
       const url = new URL(window.location.href);
-      url.searchParams.set("lang", next);
+      if (explicit) url.searchParams.set("lang", next);
       window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
     });
   };
@@ -111,14 +120,17 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const value = useMemo<I18n>(() => {
     return {
       locale,
-      setLocale,
+      setLocale: next => changeLocale(next, true),
+      accountLocale: next => changeLocale(next, false),
+      requestedLocale,
+      preferenceRevision,
       t: (source, values = {}) => {
         return formatMessage(source, values, catalog);
       },
       number: (number, options) => new Intl.NumberFormat(locale, options).format(number),
       date: (date, options) => new Intl.DateTimeFormat(locale, options).format(new Date(date)),
     };
-  }, [locale, catalog]);
+  }, [locale, catalog, requestedLocale, preferenceRevision]);
   if (!initialized) return <div className="min-h-dvh" aria-busy="true" />;
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
