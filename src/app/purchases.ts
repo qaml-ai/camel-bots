@@ -33,7 +33,7 @@ import { clip, opsEvent } from "../ops/events.ts";
 import { TEAM_SQL } from "../ops/queries.ts";
 import type { EndUser } from "@camelai/run";
 import type { EndUserCredits } from "./credits.ts";
-import { CamelRunError } from "./camelrun.ts";
+import { CamelRunError, lotsOf } from "./camelrun.ts";
 import { CREDIT_MICRO_USD, CREDIT_PRODUCTS, PRODUCT_CREDITS, creditsOf, microOfCredits, signedCreditsOf, type CreditProduct, type CreditSkus, type PaidCredits, type Wallet } from "./credit-skus.ts";
 
 /** Discord's entitlement, the fields read here. Type 4 is an Application Test Mode purchase. */
@@ -100,6 +100,8 @@ interface PurchaseRow {
 interface MonthRow {
   subscription: string; period_start: Date; owner: string; entitlement: string | null; test: boolean; period_end: Date | null; credits: number;
   granted_at: Date | null; expired: string | null; expired_at: Date | null; paid_before: string;
+  /** Its credits are a camelRun lot that expires at the period's end (granted with expiresAt, or marked): camelRun expires them, not us. */
+  lot: boolean;
 }
 
 /** A product whose SKU id Discord doesn't list with its type: its purchases wait (checkSkus). */
@@ -108,6 +110,8 @@ class Held extends Error {
 }
 
 const utcDay = (at: Date | number) => new Date(at).toISOString().slice(0, 10);
+/** A plan month's grant key in camelRun, which is its lot's too. */
+const monthKey = (month: Pick<MonthRow, "subscription" | "period_start">) => `discord-plan:${month.subscription}:${month.period_start.toISOString()}`;
 const iso = (value: string | Date | null | undefined) => {
   if (!value) return null;
   const at = new Date(value);
@@ -396,10 +400,12 @@ export class Purchases implements PaidCredits {
   }
 
   /**
-   * A plan month's 1,250 credits (key `discord-plan:<subscription>:<period start>`), once. What is left of the person's
-   * earlier months goes first: plan credits are spent first and end with their month. The person's paid spend so far on
-   * the grant's UTC day (camelRun's `today.paidSpent`, read just before) is kept with it (`paid_before`): earlier months'
-   * or packs' credits paid for it, not this month's (leftover).
+   * A plan month's 1,250 credits (key `discord-plan:<subscription>:<period start>`), once: a camelRun lot that expires at
+   * the period's end (`expiresAt`), spent before packs' credits by every bucket, and taken away by camelRun then (an
+   * `expiry` entry). A month whose end isn't known, or has passed, is a plain grant as before (`lot` false): what is left
+   * of it is worked out and taken away here (expireMonth). Earlier months not yet ended go first. The person's paid spend
+   * so far on the grant's UTC day (camelRun's `today.paidSpent`, read just before) is kept with it (`paid_before`), for
+   * such a month's leftover.
    */
   private async grantMonth(s: Subscription, entitlement: PurchaseRow, start: string, end: string | null): Promise<void> {
     const { db, credits } = this.options;
@@ -418,14 +424,18 @@ export class Purchases implements PaidCredits {
       on conflict (subscription, period_start) do update set period_end = coalesce(excluded.period_end, credit_plan_months.period_end)`,
     [s.id, start, s.user_id, entitlement.entitlement, entitlement.test, end, amount]);
     const { today } = await credits.get(s.user_id);
+    // A lot only while its end is ahead (and within camelRun's 400 days): a grant can't expire in the past.
+    const endsAt = end ? Date.parse(end) : NaN;
+    const lot = Number.isFinite(endsAt) && endsAt > Date.now() + 60_000 && endsAt < Date.now() + 400 * DAY_MS;
     await credits.grant(s.user_id, {
       amount: microOfCredits(amount), key: `discord-plan:${s.id}:${start}`, reference: `camelBot Plus: ${amount} credits for the month from ${start.slice(0, 10)}${entitlement.test ? " (test)" : ""}`,
+      description: `camelBot Plus: ${amount} credits for the month`, ...(lot ? { expiresAt: endsAt } : {}),
       metadata: { subscription: s.id, entitlement: entitlement.entitlement, periodStart: start, test: entitlement.test },
     });
     // That day's spend before it, only if the grant is on the same UTC day (a read just before midnight: none of it).
     await db.query(`
-      update credit_plan_months set granted_at = now(), paid_before = case when to_char((now() at time zone 'utc')::date, 'YYYY-MM-DD') = $3 then $4::bigint else 0 end
-      where subscription = $1 and period_start = $2 and granted_at is null`, [s.id, start, today.day, Math.max(0, Math.round(today.paidSpent))]);
+      update credit_plan_months set granted_at = now(), lot = $5, paid_before = case when to_char((now() at time zone 'utc')::date, 'YYYY-MM-DD') = $3 then $4::bigint else 0 end
+      where subscription = $1 and period_start = $2 and granted_at is null`, [s.id, start, today.day, Math.max(0, Math.round(today.paidSpent)), lot]);
     console.log(JSON.stringify({ type: "plan_month_granted", owner: s.user_id, subscription: s.id, periodStart: start, credits: amount, test: entitlement.test }));
     this.onPlan?.(s.user_id);
   }
@@ -435,23 +445,8 @@ export class Purchases implements PaidCredits {
    * first; camelRun's per-day `paidCharged` from its UTC day, less what that day spent before the grant) and the credits
    * spent since on other things (`spend`), never below 0 nor above the balance calls in flight don't hold.
    */
-  private async leftover(month: MonthRow, user?: EndUser): Promise<number> {
-    const { credits, db } = this.options;
-    const person = user ?? await credits.get(month.owner);
-    const granted = month.granted_at?.getTime() ?? Date.now();
-    // camelRun reads at most 366 days at a time.
-    const from = utcDay(Math.max(granted, Date.now() - 365 * DAY_MS));
-    let paid = 0;
-    for (let to: string | undefined, pages = 0; pages < 12; pages++) {
-      const page = await credits.days(month.owner, { from, ...(to ? { to } : {}), limit: 100 });
-      paid += page.days.reduce((sum, day) => sum + day.paidCharged, 0);
-      if (!page.next) break;
-      to = page.next;
-    }
-    if (from === utcDay(granted)) paid = Math.max(0, paid - Number(month.paid_before ?? 0));
-    const { rows: [spent] } = await db.query("select coalesce(sum(credits), 0)::int as credits from credit_spends where owner = $1 and spent_at >= $2", [month.owner, new Date(granted)]);
-    const left = microOfCredits(month.credits) - paid - microOfCredits(spent.credits);
-    return Math.max(0, Math.min(left, person.balance - person.held));
+  private leftover(month: MonthRow, user?: EndUser): Promise<number> {
+    return monthLeftover(this.options.db, this.options.credits, month, user);
   }
 
   /**
@@ -461,6 +456,11 @@ export class Purchases implements PaidCredits {
   private async expireMonth(month: MonthRow): Promise<void> {
     const { db, credits } = this.options;
     const start = month.period_start.toISOString();
+    // A lot: camelRun takes what is left of it away at its end, itself.
+    if (month.lot) {
+      await db.query("update credit_plan_months set expired_at = now() where subscription = $1 and period_start = $2 and expired_at is null", [month.subscription, start]);
+      return;
+    }
     let amount = month.expired === null ? null : Number(month.expired);
     if (amount === null) {
       const left = await this.leftover(month);
@@ -519,9 +519,11 @@ export class Purchases implements PaidCredits {
     let owed = Number(decided.unrecovered ?? 0);
     const product = row.product === "plan" ? "camelBot Plus" : `${row.credits ?? PRODUCT_CREDITS[row.product]} credits`;
     for (let attempt = 0; amount > 0; attempt++) {
+      // A refunded plan takes its month's lot first; a pack, credit that never expires (camelRun's order for a refund).
+      const lotMonth = months.find(month => month.lot);
       const posted = await credits.refund(row.owner, {
-        amount, key: `discord-refund:${row.entitlement}`, reference: `Refunded in Discord: ${product}`,
-        metadata: { entitlement: row.entitlement, product: row.product, test: row.test },
+        amount, key: `discord-refund:${row.entitlement}`, reference: `Refunded in Discord: ${product}`, description: `Refunded in Discord: ${product}`,
+        metadata: { entitlement: row.entitlement, product: row.product, test: row.test }, ...(lotMonth ? { lot: monthKey(lotMonth) } : {}),
       });
       if ("entry" in posted) break;
       if (attempt >= 2) throw new Error(`camelRun refused the refund of ${row.entitlement} three times (refundable ${posted.refundable})`);
@@ -619,20 +621,20 @@ export class Purchases implements PaidCredits {
 
   /**
    * Take `credits` from a person's balance, once per key (key as given; the same key again answers true and takes
-   * nothing more). It is a camelRun spend, refused whole when the balance less what calls in flight hold is short (409
-   * INSUFFICIENT_BALANCE): then false, nothing taken and nothing recorded, so the same key may be tried again later (once
-   * they have the credits). Spends before 2026-11-03 were posted as refunds (credit_spends.posted_as): such a key again
-   * is camelRun's IDEMPOTENCY_CONFLICT, and was taken already.
+   * nothing more). It is a camelRun spend (the soonest expiring credits first: a Plus month's before packs'), refused
+   * whole when the balance less what calls in flight hold is short (409 INSUFFICIENT_BALANCE): then false, nothing taken
+   * and nothing recorded, so the same key may be tried again later (once they have the credits). Spends before
+   * 2026-11-03 were posted as refunds: their key again is camelRun's IDEMPOTENCY_CONFLICT, and was taken already.
    */
-  async spend(owner: string, credits: number, key: string, reference: string): Promise<boolean> {
+  async spend(owner: string, credits: number, key: string, reference: string, description?: string): Promise<boolean> {
     if (!Number.isInteger(credits) || credits <= 0) throw new Error(`A spend is a whole number of credits above 0, not ${credits}`);
     let posted: Awaited<ReturnType<EndUserCredits["spend"]>>;
     try {
-      posted = await this.options.credits.spend(owner, { amount: microOfCredits(credits), key, reference, metadata: { spend: true } });
+      posted = await this.options.credits.spend(owner, { amount: microOfCredits(credits), key, reference, ...(description ? { description } : {}), metadata: { spend: true } });
     } catch (error) {
       if (!(error instanceof CamelRunError) || error.status !== 409 || error.code !== "IDEMPOTENCY_CONFLICT") throw error;
-      // Posted as a refund before spends, with these credits: taken already. Any other conflict is the key used for
-      // another entry (other words), refused.
+      // Posted as a refund before spends (recorded then in credit_spends, with these credits): taken already. Any other
+      // conflict is the key used for another entry (other words), refused.
       const { rows: [before] } = await this.options.db.query("select credits from credit_spends where key = $1 and owner = $2 and posted_as = 'refund'", [key, owner]);
       if (!before || before.credits !== credits) throw error;
       console.log(JSON.stringify({ type: "credit_spend_posted_as_refund", owner, credits, key }));
@@ -735,4 +737,83 @@ export async function purchasesReport(db: Db, days: number, team: string[] = [])
       event_error: state.event_error === null ? null : String(state.event_error).slice(0, 300), unconsumed: state.unconsumed, skus_wrong_at: state.skus_wrong_at,
     },
   };
+}
+
+/**
+ * What is left of a plan month (see Purchases.leftover), in camelRun's units: a lot's remaining as camelRun keeps it;
+ * a month granted before lots, its grant less the paid spend since it and the credits spent since, never below 0 nor
+ * above the balance calls in flight don't hold.
+ */
+export async function monthLeftover(db: Db, credits: EndUserCredits, month: MonthRow, user?: EndUser): Promise<number> {
+  const person = user ?? await credits.get(month.owner);
+  // A lot: camelRun keeps what is left of it (spent first, by AI and spends alike).
+  if (month.lot) return lotsOf(person).find(lot => lot.key === monthKey(month))?.remaining ?? 0;
+  const granted = month.granted_at?.getTime() ?? Date.now();
+  // camelRun reads at most 366 days at a time.
+  const from = utcDay(Math.max(granted, Date.now() - 365 * DAY_MS));
+  let paid = 0;
+  for (let to: string | undefined, pages = 0; pages < 12; pages++) {
+    const page = await credits.days(month.owner, { from, ...(to ? { to } : {}), limit: 100 });
+    paid += page.days.reduce((sum, day) => sum + day.paidCharged, 0);
+    if (!page.next) break;
+    to = page.next;
+  }
+  if (from === utcDay(granted)) paid = Math.max(0, paid - Number(month.paid_before ?? 0));
+  const { rows: [spent] } = await db.query("select coalesce(sum(credits), 0)::int as credits from credit_spends where owner = $1 and spent_at >= $2", [month.owner, new Date(granted)]);
+  const left = microOfCredits(month.credits) - paid - microOfCredits(spent.credits);
+  return Math.max(0, Math.min(left, person.balance - person.held));
+}
+
+/** One Plus month in the plan-lots migration: a person's balance by when it expires, before and after. */
+export interface PlanLotRow {
+  owner: string; key: string; periodEnd: string | null; credits: number;
+  /** In credits: the balance, what lots already hold of it, what of it never expires, before and after. */
+  balance: number; lotsBefore: number; neverBefore: number; lot: number; neverAfter: number; balanceAfter: number;
+  /** mark: the month's leftover becomes a lot; empty: nothing left of it (no lot, marked done); skip: why it waits. */
+  action: "mark" | "empty" | "skip"; reason?: string;
+  /** With apply: what was done, and the balance read again after it (it must equal the one before). */
+  done?: "marked" | "empty" | "failed"; error?: string; balanceRead?: number;
+}
+
+/**
+ * The plan-lots migration (scripts/ops.ts plan-lots): each Plus month granted before lots, still open, whose end is
+ * ahead, has what is left of it (monthLeftover) marked in camelRun as a lot expiring at the period's end, so camelRun
+ * takes it away then instead of expireMonth. Marking moves no balance: each row says the balance before and after,
+ * which must be equal, and what of it never expires. A dry run (`apply` false) reads only. With `apply`, each row is
+ * marked (once per key in camelRun), then flagged `lot`, then the balance read again.
+ */
+export async function planLots(db: Db, credits: EndUserCredits, { apply = false, now = Date.now() } = {}): Promise<{ apply: boolean; rows: PlanLotRow[]; ok: boolean }> {
+  const { rows: months } = await db.query<MonthRow>("select * from credit_plan_months where granted_at is not null and expired_at is null and not lot order by owner, period_start");
+  const rows: PlanLotRow[] = [];
+  for (const month of months) {
+    const person = await credits.get(month.owner);
+    const left = await monthLeftover(db, credits, month, person);
+    const lotsBefore = lotsOf(person).filter(lot => lot.expiresAt !== null).reduce((sum, lot) => sum + lot.remaining, 0);
+    const end = month.period_end?.getTime() ?? null;
+    const reason = end === null ? "its period's end isn't known: expireMonth takes it away when the next month comes"
+      : end <= now + 60_000 ? "its period ends within a minute: expireMonth takes it away"
+      : end > now + 400 * DAY_MS ? "its period ends more than 400 days ahead" : undefined;
+    const action: PlanLotRow["action"] = reason ? "skip" : left > 0 ? "mark" : "empty";
+    const lot = action === "mark" ? left : 0;
+    const row: PlanLotRow = {
+      owner: month.owner, key: monthKey(month), periodEnd: month.period_end?.toISOString() ?? null, credits: month.credits,
+      balance: creditsOf(person.balance), lotsBefore: creditsOf(lotsBefore), neverBefore: creditsOf(person.balance - lotsBefore),
+      lot: creditsOf(lot), neverAfter: creditsOf(person.balance - lotsBefore - lot), balanceAfter: creditsOf(person.balance), action, ...(reason ? { reason } : {}),
+    };
+    if (apply && action !== "skip") {
+      try {
+        if (action === "mark") await credits.markLot(month.owner, { key: row.key, amount: lot, expiresAt: end! });
+        await db.query("update credit_plan_months set lot = true where subscription = $1 and period_start = $2", [month.subscription, month.period_start]);
+        row.done = action === "mark" ? "marked" : "empty";
+        row.balanceRead = creditsOf((await credits.get(month.owner)).balance);
+      } catch (error) {
+        row.done = "failed";
+        row.error = clip(error, 300);
+      }
+    }
+    rows.push(row);
+  }
+  // Every row's balance is unchanged: before and after, and, applied, as read again (spend in between may lower it).
+  const ok = rows.every(row => row.balanceAfter === row.balance && row.neverAfter >= 0 && row.done !== "failed");
+  return { apply, rows, ok };
 }

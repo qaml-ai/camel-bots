@@ -112,7 +112,7 @@ export interface CreditsOptions {
   creatorCovered?: (owner: string) => boolean;
 }
 
-/** An entry of ours, with `description`: our words for it in the person's credit history (camelRun takes it; untyped in SDK 0.22.1). */
+/** An entry of ours, with `description`: our words for it in the person's credit history (camelRun takes it; the SDK passes it on, untyped in 0.22.1). */
 export type EntryInput = EndUserEntryInput & { description?: string };
 
 /** A ledger entry posted: the first time, or its key's first entry again (`replayed`). */
@@ -207,17 +207,14 @@ export class EndUserCredits {
     return this.endUsers.days(owner, options);
   }
 
-  /** Add credit (a purchase), once per key: the same key again posts nothing and answers its first entry. */
-  async grant(owner: string, input: EndUserEntryInput): Promise<Posted> {
-    const posted = await this.endUsers.grant(owner, input);
+  /**
+   * Add credit (a purchase), once per key: the same key again posts nothing and answers its first entry. With
+   * `expiresAt` (epoch ms), a lot that expires then (a Plus month): spent before credit that never expires, and what is
+   * left of it then leaves the balance in camelRun (an `expiry` entry).
+   */
+  async grant(owner: string, input: EntryInput & { expiresAt?: number }): Promise<Posted> {
+    const posted = input.expiresAt === undefined ? await this.endUsers.grant(owner, input) : await this.camelRun.endUserEntry(owner, { kind: "grant", ...input });
     await creditResumed(this.options.db, owner);
-    return posted;
-  }
-
-  /** Move a balance by a signed amount, once per key. camelRun checks no balance: a negative one can take it below zero. */
-  async adjust(owner: string, input: EndUserEntryInput): Promise<Posted> {
-    const posted = await this.endUsers.adjust(owner, input);
-    if (input.amount > 0) await creditResumed(this.options.db, owner);
     return posted;
   }
 
@@ -237,16 +234,34 @@ export class EndUserCredits {
     }
   }
 
+  /** Mark part of a person's credit that never expires as a lot that expires (a Plus month granted before lots): no balance moves; once per key. */
+  markLot(owner: string, input: { key: string; amount: number; expiresAt: number }) {
+    return this.camelRun.markLot(owner, input);
+  }
+
+  /** Move a balance by a signed amount, once per key. camelRun checks no balance: a negative one can take it below zero. */
+  async adjust(owner: string, input: EndUserEntryInput): Promise<Posted> {
+    const posted = await this.endUsers.adjust(owner, input);
+    if (input.amount > 0) await creditResumed(this.options.db, owner);
+    return posted;
+  }
+
   /**
    * Take credit back, once per key: at most the balance calls in flight don't hold. Short of that camelRun takes nothing
    * (409 INSUFFICIENT_BALANCE) and this answers what it may take now (`refundable`). The SDK keeps no `refundable` from
    * that answer, so it is read again: the balance less what is held. A refund is silent for camelRun's low-balance
-   * webhooks (camel-bots has none).
+   * webhooks (camel-bots has none). `lot`: the grant whose lot it takes first (a refunded Plus month); without, camelRun
+   * takes credit that never expires first.
    */
-  async refund(owner: string, input: EndUserEntryInput): Promise<Posted | { refundable: number }> {
+  async refund(owner: string, input: EntryInput & { lot?: string }): Promise<Posted | { refundable: number }> {
     try {
-      return await this.endUsers.refund(owner, input);
+      return input.lot === undefined ? await this.endUsers.refund(owner, input) : await this.camelRun.endUserEntry(owner, { kind: "refund", ...input });
     } catch (error) {
+      if (error instanceof CamelRunError && error.status === 409 && error.code === "INSUFFICIENT_BALANCE") {
+        if (error.available !== undefined) return { refundable: Math.max(0, error.available) };
+        const user = await this.endUsers.get(owner);
+        return { refundable: Math.max(0, user.balance - user.held) };
+      }
       if (!(error instanceof AgentError) || error.status !== 409 || error.code !== "INSUFFICIENT_BALANCE") throw error;
       const given = (error as { refundable?: unknown }).refundable;
       if (typeof given === "number") return { refundable: Math.max(0, given) };

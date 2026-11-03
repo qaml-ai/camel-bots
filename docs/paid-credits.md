@@ -14,8 +14,9 @@ founder on 2026-10-28; the numbers behind it are in the "Why" section.
   every bot of the person who holds them. A camel-builder message is about 8 credits.
 - **Packs** (Discord consumables, never expire): 500 credits for $4.99, 1,050 for $9.99, 2,650 for $24.99.
 - **Plan** (Discord user subscription, monthly): 1,250 credits each month for $9.99, 19% more than the $9.99 pack.
-  Plan credits are spent before pack credits and end with the month: what is left of them when the next month's
-  credits come (or the plan ends) is taken away.
+  Plan credits are spent before pack credits, by camel-builder and every bot alike, and end with the month: each
+  month is a camelRun credit lot expiring at its period's end, and camelRun takes away what is left of it then (an
+  `expiry` entry). Decided by Miguel on 2026-11-03: plan credits expire, pack credits never do.
 - **No day's cap** (removed 2026-10-30): credits work as soon as they are bought, until they run out. A 500-credit
   day's cap stopped our first buyer with 2,002 credits unused, and buying more did nothing. A busy or runaway bot can
   now spend its owner's whole balance in a day: only the balance bounds it.
@@ -75,22 +76,25 @@ guild). Grants are idempotent by key in camelRun, so every path below may run an
   then consume the entitlement (`POST /applications/{app}/entitlements/{id}/consume`). Discord lets nobody buy the
   same pack again until it is consumed, so consume promptly.
 - **Plan started** (`ENTITLEMENT_CREATE`, the subscription SKU) and **each month after** (`SUBSCRIPTION_UPDATE` with a
-  later `current_period_start`): if the entitlement is live (not deleted, `ends_at` unset or later), take away what is
-  left of the previous month's plan credits, then grant 1,250 (key `discord-plan:<subscription id>:<period start>`).
-  Discord sends no entitlement event on renewal.
+  later `current_period_start`): if the entitlement is live (not deleted, `ends_at` unset or later), grant 1,250 (key
+  `discord-plan:<subscription id>:<period start>`) with `expiresAt` its period's end: a lot camelRun spends first and
+  expires itself (`credit_plan_months.lot`). Discord sends no entitlement event on renewal. A month granted before lots
+  (2026-11-03), or whose end isn't known, is a plain grant: what is left of it is worked out here (below) and taken
+  away with an adjustment as the next month comes, until the plan-lots migration marks it a lot.
 - **Plan cancelled** (`SUBSCRIPTION_UPDATE` with status ENDING, 2; Discord's statuses are ACTIVE 0, INACTIVE 1,
   ENDING 2): kept (credit_subscriptions), so the wallet says when the plan ends rather than that it renews. Resumed
   (ACTIVE again), it renews again. Its period over, the wallet has no plan, though the entitlement's end may come later.
-- **Plan ended** (`ENTITLEMENT_UPDATE` with `ends_at` passed): take away what is left of the last month's credits.
+- **Plan ended** (`ENTITLEMENT_UPDATE` with `ends_at` passed): its last month ends with its lot (camelRun); a month
+  granted before lots has what is left of it taken away here.
 - **Refunded** (`ENTITLEMENT_DELETE`, or an entitlement listed `deleted`): take back what was granted for it (key
   `discord-refund:<entitlement>`), at most the balance (a camelRun refund never takes a balance below zero). What it
   couldn't take was spent already: it is owed. It is recorded (`unrecovered`), logged, and taken with a negative
   adjustment (key `discord-refund-debt:<entitlement>`; camelRun checks no balance for an adjustment), so the balance
   goes below zero and the person's next purchase repays it first. Until then nothing paid can be spent. Discord
-  refunds packs never and the plan within 5 days of buying it.
-- **Spends** ("Made with camelAI" off, 100 credits a month): a camelRun `spend` entry (POST /v1/end-users/{id}/entries,
-  through camel-bots' camelRun client until the SDK has it). Before 2026-11-03 they were posted as refunds
-  (`credit_spends.posted_as`); such a key again is camelRun's IDEMPOTENCY_CONFLICT, and taken already.
+  refunds packs never and the plan within 5 days of buying it. A refunded plan's refund names its month's lot
+  (camelRun takes it first); a pack's takes credit that never expires first.
+- **Spends** ("Made with camelAI" off, 100 credits a month): a camelRun `spend` entry (soonest-expiring credits first).
+  Before 2026-11-03 they were posted as refunds (`credit_spends.posted_as`); such a key again is taken already.
 - **Missed events**: a reconciler on the purchases lease lists our SKUs' entitlements every 5 minutes
   (`GET /applications/{app}/entitlements?sku_ids=…&exclude_deleted=false&after=…`: packs from an id for 31 days ago,
   plans from `after=0`; always with `after`, which lists the oldest first, a page of 100 at a time: without it Discord
@@ -105,7 +109,8 @@ guild). Grants are idempotent by key in camelRun, so every path below may run an
   the reconciler. Before granting anything it checks Discord lists each `CREDIT_SKUS` id with its type (3 for a pack,
   5 for the plan); a wrong one's purchases wait, said loudly, rather than being granted at the wrong amount.
 
-"What is left of a month's plan credits": plan credits are spent first, so it is the month's grant less the paid
+"What is left of a month's plan credits": a lot's `remaining`, as camelRun keeps it. For a month granted before lots,
+plan credits are spent first, so it is the month's grant less the paid
 spend since it (camelRun's per-day `paidCharged`, from the grant's UTC day, less that day's paid spend before the
 grant: camelRun's `today.paidSpent` as the month is granted, kept as `paid_before`, which packs or the month before
 paid for) and the credits spent since on a bot without the line, never below 0 nor above the balance.
@@ -254,3 +259,12 @@ Owners the team gave their own bot budget (`scripts/ops.ts budget`) keep it.
   day in one 24 hours. Most of the AI spent past the new free amounts is voice.
 - The plan covers 3 bots, not all: 92% of owners with live bots have 3 or fewer, and bots in 3 or more servers are 7%
   of bots but 38% of the people reached last week, so the cap keeps the line on the biggest bots.
+
+## Plan-lots migration (2026-11-03)
+
+Plus months granted before lots are plain grants that camel-bots still expires itself. `scripts/ops.ts plan-lots` (read
+only) lists each such month still open, with its owner's balance, what lots already hold, the month's leftover to mark as
+a lot, and what never expires before and after: every balance must be unchanged (marking moves no balance). `scripts/ops.ts
+plan-lots --apply` (a write, Miguel's) marks each in camelRun (`POST /v1/end-users/{id}/lots`, once per key), flags it
+`lot`, and reads the balance again. It may run any time after the deploy: until then those months keep the old path.
+

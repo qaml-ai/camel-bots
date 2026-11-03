@@ -20,7 +20,10 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { CamelRunAi } from "../src/app/ai.ts";
-import { EndUserCredits } from "../src/app/credits.ts";
+import { EndUserCredits, botCreditNow } from "../src/app/credits.ts";
+import { planLots } from "../src/app/purchases.ts";
+import { microOfCredits } from "../src/app/credit-skus.ts";
+import { lotsOf } from "../src/app/camelrun.ts";
 import { migrate } from "../src/db.ts";
 import { CreditLedger } from "../src/app/credit-ledger.ts";
 import { Agents } from "@camelai/run";
@@ -239,6 +242,59 @@ test("a node runs a bot's agent turn, its tool and ctx.ai through camelRun's rea
   }
 });
 
+test("credits against camelRun's real server: a refused bot is marked out by camelRun's own words; Plus months are lots spent first, refunded by name, and marked by the plan-lots migration with no balance moved", { skip, timeout: 240_000 }, async () => {
+  const model = await fakeModel();
+  const camelRun = await camelRunServer(model.url, "http://127.0.0.1:9");
+  const { pool } = await testDatabase();
+  const db = pool();
+  after(async () => { await Promise.all([camelRun.close(), model.close()]); });
+  await migrate(db);
+  const config = { url: camelRun.url, apiKey: TOKEN };
+  // Bots' free amount nothing, so the first ctx.ai call is refused for credit: in camelRun's words, which mark the bot.
+  const credits = new EndUserCredits({ db, camelRun: config, builderDailyUsd: 1, botDailyUsd: 0, triageDailyUsd: 1, paid: true });
+  await credits.configure();
+  await db.query("update credit_resumed set at = at - interval '1 minute'");
+  await db.query("insert into users (id, name) values ('ana', 'Ana'), ('bo', 'Bo')");
+  await db.query("insert into app_bots (bot, owner) values ('broke-bot', 'ana')");
+  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: TOKEN, dailyUsd: 0 });
+  await assert.rejects(ai.run("broke-bot", { prompt: "hi" }), /used today's AI budget/);
+  assert.equal((await botCreditNow(db, "broke-bot")).out, true, "camelRun's refusal says the bot is out of credit");
+  const asked = model.bodies.length;
+  await assert.rejects(ai.run("broke-bot", { prompt: "again" }), /used today's AI budget/);
+  assert.equal(model.bodies.length, asked, "refused here, not asked of camelRun");
+  // Credits bought: the mark comes off, and camelRun takes the call (from the balance).
+  await credits.grant("ana", { amount: microOfCredits(500), key: "contract-pack-1" });
+  assert.equal((await botCreditNow(db, "broke-bot")).out, false);
+
+  // A Plus month is a lot that expires at its period's end: listed first, spent first, by a spend as by AI.
+  const end = Date.now() + 30 * 86_400_000;
+  await credits.grant("ana", { amount: microOfCredits(1250), key: "discord-plan:sub-1:2026-11-01T00:00:00.000Z", expiresAt: end, description: "camelBot Plus: 1250 credits for the month" });
+  const lots = () => credits.get("ana").then(user => lotsOf(user).map(lot => [lot.key, Math.round(lot.remaining / 10_000), lot.expiresAt]));
+  assert.deepEqual(await lots(), [["discord-plan:sub-1:2026-11-01T00:00:00.000Z", 1250, end], [null, 500, null]]);
+  const spent = await credits.spend("ana", { amount: microOfCredits(100), key: "made-with:b1:2026-11", description: "A month without the footer" });
+  assert.ok("entry" in spent && (spent.entry.kind as string) === "spend");
+  assert.deepEqual((await lots()).map(lot => lot[1]), [1150, 500]);
+  // A refunded month takes its own lot first; a refunded pack, what never expires.
+  await credits.refund("ana", { amount: microOfCredits(150), key: "discord-refund:plan", lot: "discord-plan:sub-1:2026-11-01T00:00:00.000Z" });
+  await credits.refund("ana", { amount: microOfCredits(200), key: "discord-refund:pack" });
+  assert.deepEqual((await lots()).map(lot => lot[1]), [1000, 300]);
+
+  // A month granted before lots (a plain grant): the plan-lots dry run says its leftover becomes a lot and no balance
+  // moves; applied, camelRun lists it, and the balance is what it was.
+  await credits.grant("bo", { amount: microOfCredits(1250), key: "discord-plan:sub-2:2026-11-01T00:00:00.000Z" });
+  await credits.grant("bo", { amount: microOfCredits(500), key: "contract-pack-2" });
+  await db.query(`insert into credit_plan_months (subscription, period_start, owner, entitlement, test, period_end, credits, granted_at, paid_before)
+    values ('sub-2', '2026-11-01T00:00:00Z', 'bo', 'ent-2', false, $1, 1250, now(), 0)`, [new Date(end)]);
+  const dry = await planLots(db, credits);
+  assert.deepEqual(dry.rows.map(row => [row.owner, row.action, row.balance, row.lot, row.neverAfter, row.balanceAfter]), [["bo", "mark", 1750, 1250, 500, 1750]]);
+  assert.equal(dry.ok, true);
+  assert.deepEqual(lotsOf(await credits.get("bo")).map(lot => lot.key), [null], "a dry run writes nothing");
+  const applied = await planLots(db, credits, { apply: true });
+  assert.deepEqual(applied.rows.map(row => [row.done, row.balanceRead]), [["marked", 1750]]);
+  assert.deepEqual(lotsOf(await credits.get("bo")).map(lot => [lot.key, Math.round(lot.remaining / 10_000)]), [["discord-plan:sub-2:2026-11-01T00:00:00.000Z", 1250], [null, 500]]);
+  assert.deepEqual((await planLots(db, credits)).rows, [], "marked once: nothing left to mark");
+});
+
 test("a spend against camelRun's real server: credits taken as a spend (not a refund), refused whole when short", { skip, timeout: 120_000 }, async () => {
   const model = await fakeModel();
   const camelRun = await camelRunServer(model.url, "http://127.0.0.1:9");
@@ -255,4 +311,3 @@ test("a spend against camelRun's real server: credits taken as a spend (not a re
   assert.deepEqual(await credits.spend("ana", { amount: 9_000_000, key: "made-with:b2:2026-11", reference: "x" }), { refundable: 4_000_000 });
   assert.equal((await credits.get("ana")).balance, 4_000_000);
 });
-

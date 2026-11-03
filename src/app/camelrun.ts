@@ -6,6 +6,18 @@
 
 import type { EndUser, EndUserLedgerEntry, VoiceSessionInput as SdkVoiceSessionInput, VoiceRealtime as SdkVoiceRealtime } from "@camelai/run";
 
+/**
+ * Part of an end user's balance by when it expires (camelRun's `lots` on GET /v1/end-users/:id, in the order paid spend
+ * takes them): a grant made with `expiresAt` (a Plus month) or one marked so, then (key null) what never expires. The
+ * SDK has no type for it yet (0.22.1).
+ */
+export interface EndUserLot { key: string | null; amount: number; remaining: number; expiresAt: number | null; createdAt: number | null }
+/** An end user's lots, read from what camelRun answered; none from a camelRun without lots. */
+export const lotsOf = (user: EndUser): EndUserLot[] => {
+  const lots = (user as unknown as { lots?: unknown }).lots;
+  return Array.isArray(lots) ? lots as EndUserLot[] : [];
+};
+
 export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch }
 
 /** A camelRun answer that was not 2xx: its status, its code and message when it gave them, and its Retry-After. */
@@ -217,11 +229,17 @@ export class CamelRun {
   }
 
   /**
-   * Post an entry to an end user's ledger (POST /v1/end-users/:id/entries) the SDK can't post yet (0.22.1): a `spend`.
+   * Post an entry to an end user's ledger (POST /v1/end-users/:id/entries) with what the SDK doesn't send yet: a grant's
+   * `expiresAt` (a lot that expires: a Plus month), a debit's `lot` (the grant whose lot it takes first), a `spend`.
    * Idempotent by `key`, as the SDK's.
    */
-  async endUserEntry(id: string, body: { kind: "grant" | "refund" | "adjustment" | "spend"; amount: number; key: string; reference?: string; description?: string; metadata?: Record<string, unknown> }): Promise<{ entry: EndUserLedgerEntry; replayed: boolean }> {
+  async endUserEntry(id: string, body: { kind: "grant" | "refund" | "adjustment" | "spend"; amount: number; key: string; reference?: string; description?: string; metadata?: Record<string, unknown>; expiresAt?: number; lot?: string }): Promise<{ entry: EndUserLedgerEntry; replayed: boolean }> {
     return (await this.call<{ entry: EndUserLedgerEntry; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/entries`, { body }))!;
+  }
+
+  /** Mark part of an end user's credit that never expires as a lot that does (POST /v1/end-users/:id/lots): no balance moves; once per key. */
+  async markLot(id: string, body: { key: string; amount: number; expiresAt: number }): Promise<{ lot: EndUserLot; replayed: boolean }> {
+    return (await this.call<{ lot: EndUserLot; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/lots`, { body }))!;
   }
 
   /** A request's record, waiting up to `wait` seconds (at most 25) for a running one to settle. */

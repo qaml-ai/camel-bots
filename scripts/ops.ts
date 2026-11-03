@@ -21,6 +21,9 @@
 //                                              unless we gave them their own) and today's spend; with <usd>, give them
 //                                              their own ($50 at most), from their bots' next AI call; default: everyone's.
 //                                              camelRun's count, their balance and ledger
+//   scripts/ops.ts plan-lots [--apply]          camelBot Plus months granted before credit lots: each one's leftover, to be
+//                                              marked a camelRun lot expiring at its period's end; each person's balance before
+//                                              and after (must be equal). Reads only, unless --apply (a write: Miguel's)
 //   scripts/ops.ts rewards [--days 30] [--user <id|name>]     earned credits, budget and waiting rewards
 //   scripts/ops.ts reward block <user> [reason...]            stop earning and paying (a write)
 //   scripts/ops.ts reward unblock <user>                      resume earning and paying (a write)
@@ -394,6 +397,17 @@ const commands: Record<string, () => Promise<void> | void> = {
     table(`bots: AI spent today (UTC${body.source === "camelRun" ? ", camelRun's count" : ""})`, body.bots.map((bot: any) => ({ bot: bot.name ?? bot.id, id: bot.id, spent: `$${bot.spentTodayUsd}` })));
     if (body.ledger?.length) table("camelRun ledger (latest)", body.ledger.map((entry: any) => ({ at: entry.at, kind: entry.kind, call: entry.call ?? "", bucket: entry.bucket ?? "", raw: `$${entry.rawUsd}`, allowance: `$${entry.allowanceUsd}`, paid: `$${entry.amountUsd}` })));
     if (usd !== undefined) console.log(`\nSet. Their bots' next AI calls use it, today's spend included. See it with: scripts/ops.ts budget ${body.user.id}`);
+  },
+  async "plan-lots"() {
+    const body = apply ? await get("plan-lots", { method: "POST", body: { author: author() } }) : await get("plan-lots");
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    console.log(body.apply ? "APPLIED (writes done):" : "DRY RUN (nothing written; --apply marks the lots):");
+    table("Plus months to mark as lots (credits)", body.rows.map((row: any) => ({
+      owner: row.owner, month: row.key, ends: row.periodEnd ?? "-", action: row.action, balance: row.balance, "lots before": row.lotsBefore,
+      "never expires before": row.neverBefore, lot: row.lot, "never expires after": row.neverAfter, "balance after": row.balanceAfter,
+      ...(body.apply ? { done: row.done ?? "-", "balance read": row.balanceRead ?? "-", error: row.error ?? "" } : {}), why: row.reason ?? "",
+    })));
+    console.log(body.rows.length ? (body.ok ? `\nEvery person's balance is unchanged (${body.rows.length} months).` : "\nNOT OK: a balance would change, a lot exceeds what never expires, or a mark failed: see the rows.") : "\nNo Plus months to mark.");
   },
   async inbox() {
     const body = await get("inbox");
