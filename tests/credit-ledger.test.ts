@@ -72,7 +72,7 @@ test("the ledger: balance, today's free pools with their reset, spend per hour p
   const view = await ledger.view("ana", { now });
   // The balance: 500 bought + 100 earned - 100 spent, less b1's paid AI past its free $1 (0.2 raw at +75% = 35 credits).
   assert.equal(view.balance, 465);
-  assert.equal(view.lots, null, "a camelRun without lots: the balance alone");
+  assert.deepEqual(view.lots, [{ credits: 465, expiresAt: null, plan: false }], "credit that never expires: one lot");
   assert.equal(view.expiring, null);
   // Pools: camel-builder, both bots by name, and the deleted bot's spend under its own name.
   assert.deepEqual(view.pools.map(pool => [pool.id, pool.name, pool.deleted]), [["builder", "camel-builder", false], ["bot:b1", "dice", false], ["bot:b2", "radio", false], ["bot:gone", "A deleted bot", true]]);
