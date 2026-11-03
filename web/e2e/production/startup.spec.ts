@@ -69,6 +69,8 @@ test("a signed-in install return opens the channel picker, and home still render
       [`/api/bots/${botId}/next-steps`]: { needsChannel: true, voice: null },
       [`/api/bots/${botId}/preview`]: { runs: [], rev: 0 },
       [`/api/bots/${botId}/preview/schedules`]: [],
+      // The test channel's copied server (docs/test-server-copy.md): the made-up one.
+      [`/api/bots/${botId}/preview/server`]: { copying: null, madeUpChosen: false, choices: [] },
       [`/api/bots/${botId}/events`]: { items: [], nextCursor: null },
       [`/api/bots/${botId}/logs`]: { items: [], nextCursor: null },
       "/api/builder": { endpoint: "/builder", agentId: null, openBot: null },
