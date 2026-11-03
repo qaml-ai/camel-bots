@@ -10,7 +10,7 @@ export function sourceMessages(root) {
     return entry.isDirectory() ? walk(file) : [file];
   });
   function literal(node) {
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) messages.add(node.text);
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) { if (node.text.trim()) messages.add(node.text); }
     else if (ts.isConditionalExpression(node)) { literal(node.whenTrue); literal(node.whenFalse); }
   }
   for (const file of walk(root).filter(file => /\.(ts|tsx)$/.test(file) && !/(?:\.test\.|\/i18n\/)/.test(file))) {
