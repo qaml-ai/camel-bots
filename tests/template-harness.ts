@@ -47,7 +47,7 @@ const permissionBits = (permissions: CommandPermission[]) => permissions.reduce(
 const KB = 1024;
 const TIER = { 1: 200 * KB, 2: 160 * KB, 3: 120 * KB } as const;
 const TIERS: Record<string, keyof typeof TIER> = {
-  moderation: 1, welcome: 1, leveling: 1, tickets: 1, character: 1, roblox: 1, helpdesk: 1,
+  moderation: 1, welcome: 1, leveling: 1, tickets: 1, character: 1, roblox: 1, helpdesk: 1, applications: 1,
   verification: 2, economy: 2, trivia: 2, voice: 2, announce: 2, events: 2,
 };
 /** Data a module ships beside its code (trivia's question bank), allowed on top of its ceiling. */
