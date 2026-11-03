@@ -26,6 +26,11 @@ export function AccountLanguage({ children }: { children: ReactNode }) {
       if (me === null) trackLanguageSave(Promise.resolve());
       return;
     }
+    // An older API node during a rolling deploy cannot save this field yet.
+    if (me.preferredLocale === undefined) {
+      trackLanguageSave(Promise.resolve());
+      return;
+    }
     if (requestedLocale) {
       const key = `${me.id}:${requestedLocale}:${preferenceRevision}`;
       if (attempted.current === key) return;
@@ -38,7 +43,7 @@ export function AccountLanguage({ children }: { children: ReactNode }) {
     }
   }, [me?.id, me?.preferredLocale, requestedLocale, preferenceRevision, locale, accountLocale, save.mutate, save.isPending]);
   // Mount draft forms after the saved language is loaded, so their initial text uses it too.
-  const initialSave = requestedLocale && me && me.preferredLocale !== requestedLocale && !save.isError;
+  const initialSave = requestedLocale && me && me.preferredLocale !== undefined && me.preferredLocale !== requestedLocale && !save.isError;
   if (!mounted.current && (isPending || initialSave || (!requestedLocale && me && validLocale(me.preferredLocale) && validLocale(me.preferredLocale) !== locale))) {
     return <div className="min-h-dvh" aria-busy="true" />;
   }

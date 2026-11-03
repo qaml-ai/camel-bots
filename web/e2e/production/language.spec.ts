@@ -91,3 +91,13 @@ test("the first builder form waits for a landing-page language to be saved", asy
   await expect(picker(page)).toHaveValue("hi");
   expect(saved.language()).toBe("hi");
 });
+
+
+test("a rolling deploy with an older API still opens the localized app", async ({ page }) => {
+  const saved = await account(page, null);
+  await page.route("**/api/me", route => route.fulfill({ json: { id: "language-user", name: "Rowan", termsAgreed: true } }));
+  await page.goto("/new?lang=hi");
+  await expect(picker(page)).toHaveValue("hi");
+  await expect(page.locator("textarea").first()).toBeVisible();
+  expect(saved.patches).toEqual([]);
+});
