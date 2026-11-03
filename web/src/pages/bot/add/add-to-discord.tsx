@@ -342,7 +342,7 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                   )}
                   {all && voiceOnly ? (
                     <p role="note" className="rounded-xl border bg-muted/50 px-3 py-2.5 text-sm">
-                      {bot.name}  <T source={"reads no channel&apos;s messages, so this costs nothing: its commands, like the one that brings it into a voice call, work in every channel of"} /> {guild.name}.
+                      {bot.name}  <T source={"reads no channel's messages, so this costs nothing: its commands, like the one that brings it into a voice call, work in every channel of"} /> {guild.name}.
                     </p>
                   ) : all ? (
                     <p role="note" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">
