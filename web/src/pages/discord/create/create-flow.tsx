@@ -48,7 +48,7 @@ import { DescribeStep } from "./describe-step";
 import { NameStep } from "./name-step";
 import { OwnNameStep, type TooSoon } from "./own-name-step";
 
-import { T, useI18n } from "@/i18n";
+import { LanguagePicker, T, useI18n } from "@/i18n";
 
 /**
  * Making a bot in the Discord-style UI (docs/discord-ui.md): one stepped flow for brand-new users and for +, with
@@ -277,6 +277,7 @@ export function CreateFlow({ me }: { me: Me }) {
         </div>
         <Dots steps={steps} at={at} onPick={(to) => go(to)} />
         <div className="flex min-w-0 items-center justify-end gap-2">
+          <LanguagePicker className="[&_span]:sr-only [&_select]:max-w-28" />
           {/* Where the rail isn't beside the flow: before the first bot, and on phones (it steps aside there). */}
           <GetHelp className={brandNew ? undefined : "md:hidden"} />
           {brandNew ? null : (
