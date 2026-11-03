@@ -289,7 +289,7 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
 };
 
 /** A made bot whose opening card has not yet gone to camel-builder. */
-export interface PendingTemplateStart { id: string; bot: string; slug: string; picks: string[] }
+export interface PendingTemplateStart { id: string; bot: string; slug: string; picks: string[]; /** When its bot was made (ISO 8601). */ madeAt?: string }
 export interface TemplateStartCard {
   id: string; bot: string; slug: string; name: string;
   title: string; body: string; after?: string; question: string;

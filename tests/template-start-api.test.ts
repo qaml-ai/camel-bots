@@ -75,7 +75,9 @@ test("a template page signs in, copies and saves once; copy/save failures fall b
     assert.deepEqual(copies, Object.keys(plan.writes).filter(path => path.startsWith("lib/")).sort());
     assert.equal((await db.query("select count(*)::int n from bot_versions where bot = $1", [made.body.bot.id])).rows[0].n, 0);
     assert.equal(camelRun.runs.length, 0, "no AI for creation or demo");
-    assert.deepEqual((await call(ana, "GET", "/api/builder")).body.templateStart, { id, bot: made.body.bot.id, slug: "dnd", picks: ["crits", "unknown"] });
+    const shown = (await call(ana, "GET", "/api/builder")).body.templateStart;
+    assert.match(shown.madeAt, /^\d{4}-\d{2}-\d{2}T/);
+    assert.deepEqual(shown, { id, bot: made.body.bot.id, slug: "dnd", picks: ["crits", "unknown"], madeAt: shown.madeAt });
 
     const newStart = async () => {
       const response = await fetch(`${base}/new?for=dnd`, { redirect: "manual", headers: { cookie: ana } });

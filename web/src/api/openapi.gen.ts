@@ -2081,6 +2081,8 @@ export interface components {
             bot: string;
             slug: string;
             picks: string[];
+            /** @description When its bot was made (ISO 8601) */
+            madeAt?: string;
         };
         UpdateBot: {
             /** @description Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app) */

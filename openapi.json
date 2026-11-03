@@ -6077,6 +6077,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "madeAt": {
+            "description": "When its bot was made (ISO 8601)",
+            "type": "string"
           }
         },
         "required": [

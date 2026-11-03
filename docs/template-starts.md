@@ -55,8 +55,9 @@ remain for it to finish. A failed demo is logged and does not fail the start.
 
 `Builder.state` returns the newest made, templated start whose bot still exists and whose card has not been delivered.
 Only a start made in the last 24 hours counts, for the card and for the lead block, so an ignored card stops after a day.
-The web shows it only for the bot in view, and while it waits the chat opens on that bot once per page load, even when
-older messages name another bot. The next message about that bot takes it once: an explicit `@name` takes
+It carries `madeAt`, when its bot was made. The web shows the card only for the bot in view, and while it waits the chat
+is about that bot, whatever older messages name, however late the history loads, and after a reload, until the person
+turns to another bot: picks one, or names one in a message sent after `madeAt`. The next message about that bot takes it once: an explicit `@name` takes
 precedence over the open bot. `answer` is an answer id when its message matches, otherwise `picked` when the picked
 message matches, otherwise `typed`. An add-on with the same words as a regular answer records that answer id.
 
