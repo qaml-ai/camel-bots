@@ -123,6 +123,7 @@ export default defineModule({
   },
 
   async recheck(guild, purpose, ctx, core) {
+    if (purpose === "notify-role") return "🔔 Notify me gives only a role made with Make a ping role, and never one with permissions.";
     if (purpose !== "ping-role") return "I'll try again at the next alert.";
     const role = (await core.settings(guild)).pingRole;
     return (role && await checkPingRole(ctx, core, guild, role)) || "✅ The ping role can be pinged.";

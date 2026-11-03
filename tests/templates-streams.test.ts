@@ -257,7 +257,7 @@ test("10. A go-live posts one alert in each server's channel with the ping in it
   } finally { rig.close(); }
 });
 
-test("11. A channel's own ping role is pinged instead of the server's, and Notify me gives it, once, to a role these pings are", { skip, timeout: 120_000 }, async () => {
+test("11. A channel's own ping role is pinged instead of the server's, and Notify me gives the role Make a ping role made, once", { skip, timeout: 120_000 }, async () => {
   const { rig, twitch } = await streamsBot();
   try {
     twitch.know("jo", { name: "Jo" }).goLive("jo", { id: "st-jo-1" });
@@ -267,22 +267,64 @@ test("11. A channel's own ping role is pinged instead of the server's, and Notif
     const posted = sent(run, ALERTS);
     assert.deepEqual(mentions(posted), [QUIET], "the channel's own role, not the server's");
     assert.ok(problems(rig).some(problem => problem.purpose === "ping-role" && /Allow anyone to @mention this role/.test(problem.detail)));
-    // Notify me on the alert: Cy gets the role the alert names.
-    const alert = sends(run)[0]!.id;
-    const clicked = await rig.click(`streams:ping:${QUIET}`, { messageId: alert, user: cy });
+    // A role staff picked is pinged and carries no 🔔 Notify me: the bot gives only the role it made itself.
+    assert.doesNotMatch(posted, /Notify me/);
+    const card = await setup(rig);
+    ok(await rig.click("streams:role", { messageId: card.id }));
+    const role = streamsSettings(rig).pingRole as string;
+    assert.match(role, /^\d{17,20}$/);
+    rig.exec("update streams_channels set ping_role = ?, last_ping_at = null, live = 0, ended_at = ?, alert_id = null where key = 'jo'", role, Date.now() - HOUR);
+    twitch.goLive("jo", { id: "st-jo-2" });
+    const second = await rig.twitch("online", "jo", { id: "st-jo-2", name: "Jo" });
+    const alertText = sent(second, ALERTS);
+    assert.deepEqual(mentions(alertText), [role]);
+    assert.match(alertText, /Notify me/);
+    // Notify me on the alert: Cy gets the role, once, and pressing again takes it back.
+    const alert = sends(second)[0]!.id;
+    const clicked = await rig.click(`streams:ping:${role}`, { messageId: alert, user: cy });
     assert.match(answer(clicked), /🔔 You'll be pinged when they go live or post a video\./);
-    assert.deepEqual(held(rig, IDS.cy), [QUIET]);
-    const again = await rig.click(`streams:ping:${QUIET}`, { messageId: alert, user: cy });
+    assert.deepEqual(held(rig, IDS.cy), [role]);
+    const again = await rig.click(`streams:ping:${role}`, { messageId: alert, user: cy });
     ok(again);
     assert.deepEqual(again.actions.map(action => action.type), [], "3 seconds apart: the second press is silent");
     rig.exec("delete from core_cooldowns");
-    const off = await rig.click(`streams:ping:${QUIET}`, { messageId: alert, user: cy });
+    const off = await rig.click(`streams:ping:${role}`, { messageId: alert, user: cy });
     assert.match(answer(off), /🔕 You won't be pinged for these any more\./);
     assert.deepEqual(held(rig, IDS.cy), []);
     // A role that isn't one of these pings changes nothing.
     rig.exec("delete from core_cooldowns");
     const wrong = await rig.click(`streams:ping:${IDS.roleA}`, { messageId: alert, user: cy });
     assert.match(answer(wrong), /These pings aren't set up here any more\./);
+    assert.deepEqual(held(rig, IDS.cy), []);
+  } finally { rig.close(); }
+});
+
+test("Notify me refuses a role the bot didn't make, and one that carries permissions, saying so on the setup card", { skip, timeout: 120_000 }, async () => {
+  const { rig, twitch } = await streamsBot();
+  try {
+    twitch.know("sam", { name: "Sam" }).goLive("sam", { id: "st-1" });
+    setStreams(rig, { channel: ALERTS, pingRole: QUIET });
+    addRow(rig, { platform: "twitch", key: "sam", name: "Sam" });
+    const run = await rig.twitch("online", "sam", { id: "st-1", name: "Sam" });
+    const alertText = sent(run, ALERTS);
+    assert.deepEqual(mentions(alertText), [QUIET]);
+    assert.doesNotMatch(alertText, /Notify me/);
+    const alert = sends(run)[0]!.id;
+    // @Member is the server's ping role here, and no role was made by the bot: an old alert's button gives nothing out.
+    const notOurs = await rig.click(`streams:ping:${QUIET}`, { messageId: alert, user: cy });
+    assert.match(answer(notOurs), /Staff picked this role themselves, so I can't give it out\./);
+    assert.deepEqual(held(rig, IDS.cy), []);
+    // @Moderator carries permissions (staff edited the role the bot made, or an old alert's button names it): never given
+    // out, and the setup card says so as it opens.
+    setStreams(rig, { pingRole: PING });
+    rig.exec("insert into kv (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", `streams:join:${IDS.guildA}`, JSON.stringify(PING));
+    const card = await setup(rig);
+    assert.match(said(card.run), /⚠️ @Moderator carries permissions, so 🔔 Notify me can't give it out\./);
+    // And the card offers the button again, so staff can make a role members may join.
+    assert.match(said(card.run), /Make a ping role/);
+    rig.exec("delete from core_cooldowns");
+    const hazard = await rig.click(`streams:ping:${PING}`, { messageId: alert, user: cy });
+    assert.match(answer(hazard), /@Moderator carries permissions, so 🔔 Notify me can't give it out\./);
     assert.deepEqual(held(rig, IDS.cy), []);
   } finally { rig.close(); }
 });
@@ -754,6 +796,103 @@ test("A followed channel whose uploads feed fails two days running falls back to
   } finally { rig.close(); }
 });
 
+test("A feed whose unwatch fails on removal stays watched and keeps its state, and the daily sweep unwatches it", { skip, timeout: 120_000 }, async () => {
+  const { rig, feeds } = await streamsBot();
+  try {
+    setStreams(rig, { channel: ALERTS });
+    feeds.serve(YT, [{ title: "A video", link: "https://www.youtube.com/watch?v=abc", author: "Sam Plays" }]);
+    ok(await addChannels(rig, [`youtube.com/channel/${UC}`]));
+    feeds.fail("unwatch", "camel couldn't unwatch that feed just now: try again later");
+    const card = await setup(rig);
+    assert.match(answer(await rig.click("streams:remove", { messageId: card.id, values: [`youtube:${UC}`] })), /Stopped following \*\*Sam Plays\*\*\./);
+    assert.equal(rowFor(rig, "youtube", UC), undefined);
+    assert.ok(feeds.watching.has(YT), "camel still watches it: the unwatch failed");
+    assert.deepEqual(kv(rig, `streams:yt:${UC}`), { feed: "uploads", shorts: false, fails: 0 }, "its state stays, so the feed is tried again");
+    // The daily sweep unwatches the URL no row follows any more, and then forgets the channel's state.
+    feeds.pass("unwatch");
+    ok(await sweep(rig));
+    assert.deepEqual([...feeds.watching], []);
+    assert.equal(kv(rig, `streams:yt:${UC}`), undefined);
+  } finally { rig.close(); }
+});
+
+test("A bot at camel's caps (20 feeds, 100 Twitch channels) gets a slot back when a channel is removed, so the refused add works", { skip, timeout: 180_000 }, async () => {
+  const { rig, twitch, feeds } = await streamsBot();
+  try {
+    setStreams(rig, { channel: ALERTS });
+    // 19 feeds camel watches for the bot (another module's, or channels since removed): its 20th is this server's add.
+    const others = Array.from({ length: 19 }, (_, i) => `UC${String(i).padStart(2, "0")}1234567890abcdefghij`);
+    for (const id of others) feeds.watching.add(feedUrl(id));
+    feeds.serve(YT, [{ title: "A video", link: "https://www.youtube.com/watch?v=abc", author: "Sam Plays" }]);
+    ok(await addChannels(rig, [`youtube.com/channel/${UC}`]));
+    assert.equal(feeds.watching.size, 20);
+    const NEW = "UCfedcba0987654321hgfedcba";
+    feeds.serve(feedUrl(NEW), [{ title: "A video", link: "https://www.youtube.com/watch?v=new", author: "New Channel" }]);
+    assert.match(answer(await addChannels(rig, [`youtube.com/channel/${NEW}`])), /This bot follows 20 YouTube feeds, the most camel allows\. Remove a YouTube channel first\./);
+    assert.equal(rowFor(rig, "youtube", NEW), undefined);
+    // Removing the channel unwatches its feed: the slot really comes free, and the add that was refused works.
+    const card = await setup(rig);
+    ok(await rig.click("streams:remove", { messageId: card.id, values: [`youtube:${UC}`] }));
+    assert.ok(!feeds.watching.has(YT));
+    ok(await addChannels(rig, [`youtube.com/channel/${NEW}`]));
+    assert.equal(rowFor(rig, "youtube", NEW)?.key, NEW);
+    // Twitch: camel hears 100 channels for the bot; a server that removes one lets go of it, so a slot comes free.
+    for (let i = 0; i < 99; i++) twitch.hear(`heard${i}`, "listening", "follow");
+    addRow(rig, { platform: "twitch", key: "jo", name: "Jo" }, IDS.guildB);
+    twitch.hear("jo", "listening", "follow");
+    twitch.know("newone");
+    twitch.hear("newone", "listening", "manifest");
+    assert.match(answer(await addChannels(rig, ["twitch.tv/newone"])), /This bot follows 100 Twitch channels, the most camel allows\. Remove one first\./);
+    assert.equal(rowFor(rig, "twitch", "newone"), undefined);
+    const other = await setup(rig, IDS.guildB);
+    ok(await rig.click("streams:remove", { messageId: other.id, values: ["twitch:jo"], guild: IDS.guildB }));
+    assert.deepEqual(twitch.unfollows, ["jo"]);
+    ok(await addChannels(rig, ["twitch.tv/newone"]));
+    assert.equal(rowFor(rig, "twitch", "newone")?.source, "staff");
+  } finally { rig.close(); }
+});
+
+test("A refusal that says the bot isn't in the server clears that server's rows and the follows only it had", { skip, timeout: 120_000 }, async () => {
+  const { rig, twitch, feeds } = await streamsBot();
+  try {
+    setStreams(rig, { channel: ALERTS }, IDS.guildB);
+    addRow(rig, { platform: "twitch", key: "bob", name: "Bob" }, IDS.guildB);
+    twitch.know("bob", { name: "Bob" });
+    addRow(rig, { platform: "twitch", key: "sam", name: "Sam" });
+    feeds.serve(YT, [{ title: "A video", link: "https://www.youtube.com/watch?v=abc", author: "Sam Plays" }]);
+    ok(await addChannels(rig, [`youtube.com/channel/${UC}`], { guild: IDS.guildB }));
+    assert.ok(feeds.watching.has(YT));
+    // Discord says the channel isn't one the bot is added to, and the bot isn't in server B any more: its rows go, and so
+    // do the follow and the feed only it wanted.
+    rig.refuse.set(ALERTS, "camelBot isn't added to channel 200000000000000041 (add it there, or pick another channel)");
+    rig.refusals.set(`getServer:${IDS.guildB}`, "ctx.discord.getServer reads only servers the bot is added to");
+    twitch.goLive("bob", { id: "st-bob-1" });
+    ok(await rig.twitch("online", "bob", { id: "st-bob-1", name: "Bob" }));
+    assert.deepEqual(rows(rig, IDS.guildB), []);
+    assert.deepEqual(twitch.unfollows, ["bob"]);
+    assert.deepEqual([...feeds.watching], []);
+    assert.equal(kv(rig, `streams:yt:${UC}`), undefined);
+    assert.equal(rowFor(rig, "twitch", "sam")?.name, "Sam", "the server the bot is still in keeps its channels");
+  } finally { rig.close(); }
+  // The same on a new video's post, in a server that follows only YouTube channels; and a refusal there while the bot IS in
+  // the server (a channel it can't see) keeps the rows.
+  const video = await streamsBot();
+  try {
+    setStreams(video.rig, { channel: ALERTS }, IDS.guildB);
+    video.feeds.serve(YT, [{ title: "A video", link: "https://www.youtube.com/watch?v=abc", author: "Sam Plays" }]);
+    ok(await addChannels(video.rig, [`youtube.com/channel/${UC}`], { guild: IDS.guildB }));
+    video.rig.refuse.set(ALERTS, "Missing Access (50001): the bot can't see that channel");
+    ok(await video.rig.feed(YT, { id: "yt:video:abc", title: "A video", link: "https://www.youtube.com/watch?v=abc", author: "Sam Plays" }));
+    assert.equal(rows(video.rig, IDS.guildB).length, 1, "the bot is still in the server: only that channel is the problem");
+    assert.ok(video.feeds.watching.has(YT));
+    video.rig.refuse.set(ALERTS, "camelBot isn't added to channel 200000000000000041 (add it there, or pick another channel)");
+    video.rig.refusals.set(`getServer:${IDS.guildB}`, "ctx.discord.getServer reads only servers the bot is added to");
+    ok(await video.rig.feed(YT, { id: "yt:video:def", title: "Another", link: "https://www.youtube.com/watch?v=def", author: "Sam Plays" }));
+    assert.deepEqual(rows(video.rig, IDS.guildB), []);
+    assert.deepEqual([...video.feeds.watching], []);
+  } finally { video.rig.close(); }
+});
+
 // --- Commands, settings and the sweep (13, 5.4, 6) ----------------------------------------------------------------
 
 test("/stream list names who is live and the channels followed, asks a member to wait 10 seconds, and says when there is nobody", { skip, timeout: 120_000 }, async () => {
@@ -769,8 +908,13 @@ test("/stream list names who is live and the channels followed, asks a member to
     assert.match(text, /## 📺 Channels/);
     assert.match(text, /🟣 Twitch: Sam/);
     assert.match(text, /🔴 YouTube: Sam Plays/);
-    assert.match(text, /Notify me/);
+    // A role staff picked carries no 🔔 Notify me: the list offers the button only for the role Make a ping role made.
+    assert.doesNotMatch(text, /Notify me/);
     assert.deepEqual(listed.calls.map(call => call.method), ["reply"], "the table alone: no Twitch read, no query of Discord");
+    const card = await setup(rig);
+    ok(await rig.click("streams:role", { messageId: card.id }));
+    rig.exec("delete from core_cooldowns");
+    assert.match(said(await rig.command("stream list", {}, { user: bo })), /Notify me/);
     const again = await rig.command("stream list", {}, { user: bo });
     assert.match(answer(again), /You just asked\. Try again in a few seconds\./);
     // Nobody live, and nothing followed at all.

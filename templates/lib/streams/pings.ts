@@ -1,13 +1,14 @@
 // Who an alert pings, and 🔔 Notify me. A channel's own ping role, else the server's (members' channels ping nobody),
 // once per Ping again only after. A role bots can't ping is said on /settings and the setup card (`ping-role`), and the
-// alert still posts. Notify me gives or takes a ping role of this server's only; Discord's "slow down" goes to the
-// queue's moderation lane (100 role changes a minute, under camel's 120).
+// alert still posts. Notify me gives one role: the one Make a ping role made here, saved with its id (a role staff picked
+// themselves is pinged but carries no button, since it may be a subscriber or moderator role nobody may hand out).
+// Discord's "slow down" goes to the queue's moderation lane (100 role changes a minute, under camel's 120).
 import type { Ctx, GuildRole, InteractionEvent } from "camel-bots";
 import { errorText, isBusy, privately, roleMention, type Job } from "../core/index.ts";
 import { COOLDOWN, NOTIFY_ME, PING_EVERYONE } from "./config.ts";
 import type { StreamsCore, StreamsSettings } from "./settings.ts";
 import { channelPingRoles, type Channel } from "./store.ts";
-import { notMentionable, roleText } from "./views.ts";
+import { notMentionable, roleHazard, roleText } from "./views.ts";
 
 /** The server's roles (for names in words and the mentionable check): none without Manage Roles, or when Discord won't say. */
 export async function readRoles(ctx: Ctx, guild: string): Promise<GuildRole[]> {
@@ -17,7 +18,30 @@ export async function readRoles(ctx: Ctx, guild: string): Promise<GuildRole[]> {
 
 export const namesOf = (roles: readonly GuildRole[]) => new Map(roles.map(role => [role.id, role.name]));
 
-/** The alert's ping: the role it gives with Notify me, and the mention its first line starts with ("" when quiet). */
+/** The role Make a ping role made in a server (`ctx.kv`): the only one 🔔 Notify me gives out. */
+const joinKey = (guild: string) => `streams:join:${guild}`;
+
+/** The role Make a ping role made here, or null (no such button was pressed, or before this version). */
+export async function joinRole(ctx: Ctx, guild: string): Promise<string | null> {
+  return (await ctx.kv.get<string>(joinKey(guild))) ?? null;
+}
+
+/** Keep the role Make a ping role made, so Notify me knows the one role it may give. */
+export async function saveJoinRole(ctx: Ctx, guild: string, role: string): Promise<void> {
+  await ctx.kv.set(joinKey(guild), role);
+}
+
+/**
+ * The role 🔔 Notify me gives (and the only one its button is on): a row's own ping role, else the server's, when that is
+ * the role Make a ping role made. A role staff picked is pinged and carries no button: it may be theirs to give, not the
+ * bot's (a subscriber, member or moderator role).
+ */
+export function notifyRole(row: Channel, settings: StreamsSettings, made: string | null): string | null {
+  const role = row.source === "member" ? null : row.ping_role ?? settings.pingRole;
+  return role && role === made ? role : null;
+}
+
+/** The alert's ping: the role its first line mentions, and the mention itself ("" when quiet). */
 export function pingFor(row: Channel, settings: StreamsSettings, now: number): { role: string | null; mention: string } {
   const role = row.source === "member" ? null : row.ping_role ?? settings.pingRole;
   const due = row.last_ping_at === null || now - row.last_ping_at >= settings.quietFor;
@@ -49,6 +73,17 @@ export async function notifyClick(event: InteractionEvent, ctx: Ctx, core: Strea
     await ctx.reply(privately("These pings aren't set up here any more."));
     return;
   }
+  // A role with permissions (a subscriber, member or moderator role), a bot's or an integration's is never given out, and
+  // only the role Make a ping role made is: a button on an old alert names whatever was the ping role then.
+  const roles = await readRoles(ctx, guild);
+  const hazard = roleHazard(roles.find(entry => entry.id === role), namesOf(roles));
+  if (hazard || role !== await joinRole(ctx, guild)) {
+    const said = hazard ?? "Staff picked this role themselves, so I can't give it out. Ask them for it, or ask them to press **Make a ping role**.";
+    // Its own purpose, so the card shows it: the ping role's own check clears `ping-role` while it can be pinged.
+    if (hazard) await core.problem(guild, "notify-role", hazard);
+    await ctx.reply(privately(said));
+    return;
+  }
   const add = !(await core.member(guild, user))?.roles.includes(role);
   try {
     await changeRole(ctx, guild, { user, role, add });
@@ -59,12 +94,13 @@ export async function notifyClick(event: InteractionEvent, ctx: Ctx, core: Strea
       await ctx.reply(privately("🔔 Done in a moment."));
       return;
     }
-    const text = `I can't give ${roleText(role, namesOf(await readRoles(ctx, guild)).get(role))}. Staff need to move my role above it in Server Settings → Roles.`;
+    const text = `I can't give ${roleText(role, namesOf(roles).get(role))}. Staff need to move my role above it in Server Settings → Roles.`;
     core.log(`couldn't change role ${role}: ${errorText(error)}`);
     await core.problem(guild, "ping-role", text);
     await ctx.reply(privately(text));
     return;
   }
+  await core.problem(guild, "notify-role", null);
   await ctx.reply(privately(add ? "🔔 You'll be pinged when they go live or post a video. Press again to stop." : "🔕 You won't be pinged for these any more."));
 }
 

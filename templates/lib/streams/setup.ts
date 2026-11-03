@@ -8,22 +8,26 @@ import { COOLDOWN, LIMITS, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts"
 import type { StreamsCore, StreamsSettings } from "./settings.ts";
 import { counts, deleteRow, getRow, newRow, saveRow, serverRows, type Channel, type Platform } from "./store.ts";
 import { stopHearing, systemChannel, twitchTrouble } from "./deliver.ts";
-import { checkPingRole, namesOf, readRoles } from "./pings.ts";
+import { checkPingRole, joinRole, namesOf, readRoles, saveJoinRole } from "./pings.ts";
 import { channelOfHandle, startWatching, syncWatch } from "./youtube.ts";
 import { readLink, safe } from "./links.ts";
-import { listCard, liveAlert, panelCard, roleText, setupCard, where, type AlertView } from "./views.ts";
+import { listCard, liveAlert, panelCard, roleHazard, roleText, setupCard, where, type AlertView } from "./views.ts";
 
 /** The setup card as it is now; opening it checks the ping role can be pinged. */
 export async function setupView(ctx: Ctx, core: StreamsCore, guild: string): Promise<LayoutMessage> {
   const settings = await core.settings(guild);
   const roles = await readRoles(ctx, guild);
   if (settings.pingRole) await checkPingRole(ctx, core, guild, settings.pingRole, roles);
+  // The role Notify me gives must stay one anyone may have: one staff gave permissions to later is never handed out, and
+  // the card says why here.
+  const made = await joinRole(ctx, guild);
+  if (made && roles.length) await core.problem(guild, "notify-role", roleHazard(roles.find(role => role.id === made), namesOf(roles)));
   // The module's open problems, as /settings shows them (core keeps them; core has no read for them yet).
   const problems = await ctx.sql.query<{ detail: string }>("select detail from core_problems where guild = ? and module = ? order by at desc limit 3", guild, core.id);
   return setupCard({
     rows: await serverRows(ctx, guild), channel: settings.channel, memberChannel: settings.memberChannel, pingRole: settings.pingRole,
     memberAdds: settings.memberAdds, problems: problems.map(problem => problem.detail), names: namesOf(roles), everyone: PING_EVERYONE,
-    settingsCommand: "/settings",
+    settingsCommand: "/settings", joinRole: made,
   });
 }
 
@@ -198,13 +202,18 @@ async function removeChannel(ctx: Ctx, core: StreamsCore, guild: string, value: 
   return said;
 }
 
-/** Make a ping role: @Stream pings, mentionable (only the bot pings it with PING_EVERYONE), set as the ping role. */
+/**
+ * Make a ping role: @Stream pings, mentionable (only the bot pings it with PING_EVERYONE), set as the ping role. Its id is
+ * kept: it is the one role 🔔 Notify me gives out, since a role staff pick may carry permissions.
+ */
 async function makeRole(event: InteractionEvent, ctx: Ctx, core: StreamsCore, guild: string): Promise<string> {
   if (!NOTIFY_ME) return "Pick a role in Who gets pinged.";
   let role;
   try { role = await ctx.discord.createRole({ guild, name: "Stream pings", mentionable: !PING_EVERYONE }); } catch (error) { return `I couldn't make the role. ${errorText(error)}`; }
+  await saveJoinRole(ctx, guild, role.id);
   await core.setSetting(guild, "pingRole", role.id);
   await core.problem(guild, "ping-role", null);
+  await core.problem(guild, "notify-role", null);
   return "Made @Stream pings. Members get it with 🔔 Notify me on each alert. Tip: add it to your server's Onboarding questions too.";
 }
 
@@ -212,9 +221,13 @@ async function makeRole(event: InteractionEvent, ctx: Ctx, core: StreamsCore, gu
 async function testAlert(event: InteractionEvent, ctx: Ctx, core: StreamsCore, guild: string): Promise<string> {
   const settings = await core.settings(guild);
   const first = (await serverRows(ctx, guild)).find(row => row.platform === "twitch" && row.source !== "member" && row.state === "on");
+  // 🔔 Notify me on the test only for the role it may give (the one Make a ping role made).
+  const made = await joinRole(ctx, guild);
+  const notify = made !== null && made === settings.pingRole ? made : null;
   const view: AlertView = {
     line: `-# 🧪 A test from /${core.command("setup")}. Nobody was pinged.`, name: first ? safe(first.name, 60) : "Your channel", url: first?.url ?? "https://www.twitch.tv",
-    avatar: first?.avatar ?? null, title: "This is a test alert", game: "Just Chatting", preview: null, startedAt: Date.now(), backAt: null, notifyRole: settings.pingRole,
+    avatar: first?.avatar ?? null, title: "This is a test alert", game: "Just Chatting", preview: null, startedAt: Date.now(), backAt: null,
+    notifyRole: notify,
   };
   const target = settings.channel ?? await systemChannel(ctx, guild);
   const lines = [await testPost(ctx, core, guild, target, view, "live")];
@@ -252,5 +265,8 @@ async function postPanel(event: InteractionEvent, ctx: Ctx, core: StreamsCore, g
 export async function listCommand(event: CommandEvent, ctx: Ctx, core: StreamsCore, guild: string): Promise<void> {
   if (await core.cooldown(guild, event.user.id, "list", COOLDOWN.list)) return void await ctx.reply(privately("You just asked. Try again in a few seconds."));
   const settings = await core.settings(guild);
-  await ctx.reply(listCard(await serverRows(ctx, guild), TWITCH && settings.memberAdds, settings.pingRole, `/${core.command("setup")}`));
+  // Only the role Make a ping role made is offered with Notify me; a role staff picked has no button (they give it out).
+  const made = await joinRole(ctx, guild);
+  const notify = made !== null && made === settings.pingRole ? made : null;
+  await ctx.reply(listCard(await serverRows(ctx, guild), TWITCH && settings.memberAdds, notify, `/${core.command("setup")}`));
 }

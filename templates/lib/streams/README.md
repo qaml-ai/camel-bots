@@ -16,9 +16,10 @@ optional key, `YOUTUBE_API`-style `YOUTUBE_KEY` in `ctx.secrets`, is only for ty
   get a `fan` timer due now, so a streamer followed in 80 servers doesn't hold the bot's other events up. Each
   server's part runs in its own transaction: an error undoes only that server's writes and shows on its /settings.
 - **The alert** is a layout whose first text is the ping line (`liveMessage`, `{ping} **{name}** is live on
-  {platform}!`), then a card with the name, title, game, preview picture, Watch on Twitch and 🔔 Notify me. The role it
-  may ping goes in that message's `pingRoles` (not the manifest's `mentionRoles`), so it pings under a persona too; a
-  role that isn't mentionable is said on /settings and the setup card, and the alert still posts.
+  {platform}!`), then a card with the name, title, game, preview picture, Watch on Twitch and 🔔 Notify me on the role
+  Make a ping role made. The role it may ping goes in that message's `pingRoles` (not the manifest's `mentionRoles`), so
+  it pings under a persona too; a role that isn't mentionable is said on /settings and the setup card, and the alert
+  still posts.
 - **One alert per stream.** The same stream id twice posts once. A stream back 10 minutes after its end edits the
   same alert to "Back live", with no ping. A channel that goes live again sooner than Ping again only after posts
   without a ping. A `refresh` timer 5 minutes in adds the first real preview picture and a title Twitch was slow to
@@ -40,9 +41,11 @@ optional key, `YOUTUBE_API`-style `YOUTUBE_KEY` in `ctx.secrets`, is only for ty
   set, Twitch's mature flag unless allowed, and one `ctx.decide` on the title and channel name (held back as
   `unsafe`, or `topic` against the server's topic, and their card says why). A channel staff remove stays blocked for
   that member and that channel; blocked rows are deleted after 90 days.
-- **Notify me** gives or takes the alert's own ping role (the channel's, else the server's), so one streamer's fans
-  aren't pinged for all ten. It is 3 seconds apart per member; Discord saying "slow down" puts the role change in
-  core's queue (lane `moderation`, 100 a minute).
+- **Notify me** gives or takes one role: the one Make a ping role made (its id in `ctx.kv`), so one streamer's fans
+  aren't pinged for all ten and a subscriber or moderator role is never handed out by a member's press. A role staff
+  picked in Who gets pinged or Ping for these is pinged and carries no button; a role with permissions, or a bot's or
+  an integration's, is refused and the setup card says why. It is 3 seconds apart per member; Discord saying "slow
+  down" puts the role change in core's queue (lane `moderation`, 100 a minute).
 
 ## Commands (group `stream`)
 
@@ -105,7 +108,7 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   and one `ctx.decide` call per members' go-live (about 0.3 s and about $0.00001; it has its own $0.25 a day first,
   then the bot's AI budget). Out of budget, busy, or no answer: the alert posts without the title, the topic check
   passes, and the log says which. Alerts never wait for the AI.
-- **Size**: the module's own code is **77.3 KB** (79,110 bytes) bundled with every core helper, against the tier-3 target of 45 KB and
+- **Size**: the module's own code is **81.3 KB** (83,222 bytes) bundled with every core helper, against the tier-3 target of 45 KB and
   the 135 KB ceiling (streams.md section 14 says what to cut first: the topic check, `YOUTUBE_KEY` @names, Shorts,
   members' channels).
 
@@ -113,8 +116,9 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
 
 1. Invite the bot with **Manage Roles** (Notify me, Make a ping role) and the usual send permissions. Its role must sit
    above the ping role, or Notify me refuses and says so.
-2. `/stream setup` in the channel alerts should go to, then **Make a ping role** (or pick one; it must allow anyone to
-   @mention it), and **Test alert**.
+2. `/stream setup` in the channel alerts should go to, then **Make a ping role** (the only way members get the role
+   with 🔔 Notify me; a role picked by hand is pinged only. Either must allow anyone to @mention it), and **Test
+   alert**.
 3. **Add channels**: `twitch.tv/sam`, `youtube.com/channel/UC…`, `@samplays` with a key, one a line, 10 a form. Each may
    post somewhere else and ping its own role.
 4. In an announcement channel, press **Publish** on an alert: bots can't crosspost.
@@ -128,7 +132,8 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   `views.ts` (the alert, ended card, video post, setup card, list, panel, member cards).
 - **Twitch**: `live.ts` (`onTwitch`, the fan-out's per-server part, `goLive`, `goOffline`, `refreshAlert`,
   `liveSafetyNet`, `dailyTwitch`), `deliver.ts` (fan-out, timers, FEATURED's rows, `systemChannel`).
-- **YouTube**: `youtube.ts` (`onFeed`, `postVideo`, the watch and its fallback, the daily check, `channelOfHandle`).
+- **YouTube**: `youtube.ts` (`onFeed`, `postVideo`, the watch and its fallback, the daily check, `channelOfHandle`,
+  and `leftServer`, which lets go of what a server that removed the bot followed).
 - **Members**: `members.ts` (the panel, the code, Check, the checks, Remove). **Pings**: `pings.ts` (`pingFor`,
   `checkPingRole`, Notify me and its queue job). **Reading what people paste**: `links.ts`.
 - **The table**: `store.ts` (`MIGRATIONS`, every query). **Commands and customIds**: `index.ts`.
@@ -141,9 +146,11 @@ avatar, source (`staff`, `member`, `config`), member, its own channel and ping r
 line, so edits never ping), `last_ping_at`, the YouTube burst counters, and why a members' last stream was held back.
 Two indexes: `(platform, key)` for the fan-out and `(guild_id, member_id)`.
 
-`ctx.kv`: `streams:yt:<id>` (which feed is watched, Shorts, failed daily reads), `streams:proof:<guild>:<user>` (a bio
-code, 30 minutes), `streams:proofs:<guild>` (codes started this hour), `streams:seeded:<guild>` (FEATURED's rows
-made). The daily sweep deletes old codes and blocked rows.
+`ctx.kv`: `streams:yt:<id>` (which feed is watched, Shorts, failed daily reads), `streams:join:<guild>` (the role Make
+a ping role made, the only one Notify me gives), `streams:proof:<guild>:<user>` (a bio code, 30 minutes),
+`streams:proofs:<guild>` (codes started this hour), `streams:seeded:<guild>` (FEATURED's rows made). The daily sweep
+deletes old codes and blocked rows, unwatches a feed no row wants any more (a removal or switch whose unwatch failed),
+and forgets a feed state only once camel watches none of its URLs.
 
 ## Not offered yet
 

@@ -8,8 +8,8 @@ import { errorText, isBusy } from "../core/index.ts";
 import { FEATURED, YT_BURST_MS, YT_FRESH, YT_MAX_POSTS } from "./config.ts";
 import { SETTINGS, type StreamsCore } from "./settings.ts";
 import { anyFollow, anyShorts, followedKeys, rowsFor, saveRow, type Channel } from "./store.ts";
-import { fanOut, featuredRows, later, systemChannel, type Video } from "./deliver.ts";
-import { checkPingRole, pingFor } from "./pings.ts";
+import { fanOut, featuredRows, later, stopHearing, systemChannel, type Video } from "./deliver.ts";
+import { checkPingRole, joinRole, notifyRole, pingFor } from "./pings.ts";
 import { feedUrl, fillLine, readFeedUrl, safe, videoOf, type FeedKind } from "./links.ts";
 import { moreVideos, videoPost } from "./views.ts";
 
@@ -18,9 +18,14 @@ export interface FeedState { feed: "uploads" | "all"; shorts: boolean; fails: nu
 const stateKey = (id: string) => `streams:yt:${id}`;
 const isFeatured = (id: string) => FEATURED.some(entry => entry.platform === "youtube" && entry.id === id);
 const SHORT_MESSAGE = "{ping} **{name}** posted a new Short!";
+/** A channel's watch before anything else is said about it: its uploads feed. */
+const DEFAULT_STATE: FeedState = { feed: "uploads", shorts: false, fails: 0 };
+
+/** The feeds one channel's state wants camel to watch: its feed, and its Shorts feed while a server following it wants them. */
+const wantedFeeds = (state: FeedState): FeedKind[] => [state.feed, ...(state.shorts && state.feed === "uploads" ? ["shorts" as const] : [])];
 
 export async function feedState(ctx: Ctx, id: string): Promise<FeedState> {
-  return (await ctx.kv.get<FeedState>(stateKey(id))) ?? { feed: "uploads", shorts: false, fails: 0 };
+  return (await ctx.kv.get<FeedState>(stateKey(id))) ?? DEFAULT_STATE;
 }
 
 /** A new item in one of our feeds (another module's are left alone): posted in every server that follows the channel. */
@@ -54,10 +59,13 @@ export async function postVideo(ctx: Ctx, core: StreamsCore, row: Channel, video
   if (row.burst_n > YT_MAX_POSTS) return moreLine(ctx, core, row, channel, name, video);
   const { role, mention } = pingFor(row, settings, now);
   if (mention && role) await checkPingRole(ctx, core, guild, role);
+  const made = await joinRole(ctx, guild);
   const template = row.message ?? (video.short && settings.videoMessage === SETTINGS.videoMessage.default ? SHORT_MESSAGE : settings.videoMessage);
   const line = fillLine(template, { ping: mention, name, title: safe(video.title), url: video.url });
-  const posted = await core.post({ guild, channel, purpose: "video" }, videoPost(line, video.url, role, mention && role ? [role] : []));
+  const posted = await core.post({ guild, channel, purpose: "video" }, videoPost(line, video.url, notifyRole(row, settings, made), mention && role ? [role] : []));
   if (!posted.ok && posted.problem === "busy") return later(core, guild, { action: "video", channel: row.key, video }, 30_000);
+  // The bot was removed from the server: its rows and watches go, and there is no row left to save.
+  if (!posted.ok && await leftServer(ctx, guild, posted.problem)) return;
   if (!posted.ok && posted.problem === "no_channel") await core.problem(guild, "video", "Pick an Alerts channel on this page.");
   if (posted.ok && mention) row.last_ping_at = now;
   await saveRow(ctx, row);
@@ -79,6 +87,7 @@ async function moreLine(ctx: Ctx, core: StreamsCore, row: Channel, channel: stri
   }
   const posted = await core.post({ guild: row.guild_id, channel, purpose: "video" }, text);
   if (!posted.ok && posted.problem === "busy") return later(core, row.guild_id, { action: "video", channel: row.key, video }, 30_000);
+  if (!posted.ok && await leftServer(ctx, row.guild_id, posted.problem)) return;
   row.burst_message = posted.ok ? posted.id : null;
   await saveRow(ctx, row);
 }
@@ -145,9 +154,10 @@ export async function syncWatch(ctx: Ctx, id: string): Promise<void> {
   const state = await ctx.kv.get<FeedState>(stateKey(id));
   if (!state) return;
   if (!(await anyFollow(ctx, "youtube", id)) && !isFeatured(id)) {
-    await setWatch(ctx, feedUrl(id, state.feed), false);
-    if (state.shorts) await setWatch(ctx, feedUrl(id, "shorts"), false);
-    await ctx.kv.delete(stateKey(id));
+    // The state goes only once camel has let go of every URL: a failed unwatch is tried again (the daily sweep, by URL).
+    const feed = await setWatch(ctx, feedUrl(id, state.feed), false);
+    const shorts = !state.shorts || await setWatch(ctx, feedUrl(id, "shorts"), false);
+    if (feed && shorts) await ctx.kv.delete(stateKey(id));
     return;
   }
   const shorts = state.feed === "uploads" && await anyShorts(ctx, id);
@@ -200,23 +210,66 @@ async function switchFeed(ctx: Ctx, id: string, state: FeedState, to: FeedState[
   Object.assign(state, { feed: to, shorts: to === "all" ? false : state.shorts, fails: to === "uploads" ? 0 : state.fails });
 }
 
-/** camel's list of the bot's feeds against the channels followed: a watch rows want and lack is made again. */
+/**
+ * camel's feeds against the channels followed, both ways: a feed a row wants and camel doesn't watch is watched again, and a
+ * URL of ours nothing wants any more is unwatched — a removal or a feed switch whose unwatch failed, or an add that rolled
+ * back after its watch. camel allows 20 feeds a bot, so a watch left behind holds a channel's slot for ever. A channel's
+ * kv state goes once none of its URLs is watched, so a failed unwatch is tried again tomorrow rather than forgotten.
+ */
 async function reconcile(ctx: Ctx, core: StreamsCore, ids: readonly string[]): Promise<void> {
-  let watched: Set<string>;
-  try { watched = new Set((await ctx.feeds.list()).map(feed => feed.url)); } catch { return; }
+  let urls: string[];
+  try { urls = (await ctx.feeds.list()).map(feed => feed.url); } catch { return; }
+  const watching = new Set(urls), followed = new Set(ids);
+  // A feed a followed channel wants and camel lacks: watched again (a watch that failed, another module's unwatch).
   for (const id of ids) {
     if (core.callsLeft() < 150 || core.timeLeft() < 4_000) return;
-    const state = await ctx.kv.get<FeedState>(stateKey(id));
-    if (!state || isFeatured(id)) continue;
-    const wanted: FeedKind[] = [state.feed, ...(state.shorts ? ["shorts" as const] : [])];
-    for (const kind of wanted) if (!watched.has(feedUrl(id, kind))) await setWatch(ctx, feedUrl(id, kind), true);
+    if (isFeatured(id)) continue;
+    for (const kind of wantedFeeds(await feedState(ctx, id))) {
+      const url = feedUrl(id, kind);
+      if (!watching.has(url) && await setWatch(ctx, url, true)) watching.add(url);
+    }
   }
-  // Feed states of channels nobody follows any more (a removal that couldn't unwatch): try again.
+  // A URL of ours nothing wants any more: unwatched (a shape of ours is this module's). FEATURED's are the manifest's, and stay.
+  for (const url of urls) {
+    if (core.callsLeft() < 150 || core.timeLeft() < 4_000) return;
+    const feed = readFeedUrl(url);
+    if (!feed || isFeatured(feed.id) || !watching.has(url)) continue;
+    const state = followed.has(feed.id) ? await feedState(ctx, feed.id) : null;
+    if (state && wantedFeeds(state).includes(feed.kind)) continue;
+    if (await setWatch(ctx, url, false)) watching.delete(url);
+  }
+  // A channel nobody follows whose URLs are all gone: its state goes too (a removal's unwatch, done at last).
   for (const { key } of await ctx.kv.list<FeedState>("streams:yt:")) {
     if (core.callsLeft() < 150 || core.timeLeft() < 4_000) return;
     const id = key.slice("streams:yt:".length);
-    if (!ids.includes(id)) await syncWatch(ctx, id);
+    const left = urls.some(url => readFeedUrl(url)?.id === id && watching.has(url));
+    if (!followed.has(id) && !isFeatured(id) && !left) await ctx.kv.delete(key);
   }
+}
+
+/**
+ * The bot isn't in `guild` any more, as a post's refusal says: Discord answers "isn't added to" a channel, "can't see"
+ * it, or that it "was deleted". Then the server's rows go, and every channel it alone follows is let go — a Twitch
+ * follow, a YouTube feed — so a server that removed the bot doesn't hold a slot of camel's caps (100 Twitch channels, 20
+ * feeds) for ever. A bot can't list its servers, so a refusal is how it finds out. False when the bot is still there: the
+ * channel is the problem then, which core.post shows on /settings.
+ */
+export async function leftServer(ctx: Ctx, guild: string, problem: string): Promise<boolean> {
+  if (problem !== "not_added" && problem !== "no_access" && problem !== "gone") return false;
+  try { await ctx.discord.getServer(guild); return false; }
+  catch (error) {
+    // Only "not one of the bot's servers" says so: a Discord that is busy or down says nothing about where the bot is, and a
+    // server's channels are not deleted over one.
+    if (!/reads only servers the bot is added to|isn't in this server/.test(errorText(error))) return false;
+  }
+  const rows = await ctx.sql.query<Channel>("select * from streams_channels where guild_id = ?", guild);
+  await ctx.sql.exec("delete from streams_channels where guild_id = ?", guild);
+  for (const row of rows) {
+    if (row.platform === "twitch") await stopHearing(ctx, row.key);
+    else await syncWatch(ctx, row.key);
+  }
+  console.warn(`[streams] the bot is no longer in ${guild}: its ${rows.length} channels are gone, and what only it followed`);
+  return true;
 }
 
 /**

@@ -8,8 +8,9 @@ import { REFRESH_AFTER, REUSE_MS, SWEEP_LOGINS, TWITCH_TYPES } from "./config.ts
 import type { StreamsCore, StreamsSettings } from "./settings.ts";
 import { deleteRow, followedKeys, getRow, rowsFor, saveRow, staleLive, type Channel } from "./store.ts";
 import { fanOut, featuredRows, later, stopHearing, systemChannel, type Broadcast, type LiveStream, type Streamer } from "./deliver.ts";
-import { checkPingRole, pingFor } from "./pings.ts";
+import { checkPingRole, joinRole, notifyRole, pingFor } from "./pings.ts";
 import { holdBack } from "./members.ts";
+import { leftServer } from "./youtube.ts";
 import { endedAlert, liveAlert, type AlertView } from "./views.ts";
 import { fillLine, safe } from "./links.ts";
 
@@ -55,9 +56,6 @@ async function lastBroadcast(ctx: Ctx, login: string): Promise<Broadcast | null>
   }
 }
 
-/** The role an alert's 🔔 Notify me gives: its channel's own ping role, else the server's (members' alerts: none). */
-const notifyRole = (row: Channel, settings: StreamsSettings) => (row.source === "member" ? null : row.ping_role ?? settings.pingRole);
-
 /** A row's alert as it shows now (its first line as it was posted). */
 function viewOf(row: Channel, preview: string | null, role: string | null): AlertView {
   return {
@@ -93,6 +91,7 @@ export async function goLive(ctx: Ctx, core: StreamsCore, row: Channel, payload:
   Object.assign(row, { ext_id: streamer.id, name: streamer.name, url: streamer.url, avatar: streamer.avatar ?? row.avatar, state: "on" });
   if (row.stream_id === stream.id && (row.live || row.skipped)) return;
   const settings = await core.settings(guild);
+  const made = await joinRole(ctx, guild);
   let titled = true;
   if (row.source === "member") {
     const held = await holdBack(ctx, core, row, stream, settings);
@@ -110,16 +109,16 @@ export async function goLive(ctx: Ctx, core: StreamsCore, row: Channel, payload:
   const resumed = row.live || (row.ended_at !== null && now - row.ended_at <= REUSE_MS);
   if (resumed && row.alert_id) {
     Object.assign(row, { live: 1, stream_id: stream.id, back_at: stream.startedAt, ended_at: null, checked_at: now });
-    if (await editAlert(ctx, row, liveAlert(viewOf(row, stream.thumbnail, notifyRole(row, settings))))) {
+    if (await editAlert(ctx, row, liveAlert(viewOf(row, stream.thumbnail, notifyRole(row, settings, made))))) {
       await saveRow(ctx, row);
       await core.timers.set({ guild, kind: "refresh", key: row.key, when: REFRESH_AFTER });
       return;
     }
   }
-  await postAlert(ctx, core, row, settings, payload, now);
+  await postAlert(ctx, core, row, settings, made, payload, now);
 }
 
-async function postAlert(ctx: Ctx, core: StreamsCore, row: Channel, settings: StreamsSettings, payload: { streamer: Streamer; stream: LiveStream }, now: number): Promise<void> {
+async function postAlert(ctx: Ctx, core: StreamsCore, row: Channel, settings: StreamsSettings, made: string | null, payload: { streamer: Streamer; stream: LiveStream }, now: number): Promise<void> {
   const guild = row.guild_id, member = row.source === "member";
   const { role, mention } = pingFor(row, settings, now);
   if (mention && role) await checkPingRole(ctx, core, guild, role);
@@ -127,9 +126,11 @@ async function postAlert(ctx: Ctx, core: StreamsCore, row: Channel, settings: St
   Object.assign(row, { started_at: payload.stream.startedAt, back_at: null, ended_at: null, alert_line: line });
   const channel = row.post_channel ?? (member ? settings.memberChannel : null) ?? settings.channel ?? await systemChannel(ctx, guild);
   // `pingRoles` pings the role in the line (personas included); the line is kept, so an edit there never pings.
-  const alert = { ...viewOf(row, payload.stream.thumbnail, role), ...(mention && role ? { pingRoles: [role] } : {}) };
+  const alert = { ...viewOf(row, payload.stream.thumbnail, notifyRole(row, settings, made)), ...(mention && role ? { pingRoles: [role] } : {}) };
   const posted = await core.post({ guild, channel, purpose: member ? "member-live" : "live" }, liveAlert(alert));
   if (!posted.ok && posted.problem === "busy") return later(core, guild, { action: "online", ...payload }, 30_000);
+  // The bot was removed from the server: its rows and watches go, and there is no row left to save.
+  if (!posted.ok && await leftServer(ctx, guild, posted.problem)) return;
   if (!posted.ok && posted.problem === "no_channel") await core.problem(guild, "live", "Pick an Alerts channel on this page.");
   Object.assign(row, { live: 1, stream_id: payload.stream.id, checked_at: now, alert_id: posted.ok ? posted.id : null, alert_channel: channel });
   if (posted.ok && mention) row.last_ping_at = now;
@@ -147,6 +148,7 @@ export async function goOffline(ctx: Ctx, core: StreamsCore, row: Channel, at: n
   if (!row.live) return;
   const guild = row.guild_id;
   const settings = await core.settings(guild);
+  const made = await joinRole(ctx, guild);
   Object.assign(row, { live: 0, ended_at: at });
   await core.timers.cancel({ guild, kind: "refresh", key: row.key });
   if (row.alert_id && settings.ended === "delete") {
@@ -156,7 +158,7 @@ export async function goOffline(ctx: Ctx, core: StreamsCore, row: Channel, at: n
     // The replay is this stream's when Twitch made it as the stream (or its last part) started.
     const start = row.back_at ?? row.started_at ?? 0;
     const own = replay && Math.abs(replay.createdAt - start) <= 15 * 60_000 ? replay : null;
-    await editAlert(ctx, row, endedAlert(viewOf(row, null, notifyRole(row, settings)), at, own));
+    await editAlert(ctx, row, endedAlert(viewOf(row, null, notifyRole(row, settings, made)), at, own));
   }
   await saveRow(ctx, row);
   await core.emit("streams:ended", {
@@ -170,7 +172,7 @@ export async function refreshAlert(timer: Timer, ctx: Ctx, core: StreamsCore): P
   const row = await getRow(ctx, timer.guild, "twitch", timer.key);
   if (!row?.live || !row.alert_id) return;
   const stream = await ctx.twitch.stream(row.key);
-  if (stream) await applyRead(ctx, row, stream, notifyRole(row, await core.settings(row.guild_id)));
+  if (stream) await applyRead(ctx, row, stream, notifyRole(row, await core.settings(row.guild_id), await joinRole(ctx, row.guild_id)));
 }
 
 /** A live row brought up to date from a stream read: the refresh's, and the safety net's. */
@@ -201,7 +203,7 @@ export async function liveSafetyNet(ctx: Ctx, core: StreamsCore): Promise<void> 
       try {
         await ctx.sql.transaction(async () => {
           if (!stream) return goOffline(ctx, core, row, Date.now(), replay);
-          return applyRead(ctx, row, stream, notifyRole(row, await core.settings(row.guild_id)));
+          return applyRead(ctx, row, stream, notifyRole(row, await core.settings(row.guild_id), await joinRole(ctx, row.guild_id)));
         });
       } catch (error) {
         core.log(`safety net in ${row.guild_id}: ${errorText(error)}`);

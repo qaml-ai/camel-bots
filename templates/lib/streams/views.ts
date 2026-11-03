@@ -1,7 +1,7 @@
 // What stream alerts look like: the live alert and its ended card, the new video post, the setup card, /stream list,
 // the members' panel and their private cards. Change the look and the words here. Role mentions go only in an alert's
 // first line, the one meant to ping (and edits never ping); everywhere else roles are named in words.
-import type { Button, LayoutComponent, LayoutContainer, LayoutMessage, Row } from "camel-bots";
+import type { Button, GuildRole, LayoutComponent, LayoutContainer, LayoutMessage, Row } from "camel-bots";
 import { card, channelMention, fitText, timestamp } from "../core/index.ts";
 import { COLORS, LIMITS, NOTIFY_ME, TWITCH } from "./config.ts";
 import type { Channel } from "./store.ts";
@@ -76,17 +76,34 @@ export function notMentionable(role: string, names: ReadonlyMap<string, string>)
   return `⚠️ @${name} can't be pinged by bots. In Server Settings → Roles → ${name}, turn on **Allow anyone to @mention this role**.`;
 }
 
+/**
+ * Why 🔔 Notify me won't give a role out: it carries permissions (a subscriber, member or moderator role), or it is a
+ * bot's or an integration's. Null for a role anyone may have (the one Make a ping role makes).
+ */
+export function roleHazard(role: GuildRole | undefined, names: ReadonlyMap<string, string>): string | null {
+  if (!role || (!role.managed && !role.permissions.length)) return null;
+  const name = safe(role.name || (names.get(role.id) ?? "the role"), 100);
+  return role.managed
+    ? `⚠️ @${name} is a bot's or an integration's role, so 🔔 Notify me can't give it out. Press **Make a ping role** for one members can join.`
+    : `⚠️ @${name} carries permissions, so 🔔 Notify me can't give it out. Press **Make a ping role** for a role members can join.`;
+}
+
 /** Where alerts go, in words. */
 export const where = (channel: string | null, empty = "the server's system channel") => (channel ? channelMention(channel) : empty);
 
 export interface SetupView {
   rows: Channel[]; channel: string | null; memberChannel: string | null; pingRole: string | null; memberAdds: boolean;
   problems: string[]; names: ReadonlyMap<string, string>; everyone: boolean; settingsCommand: string;
+  /** The role Make a ping role made here, when it did: the only one 🔔 Notify me gives. */
+  joinRole: string | null;
 }
 
 /** `/stream setup`'s private card. Each press edits it in place. */
 export function setupCard(view: SetupView): LayoutMessage {
   const ping = view.pingRole ? `They ping ${roleText(view.pingRole, view.names.get(view.pingRole))}.` : view.everyone ? "They ping @everyone." : "They ping nobody.";
+  // A role staff picked themselves is pinged, and no alert carries 🔔 Notify me on it: only the bot may hand a role out.
+  const join = view.pingRole && view.pingRole !== view.joinRole
+    ? "Members can't add that role themselves: press **Make a ping role** to give them one they can." : "";
   const members = !TWITCH ? "" : view.memberAdds
     ? `Members can link their own Twitch channel. Their alerts go to ${where(view.memberChannel ?? view.channel, "the alerts channel")}.`
     : "Members can't link their own channels.";
@@ -99,7 +116,7 @@ export function setupCard(view: SetupView): LayoutMessage {
     { type: "row", components: [
       { type: "button", customId: "streams:add", label: "Add channels", style: "primary", modal: "streams-add" },
       { type: "button", customId: "streams:test", label: "Test alert", style: "secondary" },
-      ...(NOTIFY_ME && !view.pingRole ? [{ type: "button" as const, customId: "streams:role", label: "Make a ping role", style: "secondary" as const }] : []),
+      ...(NOTIFY_ME && (!view.pingRole || view.pingRole !== view.joinRole) ? [{ type: "button" as const, customId: "streams:role", label: "Make a ping role", style: "secondary" as const }] : []),
     ] },
   ];
   if (removable.length) {
@@ -122,7 +139,7 @@ export function setupCard(view: SetupView): LayoutMessage {
   return card({
     title: "📺 Stream alerts", color: COLORS.twitch, ephemeral: true, rows,
     text: [
-      [`Alerts go to ${where(view.channel)}. ${ping}`, members, ...view.problems.slice(0, 3).map(problem => `⚠️ ${problem}`)].filter(Boolean).join("\n"),
+      [`Alerts go to ${where(view.channel)}. ${ping}`, join, members, ...view.problems.slice(0, 3).map(problem => `⚠️ ${problem}`)].filter(Boolean).join("\n"),
       [`**Channels** (${own.length} of ${LIMITS.server})`, ...(lines.length ? lines : ["No channels yet. Press **Add channels**."])].join("\n"),
     ],
     footer: `Wording, Shorts and members' settings are in ${view.settingsCommand} → Stream alerts.`,

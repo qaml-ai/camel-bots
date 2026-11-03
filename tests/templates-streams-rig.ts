@@ -46,6 +46,8 @@ export class FakeTwitch implements TwitchHost {
   readonly unfollows: string[] = [];
   /** The channels camel hears (ctx.twitch.following): by login, its status and where the watch came from. */
   readonly heard = new Map<string, Pick<TwitchFollow, "from" | "status">>();
+  /** The Twitch channels a bot may hear (camel's 100, shared by its servers): a follow past it throws, as camel's does. */
+  followCap = 100;
   /** What every call throws, whatever it is: camel's Twitch app at its budget, a 5xx. */
   allFails: string | null = null;
   private readonly fails = new Map<string, string>();
@@ -165,6 +167,11 @@ export class FakeTwitch implements TwitchHost {
     this.calls.push(`follow:${login}`);
     this.refuse("follow");
     const key = login.toLowerCase();
+    // A channel camel hears already is not a second follow: only a new one can go past the cap.
+    const followed = [...this.heard.values()].filter(found => found.from === "follow").length;
+    if (this.heard.get(key)?.from !== "follow" && followed >= this.followCap) {
+      throw new Error(`a bot hears ${this.followCap} Twitch channels at most, and this one would hear ${followed + 1}: unfollow some (ctx.twitch.unfollow)`);
+    }
     this.follows.push(key);
     this.heard.set(key, { from: "follow", status: "listening" });
     return { followed: true };
@@ -201,6 +208,8 @@ export class FakeFeeds implements Feeds {
   readonly watches: string[] = [];
   readonly unwatches: string[] = [];
   readonly reads: string[] = [];
+  /** The feeds a bot may watch (camel's 20, shared with other modules): a watch past it throws, as camel's does. */
+  watchCap = 20;
   /** What every call throws (camel's feed service down). */
   allFails: string | null = null;
   private readonly fails = new Map<string, string>();
@@ -252,6 +261,8 @@ export class FakeFeeds implements Feeds {
   async watch(url: string, name?: string): Promise<void> {
     this.calls.push(`watch:${url}`);
     this.refuse("watch", url);
+    // A URL the bot watches already is not a second feed: only a new one can go past the cap.
+    if (!this.watching.has(url) && this.watching.size >= this.watchCap) throw new Error(`Feed limit: ${this.watchCap} per bot and 100 per owner`);
     this.watches.push(url);
     this.watching.add(url);
     void name;
@@ -436,9 +447,10 @@ export async function setup(rig: TemplateRig, guild: string = IDS.guildA): Promi
 }
 
 /** Add channels: the form in #general (or `channel`), with the lines and, when given, where they post and who they ping. */
-export async function addChannels(rig: TemplateRig, links: string[], options: { channel?: string; messageId?: string; where?: string; ping?: string; user?: Person } = {}): Promise<Run> {
+export async function addChannels(rig: TemplateRig, links: string[], options: { channel?: string; messageId?: string; where?: string; ping?: string; user?: Person; guild?: string } = {}): Promise<Run> {
   return rig.click("streams:add", {
     ...(options.messageId ? { messageId: options.messageId } : {}), channel: options.channel ?? IDS.general, ...(options.user ? { user: options.user } : {}),
+    ...(options.guild ? { guild: options.guild } : {}),
     modal: "streams-add", fields: { links: links.join("\n") }, ...(options.where || options.ping ? { selected: { ...(options.where ? { where: [options.where] } : {}), ...(options.ping ? { ping: [options.ping] } : {}) } } : {}),
   });
 }
