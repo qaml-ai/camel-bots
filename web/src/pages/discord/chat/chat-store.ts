@@ -21,9 +21,11 @@ export interface ChatUi {
   request: { bot: BotRef; ask?: string; quiet?: boolean } | null;
   /** Phones: the test channel is open over the chat. */
   trying: boolean;
+  /** A bot whose test channel opens its server picker once it shows (`/?copyServer=<bot id>`): it takes it then. */
+  serverPicker: string | null;
 }
 
-let state: ChatUi = { draft: { text: "", kept: {} }, pinned: null, focus: null, cue: { tick: 0, caret: null, glow: false }, request: null, trying: false };
+let state: ChatUi = { draft: { text: "", kept: {} }, pinned: null, focus: null, cue: { tick: 0, caret: null, glow: false }, request: null, trying: false, serverPicker: null };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<ChatUi>) => {
   state = { ...state, ...patch };
@@ -42,6 +44,16 @@ export const setPinned = (id: string | null) => set({ pinned: id });
 export const setTrying = (trying: boolean) => set({ trying });
 /** The test panel shows this bot (the picker): it moves the pin there when one is pinned. */
 export const showBot = (id: string, since: string | null) => set(state.pinned ? { pinned: id } : { focus: { id, since } });
+/**
+ * Open a bot's test channel with its server picker (`/?copyServer=<bot id>`, from camel-builder's "Which server is this
+ * bot for?" card): the panel shows it (on phones, over the chat), and its picker opens as it shows.
+ */
+export const openServerPicker = (id: string, since: string | null) =>
+  set({ ...(state.pinned ? { pinned: id } : { focus: { id, since } }), trying: true, serverPicker: id });
+/** Whether `id`'s test channel is asked to open its picker: only a change of that re-renders (not each key typed). */
+export const useServerPickerAsk = (id: string) => useSyncExternalStore(subscribe, () => state.serverPicker === id);
+/** The test channel took its picker's ask. */
+export const tookServerPicker = () => set({ serverPicker: null });
 /** The message box takes focus (with the caret at the end) without glowing. */
 export const focusComposer = () => set({ cue: { tick: state.cue.tick + 1, caret: null, glow: false } });
 /** The message box gets `draft` (an announcement's Try it) and takes focus, the caret at the end, with Build's soft glow. */
@@ -93,5 +105,5 @@ export function takeRequest(bots: readonly BotRef[], since: string | null): stri
 
 /** For tests: start over. */
 export function resetChatUi() {
-  set({ draft: { text: "", kept: {} }, pinned: null, focus: null, cue: { tick: 0, caret: null, glow: false }, request: null, trying: false });
+  set({ draft: { text: "", kept: {} }, pinned: null, focus: null, cue: { tick: 0, caret: null, glow: false }, request: null, trying: false, serverPicker: null });
 }

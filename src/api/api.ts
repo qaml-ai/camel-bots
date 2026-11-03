@@ -24,6 +24,7 @@ import { APP_ERROR_PER_CLIENT } from "../ops/events.ts";
 import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
+import type { CopyChoice, CopySource, ServerCopies } from "../app/server-copy.ts";
 import { CREDIT_PRODUCTS, type CreditProduct } from "../shared/paywall.ts";
 import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import type { CamelRun } from "../app/camelrun.ts";
@@ -85,6 +86,8 @@ export interface ApiConfig {
   paidCredits?: PaidCredits;
   referrals?: Referrals;
   rewards?: Rewards;
+  /** Test channels that copy a real server (docs/test-server-copy.md): absent, /api/bots/:id/preview/server answers 503. */
+  serverCopies?: ServerCopies;
 }
 
 /** How long /api/me waits for a person's wallet (camelRun's balance) before answering without it. */
@@ -148,6 +151,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
 
   const ok = (schema: z.ZodType, value: unknown, status = 200) => json(schema.parse(value), status);
+  const serverCopies = () => {
+    if (!config.serverCopies) throw new ApiError(503, "server_copies_unavailable", "Test channels that copy a server are not configured on this server");
+    return config.serverCopies;
+  };
+  /** GET /api/bots/:id/preview/server's answer: which server the test channel copies, and the ones it could. */
+  const previewServer = (source: CopySource, choices: CopyChoice[]) => ({
+    copying: source.kind === "copy" ? { guild: source.guild, name: source.name, iconUrl: source.iconUrl, chosen: source.chosen } : null,
+    ...(source.kind === "made-up" && source.problem ? { problem: source.problem } : {}),
+    madeUpChosen: source.kind === "made-up" && source.chosen,
+    choices: choices.map(({ guild, name, iconUrl, ready, addUrl }) => ({ guild, name, iconUrl, ready, ...(!ready && addUrl ? { addUrl } : {}) })),
+  });
   const appsOn = () => {
     if (!config.apps) throw new ApiError(503, "apps_unavailable", "Bring-your-own Discord apps are not configured on this server");
     return config.apps;
@@ -1085,6 +1099,28 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     await bots.resetPreview(signedIn(context).user.id, params.id);
     return new Response(null, { status: 204 });
   });
+  // Which server the test channel copies (docs/test-server-copy.md), and the servers the person could pick: those they
+  // manage, as Discord says now.
+  route("GET", "/api/bots/:id/preview/server", async (_request, params, context) => {
+    const copies = serverCopies();
+    const { session, bot } = await owned(context, params);
+    const [source, guilds] = await Promise.all([copies.source(session.user.id, bot), managed(session)]);
+    return ok(S.PreviewServer, previewServer(source, await copies.choices(session.user.id, bot, guilds.map(({ id, name, icon }) => ({ id, name, icon })))));
+  });
+  route("PUT", "/api/bots/:id/preview/server", async (request, params, context) => {
+    const copies = serverCopies();
+    const { session, bot } = await owned(context, params);
+    const { guild } = await body(request, S.SetPreviewServer);
+    const guilds = (await managed(session)).map(({ id, name, icon }) => ({ id, name, icon }));
+    if (guild !== null && !guilds.some(entry => entry.id === guild)) throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
+    const choices = await copies.choices(session.user.id, bot, guilds);
+    const choice = guild === null ? null : choices.find(entry => entry.guild === guild);
+    if (guild !== null && !choice?.ready) {
+      // Not there yet: Discord's screen that adds it, to open before picking it again.
+      return json({ error: { code: "not_added", message: `The bot's Discord app isn't in ${choice?.name ?? "that server"} yet. Add it there first.`, ...(choice?.addUrl ? { addUrl: choice.addUrl } : {}) } }, 409);
+    }
+    return ok(S.PreviewServer, previewServer(await copies.choose(session.user.id, bot, guild), choices));
+  });
 
   route("GET", "/api/bots/:id/versions", async (_request, params, context) => json(await bots.listVersions((await owned(context, params)).bot)));
   route("POST", "/api/bots/:id/release", async (request, params, context) => {
@@ -1452,6 +1488,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/api/bots/{id}/preview/data", summary: "Read the bot's test data: one SELECT statement, run and rolled back (nothing it does is kept)", body: S.PreviewQuery, response: S.PreviewQueryResult },
   { method: "GET", path: "/api/bots/{id}/preview/schedules", summary: "The schedules and alarms the bot set in its preview (its test data's own), soonest first; its manifest's are in check", response: S.PreviewSchedule.array() },
   { method: "DELETE", path: "/api/bots/{id}/preview", summary: "Start the preview database afresh", status: 204 },
+  { method: "GET", path: "/api/bots/{id}/preview/server", summary: "Which server the test channel copies (its channels, roles and server details; never members or messages): copying null for the made-up server, with problem when a copy couldn't be made. choices: the servers the person manages, each ready when the bot's app is in it, else with addUrl. 503 server_copies_unavailable where copies are off", response: S.PreviewServer },
+  { method: "PUT", path: "/api/bots/{id}/preview/server", summary: "Pick the server the test channel copies, or the made-up server (guild null). What earlier tests made of the old one goes; the test data stays. 403 not_a_manager for a server the person doesn't manage; 409 not_added (with addUrl) while the bot's app isn't in it", body: S.SetPreviewServer, response: S.PreviewServer },
   { method: "GET", path: "/api/bots/{id}/versions", summary: "Versions, newest first", response: S.Version.array() },
   { method: "POST", path: "/api/bots/{id}/release", summary: "Release a version, or a new one from the saved code: 422 draft_invalid, with its problems, unless it checks clean (types included)", body: S.Release, response: S.Version },
   { method: "PATCH", path: "/api/bots/{id}/versions/{version}", summary: "Label a version (\"1.1\"), or take its label off (null): 400 for a label that isn't one, 409 label_taken when another of the bot's versions has it", body: S.VersionLabel, response: S.Version },

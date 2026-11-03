@@ -8,7 +8,7 @@ import type {
   AppErrorReport,
   HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
-  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
+  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -132,6 +132,10 @@ export interface Api {
   queryPreviewData(id: string, sql: string): Promise<PreviewQueryResult>;
   /** The schedules and alarms the bot set in its test channel (its manifest's are in `check`). */
   previewSchedules(id: string): Promise<PreviewSchedule[]>;
+  /** Which server the test channel copies, and the servers the person could pick (docs/test-server-copy.md). */
+  previewServer(id: string): Promise<PreviewServer>;
+  /** Copy this server (one the bot's app is in: else 409 not_added), or the made-up server (null). */
+  setPreviewServer(id: string, guild: string | null): Promise<PreviewServer>;
 
   versions(id: string): Promise<Version[]>;
   /** A version's files, as released (404 source_not_recorded for versions released before code was kept). */

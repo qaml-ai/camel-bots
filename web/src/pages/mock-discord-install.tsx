@@ -70,6 +70,45 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
   );
 }
 
+/**
+ * Mock mode only: Discord's screen that adds camelBot alone to a server (no bot, no channel), opened in a new tab from
+ * the test channel's server picker. The tab that opened it hears it (announceMockAdd), as the server would know.
+ */
+export function MockDiscordCamelInstall({ guildId }: { guildId: string }) {
+  const [added, setAdded] = useState(false);
+  const guild = GUILDS.find((candidate) => candidate.id === guildId);
+  return (
+    <div className="grid min-h-dvh place-items-center bg-[#313338] p-4 text-[#dbdee1]">
+      <div className="w-full max-w-sm rounded-lg bg-[#2b2d31] p-6 shadow-2xl">
+        <div className="flex items-center gap-2 text-xs text-[#949ba4]">
+          <DiscordIcon className="size-4" /> Discord (pretend, mock mode)
+        </div>
+        {added ? (
+          <h1 className="mt-4 text-lg font-semibold text-white">camelBot was added to {guild?.name}. You can close this tab.</h1>
+        ) : (
+          <>
+            <h1 className="mt-4 text-lg font-semibold text-white">Add camelBot to {guild?.name ?? "your server"}?</h1>
+            <div className="mt-6 flex justify-end gap-2">
+              <Button
+                className="bg-[#5865f2] text-white hover:bg-[#4752c4]"
+                onClick={() => {
+                  mockSignedIn();
+                  mockInstall(guildId);
+                  announceMockAdd(undefined, guildId);
+                  setAdded(true);
+                  window.close();
+                }}
+              >
+                Authorize
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Mock mode only: Discord's "Add app" page for the user's own app, opened in a new tab. */
 export function MockDiscordAppInstall({ appId, name, guildId }: { appId: string; name: string; guildId?: string }) {
   const [chosen, setChosen] = useState(guildId ?? GUILDS.find((guild) => guild.canManage)?.id ?? "");

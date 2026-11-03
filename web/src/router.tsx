@@ -5,7 +5,7 @@ import { useReferrals } from "@/api/queries";
 import { referralNotice } from "@/lib/referral-notice";
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, Link, Navigate, Outlet, redirect, useNavigate } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
 import { z } from "zod";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -80,15 +80,23 @@ const index = createRoute({
   getParentRoute: () => root,
   path: "/",
   staticData: { shell: true },
-  validateSearch: z.object({ signinError: z.string().optional(), installError: z.string().optional() }),
+  validateSearch: z.object({
+    signinError: z.string().optional(),
+    installError: z.string().optional(),
+    // camel-builder's "Which server is this bot for?" card, Another server: that bot's test channel, its server picker open.
+    copyServer: z.string().max(100).optional().catch(undefined),
+  }),
   component: function Index() {
     const search = index.useSearch();
+    const navigate = useNavigate();
     useNotice(search.installError ? `Adding camel bots to a server didn't finish: ${search.installError}` : null);
     const notice = search.signinError ? signinErrorText(search.signinError) : undefined;
+    // Once the picker is open, the link's ask is gone from the address: a reload doesn't open it again.
+    const tookCopyServer = useCallback(() => void navigate({ to: "/", search: (prev) => ({ ...prev, copyServer: undefined }), replace: true }), [navigate]);
     // Signed out, the sign-in page here is the front door: its views and sign-ins are counted.
     return (
       <RequireMe notice={notice} front>
-        {(me) => <DiscordHome me={me} />}
+        {(me) => <DiscordHome me={me} copyServer={search.copyServer} onCopyServer={tookCopyServer} />}
       </RequireMe>
     );
   },
@@ -99,7 +107,7 @@ const index = createRoute({
  * (without a glimpse of the chat). When the bots didn't load, one steady screen says so, with Try again, until a list
  * comes (while it tries too): not the chat, which asks again each time it mounts, and back to busy, and so on.
  */
-function DiscordHome({ me }: { me: Me }) {
+function DiscordHome({ me, copyServer, onCopyServer }: { me: Me; copyServer?: string; onCopyServer: () => void }) {
   const bots = useBots();
   // Once the chat shows, it stays: deleting your last bot there doesn't send you away mid-conversation.
   const chatting = useRef(false);
@@ -110,7 +118,7 @@ function DiscordHome({ me }: { me: Me }) {
   chatting.current = true;
   return (
     <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
-      <ChatPage me={me} />
+      <ChatPage me={me} copyServer={copyServer} onCopyServer={onCopyServer} />
     </Suspense>
   );
 }
@@ -317,6 +325,24 @@ const mockAppInstall = createRoute({
   },
 });
 
+const MockDiscordCamelInstall =
+  import.meta.env.VITE_API === "mock"
+    ? lazy(() => import("@/pages/mock-discord-install").then((module) => ({ default: module.MockDiscordCamelInstall })))
+    : () => null;
+const mockCamelInstall = createRoute({
+  getParentRoute: () => root,
+  path: "/mock-discord/camel-install",
+  validateSearch: z.object({ guildId: z.string() }),
+  component: function CamelInstall() {
+    const search = mockCamelInstall.useSearch();
+    return (
+      <Suspense>
+        <MockDiscordCamelInstall guildId={search.guildId} />
+      </Suspense>
+    );
+  },
+});
+
 const freeCredits = createRoute({
   getParentRoute: () => root, path: "/free-credits", staticData: { shell: true },
   component: () => <RequireMe>{() => <FreeCreditsPage />}</RequireMe>,
@@ -332,7 +358,7 @@ const referralLanding = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall] : [freeCredits, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

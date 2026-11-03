@@ -17,6 +17,7 @@ import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockHelp, mockMe } from "./help";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
+import { mockServerCopy } from "./server-copy";
 import { teamMessageBlock } from "@/lib/preview-news";
 import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
@@ -624,6 +625,14 @@ export const mockApi: Api = {
     await latency();
     return mockRuns.schedules(id, find(id).kind);
   },
+  async previewServer(id) {
+    await latency();
+    return mockServerCopy.view(state, find(id));
+  },
+  async setPreviewServer(id, guild) {
+    await latency();
+    return mockServerCopy.choose(state, find(id), guild);
+  },
   previewRuns: (id, after, options) => {
     find(id);
     return mockRuns.since(id, after, options);
@@ -1028,7 +1037,7 @@ export async function mockAdd(botId: string, guildId: string, channelId: string,
  * One that has it there already does nothing, so tabs don't echo it back and forth.
  */
 const CHANNEL = "camel-bots:mock-installs";
-export function announceMockAdd(botId: string, guildId: string, channelId?: string) {
+export function announceMockAdd(botId: string | undefined, guildId: string, channelId?: string) {
   try {
     const channel = new BroadcastChannel(CHANNEL);
     channel.postMessage({ botId, guildId, channelId });
@@ -1038,8 +1047,10 @@ export function announceMockAdd(botId: string, guildId: string, channelId?: stri
   }
 }
 try {
-  new BroadcastChannel(CHANNEL).onmessage = (event: MessageEvent<{ botId: string; guildId: string; channelId?: string }>) => {
+  new BroadcastChannel(CHANNEL).onmessage = (event: MessageEvent<{ botId?: string; guildId: string; channelId?: string }>) => {
     const { botId, guildId, channelId } = event.data;
+    // camelBot alone, added to a server (the test channel's picker): no bot goes in.
+    if (!botId) return mockInstall(guildId);
     const entry = state.bots.find((candidate) => candidate.bot.id === botId);
     if (!entry) return;
     if (!channelId) return mockInstall(guildId, botId);
