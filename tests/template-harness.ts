@@ -16,7 +16,7 @@ import { Builds, BundleError, bundleBot, runEvent, V8Exec, type CodeExecutor } f
 import { BUNDLE_LIMITS } from "../src/runtime/build.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
-import type { AgentSendOptions, BotEvent, BotHost, BotManifest, BotVersion, CommandPermission, DecisionItem, EventOutcome, FetchedMessage, FetchOptions, HandlerName, Json, SqlRow, SqlValue } from "../src/types.ts";
+import type { AgentSendOptions, BotEvent, BotHost, BotManifest, BotVersion, CommandPermission, DecisionItem, EventOutcome, FetchedMessage, FetchOptions, HandlerName, Json, RobloxHost, SqlRow, SqlValue } from "../src/types.ts";
 
 export const BOT = "btemplatetest0001";
 /** Snowflake-shaped ids: two servers, their channels, three people. */
@@ -60,7 +60,9 @@ export const BUNDLE_BUDGET = {
   target: (id: string) => FLAGSHIP[id] ?? TIER[TIERS[id] ?? 3],
 } as const;
 /** The commonest all-in-one: what most community bots combine (those of them built so far are checked together). */
-export const ALL_IN_ONE = ["moderation", "welcome", "leveling", "tickets", "verification", "economy", "giveaways", "character"] as const;
+// Without economy: Discord caps a bot at 25 modals, and these eight modules come to 26 (economy adds two, the item and the
+// job forms). A bot can have the commonest six and the newer modules, not all of everything, which is what this list is for.
+export const ALL_IN_ONE = ["moderation", "welcome", "leveling", "tickets", "verification", "giveaways", "character"] as const;
 
 /** A composed bot's bundled script, in bytes, and its share of the limit: for budgets and the all-in-one combos. */
 export async function bundleSize(from: string[] | Record<string, string>, pool: CodeExecutor): Promise<{ bytes: number; share: number }> {
@@ -211,6 +213,15 @@ export class TemplateRig {
   readonly calls = new Map<string, { channel: string; speaks: boolean; since: number }>();
   /** What fetchMessages reads back from a channel or thread, oldest first (a ticket's messages, say). */
   readonly history = new Map<string, FetchedMessage[]>();
+  /**
+   * ctx.roblox, when a test answers Roblox itself (tests/templates-roblox-rig.ts makes one): every ctx.roblox call goes
+   * to it, never to roblox.com. Undefined: this server has no Roblox, and ctx.roblox throws as live where it isn't set up.
+   */
+  roblox?: RobloxHost;
+  /** The bot's secrets by name (ctx.secrets holds a stand-in for each): empty, so a module that reads one sees none. */
+  readonly secrets = new Set<string>();
+  /** Every ctx.fetch the bot made, in order: what it asked, so a test can see it never reached the network. */
+  readonly fetches: Array<{ url: string; method: string }> = [];
   ai: BotHost["ai"] = async request => ({ text: `echo: ${request.prompt ?? ""}` });
   decide: BotHost["decide"] = async request => {
     const answer = (item: DecisionItem) => ({ answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul" as const, noul: 0.01 }])) });
@@ -523,7 +534,13 @@ export class TemplateRig {
         commit: async depth => db.commitTransaction(depth),
         rollback: async depth => db.rollbackTransaction(depth),
       },
-      fetch: async () => ({ status: 404, headers: {}, body: "" }),
+      // Nothing here reaches the network: a fetch answers 404, and is kept for a test to read (`fetches`).
+      fetch: async (url, init) => { this.fetches.push({ url, method: init?.method ?? "GET" }); return { status: 404, headers: {}, body: "" }; },
+      ...(this.roblox ? { roblox: this.roblox } : {}),
+      secrets: {
+        names: async () => [...this.secrets],
+        values: async names => Object.fromEntries(names.filter(name => this.secrets.has(name)).map(name => [name, `value of ${name}`])),
+      },
       ai: (request, options) => this.ai(request, options),
       decide: (request, options) => this.decide(request, options),
       transcribe: async () => ({ text: "", language: null, seconds: 0 }),

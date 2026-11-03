@@ -181,6 +181,10 @@ try {
 - **The server**: `rig.roles` (who holds which role), `rig.history` and `rig.addHistory(channel, text)` (what
   fetchMessages reads back), `rig.inVoice` (who is in which voice channel), `rig.ai` and `rig.decide` (the AI's
   answers), `rig.query` and `rig.exec` on the bot's database between events, `rig.update(files)` for a new version.
+- **Roblox, secrets, the network**: `rig.roblox` answers ctx.roblox when a test sets one (the fake the roblox module's
+  tests use is tests/templates-roblox-rig.ts); unset, ctx.roblox throws as live where Roblox isn't set up.
+  `rig.secrets` holds the bot's secret names (ctx.secrets), and `rig.fetches` lists every ctx.fetch the bot made: the
+  rig answers 404 and never leaves the machine.
 - **Size**: `bundleSize(ids, pool)` and `BUNDLE_BUDGET`; `checkBot(files, { pool })` is camel-builder's check, timed.
 
 ## What a composed bot costs

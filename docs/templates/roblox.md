@@ -218,7 +218,7 @@ Each is a section with its button as the accessory. Pressing one applies its pre
 | | Military or staff group | Roleplay server | Game's community |
 |---|---|---|---|
 | Role for linked members | made: "Verified" | made: "Verified" | made: "Verified" |
-| Rank roles | every rank matched to a role of the same name, and **Make roles for them** offered for the rest | same-name matches only | same-name matches only |
+| Rank roles | every rank matched to a role of the same name, for staff to confirm, and **Make roles for them** offered for the rest | same-name matches only, confirmed | same-name matches only, confirmed |
 | Any rank in the group | none | made: "Group Member" (with a group) | made: "Group Member" (with a group) |
 | Nickname (used when nicknames are on) | `{rank} \| {roblox}` | `{callsign} \| {roblox}` | `{roblox}` |
 | Roblox account at least | 30 days | 30 days | 0 (none) |
@@ -239,8 +239,11 @@ bot's role above the roles it gives." and the step stays ⬜.
 
 **Matching by name.** For each rank, a Discord role whose name is the same after lowercasing, dropping emoji,
 punctuation, a leading bracketed tag and a leading number ("[E-5] Sergeant", "5 | Sergeant" and "Sergeant 🎖️" all
-match "Sergeant"). Ranks left over go to one `ctx.decide` call (`items`: one per rank, a choice of the leftover
-roles' names plus "none"); answers at 0.8 or more are shown for staff to confirm:
+match "Sergeant"). A name match is a guess, so it is shown for staff to confirm like a suggestion, and nothing is bound
+until they press **Use these**. A role carrying Administrator, Manage Server, Manage Roles, Ban Members or Kick Members
+is never matched by name (a new group's "Admin" isn't the server's): staff add it on the Roles page if they mean to, and
+neither is another module's role. Ranks left over go to one `ctx.decide` call (`items`: one per rank, a choice of the
+leftover roles' names plus "none"); answers at 0.8 or more are shown for staff to confirm too:
 
 ```
 ### These look like the same rank
@@ -326,11 +329,11 @@ next check stops managing it.
 | What | Who | Checked by |
 |---|---|---|
 | The panel, Update, Done, `verify`, `whois`, `game` | anyone | each step only for the presser's own account |
-| Setup's buttons and selects | whoever ran setup | the caller id in the customId |
+| Setup's buttons and selects | whoever ran setup, with Manage Server | the caller id in the customId, and `event.permissions` on every press |
 | `setup` | Manage Server | `requires` |
-| `update`, whois's Update roles and Let in anyway, Update everyone | staff | `core.isStaff` (`staff: true`) |
+| `update`, whois's Update roles and Let in anyway, Update everyone | staff | `core.isStaff` (`staff: true`), or the click's Discord permissions (Admin, Manage Server, Manage Messages, Kick, Ban, Timeout); `core.mayActOn` on a member |
 | `rank`, whois's Change rank, the rank card | staff, and members with a Can change ranks role | `canRank` (5.6), when drawing and on every press |
-| In-game page's Show this server's key and Make a new key | Manage Server | the caller id, and `event.permissions` on every press |
+| In-game page's Show this server's key and Make a new key | Manage Server | the caller id, and `ctx.discord.memberPermissions` on every press |
 | Report cards' buttons | staff | `core.isStaff` |
 
 customIds on private cards are checked against the presser anyway: "This isn't yours." Staff refusals: "Only staff
@@ -429,8 +432,10 @@ username: "There's no Roblox account called “{name}”."
 
 The small line is the last rank change the bot made or saw. Staff also see **Update roles** (a check now), **Let in
 anyway** (on a held member: sets `allowed_by` for that link, then checks), and **Change rank** (opens 5.6's card,
-with a key). A member's Discord is shown only for members of this server (the module's own rows), never for the rest
-of camel.
+with a key). They act on the member asked about, not on whichever account holder was seen first: `/roblox whois @Cy`
+updates, lets in and ranks Cy, even when @Bo's row about the same account is older. A member's Discord is shown only for
+members of this server (the module's own rows), never for the rest of camel; `discordOf` skips holders a requirement
+holds.
 
 ### 5.5 `/roblox update [member]` (staff, private)
 
@@ -781,7 +786,7 @@ All keys start with `guild_id`; Discord ids are TEXT; Roblox ids are INTEGER (th
 | Table | Key | Columns | Kept |
 |---|---|---|---|
 | `roblox_servers` | guild_id | setup_at, setup_by, preset, panel_channel, panel_message, game_universe, game_place, game_channel, game_message, game_peak, game_peak_at, game_peak_day, everyone (JSON: Update everyone's progress); with `GAME_EVENTS`: key_n, heard_at, heard_jobs (JSON, the last 30 minutes), sends_day, sends, bad_key_at, bad_keys | While the bot is in the server |
-| `roblox_people` | guild_id, user_id | status (`linked`, `none`, `left`), roblox_id, roblox_name, display_name, via, account_at, ranks (JSON: rank and name in each bound group), main_rank, ranked_group, ranked_to, ranked_at (the read-back hold), checked_at, named_at, linked_at (first seen here), flag (`young`, `group`, `banned`, `shared`, or null), allowed_by, nick (the last nickname the bot set), nick_blocked, left_at | Linked rows while linked; Roblox fields cleared at unlink; `none` rows 30 days after their last check; `left` rows 30 days |
+| `roblox_people` | guild_id, user_id | status (`linked`, `none`, `left`), roblox_id, roblox_name, display_name, via, account_at, ranks (JSON: rank and name in each bound group), main_rank, ranked_group, ranked_to, ranked_at (the read-back hold), checked_at, named_at, linked_at (first seen here), account_linked_at (when they linked this account), flag (`young`, `group`, `banned`, `shared`, or null), allowed_by, nick (the last nickname the bot set), nick_blocked, left_at | Linked rows while linked; Roblox fields cleared at unlink; `none` rows 30 days after their last check; `left` rows 30 days |
 | `roblox_binds` | guild_id, id | kind (`rank`, `group`, `guest`, `linked`, `pass`), group_id, min_rank, max_rank, pass_id, role_id, made (0/1), by, at | Until removed |
 | `roblox_ranks` | guild_id, n | roblox_id, user_id, group_id, from_rank, from_name, to_rank, to_name, by (a staff id, `applications:12`, a module id, or "" seen on Roblox), reason, at | 1 year |
 | `roblox_pending` | guild_id, user_id | group_id, rank, role_id, application, by, at | Until applied, the application is reopened, or `PENDING_DAYS` (30) |
@@ -813,7 +818,7 @@ Every way of being up to date runs this one function, safe to run twice:
    `left`), then `flag`; the log line; `roblox:linked`.
 4. `groups(id)`: their rank in each bound group (one read covers every group).
 5. A pending rank (8.5), with Rank from accepted applications on and the key: `setRank`, then use its `to` as their
-   rank; the pending row goes; the "📝" line.
+   rank; the pending row goes; the "📝" line. A held member's waits: staff let them in first.
 6. **The read-back hold.** Within `READBACK_HOLD` of a rank the bot set (`ranked_at`), a read showing another rank in
    that group counts as `ranked_to`.
 7. **The gate.** With verification in the bot, only members holding its Verified role get Roblox roles or a nickname
@@ -823,6 +828,8 @@ Every way of being up to date runs this one function, safe to run twice:
    linked, a pass they own), and the role of a pending rank (so an accepted application's role stays while they join
    the group). **Managed roles**: every bind's role and the Role for linked members.
 9. Add wanted roles they lack; take managed roles they hold that aren't wanted (with Take roles that no longer fit).
+   A held member gets nothing, and one who passed at their last check on the same account and is held or gated now
+   loses every managed role (losing verification's Verified role takes their rank roles, whatever Take roles says).
    Each a role action; a refusal is the `roblox-roles` problem and the rest go on; Discord's "slow down" re-queues the
    member a minute later.
 10. The nickname (6), only with `NICKNAMES`, a template, no Leave these nicknames alone role, no `nick_blocked`, and a
@@ -863,7 +870,7 @@ refreshed with `users(ids)` (100 a call) in the sweep after `NAME_REFRESH` (7 da
 - **Timers** (core's): `game` (each server with a game, every `GAME_EVERY`, set again by itself; `settingsChanged`
   re-arms it), `everyone` (Update everyone's next page of `listMembers`, 1,000 a call, while `core.timeLeft()`
   allows).
-- **Queue**: kind `check` in lane `other` (60 a minute; role changes past camel's 120 a minute wait without counting).
+- **Queue**: kind `check` in lane `other` (60 a minute; role changes past camel's 30 a minute wait without counting).
   Update everyone queues one job per member; a job that finds Roblox busy re-queues itself a minute later.
 - **`core.post`** purposes: `log`, `ranks`, `game`, and with `GAME_EVENTS` `reports`, `purchases`.
   `ctx.discord.send` only for setup's panel in the event's channel; `ctx.reply` and `ctx.discord.edit` for private
@@ -897,12 +904,15 @@ so when the AI budget runs out only the suggestions stop (exact matches still wo
 - **Answers** `roblox:set-rank` `{ guild, user, rank, by, reason, from }` → `{ ok: true, from, to }` or
   `{ ok: false, text }`: the bot's `custom` asks for a group rank ("promote after 20 hours on duty"). It needs
   `RANKING` and a key; rules 5 and 6 of `canRank` apply and the emitter answers for who may ask (`by` is shown in
-  the log). And `roblox:sync` `{ guild, user }` → `{ text }`: a check now.
+  the log). It reads camel's `linked` before writing (never a row that can be a check behind), refuses a member held
+  by a requirement, and sets no rank above `MODULE_RANK_CAP` (100): officer ranks are staff's on the rank card. And
+  `roblox:sync` `{ guild, user }` → `{ text }`: a check now.
 - **Listens**:
   - `verification:verified`: a check now (any `via`).
   - `applications:decided`, accepted: for each of `gaveRoles` that a `rank` bind ties to exactly one rank, with Rank
     from accepted applications on and a key, set that rank when it's higher than theirs (an application never lowers a
-    rank). Not linked or not in the group yet: a `roblox_pending` row, applied at their first check that can. With
+    rank). It ranks the account camel has now, not this server's row. Not linked, not in the group yet, or held by a
+    requirement: a `roblox_pending` row, applied at their first check that can (once staff let a held member in). With
     the toggle off, a bound role among `gaveRoles` gets the "⚠️" line, once per application.
   - `applications:reopened`, was accepted: delete that application's pending row. A rank already set stays (the "↩️"
     line); staff change it with `/roblox rank`.
@@ -914,9 +924,10 @@ so when the AI budget runs out only the suggestions stop (exact matches still wo
   - `account(guild, user, { live? })` → `{ id, name, displayName, via, inGroup, rank, rankName, checkedAt }` or null
     (not linked). From the row; `live: true` reads `linked` and `groups` now (cheap for the event's person).
   - `check(guild, user)` → `{ ok: true, account }` or `{ ok: false, why, text, staffText }`, `why` one of
-    `unlinked`, `young`, `group`, `banned`, `shared`, `busy`. For verification's gate; it refreshes the module's own
-    row and changes nothing in Discord.
-  - `discordOf(guild, robloxId)` → the member linked to that Roblox account here, or null. For `erlc`.
+    `unlinked`, `young`, `group`, `banned`, `shared`, `busy`. For verification's gate; it reads only (it keeps nothing),
+    and changes nothing in Discord.
+  - `discordOf(guild, robloxId)` → the member linked to that Roblox account here, or null: the first holder a
+    requirement doesn't hold, so a shared account's held second member isn't it. For `erlc`.
   - `namesOf(guild, users)` → `{ [user]: Roblox username }` for those of `users` linked here, in one query. For
     roster's panel lines.
   - `boundRoles(guild)` → every role it keeps in sync (binds and the Role for linked members).
@@ -936,7 +947,7 @@ those talk on a given day.
 
 At 50,000 a member who never talks is checked about every 8 days; anyone active, every 12 hours. Update everyone at
 50,000 takes several hours through the queue and is the one heavy thing; the confirm card says how long. Rank changes
-are whatever staff do, at camel's 120 a minute; in-game events (when on) add at most the bot's 2,000 webhook sends.
+are whatever staff do, at camel's 30 a minute; in-game events (when on) add at most the bot's 2,000 webhook sends.
 
 **Speed.** A check is about 0.2 to 0.6 s (a Discord read, a Roblox read, maybe a role). A message is one query. A
 burst of 300 joins with the intent is 300 inline checks, a few minutes of the bot's time; the rest of an all-in-one

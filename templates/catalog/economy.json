@@ -1,0 +1,8 @@
+{
+  "id": "economy",
+  "title": "Economy",
+  "summary": "Server coins: a daily with a streak, work shifts and jobs, chat coins, role pay, a shop of roles, timed roles, request items and collectibles, gifts with alt rules, coin flip and slots with stated odds, leaderboards, history, staff edits with undo, boosts and export.",
+  "needs": [],
+  "kind": "module",
+  "order": 55
+}
