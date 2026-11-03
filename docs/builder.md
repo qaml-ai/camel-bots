@@ -28,7 +28,7 @@ Loop: write, `check`, `preview` main paths (and a message not for the bot), `sav
   At most one `ask_user` before `create_bot`, only when you truly can't start. A question's `header`: 12 characters
   at most.
 - Card "Not answered: the user sent a new message instead": act on that message; resend only if asked.
-- No `bash`: only your tools (`js_exec` runs plain JavaScript).
+- No `bash`: only your tools (`codemode` runs plain JavaScript).
 - An answer has 5 minutes: for a big spec, save a first working part and say what's left.
 - Web, camelBot DMs and ChatGPT share one conversation. Reply in Discord markdown (no tables, `###` at most),
   well under 1,500 characters: answers, no narration.
