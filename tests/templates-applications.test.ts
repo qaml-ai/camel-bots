@@ -593,6 +593,56 @@ test("22. a role Discord refuses: accepted anyway, the card says so with Give ro
   } finally { rig.close(); }
 });
 
+test("22b. a refused give leaves the take-away alone: given and failed exact, and the trial role stays", { skip, timeout: 60_000 }, async () => {
+  const { rig, review, card } = await sentApplication();
+  try {
+    rig.exec("update applications_positions set give_roles = ?, take_roles = ? where guild_id = ? and id = 'staff'",
+      JSON.stringify([IDS.roleB, IDS.roleC]), JSON.stringify([IDS.roleA]), G);
+    rig.roles.set(IDS.bo, new Set([IDS.roleA]));
+    rig.refuseRoles.set(IDS.roleC, "Missing Permissions (50013)");
+    const accepted = await onCard(rig, review, card, "applications:accept:1", cy, { modal: "applications-message", fields: {} });
+    ok(accepted);
+    const row = appRow(rig);
+    assert.deepEqual(JSON.parse(row.given_roles), [IDS.roleB]);
+    assert.deepEqual(JSON.parse(row.taken_roles), []);
+    assert.deepEqual(JSON.parse(row.failed_roles), [IDS.roleC]);
+    // The Trial role stays: a refused Mod doesn't leave her with neither role.
+    assert.ok(rig.roles.get(IDS.bo)?.has(IDS.roleA), "the take-away is not done when a give was refused");
+    assert.ok(!rig.roles.get(IDS.bo)?.has(IDS.roleC));
+    const shown = textOf(accepted.actions.find(action => action.type === "edit" && action.messageId === card)!);
+    assert.match(shown, new RegExp(`I couldn't give <@&${IDS.roleC}>`));
+  } finally { rig.close(); }
+});
+
+test("22c. a refused take-away is recorded, said on the card, and taken again by Try again", { skip, timeout: 60_000 }, async () => {
+  const { rig, review, card } = await sentApplication();
+  try {
+    rig.exec("update applications_positions set give_roles = ?, take_roles = ? where guild_id = ? and id = 'staff'",
+      JSON.stringify([IDS.roleB]), JSON.stringify([IDS.roleA]), G);
+    rig.roles.set(IDS.bo, new Set([IDS.roleA]));
+    rig.refuseRoles.set(IDS.roleA, "Missing Permissions (50013)");
+    const accepted = await onCard(rig, review, card, "applications:accept:1", cy, { modal: "applications-message", fields: {} });
+    ok(accepted);
+    const row = appRow(rig);
+    assert.deepEqual(JSON.parse(row.given_roles), [IDS.roleB]);
+    assert.deepEqual(JSON.parse(row.taken_roles), []);
+    assert.deepEqual(JSON.parse(row.failed_roles), [IDS.roleA]);
+    assert.deepEqual(JSON.parse(row.outcome).takeFailed, [IDS.roleA]);
+    assert.ok(rig.roles.get(IDS.bo)?.has(IDS.roleA));
+    const edit = accepted.actions.find(action => action.type === "edit" && action.messageId === card);
+    assert.ok(edit?.type === "edit");
+    assert.match(textOf(edit.message), new RegExp(`I couldn't take <@&${IDS.roleA}> away`));
+    assert.ok(components(edit.message).some(found => found.label === "Try again"), "the button says Try again, not Give role");
+    rig.refuseRoles.delete(IDS.roleA);
+    ok(await onCard(rig, review, card, "applications:role:1"));
+    const after = appRow(rig);
+    assert.deepEqual(JSON.parse(after.taken_roles), [IDS.roleA]);
+    assert.deepEqual(JSON.parse(after.failed_roles), []);
+    assert.ok(!rig.roles.get(IDS.bo)?.has(IDS.roleA));
+    assert.equal(JSON.parse(after.outcome).takeFailed, undefined);
+  } finally { rig.close(); }
+});
+
 test("23. two reviewers at once: the second is told who decided", { skip, timeout: 60_000 }, async () => {
   const { rig, review, card } = await sentApplication();
   try {
@@ -799,6 +849,31 @@ test("32. retention: answers go 90 days after a decision (card cut down, thread 
   } finally { rig.close(); }
 });
 
+test("32b. at Keep answers for's maximum the year-old row takes its answers, votes, notes, thread and card with it", { skip, timeout: 60_000 }, async () => {
+  const { rig, review, card, thread } = await sentApplication();
+  try {
+    ok(await onCard(rig, review, card, "applications:note:1", cy, { modal: "applications-note", fields: { note: "Seems keen." } }));
+    ok(await onCard(rig, review, card, "applications:vote:1:up"));
+    ok(await onCard(rig, review, card, "applications:accept:1", cy, { modal: "applications-message", fields: {} }));
+    const settings = JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'applications'", G)[0]!.value);
+    setModule(rig, "applications", { ...settings, keepAnswers: 365 * DAY });
+    rig.exec("update applications_apps set decided_at = ?", Date.now() - 366 * DAY);
+    ok(await rig.schedule("core:sweep"));
+    assert.deepEqual(answersOf(rig), {});
+    assert.equal(rig.query("select * from applications_votes").length, 0);
+    assert.equal(rig.query("select * from applications_notes").length, 0);
+    assert.equal(rig.query("select * from applications_apps").length, 0);
+    const queued = rig.query<{ kind: string; lane: string }>("select kind, lane from core_queue where module = 'applications' order by kind").map(row => `${row.kind} in ${row.lane}`);
+    assert.deepEqual(queued, ["drop-card in delete", "drop-thread in delete"]);
+    rig.exec("update core_timers set due = ? where module = 'core' and kind = 'queue'", Date.now() - 1_000);
+    rig.alarms.set("core:timer", Date.now());
+    const drained = await rig.alarm();
+    assert.ok(drained);
+    assert.ok(drained.actions.some(action => action.type === "delete" && action.messageId === card), `the card is deleted: ${notes(drained).join(" | ")}`);
+    assert.ok(drained.actions.some(action => action.type === "discord" && action.channel === thread && action.note.startsWith("Deleted")), notes(drained).join(" | "));
+  } finally { rig.close(); }
+});
+
 // Builder and records --------------------------------------------------------------------------------------------------
 
 test("33. builder: closing Staff edits the panel, and Apply is refused", { skip, timeout: 60_000 }, async () => {
@@ -866,6 +941,24 @@ test("35. positions in code and in Discord: an unedited server gets the code's c
   } finally { rig.close(); }
 });
 
+test("35b. builder: a role at or above the bot's is refused when it is picked, not at the first Accept", { skip, timeout: 60_000 }, async () => {
+  const { rig } = await server();
+  const moderator = "100000000000000011"; // the preview's Moderator, position 2
+  try {
+    rig.botRole = { id: "100000000000000010", name: "camel", position: 1 };
+    const list = await rig.command("apply positions", {}, { user: ada });
+    const builder = rig.lastMessageId(list);
+    const refused = await rig.click("applications:give:staff", { messageId: builder, values: [moderator], user: ada });
+    assert.match(said(refused), new RegExp(`<@&${moderator}> is above my role, so I can't give or take it\\. Drag my role above it`));
+    assert.deepEqual(JSON.parse(rig.query<{ give_roles: string }>("select give_roles from applications_positions where id = 'staff'")[0]!.give_roles), [IDS.roleB]);
+    const take = await rig.click("applications:take:staff", { messageId: builder, values: [moderator], user: ada });
+    assert.match(said(take), /is above my role, so I can't give or take it/);
+    rig.botRole = undefined; // the preview bot's own role sits above the sample roles
+    ok(await rig.click("applications:give:staff", { messageId: builder, values: [moderator], user: ada }));
+    assert.deepEqual(JSON.parse(rig.query<{ give_roles: string }>("select give_roles from applications_positions where id = 'staff'")[0]!.give_roles), [moderator]);
+  } finally { rig.close(); }
+});
+
 test("36. records: a member's, what's waiting with counts; members are refused; Delete records", { skip, timeout: 60_000 }, async () => {
   const { rig, review, card, panel } = await sentApplication();
   try {
@@ -889,6 +982,34 @@ test("36. records: a member's, what's waiting with counts; members are refused; 
     assert.equal(rig.query("select * from applications_answers").length, 0);
     const queued = rig.query<{ kind: string; lane: string }>("select kind, lane from core_queue where module = 'applications' order by kind").map(row => `${row.kind} in ${row.lane}`);
     assert.deepEqual(queued, ["drop-card in delete", "drop-card in delete", "drop-thread in delete", "drop-thread in delete"]);
+  } finally { rig.close(); }
+});
+
+test("36b. records are per position: another position's reviewer is refused Open one and sees only their own", { skip, timeout: 60_000 }, async () => {
+  const { rig, review, card, panel } = await sentApplication();
+  try {
+    ok(await onCard(rig, review, card, "applications:accept:1", cy, { modal: "applications-message", fields: {} }));
+    rig.exec("insert into applications_positions (guild_id, id, custom, sort, give_roles, reviewer_roles, min_account_days) values (?, 'p-admin', ?, 2, '[]', ?, 0)", G,
+      JSON.stringify({ name: "Admin", emoji: "🛠️", description: "Run the place.", criteria: "", questions: [{ id: "q1", kind: "long", text: "Why Admin?" }] }),
+      JSON.stringify([IDS.roleC]));
+    const { thread } = await apply(rig, panel, bo, "p-admin");
+    ok(await say(rig, thread, "I want to help run things."));
+    await sendIt(rig, thread, bo, 2);
+    assert.equal(appRow(rig, 2).position_name, "Admin");
+    // Cy reviews Staff (the General page's staff role); Dee holds Admin's reviewer role only.
+    rig.roles.set(dee.id, new Set([IDS.roleC]));
+    const cyPage = await rig.command("apply records", { member: IDS.bo }, { user: cy });
+    assert.match(said(cyPage), /Staff · #1/);
+    assert.doesNotMatch(said(cyPage), /Admin · #2/);
+    const refused = await rig.click("applications:rec-open", { messageId: rig.lastMessageId(cyPage), values: ["2"], user: cy });
+    assert.match(said(refused), /Only reviewers can do that\. Nothing was changed\./);
+    const deePage = await rig.command("apply records", { member: IDS.bo }, { user: dee });
+    assert.match(said(deePage), /Admin · #2/);
+    assert.doesNotMatch(said(deePage), /Staff · #1/);
+    const opened = await rig.click("applications:rec-open", { messageId: rig.lastMessageId(deePage), values: ["2"], user: dee });
+    assert.match(said(opened), /I want to help run things\./);
+    const deeStaff = await rig.click("applications:rec-open", { messageId: rig.lastMessageId(deePage), values: ["1"], user: dee });
+    assert.match(said(deeStaff), /Only reviewers can do that\. Nothing was changed\./);
   } finally { rig.close(); }
 });
 

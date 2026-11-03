@@ -166,7 +166,10 @@ function decisionLines(app: App): string[] {
     if (app.taken_roles.length) lines.push(COPY.tookAway(roleList(app.taken_roles)));
     if (outcome.noRole) lines.push(COPY.noRoleSet(safe(app.position_name)));
     if (outcome.left) lines.push(COPY.leftServer(userMention(app.user_id)));
-    if (app.failed_roles.length) lines.push(COPY.roleFailed(roleList(app.failed_roles)));
+    const takeFailed = outcome.takeFailed ?? [];
+    const giveFailed = app.failed_roles.filter(role => !takeFailed.includes(role));
+    if (giveFailed.length) lines.push(COPY.roleFailed(roleList(giveFailed)));
+    if (takeFailed.length) lines.push(COPY.roleTakeFailed(roleList(takeFailed)));
     if (outcome.grantFailed) lines.push(COPY.grantFailed);
     if (outcome.threadGone) lines.push(COPY.threadGone(userMention(app.user_id)));
   } else if (app.reopened_by) {
@@ -181,7 +184,7 @@ function cardRows(app: App): Part[] {
   if (!open) {
     return [row(
       button(`applications:reopen:${n}`, COPY.reopen), button(`applications:full:${n}:0`, COPY.fullAnswers), button(`applications:join:${n}`, COPY.joinThread),
-      ...(app.failed_roles.length ? [button(`applications:role:${n}`, COPY.giveRole, "primary")] : []),
+      ...(app.failed_roles.length ? [button(`applications:role:${n}`, app.failed_roles.every(role => (app.outcome?.takeFailed ?? []).includes(role)) ? COPY.tryRoles : COPY.giveRole, "primary")] : []),
     )];
   }
   const rows: Part[] = [

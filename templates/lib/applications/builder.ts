@@ -24,6 +24,10 @@ export async function roleRefusal(ctx: Ctx, core: AppsCore, guild: string, roles
   const all = await ctx.discord.listRoles(guild);
   const managed = roles.find(id => all.find(role => role.id === id)?.managed);
   if (managed) return COPY.managedRole(roleMention(managed));
+  // Discord gives and takes only roles below the bot's own: said when the role is picked, not at the first Accept.
+  const mine = await ctx.discord.botRole(guild).catch(() => null);
+  const above = mine ? roles.find(id => (all.find(role => role.id === id)?.position ?? -1) >= mine.position) : undefined;
+  if (above) return COPY.roleAboveBot(roleMention(above));
   // A role roblox keeps in step with group ranks is only given while ranking from applications is on.
   const roblox = giving ? robloxOf(core) : null;
   if (roblox && !(await roblox.ranksFromDiscord(guild))) {

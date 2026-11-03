@@ -4,7 +4,7 @@ import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-b
 import { COLORS, channelMention, pager, userMention } from "../core/index.ts";
 import { DAY } from "./config.ts";
 import { COPY, inWords } from "./copy.ts";
-import { canReviewAny } from "./reviewers.ts";
+import { canReview, canReviewAny } from "./reviewers.ts";
 import { postMissingCards } from "./send.ts";
 import type { AppsCore } from "./settings.ts";
 import { appsOf, forgetMember, getApp, listAnswers, listNotes, listPanels, listPings, listPositions, listVotes, sentSince, waitingApps, type App } from "./store.ts";
@@ -27,8 +27,19 @@ function recordLine(app: App, wait: number): string {
   return COPY.recordLine(titleOfApp(app), app.number, outcome);
 }
 
-async function memberPage(ctx: Ctx, core: AppsCore, guild: string, user: string, fallbackName: string, page: number): Promise<LayoutMessage> {
-  const apps = (await appsOf(ctx, guild, user)).filter(app => app.sent_at);
+async function memberPage(ctx: Ctx, core: AppsCore, guild: string, user: string, viewer: string, fallbackName: string, page: number): Promise<LayoutMessage> {
+  // Only the positions they review: an Event team's reviewer doesn't see Admin applications, answers and notes.
+  const all = (await appsOf(ctx, guild, user)).filter(app => app.sent_at);
+  const positions = await listPositions(ctx, guild);
+  const reviewed = new Map<string, boolean>();
+  const apps: App[] = [];
+  for (const app of all) {
+    if (!reviewed.has(app.position_id)) {
+      const position = positions.find(found => found.id === app.position_id);
+      reviewed.set(app.position_id, await canReview(ctx, core, guild, viewer, position?.reviewerRoles ?? []));
+    }
+    if (reviewed.get(app.position_id)) apps.push(app);
+  }
   const settings = await core.settings(guild);
   const name = safe(apps[0]?.user_name ?? fallbackName);
   const pages = Math.max(1, Math.ceil(apps.length / PAGE));
@@ -71,7 +82,7 @@ export async function recordsCommand(event: CommandEvent, ctx: Ctx, core: AppsCo
   const guild = event.guild!;
   if (!(await canReviewAny(ctx, core, guild, event.user.id))) return tell(ctx, COPY.onlyReviewers);
   const member = typeof event.options.member === "string" ? event.options.member : null;
-  await ctx.reply(member ? await memberPage(ctx, core, guild, member, event.resolved?.users?.[member]?.name ?? "That member", 0) : await overviewPage(ctx, core, guild, event.user.id, 30));
+  await ctx.reply(member ? await memberPage(ctx, core, guild, member, event.user.id, event.resolved?.users?.[member]?.name ?? "That member", 0) : await overviewPage(ctx, core, guild, event.user.id, 30));
 }
 
 /** Records' buttons: pages, Open one, the numbers' days, Post them again, Delete records and its asking step. */
@@ -83,12 +94,14 @@ export async function recordsClick(event: InteractionEvent, ctx: Ctx, core: Apps
     else await ctx.reply(page);
   };
   const user = args[0] ?? "";
-  if (action === "rec") return edit(await memberPage(ctx, core, guild, user, "That member", Number(args[1]) || 0));
+  if (action === "rec") return edit(await memberPage(ctx, core, guild, user, event.user.id, "That member", Number(args[1]) || 0));
   if (action === "stats") return edit(await overviewPage(ctx, core, guild, event.user.id, Number(args[0]) || 30));
   if (action === "repost") return tell(ctx, COPY.postedAgain(await postMissingCards(ctx, core, guild)));
   if (action === "rec-open") {
     const app = await getApp(ctx, guild, Number(event.values?.[0]));
     if (!app) return tell(ctx, COPY.gone);
+    const position = (await listPositions(ctx, guild)).find(found => found.id === app.position_id);
+    if (!(await canReview(ctx, core, guild, event.user.id, position?.reviewerRoles ?? []))) return tell(ctx, COPY.notReviewer);
     await ctx.reply(fullAnswers(app, answerPages(app, await listAnswers(ctx, guild, app.number)), 0, await reviewLines(ctx, app)));
     return;
   }

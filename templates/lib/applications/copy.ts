@@ -155,6 +155,7 @@ export const COPY = {
   noRoleSet: (name: string) => `No role is set for ${name}, so I gave none.`,
   leftServer: (user: string) => `${user} has left the server, so I gave no role.`,
   roleFailed: (role: string) => `⚠️ I couldn't give ${role}. Drag my role above it in Server Settings › Roles, then press Give role.`,
+  roleTakeFailed: (roles: string) => `⚠️ I couldn't take ${roles} away. Drag my role above it in Server Settings › Roles, then press Try again.`,
   grantFailed: "Verification couldn't let them in. Check /verify lookup.",
   threadGone: (user: string) => `I couldn't tell ${user}. Their thread is gone.`,
   answersDeleted: (at: number) => `Answers deleted ${day(at)}.`,
@@ -162,6 +163,7 @@ export const COPY = {
   nobodyPinged: "🔔 Nobody was pinged.",
   accept: "Accept", deny: "Deny", interviewButton: "Interview", joinThread: "Join thread",
   voteFor: "👍 For", voteAgainst: "👎 Against", note: "Note", fullAnswers: "Full answers",
+  tryRoles: "Try again",
   tryAgain: "Try AI notes again", pingMe: "Ping me for new ones", stopPinging: "Stop pinging me", reopen: "Reopen", giveRole: "Give role",
 
   // Reviewers' replies (decide.ts, votes.ts, pings.ts).
@@ -182,6 +184,7 @@ export const COPY = {
   openIt: "Open it",
   answersGone: (at: number, kept: string) => `The answers were deleted ${day(at)}, ${kept} after the decision.`,
   roleProblem: (roles: string) => `I couldn't give ${roles} to an accepted member. Drag my role above it in Server Settings › Roles.`,
+  roleTakeProblem: (roles: string) => `I couldn't take ${roles} away from an accepted member. Drag my role above it in Server Settings › Roles.`,
   pingRoleOff: (role: string) => `${role} can't be pinged: it isn't mentionable. Turn on Allow anyone to @mention this role in its settings (Server Settings › Roles), or pick another role.`,
 
   // The builder (`apply positions`, builder.ts).
@@ -230,6 +233,7 @@ export const COPY = {
   needsName: "A new position needs a name.",
   managedRole: (role: string) => `${role} is a bot's or an integration's role, so nobody can give it.`,
   everyoneRole: "@everyone can't be given.",
+  roleAboveBot: (role: string) => `${role} is above my role, so I can't give or take it. Drag my role above it in Server Settings › Roles, then pick it again.`,
   robloxRole: (role: string) => `${role} follows Roblox ranks. Turn on Rank from accepted applications on the Roblox page, or pick another role.`,
   removeAsk: (name: string) => `Remove ${name}? It leaves the panel. Applications already sent stay in records.`,
   useBotsAsk: (name: string) => `Use the bot's version of ${name}? The changes made here to its name, description, what staff look for and questions go. Its roles, who can apply and its reviewers stay.`,

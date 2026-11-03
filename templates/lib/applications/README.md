@@ -23,8 +23,9 @@ Not offered by camel-builder yet: the catalog entry is `"offered": false` until 
 - **Ending early** (`end.ts`): Cancel, Withdraw, running out of Time to finish (one nudge a day before). Answers go at
   once, the thread a minute later through the queue.
 - **Keeping** (`sweep.ts`): answers, AI notes, votes, notes and threads go Keep answers for (90 days) after a decision,
-  and the card is cut down. Rows go a year after a decision (`RECORD_DAYS`); cancelled and expired ones after 30 days
-  (`ENDED_DAYS`). Stale panels are re-rendered daily.
+  and the card is cut down. Rows go a year after a decision (`RECORD_DAYS`); at Keep answers for's maximum the row
+  takes its answers and card with it. Cancelled and expired ones after 30 days (`ENDED_DAYS`). Stale panels are
+  re-rendered daily.
 
 The message handler reads every message in the bot's channels only to find answers in its own threads: one indexed
 query (`appInThread`), and almost every message ends there. Answers in a thread aren't addressed to the bot, so the

@@ -36,7 +36,11 @@ async function tellApplicant(ctx: Ctx, core: AppsCore, app: App, line: string, d
 
 type RoleResult = { given: string[]; taken: string[]; failed: string[]; outcome: Outcome };
 
-/** Give the position's roles and take away its "takes away" roles. A refusal is kept, shown, and offered again. */
+/**
+ * Give the position's roles and take away its "takes away" roles. A refusal is kept, shown, and offered again. A
+ * promotion takes nothing away unless every role it gives worked: a refused give would otherwise leave the member with
+ * neither the role they applied for nor the one they had (Trial to Mod, say). A refused take-away is kept too.
+ */
 async function changeRoles(ctx: Ctx, core: AppsCore, app: App, position: Position | undefined, reason: string): Promise<RoleResult> {
   const guild = app.guild_id;
   const result: RoleResult = { given: [], taken: [], failed: [], outcome: {} };
@@ -53,10 +57,17 @@ async function changeRoles(ctx: Ctx, core: AppsCore, app: App, position: Positio
       await ctx.discord.addRole(guild, app.user_id, role, { reason }).then(() => result.given.push(role), () => result.failed.push(role));
     }
   }
-  for (const role of position?.takeRoles ?? []) {
-    if (member.roles.includes(role)) await ctx.discord.removeRole(guild, app.user_id, role, { reason }).then(() => result.taken.push(role), () => undefined);
+  const takeFailed: string[] = [];
+  if (!result.failed.length && !result.outcome.grantFailed) {
+    for (const role of position?.takeRoles ?? []) {
+      if (member.roles.includes(role)) await ctx.discord.removeRole(guild, app.user_id, role, { reason }).then(() => result.taken.push(role), () => takeFailed.push(role));
+    }
   }
-  await core.problem(guild, "roles", result.failed.length ? COPY.roleProblem(roleList(result.failed)) : null);
+  if (takeFailed.length) {
+    result.failed.push(...takeFailed);
+    result.outcome.takeFailed = takeFailed;
+  }
+  await core.problem(guild, "roles", result.failed.length ? (takeFailed.length ? COPY.roleTakeProblem(roleList(takeFailed)) : COPY.roleProblem(roleList(result.failed))) : null);
   return result;
 }
 
@@ -155,15 +166,19 @@ export async function reopen(event: InteractionEvent, ctx: Ctx, core: AppsCore, 
   await tell(ctx, COPY.reopenedDone);
 }
 
-/** Give role (`applications:role:{n}`): the roles Discord refused, tried again. */
+/** Give role (`applications:role:{n}`): the roles Discord refused, tried again (a take-away it refused is taken again). */
 export async function giveRoleAgain(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number): Promise<void> {
   const app = await reviewerApp(event, ctx, core, number);
   if (!app || app.status !== "accepted") return;
-  const given = [...app.given_roles], failed: string[] = [];
+  const given = [...app.given_roles], taken = [...app.taken_roles], failed: string[] = [];
+  const refusedTake = new Set(app.outcome?.takeFailed ?? []);
   for (const role of app.failed_roles) {
-    await ctx.discord.addRole(app.guild_id, app.user_id, role, { reason: `Accepted as ${app.position_name}` }).then(() => given.push(role), () => failed.push(role));
+    if (refusedTake.has(role)) await ctx.discord.removeRole(app.guild_id, app.user_id, role, { reason: `Accepted as ${app.position_name}` }).then(() => taken.push(role), () => failed.push(role));
+    else await ctx.discord.addRole(app.guild_id, app.user_id, role, { reason: `Accepted as ${app.position_name}` }).then(() => given.push(role), () => failed.push(role));
   }
-  await saveApp(ctx, app, { given_roles: given, failed_roles: failed });
-  await core.problem(app.guild_id, "roles", failed.length ? COPY.roleProblem(roleList(failed)) : null);
+  const takeFailed = failed.filter(role => refusedTake.has(role));
+  const allTakes = failed.length > 0 && takeFailed.length === failed.length;
+  await core.problem(app.guild_id, "roles", failed.length ? (allTakes ? COPY.roleTakeProblem(roleList(failed)) : COPY.roleProblem(roleList(failed))) : null);
+  await saveApp(ctx, app, { given_roles: given, taken_roles: taken, failed_roles: failed, outcome: { ...(app.outcome ?? {}), takeFailed: takeFailed.length ? takeFailed : undefined } });
   await refreshCard(ctx, core, app);
 }
