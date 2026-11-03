@@ -63,7 +63,7 @@ export function OutcomeError({ outcome, on, onFix }: { outcome: EventOutcome; on
             {onFix ? (
               <Button size="xs" variant="outline" className="gap-1" onClick={() => onFix(`When I tried ${on} it failed with: ${outcome.error ?? "an error"}. Please fix it.`)}>
                 <Wand2 />
-                 <T source={"Ask the builder to fix it"} /> </Button>
+                 <T source={"Ask the builder to fix it"} /></Button>
             ) : null}
             {outcome.logs.length ? (
               <Collapsible open={open} onOpenChange={setOpen} className="contents">
@@ -92,7 +92,7 @@ export function OutcomeLogs({ outcome }: { outcome: EventOutcome }) {
     <Collapsible open={open} onOpenChange={setOpen} className="mt-1">
       <CollapsibleTrigger className="inline-flex items-center gap-1 rounded text-xs text-dc-muted hover:text-dc-text">
         <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
-        {outcome.logs.length}  <T source={"log"} /> {outcome.logs.length === 1 ? translateMessage("line") : translateMessage("lines")} · {outcome.wallMs}  <T source={"ms"} /> </CollapsibleTrigger>
+        {outcome.logs.length}  <T source={"log"} /> {outcome.logs.length === 1 ? translateMessage("line") : translateMessage("lines")} · {outcome.wallMs}  <T source={"ms"} /></CollapsibleTrigger>
       <CollapsibleContent className="mt-1 max-w-[520px]">
         <LogLines logs={outcome.logs} />
       </CollapsibleContent>

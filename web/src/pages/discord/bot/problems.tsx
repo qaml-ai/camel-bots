@@ -116,7 +116,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
     shown = (
       <Notice ref={notice} text={translateMessage("Its Discord app is turned off, so {value1} isn't answering. Switch to another app to keep it going.", { value1: bot.name })}>
         <Button variant="blurple" className={small} onClick={onSwitchApp}>
-           <T source={"Switch app"} /> </Button>
+           <T source={"Switch app"} /></Button>
       </Notice>
     );
   else if (problem.kind === "disconnected")
@@ -150,7 +150,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
             resume.mutate({ paused: false }, { onSuccess: (next) => toast(`${next.name} is answering again`) });
           }}
         >
-           <T source={"Resume"} /> </Button>
+           <T source={"Resume"} /></Button>
       </Notice>
     );
   else if (problem.kind === "not_added")
@@ -241,7 +241,7 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
   return (
     <div role="group" aria-label={translateMessage("Remove {value1}?", { value1: app })} className="grid basis-full gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
       <p id={question}>
-        <strong className="text-dc-strong"><T source={"Remove"} /> {app}  <T source={"from Camel?"} /></strong> {bot.name}  <T source={"keeps its code and versions, and moves to Camel's app, in no server: add it to Discord again, or switch it to another of your apps."} /> </p>
+        <strong className="text-dc-strong"><T source={"Remove"} /> {app}  <T source={"from Camel?"} /></strong> {bot.name}  <T source={"keeps its code and versions, and moves to Camel's app, in no server: add it to Discord again, or switch it to another of your apps."} /></p>
       {remove.isError ? (
         <p role="alert" className="text-[13px] text-dc-red-text">
           {errorText(remove.error)}
@@ -249,7 +249,7 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
       ) : null}
       <div className="flex flex-wrap gap-2">
         <Button variant="danger" className={small} disabled={remove.isPending} onClick={() => remove.mutate()}>
-           <T source={"Remove it"} /> </Button>
+           <T source={"Remove it"} /></Button>
         <Button
           ref={focus.safe}
           variant="text-link"
@@ -261,7 +261,7 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
             setSure(false);
           }}
         >
-           <T source={"Keep it"} /> </Button>
+           <T source={"Keep it"} /></Button>
       </div>
     </div>
   );
@@ -311,7 +311,7 @@ function TokenNotice({ bot, appId, app, open, onSaved, onRemoved, ref }: {
         <TokenField className="basis-full" appId={appId} submitLabel="Save" autoFocus onToken={save} onCancel={() => setPasting(false)} />
       ) : (
         <Button variant="blurple" className={small} onClick={() => setPasting(true)}>
-           <T source={"Paste a new token"} /> </Button>
+           <T source={"Paste a new token"} /></Button>
       )}
       <RemoveApp bot={bot} appId={appId} app={app} onRemoved={onRemoved} label={t("Remove app (keeps the bot)…")} variant="grey" />
     </Notice>
@@ -388,6 +388,6 @@ function SchedulePauses({ bot }: { bot: Bot }) {
     text={translateMessage("Schedule “{value1}” is paused after {value2} failures in a day: {value3}. Other features keep working. Ask camel-builder to fix it, or resume it.", { value1: schedule.name, value2: schedule.failures, value3: schedule.reason })}>
     <Button variant="blurple" className={small} disabled={resume.isPending}
       onClick={() => resume.mutate({ resumeSchedule: schedule.name }, { onSuccess: () => toast(`Schedule “${schedule.name}” resumed`), onError: error => toast.error(errorText(error)) })}>
-       <T source={"Resume"} /> </Button>
+       <T source={"Resume"} /></Button>
   </Notice>)}</>;
 }

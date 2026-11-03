@@ -139,7 +139,7 @@ export function DescribeStep({ screen, words, onWords, onIdea, onNext }: {
                 {idea.newUntil && now < idea.newUntil ? (
                   <>
                     <span aria-hidden className="rounded-full bg-brand px-1.5 text-[10px] leading-4 font-bold tracking-wide text-brand-foreground uppercase">
-                       <T source={"New"} /> </span>
+                       <T source={"New"} /></span>
                     <span className="sr-only">  <T source={"(new)"} /></span>
                   </>
                 ) : null}

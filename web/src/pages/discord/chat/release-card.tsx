@@ -118,7 +118,7 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             <>
               {" "}
               <button type="button" aria-expanded={details} aria-controls={details ? detailsId : undefined} onClick={() => setDetails(!details)} className="rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-                 <T source={"Details"} /> </button>
+                 <T source={"Details"} /></button>
             </>
           ) : null}
         </p>
@@ -136,7 +136,7 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
              <T source={"It asks Discord to let it"} />{" "}
             {capabilityText}
             {capabilities.some((capability) => capability.added) ? <strong className="font-semibold text-dc-strong">  <T source={"(new)"} /></strong> : null}
-             <T source={". Publishing approves it."} /> </p>
+             <T source={". Publishing approves it."} /></p>
         ) : null}
         {publish.isError ? (
           <p role="alert" className="text-sm text-dc-red-text">
@@ -149,7 +149,7 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             {next ? t("Publish v{version}", { version: next }) : t("Publish")}
           </Button>
           <Button variant="grey" size="sm" className="px-3.5" disabled={publish.isPending} onClick={onClose}>
-             <T source={"Not now"} /> </Button>
+             <T source={"Not now"} /></Button>
         </div>
       </Embed>
     </section>
@@ -206,13 +206,13 @@ function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <Button variant="blurple" size="sm" className="px-3.5" disabled={open.isPending} onClick={() => (onPage ? pick() : open.mutate())}>
             <Plug aria-hidden />
-             <T source={"Add to a channel"} /> </Button>
+             <T source={"Add to a channel"} /></Button>
           <Button variant="grey" size="sm" className="px-3.5" onClick={onClose}>
-             <T source={"Not now"} /> </Button>
+             <T source={"Not now"} /></Button>
           {since !== null ? (
             <span aria-live="polite" className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
               <LoaderCircle aria-hidden className="size-3.5 animate-spin" />
-               <T source={"Waiting for Discord…"} /> </span>
+               <T source={"Waiting for Discord…"} /></span>
           ) : null}
         </div>
       </Embed>

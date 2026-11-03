@@ -113,12 +113,12 @@ function rows(who: Who, kind: KindInfo): Row[] {
       label: "Letting others add it",
       camel: [
         <Chip>
-          <Lock />  <T source={"Only you"} /> </Chip>,
+          <Lock />  <T source={"Only you"} /></Chip>,
         "Only you can add it to servers. It can't be listed in Discord's App Directory.",
       ],
       own: [
         <Chip>
-          <LinkIcon />  <T source={"Its link"} /> </Chip>,
+          <LinkIcon />  <T source={"Its link"} /></Chip>,
         "Anyone with its link can add it to a server they manage (camel-builder can give you the link), unless you turn off Public Bot on Discord's developer site. You can also apply to list it in Discord's App Directory.",
       ],
     },
@@ -126,12 +126,12 @@ function rows(who: Who, kind: KindInfo): Row[] {
       label: "Setting it up",
       camel: [
         <span className="inline-flex items-center gap-1.5 rounded-full bg-success/18 px-2 py-0.5 text-[12.5px] text-dc-green-text">
-          <Check className="size-3.5" />  <T source={"Ready now"} /> </span>,
+          <Check className="size-3.5" />  <T source={"Ready now"} /></span>,
         "Nothing to set up or look after.",
       ],
       own: [
         <Chip>
-          <KeyRound />  <T source={"Token"} /> </Chip>,
+          <KeyRound />  <T source={"Token"} /></Chip>,
         "Make it on Discord's developer site (about 5 minutes), then paste its token here once. A token is the key Discord gives you for your app. If you ever make a new one there, paste that too.",
       ],
     },
@@ -255,7 +255,7 @@ export function CompareDialog({ open, onOpenChange, app, onChoose, who, kind, tr
         className="top-[max(16px,8vh)] flex max-h-[calc(100dvh-max(16px,8vh)-16px)] w-[min(880px,calc(100%-2rem))] max-w-none translate-y-0 flex-col gap-0 overflow-hidden rounded-xl border-input bg-popover p-0 shadow-[0_16px_48px_rgb(0_0_0/0.6)] sm:max-w-none [&>[data-slot=dialog-close]]:top-5 [&>[data-slot=dialog-close]]:right-5">
         <div className="flex-none px-5 pt-5 pb-2">
           <DialogTitle ref={title} tabIndex={-1} className="pr-8 text-xl font-bold text-dc-strong outline-none">
-             <T source={"Camel's app or your own?"} /> </DialogTitle>
+             <T source={"Camel's app or your own?"} /></DialogTitle>
           <DialogDescription className="sr-only"><T source={"What changes between Camel's app and your own Discord app."} /></DialogDescription>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">

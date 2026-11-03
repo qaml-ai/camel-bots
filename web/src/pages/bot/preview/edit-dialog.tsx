@@ -26,9 +26,9 @@ export function EditDialog({ who, text, onClose, onSave }: { who: string; text: 
           <Textarea aria-label={t("The message's new text")} value={value} onChange={(event) => setValue(event.target.value)} rows={3} autoFocus />
           <DialogFooter>
             <Button type="button" variant="grey" onClick={onClose}>
-               <T source={"Cancel"} /> </Button>
+               <T source={"Cancel"} /></Button>
             <Button type="submit" variant="blurple" disabled={!value.trim() || value === text}>
-               <T source={"Save edit"} /> </Button>
+               <T source={"Save edit"} /></Button>
           </DialogFooter>
         </form>
       </DialogContent>

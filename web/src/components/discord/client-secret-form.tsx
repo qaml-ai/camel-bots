@@ -54,7 +54,7 @@ export function ClientSecretForm({ appName, oauthPortalUrl, installRedirectUri, 
           </span>
         </li>
         <li>
-           <T source={"On the same page, click"} /> <b className="text-foreground"><T source={"Reset Secret"} /></b><T source={", then"} /> <b className="text-foreground"><T source={"Copy"} /></b><T source={", and paste it below."} /> </li>
+           <T source={"On the same page, click"} /> <b className="text-foreground"><T source={"Reset Secret"} /></b><T source={", then"} /> <b className="text-foreground"><T source={"Copy"} /></b><T source={", and paste it below."} /></li>
       </ol>
       <form
         className="flex flex-wrap items-center gap-2"
@@ -64,7 +64,7 @@ export function ClientSecretForm({ appName, oauthPortalUrl, installRedirectUri, 
         }}
       >
         <label htmlFor={id} className="sr-only">
-           <T source={"Client secret"} /> </label>
+           <T source={"Client secret"} /></label>
         <input id={id} type="password" autoComplete="off" spellCheck={false} placeholder={t("Client secret")} value={secret} onChange={(event) => setSecret(event.target.value)} className={field} />
         <Button type="submit" variant="blurple" className={small} disabled={!secret.trim() || busy}>
           {busy ? <Loader2 className="animate-spin" /> : null}

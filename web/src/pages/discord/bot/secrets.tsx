@@ -36,7 +36,7 @@ export function SecretsRow({ bot, asked }: { bot: Bot; asked?: string | undefine
       <div className="grid gap-0.5 text-sm">
         <b className="font-semibold text-dc-strong"><T source={"Secrets"} /></b>
         <span className="text-[13px] text-muted-foreground">
-           <T source={"API keys and tokens for services"} /> {bot.name}  <T source={"calls. Its code reads each as"} /> <code className="font-mono text-foreground">ctx.secrets.NAME</code>  <T source={"and can only send it to those services."} /> </span>
+           <T source={"API keys and tokens for services"} /> {bot.name}  <T source={"calls. Its code reads each as"} /> <code className="font-mono text-foreground">ctx.secrets.NAME</code>  <T source={"and can only send it to those services."} /></span>
       </div>
       {secrets.isError ? (
         <p role="alert" className="text-[13px] text-dc-red-text">
@@ -56,13 +56,13 @@ export function SecretsRow({ bot, asked }: { bot: Bot; asked?: string | undefine
         <div>
           <Button variant="grey" className={small} disabled={!secrets.data || full} title={full ? translateMessage("{value1} has {value2} secrets, the most a bot can have", { value1: bot.name, value2: secrets.data?.max }) : undefined} onClick={() => setEditing({ name: "", fixed: false })}>
             <Plus aria-hidden />
-             <T source={"Add a secret"} /> </Button>
+             <T source={"Add a secret"} /></Button>
         </div>
       )}
       <p className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
         <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
         <span>
-           <T source={"Kept encrypted. Nobody sees a value again: not you, not"} /> <span className="whitespace-nowrap"><T source={"camel-builder"} /></span><T source={", not its code."} /> </span>
+           <T source={"Kept encrypted. Nobody sees a value again: not you, not"} /> <span className="whitespace-nowrap"><T source={"camel-builder"} /></span><T source={", not its code."} /></span>
       </p>
     </div>
   );
@@ -127,7 +127,7 @@ function SecretForm({ bot, name: given, fixed, replacing, onDone }: { bot: Bot; 
     >
       <div className="grid gap-1">
         <label htmlFor={nameId} className="text-xs font-semibold text-muted-foreground uppercase">
-           <T source={"Name"} /> </label>
+           <T source={"Name"} /></label>
         <input
           ref={nameRef}
           id={nameId}
@@ -164,9 +164,9 @@ function SecretForm({ bot, name: given, fixed, replacing, onDone }: { bot: Bot; 
       ) : null}
       <div className="flex items-center gap-2">
         <Button type="submit" variant="blurple" className={small} disabled={!name || !value.trim() || save.isPending}>
-           <T source={"Save"} /> </Button>
+           <T source={"Save"} /></Button>
         <Button type="button" variant="grey" className={small} onClick={onDone}>
-           <T source={"Cancel"} /> </Button>
+           <T source={"Cancel"} /></Button>
       </div>
     </form>
   );

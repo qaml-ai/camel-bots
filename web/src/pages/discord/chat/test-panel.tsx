@@ -221,7 +221,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         {replied && !bot.bindings.length ? (
           <Button variant="blurple" size="sm" onClick={() => setAdding(true)} className="px-2.5">
             <Plug />
-             <T source={"Add to Discord"} /> </Button>
+             <T source={"Add to Discord"} /></Button>
         ) : null}
         <Tooltip>
           <TooltipTrigger asChild>
@@ -233,7 +233,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         </Tooltip>
         <Button asChild variant="grey" size="sm" className="px-2.5">
           <Link to="/bots/$botId" params={{ botId: bot.id }}>
-             <T source={"Dashboard"} /> </Link>
+             <T source={"Dashboard"} /></Link>
         </Button>
       </div>
       <div className="flex h-10 flex-none items-center gap-2 border-b px-3 text-muted-foreground">
@@ -256,7 +256,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
               </span>
             </TooltipTrigger>
             <TooltipContent className="max-w-[260px]">
-               <T source={"AI in tests here (answers, images, voice) is real, and comes out of your daily camel-builder budget, with camel-builder's own work. Tests have used"} /> {costInCredits(budget.data.previewsUsd, locale)}  <T source={"of it today. It resets at midnight UTC."} /> </TooltipContent>
+               <T source={"AI in tests here (answers, images, voice) is real, and comes out of your daily camel-builder budget, with camel-builder's own work. Tests have used"} /> {costInCredits(budget.data.previewsUsd, locale)}  <T source={"of it today. It resets at midnight UTC."} /></TooltipContent>
           </Tooltip>
         ) : null}
         {listens ? (
@@ -280,19 +280,19 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
                 <DropdownMenuLabel className="text-xs text-muted-foreground"><T source={"The server (pick who in the message box)"} /></DropdownMenuLabel>
                 <DropdownMenuItem onSelect={() => void preview.member("join", acting)} className="gap-2.5">
                   <LogIn aria-hidden />
-                  {who === "You" ? translateMessage("You join") : translateMessage("{value1} joins", { value1: who })}  <T source={"the server"} /> </DropdownMenuItem>
+                  {who === "You" ? translateMessage("You join") : translateMessage("{value1} joins", { value1: who })}  <T source={"the server"} /></DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void preview.member("leave", acting)} className="gap-2.5">
                   <LogOut aria-hidden />
-                  {who === "You" ? translateMessage("You leave") : translateMessage("{value1} leaves", { value1: who })}  <T source={"the server"} /> </DropdownMenuItem>
+                  {who === "You" ? translateMessage("You leave") : translateMessage("{value1} leaves", { value1: who })}  <T source={"the server"} /></DropdownMenuItem>
                 <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
               </>
             ) : null}
             <DropdownMenuItem onSelect={() => setLooking(true)} className="gap-2.5">
               <Database aria-hidden />
-               <T source={"Look at test data"} /> </DropdownMenuItem>
+               <T source={"Look at test data"} /></DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void preview.reset()} title={translateMessage("Clear what {value1} saved while you tried it", { value1: bot.name })} className="gap-2.5">
               <RotateCcw aria-hidden />
-               <T source={"Reset test data"} /> </DropdownMenuItem>
+               <T source={"Reset test data"} /></DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -310,7 +310,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
               ) : (
                 translateMessage("Say “{value1}”, or try a command once camel-builder makes one.", { value1: address })
               )}
-              {bot.releasedVersion !== null ? translateMessage(" What it saves here is kept apart from the live bot's.") : ""}  <T source={"camel-builder sees what you try here, and what it tries shows here too."} /> </p>
+              {bot.releasedVersion !== null ? translateMessage(" What it saves here is kept apart from the live bot's.") : ""}  <T source={"camel-builder sees what you try here, and what it tries shows here too."} /></p>
           </div>
           <PreviewNames.Provider value={names}>
             {preview.entries.map((entry) => (

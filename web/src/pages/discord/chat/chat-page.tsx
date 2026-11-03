@@ -67,7 +67,7 @@ function Working({ on, onStop }: { on: boolean; onStop: () => void }) {
           </span>
           <strong className="font-semibold"><T source={"camel-builder"} /></strong>  <T source={"is working…"} /> {/* A finger-sized target on phones. */}
           <button type="button" onClick={onStop} className="ml-1 rounded-sm px-1 text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring max-md:-my-2.5 max-md:min-h-11 max-md:px-3">
-             <T source={"Stop"} /> </button>
+             <T source={"Stop"} /></button>
         </>
       ) : null}
     </div>
@@ -233,7 +233,7 @@ export function ChatPage({ me }: { me: Me }) {
           {panel ? (
             <Button variant="grey" size="sm" aria-label={translateMessage("Try {value1} in its test channel", { value1: panel.name })} onClick={() => setTrying(true)} className="px-2.5 min-[901px]:hidden">
               <BotPicture {...faceOf(panel)} className="size-4 text-[16px]" />
-               <T source={"Try"} /> </Button>
+               <T source={"Try"} /></Button>
           ) : null}
         </header>
         <p aria-live="polite" className="sr-only">
@@ -244,7 +244,7 @@ export function ChatPage({ me }: { me: Me }) {
             {snapshot.hasOlder ? (
               <div className="flex justify-center pt-4">
                 <Button variant="grey" size="sm" onClick={() => void chat?.loadOlder()}>
-                   <T source={"Show earlier messages"} /> </Button>
+                   <T source={"Show earlier messages"} /></Button>
               </div>
             ) : (
               <div className="px-4 pt-4 pb-1">
@@ -254,7 +254,7 @@ export function ChatPage({ me }: { me: Me }) {
                    <T source={"Tell camel-builder what you want a bot to do. It builds and tries the bot, and you publish it when you're happy."} /> {list[0] ? (
                     <>
                       {" "}
-                       <T source={"Mention a bot, like"} /> <span className="rounded-[3px] bg-dc-mention px-0.5 font-medium text-dc-mention-text">@{list[0].name}</span><T source={", to change it."} /> </>
+                       <T source={"Mention a bot, like"} /> <span className="rounded-[3px] bg-dc-mention px-0.5 font-medium text-dc-mention-text">@{list[0].name}</span><T source={", to change it."} /></>
                   ) : null}
                 </p>
               </div>
@@ -284,7 +284,7 @@ export function ChatPage({ me }: { me: Me }) {
             <div role="alert" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-input bg-dc-embed px-3 py-2 text-sm">
               <span className="text-dc-text"><T source={"We couldn't reach camel-builder."} /> {problem}</span>
               <Button variant="grey" size="sm" onClick={retry} className="ml-auto">
-                 <T source={"Try again"} /> </Button>
+                 <T source={"Try again"} /></Button>
             </div>
           ) : null}
           {/* One bar: the bot's LiveBar (a must-do) wins; an announcement waits for it, and for the chat to say which bot it's about. */}

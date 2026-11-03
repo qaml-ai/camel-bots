@@ -62,7 +62,7 @@ export function LookFields({ banner, onBanner, about, onAbout, app, later, field
           </Button>
           {banner ? (
             <Button variant="text-link" className="h-10 px-2 text-[13px]" onClick={() => onBanner(null)}>
-               <T source={"Remove the banner"} /> </Button>
+               <T source={"Remove the banner"} /></Button>
           ) : null}
           <input
             ref={file}

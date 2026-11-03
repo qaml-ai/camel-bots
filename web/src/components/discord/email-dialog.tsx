@@ -32,7 +32,7 @@ export function EmailDialog({ open, onOpenChange, returnFocus }: {
           <YourEmail me={me} />
           <div className={modalFooter}>
             <Button type="button" variant="blurple" onClick={() => onOpenChange(false)}>
-               <T source={"Done"} /> </Button>
+               <T source={"Done"} /></Button>
           </div>
           <ModalClose />
         </DialogContent>

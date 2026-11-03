@@ -52,7 +52,7 @@ export function Timers({ schedules, manifest, onFire }: { schedules: readonly Pr
               </div>
               <Button variant="grey" size="sm" className="h-7 px-2" onClick={() => onFire(row.name)} aria-label={translateMessage("Run {value1} now", { value1: row.name })}>
                 <Play aria-hidden />
-                 <T source={"Run now"} /> </Button>
+                 <T source={"Run now"} /></Button>
             </li>
           ))}
         </ul>

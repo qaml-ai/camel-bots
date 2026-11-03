@@ -50,7 +50,7 @@ export function WebhooksRow({ bot }: { bot: Bot }) {
         </CollapsibleTrigger>
         <CollapsibleContent className="grid gap-3 py-2">
           <p className="text-[13px] text-muted-foreground">
-             <T source={"Paste a URL into the service's webhook settings. Keep them private: anyone with one can send"} /> {bot.name}  <T source={"events."} /> </p>
+             <T source={"Paste a URL into the service's webhook settings. Keep them private: anyone with one can send"} /> {bot.name}  <T source={"events."} /></p>
           {hooks.data.map((hook) => (
             <div key={hook.name} className="grid min-w-0 gap-1.5">
               <label htmlFor={`webhook-${bot.id}-${hook.name}`} className="text-sm font-semibold text-dc-strong">
@@ -59,17 +59,17 @@ export function WebhooksRow({ bot }: { bot: Bot }) {
               <Input id={`webhook-${bot.id}-${hook.name}`} readOnly value={hook.url} className="font-mono text-xs" onFocus={(event) => event.target.select()} />
               <div className="flex flex-wrap gap-2">
                 <Button variant="grey" className={small} onClick={() => void navigator.clipboard.writeText(hook.url).then(() => toast.success(translateText("URL copied")), () => toast.error(translateText("Couldn't copy: select the URL and copy it.")))}>
-                   <T source={"Copy"} /> </Button>
+                   <T source={"Copy"} /></Button>
                 <Button variant="grey" className={small} disabled={test.isPending} onClick={() => test.mutate(hook.name)}>
-                   <T source={"Send test"} /> </Button>
+                   <T source={"Send test"} /></Button>
                 <Button variant="text-link" className={small} disabled={rotate.isPending} onClick={() => setRotating(hook.name)}>
-                   <T source={"Rotate…"} /> </Button>
+                   <T source={"Rotate…"} /></Button>
               </div>
             </div>
           ))}
           <div className="grid gap-1.5">
             <label htmlFor={bodyId} className="text-sm text-dc-strong">
-               <T source={"Test body"} /> </label>
+               <T source={"Test body"} /></label>
             <Textarea id={bodyId} className="font-mono text-xs" value={body} maxLength={4000} onChange={(event) => setBody(event.target.value)} />
             <span className="text-[13px] text-muted-foreground"><T source={"A test has no signature header: code that checks signatures should refuse it."} /></span>
           </div>
@@ -86,7 +86,7 @@ export function WebhooksRow({ bot }: { bot: Bot }) {
               <Button variant="text-link"><T source={"Cancel"} /></Button>
             </AlertDialogCancel>
             <Button variant="danger" disabled={rotate.isPending} onClick={() => rotating && rotate.mutate(rotating)}>
-               <T source={"Rotate URL"} /> </Button>
+               <T source={"Rotate URL"} /></Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

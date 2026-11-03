@@ -60,11 +60,11 @@ export function LiveBar({ bot, bar }: { bot: Bot; bar: LiveBarState }) {
       {bar.action === "publish" ? (
         <Button variant="green" size="sm" className="h-7 px-3" disabled={busy} onClick={() => publish.mutate()}>
           {publish.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Rocket aria-hidden />}
-           <T source={"Publish"} /> </Button>
+           <T source={"Publish"} /></Button>
       ) : (
         <Button variant="blurple" size="sm" className="h-7 px-3" disabled={busy} onClick={() => (bot.app && !bot.app.oneScreenInstall ? pick() : add.mutate())}>
           {add.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Plug aria-hidden />}
-           <T source={"Add to a channel"} /> </Button>
+           <T source={"Add to a channel"} /></Button>
       )}
     </div>
   );

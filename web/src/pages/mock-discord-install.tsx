@@ -28,7 +28,7 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
     <div className="grid min-h-dvh place-items-center bg-[#313338] p-4 text-[#dbdee1]">
       <div className="w-full max-w-sm rounded-lg bg-[#2b2d31] p-6 shadow-2xl">
         <div className="flex items-center gap-2 text-xs text-[#949ba4]">
-          <DiscordIcon className="size-4" />  <T source={"Discord (pretend, mock mode)"} /> </div>
+          <DiscordIcon className="size-4" />  <T source={"Discord (pretend, mock mode)"} /></div>
         <h1 className="mt-4 text-lg font-semibold text-white"><T source={"Add camel bots to"} /> {guild?.name ?? translateMessage("your server")}?</h1>
         <label className="mt-4 block text-xs font-semibold uppercase text-[#b5bac1]">
            <T source={"Add to server"} /> <select aria-label={t("Server")} value={chosen} disabled={!!guildId} onChange={(event) => setChosen(event.target.value)} className="mt-1 w-full rounded bg-[#1e1f22] p-2 text-sm normal-case">
@@ -65,7 +65,7 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
               }
             }}
           >
-             <T source={"Authorize"} /> </Button>
+             <T source={"Authorize"} /></Button>
         </div>
       </div>
     </div>
@@ -83,7 +83,7 @@ export function MockDiscordAppInstall({ appId, name, guildId }: { appId: string;
     <div className="grid min-h-dvh place-items-center bg-[#313338] p-4 text-[#dbdee1]">
       <div className="w-full max-w-sm rounded-lg bg-[#2b2d31] p-6 shadow-2xl">
         <div className="flex items-center gap-2 text-xs text-[#949ba4]">
-          <DiscordIcon className="size-4" />  <T source={"Discord (pretend, mock mode)"} /> </div>
+          <DiscordIcon className="size-4" />  <T source={"Discord (pretend, mock mode)"} /></div>
         {added ? (
           <h1 className="mt-4 text-lg font-semibold text-white">{name}  <T source={"was added to"} /> {guild?.name}<T source={". You can close this tab."} /></h1>
         ) : (
@@ -104,7 +104,7 @@ export function MockDiscordAppInstall({ appId, name, guildId }: { appId: string;
                   window.close();
                 }}
               >
-                 <T source={"Authorize"} /> </Button>
+                 <T source={"Authorize"} /></Button>
             </div>
           </>
         )}

@@ -81,13 +81,13 @@ function Offer({ bot, offer, onLeave }: { bot: Bot; offer: HelloDraft; onLeave: 
     <section aria-labelledby={id} className="mt-4 grid gap-3 rounded-xl border bg-muted/50 p-4 text-left text-sm">
       <div className="grid gap-1">
         <h3 id={id} className="font-semibold text-dc-strong">
-           <T source={"Want"} /> {bot.name}  <T source={"to say hi so your group knows it's there?"} /> </h3>
+           <T source={"Want"} /> {bot.name}  <T source={"to say hi so your group knows it's there?"} /></h3>
         <p className="text-muted-foreground">
            <T source={"It would post this in #"} />{offer.channel.name}.{" "}
           {/* A link in a sentence has no room for a ring: focus underlines it (docs/discord-ui.md). */}
           <Button variant="link" className="h-auto p-0 align-baseline text-sm text-dc-link focus-visible:underline focus-visible:outline-none" onClick={ask}>
-             <T source={"Ask camel-builder"} /> </Button>{" "}
-           <T source={"to change the words or the channel."} /> </p>
+             <T source={"Ask camel-builder"} /></Button>{" "}
+           <T source={"to change the words or the channel."} /></p>
       </div>
       <blockquote className="border-l-4 border-dc-faint py-0.5 pl-3 whitespace-pre-wrap text-dc-text">{offer.text}</blockquote>
       {post.error ? (
@@ -103,7 +103,7 @@ function Offer({ bot, offer, onLeave }: { bot: Bot; offer: HelloDraft; onLeave: 
           {copyFailed ? translateMessage("Select it and copy") : translateMessage("Copy it")}
         </Button>
         <Button variant="grey" size="sm" className="px-3.5" disabled={post.isPending} onClick={notNow}>
-           <T source={"Not now"} /> </Button>
+           <T source={"Not now"} /></Button>
       </div>
     </section>
   );

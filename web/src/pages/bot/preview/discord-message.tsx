@@ -105,7 +105,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onR
           {react ? (
             <DropdownMenu>
               <DropdownMenuTrigger aria-label={translateMessage("React to {value1}'s message", { value1: name })} className={tool}>
-                <SmilePlus aria-hidden className="size-3.5" />  <T source={"React"} /> </DropdownMenuTrigger>
+                <SmilePlus aria-hidden className="size-3.5" />  <T source={"React"} /></DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="flex min-w-0 gap-0.5 p-1">
                 {QUICK_REACTIONS.map((emoji) => (
                   <DropdownMenuItem key={emoji} aria-label={translateMessage("React {value1}", { value1: emoji })} onSelect={() => onReact(entry, emoji, "add")} className="px-1.5 text-lg">
@@ -117,15 +117,15 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onR
           ) : null}
           {reply ? (
             <button type="button" aria-label={translateMessage("Reply to {value1}", { value1: author.name })} onClick={() => onReply(entry)} className={tool}>
-              <Reply aria-hidden className="size-3.5" />  <T source={"Reply"} /> </button>
+              <Reply aria-hidden className="size-3.5" />  <T source={"Reply"} /></button>
           ) : null}
           {own && onEdit ? (
             <button type="button" aria-label={translateMessage("Edit {value1}'s message", { value1: name })} onClick={() => onEdit(entry)} className={tool}>
-              <Pencil aria-hidden className="size-3.5" />  <T source={"Edit"} /> </button>
+              <Pencil aria-hidden className="size-3.5" />  <T source={"Edit"} /></button>
           ) : null}
           {own && onDelete ? (
             <button type="button" aria-label={translateMessage("Delete {value1}'s message", { value1: name })} onClick={() => onDelete(entry)} className={tool}>
-              <Trash2 aria-hidden className="size-3.5" />  <T source={"Delete"} /> </button>
+              <Trash2 aria-hidden className="size-3.5" />  <T source={"Delete"} /></button>
           ) : null}
         </div>
       ) : null}
@@ -160,7 +160,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onR
               <span className="flex gap-0.5" aria-hidden>
                 {[0, 1, 2].map((index) => <span key={index} className="size-1.5 animate-bounce rounded-full bg-dc-muted" style={{ animationDelay: `${index * 120}ms` }} />)}
               </span>
-              {author.name}  <T source={"is thinking…"} /> </div>
+              {author.name}  <T source={"is thinking…"} /></div>
           ) : null}
           {entry.outcome && !entry.outcome.ok ? (
             entry.outcome.reason === "refused" ? <OutcomeRefused outcome={entry.outcome} /> : <OutcomeError outcome={entry.outcome} on={entry.failedOn ?? "that"} onFix={onFix} />
@@ -198,7 +198,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onR
           ) : null}
           {message.ephemeral ? (
             <div className="mt-1 flex items-center gap-1 text-xs text-dc-muted">
-              <Eye className="size-3.5" aria-hidden />  <T source={"Only you can see this"} /> </div>
+              <Eye className="size-3.5" aria-hidden />  <T source={"Only you can see this"} /></div>
           ) : null}
           {entry.streaming ? (
             <span className="mt-0.5 flex gap-0.5" role="status" aria-label={translateMessage("{value1} is still writing", { value1: author.name })}>

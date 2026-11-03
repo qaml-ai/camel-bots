@@ -60,13 +60,13 @@ export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
     return (
       <Page>
         <StepHead title={t("Set up your own Discord app")} focus>
-           <T source={"Using your own Discord app isn't switched on here yet."} /> </StepHead>
+           <T source={"Using your own Discord app isn't switched on here yet."} /></StepHead>
       </Page>
     );
   return (
     <Page>
       <StepHead title={t("Set up your own Discord app")} focus>
-         <T source={"Your bot gets its own @name, picture and About me everywhere in Discord, DMs too, and can chat in a server next to your other bots. About 5 minutes on Discord's developer site; we check each step."} /> </StepHead>
+         <T source={"Your bot gets its own @name, picture and About me everywhere in Discord, DMs too, and can chat in a server next to your other bots. About 5 minutes on Discord's developer site; we check each step."} /></StepHead>
       <ol className="mt-2 grid">
         <SetupStep n={1} state={connected ? "done" : "todo"} title={t("Create an application")}>
           <CreateAppHelp appName={name} />
@@ -83,11 +83,11 @@ export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
                 <AppTag />
               </span>
               <Button variant="text-link" size="sm" className="-mx-1.5 h-auto px-1.5 py-0 text-[13px] text-dc-link" onClick={() => setConnected(null)}>
-                 <T source={"Use a different token"} /> </Button>
+                 <T source={"Use a different token"} /></Button>
             </div>
           ) : connected ? (
             <p aria-busy="true" className="text-sm text-muted-foreground">
-               <T source={"Loading…"} /> </p>
+               <T source={"Loading…"} /></p>
           ) : (
             <>
               {elsewhere ? (
@@ -98,12 +98,12 @@ export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
                       <><T source={"Paste"} /> {elsewhere.name}<T source={"'s token again to connect it."} /></>
                     ) : (
                       <>
-                        {elsewhere.name}<T source={"'s Interactions Endpoint URL points to"} /> <span className="break-all">{elsewhere.url}</span><T source={". Connecting points it at camel bots instead, so its commands come here."} /> </>
+                        {elsewhere.name}<T source={"'s Interactions Endpoint URL points to"} /> <span className="break-all">{elsewhere.url}</span><T source={". Connecting points it at camel bots instead, so its commands come here."} /></>
                     )}
                   </span>
                   {elsewhere.confirmed ? null : (
                     <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => setElsewhere({ ...elsewhere, confirmed: true })}>
-                       <T source={"Connect anyway"} /> </Button>
+                       <T source={"Connect anyway"} /></Button>
                   )}
                 </div>
               ) : null}
@@ -121,7 +121,7 @@ export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
       </ol>
       {live ? (
         <p className="mt-2 text-sm text-muted-foreground">
-           <T source={"Next, tell camel-builder which bot runs on"} /> {live.name}<T source={": a new one, or one of yours moved onto it. Its slash commands become"} /> {live.name}<T source={"'s own."} /> </p>
+           <T source={"Next, tell camel-builder which bot runs on"} /> {live.name}<T source={": a new one, or one of yours moved onto it. Its slash commands become"} /> {live.name}<T source={"'s own."} /></p>
       ) : null}
       <Button asChild variant={live ? "blurple" : "grey"} size="sm" className="mt-1 justify-self-start px-3.5">
         <Link to="/"><T source={"Back to camel-builder"} /></Link>

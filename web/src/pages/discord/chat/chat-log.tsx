@@ -239,7 +239,7 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
           {live && row.agentId && !stopping ? (
             <button type="button" onClick={() => void stop()} aria-label={translateMessage("Stop working on {value1}", { value1: row.bot ?? "this bot" })} className="flex items-center gap-1 rounded-sm text-xs text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
               <Square aria-hidden className="size-3" />
-               <T source={"Stop"} /> </button>
+               <T source={"Stop"} /></button>
           ) : null}
         </div>
         {stopError ? <p className="text-xs text-dc-red-text">{stopError}</p> : null}
@@ -335,7 +335,7 @@ function UserText({ message, mentions, onRetry }: { message: UserChatMessage; me
         <details className="group mt-0.5 text-xs text-muted-foreground">
           <summary className="w-fit cursor-pointer list-none rounded-sm hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-ring">
             <FlaskConical aria-hidden className="mr-1 inline size-3.5 align-[-2px]" />
-             <T source={"camel-builder saw what you tried in the test channel"} /> </summary>
+             <T source={"camel-builder saw what you tried in the test channel"} /></summary>
           <pre className="mt-1 max-w-[640px] overflow-x-auto rounded-md border border-input bg-dc-embed p-2 font-mono text-[12px] leading-snug whitespace-pre-wrap">{news}</pre>
         </details>
       ) : null}
@@ -344,10 +344,10 @@ function UserText({ message, mentions, onRetry }: { message: UserChatMessage; me
            <T source={"Didn't send."} />{message.error?.message ? ` ${message.error.message}` : ""}
           {message.error?.code === "free_ai_used" ? (
             <button type="button" onClick={() => openPaywall("out")} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-               <T source={"Get more AI"} /> </button>
+               <T source={"Get more AI"} /></button>
           ) : null}
           <button type="button" onClick={onRetry} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-             <T source={"Try again"} /> </button>
+             <T source={"Try again"} /></button>
         </p>
       ) : null}
     </>
@@ -362,7 +362,7 @@ function PresentedImage({ part, chat }: { part: FilePart; chat: BuilderChat }) {
     return (
       <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
          <T source={"The image didn't load."} /> <button type="button" onClick={again} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-           <T source={"Try again"} /> </button>
+           <T source={"Try again"} /></button>
       </p>
     );
   const alt = part.caption || "Image from camel-builder";

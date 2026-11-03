@@ -297,12 +297,12 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
         <Resolved tone="muted"><T source={"camel-builder named a bot that isn't in your list, so it's looking again."} /></Resolved>
         <Button variant="grey" size="sm" className="px-3.5" disabled={input?.answering} onClick={() => input && void answer(input, false)}>
-           <T source={"Cancel"} /> </Button>
+           <T source={"Cancel"} /></Button>
         <AnswerError input={input} local={problem} />
       </div>
     ) : (
       <p aria-busy="true" className="mt-1.5 flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground">
-        <Dots />  <T source={"Looking for this bot…"} /> </p>
+        <Dots />  <T source={"Looking for this bot…"} /></p>
     );
 
   // Declined for naming a bot they don't have (above): nothing was asked of them, so no card.
@@ -421,7 +421,7 @@ function TokenCard({ part, chat, bots }: CardProps) {
             <p className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
               <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
               <span>
-                 <T source={"Token saved privately."} /> <span className="whitespace-nowrap"><T source={"camel-builder"} /></span>  <T source={"never saw it. Keep it private: don't reset it again or paste it anywhere else, or Discord turns it off."} /> </span>
+                 <T source={"Token saved privately."} /> <span className="whitespace-nowrap"><T source={"camel-builder"} /></span>  <T source={"never saw it. Keep it private: don't reset it again or paste it anywhere else, or Discord turns it off."} /></span>
             </p>
           </div>
           {picture ? <img src={picture} alt={t("")} className="size-12 rounded-full" /> : null}
@@ -432,7 +432,7 @@ function TokenCard({ part, chat, bots }: CardProps) {
             <AnswerError input={input} local={problem} />
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <Button variant="blurple" size="sm" className="px-3.5" onClick={() => void answer(input!, true)}>
-                 <T source={"Tell camel-builder"} /> </Button>
+                 <T source={"Tell camel-builder"} /></Button>
             </div>
           </>
         ) : null}
@@ -480,7 +480,7 @@ function TokenCard({ part, chat, bots }: CardProps) {
       </Embed>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button variant="grey" size="sm" className="px-3.5" disabled={checking || input.answering} onClick={() => void answer(input, null)}>
-           <T source={"Not now"} /> </Button>
+           <T source={"Not now"} /></Button>
       </div>
       <AnswerError input={input} local={problem} />
     </>
@@ -550,12 +550,12 @@ function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
             setOpened(true);
           }}
         >
-           <T source={"Add to Discord"} /> </Button>
+           <T source={"Add to Discord"} /></Button>
         <Button variant="grey" size="sm" className="px-3.5" disabled={input.answering} onClick={() => void answer(input, null)}>
-           <T source={"Not now"} /> </Button>
+           <T source={"Not now"} /></Button>
         {opened ? (
           <span aria-live="polite" className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
-            <Dots />  <T source={"Waiting for Discord…"} /> </span>
+            <Dots />  <T source={"Waiting for Discord…"} /></span>
         ) : null}
       </div>
     </Embed>
@@ -605,12 +605,12 @@ function BotSecretCard({ part, chat, bots, onMention }: CardProps) {
           }}
         >
           <Lock aria-hidden />
-           <T source={"Add it on its page"} /> </Button>
+           <T source={"Add it on its page"} /></Button>
         <Button variant="grey" size="sm" className="px-3.5" disabled={input.answering} onClick={() => void answer(input, null)}>
-           <T source={"Not now"} /> </Button>
+           <T source={"Not now"} /></Button>
         {opened ? (
           <span aria-live="polite" className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
-            <Dots />  <T source={"Waiting for it…"} /> </span>
+            <Dots />  <T source={"Waiting for it…"} /></span>
         ) : null}
       </div>
     </Embed>
@@ -641,7 +641,7 @@ function HelloCard({ part, chat }: CardProps) {
              <T source={"Posted in"} /> {data.channel ?? translateMessage("its channel")}.{" "}
             {data.url ? (
               <a href={data.url} target="_blank" rel="noreferrer" className="font-medium text-dc-link hover:underline">
-                 <T source={"See it in Discord"} /> </a>
+                 <T source={"See it in Discord"} /></a>
             ) : null}
           </Resolved>
         </div>
@@ -673,13 +673,13 @@ function HelloCard({ part, chat }: CardProps) {
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <Button variant="green" size="sm" className="px-3.5" disabled={busy} onClick={() => (setChoice("post"), void answer(input, { hello: "post" }))}>
           {busy && choice === "post" ? <Dots /> : null}
-           <T source={"Post it"} /> </Button>
+           <T source={"Post it"} /></Button>
         <Button variant="grey" size="sm" className="px-3.5" disabled={busy} onClick={copy}>
           {busy && choice === "copy" ? <Dots /> : null}
           {copyFailed ? translateMessage("Select it and copy") : translateMessage("Copy it")}
         </Button>
         <Button variant="grey" size="sm" className="px-3.5" disabled={busy} onClick={() => void answer(input, null)}>
-           <T source={"Not now"} /> </Button>
+           <T source={"Not now"} /></Button>
       </div>
     </Embed>
   );
@@ -708,7 +708,7 @@ function SecretRequestCard({ part }: CardProps) {
         <p className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
           <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
           <span>
-             <T source={"Kept privately."} /> <span className="whitespace-nowrap"><T source={"camel-builder"} /></span>  <T source={"never saw it."} /> </span>
+             <T source={"Kept privately."} /> <span className="whitespace-nowrap"><T source={"camel-builder"} /></span>  <T source={"never saw it."} /></span>
         </p>
       </Embed>
     );

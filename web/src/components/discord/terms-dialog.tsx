@@ -34,11 +34,11 @@ export function TermsDialog({ next = "use camelBot", changed = false }: { next?:
               <p>
                  <T source={"Please read our"} />{" "}
                 <a href={TERMS_URL} target="_blank" rel="noreferrer" className={link}>
-                   <T source={"Terms of Service"} /> </a>{" "}
+                   <T source={"Terms of Service"} /></a>{" "}
                  <T source={"and"} />{" "}
                 <a href={PRIVACY_URL} target="_blank" rel="noreferrer" className={link}>
-                   <T source={"Privacy Policy"} /> </a>
-                 <T source={". To"} /> {next}<T source={", you need to agree to them."} /> </p>
+                   <T source={"Privacy Policy"} /></a>
+                 <T source={". To"} /> {next}<T source={", you need to agree to them."} /></p>
               {changed ? <p>{TERMS_CHANGES}</p> : null}
             </div>
           </AlertDialogDescription>
@@ -58,9 +58,9 @@ export function TermsDialog({ next = "use camelBot", changed = false }: { next?:
               void signOut();
             }}
           >
-             <T source={"Sign out"} /> </Button>
+             <T source={"Sign out"} /></Button>
           <Button type="button" variant="blurple" disabled={agree.isPending} onClick={() => agree.mutate(TERMS_VERSION)}>
-             <T source={"I agree"} /> </Button>
+             <T source={"I agree"} /></Button>
         </div>
       </AlertDialogContent>
     </AlertDialog>

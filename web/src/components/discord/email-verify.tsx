@@ -119,13 +119,13 @@ export function EmailVerify({ onConfirmed, onCancel }: { onConfirmed: (me: Me) =
           />
           <Button type="button" variant="blurple" disabled={request.isPending} onClick={() => sendCode(address)}>
             {request.isPending ? <Loader2 aria-hidden className="animate-spin" /> : null}
-             <T source={"Send code"} /> </Button>
+             <T source={"Send code"} /></Button>
         </div>
         {problem}
         {onCancel ? (
           <p className="text-[13px]">
             <button type="button" className={linkButton} onClick={onCancel}>
-               <T source={"Cancel"} /> </button>
+               <T source={"Cancel"} /></button>
           </p>
         ) : null}
       </div>
@@ -154,7 +154,7 @@ export function EmailVerify({ onConfirmed, onCancel }: { onConfirmed: (me: Me) =
         />
         <Button type="button" variant="blurple" disabled={confirm.isPending} onClick={confirmCode}>
           {confirm.isPending ? <Loader2 aria-hidden className="animate-spin" /> : null}
-           <T source={"Confirm"} /> </Button>
+           <T source={"Confirm"} /></Button>
       </div>
       {problem}
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">
@@ -162,7 +162,7 @@ export function EmailVerify({ onConfirmed, onCancel }: { onConfirmed: (me: Me) =
           <span className="text-dc-faint tabular-nums"><T source={"Resend in"} /> {countdown(left)}</span>
         ) : (
           <button type="button" className={linkButton} disabled={request.isPending} onClick={() => sendCode(sent.address)}>
-             <T source={"Resend code"} /> </button>
+             <T source={"Resend code"} /></button>
         )}
         <span aria-hidden className="text-dc-faint">
           ·
@@ -178,7 +178,7 @@ export function EmailVerify({ onConfirmed, onCancel }: { onConfirmed: (me: Me) =
             requestAnimationFrame(() => input.current?.select());
           }}
         >
-           <T source={"Use a different email"} /> </button>
+           <T source={"Use a different email"} /></button>
       </p>
     </div>
   );
@@ -217,12 +217,12 @@ export function EmailOnFile({ email, confirmed, onChange, changeRef }: {
             ·
           </span>{" "}
           <button ref={changeRef} type="button" aria-label={t("Change email")} className={linkButton} onClick={onChange}>
-             <T source={"Change"} /> </button>
+             <T source={"Change"} /></button>
         </p>
         {confirmed ? (
           <p role="status" className="mt-1 flex items-center gap-1.5 text-[13px] font-medium text-dc-green-text">
             <CircleCheck aria-hidden className="size-3.5" />
-             <T source={"Email confirmed."} /> </p>
+             <T source={"Email confirmed."} /></p>
         ) : email.source === "discord" ? (
           <p className="mt-0.5 text-xs text-muted-foreground"><T source={"From your Discord account"} /></p>
         ) : null}

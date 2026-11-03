@@ -236,7 +236,7 @@ export function CreateFlow({ me }: { me: Me }) {
     <>
       {back ? (
         <Button variant="grey" className="h-[38px] px-[18px] text-[15px]" disabled={create.isPending} aria-disabled={settling || undefined} onClick={steady(back)}>
-           <T source={"Back"} /> </Button>
+           <T source={"Back"} /></Button>
       ) : (
         <span />
       )}

@@ -75,9 +75,9 @@ export function CreateAppHelp({ appName }: { appName?: string }) {
   return (
     <Clicks>
       <li>
-         <T source={"Open the"} /> <Portal><T source={"Discord Developer Portal"} /></Portal>  <T source={"and sign in with your Discord account."} /> </li>
+         <T source={"Open the"} /> <Portal><T source={"Discord Developer Portal"} /></Portal>  <T source={"and sign in with your Discord account."} /></li>
       <li>
-         <T source={"Click"} /> <b className={strong}><T source={"New Application"} /></b>  <T source={"(top right)."} /> </li>
+         <T source={"Click"} /> <b className={strong}><T source={"New Application"} /></b>  <T source={"(top right)."} /></li>
       <li>
         {appName ? (
           <span className="inline-flex flex-wrap items-center gap-1.5">
@@ -88,7 +88,7 @@ export function CreateAppHelp({ appName }: { appName?: string }) {
         )}
       </li>
       <li>
-         <T source={"Tick the box agreeing to Discord's terms, then click"} /> <b className={strong}><T source={"Create"} /></b><T source={". Discord may ask you to prove you're human."} /> </li>
+         <T source={"Tick the box agreeing to Discord's terms, then click"} /> <b className={strong}><T source={"Create"} /></b><T source={". Discord may ask you to prove you're human."} /></li>
     </Clicks>
   );
 }
@@ -99,14 +99,14 @@ export function TokenHelp() {
     <>
       <Clicks>
         <li>
-           <T source={"Click"} /> <b className={strong}><T source={"Bot"} /></b>  <T source={"in the menu on the left."} /> </li>
+           <T source={"Click"} /> <b className={strong}><T source={"Bot"} /></b>  <T source={"in the menu on the left."} /></li>
         <li>
-           <T source={"Click"} /> <b className={strong}><T source={"Reset Token"} /></b><T source={", then"} /> <b className={strong}><T source={"Yes, do it!"} /></b>  <T source={"(Discord may ask for your password or 2FA code)."} /> </li>
+           <T source={"Click"} /> <b className={strong}><T source={"Reset Token"} /></b><T source={", then"} /> <b className={strong}><T source={"Yes, do it!"} /></b>  <T source={"(Discord may ask for your password or 2FA code)."} /></li>
         <li>
-           <T source={"Click"} /> <b className={strong}><T source={"Copy"} /></b>  <T source={"under the new token. Discord shows it only once."} /> </li>
+           <T source={"Click"} /> <b className={strong}><T source={"Copy"} /></b>  <T source={"under the new token. Discord shows it only once."} /></li>
       </Clicks>
       <p className="text-[13px] text-muted-foreground">
-         <T source={"On that page, leave"} /> <b className="text-foreground"><T source={"Public Bot"} /></b>  <T source={"on and"} /> <b className="text-foreground"><T source={"Requires OAuth2 Code Grant"} /></b>  <T source={"off. Skip the intent switches: we check them for you next."} /> </p>
+         <T source={"On that page, leave"} /> <b className="text-foreground"><T source={"Public Bot"} /></b>  <T source={"on and"} /> <b className="text-foreground"><T source={"Requires OAuth2 Code Grant"} /></b>  <T source={"off. Skip the intent switches: we check them for you next."} /></p>
     </>
   );
 }
@@ -201,14 +201,14 @@ export function AppChecks({ app, codeGrant, reads, invite }: {
       return (
         <Button variant="blurple" size="sm" className="h-7 px-2.5 text-[13px]" disabled={turnOn.isPending} onClick={() => turnOn.mutate(check.action as "message-content" | "server-members")}>
           {busy ? <Loader2 className="animate-spin" /> : null}
-           <T source={"Turn on"} /> </Button>
+           <T source={"Turn on"} /></Button>
       );
     }
     if (check.action === "bot-page")
       return (
         <Button asChild variant="grey" size="sm" className="h-7 px-2.5 text-[13px]">
           <a href={portalPage(app.id)} target="_blank" rel="noreferrer">
-             <T source={"Open Bot page"} /> </a>
+             <T source={"Open Bot page"} /></a>
         </Button>
       );
     if (check.action === "invite") {
@@ -218,7 +218,7 @@ export function AppChecks({ app, codeGrant, reads, invite }: {
           <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-muted-foreground">
             <span data-slot="waiting" className="inline-flex items-center gap-1.5">
               <Loader2 aria-hidden className="size-3 animate-spin" />
-               <T source={"Waiting for Discord…"} /> </span>
+               <T source={"Waiting for Discord…"} /></span>
             {href ? (
               <a href={href} target="_blank" rel="noreferrer" className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
                  <T source={"Try again"} /><span className="sr-only">  <T source={"(opens in a new tab)"} /></span>
@@ -235,7 +235,7 @@ export function AppChecks({ app, codeGrant, reads, invite }: {
         </Button>
       ) : (
         <Button variant="blurple" size="sm" className="h-7 px-2.5 text-[13px]" disabled>
-           <T source={"Add to server"} /> </Button>
+           <T source={"Add to server"} /></Button>
       );
     }
     return null;
@@ -256,11 +256,11 @@ export function AppChecks({ app, codeGrant, reads, invite }: {
               disabled={turnOn.isPending}
               onClick={() => void turnOn.mutateAsync("message-content").then(() => turnOn.mutate("server-members"), () => undefined)}
             >
-               <T source={"Turn both on"} /> </Button>
+               <T source={"Turn both on"} /></Button>
           ) : null}
           <Button variant="text-link" size="sm" className="h-7 gap-1 px-1.5 text-[13px] text-dc-link" disabled={recheck.isPending} onClick={() => recheck.mutate()}>
             <RotateCw aria-hidden className={cn("size-3.5", recheck.isPending && "animate-spin")} />
-             <T source={"Check again"} /> </Button>
+             <T source={"Check again"} /></Button>
         </span>
       </div>
       <ul className="grid divide-y divide-border overflow-hidden rounded-lg border bg-card">

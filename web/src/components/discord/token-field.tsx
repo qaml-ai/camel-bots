@@ -110,7 +110,7 @@ export function TokenField({
     : "";
   const bot = (
     <a href={appId ? `${PORTAL}/${appId}/bot` : PORTAL} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">
-       <T source={"Bot page"} /> </a>
+       <T source={"Bot page"} /></a>
   );
   return (
     <div className={cn("@container grid min-w-0 gap-2 text-left", className)}>
@@ -196,7 +196,7 @@ export function TokenField({
         </div>
         {onCancel ? (
           <Button variant="text-link" size="sm" disabled={busy} onClick={onCancel} className="px-2">
-             <T source={"Cancel"} /> </Button>
+             <T source={"Cancel"} /></Button>
         ) : null}
       </div>
       <p id={statusId} aria-live="polite" className={cn("text-sm text-muted-foreground empty:hidden", problem && "text-dc-red-text")}>
@@ -224,22 +224,22 @@ export function TokenField({
                 <a href={PORTAL} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">
                    <T source={"Discord Developer Portal"} /> <ExternalLink className="ml-0.5 inline size-3 align-[-1px]" />
                 </a>{" "}
-                 <T source={"and pick your app."} /> </li>
+                 <T source={"and pick your app."} /></li>
               <li>
                  <T source={"Click"} /> <strong><T source={"Bot"} /></strong>  <T source={"in the side menu, then"} /> <strong><T source={"Reset Token"} /></strong>.
               </li>
               <li>
-                 <T source={"Click"} /> <strong><T source={"Copy"} /></strong><T source={", then paste it above."} /> </li>
+                 <T source={"Click"} /> <strong><T source={"Copy"} /></strong><T source={", then paste it above."} /></li>
             </ol>
             <p className="text-[13px] text-muted-foreground">
-               <T source={"Discord shows each token only once, so Reset Token makes a new one and the old one stops working. It may ask for your password first."} /> </p>
+               <T source={"Discord shows each token only once, so Reset Token makes a new one and the old one stops working. It may ask for your password first."} /></p>
           </CollapsibleContent>
         </Collapsible>
       )}
       <p className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
         <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
         <span>
-           <T source={"Goes straight to Camel, not into the chat."} /> <span className="whitespace-nowrap"><T source={"camel-builder"} /></span>  <T source={"never sees it."} /> </span>
+           <T source={"Goes straight to Camel, not into the chat."} /> <span className="whitespace-nowrap"><T source={"camel-builder"} /></span>  <T source={"never sees it."} /></span>
       </p>
     </div>
   );

@@ -231,7 +231,7 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
       {tooLong ? (
         // Said once as it gets too long, not again with each key: only the count changes.
         <p id={`${list}-long`} className="mt-1 text-sm text-dc-red-text">
-          <span role="alert"><T source={"That's too long to send."} /></span> {number(value.length)}  <T source={"of"} /> {number(MAX_MESSAGE)}  <T source={"characters."} /> </p>
+          <span role="alert"><T source={"That's too long to send."} /></span> {number(value.length)}  <T source={"of"} /> {number(MAX_MESSAGE)}  <T source={"characters."} /></p>
       ) : null}
     </div>
   );

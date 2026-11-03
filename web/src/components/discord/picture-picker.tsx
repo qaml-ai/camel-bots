@@ -55,7 +55,7 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
           <>
             <Button variant="grey" className="h-10 gap-1.5 rounded-full px-4 text-[13px]" onClick={() => file.current?.click()}>
               <ImagePlus className="size-4" />
-               <T source={"Upload a picture"} /> </Button>
+               <T source={"Upload a picture"} /></Button>
             <input
               ref={file}
               type="file"
@@ -115,7 +115,7 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
         {value ? (
           <>
             <span id={`${id}-background`} className="mr-1 text-[13px] text-muted-foreground">
-               <T source={"Background"} /> </span>
+               <T source={"Background"} /></span>
             <div role="radiogroup" aria-labelledby={`${id}-background`} className="flex flex-wrap items-center gap-2">
               {PICTURE_PALETTE.map(({ color, name }) => {
                 const taken = color !== value.color && used.includes(pictureKey(value.emoji, color));

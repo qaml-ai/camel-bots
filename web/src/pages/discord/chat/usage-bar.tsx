@@ -15,7 +15,7 @@ export function UsageBar({ level, left }: { level: "low" | "out"; left: number }
     <div role="status" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-input bg-dc-embed px-3 py-1.5 text-sm">
       <span className="min-w-0 flex-1 text-dc-text">{usageBarText(level, left)}</span>
       <Button variant="blurple" size="sm" className="h-7 px-3" onClick={() => openPaywall(level)}>
-         <T source={"Get more AI"} /> </Button>
+         <T source={"Get more AI"} /></Button>
       {level === "low" ? (
         <Button variant="ghost" size="icon-sm" aria-label={t("Dismiss")} title={t("Dismiss")} className="-mr-1.5 size-7" onClick={() => closeLowBar()}>
           <X />

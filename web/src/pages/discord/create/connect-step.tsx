@@ -107,7 +107,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
     return (
       <>
         <StepHead title={t("Connect your Discord app")} focus>
-           <T source={"Using your own Discord app isn't switched on here yet."} /> </StepHead>
+           <T source={"Using your own Discord app isn't switched on here yet."} /></StepHead>
         <CamelInstead onCamel={onCamel} />
       </>
     );
@@ -118,7 +118,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
       </StepHead>
       {full && !found ? (
         <Notice tone="warn">
-           <T source={"You've connected"} /> {MAX_APPS}  <T source={"Discord apps, the most one account can have."} /> {free.length ? translateMessage("Use one you connected before, or") : translateMessage("Use")}  <T source={"Camel's app instead. A new token for one of yours that needs it works too. To free one up, open a bot's Settings and click Change next to its Discord app."} /> </Notice>
+           <T source={"You've connected"} /> {MAX_APPS}  <T source={"Discord apps, the most one account can have."} /> {free.length ? translateMessage("Use one you connected before, or") : translateMessage("Use")}  <T source={"Camel's app instead. A new token for one of yours that needs it works too. To free one up, open a bot's Settings and click Change next to its Discord app."} /></Notice>
       ) : null}
       {!found && free.length > 0 ? (
         <div role="group" aria-label={t("Apps you connected before")} className="flex flex-wrap items-center gap-2 text-sm">
@@ -158,7 +158,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
                     action={
                       elsewhere.confirmed ? null : (
                         <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => setElsewhere({ ...elsewhere, confirmed: true })}>
-                           <T source={"Connect anyway"} /> </Button>
+                           <T source={"Connect anyway"} /></Button>
                       )
                     }
                   >
@@ -166,7 +166,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
                       <><T source={"Paste"} /> {elsewhere.name}<T source={"'s token again to connect it."} /></>
                     ) : (
                       <>
-                        {elsewhere.name}<T source={"'s Interactions Endpoint URL points to"} /> <span className="break-all">{elsewhere.url}</span><T source={". Connecting points it at Camel instead, so its commands come here."} /> </>
+                        {elsewhere.name}<T source={"'s Interactions Endpoint URL points to"} /> <span className="break-all">{elsewhere.url}</span><T source={". Connecting points it at Camel instead, so its commands come here."} /></>
                     )}
                   </Notice>
                 ) : null}
@@ -175,7 +175,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
                   <p className="text-xs text-muted-foreground">
                      <T source={"Mock mode:"} />{" "}
                     <button type="button" className="text-dc-link hover:underline" onClick={() => void connect(SAMPLE_TOKEN).catch((error: unknown) => toast.error(errorText(error)))}>
-                       <T source={"use a sample token"} /> </button>
+                       <T source={"use a sample token"} /></button>
                   </p>
                 ) : null}
               </>
@@ -191,7 +191,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
 /** Padding with a matching negative margin: room for the focus ring, while the words stay where they were. */
 const CamelInstead = ({ onCamel }: { onCamel: () => void }) => (
   <Button variant="text-link" className="mt-1 -mx-1.5 h-auto justify-self-start px-1.5 py-0 text-sm text-dc-link" onClick={onCamel}>
-     <T source={"Use Camel's app instead"} /> </Button>
+     <T source={"Use Camel's app instead"} /></Button>
 );
 
 /** The app that was found: its picture and name, and only what applies (Code Grant, Message Content). */
@@ -237,16 +237,16 @@ function Found({ found, reads, onClear }: { found: FoundApp; reads: boolean; onC
       </div>
       {before ? null : (
         <Notice tone="warn">
-          <strong className="text-dc-strong"><T source={"Keep this token private."} /></strong>  <T source={"Don't click Reset Token again or paste it anywhere else (a Discord message, GitHub, a chat): Discord then turns it off and"} /> {app.name}  <T source={"goes offline."} /> </Notice>
+          <strong className="text-dc-strong"><T source={"Keep this token private."} /></strong>  <T source={"Don't click Reset Token again or paste it anywhere else (a Discord message, GitHub, a chat): Discord then turns it off and"} /> {app.name}  <T source={"goes offline."} /></Notice>
       )}
       {codeGrant ? (
         <p className="text-sm text-foreground">
           <strong className="text-dc-strong"><T source={"Requires OAuth2 Code Grant"} /></strong>  <T source={"is on, so adding"} /> {app.name}  <T source={"to a server won't work. Switch it off on its"} />{" "}
           <a href={app.portalUrl} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">
-             <T source={"Bot page"} /> </a>
+             <T source={"Bot page"} /></a>
            <T source={", then"} />{" "}
           <button type="button" onClick={onClear} className="text-dc-link hover:underline">
-             <T source={"paste its token again"} /> </button>
+             <T source={"paste its token again"} /></button>
           .
         </p>
       ) : null}

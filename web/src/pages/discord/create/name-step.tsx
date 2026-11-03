@@ -124,7 +124,7 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
           <span className="grid gap-0.5">
             <span className="font-semibold text-dc-strong"><T source={"Use this name and picture in Discord"} /></span>
             <span className="text-[13px] text-muted-foreground">
-               <T source={"In its servers, camelBot replies as"} /> {slugName(shown) || translateMessage("your bot")}<T source={", with its picture."} /> </span>
+               <T source={"In its servers, camelBot replies as"} /> {slugName(shown) || translateMessage("your bot")}<T source={", with its picture."} /></span>
           </span>
         </label>
         {/* A banner and an About me are part of that look: without it, camelBot's own show. */}

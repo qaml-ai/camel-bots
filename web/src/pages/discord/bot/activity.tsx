@@ -80,7 +80,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
               {!showing && (hidden || showIgnored) ? (
                 <label htmlFor={switchId} className="ml-auto flex items-center gap-2 text-[13px] text-muted-foreground">
                   <Switch id={switchId} checked={showIgnored} onCheckedChange={setShowIgnored} className="data-[state=checked]:bg-brand" />
-                   <T source={"Show what it didn't respond to"} /> </label>
+                   <T source={"Show what it didn't respond to"} /></label>
               ) : null}
             </div>
           ) : null}
@@ -166,9 +166,9 @@ function Row({ bot, event, open, onOpen, onFix }: { bot: Bot; event: Activity; o
           <>
             <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
               <Button variant="grey" className={small} onClick={onFix}>
-                 <T source={"Ask camel-builder to fix"} /> </Button>
+                 <T source={"Ask camel-builder to fix"} /></Button>
               <button type="button" aria-expanded={open} aria-controls={open ? details : undefined} onClick={onOpen} className="rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-                 <T source={"Details"} /> </button>
+                 <T source={"Details"} /></button>
             </div>
             {open ? <Details id={details} bot={bot} event={event} /> : null}
           </>

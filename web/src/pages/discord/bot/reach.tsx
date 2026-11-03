@@ -58,7 +58,7 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
           </a>
         </Button>
         <Button variant="grey" className={small} disabled={reach.isFetching} onClick={() => void reach.refetch()}>
-           <T source={"Check again"} /> </Button>
+           <T source={"Check again"} /></Button>
       </Notice>
     );
   }
@@ -75,7 +75,7 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
         }
       >
         <Button variant="grey" className={small} disabled={reach.isFetching} onClick={() => void reach.refetch()}>
-           <T source={"Check again"} /> </Button>
+           <T source={"Check again"} /></Button>
       </Notice>
     );
   }
@@ -95,7 +95,7 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
       text={translateMessage("{value1} can only read messages that mention it, reply to it, or are DMs. Discord's Message Content setting lets it read every message in its channels.", { value1: own.name })}
     >
       <Button variant="grey" className={small} disabled={content.isPending} onClick={() => content.mutate()}>
-         <T source={"Turn it on"} /> </Button>
+         <T source={"Turn it on"} /></Button>
     </Notice>
   );
 }

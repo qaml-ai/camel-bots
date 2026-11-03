@@ -54,7 +54,7 @@ export function StartFromIdea({ idea }: { idea: string }) {
     <main className="grid min-h-dvh place-items-center p-6" aria-busy="true">
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="size-4 animate-spin" />
-         <T source={"Making your bot…"} /> </p>
+         <T source={"Making your bot…"} /></p>
     </main>
   );
 }

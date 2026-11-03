@@ -58,13 +58,13 @@ function LabelForm({ bot, version, onDone }: { bot: Bot; version: Version; onDon
         className="h-7 w-28 font-mono text-[13px]"
       />
       <Button type="submit" variant="blurple" className={small} disabled={label.isPending || !!problem || trimmed === (version.label ?? "")}>
-         <T source={"Save"} /> </Button>
+         <T source={"Save"} /></Button>
       {version.label ? (
         <Button type="button" variant="grey" className={small} disabled={label.isPending} onClick={() => save(null)}>
-           <T source={"Remove"} /> </Button>
+           <T source={"Remove"} /></Button>
       ) : null}
       <Button type="button" variant="text-link" className={small} onClick={onDone}>
-         <T source={"Cancel"} /> </Button>
+         <T source={"Cancel"} /></Button>
       <span id={id} role={problem || label.isError ? "alert" : undefined} className={cn("basis-full text-right text-[13px]", problem || label.isError ? "text-dc-red-text" : "text-muted-foreground")}>
         {problem ?? (label.isError ? errorText(label.error) : translateMessage("A name shown beside its number, like 1.1 or 2.0."))}
       </span>
@@ -95,14 +95,14 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
   if (!list.length)
     return (
       <p className="rounded-xl border border-dashed border-input p-8 text-center text-sm text-muted-foreground">
-         <T source={"No versions yet. Each time you publish, a version is saved here, so you can always go back."} /> </p>
+         <T source={"No versions yet. Each time you publish, a version is saved here, so you can always go back."} /></p>
     );
   const action = (version: Version) => {
     if (live === null || version.version === live) return null;
     if (notPublished(version, live))
       return (
         <Button variant="blurple" className={small} disabled={release.isPending} onClick={() => release.mutate({ version: version.version })}>
-           <T source={"Publish"} /> </Button>
+           <T source={"Publish"} /></Button>
       );
     if (!version.hasSources) return null;
     if (confirming === version.version)
@@ -121,7 +121,7 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
               rollback.mutate(version.version);
             }}
           >
-             <T source={"Roll back"} /> </Button>
+             <T source={"Roll back"} /></Button>
           <Button
             ref={focus.safe}
             variant="text-link"
@@ -132,12 +132,12 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
               setConfirming(null);
             }}
           >
-             <T source={"Cancel"} /> </Button>
+             <T source={"Cancel"} /></Button>
         </span>
       );
     return (
       <Button ref={focus.asker} variant="grey" className={small} onClick={() => setConfirming(version.version)}>
-         <T source={"Roll back"} /> </Button>
+         <T source={"Roll back"} /></Button>
     );
   };
   return (

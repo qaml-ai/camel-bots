@@ -75,7 +75,7 @@ export function AccountMenu({ me }: { me: Me }) {
               ) : null}
               <DropdownMenuItem onSelect={() => openPaywall("menu", avatar.current)} className="gap-2.5">
                 <Coins />
-                 <T source={"Buy credits"} /> </DropdownMenuItem>
+                 <T source={"Buy credits"} /></DropdownMenuItem>
             </>
           ) : null}
           {referrals?.enabled || me.rewards ? <DropdownMenuItem asChild className="gap-2.5"><Link to="/free-credits"><Gift />{referralCopy.menu}</Link></DropdownMenuItem> : null}
@@ -125,14 +125,14 @@ export function AccountMenu({ me }: { me: Me }) {
           <DropdownMenuItem asChild className="gap-2.5">
             <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer">
               <LifeBuoy />
-               <T source={"Get help in our Discord"} /> </a>
+               <T source={"Get help in our Discord"} /></a>
           </DropdownMenuItem>
           {/* The team's dashboard: only for the team (OPS_MCP_USERS), and nowhere else in the app. */}
           {me.ops ? (
             <DropdownMenuItem asChild className="gap-2.5">
               <Link to="/ops">
                 <ChartColumn />
-                 <T source={"Team dashboard"} /> </Link>
+                 <T source={"Team dashboard"} /></Link>
             </DropdownMenuItem>
           ) : null}
           <DropdownMenuItem
@@ -144,16 +144,16 @@ export function AccountMenu({ me }: { me: Me }) {
             className="gap-2.5"
           >
             <LogOut />
-             <T source={"Sign out"} /> </DropdownMenuItem>
+             <T source={"Sign out"} /></DropdownMenuItem>
           <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
           <div className="flex gap-1 px-0.5">
             <DropdownMenuItem asChild className="px-1.5 py-1 text-xs text-muted-foreground">
               <a href={PRIVACY_URL} target="_blank" rel="noreferrer">
-                 <T source={"Privacy"} /> </a>
+                 <T source={"Privacy"} /></a>
             </DropdownMenuItem>
             <DropdownMenuItem asChild className="px-1.5 py-1 text-xs text-muted-foreground">
               <a href={TERMS_URL} target="_blank" rel="noreferrer">
-                 <T source={"Terms"} /> </a>
+                 <T source={"Terms"} /></a>
             </DropdownMenuItem>
           </div>
         </DropdownMenuContent>

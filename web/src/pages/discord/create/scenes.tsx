@@ -118,7 +118,7 @@ function Typing({ who }: { who: string }) {
           <i key={delay} className="size-[5px] animate-pulse rounded-full bg-foreground" style={{ animationDelay: `${delay}ms` }} />
         ))}
       </span>
-      <strong className="text-foreground">{who}</strong>  <T source={"is typing…"} /> </div>
+      <strong className="text-foreground">{who}</strong>  <T source={"is typing…"} /></div>
   );
 }
 
@@ -370,7 +370,7 @@ function Dms(props: SceneProps) {
     <>
       <Log>
         <SceneMessage face={who.face} name={who.name} app>
-           <T source={"👋 Hi"} /> {me.name}<T source={"! Ask me anything."} /> </SceneMessage>
+           <T source={"👋 Hi"} /> {me.name}<T source={"! Ask me anything."} /></SceneMessage>
         {t >= sent ? (
           <SceneMessage enter face={<UserFace me={me} className="size-7 text-[28px]" />} name={me.name}>
             {word}

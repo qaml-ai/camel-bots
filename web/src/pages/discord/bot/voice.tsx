@@ -90,7 +90,7 @@ export function VoiceRow({ bot }: { bot: Bot }) {
       <div className="grid min-w-0 gap-0.5 text-sm">
         <b className="font-semibold text-dc-strong"><T source={"Voice"} /></b>
         <span className="text-[13px] text-muted-foreground">
-           <T source={"How it sounds when it talks in voice calls:"} /> {current.name}, {current.description.toLowerCase()}<T source={". Press play to hear one; pick one to use it. Its code can still ask for another."} /> </span>
+           <T source={"How it sounds when it talks in voice calls:"} /> {current.name}, {current.description.toLowerCase()}<T source={". Press play to hear one; pick one to use it. Its code can still ask for another."} /></span>
       </div>
       <div role="radiogroup" aria-label={translateMessage("{value1}'s voice", { value1: bot.name })} className="grid gap-2 sm:grid-cols-2">
         {BOT_VOICES.map((voice) => {
@@ -133,7 +133,7 @@ export function VoiceRow({ bot }: { bot: Bot }) {
       </div>
       <div className="grid gap-1">
         <label htmlFor={lineId} className="text-[13px] text-muted-foreground">
-           <T source={"What the preview says (optional)"} /> </label>
+           <T source={"What the preview says (optional)"} /></label>
         <div className="flex items-center gap-2">
           <input
             id={lineId}

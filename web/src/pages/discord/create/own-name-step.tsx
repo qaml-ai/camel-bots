@@ -120,11 +120,11 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, banner, onB
           ) : null}
           {tooSoon.picture && picture ? (
             <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => onPicture(null)}>
-               <T source={"Keep the current picture"} /> </Button>
+               <T source={"Keep the current picture"} /></Button>
           ) : null}
           {tooSoon.banner && banner !== undefined ? (
             <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => onBanner(undefined)}>
-               <T source={"Keep the current banner"} /> </Button>
+               <T source={"Keep the current banner"} /></Button>
           ) : null}
         </div>
       ) : null}

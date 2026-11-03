@@ -211,7 +211,7 @@ function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
                   <span aria-hidden className="grid size-[22px] flex-none place-items-center rounded-full bg-secondary text-[13px] leading-none text-muted-foreground">
                     –
                   </span>
-                   <T source={"Not about a specific bot"} /> </SelectItem>
+                   <T source={"Not about a specific bot"} /></SelectItem>
               </SelectContent>
             </Select>
           </Field>
@@ -257,10 +257,10 @@ function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
         ) : null}
         <div className={modalFooter}>
           <Button type="button" variant="text-link" className="px-3" onClick={onCancel}>
-             <T source={"Cancel"} /> </Button>
+             <T source={"Cancel"} /></Button>
           <Button type="submit" variant="blurple" disabled={sending}>
             {sending ? <Loader2 aria-hidden className="animate-spin" /> : null}
-             <T source={"Send request"} /> </Button>
+             <T source={"Send request"} /></Button>
         </div>
       </form>
     </>
@@ -320,7 +320,7 @@ function ReplyHow({ me }: { me: Me }) {
   return (
     <div role="group" aria-labelledby={id} className="grid min-w-0 gap-1.5">
       <p id={id} className="text-sm leading-[1.2] font-medium">
-         <T source={"How we'll reply"} /> </p>
+         <T source={"How we'll reply"} /></p>
       {state === "adding" ? (
         <EmailVerify
           onConfirmed={() => {
@@ -354,17 +354,17 @@ function NoEmail({ onAdd, addRef }: { onAdd: () => void; addRef: RefObject<HTMLB
         <Info aria-hidden className="mt-px size-[18px] flex-none text-dc-blurple-text" />
         <div className="min-w-0">
           <p>
-            <strong className="font-semibold text-dc-strong"><T source={"Want a reply by email?"} /></strong>  <T source={"Add and confirm an email before you send."} /> </p>
+            <strong className="font-semibold text-dc-strong"><T source={"Want a reply by email?"} /></strong>  <T source={"Add and confirm an email before you send."} /></p>
           <p className="mt-1 text-[13px] text-muted-foreground">
              <T source={"Otherwise we'll answer in your camel-builder chat, and you can always find us in the"} />{" "}
             <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer" className={linkButton}>
-               <T source={"camelAI Discord"} /> </a>
+               <T source={"camelAI Discord"} /></a>
             .
           </p>
         </div>
       </div>
       <Button ref={addRef} type="button" variant="grey" size="sm" className="ml-7 justify-self-start" onClick={onAdd}>
-         <T source={"Add email"} /> </Button>
+         <T source={"Add email"} /></Button>
     </div>
   );
 }
@@ -398,7 +398,7 @@ function Sent({ me, sent, onDone }: { me: Me; sent: HelpSent; onDone: () => void
         />
         <div className={modalFooter}>
           <Button type="button" variant="blurple" onClick={onDone}>
-             <T source={"Done"} /> </Button>
+             <T source={"Done"} /></Button>
         </div>
       </>
     );
@@ -414,7 +414,7 @@ function Sent({ me, sent, onDone }: { me: Me; sent: HelpSent; onDone: () => void
         <DialogDescription asChild>
           {sent.replyEmail ? (
             <p className="max-w-[390px] text-sm text-foreground">
-               <T source={"We emailed a copy to"} /> <strong className="font-semibold wrap-anywhere text-dc-strong">{sent.replyEmail}</strong><T source={". We usually reply within a few hours on business days. Reply to that email to add anything."} /> </p>
+               <T source={"We emailed a copy to"} /> <strong className="font-semibold wrap-anywhere text-dc-strong">{sent.replyEmail}</strong><T source={". We usually reply within a few hours on business days. Reply to that email to add anything."} /></p>
           ) : (
             <p className="max-w-[390px] text-sm text-foreground">
                <T source={"The team has it. You don't have an email on your account, so we'll reply in your"} /> <strong className="font-semibold text-dc-strong"><T source={"camel-builder chat"} /></strong><T source={". For the fastest help, join the"} /> <strong className="font-semibold text-dc-strong"><T source={"camelAI Discord"} /></strong>  <T source={"and mention request ID"} /> {id}.
@@ -427,10 +427,10 @@ function Sent({ me, sent, onDone }: { me: Me; sent: HelpSent; onDone: () => void
       <div className={cn(modalFooter, !sent.replyEmail && "justify-between")}>
         {sent.replyEmail ? null : (
           <button ref={link} type="button" className={cn(linkButton, "text-sm")} onClick={() => setAdding(true)}>
-             <T source={"Add an email for next time"} /> </button>
+             <T source={"Add an email for next time"} /></button>
         )}
         <Button type="button" variant="blurple" onClick={onDone}>
-           <T source={"Done"} /> </Button>
+           <T source={"Done"} /></Button>
       </div>
     </>
   );

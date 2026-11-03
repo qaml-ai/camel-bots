@@ -16,7 +16,7 @@ export function InviteCard({ className }: { className?: string }) {
   return (
     <section aria-labelledby={id} className={cn("rounded-md border bg-card px-3.5 pt-3 pb-3.5 text-left", className)}>
       <h3 id={id} className="mb-2.5 text-[11.5px] font-bold tracking-[0.02em] text-muted-foreground uppercase">
-         <T source={"Join the camelAI server"} /> </h3>
+         <T source={"Join the camelAI server"} /></h3>
       <div className="flex items-center gap-3">
         <span aria-hidden className="grid size-[46px] flex-none place-items-center overflow-hidden rounded-[15px] bg-brand text-white">
           <CamelMark className="size-[46px]" />
@@ -27,7 +27,7 @@ export function InviteCard({ className }: { className?: string }) {
         </div>
         <Button asChild variant="green" className="flex-none">
           <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer" aria-label={t("Join the camelAI Discord")}>
-             <T source={"Join"} /> </a>
+             <T source={"Join"} /></a>
         </Button>
       </div>
     </section>

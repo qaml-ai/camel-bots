@@ -86,7 +86,7 @@ export function SignedOut({ notice, front = false }: { notice?: string; front?: 
       <p className="mt-2 text-[13px] text-muted-foreground">
         {t("Questions? Join our")} {" "}
         <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer" className="text-dc-link hover:underline focus-visible:underline focus-visible:outline-none">
-           <T source={"camelAI Discord"} /> </a>
+           <T source={"camelAI Discord"} /></a>
         .
       </p>
     </main>

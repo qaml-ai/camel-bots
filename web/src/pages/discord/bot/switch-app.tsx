@@ -312,7 +312,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
     body = (
       <>
         <div ref={lead} tabIndex={-1} className="text-sm outline-none">
-           <T source={"Which Discord app should"} /> {bot.name}  <T source={"use?"} /> </div>
+           <T source={"Which Discord app should"} /> {bot.name}  <T source={"use?"} /></div>
         <div ref={group} role="radiogroup" aria-label={t("Discord app")} className="grid gap-2">
           {rows.map((row) => {
             const on = choice === row.id;
@@ -372,11 +372,11 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                 {unused && confirming === unused.id ? (
                   <div role="group" aria-label={translateMessage("Disconnect {value1}?", { value1: unused.name })} className="grid gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
                     <p id={question}>
-                      <strong className="text-dc-strong"><T source={"Disconnect"} /> {unused.name}  <T source={"from Camel?"} /></strong>  <T source={"Its commands are cleared. You can connect it again with its token."} /> </p>
+                      <strong className="text-dc-strong"><T source={"Disconnect"} /> {unused.name}  <T source={"from Camel?"} /></strong>  <T source={"Its commands are cleared. You can connect it again with its token."} /></p>
                     {disconnect.isError ? <p role="alert" className="text-[13px] text-dc-red-text">{errorText(disconnect.error)}</p> : null}
                     <div className="flex flex-wrap gap-2">
                       <Button variant="danger" className={small} disabled={disconnect.isPending} onClick={() => disconnect.mutate(unused)}>
-                         <T source={"Disconnect"} /> </Button>
+                         <T source={"Disconnect"} /></Button>
                       <Button
                         ref={confirmFocus.safe}
                         variant="text-link"
@@ -388,7 +388,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                           setConfirming(null);
                         }}
                       >
-                         <T source={"Keep it"} /> </Button>
+                         <T source={"Keep it"} /></Button>
                     </div>
                   </div>
                 ) : null}
@@ -399,12 +399,12 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         {apps.isPending && !retryingApps ? (
           <p className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
             <Loader2 aria-hidden className="size-3 animate-spin" />
-             <T source={"Loading your apps…"} /> </p>
+             <T source={"Loading your apps…"} /></p>
         ) : null}
         {appsFailed ? (
           <div className="flex flex-wrap items-center gap-2.5 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2 text-[13px]">
             <p role="alert" className="min-w-[180px] flex-1 text-dc-red-text">
-               <T source={"Your Discord apps didn't load."} /> </p>
+               <T source={"Your Discord apps didn't load."} /></p>
             <Button variant="grey" className={cn(small, "aria-disabled:opacity-60")} aria-disabled={retryingApps || undefined} onClick={() => !retryingApps && void retryApps()}>
               {retryingApps ? translateMessage("Trying again…") : translateMessage("Try again")}
             </Button>
@@ -415,7 +415,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
     footer = (
       <>
         <Button variant="text-link" size="sm" disabled={!!confirming} onClick={onClose}>
-           <T source={"Cancel"} /> </Button>
+           <T source={"Cancel"} /></Button>
         <Button
           variant="blurple"
           size="sm"
@@ -423,7 +423,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           disabled={!!confirming || choice === current || choice === NEW || !pickable.includes(choice) || (!!picked && picked.status !== "ready")}
           onClick={toConfirm}
         >
-           <T source={"Continue"} /> </Button>
+           <T source={"Continue"} /></Button>
       </>
     );
   } else if (step === "confirm") {
@@ -445,10 +445,10 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             <li>
               {stands ? (
                 <>
-                  {was.name}  <T source={"is now called"} /> <strong className="text-dc-strong">{plan.name}</strong><T source={", after its Discord app's name. It follows the app's name from now on."} /> </>
+                  {was.name}  <T source={"is now called"} /> <strong className="text-dc-strong">{plan.name}</strong><T source={", after its Discord app's name. It follows the app's name from now on."} /></>
               ) : (
                 <>
-                  {was.name}  <T source={"will be renamed"} /> <strong className="text-dc-strong">{plan.name}</strong><T source={", after its Discord app's name. It follows the app's name from then on."} /> </>
+                  {was.name}  <T source={"will be renamed"} /> <strong className="text-dc-strong">{plan.name}</strong><T source={", after its Discord app's name. It follows the app's name from then on."} /></>
               )}
               {target ? (
                 <>
@@ -460,7 +460,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                       (<code className="font-mono text-[13px] text-dc-strong">{back}</code>)
                     </>
                   ) : null}{" "}
-                   <T source={"unless you rename it in Settings."} /> </>
+                   <T source={"unless you rename it in Settings."} /></>
               ) : null}
             </li>
           ) : null}
@@ -488,7 +488,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         {/* Once it has moved, there's no going back a step: leave it for now, or try the rest again. */}
         {stands ? (
           <Button key="later" variant="text-link" size="sm" disabled={move.isPending} onClick={onClose}>
-             <T source={"Not now"} /> </Button>
+             <T source={"Not now"} /></Button>
         ) : (
           <Button
             key="back"
@@ -501,7 +501,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
               setStep("app");
             }}
           >
-             <T source={"Back"} /> </Button>
+             <T source={"Back"} /></Button>
         )}
         {/* Stays focusable while it works (so the focus isn't lost), and says so. */}
         <Button key="go" variant="blurple" size="sm" className="px-3.5 aria-disabled:opacity-70" aria-disabled={move.isPending || undefined} onClick={() => !move.isPending && move.mutate()}>
@@ -543,7 +543,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
     );
     footer = (
       <Button variant="blurple" size="sm" className="px-3.5" onClick={onClose}>
-         <T source={"Done"} /> </Button>
+         <T source={"Done"} /></Button>
     );
   }
 
@@ -681,12 +681,12 @@ function ServersToAdd({ bot }: { bot: Bot }) {
               {server.added ? (
                 <span className="inline-flex items-center gap-1 text-[13px] font-medium text-success">
                   <Check aria-hidden className="size-3.5" />
-                   <T source={"Added"} /> </span>
+                   <T source={"Added"} /></span>
               ) : !server.canAdd ? (
                 // Discord's page wouldn't offer it: someone who manages it adds the app.
                 <span className="inline-flex items-center gap-1 text-[13px] text-muted-foreground">
                   <Lock aria-hidden className="size-3" />
-                   <T source={"Needs Manage Server"} /> </span>
+                   <T source={"Needs Manage Server"} /></span>
               ) : link ? (
                 <Button asChild variant="blurple" className={small}>
                   <a href={link} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>
@@ -718,7 +718,7 @@ function Freed({ app }: { app: Pick<DiscordApp, "id" | "name"> }) {
     return (
       // Takes the focus from the button that did it.
       <p ref={(element) => element?.focus()} tabIndex={-1} className="text-[13px] text-muted-foreground outline-none">
-        {app.name}  <T source={"is disconnected."} /> </p>
+        {app.name}  <T source={"is disconnected."} /></p>
     );
   if (!sure)
     return (
@@ -732,11 +732,11 @@ function Freed({ app }: { app: Pick<DiscordApp, "id" | "name"> }) {
   return (
     <div role="group" aria-label={translateMessage("Disconnect {value1}?", { value1: app.name })} className="grid gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
       <p id={question}>
-        <strong className="text-dc-strong"><T source={"Disconnect"} /> {app.name}  <T source={"from Camel?"} /></strong>  <T source={"Its commands are cleared. You can connect it again with its token."} /> </p>
+        <strong className="text-dc-strong"><T source={"Disconnect"} /> {app.name}  <T source={"from Camel?"} /></strong>  <T source={"Its commands are cleared. You can connect it again with its token."} /></p>
       {disconnect.isError ? <p role="alert" className="text-[13px] text-dc-red-text">{errorText(disconnect.error)}</p> : null}
       <div className="flex flex-wrap gap-2">
         <Button variant="danger" className={small} disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
-           <T source={"Disconnect"} /> </Button>
+           <T source={"Disconnect"} /></Button>
         <Button
           ref={focus.safe}
           variant="text-link"
@@ -748,7 +748,7 @@ function Freed({ app }: { app: Pick<DiscordApp, "id" | "name"> }) {
             setSure(false);
           }}
         >
-           <T source={"Keep it"} /> </Button>
+           <T source={"Keep it"} /></Button>
       </div>
     </div>
   );

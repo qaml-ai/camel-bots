@@ -150,7 +150,7 @@ function Page({ bot }: { bot: Bot }) {
               }}
             >
               <MessageSquare />
-               <T source={"Build"} /> </Button>
+               <T source={"Build"} /></Button>
           </div>
         </div>
         <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} openToken={search.fix === "token"} settingsOpen={shown === "settings"} />
@@ -310,7 +310,7 @@ function NotInDiscord({ bot, onPick }: { bot: Bot; onPick: () => void }) {
       </p>
       <Button variant="blurple" size="sm" className="h-7 gap-1.5 px-2.5 text-[13px]" disabled={go.isPending} onClick={start}>
         {go.isPending ? <Loader2 className="animate-spin" /> : <Plug />}
-         <T source={"Add to Discord"} /> </Button>
+         <T source={"Add to Discord"} /></Button>
     </div>
   );
 }
@@ -329,10 +329,10 @@ function PickChannels({ bot, onPick }: { bot: Bot; onPick: (guildId: string) => 
         <div key={binding.guildId} role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-brand/35 bg-brand/12 px-4 py-3 text-sm text-foreground">
           <Info aria-hidden className="size-[18px] shrink-0 text-dc-blurple-text" />
           <p className="min-w-[200px] flex-1">
-            {bot.name}  <T source={"went into"} /> {binding.guildName}  <T source={"as a voice bot, reading no channel. It reads messages now, but gets none there until you pick its channels."} /> </p>
+            {bot.name}  <T source={"went into"} /> {binding.guildName}  <T source={"as a voice bot, reading no channel. It reads messages now, but gets none there until you pick its channels."} /></p>
           <Button variant="blurple" size="sm" className="h-7 gap-1.5 px-2.5 text-[13px]" onClick={() => onPick(binding.guildId)}>
             <Plug />
-             <T source={"Pick channels"} /> </Button>
+             <T source={"Pick channels"} /></Button>
         </div>
       ))}
     </>

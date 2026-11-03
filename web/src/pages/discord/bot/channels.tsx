@@ -128,7 +128,7 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
       <div>
         <Button ref={add} variant="grey" size="sm" className="px-3.5" onClick={onAdd}>
           <Plus />
-           <T source={"Add to a channel"} /> </Button>
+           <T source={"Add to a channel"} /></Button>
       </div>
       {bot.bindings.length ? <HowToUse bot={bot} /> : null}
     </div>
@@ -149,7 +149,7 @@ function HowToUse({ bot }: { bot: Bot }) {
   return (
     <section aria-labelledby="how-to-use" className="rounded-xl border bg-card px-4 py-3.5">
       <h3 id="how-to-use" className="mb-1 text-[15px] font-semibold text-dc-strong">
-         <T source={"How people use it"} /> </h3>
+         <T source={"How people use it"} /></h3>
       <p className="text-[13px] text-muted-foreground">
         {!how.replies ? translateMessage("People use {value1}'s commands:", { value1: bot.app ? bot.app.name : bot.name }) : bot.app ? translateMessage("People reach {value1} like this, in its servers:", { value1: bot.app.name }) : translateMessage("In its channels, {value1} sees every message. Anywhere else in those servers:", { value1: bot.name })}
       </p>

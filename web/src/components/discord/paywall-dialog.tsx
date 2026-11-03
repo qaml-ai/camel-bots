@@ -154,7 +154,7 @@ function Buying({ credits, trigger, waiting, onBuy }: { credits: NonNullable<Me[
       {waiting ? (
         <p role="status" className="flex items-center gap-2 rounded-md bg-dc-embed px-3 py-2 text-[13px] text-dc-text">
           <LoaderCircle aria-hidden className="size-4 flex-none animate-spin text-muted-foreground" />
-           <T source={"Finish in Discord's tab. Your credits show up here a few seconds after you pay."} /> </p>
+           <T source={"Finish in Discord's tab. Your credits show up here a few seconds after you pay."} /></p>
       ) : null}
       <div className="grid gap-2.5 sm:grid-cols-2">
         {cards.map((offer, index) => (
@@ -173,7 +173,7 @@ function Buying({ credits, trigger, waiting, onBuy }: { credits: NonNullable<Me[
         ))}
       </p>
       <p className="text-xs text-muted-foreground">
-         <T source={"You'll pay in Discord's store, in a new tab. Discord shows your final price and any tax first."} /> </p>
+         <T source={"You'll pay in Discord's store, in a new tab. Discord shows your final price and any tax first."} /></p>
     </section>
   );
 }

@@ -90,7 +90,7 @@ export function NoServer({ bot, checking, onCheck }: { bot: Pick<Bot, "name" | "
           }}
         >
           {checking ? <Loader2 className="animate-spin" /> : <RotateCw />}
-           <T source={"Check again"} /> </Button>
+           <T source={"Check again"} /></Button>
         <span aria-live="polite" className="text-xs text-muted-foreground">{checked && !checking ? translateMessage("Still no server you can add it to.") : null}</span>
       </div>
     </div>

@@ -268,10 +268,10 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                       pick(null);
                     }}
                   >
-                     <T source={"Wrong server? Pick another"} /> </Button>
+                     <T source={"Wrong server? Pick another"} /></Button>
                 ) : canGoElsewhere ? (
                   <Button variant="link" size="sm" className="h-auto px-0 text-xs" disabled={elsewhere.isPending} onClick={() => elsewhere.mutate()}>
-                     <T source={"Wrong server? Add it to another"} /> </Button>
+                     <T source={"Wrong server? Add it to another"} /></Button>
                 ) : null}
               </div>
             ) : null}
@@ -333,7 +333,7 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                     </p>
                   ) : all ? (
                     <p role="note" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">
-                      {allChannelsWarning(bot.name, appName, guild.name)}  <T source={"It takes the place of the channels it's in there."} /> </p>
+                      {allChannelsWarning(bot.name, appName, guild.name)}  <T source={"It takes the place of the channels it's in there."} /></p>
                   ) : null}
                   <p className="text-xs text-muted-foreground">
                     {all ? translateMessage("Private channels {value1} can't view stay unheard: to let it hear one, open", { value1: appName }) : translateMessage("{value1} reads messages there and answers its commands. Private channels {value2} can't view aren't listed: to add it to one, open", { value1: bot.name, value2: appName })}{" "}
@@ -367,7 +367,7 @@ function ChannelsProblem({ text, retrying, onRetry }: { text: string; retrying: 
       <p>{text}</p>
       <Button variant="outline" size="sm" className="mt-2 gap-1.5" onClick={onRetry} disabled={retrying}>
         {retrying ? <Loader2 className="animate-spin" /> : <RotateCw />}
-         <T source={"Try again"} /> </Button>
+         <T source={"Try again"} /></Button>
     </div>
   );
 }

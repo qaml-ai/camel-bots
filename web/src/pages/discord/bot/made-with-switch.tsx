@@ -36,7 +36,7 @@ export function MadeWithSwitch({ bot }: { bot: Bot }) {
     <div className="grid gap-1">
       <div className="flex items-center justify-between gap-3">
         <label htmlFor={switchId} className="text-[13px] text-dc-strong">
-           <T source={"Show “Made with camelAI”"} /> </label>
+           <T source={"Show “Made with camelAI”"} /></label>
         <Switch
           id={switchId}
           checked={madeWith.shown}
@@ -56,7 +56,7 @@ export function MadeWithSwitch({ bot }: { bot: Bot }) {
             <>
               {" "}
               <button type="button" onClick={() => openPaywall("made_with")} className="text-dc-link hover:underline">
-                 <T source={"Get credits"} /> </button>
+                 <T source={"Get credits"} /></button>
             </>
           ) : null}
         </p>

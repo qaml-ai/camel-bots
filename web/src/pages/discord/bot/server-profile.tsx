@@ -51,14 +51,14 @@ export function ServerProfileRow({ bot, onSwitchApp }: { bot: Bot; onSwitchApp?:
     <section aria-labelledby={titleId} className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
       <div className="grid gap-0.5 text-sm">
         <b id={titleId} className="font-semibold text-dc-strong">
-           <T source={"Look in Discord"} /> </b>
+           <T source={"Look in Discord"} /></b>
         <LookIntro bot={bot} data={profile.data} />
         <span className="text-[13px] text-muted-foreground"><T source={"Don't make it look like another bot, a person or Discord. Discord's rules don't allow it."} /></span>
       </div>
       {profile.isPending ? (
         <span className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
           <Loader2 aria-hidden className="size-3 animate-spin" />
-           <T source={"Loading…"} /> </span>
+           <T source={"Loading…"} /></span>
       ) : profile.isError ? (
         <p role="alert" className="text-[13px] text-dc-red-text">
           {errorText(profile.error)}
@@ -199,7 +199,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         </Button>
         {saved?.bannerUrl ? (
           <Button variant="text-link" className={small} disabled={pending} onClick={() => void send({ banner: null }, "Banner removed")}>
-             <T source={"Remove the banner"} /> </Button>
+             <T source={"Remove the banner"} /></Button>
         ) : null}
       </div>
       <form
@@ -262,7 +262,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         <div className="flex flex-wrap items-center gap-2">
           {textChanged || bioTooLong ? (
             <Button type="submit" variant="blurple" className={small} disabled={pending || bioTooLong || !!nameRefused}>
-               <T source={"Save"} /> </Button>
+               <T source={"Save"} /></Button>
           ) : null}
           {saved ? (
             <Button
@@ -278,7 +278,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
                 })
               }
             >
-               <T source={"Remove"} /> {bot.name}<T source={"'s look"} /> </Button>
+               <T source={"Remove"} /> {bot.name}<T source={"'s look"} /></Button>
           ) : null}
         </div>
       </form>
