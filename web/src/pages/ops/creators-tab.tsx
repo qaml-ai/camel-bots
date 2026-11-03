@@ -6,7 +6,7 @@ import { api, type OpsCreatorAction, type OpsCreatorApplication, type OpsCreator
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { count, money } from "@/lib/ops";
-import { CREATORS, CREATOR_DAILY_CREDITS, CREATOR_PLATFORM_NAMES, DECLINE_REASONS, DECLINE_WORDS, VIDEO_REASONS } from "@shared/creators";
+import { CREATORS, CREATOR_PLATFORM_NAMES, DECLINE_REASONS, DECLINE_WORDS, VIDEO_REASONS } from "@shared/creators";
 import { referralDate } from "@shared/referral-copy";
 import { Stat } from "./charts";
 import { Card, Empty, Figure, Hint, OPS_OPTIONS, Pill, opsKey } from "./parts";
@@ -194,7 +194,7 @@ export function CreatorsTab() {
           <Stat label="AI per new maker" sub="The number to watch">{s.usd_per_maker_30d === null ? "None yet" : money(s.usd_per_maker_30d)}</Stat>
         </div>
       ) : null}
-      <Card title="Applications" query={query} figure={data ? <Figure value={count(data.pending.length)}>waiting</Figure> : null} note={`Is it a real video about camelBot? That's the whole question. No follower minimum. Approving starts ${CREATORS.weekDays} days of ${CREATOR_DAILY_CREDITS} extra credits a day for camel-builder and sends a DM.`}>
+      <Card title="Applications" query={query} figure={data ? <Figure value={count(data.pending.length)}>waiting</Figure> : null} note={`Is it a real video about camelBot? That's the whole question. No follower minimum. Approving starts ${CREATORS.weekDays} days of 5× free AI and sends a DM.`}>
         {data?.pending.length ? (
           <ul className="divide-y divide-input">{data.pending.map((row) => <Application key={row.id} row={row} />)}</ul>
         ) : (

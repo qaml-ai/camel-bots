@@ -13,11 +13,12 @@ export const CREATOR_WORDS = {
   locked: "Creator accounts open up after you've used camelBot for a few days and published a bot.",
   removed: { title: "Your creator account has ended", line: "Use Get help if that looks wrong." },
   offer: {
-    title: `Post videos, get ${DAILY} extra credits a day`,
+    title: "Post videos, get 5× the free AI",
     lead: "Post a video about camelBot each week and get much higher limits. You don't need a big following.",
   },
   tiles: [
-    { credits: DAILY, what: "a day for camel-builder", note: `On top of everyone's ${EVERYONE}` },
+    { credits: DAILY, what: "a day for camel-builder", note: `Everyone else gets ${EVERYONE}` },
+    { credits: DAILY, what: "a day for each bot", note: `Everyone else gets ${EVERYONE}` },
   ],
   how: {
     title: "How it works",
@@ -135,16 +136,16 @@ export const CREATOR_WORDS = {
   /** The card on the free credits page. */
   card: {
     offer: {
-      title: `Post videos, get ${DAILY} extra credits a day`,
-      tag: `+${DAILY} a day`,
-      line: `Post a video about camelBot each week and get ${DAILY} extra credits a day for camel-builder. You don't need a big following.`,
+      title: "Post videos, get 5× the free AI",
+      tag: `${DAILY} a day`,
+      line: `Post a video about camelBot each week and get ${DAILY} credits a day for camel-builder and for each bot. You don't need a big following.`,
       button: "See how it works",
     },
     declined: { title: "Your creator application", line: "We couldn't approve your last one. Post another video and apply again.", button: "Apply again" },
     pending: { title: "Your creator application", line: "We're watching your video. camelBot will DM you with the answer.", button: "See my application" },
-    approved: { title: "You're a creator", tag: `+${DAILY} a day`, line: (code: string, date: string) => `Your code is ${code}. Your higher limits run until ${date}.`, button: "Add a video" },
+    approved: { title: "You're a creator", tag: `${DAILY} a day`, line: (code: string, date: string) => `Your code is ${code}. Your higher limits run until ${date}.`, button: "Add a video" },
     ended: { title: "Your creator limits ended", line: "Add a new video to turn them back on for a week.", button: "Add a video" },
   },
   /** The paywall's one line, in place of the bots' line, for someone who can apply. */
-  paywall: { line: `Make videos? Creators get ${DAILY} extra free credits a day.`, all: "See how" },
+  paywall: { line: `Make videos? Creators get ${DAILY} free credits a day.`, all: "See how" },
 };

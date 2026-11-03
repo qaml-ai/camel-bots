@@ -73,13 +73,13 @@ function Page({ title, lead, children }: { title: string; lead: string; children
   );
 }
 
-/** The whole offer in one number. Bots keep everyone's amount until camelRun can share the extra with them. */
+/** What the limits are, side by side: the whole offer in two numbers. */
 function Tiles() {
   return (
-    <section className="grid gap-3">
+    <section className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
       {copy.tiles.map((tile) => (
         <div key={tile.what} className="grid gap-0.5 rounded-lg border border-brand/30 bg-brand/10 p-3.5">
-          <p className="text-[13px] leading-[18px] text-dc-text"><span className="text-2xl leading-7 font-semibold text-dc-strong tabular-nums">{tile.credits}</span> extra credits</p>
+          <p className="text-[13px] leading-[18px] text-dc-text"><span className="text-2xl leading-7 font-semibold text-dc-strong tabular-nums">{tile.credits}</span> credits</p>
           <p className="text-[13px] leading-[18px] text-dc-text">{tile.what}</p>
           <p className="text-xs text-muted-foreground">{tile.note}</p>
         </div>

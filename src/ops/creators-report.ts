@@ -53,7 +53,8 @@ export async function creatorsReport(db: Db, team: string[], now = new Date()) {
 
 /** Compact text for the CLI and MCP; their JSON still carries the profile and author fields. */
 export function compactCreatorsReport(report: Awaited<ReturnType<typeof creatorsReport>>) {
-  const profiles = (rows: Array<Pick<CreatorProfile, "platform" | "handle">>) => rows.map(p => `${p.platform} @${p.handle}`).join(", ");
+  // A server from before profiles sends none: the CLI may run ahead of the deploy it reads.
+  const profiles = (rows: Array<Pick<CreatorProfile, "platform" | "handle">> | undefined) => (rows ?? []).map(p => `${p.platform} @${p.handle}`).join(", ");
   const owner = (author: string | null, check: VideoAuthorCheck) => author && check !== "unchecked" ? `by @${author} (${check})` : "owner not checked";
   return { ...report,
     pending: report.pending.map(r => ({ ...r, profiles: profiles(r.profiles), video_owner: owner(r.video_author, r.video_check) })),

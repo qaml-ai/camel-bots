@@ -13,11 +13,9 @@ export const CREATORS = {
   maxProfiles: 3,
   /** Days someone has to be active before the offer shows: their first day and two returns (user_days). */
   minActiveDays: 3,
-  /**
-   * Extra free AI a UTC day while a creator's limits run, at cost, on top of everyone's $1. For now it all goes to
-   * camel-builder; bots keep everyone's $1 until camelRun can share one extra amount between camel-builder and bots.
-   */
-  extraDailyUsd: 5,
+  /** Free AI a UTC day while a creator's limits run, at cost: camel-builder, and each bot. Everyone else has $1 of each. */
+  builderDailyUsd: 5,
+  botDailyUsd: 5,
   /** Limits run this long after a creator's newest video: from approval for the video they applied with. Videos don't stack. */
   weekDays: 7,
   /** How long after signing up someone can still type a creator's code. */
@@ -27,8 +25,8 @@ export const CREATORS = {
   /** The DM that limits are ending, this many days before: time to film this week's video. */
   endingNoticeDays: 2,
 };
-/** The extra, in credits: 875 a day on top of everyone's 175. */
-export const CREATOR_DAILY_CREDITS = Math.round(creditsOfCostUsd(CREATORS.extraDailyUsd));
+/** What the limits read as, in credits (a free day for everyone else is 175). */
+export const CREATOR_DAILY_CREDITS = Math.round(creditsOfCostUsd(CREATORS.builderDailyUsd));
 
 export const CREATOR_CODE = /^[A-Z0-9]{3,20}$/;
 /** Codes that would read as ours. */
@@ -127,7 +125,7 @@ export const DECLINE_WORDS: Record<VideoReason, string> = {
 const day = (date: Date) => date.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 /** camelBot's DMs to creators. A new maker has no DM here: the invite program's 50 credits already sends one. */
 export const CREATOR_COPY = {
-  approved: (until: Date, code: string, link: string) => `**You're a camelBot creator!** For the next week you get ${CREATOR_DAILY_CREDITS} extra free credits a day for camel-builder. Add your next video by ${day(until)} to keep them. Your code is **${code}**. ${link}`,
+  approved: (until: Date, code: string, link: string) => `**You're a camelBot creator!** For the next week you get ${CREATOR_DAILY_CREDITS} free credits a day for camel-builder and ${CREATOR_DAILY_CREDITS} for each bot. Add your next video by ${day(until)} to keep them. Your code is **${code}**. ${link}`,
   declined: (reason: DeclineReason, link: string) => `**We couldn't approve your creator application yet.** ${DECLINE_WORDS[reason]} You can post another video and apply again. ${link}`,
   ending: (until: Date, link: string) => `**Your creator limits end on ${day(until)}.** Add your next video by then to keep them. ${link}`,
   ended: (code: string, link: string) => `**Your creator limits ended today.** Add a new video to turn them back on. Your code ${code} still works. ${link}`,

@@ -52,7 +52,3 @@ select user_id, platform, handle,
   platform || ':' || lower(handle), applied_at
 from handles order by applied_at, user_id
 on conflict do nothing;
-
--- Creators' extra now goes to camel-builder alone (875 credits on top of everyone's 175): post every active creator's
--- allowances again, which also clears the raised bot amount the first version set.
-update creators set limits_dirty = true where status = 'approved' or limits_on;

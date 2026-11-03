@@ -190,7 +190,7 @@ test("approval writes both allowances and decisions always DM; a failed allowanc
   assert.equal((await creatorRow(f.user)).limits_on, false); assert.equal(f.messages.length, 1);
   assert.equal((await creatorRow(f.user)).limits_dirty, true);
   await f.service.round();
-  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: (1 + CREATORS.extraDailyUsd) * 1e6 });
+  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: CREATORS.builderDailyUsd * 1e6, "bot:*": CREATORS.botDailyUsd * 1e6 });
   assert.equal((await creatorRow(f.user)).limits_on, true);
   assert.equal((await creatorRow(f.user)).limits_dirty, false);
   const event = (await db.query("select detail from ops_events where kind='creator_approved'")).rows[0];
@@ -209,7 +209,7 @@ test("a lost approval answer and failed removal leave a retry mark that clears b
     throw new Error("camelRun answer lost");
   });
   await f.approve();
-  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 6_000_000 });
+  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000, "bot:*": 5_000_000 });
   assert.equal((await creatorRow(f.user)).limits_on, false);
   await f.service.remove(f.user, { author: "Miguel" });
   assert.equal((await creatorRow(f.user)).status, "removed");
@@ -231,7 +231,7 @@ test("startup after expiry records limits off, so a new video posts creator allo
   assert.equal((await creatorRow(f.user)).limits_on, false);
   assert.equal((await creatorRow(f.user)).limits_dirty, false);
   await f.service.addVideo(f.user, "https://youtu.be/return");
-  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 6_000_000 });
+  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000, "bot:*": 5_000_000 });
   assert.equal((await creatorRow(f.user)).limits_on, true);
 });
 
@@ -292,21 +292,21 @@ test("expiry restores the owner's budget, and a video after expiry restores crea
   await expectError(f.apply(), "already_applied", 409);
   await f.service.addVideo(f.user, "https://youtu.be/returned");
   assert.equal((await creatorRow(f.user)).limits_on, true);
-  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 6_000_000, "bot:*": 2_000_000 }, "their own bot budget stays");
+  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000, "bot:*": 5_000_000 });
   assert.equal((await creatorRow(f.user)).active_until.getTime(), START.getTime() + (2 * CREATORS.weekDays + 1) * DAY);
 });
 
-test("a creator's extra goes on camel-builder alone, a team budget stays in place; startup reapplies creators and botDailyUsd agrees", async () => {
+test("a creator gets the greatest allowance, a team budget stays in place otherwise; startup reapplies creators and botDailyUsd agrees", async () => {
   const f = await fixture(); await f.approve(); const live = await bot(f.user);
-  assert.equal(await botDailyUsd(db, live, 1), 1, "bots keep everyone's amount");
+  assert.equal(await botDailyUsd(db, live, 1), CREATORS.botDailyUsd);
   await db.query("update users set ai_daily_usd=8 where id=$1", [f.user]); await credits.applyAllowances(f.user, START);
   assert.equal(await botDailyUsd(db, live, 1), 8);
-  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 6_000_000, "bot:*": 8_000_000 });
+  assert.equal(camelRun.endUser(f.user).allowances["bot:*"], 8_000_000);
   const high = new EndUserCredits({ ...credits.options, builderDailyUsd: 50, botDailyUsd: 10 });
-  await high.applyAllowances(f.user, START); assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 55_000_000, "bot:*": 8_000_000 });
-  assert.equal(await botDailyUsd(db, live, 10), 8);
+  await high.applyAllowances(f.user, START); assert.deepEqual(camelRun.endUser(f.user).allowances, {});
+  assert.equal(await botDailyUsd(db, live, 10), 10);
   await db.query("update users set ai_daily_usd=null where id=$1", [f.user]); await credits.configure();
-  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 6_000_000 });
+  assert.equal(camelRun.endUser(f.user).allowances.builder, 5_000_000);
   await f.service.remove(f.user, { author: "Miguel", reason: "operator request" });
   assert.equal(await botDailyUsd(db, live, 1), 1); assert.deepEqual(camelRun.endUser(f.user).allowances, {});
   // Not a creator now: the team's budget replaces everyone's, even a lower one.
@@ -425,7 +425,7 @@ test("off and uncovered rounds leave days, allowances and notices alone", async 
   assert.equal((await creatorRow(f.user)).limits_on, true); assert.equal(f.messages.length, 1);
   await db.query("update creators set active_until=now()-interval '1 day' where user_id=$1", [f.user]);
   await new EndUserCredits({ ...credits.options, creatorCovered: () => false }).configure();
-  assert.equal(camelRun.endUser(f.user).allowances.builder, 6_000_000);
+  assert.equal(camelRun.endUser(f.user).allowances.builder, 5_000_000);
   await credits.configure(); assert.deepEqual(camelRun.endUser(f.user).allowances, {});
 });
 
@@ -565,7 +565,7 @@ test("team emails are escaped, failures never undo applications; builder wording
   assert.equal(email.subject, "New creator application: Sky <header>"); assert.ok(email.text.includes("https://bots.example/ops?tab=creators"));
   assert.ok(!email.html.includes("<header>"));
   const note = creditsNote("app", { builderUsd: 1, botUsd: 1 }, true, true);
-  assert.ok(note.includes(`${CREATOR_DAILY_CREDITS} extra credits a day for camel-builder`)); assert.ok(note.includes("Don't bring it up."));
+  assert.ok(note.includes(`${CREATOR_DAILY_CREDITS} credits a day`)); assert.ok(note.includes("Don't bring it up."));
   assert.ok(!creditsNote("app", { builderUsd: 1, botUsd: 1 }, true).includes("creator"));
 });
 
@@ -577,21 +577,21 @@ test("a creator can keep using the builder past the standard dollar without an a
   assert.equal(camelRun.agents.get(userAgentKey("https://bots.example", f.user))!.spendLimit, undefined);
   camelRun.endUser(f.user).spent.builder = 2_000_000;
   assert.equal(await builder.admit(f.user, agent, "web", false), null);
-  assert.equal((await builder.budget(f.user)).dailyUsd, 1 + CREATORS.extraDailyUsd);
-  assert.equal(Number((await db.query("select spend_usd from builder_agents where owner=$1", [f.user])).rows[0].spend_usd), 1 + CREATORS.extraDailyUsd);
-  camelRun.endUser(f.user).spent.builder = (1 + CREATORS.extraDailyUsd) * 1e6;
+  assert.equal((await builder.budget(f.user)).dailyUsd, CREATORS.builderDailyUsd);
+  assert.equal(Number((await db.query("select spend_usd from builder_agents where owner=$1", [f.user])).rows[0].spend_usd), CREATORS.builderDailyUsd);
+  camelRun.endUser(f.user).spent.builder = CREATORS.builderDailyUsd * 1e6;
   assert.equal((await builder.admit(f.user, agent, "web", false))?.credit, true);
 });
 
 
-test("operator budgets keep the creator's camel-builder extra and set the bots' budget as for anyone", async () => {
+test("operator budgets retain creator allowances, higher personal budgets and reset both buckets", async () => {
   const f = await fixture(); await f.approve();
   const handle = opsHandler({ db, token: "test-token", credits, aiDailyUsd: 1, creators: f.service });
-  for (const [usd, daily] of [[2, 2], [8, 8], [null, 1]]) {
+  for (const [usd, daily] of [[2, 5], [8, 8], [null, 5]]) {
     const response = await handle(new Request("https://test/ops/budget", { method: "POST", headers: { authorization: "Bearer test-token" },
       body: JSON.stringify({ user: f.user, usd, author: "Miguel" }) }));
     assert.equal(response?.status, 200); assert.equal((await response!.json()).dailyUsd, daily);
-    assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 6_000_000, ...(daily === 1 ? {} : { "bot:*": daily! * 1e6 }) });
+    assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000, "bot:*": daily! * 1e6 });
   }
   await f.service.remove(f.user, { author: "Miguel" });
   assert.deepEqual(camelRun.endUser(f.user).allowances, {});
@@ -620,7 +620,7 @@ test("operator budget reset records creator limits after a failed post, and a fa
   assert.equal((await db.query("select ai_daily_usd from users where id=$1", [f.user])).rows[0].ai_daily_usd, null);
   assert.deepEqual((await db.query("select detail from ops_events where kind='ai_budget_set'")).rows[0].detail,
     { usd: null, before: 2, author: "Miguel" });
-  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 6_000_000 });
+  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000, "bot:*": 5_000_000 });
   assert.equal((await creatorRow(f.user)).limits_on, true);
   assert.equal((await creatorRow(f.user)).limits_dirty, false);
   f.time(new Date(START.getTime() + (CREATORS.weekDays + 1) * DAY)); await f.service.round();
@@ -643,7 +643,7 @@ test("preview turn budgets follow the creator builder allowance and preserve exp
     return (prompt as unknown as { spendLimit: { usd: number } }).spendLimit.usd;
   };
   assert.equal(await send(), 0.25);
-  await f.approve(); assert.equal(await send(), (1 + CREATORS.extraDailyUsd) * 0.25);
+  await f.approve(); assert.equal(await send(), CREATORS.builderDailyUsd * 0.25);
   assert.equal(await send(0.1), 0.1);
   await db.query("update creators set active_until=now()-interval '1 day' where user_id=$1", [f.user]);
   assert.equal(await send(), 0.25);
