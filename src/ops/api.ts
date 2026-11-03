@@ -11,7 +11,6 @@ import { DM_KINDS } from "../discord/dm-counts.ts";
 import { ApiError } from "../api/http.ts";
 import { readBotCode, type BotFiles } from "./bot-code.ts";
 import { clip, opsEvent } from "./events.ts";
-import { planLots } from "../app/purchases.ts";
 import { fetchHosts } from "./fetch-hosts.ts";
 import { healAttempt, healAttempts, healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
@@ -148,16 +147,6 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       return json({ user: person.id, rewards_blocked_at: changed.rows[0].rewards_blocked_at });
     }
     if (command === "budget" && request.method === "POST") return await setBudget(request);
-    // The plan-lots migration (src/app/purchases.ts planLots): GET is the dry run, POST {author} applies it (a write).
-    if (command === "plan-lots" && (request.method === "GET" || request.method === "POST")) {
-      if (!config.credits) return json({ error: "end-user credits are off on this node" }, 404);
-      if (request.method === "GET") return json(await planLots(db, config.credits));
-      const body = await request.json().catch(() => null) as { author?: unknown } | null;
-      if (!body || typeof body.author !== "string" || !body.author) return json({ error: "a JSON body: {\"author\": \"<who>\"}" }, 400);
-      const applied = await planLots(db, config.credits, { apply: true });
-      await opsEvent(db, "plan_lots_applied", null, { author: body.author.slice(0, 100), ok: applied.ok, marked: applied.rows.filter(row => row.done === "marked").length, failed: applied.rows.filter(row => row.done === "failed").length }, config.node ?? null);
-      return json(applied);
-    }
     if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
     if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators and /ops/definitions" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
@@ -257,7 +246,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
-        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions", "plan-lots", "POST plan-lots"] }, 404);
+        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
