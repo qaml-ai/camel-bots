@@ -81,7 +81,9 @@ counting in bot metrics. No starts gives a null message median.
 
 Add an entry in `src/shared/template-starts.ts` whose slug is also in `START_SCREENS` in
 `web/src/lib/start-screens.ts`. Use offered template catalog ids. Keep the written limits and at most four answers,
-with distinct slug-shaped ids. The entry's seed suggests its name and picture; its card says what the copied bot does.
+with distinct slug-shaped ids. The entry's `name` and `emoji` are the bot's name (numbered when the person has one by
+that name) and picture (the seed's when another of their bots shows it), and must pass the web's name rules and be one
+of its `PICTURES`. The seed gives the description; the card says what the copied bot does.
 If a page's URL differs from `<slug>-bot`, update `templateStartBlock`'s page mapping too.
 
 Only add a demo when the fresh bot gives a useful visible reply without setup or AI, and prove it in the demo tests.

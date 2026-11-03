@@ -1,8 +1,10 @@
-import { PICKED_ANSWER, TEMPLATE_STARTS, type StartAnswer } from "@shared/template-starts";
+import { PICKED_ANSWER, TEMPLATE_STARTS, type StartAnswer, type TemplateStart } from "@shared/template-starts";
 import type { Api, Bot, TemplateStarted } from "@/api";
 import { allAddOns, startScreen } from "./start-screens";
 import { ideaBot, STARTING_TRIES, STARTING_WAIT_MS } from "./idea";
 import { KICKOFF_KEY, sessionStore } from "./kickoff";
+import { uniqueName } from "./naming";
+import { RESERVED_NAMES, usedPictures, pictureKey, freeColor, pictureColor } from "./create-flow";
 
 /** The known add-ons, once each, in the link's order. Unknown ids never become words. */
 export function pickedMessage(slug: string, picks: readonly string[]): string {
@@ -20,6 +22,18 @@ export function templateAnswers(slug: string, picks: readonly string[]): StartAn
 
 export const templateAnswerMessage = (name: string, message: string) => `@${name} ${message}`;
 
+/**
+ * The bot a template makes: the page's own name, numbered when taken (as suggestName does), and its own picture when
+ * none of their bots shows it, else the seed's (as an idea's); the description from the seed.
+ */
+export function templateBot(entry: TemplateStart, bots: readonly Bot[]) {
+  const idea = ideaBot(entry.seed, bots);
+  const used = usedPictures(bots);
+  const name = entry.name ? uniqueName(entry.name, [...bots.map((bot) => bot.name), ...RESERVED_NAMES]) : idea.name;
+  const own = entry.emoji && !used.includes(pictureKey(entry.emoji)) ? entry.emoji : null;
+  return { ...idea, name, ...(own ? { avatarEmoji: own, avatarColor: freeColor(own, used) ?? pictureColor(own) ?? idea.avatarColor } : {}) };
+}
+
 /** A template bot opens silently. Only a failed copy/save needs the idea flow's builder kickoff. */
 export async function startTemplate(
   api: Pick<Api, "templateStart" | "startTemplate">,
@@ -34,7 +48,7 @@ export async function startTemplate(
   const picked = pickedMessage(start.slug, start.picks);
   for (let attempt = 1; ; attempt++) {
     try {
-      const made = await api.startTemplate(id, { ...ideaBot(entry.seed, bots), ...(picked ? { pickedMessage: picked } : {}) });
+      const made = await api.startTemplate(id, { ...templateBot(entry, bots), ...(picked ? { pickedMessage: picked } : {}) });
       if (made.created && !made.templated) {
         try { storage?.setItem(KICKOFF_KEY(made.bot.id), entry.seed); }
         catch { /* Without storage camel-builder waits for the first message. */ }

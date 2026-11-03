@@ -30,6 +30,10 @@ export interface TemplateStart {
     | { kind: "member"; action: "join"; as?: "alex" | "sam" };
   /** What the bot's suggested name, picture and short description are made from. */
   seed: string;
+  /** The bot's name, numbered when the person has a bot by that name. */
+  name?: string;
+  /** The bot's picture, one of the web's PICTURES; the seed's when another of their bots shows it. */
+  emoji?: string;
   /** camel-builder's opening message. */
   title: string;
   body: string;
@@ -50,6 +54,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   voice: {
     templates: ["voice"],
     seed: "A voice chat bot that joins our voice channel and answers out loud when someone says its name",
+    name: "mochi",
+    emoji: "🐱",
     title: "Your voice bot is ready",
     body: "Meet Mochi, a cheerful cat. It joins your voice channel when someone comes in, answers out loud when you say \"Mochi\", and looks things up on the web.",
     after: "Once it's in your server, hop into a voice channel and say \"Mochi\".",
@@ -65,6 +71,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   verification: {
     templates: ["verification"],
     seed: "Post a verify button that gives new members the Verified role",
+    name: "gatekeeper",
+    emoji: "✅",
     title: "Your verification bot is ready",
     body: "It posts a Verify button that gives new members your Verified role, with an extra check for brand-new accounts and staff review for anyone unclear.",
     after: "Once it's in your server, run its setup in the channel where the Verify button should go. It takes about two minutes.",
@@ -80,6 +88,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   welcome: {
     templates: ["welcome"],
     seed: "Welcome new members with a friendly card and a Say hi button",
+    name: "welcomer",
+    emoji: "👋",
     title: "Your welcome bot is ready",
     body: "It greets each new member by name with a welcome card, their picture and a Say hi button, in your server's join channel.",
     after: "Once it's in your server, add it to your welcome channel, then run its setup to pick roles, rules and channels.",
@@ -96,6 +106,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
     demo: { kind: "command", command: "play" },
     templates: ["trivia"],
     seed: "Run trivia rounds with answer buttons and keep score",
+    name: "quizzy",
+    emoji: "🧠",
     title: "Your trivia bot is ready",
     body: "It runs 10-question rounds with answer buttons, from hundreds of built-in questions or AI questions on any topic you name, and keeps a leaderboard.",
     question: "What should I add first?",
@@ -111,6 +123,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
     demo: { kind: "command", command: "panel" },
     templates: ["tickets"],
     seed: "Let members open a support ticket with a button, so staff can answer and close it",
+    name: "helpdesk",
+    emoji: "🎫",
     title: "Your ticket bot is ready",
     body: "It posts a panel where members open a private ticket for Support, Report a member or Appeal, and pings you in each new one.",
     after: "Once it's in your server, run its panel command in the channel where the panel should go.",
@@ -126,6 +140,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   roblox: {
     templates: ["roblox"],
     seed: "A Roblox bot that links members' Roblox accounts and gives them roles from our group's ranks",
+    name: "roblox",
+    emoji: "🎮",
     title: "Your Roblox bot is ready",
     body: "It links members' Roblox accounts and gives them roles from your group's ranks.",
     after: "Once it's in your server, run its setup to pick your group. It takes about two minutes.",
@@ -141,6 +157,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   moderation: {
     templates: ["moderation"],
     seed: "A moderation bot that removes scam links, slurs and spam and gives strikes",
+    name: "mod",
+    emoji: "🛡️",
     title: "Your moderation bot is ready",
     body: "From the first message it removes scam links, slurs, invites and spam, gives strikes that lead to longer timeouts, and asks your staff about anything it isn't sure of.",
     after: "Once it's in your server, add it to all channels so it sees every message.",
@@ -155,6 +173,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   leveling: {
     templates: ["leveling"],
     seed: "Members earn XP as they chat and level up",
+    name: "levels",
+    emoji: "🏆",
     title: "Your leveling bot is ready",
     body: "Members earn XP as they chat and level up, and anyone can check their rank and the leaderboard. Pick reward roles for the levels you like.",
     after: "Once it's in your server, add it to all channels so every message counts.",
@@ -170,6 +190,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   counting: {
     templates: ["counting"],
     seed: "A counting game in one channel that keeps our high score",
+    name: "counter",
+    emoji: "🎯",
     title: "Your counting bot is ready",
     body: "Members take turns counting up in one channel. It handles wrong and deleted numbers, gives a save every 100, and keeps records and top counters.",
     after: "Once it's in your server, pick the counting channel in its settings.",
@@ -185,6 +207,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
     demo: { kind: "command", command: "roll", options: { dice: "2d6+3" } },
     templates: ["dice"],
     seed: "Roll dice for our D&D group, with a button to roll again",
+    name: "dice",
+    emoji: "🎲",
     title: "Your dice bot is ready",
     body: "It rolls dice like 2d6+3, 4d6kh3 or a d20 with advantage, flips coins and picks at random, each with a button to do it again.",
     question: "Add a house rule?",
@@ -199,6 +223,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   logging: {
     templates: ["logs"],
     seed: "Log edited and deleted messages, joins, leaves and role changes in a log channel",
+    name: "logbook",
+    emoji: "📝",
     title: "Your logging bot is ready",
     body: "It logs deleted and edited messages with what they said, joins and leaves, role changes, and bans, kicks and timeouts, in a channel you pick.",
     after: "Once it's in your server, pick the log channel in its settings.",
@@ -215,6 +241,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
     demo: { kind: "command", command: "start", options: { prize: "A mystery prize", duration: "1h" } },
     templates: ["giveaways"],
     seed: "Run giveaways with a join button and draw winners on time",
+    name: "giveaways",
+    emoji: "🎉",
     title: "Your giveaway bot is ready",
     body: "Start a giveaway with a prize and a time. It posts a Join button with a live entry count, draws the winners fairly and announces them.",
     question: "Add a rule?",
@@ -230,6 +258,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
     demo: { kind: "command", command: "daily" },
     templates: ["economy"],
     seed: "Server coins with a daily reward, jobs and a role shop",
+    name: "coins",
+    emoji: "💰",
     title: "Your economy bot is ready",
     body: "Members earn coins with a daily streak, work shifts and chatting, then spend them in a shop of roles and collectibles.",
     question: "What should I add first?",
@@ -244,6 +274,8 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   event: {
     templates: ["events"],
     seed: "Plan events with Going and Maybe buttons and a reminder",
+    name: "events",
+    emoji: "📅",
     title: "Your event bot is ready",
     body: "Staff plan events with Going, Maybe and Can't go buttons, and everyone going gets a ping 30 minutes before. Events can repeat every week.",
     question: "What should I add first?",
