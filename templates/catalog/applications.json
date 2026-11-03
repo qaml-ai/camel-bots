@@ -4,6 +4,5 @@
   "summary": "Staff and role applications: positions with their own questions made in Discord, a panel, answers in a private thread, a review card with AI notes, votes and notes, accept, deny or interview with roles, a ping list, records and retention.",
   "needs": [],
   "kind": "module",
-  "order": 62,
-  "offered": false
+  "order": 62
 }

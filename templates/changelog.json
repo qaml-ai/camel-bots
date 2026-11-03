@@ -316,6 +316,38 @@
       ],
       "data": false,
       "summary": "The roblox module is offered: members link a Roblox account, group ranks give and take Discord roles, and other modules gate verification on it, with matched roles shown for staff to confirm."
+    },
+    {
+      "version": 18,
+      "kind": "normal",
+      "files": [
+        "lib/applications/README.md",
+        "lib/applications/ai.ts",
+        "lib/applications/apply.ts",
+        "lib/applications/builder.ts",
+        "lib/applications/config.ts",
+        "lib/applications/copy.ts",
+        "lib/applications/decide.ts",
+        "lib/applications/eligibility.ts",
+        "lib/applications/end.ts",
+        "lib/applications/index.ts",
+        "lib/applications/panel.ts",
+        "lib/applications/pings.ts",
+        "lib/applications/positions.ts",
+        "lib/applications/records.ts",
+        "lib/applications/reread.ts",
+        "lib/applications/reviewers.ts",
+        "lib/applications/send.ts",
+        "lib/applications/settings.ts",
+        "lib/applications/setup.ts",
+        "lib/applications/store.ts",
+        "lib/applications/sweep.ts",
+        "lib/applications/thread.ts",
+        "lib/applications/views.ts",
+        "lib/applications/votes.ts"
+      ],
+      "data": false,
+      "summary": "The applications module is offered: staff positions with questions, applications answered in private threads, review cards with AI notes and votes, interviews, accept and deny with role changes, records and retention."
     }
   ]
 }
