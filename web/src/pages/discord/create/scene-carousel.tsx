@@ -7,6 +7,7 @@ import { advance, FADE_MS, playScene, progress, sceneLengths, SCENES, startTour,
 import { cn } from "@/lib/utils";
 import { appAuthor, SCENE_VIEWS, type Look } from "./scenes";
 
+import { useI18n } from "@/i18n";
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
@@ -26,6 +27,7 @@ export function SceneCarousel({ app, name, appName, look, camelLook, camel, kind
   kind: KindInfo;
   me: Me;
 }) {
+  const { t } = useI18n();
   const [reduce] = useState(reducedMotion);
   const [tour, setTour] = useState(() => startTour(reduce));
   // During the tour, pointing at it or focusing it holds on the current scene; each lets go on its own.
@@ -61,7 +63,7 @@ export function SceneCarousel({ app, name, appName, look, camelLook, camel, kind
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocus(false);
       }}
     >
-      <TabsList variant="underline" aria-label="What changes">
+      <TabsList variant="underline" aria-label={t("What changes")}>
         {SCENES.map((item) => (
           <TabsTrigger
             key={item.id}

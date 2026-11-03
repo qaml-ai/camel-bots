@@ -12,11 +12,13 @@ import { useConfirmFocus } from "./confirm-focus";
 import { ReachNotice } from "./reach";
 import { useNewToken } from "./use-token";
 
+import {T, useI18n} from "@/i18n";
+
 /** A notice's small button, like the prototype's. */
 export const small = "h-7 gap-1.5 px-2.5 text-[13px]";
 
 /** Said to screen readers after a link that opens a new tab. */
-const NewTab = () => <span className="sr-only"> (opens in a new tab)</span>;
+const NewTab = () => <span className="sr-only">  <T source={"(opens in a new tab)"} /></span>;
 
 export function Notice({ icon = "warn", text, children, ref }: { icon?: "warn" | "info"; text: string; children: ReactNode; ref?: RefObject<HTMLDivElement | null> }) {
   const Icon = icon === "warn" ? TriangleAlert : Info;
@@ -111,8 +113,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
     shown = (
       <Notice ref={notice} text={`Its Discord app is turned off, so ${bot.name} isn't answering. Switch to another app to keep it going.`}>
         <Button variant="blurple" className={small} onClick={onSwitchApp}>
-          Switch app
-        </Button>
+           <T source={"Switch app"} /> </Button>
       </Notice>
     );
   else if (problem.kind === "disconnected")
@@ -127,8 +128,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         {problem.fixUrl ? (
           <Button asChild variant="blurple" className={small}>
             <a href={problem.fixUrl} target="_blank" rel="noreferrer">
-              Open the Developer Portal
-              <ExternalLink aria-hidden className="size-3.5" />
+               <T source={"Open the Developer Portal"} /> <ExternalLink aria-hidden className="size-3.5" />
               <NewTab />
             </a>
           </Button>
@@ -147,8 +147,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
             resume.mutate({ paused: false }, { onSuccess: (next) => toast(`${next.name} is answering again`) });
           }}
         >
-          Resume
-        </Button>
+           <T source={"Resume"} /> </Button>
       </Notice>
     );
   else if (problem.kind === "not_added")
@@ -237,9 +236,7 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
   return (
     <div role="group" aria-label={`Remove ${app}?`} className="grid basis-full gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
       <p id={question}>
-        <strong className="text-dc-strong">Remove {app} from Camel?</strong> {bot.name} keeps its code and versions, and moves to Camel's app, in no server: add it to
-        Discord again, or switch it to another of your apps.
-      </p>
+        <strong className="text-dc-strong"><T source={"Remove"} /> {app}  <T source={"from Camel?"} /></strong> {bot.name}  <T source={"keeps its code and versions, and moves to Camel's app, in no server: add it to Discord again, or switch it to another of your apps."} /> </p>
       {remove.isError ? (
         <p role="alert" className="text-[13px] text-dc-red-text">
           {errorText(remove.error)}
@@ -247,8 +244,7 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
       ) : null}
       <div className="flex flex-wrap gap-2">
         <Button variant="danger" className={small} disabled={remove.isPending} onClick={() => remove.mutate()}>
-          Remove it
-        </Button>
+           <T source={"Remove it"} /> </Button>
         <Button
           ref={focus.safe}
           variant="text-link"
@@ -260,8 +256,7 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
             setSure(false);
           }}
         >
-          Keep it
-        </Button>
+           <T source={"Keep it"} /> </Button>
       </div>
     </div>
   );
@@ -280,6 +275,7 @@ function TokenNotice({ bot, appId, app, open, onSaved, onRemoved, ref }: {
   onRemoved: () => void;
   ref: RefObject<HTMLDivElement | null>;
 }) {
+  const { t } = useI18n();
   // Refused soon after it was added: say why and how, with the field open, since that's the one thing to do.
   const soon = tokenResetSoon(app, bot.app?.tokenLastedMinutes);
   const [pasting, setPasting] = useState(open || !!soon);
@@ -300,8 +296,7 @@ function TokenNotice({ bot, appId, app, open, onSaved, onRemoved, ref }: {
       {soon ? (
         <Button asChild variant="grey" className={small}>
           <a href={`https://discord.com/developers/applications/${appId}/bot`} target="_blank" rel="noreferrer">
-            Open its Bot page
-            <ExternalLink aria-hidden className="size-3.5" />
+             <T source={"Open its Bot page"} /> <ExternalLink aria-hidden className="size-3.5" />
             <NewTab />
           </a>
         </Button>
@@ -310,10 +305,9 @@ function TokenNotice({ bot, appId, app, open, onSaved, onRemoved, ref }: {
         <TokenField className="basis-full" appId={appId} submitLabel="Save" autoFocus onToken={save} onCancel={() => setPasting(false)} />
       ) : (
         <Button variant="blurple" className={small} onClick={() => setPasting(true)}>
-          Paste a new token
-        </Button>
+           <T source={"Paste a new token"} /> </Button>
       )}
-      <RemoveApp bot={bot} appId={appId} app={app} onRemoved={onRemoved} label="Remove app (keeps the bot)…" variant="grey" />
+      <RemoveApp bot={bot} appId={appId} app={app} onRemoved={onRemoved} label={t("Remove app (keeps the bot)…")} variant="grey" />
     </Notice>
   );
 }
@@ -354,12 +348,11 @@ function AddToServers({ appId, servers, waiting, onWait }: { appId: string; serv
             className="inline-flex items-center gap-1.5 outline-none"
           >
             <Loader2 aria-hidden className="size-3 animate-spin" />
-            Waiting for Discord{servers.length > 1 ? ` (${server.name})` : ""}…
+             <T source={"Waiting for Discord"} />{servers.length > 1 ? ` (${server.name})` : ""}…
           </span>
           {href ? (
             <a href={href} target="_blank" rel="noreferrer" onClick={() => onWait(server.id)} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-              Try again
-              <NewTab />
+               <T source={"Try again"} /> <NewTab />
             </a>
           ) : null}
         </span>
@@ -388,7 +381,6 @@ function SchedulePauses({ bot }: { bot: Bot }) {
     text={`Schedule “${schedule.name}” is paused after ${schedule.failures} failures in a day: ${schedule.reason}. Other features keep working. Ask camel-builder to fix it, or resume it.`}>
     <Button variant="blurple" className={small} disabled={resume.isPending}
       onClick={() => resume.mutate({ resumeSchedule: schedule.name }, { onSuccess: () => toast(`Schedule “${schedule.name}” resumed`), onError: error => toast.error(errorText(error)) })}>
-      Resume
-    </Button>
+       <T source={"Resume"} /> </Button>
   </Notice>)}</>;
 }

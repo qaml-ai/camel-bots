@@ -9,6 +9,8 @@ import { chattingTimes, commandsTimes, dmsTimes, profileTimes, typed, type Scene
 import { cn } from "@/lib/utils";
 import { AppTag, Callout, clock, Pill, Tag, UserFace } from "./discord-bits";
 
+import {T, useI18n} from "@/i18n";
+
 /**
  * Step 2's four scenes, each the same moment in Discord with Camel's app or the bot's own app (docs/discord-ui.md):
  * Commands, Chatting, Profile and DMs. A scene is drawn at time `t`; past its end, it's its last frame. On Camel's app
@@ -41,7 +43,8 @@ export interface SceneProps {
 
 /** A bot's own picture, `size` px: its app's avatar, or its emoji on a round tile. */
 export function BotFace({ look, size }: { look: Look; size: number }) {
-  if (look.avatarUrl) return <img src={look.avatarUrl} alt="" className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />;
+  const { t } = useI18n();
+  if (look.avatarUrl) return <img src={look.avatarUrl} alt={t("")} className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />;
   return (
     <span
       aria-hidden
@@ -81,6 +84,7 @@ const Kit = () => (
 
 /** One message in the window: picture, name, time and label, an optional "used <command>" line above it. */
 function SceneMessage({ face, name, app, used, tag, enter, children }: { face: ReactNode; name: ReactNode; app?: boolean; used?: ReactNode; tag?: ReactNode; enter?: boolean; children: ReactNode }) {
+  const { locale } = useI18n();
   return (
     <div className={cn("pt-1", enter && "animate-in duration-300 fade-in slide-in-from-bottom-2")}>
       {used ? (
@@ -95,7 +99,7 @@ function SceneMessage({ face, name, app, used, tag, enter, children }: { face: R
           <div className="flex flex-wrap items-center gap-1.5 font-semibold whitespace-nowrap text-dc-strong">
             {name}
             {app ? <AppTag /> : null}
-            <span className="text-[11px] font-normal text-muted-foreground">{clock()}</span>
+            <span className="text-[11px] font-normal text-muted-foreground">{clock(locale)}</span>
             {tag}
           </div>
           <div className="text-foreground [&_strong]:font-semibold [&_strong]:text-dc-strong">{children}</div>
@@ -113,8 +117,7 @@ function Typing({ who }: { who: string }) {
           <i key={delay} className="size-[5px] animate-pulse rounded-full bg-foreground" style={{ animationDelay: `${delay}ms` }} />
         ))}
       </span>
-      <strong className="text-foreground">{who}</strong> is typing…
-    </div>
+      <strong className="text-foreground">{who}</strong>  <T source={"is typing…"} /> </div>
   );
 }
 
@@ -189,7 +192,7 @@ function Commands(props: SceneProps) {
             used={
               <>
                 <UserFace me={me} className="size-4 text-[16px]" />
-                <span className="font-medium text-dc-strong">{me.name}</span> used{" "}
+                <span className="font-medium text-dc-strong">{me.name}</span>  <T source={"used"} />{" "}
                 <Callout on={finished}>
                   <UsedCommand>{command.slice(1)}</UsedCommand>
                 </Callout>
@@ -214,7 +217,7 @@ function Commands(props: SceneProps) {
                 <span>{appAuthor(props).name}</span>
               </Callout>
               {/* Why its heading says camelBot (or its own app). */}
-              <Tag on={t >= start + 500}>listed under {appAuthor(props).name}</Tag>
+              <Tag on={t >= start + 500}><T source={"listed under"} /> {appAuthor(props).name}</Tag>
             </div>
             <div className="flex items-center gap-2.5 rounded-md bg-[#2e2f35] px-2 py-1">
               {author(props, 22).face}
@@ -295,6 +298,7 @@ function Chatting(props: SceneProps) {
  * line Camel adds after every bot's (AboutMeText, @shared/made-with). Mutual servers and roles are left out.
  */
 function Profile(props: SceneProps) {
+  const { t: tr } = useI18n();
   const { own, kind, camel } = props;
   const { start, open, len } = profileTimes();
   const t = Math.min(props.t, len);
@@ -332,14 +336,14 @@ function Profile(props: SceneProps) {
             ) : (
               <div className="flex items-center gap-1 text-xs text-muted-foreground">
                 {camel.tag}
-                <span title="Supports commands" className="rounded-[4px] bg-[#23a55a]/20 px-1 font-mono text-[10px] leading-4 font-bold text-[#3ec27b]">
+                <span title={tr("Supports commands")} className="rounded-[4px] bg-[#23a55a]/20 px-1 font-mono text-[10px] leading-4 font-bold text-[#3ec27b]">
                   {"{/}"}
                 </span>
               </div>
             )}
             {/* Its About me, then the greyed made-with line (just the line without one), as Discord shows it. */}
             <AboutMeText text={kind.profile.about} app={own ? "ownApp" : "camelApp"} className="text-[13px] text-foreground" />
-            <div className="mt-1 truncate rounded-md bg-[#1e1f22] px-2 py-1 text-[12px] text-dc-faint">Message @{who.name}</div>
+            <div className="mt-1 truncate rounded-md bg-[#1e1f22] px-2 py-1 text-[12px] text-dc-faint"><T source={"Message @"} />{who.name}</div>
           </div>
         </div>
       ) : null}
@@ -361,8 +365,7 @@ function Dms(props: SceneProps) {
     <>
       <Log>
         <SceneMessage face={who.face} name={who.name} app>
-          👋 Hi {me.name}! Ask me anything.
-        </SceneMessage>
+           <T source={"👋 Hi"} /> {me.name}<T source={"! Ask me anything."} /> </SceneMessage>
         {t >= sent ? (
           <SceneMessage enter face={<UserFace me={me} className="size-7 text-[28px]" />} name={me.name}>
             {word}

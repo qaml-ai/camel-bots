@@ -16,6 +16,8 @@ import { appJoined } from "./app-joined";
 import { ChannelPicker, GuildIcon, GuildPicker, NoServer } from "./pickers";
 import { Success } from "./success";
 
+import { T } from "@/i18n";
+
 /**
  * What Discord's install screen sent back: the channel the bot was added to (ALL_CHANNELS: every channel of that
  * server); or the server the app was added to, to pick the bot's channel there (`suggest`: its system channel; `error`:
@@ -248,7 +250,7 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
               <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-success/30 bg-success/10 px-3 py-2.5 text-sm">
                 <GuildIcon guild={guild} className="size-9" />
                 <span className="grid min-w-0 flex-1">
-                  <span className="text-xs text-muted-foreground">{appName} is in</span>
+                  <span className="text-xs text-muted-foreground">{appName}  <T source={"is in"} /></span>
                   <strong className="truncate text-dc-strong">{guild.name}</strong>
                 </span>
                 {joined ? (
@@ -264,12 +266,10 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                       pick(null);
                     }}
                   >
-                    Wrong server? Pick another
-                  </Button>
+                     <T source={"Wrong server? Pick another"} /> </Button>
                 ) : canGoElsewhere ? (
                   <Button variant="link" size="sm" className="h-auto px-0 text-xs" disabled={elsewhere.isPending} onClick={() => elsewhere.mutate()}>
-                    Wrong server? Add it to another
-                  </Button>
+                     <T source={"Wrong server? Add it to another"} /> </Button>
                 ) : null}
               </div>
             ) : null}
@@ -280,14 +280,14 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                 <NoServer bot={bot} checking={shared.isFetching} onCheck={() => shared.refetch()} />
               ) : (
                 <div className="space-y-1.5">
-                  <label htmlFor="pick-server" className="text-sm font-medium">Server</label>
+                  <label htmlFor="pick-server" className="text-sm font-medium"><T source={"Server"} /></label>
                   <GuildPicker guilds={guilds.data ?? []} loading={guilds.isPending} value={guild} onChange={(next) => { setGuild(next); pick(null); }} />
                 </div>
               )}
               {guild && !guild.botInstalled ? (
                 <div className="rounded-xl border bg-muted/50 p-4 text-sm">
                   <p>
-                    {appName} isn't in <strong>{guild.name}</strong> yet.{" "}
+                    {appName}  <T source={"isn't in"} /> <strong>{guild.name}</strong>  <T source={"yet."} />{" "}
                     {bot.app ? "Discord opens in a new tab: approve it there, and this updates by itself." : "Discord will ask you to approve it, then bring you right back."}
                   </p>
                   <Button className="mt-3 w-full gap-2 bg-[#5865f2] text-white hover:bg-[#4752c4]" onClick={() => install.mutate(guild)} disabled={install.isPending || (!!bot.app && !own.data)}>
@@ -295,16 +295,16 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                     {bot.app ? `Add ${appName} to ${guild.name}` : `Install in ${guild.name}`}
                   </Button>
                   {bot.app && install.isSuccess ? (
-                    <p aria-live="polite" className="mt-2 flex items-center justify-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" />Waiting for {appName} to join…</p>
+                    <p aria-live="polite" className="mt-2 flex items-center justify-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /><T source={"Waiting for"} /> {appName}  <T source={"to join…"} /></p>
                   ) : null}
                 </div>
               ) : null}
               {invited && !guild && !noServers ? (
-                <p aria-live="polite" className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" />Waiting for {appName} to join a server…</p>
+                <p aria-live="polite" className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /><T source={"Waiting for"} /> {appName}  <T source={"to join a server…"} /></p>
               ) : null}
               {guild?.botInstalled ? (
                 <div className="space-y-1.5">
-                  <label htmlFor="pick-channel" className="text-sm font-medium">Channel</label>
+                  <label htmlFor="pick-channel" className="text-sm font-medium"><T source={"Channel"} /></label>
                   {channels.isError ? (
                     <ChannelsProblem text={gone ? `${appName} isn't in ${guild.name} anymore. Add it again to pick a channel.` : errorText(channels.error)} retrying={channels.isFetching} onRetry={() => void channels.refetch()} />
                   ) : channels.data && !channels.data.length ? (
@@ -327,16 +327,15 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                   )}
                   {all && voiceOnly ? (
                     <p role="note" className="rounded-xl border bg-muted/50 px-3 py-2.5 text-sm">
-                      {bot.name} reads no channel&apos;s messages, so this costs nothing: its commands, like the one that brings it into a voice call, work in every channel of {guild.name}.
+                      {bot.name}  <T source={"reads no channel&apos;s messages, so this costs nothing: its commands, like the one that brings it into a voice call, work in every channel of"} /> {guild.name}.
                     </p>
                   ) : all ? (
                     <p role="note" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">
-                      {allChannelsWarning(bot.name, appName, guild.name)} It takes the place of the channels it's in there.
-                    </p>
+                      {allChannelsWarning(bot.name, appName, guild.name)}  <T source={"It takes the place of the channels it's in there."} /> </p>
                   ) : null}
                   <p className="text-xs text-muted-foreground">
                     {all ? `Private channels ${appName} can't view stay unheard: to let it hear one, open` : `${bot.name} reads messages there and answers its commands. Private channels ${appName} can't view aren't listed: to add it to one, open`}{" "}
-                    the channel's settings in Discord, then Permissions, and allow View Channel for {appName}.
+                     <T source={"the channel's settings in Discord, then Permissions, and allow View Channel for"} /> {appName}.
                   </p>
                 </div>
               ) : null}
@@ -366,8 +365,7 @@ function ChannelsProblem({ text, retrying, onRetry }: { text: string; retrying: 
       <p>{text}</p>
       <Button variant="outline" size="sm" className="mt-2 gap-1.5" onClick={onRetry} disabled={retrying}>
         {retrying ? <Loader2 className="animate-spin" /> : <RotateCw />}
-        Try again
-      </Button>
+         <T source={"Try again"} /> </Button>
     </div>
   );
 }

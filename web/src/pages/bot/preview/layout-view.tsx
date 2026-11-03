@@ -5,6 +5,8 @@ import { cn } from "@/lib/utils";
 import { ButtonView, ComponentsView, FilesView, type ComponentClick } from "./message-parts";
 import { accent, attachedFile, galleryColumns, mediaSource, textLines } from "./layout";
 
+import {T, useI18n} from "@/i18n";
+
 /** A layout message (Discord's Components V2): containers, sections, text, galleries, files, separators and rows. */
 
 type File = NonNullable<OutgoingMessage["files"]>[number];
@@ -12,13 +14,14 @@ type Click = ComponentClick;
 
 /** Hidden behind a blur until clicked, as Discord's spoilers are. */
 function Spoiler({ children, className }: { children: ReactNode; className?: string }) {
+  const { t } = useI18n();
   const [shown, setShown] = useState(false);
   if (shown) return <div className={className}>{children}</div>;
   return (
-    <button type="button" aria-label="Spoiler: show it" onClick={() => setShown(true)} className={cn("relative block overflow-hidden text-left", className)}>
+    <button type="button" aria-label={t("Spoiler: show it")} onClick={() => setShown(true)} className={cn("relative block overflow-hidden text-left", className)}>
       <div aria-hidden className="pointer-events-none blur-xl">{children}</div>
       <span className="absolute inset-0 grid place-items-center">
-        <span className="rounded-full bg-black/70 px-3 py-1 text-xs font-semibold tracking-wide text-white">SPOILER</span>
+        <span className="rounded-full bg-black/70 px-3 py-1 text-xs font-semibold tracking-wide text-white"><T source={"SPOILER"} /></span>
       </span>
     </button>
   );

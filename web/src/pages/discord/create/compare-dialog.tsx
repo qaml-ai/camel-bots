@@ -9,6 +9,8 @@ import { AppTag, clock, Pill } from "./discord-bits";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { BotFace, camelBanner, type Look } from "./scenes";
 
+import { T, useI18n } from "@/i18n";
+
 interface Who {
   /** The command name (`mochi`), and its own app's name (`Mochi`) and look. */
   name: string;
@@ -27,12 +29,13 @@ const appFace = (own: boolean, who: Who, size: number) => (own ? <BotFace look={
 
 /** Who's talking in a server: picture, name, APP and the time. */
 function MiniAuthor({ own, who }: { own: boolean; who: Who }) {
+  const { locale } = useI18n();
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5 text-dc-strong">
       {face(own, who, 24)}
       <strong className="font-semibold">{own ? who.appName : who.name}</strong>
       <AppTag />
-      <span className="text-xs text-muted-foreground">{clock()}</span>
+      <span className="text-xs text-muted-foreground">{clock(locale)}</span>
     </span>
   );
 }
@@ -84,7 +87,7 @@ function rows(who: Who, kind: KindInfo): Row[] {
   const camelBot = who.camel.name;
   const dms = (own: boolean) => (
     <span className="grid gap-1">
-      <span className="text-[11px] font-bold text-muted-foreground uppercase">Direct Messages</span>
+      <span className="text-[11px] font-bold text-muted-foreground uppercase"><T source={"Direct Messages"} /></span>
       <MiniRow own={own} who={who} />
     </span>
   );
@@ -108,14 +111,12 @@ function rows(who: Who, kind: KindInfo): Row[] {
       label: "Letting others add it",
       camel: [
         <Chip>
-          <Lock /> Only you
-        </Chip>,
+          <Lock />  <T source={"Only you"} /> </Chip>,
         "Only you can add it to servers. It can't be listed in Discord's App Directory.",
       ],
       own: [
         <Chip>
-          <LinkIcon /> Its link
-        </Chip>,
+          <LinkIcon />  <T source={"Its link"} /> </Chip>,
         "Anyone with its link can add it to a server they manage (camel-builder can give you the link), unless you turn off Public Bot on Discord's developer site. You can also apply to list it in Discord's App Directory.",
       ],
     },
@@ -123,14 +124,12 @@ function rows(who: Who, kind: KindInfo): Row[] {
       label: "Setting it up",
       camel: [
         <span className="inline-flex items-center gap-1.5 rounded-full bg-success/18 px-2 py-0.5 text-[12.5px] text-dc-green-text">
-          <Check className="size-3.5" /> Ready now
-        </span>,
+          <Check className="size-3.5" />  <T source={"Ready now"} /> </span>,
         "Nothing to set up or look after.",
       ],
       own: [
         <Chip>
-          <KeyRound /> Token
-        </Chip>,
+          <KeyRound />  <T source={"Token"} /> </Chip>,
         "Make it on Discord's developer site (about 5 minutes), then paste its token here once. A token is the key Discord gives you for your app. If you ever make a new one there, paste that too.",
       ],
     },
@@ -193,12 +192,12 @@ function rows(who: Who, kind: KindInfo): Row[] {
       label: "Voice calls",
       camel: [
         <Text>
-          <Pill>/{name} join</Pill>
+          <Pill>/{name}  <T source={"join"} /></Pill>
         </Text>,
         "Discord gives an app one voice connection per server, so one Camel bot at a time can be in a server's voice calls: another has to leave first.",
       ],
       own: [<Text>
-        <Pill>/join</Pill>
+        <Pill><T source={"/join"} /></Pill>
       </Text>, `${appName} has its own voice connection: it joins calls whatever other bots are in voice.`],
     },
   ];
@@ -253,17 +252,16 @@ export function CompareDialog({ open, onOpenChange, app, onChoose, who, kind, tr
         className="top-[max(16px,8vh)] flex max-h-[calc(100dvh-max(16px,8vh)-16px)] w-[min(880px,calc(100%-2rem))] max-w-none translate-y-0 flex-col gap-0 overflow-hidden rounded-xl border-input bg-popover p-0 shadow-[0_16px_48px_rgb(0_0_0/0.6)] sm:max-w-none [&>[data-slot=dialog-close]]:top-5 [&>[data-slot=dialog-close]]:right-5">
         <div className="flex-none px-5 pt-5 pb-2">
           <DialogTitle ref={title} tabIndex={-1} className="pr-8 text-xl font-bold text-dc-strong outline-none">
-            Camel's app or your own?
-          </DialogTitle>
-          <DialogDescription className="sr-only">What changes between Camel's app and your own Discord app.</DialogDescription>
+             <T source={"Camel's app or your own?"} /> </DialogTitle>
+          <DialogDescription className="sr-only"><T source={"What changes between Camel's app and your own Discord app."} /></DialogDescription>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
           <div data-slot="compare-head" aria-hidden className={cn(GRID, "sticky top-0 z-10 border-b bg-popover py-2.5 font-semibold text-dc-strong max-md:hidden")}>
             <span />
             <span className="flex items-center gap-2">
-              Camel's app <span className="rounded-full bg-success/18 px-2 py-px text-[11px] font-bold tracking-[0.02em] text-dc-green-text uppercase">Recommended</span>
+               <T source={"Camel's app"} /> <span className="rounded-full bg-success/18 px-2 py-px text-[11px] font-bold tracking-[0.02em] text-dc-green-text uppercase"><T source={"Recommended"} /></span>
             </span>
-            <span>Your own app</span>
+            <span><T source={"Your own app"} /></span>
           </div>
           {shown.map((row, index) => (
             <section key={row.label} aria-label={row.label} className={cn(GRID, "py-3.5", index > 0 && "border-t")}>
@@ -282,7 +280,7 @@ export function CompareDialog({ open, onOpenChange, app, onChoose, who, kind, tr
           ))}
           {more ? null : (
             <button type="button" onClick={() => setMore(true)} className="mt-2.5 mb-1 inline-flex items-center gap-1 text-sm text-dc-link hover:underline">
-              More differences ({all.length - 4}) <ChevronDown className="size-3.5" />
+               <T source={"More differences ("} />{all.length - 4}) <ChevronDown className="size-3.5" />
             </button>
           )}
           <div className={cn(GRID, "mt-1 border-t pt-3 pb-1 max-md:grid-cols-2")}>
@@ -305,7 +303,7 @@ export function CompareDialog({ open, onOpenChange, app, onChoose, who, kind, tr
               </Button>
             ))}
           </div>
-          <p className="mt-3 text-[13px] text-muted-foreground">What the bot can do is the same either way.</p>
+          <p className="mt-3 text-[13px] text-muted-foreground"><T source={"What the bot can do is the same either way."} /></p>
         </div>
       </DialogContent>
     </Dialog>

@@ -4,6 +4,8 @@ import type { CommandSpec } from "@/api";
 import { applySuggestion, commandPath, enterPicks as picksOnEnter, parseSlash, suggest, type Suggestion, withoutBotName } from "@/lib/slash";
 import { cn } from "@/lib/utils";
 
+import {T, useI18n} from "@/i18n";
+
 /**
  * The preview's message box: plain messages, or slash commands with Discord-style autocomplete. `command` writes a
  * command as people type it in Discord (`/mochi roll`); with it (the Discord-style UI) the box says just "Message
@@ -28,6 +30,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
   /** Files pasted into the box. */
   onFiles?: (files: File[]) => void;
 }) {
+  const { t } = useI18n();
   const [value, setValue] = useState("");
   const shown = command ?? ((name: string) => `/${name}`);
   const [active, setActive] = useState(0);
@@ -86,7 +89,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
                 className={cn("flex cursor-pointer items-baseline gap-2 rounded-md px-2 py-1.5 text-sm", index === current && "bg-accent")}
               >
                 <span className="font-medium">{suggestion.kind === "command" ? shown(key) : `${key}:`}</span>
-                {suggestion.kind === "option" && suggestion.option.required ? <span className="text-xs text-brand">required</span> : null}
+                {suggestion.kind === "option" && suggestion.option.required ? <span className="text-xs text-brand"><T source={"required"} /></span> : null}
                 <span className="truncate text-muted-foreground">{suggestion.kind === "command" ? suggestion.command.description : suggestion.option.description}</span>
               </li>
             );
@@ -103,7 +106,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
         className="flex items-center gap-2 rounded-lg bg-dc-input px-3 focus-within:ring-2 focus-within:ring-ring"
       >
         {start}
-        <button type="button" aria-label="Show commands" onClick={() => change("/")} className="grid size-6 shrink-0 place-items-center rounded-full bg-dc-muted/25 text-dc-text hover:bg-dc-muted/40">
+        <button type="button" aria-label={t("Show commands")} onClick={() => change("/")} className="grid size-6 shrink-0 place-items-center rounded-full bg-dc-muted/25 text-dc-text hover:bg-dc-muted/40">
           <Slash className="size-3.5" />
         </button>
         <input
@@ -144,7 +147,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
           className="h-11 min-w-0 flex-1 bg-transparent text-[15px] text-dc-text outline-none placeholder:text-dc-muted"
         />
         {end}
-        <button type="submit" aria-label="Send" disabled={(!value.trim() && !ready) || disabled} className="grid size-8 shrink-0 place-items-center rounded-md text-dc-muted hover:text-dc-text disabled:opacity-40">
+        <button type="submit" aria-label={t("Send")} disabled={(!value.trim() && !ready) || disabled} className="grid size-8 shrink-0 place-items-center rounded-md text-dc-muted hover:text-dc-text disabled:opacity-40">
           <SendHorizontal className="size-4" />
         </button>
       </form>

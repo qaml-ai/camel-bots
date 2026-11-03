@@ -33,6 +33,8 @@ import { plain } from "../../bot/preview/preview-entries";
 import { usePreview } from "../../bot/preview/use-preview";
 import { VoicePanel } from "../../bot/preview/voice-panel";
 
+import {T, useI18n} from "@/i18n";
+
 const menu = "min-w-[240px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
 
 /** "[🎲 mochi ▾]": the bots, and "Keep testing mochi here", which pins the panel to it. */
@@ -59,8 +61,7 @@ function Picker({ bot, bots, pinned, onShow, onPin }: { bot: Bot; bots: readonly
         <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
         <DropdownMenuItem onSelect={() => onPin(pinned ? null : bot.id)} role="menuitemcheckbox" aria-checked={pinned} className="gap-2.5">
           <Pin aria-hidden />
-          Keep testing {bot.name} here
-          {pinned ? <Check aria-hidden className="ml-auto" /> : null}
+           <T source={"Keep testing"} /> {bot.name}  <T source={"here"} /> {pinned ? <Check aria-hidden className="ml-auto" /> : null}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -83,6 +84,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   onBack: () => void;
   className?: string;
 }) {
+  const { t, locale } = useI18n();
   // How a message addresses it in the channel, as on Discord.
   const address = bot.app ? `@${bot.app.name} hi` : `${slugName(bot.name)}, hi`;
   const preview = usePreview(bot.id, { command: (name) => commandText(bot, name), address });
@@ -195,7 +197,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
       }}
     >
       <div className="flex min-h-[52px] flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b px-3 py-2">
-        <Button variant="ghost" size="icon-sm" aria-label="Back to the chat" onClick={onBack} className="-ml-1 min-[901px]:hidden">
+        <Button variant="ghost" size="icon-sm" aria-label={t("Back to the chat")} onClick={onBack} className="-ml-1 min-[901px]:hidden">
           <ArrowLeft />
         </Button>
         {bots.length > 1 ? (
@@ -215,8 +217,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         {replied && !bot.bindings.length ? (
           <Button variant="blurple" size="sm" onClick={() => setAdding(true)} className="px-2.5">
             <Plug />
-            Add to Discord
-          </Button>
+             <T source={"Add to Discord"} /> </Button>
         ) : null}
         <Tooltip>
           <TooltipTrigger asChild>
@@ -224,12 +225,11 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
               <Pencil />
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Ask camel-builder to change {bot.name}</TooltipContent>
+          <TooltipContent><T source={"Ask camel-builder to change"} /> {bot.name}</TooltipContent>
         </Tooltip>
         <Button asChild variant="grey" size="sm" className="px-2.5">
           <Link to="/bots/$botId" params={{ botId: bot.id }}>
-            Dashboard
-          </Link>
+             <T source={"Dashboard"} /> </Link>
         </Button>
       </div>
       <div className="flex h-10 flex-none items-center gap-2 border-b px-3 text-muted-foreground">
@@ -237,33 +237,32 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         <strong className="truncate font-semibold text-dc-strong">{channel}</strong>
         <Tooltip>
           <TooltipTrigger asChild>
-            <span tabIndex={0} role="img" aria-label="Only you see this. Nothing goes to Discord." className="inline-flex rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            <span tabIndex={0} role="img" aria-label={t("Only you see this. Nothing goes to Discord.")} className="inline-flex rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
               <Lock aria-hidden className="size-3.5" />
             </span>
           </TooltipTrigger>
-          <TooltipContent>Only you see this. Nothing goes to Discord.</TooltipContent>
+          <TooltipContent><T source={"Only you see this. Nothing goes to Discord."} /></TooltipContent>
         </Tooltip>
         <span className="flex-1" />
         {budget.data ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <span tabIndex={0} className="rounded-sm text-xs whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                {aiTodayLine(budget.data)}
+                {aiTodayLine(budget.data, locale)}
               </span>
             </TooltipTrigger>
             <TooltipContent className="max-w-[260px]">
-              AI in tests here (answers, images, voice) is real, and comes out of your daily camel-builder budget, with camel-builder's own work. Tests have used {costInCredits(budget.data.previewsUsd)} of it today. It resets at midnight UTC.
-            </TooltipContent>
+               <T source={"AI in tests here (answers, images, voice) is real, and comes out of your daily camel-builder budget, with camel-builder's own work. Tests have used"} /> {costInCredits(budget.data.previewsUsd, locale)}  <T source={"of it today. It resets at midnight UTC."} /> </TooltipContent>
           </Tooltip>
         ) : null}
         {listens ? (
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Voice channel Lounge" aria-pressed={voiceOpen} onClick={() => setVoiceOpen(!voiceOpen)} className={cn("text-muted-foreground hover:text-dc-strong", voiceOpen && "text-dc-strong")}>
+              <Button variant="ghost" size="icon-sm" aria-label={t("Voice channel Lounge")} aria-pressed={voiceOpen} onClick={() => setVoiceOpen(!voiceOpen)} className={cn("text-muted-foreground hover:text-dc-strong", voiceOpen && "text-dc-strong")}>
                 <Headphones />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Try it in a voice call</TooltipContent>
+            <TooltipContent><T source={"Try it in a voice call"} /></TooltipContent>
           </Tooltip>
         ) : null}
         <Timers schedules={schedules.data ?? []} manifest={check.data?.manifest?.schedules ?? []} onFire={(name) => void preview.fire(name)} />
@@ -274,26 +273,22 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
           <DropdownMenuContent align="end" className={menu}>
             {hears.members ? (
               <>
-                <DropdownMenuLabel className="text-xs text-muted-foreground">The server (pick who in the message box)</DropdownMenuLabel>
+                <DropdownMenuLabel className="text-xs text-muted-foreground"><T source={"The server (pick who in the message box)"} /></DropdownMenuLabel>
                 <DropdownMenuItem onSelect={() => void preview.member("join", acting)} className="gap-2.5">
                   <LogIn aria-hidden />
-                  {who === "You" ? "You join" : `${who} joins`} the server
-                </DropdownMenuItem>
+                  {who === "You" ? "You join" : `${who} joins`}  <T source={"the server"} /> </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void preview.member("leave", acting)} className="gap-2.5">
                   <LogOut aria-hidden />
-                  {who === "You" ? "You leave" : `${who} leaves`} the server
-                </DropdownMenuItem>
+                  {who === "You" ? "You leave" : `${who} leaves`}  <T source={"the server"} /> </DropdownMenuItem>
                 <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
               </>
             ) : null}
             <DropdownMenuItem onSelect={() => setLooking(true)} className="gap-2.5">
               <Database aria-hidden />
-              Look at test data
-            </DropdownMenuItem>
+               <T source={"Look at test data"} /> </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void preview.reset()} title={`Clear what ${bot.name} saved while you tried it`} className="gap-2.5">
               <RotateCcw aria-hidden />
-              Reset test data
-            </DropdownMenuItem>
+               <T source={"Reset test data"} /> </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -301,18 +296,17 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         <div className="flex min-h-full flex-col justify-end pb-4">
           <div className="px-4 pt-4 pb-2">
             <BotPicture {...faceOf(bot)} className="size-14 text-[56px]" />
-            <h2 className="mt-2 mb-1 text-[22px] font-bold text-dc-strong">Welcome to #{channel}!</h2>
+            <h2 className="mt-2 mb-1 text-[22px] font-bold text-dc-strong"><T source={"Welcome to #"} />{channel}!</h2>
             <p className="max-w-[640px] text-muted-foreground">
-              Only you see this.{" "}
+               <T source={"Only you see this."} />{" "}
               {commands.length ? (
                 <>
-                  Try <code className="rounded-[4px] border border-input bg-dc-embed px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{commandText(bot, commandPath(commands[0]))}</code> or say “{address}”.
+                   <T source={"Try"} /> <code className="rounded-[4px] border border-input bg-dc-embed px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{commandText(bot, commandPath(commands[0]))}</code>  <T source={"or say “"} />{address}”.
                 </>
               ) : (
                 `Say “${address}”, or try a command once camel-builder makes one.`
               )}
-              {bot.releasedVersion !== null ? " What it saves here is kept apart from the live bot's." : ""} camel-builder sees what you try here, and what it tries shows here too.
-            </p>
+              {bot.releasedVersion !== null ? " What it saves here is kept apart from the live bot's." : ""}  <T source={"camel-builder sees what you try here, and what it tries shows here too."} /> </p>
           </div>
           <PreviewNames.Provider value={names}>
             {preview.entries.map((entry) => (

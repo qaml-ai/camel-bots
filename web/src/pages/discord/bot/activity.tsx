@@ -13,6 +13,8 @@ import { cn } from "@/lib/utils";
 import { buildInChat } from "../chat/chat-store";
 import { small } from "./problems";
 
+import {T, useI18n} from "@/i18n";
+
 const ICONS: Record<string, typeof Slash> = { command: Slash, message: MessageSquare, interaction: MousePointerClick, schedule: Timer };
 
 /**
@@ -23,6 +25,7 @@ const ICONS: Record<string, typeof Slash> = { command: Slash, message: MessageSq
  * event; the switch starts off on every visit, as the ops page's does, and goes while only problems show.
  */
 export function ActivityPanel({ bot }: { bot: Bot }) {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [only, setOnly] = useState(false);
   const [showIgnored, setShowIgnored] = useState(false);
@@ -52,7 +55,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
       {events.isPending ? (
         <div className="grid gap-2">{[0, 1, 2].map((index) => <Skeleton key={index} className="h-13 rounded-xl" />)}</div>
       ) : (
-        <section aria-label="Activity" className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
+        <section aria-label={t("Activity")} className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
           {problems > 0 || (!showing && (hidden || showIgnored)) ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               {problems > 0 ? (
@@ -75,8 +78,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
               {!showing && (hidden || showIgnored) ? (
                 <label htmlFor={switchId} className="ml-auto flex items-center gap-2 text-[13px] text-muted-foreground">
                   <Switch id={switchId} checked={showIgnored} onCheckedChange={setShowIgnored} className="data-[state=checked]:bg-brand" />
-                  Show what it didn't respond to
-                </label>
+                   <T source={"Show what it didn't respond to"} /> </label>
               ) : null}
             </div>
           ) : null}
@@ -130,6 +132,7 @@ function useArrivals(bot: Bot, items: Activity[], ready: boolean, view: string, 
 }
 
 function Row({ bot, event, open, onOpen, onFix }: { bot: Bot; event: Activity; open: boolean; onOpen: () => void; onFix: () => void }) {
+  const { t, locale } = useI18n();
   const Icon = ICONS[event.kind] ?? MessageSquare;
   const line = eventLine(bot, event);
   const details = useId();
@@ -154,18 +157,16 @@ function Row({ bot, event, open, onOpen, onFix }: { bot: Bot; event: Activity; o
               <code className="font-mono text-[13px] text-foreground">{line.code}</code>
             </>
           ) : null}
-          {line.forWhom ? <span className="text-muted-foreground"> for {line.forWhom}</span> : null}
-          {line.where ? <span className="text-muted-foreground"> in {line.where}</span> : null}
+          {line.forWhom ? <span className="text-muted-foreground">  <T source={"for"} /> {line.forWhom}</span> : null}
+          {line.where ? <span className="text-muted-foreground">  <T source={"in"} /> {line.where}</span> : null}
         </p>
         {event.ok ? null : (
           <>
             <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
               <Button variant="grey" className={small} onClick={onFix}>
-                Ask camel-builder to fix
-              </Button>
+                 <T source={"Ask camel-builder to fix"} /> </Button>
               <button type="button" aria-expanded={open} aria-controls={open ? details : undefined} onClick={onOpen} className="rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-                Details
-              </button>
+                 <T source={"Details"} /> </button>
             </div>
             {open ? <Details id={details} bot={bot} event={event} /> : null}
           </>
@@ -174,15 +175,15 @@ function Row({ bot, event, open, onOpen, onFix }: { bot: Bot; event: Activity; o
       {/* What it ignored didn't work or fail: a neutral dash, not the green check. */}
       <span className={cn("flex-none", !event.ok ? "text-warning" : wasIgnored(event) ? "text-muted-foreground" : "text-success")}>
         {!event.ok ? (
-          <TriangleAlert aria-label="Failed" className="size-3.5" />
+          <TriangleAlert aria-label={t("Failed")} className="size-3.5" />
         ) : wasIgnored(event) ? (
-          <Minus aria-label="Didn't respond" className="size-3.5" />
+          <Minus aria-label={t("Didn't respond")} className="size-3.5" />
         ) : (
-          <Check aria-label="Worked" className="size-3.5" />
+          <Check aria-label={t("Worked")} className="size-3.5" />
         )}
       </span>
-      <time dateTime={new Date(event.at).toISOString()} title={clock(event.at)} className="flex-none text-right text-[13px] whitespace-nowrap text-muted-foreground max-md:ml-auto md:min-w-[72px]">
-        {ago(event.at)}
+      <time dateTime={new Date(event.at).toISOString()} title={clock(event.at, locale)} className="flex-none text-right text-[13px] whitespace-nowrap text-muted-foreground max-md:ml-auto md:min-w-[72px]">
+        {ago(event.at, Date.now(), locale)}
       </time>
     </li>
   );
@@ -190,6 +191,7 @@ function Row({ bot, event, open, onOpen, onFix }: { bot: Bot; event: Activity; o
 
 /** The technical side of a problem: its error, and what the bot logged while handling it. */
 function Details({ id, bot, event }: { id: string; bot: Bot; event: Activity }) {
+  const { t } = useI18n();
   // Its own key, outside the bot's (["bots", id, …]), so the bot's broad refreshes don't page through its logs again; and
   // asked again once at most.
   const logs = useQuery({ queryKey: ["event-logs", bot.id, event.id], queryFn: () => logsFor(bot.id, event), staleTime: 60_000, retry: 1 });
@@ -198,11 +200,11 @@ function Details({ id, bot, event }: { id: string; bot: Bot; event: Activity }) 
     <div id={id} className="mt-1.5 grid gap-1.5 rounded-md bg-muted px-2 py-1.5 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
       {event.error ? <p className="text-foreground">{event.error}</p> : null}
       {logs.isPending ? (
-        <p>Loading its logs…</p>
+        <p><T source={"Loading its logs…"} /></p>
       ) : logs.isError ? (
-        <p>Its logs didn't load.</p>
+        <p><T source={"Its logs didn't load."} /></p>
       ) : lines.length ? (
-        <ol aria-label="Its logs" className="grid gap-0.5">
+        <ol aria-label={t("Its logs")} className="grid gap-0.5">
           {lines.map((line) => (
             <li key={line.id} className="whitespace-pre-wrap">
               <span className="tabular-nums">{clock(line.at)}</span> <span className={cn("uppercase", line.level === "error" ? "text-dc-red-text" : line.level === "warn" ? "text-warning" : "")}>{line.level}</span> {line.message}
@@ -210,7 +212,7 @@ function Details({ id, bot, event }: { id: string; bot: Bot; event: Activity }) 
           ))}
         </ol>
       ) : (
-        <p>No logs found in recent history.</p>
+        <p><T source={"No logs found in recent history."} /></p>
       )}
     </div>
   );

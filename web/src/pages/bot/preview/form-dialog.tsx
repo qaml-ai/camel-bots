@@ -12,6 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { TEST_SERVER_PICKS } from "./message-parts";
 
+import { T } from "@/i18n";
+
 /** A form's answers, as the preview takes them: text and radio choices, chosen values, checkboxes, and files in field order. */
 export interface FormAnswers {
   fields: Record<string, string>;
@@ -84,7 +86,7 @@ export function FormDialog({ modal, from, botId, onSubmit, onClose }: {
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[440px]">
         <DialogHeader>
           <DialogTitle>{modal.title}</DialogTitle>
-          <DialogDescription>{from}'s form, as Discord shows it.</DialogDescription>
+          <DialogDescription>{from}<T source={"'s form, as Discord shows it."} /></DialogDescription>
         </DialogHeader>
         <form
           className="grid gap-4"
@@ -164,8 +166,8 @@ export function FormDialog({ modal, from, botId, onSubmit, onClose }: {
             return <div key={field.id} className="grid gap-1.5">{label}{description}{control}</div>;
           })}
           <DialogFooter>
-            <Button type="button" variant="grey" onClick={onClose}>Cancel</Button>
-            <Button type="submit" variant="blurple" disabled={missing}>Submit</Button>
+            <Button type="button" variant="grey" onClick={onClose}><T source={"Cancel"} /></Button>
+            <Button type="submit" variant="blurple" disabled={missing}><T source={"Submit"} /></Button>
           </DialogFooter>
         </form>
       </DialogContent>

@@ -5,6 +5,7 @@ import { DiscordMarkdown } from "./discord-text";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
+import { useI18n } from "@/i18n";
 /** Embeds, buttons and selects, styled like Discord's. */
 
 type Embed = NonNullable<OutgoingMessage["embeds"]>[number];
@@ -45,6 +46,7 @@ export function EmbedView({ embed, files }: { embed: Embed; files?: readonly Fil
 
 /** An embed's image: one of the message's files (`attachment://`) where it's kept, or its name when it isn't. */
 function EmbedImage({ url, thumbnail, files }: { url: string; thumbnail?: boolean; files?: readonly File[] }) {
+  const { t } = useI18n();
   const attached = url.startsWith("attachment://") ? files?.find((file) => file.name === url.slice("attachment://".length))?.url : undefined;
   if (attached) url = attached;
   else if (url.startsWith("attachment://")) {
@@ -54,7 +56,7 @@ function EmbedImage({ url, thumbnail, files }: { url: string; thumbnail?: boolea
       </div>
     );
   }
-  return <img src={url} alt="" className={thumbnail ? "size-16 rounded object-cover" : "max-h-72 rounded object-cover"} />;
+  return <img src={url} alt={t("")} className={thumbnail ? "size-16 rounded object-cover" : "max-h-72 rounded object-cover"} />;
 }
 
 const size = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} bytes`);

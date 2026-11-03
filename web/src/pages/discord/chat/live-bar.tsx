@@ -9,6 +9,8 @@ import { picksHere } from "@/lib/errors";
 import { liveBar, liveBarSettled, type LiveBarState } from "@/lib/live-bar";
 import { usePending } from "../../bot/use-publish";
 
+import { T } from "@/i18n";
+
 /** The LiveBar of the bot the chat is about (null: none), and whether that's settled or still loading (lib/live-bar.ts). */
 export function useLiveBar(bot: Bot): { bar: LiveBarState | null; settled: boolean } {
   const pending = usePending(bot);
@@ -55,13 +57,11 @@ export function LiveBar({ bot, bar }: { bot: Bot; bar: LiveBarState }) {
       {bar.action === "publish" ? (
         <Button variant="green" size="sm" className="h-7 px-3" disabled={busy} onClick={() => publish.mutate()}>
           {publish.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Rocket aria-hidden />}
-          Publish
-        </Button>
+           <T source={"Publish"} /> </Button>
       ) : (
         <Button variant="blurple" size="sm" className="h-7 px-3" disabled={busy} onClick={() => (bot.app && !bot.app.oneScreenInstall ? pick() : add.mutate())}>
           {add.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Plug aria-hidden />}
-          Add to a channel
-        </Button>
+           <T source={"Add to a channel"} /> </Button>
       )}
     </div>
   );

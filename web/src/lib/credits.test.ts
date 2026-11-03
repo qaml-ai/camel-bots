@@ -27,6 +27,6 @@ describe("AI as credits, never money", () => {
     expect(aiTodayLine({ spentUsd: 2, dailyUsd: 1 })).toBe("AI today: 350 credits");
   });
   it("words a run's cost", () => {
-    expect([0, 0.0031, 0.006, 0.02].map(costInCredits)).toEqual(["0 credits", "under 1 credit", "1 credit", "4 credits"]);
+    expect([0, 0.0031, 0.006, 0.02].map((usd) => costInCredits(usd))).toEqual(["0 credits", "under 1 credit", "1 credit", "4 credits"]);
   });
 });

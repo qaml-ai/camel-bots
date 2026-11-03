@@ -11,6 +11,8 @@ import { SceneCarousel } from "./scene-carousel";
 import type { Look } from "./scenes";
 import { StepHead } from "./step-head";
 
+import {T, useI18n} from "@/i18n";
+
 /**
  * Step 2, "Choose how your bot appears in Discord": Camel's app (recommended) or the bot's own app, four short facts
  * each, "See every difference", and one preview showing only the picked option. From 1100 px the cards (with Back and
@@ -32,12 +34,13 @@ export function AppStep({ app, onApp, name, appName, look, emoji, connected, kin
   me: Me;
   nav: ReactNode;
 }) {
+  const { t } = useI18n();
   const [comparing, setComparing] = useState(false);
   const camelLook: Look = { emoji, color: PICTURE_COLORS[emoji] ?? "#5865f2" };
   const camel = useCamelBot();
   return (
     <>
-      <StepHead title="Choose how your bot appears in Discord" focus>This changes how your bot looks and how people talk to it in Discord. You can switch later.</StepHead>
+      <StepHead title={t("Choose how your bot appears in Discord")} focus><T source={"This changes how your bot looks and how people talk to it in Discord. You can switch later."} /></StepHead>
       <div className="grid gap-3 min-[1100px]:mt-1 min-[1100px]:grid-cols-[360px_minmax(0,520px)] min-[1100px]:gap-10">
         <div className="grid content-start gap-2.5">
           <AppCards app={app} onApp={onApp} name={name} command={kind.command.name} connected={connected ? appName : null} className="min-[1100px]:grid-cols-1" />
@@ -51,8 +54,7 @@ export function AppStep({ app, onApp, name, appName, look, emoji, connected, kin
             kind={kind}
             trigger={
               <Button variant="grey" size="sm" className="mt-0.5 mb-2 h-7 justify-self-start gap-1 px-2.5 text-[13px]">
-                See every difference
-                <ChevronRight className="size-3.5" />
+                 <T source={"See every difference"} /> <ChevronRight className="size-3.5" />
               </Button>
             }
           />
@@ -74,7 +76,7 @@ const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; li
     lines: (name, command) => [
       "Custom name and picture in your servers",
       <>
-        Commands like <Pill>{`/${name} ${command}`}</Pill>
+         <T source={"Commands like"} /> <Pill>{`/${name} ${command}`}</Pill>
       </>,
       "Ready now, nothing to set up",
       "Only you can add it to servers",
@@ -86,11 +88,11 @@ const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; li
     lines: (_name, command, connected) => [
       "Custom name and picture everywhere, DMs too",
       <>
-        Commands like <Pill>/{command}</Pill>
+         <T source={"Commands like"} /> <Pill>/{command}</Pill>
       </>,
       connected ? (
         <span className="inline-flex items-center gap-1 font-medium text-dc-green-text">
-          Connected: {connected} <Check aria-hidden className="size-3.5" />
+           <T source={"Connected:"} /> {connected} <Check aria-hidden className="size-3.5" />
         </span>
       ) : (
         "About 5 minutes on Discord's developer site. We walk you through it."
@@ -110,8 +112,9 @@ export function AppCards({ app, onApp, name, command, connected, className }: {
   connected: string | null;
   className?: string;
 }) {
+  const { t } = useI18n();
   return (
-    <div role="radiogroup" aria-label="How your bot appears in Discord" className={cn("mt-1 grid grid-cols-2 gap-3 max-md:grid-cols-1 max-md:gap-2", className)}>
+    <div role="radiogroup" aria-label={t("How your bot appears in Discord")} className={cn("mt-1 grid grid-cols-2 gap-3 max-md:grid-cols-1 max-md:gap-2", className)}>
       {OPTIONS.map((option) => {
         const on = app === option.kind;
         return (
@@ -133,7 +136,7 @@ export function AppCards({ app, onApp, name, command, connected, className }: {
             <span className="grid min-w-0 gap-1">
               <span className="flex flex-wrap items-center gap-2 text-[15px] text-dc-strong">
                 <strong className="font-semibold">{option.title}</strong>
-                {option.recommended ? <span className="rounded-full bg-success/18 px-[7px] py-px text-[11.5px] font-bold whitespace-nowrap text-dc-green-text">Recommended</span> : null}
+                {option.recommended ? <span className="rounded-full bg-success/18 px-[7px] py-px text-[11.5px] font-bold whitespace-nowrap text-dc-green-text"><T source={"Recommended"} /></span> : null}
               </span>
               <span className="grid gap-0.5 text-[13.5px] text-muted-foreground">
                 {option.lines(name, command, connected).map((line, index) => (

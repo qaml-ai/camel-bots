@@ -7,6 +7,9 @@ import type { FrontDoorSource } from "@shared/front-door";
 import { frontDoorVisit } from "@/lib/front-door";
 import { CAMELAI_INVITE } from "@/lib/help";
 import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "@/lib/legal";
+import { LanguagePicker, useI18n } from "@/i18n";
+
+import { T } from "@/i18n";
 
 let focusNext = false;
 
@@ -35,6 +38,7 @@ const navigation = () => (performance.getEntriesByType?.("navigation")[0] as Per
  * their sign-ins are counted with how the visit came (api.frontDoor).
  */
 export function SignedOut({ notice, front = false }: { notice?: string; front?: boolean }) {
+  const { t } = useI18n();
   const signIn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!front || visit !== undefined) return;
@@ -61,10 +65,11 @@ export function SignedOut({ notice, front = false }: { notice?: string; front?: 
     signIn.current?.focus();
   }, []);
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center gap-3 p-4 text-center">
+    <main className="relative flex min-h-dvh flex-col items-center justify-center gap-3 p-4 text-center">
+      <LanguagePicker className="absolute top-4 right-4" />
       <CamelAvatar className="size-18" />
-      <h1 className="mt-1 text-2xl font-semibold text-dc-strong">Camel</h1>
-      <p className="mb-2 text-muted-foreground">You're signed out.</p>
+      <h1 className="mt-1 text-2xl font-semibold text-dc-strong"><T source={"Camel"} /></h1>
+      <p className="mb-2 text-muted-foreground">{t("You're signed out.")}</p>
       {notice ? (
         <p role="alert" className="flex max-w-sm items-center gap-2 rounded-md border border-warning/25 bg-warning/10 px-2.5 py-2 text-left text-[13px] text-warning">
           <TriangleAlert className="size-4 shrink-0" />
@@ -79,10 +84,9 @@ export function SignedOut({ notice, front = false }: { notice?: string; front?: 
         api.signIn({ agree: TERMS_VERSION });
       }} />
       <p className="mt-2 text-[13px] text-muted-foreground">
-        Questions? Join our{" "}
+        {t("Questions? Join our")} {" "}
         <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer" className="text-dc-link hover:underline focus-visible:underline focus-visible:outline-none">
-          camelAI Discord
-        </a>
+           <T source={"camelAI Discord"} /> </a>
         .
       </p>
     </main>
@@ -91,12 +95,13 @@ export function SignedOut({ notice, front = false }: { notice?: string; front?: 
 
 /** The same sign-in button and Terms agreement on the front door and invite landing. */
 export function DiscordSignIn({ buttonRef, onClick }: { buttonRef?: Ref<HTMLButtonElement>; onClick: () => void }) {
+  const { t } = useI18n();
   return <>
-    <Button ref={buttonRef} variant="blurple" size="sm" className="px-3.5" onClick={onClick}>Sign in with Discord</Button>
+    <Button ref={buttonRef} variant="blurple" size="sm" className="px-3.5" onClick={onClick}>{t("Sign in with Discord")}</Button>
     <p className="max-w-sm text-[13px] text-foreground">
-      By signing in, you agree to our{" "}
-      <a href={TERMS_URL} target="_blank" rel="noreferrer" className={legal}>Terms</a>{" "}
-      and{" "}<a href={PRIVACY_URL} target="_blank" rel="noreferrer" className={legal}>Privacy Policy</a>.
+      {t("By signing in, you agree to our")} {" "}
+      <a href={TERMS_URL} target="_blank" rel="noreferrer" className={legal}>{t("Terms")}</a>{" "}
+      {t("and")} {" "}<a href={PRIVACY_URL} target="_blank" rel="noreferrer" className={legal}>{t("Privacy Policy")}</a>.
     </p>
   </>;
 }

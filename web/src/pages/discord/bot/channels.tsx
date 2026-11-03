@@ -11,6 +11,8 @@ import { howToUse } from "@/lib/bot-settings";
 import { GuildIcon } from "../../bot/add/pickers";
 import { small } from "./problems";
 
+import {T, useI18n} from "@/i18n";
+
 /** After a row goes, the rows below move up: clicks on × wait this long, so one meant for it can't take the next. */
 const SETTLE_MS = 500;
 const ADD = "add";
@@ -25,6 +27,7 @@ export function useFirstCommand(bot: Bot): string | null {
 
 /** Where it is: its channels (open one in Discord, or take it out of one), Add to a channel, and how people use it there. */
 export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   // Each server's picture: a placeholder while the list of servers comes, then the picture, else (not in it, or the list
   // didn't come) its initials. isLoading, not isPending: off (no channels), the query is pending but never comes.
@@ -74,7 +77,7 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
   };
   return (
     <div className="grid gap-3">
-      <ul ref={list} aria-label="Its channels" className="rounded-xl border bg-card">
+      <ul ref={list} aria-label={t("Its channels")} className="rounded-xl border bg-card">
         {bot.bindings.map((binding) => {
           const key = bindingKey(binding);
           const leaving = removing.has(key);
@@ -90,9 +93,9 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
               </div>
               <Button asChild variant="grey" className={small}>
                 <a href={`https://discord.com/channels/${binding.guildId}${binding.channelId ? `/${binding.channelId}` : ""}`} target="_blank" rel="noreferrer">
-                  <span className="max-sm:sr-only">Open in Discord</span>
+                  <span className="max-sm:sr-only"><T source={"Open in Discord"} /></span>
                   <ExternalLink aria-hidden className="size-3.5" />
-                  <span className="sr-only"> {binding.allChannels ? binding.guildName : place} (opens in a new tab)</span>
+                  <span className="sr-only"> {binding.allChannels ? binding.guildName : place}  <T source={"(opens in a new tab)"} /></span>
                 </a>
               </Button>
               {/* Off while it works, but still focusable: the focus stays on it till the row goes. */}
@@ -122,8 +125,7 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
       <div>
         <Button ref={add} variant="grey" size="sm" className="px-3.5" onClick={onAdd}>
           <Plus />
-          Add to a channel
-        </Button>
+           <T source={"Add to a channel"} /> </Button>
       </div>
       {bot.bindings.length ? <HowToUse bot={bot} /> : null}
     </div>
@@ -143,8 +145,7 @@ function HowToUse({ bot }: { bot: Bot }) {
   return (
     <section aria-labelledby="how-to-use" className="rounded-xl border bg-card px-4 py-3.5">
       <h3 id="how-to-use" className="mb-1 text-[15px] font-semibold text-dc-strong">
-        How people use it
-      </h3>
+         <T source={"How people use it"} /> </h3>
       <p className="text-[13px] text-muted-foreground">
         {!how.replies ? `People use ${bot.app ? bot.app.name : bot.name}'s commands:` : bot.app ? `People reach ${bot.app.name} like this, in its servers:` : `In its channels, ${bot.name} sees every message. Anywhere else in those servers:`}
       </p>
@@ -155,11 +156,11 @@ function HowToUse({ bot }: { bot: Bot }) {
             <span className="text-[13px] text-muted-foreground">{line.note}</span>
           </li>
         ))}
-        {how.replies ? <li className="text-[13px] text-muted-foreground">or reply to one of its messages</li> : null}
+        {how.replies ? <li className="text-[13px] text-muted-foreground"><T source={"or reply to one of its messages"} /></li> : null}
       </ul>
       {how.nameNeedsContent ? (
         <p className="mt-2.5 text-[13px] text-muted-foreground">
-          Turn on Message Content in Settings and people can also start with its name: <code className="font-mono text-foreground">{how.nameNeedsContent}</code>.
+           <T source={"Turn on Message Content in Settings and people can also start with its name:"} /> <code className="font-mono text-foreground">{how.nameNeedsContent}</code>.
         </p>
       ) : null}
     </section>

@@ -11,11 +11,14 @@ import { OutcomeError, OutcomeLogs, OutcomeRefused } from "./outcome";
 import type { PreviewAuthor } from "./author";
 import type { PreviewEntry } from "./use-preview";
 
+import {T, useI18n} from "@/i18n";
+
 /** One message in the preview channel, laid out like Discord's. */
 
 function Face({ who }: { who: { emoji?: string; name: string; avatarUrl?: string | null } }) {
+  const { t } = useI18n();
   if (who.emoji) return <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-[#5865f2]/15 text-xl">{who.emoji}</span>;
-  if (who.avatarUrl) return <img src={who.avatarUrl} alt="" className="size-10 shrink-0 rounded-full" />;
+  if (who.avatarUrl) return <img src={who.avatarUrl} alt={t("")} className="size-10 shrink-0 rounded-full" />;
   return <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-[#5865f2] font-semibold text-white">{who.name.slice(0, 1).toUpperCase()}</span>;
 }
 
@@ -33,9 +36,10 @@ function CodeTag({ code }: { code: "saved" | "draft" }) {
 
 /** What a run's AI cost, from the person's camel-builder budget. */
 function CostTag({ usd }: { usd: number }) {
+  const { t, locale } = useI18n();
   return (
-    <span title="AI this cost (ctx.ai, images, transcription), from your camel-builder budget" className="text-[10px] text-dc-muted tabular-nums">
-      AI {costInCredits(usd)}
+    <span title={t("AI this cost (ctx.ai, images, transcription), from your camel-builder budget")} className="text-[10px] text-dc-muted tabular-nums">
+       <T source={"AI"} /> {costInCredits(usd, locale)}
     </span>
   );
 }
@@ -63,6 +67,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onR
   onEdit?: (entry: PreviewEntry) => void;
   onDelete?: (entry: PreviewEntry) => void;
 }) {
+  const { t, locale } = useI18n();
   if (entry.author === "system") {
     return (
       <div className="flex items-center gap-3 px-4 py-1.5 text-xs text-dc-muted">
@@ -96,8 +101,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onR
           {react ? (
             <DropdownMenu>
               <DropdownMenuTrigger aria-label={`React to ${name}'s message`} className={tool}>
-                <SmilePlus aria-hidden className="size-3.5" /> React
-              </DropdownMenuTrigger>
+                <SmilePlus aria-hidden className="size-3.5" />  <T source={"React"} /> </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="flex min-w-0 gap-0.5 p-1">
                 {QUICK_REACTIONS.map((emoji) => (
                   <DropdownMenuItem key={emoji} aria-label={`React ${emoji}`} onSelect={() => onReact(entry, emoji, "add")} className="px-1.5 text-lg">
@@ -109,18 +113,15 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onR
           ) : null}
           {reply ? (
             <button type="button" aria-label={`Reply to ${author.name}`} onClick={() => onReply(entry)} className={tool}>
-              <Reply aria-hidden className="size-3.5" /> Reply
-            </button>
+              <Reply aria-hidden className="size-3.5" />  <T source={"Reply"} /> </button>
           ) : null}
           {own && onEdit ? (
             <button type="button" aria-label={`Edit ${name}'s message`} onClick={() => onEdit(entry)} className={tool}>
-              <Pencil aria-hidden className="size-3.5" /> Edit
-            </button>
+              <Pencil aria-hidden className="size-3.5" />  <T source={"Edit"} /> </button>
           ) : null}
           {own && onDelete ? (
             <button type="button" aria-label={`Delete ${name}'s message`} onClick={() => onDelete(entry)} className={tool}>
-              <Trash2 aria-hidden className="size-3.5" /> Delete
-            </button>
+              <Trash2 aria-hidden className="size-3.5" />  <T source={"Delete"} /> </button>
           ) : null}
         </div>
       ) : null}
@@ -142,11 +143,11 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onR
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-1.5">
             <span className="font-medium text-dc-text">{isBot ? author.name : speaker}</span>
-            {isBot ? <span className="translate-y-[-1px] rounded-[3px] bg-[#5865f2] px-1 py-px text-[10px] leading-none font-semibold text-white">APP</span> : null}
-            {!isBot && entry.byBuilder ? <span className="text-xs text-dc-muted">sent by camel-builder</span> : null}
-            <time className="text-xs text-dc-muted">{discordTime(entry.at)}</time>
-            {entry.channel ? <span className="text-xs text-dc-muted">in #{entry.channel}</span> : null}
-            {entry.to ? <span className="text-xs font-medium text-dc-text/80" title="Where this goes on Discord: the test channel shows it here">→ {entry.to}</span> : null}
+            {isBot ? <span className="translate-y-[-1px] rounded-[3px] bg-[#5865f2] px-1 py-px text-[10px] leading-none font-semibold text-white"><T source={"APP"} /></span> : null}
+            {!isBot && entry.byBuilder ? <span className="text-xs text-dc-muted"><T source={"sent by camel-builder"} /></span> : null}
+            <time className="text-xs text-dc-muted">{discordTime(entry.at, Date.now(), locale)}</time>
+            {entry.channel ? <span className="text-xs text-dc-muted"><T source={"in #"} />{entry.channel}</span> : null}
+            {entry.to ? <span className="text-xs font-medium text-dc-text/80" title={t("Where this goes on Discord: the test channel shows it here")}>→ {entry.to}</span> : null}
             {entry.code ? <CodeTag code={entry.code} /> : null}
             {entry.costUsd ? <CostTag usd={entry.costUsd} /> : null}
           </div>
@@ -155,8 +156,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onR
               <span className="flex gap-0.5" aria-hidden>
                 {[0, 1, 2].map((index) => <span key={index} className="size-1.5 animate-bounce rounded-full bg-dc-muted" style={{ animationDelay: `${index * 120}ms` }} />)}
               </span>
-              {author.name} is thinking…
-            </div>
+              {author.name}  <T source={"is thinking…"} /> </div>
           ) : null}
           {entry.outcome && !entry.outcome.ok ? (
             entry.outcome.reason === "refused" ? <OutcomeRefused outcome={entry.outcome} /> : <OutcomeError outcome={entry.outcome} on={entry.failedOn ?? "that"} onFix={onFix} />
@@ -179,7 +179,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onR
                   type="button"
                   disabled={!onReact}
                   aria-label={`Take the ${emoji} reaction off`}
-                  title="A reaction tried here: click to take it off"
+                  title={t("A reaction tried here: click to take it off")}
                   onClick={() => onReact?.(entry, emoji, "remove")}
                   className="inline-flex h-6 items-center gap-1 rounded-md border border-dc-muted/40 bg-white/5 px-1.5 text-sm hover:border-dc-muted"
                 >
@@ -188,14 +188,13 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onR
               ))}
             </div>
           ) : null}
-          {entry.warning ? <div className="mt-1 text-xs text-warning">Live: {entry.warning}</div> : null}
+          {entry.warning ? <div className="mt-1 text-xs text-warning"><T source={"Live:"} /> {entry.warning}</div> : null}
           {entry.blank ? (
-            <div className="mt-1 text-xs text-dc-muted">The bot got this with no text or files: without Message Content, Discord blanks a message that doesn't mention it.</div>
+            <div className="mt-1 text-xs text-dc-muted"><T source={"The bot got this with no text or files: without Message Content, Discord blanks a message that doesn't mention it."} /></div>
           ) : null}
           {message.ephemeral ? (
             <div className="mt-1 flex items-center gap-1 text-xs text-dc-muted">
-              <Eye className="size-3.5" aria-hidden /> Only you can see this
-            </div>
+              <Eye className="size-3.5" aria-hidden />  <T source={"Only you can see this"} /> </div>
           ) : null}
           {entry.streaming ? (
             <span className="mt-0.5 flex gap-0.5" role="status" aria-label={`${author.name} is still writing`}>

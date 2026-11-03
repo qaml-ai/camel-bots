@@ -47,6 +47,8 @@ import { DescribeStep } from "./describe-step";
 import { NameStep } from "./name-step";
 import { OwnNameStep, type TooSoon } from "./own-name-step";
 
+import { T, useI18n } from "@/i18n";
+
 /**
  * Making a bot in the Discord-style UI (docs/discord-ui.md): one stepped flow for brand-new users and for +, with
  * progress dots. 3 steps on Camel's app, 4 on your own app. The step is in the address (`/new?step=`), every choice is
@@ -56,10 +58,24 @@ import { OwnNameStep, type TooSoon } from "./own-name-step";
  * left it with in this tab, else the screen's own.
  */
 export function CreateFlow({ me }: { me: Me }) {
+  const { t } = useI18n();
   const search = useSearch({ from: "/new" });
   const navigate = useNavigate({ from: "/new" });
   const bots = useBots();
-  const screen = useMemo(() => startScreen(search.for), [search.for]);
+  const screen = useMemo(() => {
+    const source = startScreen(search.for);
+    return {
+      ...source,
+      title: t(source.title),
+      subtitle: t(source.subtitle),
+      prefill: t(source.prefill),
+      placeholder: t(source.placeholder),
+      ideasLabel: t(source.ideasLabel),
+      ideas: source.ideas.map(idea => ({ ...idea, label: t(idea.label), prompt: t(idea.prompt) })),
+      addOnsLabel: t(source.addOnsLabel),
+      addOnGroups: source.addOnGroups.map(group => ({ ...group, label: group.label ? t(group.label) : null, addOns: group.addOns.map(addOn => ({ ...addOn, label: t(addOn.label), sentence: t(addOn.sentence) })) })),
+    };
+  }, [search.for, t]);
   const [draft, setDraft] = useState<FlowDraft>(() => {
     const kept = search.step ? keptWords(sessionStore(), screen.slug) : null;
     return { words: kept ?? startWords(screen, search.add), described: false, app: "camel" };
@@ -178,10 +194,10 @@ export function CreateFlow({ me }: { me: Me }) {
       label: create.isPending ? (
         <>
           <Loader2 className="animate-spin" />
-          <span className="truncate">Creating {ownName.trim()}…</span>
+          <span className="truncate"><T source={"Creating"} /> {ownName.trim()}…</span>
         </>
       ) : (
-        <span className="truncate">Create {ownRefused ? "your bot" : ownName.trim() || ownApp.name}</span>
+        <span className="truncate"><T source={"Create"} /> {ownRefused ? "your bot" : ownName.trim() || ownApp.name}</span>
       ),
       disabled: !!ownProblem || create.isPending,
       go: () =>
@@ -198,10 +214,10 @@ export function CreateFlow({ me }: { me: Me }) {
       label: create.isPending ? (
         <>
           <Loader2 className="animate-spin" />
-          <span className="truncate">Creating {name}…</span>
+          <span className="truncate"><T source={"Creating"} /> {name}…</span>
         </>
       ) : (
-        <span className="truncate">Create {(isKnownName(name) ? "" : name) || "your bot"}</span>
+        <span className="truncate"><T source={"Create"} /> {(isKnownName(name) ? "" : name) || "your bot"}</span>
       ),
       disabled: !!problem || create.isPending,
       go: () => create.mutate({ name, emoji, color, picture: draft.picture, words: draft.words.trim(), look: draft.discordLook ?? true, banner: draft.banner, about: draft.about }),
@@ -214,8 +230,7 @@ export function CreateFlow({ me }: { me: Me }) {
     <>
       {back ? (
         <Button variant="grey" className="h-[38px] px-[18px] text-[15px]" disabled={create.isPending} aria-disabled={settling || undefined} onClick={steady(back)}>
-          Back
-        </Button>
+           <T source={"Back"} /> </Button>
       ) : (
         <span />
       )}
@@ -250,7 +265,7 @@ export function CreateFlow({ me }: { me: Me }) {
           {brandNew ? (
             <>
               <CamelMark className="size-7 text-white" />
-              <span className="sr-only">Camel</span>
+              <span className="sr-only"><T source={"Camel"} /></span>
             </>
           ) : null}
         </div>
@@ -260,7 +275,7 @@ export function CreateFlow({ me }: { me: Me }) {
           <GetHelp className={brandNew ? undefined : "md:hidden"} />
           {brandNew ? null : (
             <Button asChild variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground">
-              <Link to="/" aria-label="Close" title="Close">
+              <Link to="/" aria-label={t("Close")} title={t("Close")}>
                 <X className="size-5" />
               </Link>
             </Button>
@@ -379,16 +394,17 @@ export function CreateFlow({ me }: { me: Me }) {
 
 /** Get help, as quiet as Close beside it: a ? with its tooltip (on hover and keyboard focus, never after a tap). */
 function GetHelp({ className }: { className?: string }) {
+  const { t } = useI18n();
   const help = useGetHelp(null);
   return (
     <>
       <Tooltip disableHoverableContent>
         <TooltipTrigger asChild onFocus={keyboardOnly}>
-          <Button {...help.trigger} variant="ghost" size="icon-sm" aria-label="Get help" className={cn("text-muted-foreground hover:text-foreground", className)}>
+          <Button {...help.trigger} variant="ghost" size="icon-sm" aria-label={t("Get help")} className={cn("text-muted-foreground hover:text-foreground", className)}>
             <CircleHelp aria-hidden className="size-5" />
           </Button>
         </TooltipTrigger>
-        <TooltipContent side="bottom">Get help</TooltipContent>
+        <TooltipContent side="bottom"><T source={"Get help"} /></TooltipContent>
       </Tooltip>
       {help.dialog}
     </>
@@ -397,8 +413,9 @@ function GetHelp({ className }: { className?: string }) {
 
 /** Progress dots: a wide one for the current step, and done ones go back in one click. */
 function Dots({ steps, at, onPick }: { steps: FlowStep[]; at: number; onPick: (step: FlowStep) => void }) {
+  const { t } = useI18n();
   return (
-    <nav aria-label="Steps" className="flex items-center gap-3 max-md:justify-self-start">
+    <nav aria-label={t("Steps")} className="flex items-center gap-3 max-md:justify-self-start">
       <ol className="flex items-center gap-2">
         {steps.map((step, index) => (
           <li key={step} className="flex">
@@ -419,7 +436,7 @@ function Dots({ steps, at, onPick }: { steps: FlowStep[]; at: number; onPick: (s
         ))}
       </ol>
       <span className="text-[13px] whitespace-nowrap text-muted-foreground tabular-nums max-[480px]:sr-only">
-        Step {at + 1} of {steps.length}
+         <T source={"Step"} /> {at + 1}  <T source={"of"} /> {steps.length}
       </span>
     </nav>
   );

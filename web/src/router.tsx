@@ -31,6 +31,8 @@ const ChatPage = lazy(() => import("@/pages/discord/chat/chat-page").then((modul
 import { signinErrorText } from "@/lib/errors";
 import { useNotice } from "@/lib/use-notice";
 
+import { T } from "@/i18n";
+
 /** Tells the server the app started for someone signed in (lib/app-start.ts): where new accounts stop, for operations. */
 function BootBeacon() {
   const user = useMe().data?.id;
@@ -70,8 +72,8 @@ const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
     <div className="grid min-h-dvh place-items-center p-6 text-center">
       <div>
         <div className="text-5xl">🫥</div>
-        <h1 className="mt-4 text-xl font-semibold">Nothing here</h1>
-        <Link to="/" className="mt-4 inline-block text-brand hover:underline">Back to your bots</Link>
+        <h1 className="mt-4 text-xl font-semibold"><T source={"Nothing here"} /></h1>
+        <Link to="/" className="mt-4 inline-block text-brand hover:underline"><T source={"Back to your bots"} /></Link>
       </div>
     </div>
   ),

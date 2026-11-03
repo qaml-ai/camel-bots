@@ -5,6 +5,8 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { YourEmail } from "./email-verify";
 import { ModalClose, modalContent, modalFooter } from "./get-help-dialog";
 
+import { T } from "@/i18n";
+
 /**
  * "Your email", from the account menu: the one address help replies and bot alerts go to, and changing it (or
  * adding one) with a code, as Get help does. There's no settings page (docs/discord-ui.md).
@@ -30,8 +32,7 @@ export function EmailDialog({ open, onOpenChange, returnFocus }: {
           <YourEmail me={me} />
           <div className={modalFooter}>
             <Button type="button" variant="blurple" onClick={() => onOpenChange(false)}>
-              Done
-            </Button>
+               <T source={"Done"} /> </Button>
           </div>
           <ModalClose />
         </DialogContent>

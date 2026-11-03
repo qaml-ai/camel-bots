@@ -10,7 +10,8 @@
     "e2e": "playwright test",
     "e2e:production": "playwright test --config playwright.production.config.ts",
     "shots": "SHOTS=1 playwright test e2e/screenshots.spec.ts",
-    "gen:api": "openapi-typescript ../openapi.json -o src/api/openapi.gen.ts"
+    "gen:api": "openapi-typescript ../openapi.json -o src/api/openapi.gen.ts",
+    "check:i18n": "node scripts/check-i18n.mjs"
   },
   "dependencies": {
     "@camelai/run": "^0.22.1",

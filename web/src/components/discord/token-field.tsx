@@ -7,6 +7,8 @@ import { errorText } from "@/lib/errors";
 import { looksLikeToken } from "@/lib/token";
 import { cn } from "@/lib/utils";
 
+import {T, useI18n} from "@/i18n";
+
 const PORTAL = "https://discord.com/developers/applications";
 
 type Problem = { kind: "rejected" } | { kind: "not_token" } | { kind: "other"; text: string };
@@ -54,6 +56,7 @@ export function TokenField({
   bare?: boolean;
   className?: string;
 }) {
+  const { t } = useI18n();
   const input = useRef<HTMLInputElement>(null);
   const pause = useRef<number | undefined>(undefined);
   // In a ref as well as state: a paste checks from a timer, after the render that would have told it.
@@ -105,8 +108,7 @@ export function TokenField({
     : "";
   const bot = (
     <a href={appId ? `${PORTAL}/${appId}/bot` : PORTAL} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">
-      Bot page
-    </a>
+       <T source={"Bot page"} /> </a>
   );
   return (
     <div className={cn("@container grid min-w-0 gap-2 text-left", className)}>
@@ -123,7 +125,7 @@ export function TokenField({
             // A password field everywhere: only its value stays out of the accessibility tree (a text field with
             // dots drawn over it would hand the token to screen readers and to every app reading that tree).
             type="password"
-            aria-label="Bot token"
+            aria-label={t("Bot token")}
             aria-invalid={!!problem}
             aria-describedby={statusId}
             aria-busy={busy}
@@ -178,7 +180,7 @@ export function TokenField({
               {busy ? (
                 <>
                   <Dots />
-                  <span className="sr-only">Checking</span>
+                  <span className="sr-only"><T source={"Checking"} /></span>
                 </>
               ) : (
                 submitLabel
@@ -192,17 +194,16 @@ export function TokenField({
         </div>
         {onCancel ? (
           <Button variant="text-link" size="sm" disabled={busy} onClick={onCancel} className="px-2">
-            Cancel
-          </Button>
+             <T source={"Cancel"} /> </Button>
         ) : null}
       </div>
       <p id={statusId} aria-live="polite" className={cn("text-sm text-muted-foreground empty:hidden", problem && "text-dc-red-text")}>
         {busy ? (
           "Checking with Discord…"
         ) : problem?.kind === "rejected" ? (
-          <>Discord didn't accept that token. Reset it on your app's {bot} and paste the new one.</>
+          <><T source={"Discord didn't accept that token. Reset it on your app's"} /> {bot}  <T source={"and paste the new one."} /></>
         ) : problem?.kind === "not_token" ? (
-          <>That's not a bot token. Find it on your app's {bot}: click Reset Token, then Copy.</>
+          <><T source={"That's not a bot token. Find it on your app's"} /> {bot}<T source={": click Reset Token, then Copy."} /></>
         ) : problem?.kind === "other" ? (
           problem.text
         ) : bare ? (
@@ -212,37 +213,31 @@ export function TokenField({
       {bare ? null : (
         <Collapsible>
           <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-            How do I find my token?
-            <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+             <T source={"How do I find my token?"} /> <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
           </CollapsibleTrigger>
           <CollapsibleContent className="mt-1.5 grid gap-1.5 text-sm">
             <ol className="grid list-decimal gap-1 pl-5">
               <li>
-                Open the{" "}
+                 <T source={"Open the"} />{" "}
                 <a href={PORTAL} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">
-                  Discord Developer Portal
-                  <ExternalLink className="ml-0.5 inline size-3 align-[-1px]" />
+                   <T source={"Discord Developer Portal"} /> <ExternalLink className="ml-0.5 inline size-3 align-[-1px]" />
                 </a>{" "}
-                and pick your app.
+                 <T source={"and pick your app."} /> </li>
+              <li>
+                 <T source={"Click"} /> <strong><T source={"Bot"} /></strong>  <T source={"in the side menu, then"} /> <strong><T source={"Reset Token"} /></strong>.
               </li>
               <li>
-                Click <strong>Bot</strong> in the side menu, then <strong>Reset Token</strong>.
-              </li>
-              <li>
-                Click <strong>Copy</strong>, then paste it above.
-              </li>
+                 <T source={"Click"} /> <strong><T source={"Copy"} /></strong><T source={", then paste it above."} /> </li>
             </ol>
             <p className="text-[13px] text-muted-foreground">
-              Discord shows each token only once, so Reset Token makes a new one and the old one stops working. It may ask for your password first.
-            </p>
+               <T source={"Discord shows each token only once, so Reset Token makes a new one and the old one stops working. It may ask for your password first."} /> </p>
           </CollapsibleContent>
         </Collapsible>
       )}
       <p className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
         <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
         <span>
-          Goes straight to Camel, not into the chat. <span className="whitespace-nowrap">camel-builder</span> never sees it.
-        </span>
+           <T source={"Goes straight to Camel, not into the chat."} /> <span className="whitespace-nowrap"><T source={"camel-builder"} /></span>  <T source={"never sees it."} /> </span>
       </p>
     </div>
   );

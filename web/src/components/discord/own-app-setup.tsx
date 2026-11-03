@@ -5,9 +5,11 @@ import { api, type DiscordApp } from "@/api";
 import { errorText, keys, storeApp, useApp, useAppGuilds, useApps } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { checksDone, PORTAL, portalPage, setupChecks, type CheckState, type SetupCheck } from "@/lib/app-setup";
+import { checksDone, PORTAL, portalPage, setupChecks, type SetupCheck } from "@/lib/app-setup";
 import { cn } from "@/lib/utils";
 import { CopyButton } from "./copy-button";
+import {T, useI18n} from "@/i18n";
+
 export { CopyButton } from "./copy-button";
 
 /**
@@ -46,7 +48,7 @@ export function SetupStep({ n, state, title, last, keepBody, children }: {
       <div className="grid min-w-0 flex-1 gap-1.5 pt-[3px]">
         <span className={cn("text-[15px] font-semibold text-dc-strong", state === "done" && "font-medium text-muted-foreground")}>
           {title}
-          {state === "done" ? <span className="sr-only"> (done)</span> : null}
+          {state === "done" ? <span className="sr-only">  <T source={"(done)"} /></span> : null}
         </span>
         {state !== "done" || keepBody ? <div className="grid min-w-0 gap-2 text-sm text-foreground">{children}</div> : null}
       </div>
@@ -59,7 +61,7 @@ const Portal = ({ href = PORTAL, children }: { href?: string; children: ReactNod
   <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-dc-link hover:underline">
     {children}
     <ExternalLink aria-hidden className="size-3" />
-    <span className="sr-only"> (opens in a new tab)</span>
+    <span className="sr-only">  <T source={"(opens in a new tab)"} /></span>
   </a>
 );
 
@@ -68,26 +70,24 @@ const Clicks = ({ children }: { children: ReactNode }) => <ol className="grid li
 
 /** Step 1's body: make the application, named `appName` (with a Copy button). */
 export function CreateAppHelp({ appName }: { appName?: string }) {
+  const { t } = useI18n();
   return (
     <Clicks>
       <li>
-        Open the <Portal>Discord Developer Portal</Portal> and sign in with your Discord account.
-      </li>
+         <T source={"Open the"} /> <Portal><T source={"Discord Developer Portal"} /></Portal>  <T source={"and sign in with your Discord account."} /> </li>
       <li>
-        Click <b className={strong}>New Application</b> (top right).
-      </li>
+         <T source={"Click"} /> <b className={strong}><T source={"New Application"} /></b>  <T source={"(top right)."} /> </li>
       <li>
         {appName ? (
           <span className="inline-flex flex-wrap items-center gap-1.5">
-            Name it <b className={strong}>{appName}</b> <CopyButton text={appName} label="name" />
+             <T source={"Name it"} /> <b className={strong}>{appName}</b> <CopyButton text={appName} label={t("name")} />
           </span>
         ) : (
-          <>Name it what people should see in Discord (you can change it later).</>
+          <><T source={"Name it what people should see in Discord (you can change it later)."} /></>
         )}
       </li>
       <li>
-        Tick the box agreeing to Discord's terms, then click <b className={strong}>Create</b>. Discord may ask you to prove you're human.
-      </li>
+         <T source={"Tick the box agreeing to Discord's terms, then click"} /> <b className={strong}><T source={"Create"} /></b><T source={". Discord may ask you to prove you're human."} /> </li>
     </Clicks>
   );
 }
@@ -98,19 +98,14 @@ export function TokenHelp() {
     <>
       <Clicks>
         <li>
-          Click <b className={strong}>Bot</b> in the menu on the left.
-        </li>
+           <T source={"Click"} /> <b className={strong}><T source={"Bot"} /></b>  <T source={"in the menu on the left."} /> </li>
         <li>
-          Click <b className={strong}>Reset Token</b>, then <b className={strong}>Yes, do it!</b> (Discord may ask for your password or 2FA code).
-        </li>
+           <T source={"Click"} /> <b className={strong}><T source={"Reset Token"} /></b><T source={", then"} /> <b className={strong}><T source={"Yes, do it!"} /></b>  <T source={"(Discord may ask for your password or 2FA code)."} /> </li>
         <li>
-          Click <b className={strong}>Copy</b> under the new token. Discord shows it only once.
-        </li>
+           <T source={"Click"} /> <b className={strong}><T source={"Copy"} /></b>  <T source={"under the new token. Discord shows it only once."} /> </li>
       </Clicks>
       <p className="text-[13px] text-muted-foreground">
-        On that page, leave <b className="text-foreground">Public Bot</b> on and <b className="text-foreground">Requires OAuth2 Code Grant</b> off. Skip the intent
-        switches: we check them for you next.
-      </p>
+         <T source={"On that page, leave"} /> <b className="text-foreground"><T source={"Public Bot"} /></b>  <T source={"on and"} /> <b className="text-foreground"><T source={"Requires OAuth2 Code Grant"} /></b>  <T source={"off. Skip the intent switches: we check them for you next."} /> </p>
     </>
   );
 }
@@ -121,24 +116,24 @@ export function TokenHelp() {
  * guide, with checks as they go, is /apps/new.
  */
 export function NewAppSteps() {
+  const { t } = useI18n();
   const apps = useApps();
   if (apps.isPending) return null;
   return (
     <Collapsible defaultOpen={!apps.data?.length}>
       <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-        Step by step on Discord's developer site
-        <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+         <T source={"Step by step on Discord's developer site"} /> <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-2">
         <ol className="grid">
-          <SetupStep n={1} state="todo" title="Create an application">
+          <SetupStep n={1} state="todo" title={t("Create an application")}>
             <CreateAppHelp />
           </SetupStep>
-          <SetupStep n={2} state="todo" title="Copy its bot token">
+          <SetupStep n={2} state="todo" title={t("Copy its bot token")}>
             <TokenHelp />
           </SetupStep>
-          <SetupStep n={3} state="current" title="Paste it below" last>
-            <span className="text-[13px] text-muted-foreground">Then we check its settings and switch on what it needs.</span>
+          <SetupStep n={3} state="current" title={t("Paste it below")} last>
+            <span className="text-[13px] text-muted-foreground"><T source={"Then we check its settings and switch on what it needs."} /></span>
           </SetupStep>
         </ol>
       </CollapsibleContent>
@@ -151,13 +146,6 @@ export function LiveAppChecks({ app, codeGrant }: { app: DiscordApp; codeGrant: 
   const live = useApp(app.id).data ?? app;
   return <AppChecks app={live} codeGrant={codeGrant} invite />;
 }
-
-const ICON: Record<CheckState, ReactNode> = {
-  ok: <Check aria-label="Done" className="size-3.5" strokeWidth={3} />,
-  todo: <span aria-label="To do" className="size-2 rounded-full bg-current" />,
-  warn: <TriangleAlert aria-label="Needs fixing" className="size-3.5" />,
-  info: <Info aria-label="Nothing to do" className="size-3.5" />,
-};
 
 /**
  * The live checks on a connected app: each row says what it is and, when something's left, the one click for it.
@@ -174,6 +162,7 @@ export function AppChecks({ app, codeGrant, reads, invite }: {
   codeGrant?: boolean;
   invite?: boolean;
 }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   // Since Add to server was clicked: Discord is asked every few seconds until the bot is there, for a few minutes.
   const [waiting, setWaiting] = useState(false);
@@ -210,16 +199,14 @@ export function AppChecks({ app, codeGrant, reads, invite }: {
       return (
         <Button variant="blurple" size="sm" className="h-7 px-2.5 text-[13px]" disabled={turnOn.isPending} onClick={() => turnOn.mutate(check.action as "message-content" | "server-members")}>
           {busy ? <Loader2 className="animate-spin" /> : null}
-          Turn on
-        </Button>
+           <T source={"Turn on"} /> </Button>
       );
     }
     if (check.action === "bot-page")
       return (
         <Button asChild variant="grey" size="sm" className="h-7 px-2.5 text-[13px]">
           <a href={portalPage(app.id)} target="_blank" rel="noreferrer">
-            Open Bot page
-          </a>
+             <T source={"Open Bot page"} /> </a>
         </Button>
       );
     if (check.action === "invite") {
@@ -229,11 +216,10 @@ export function AppChecks({ app, codeGrant, reads, invite }: {
           <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-muted-foreground">
             <span data-slot="waiting" className="inline-flex items-center gap-1.5">
               <Loader2 aria-hidden className="size-3 animate-spin" />
-              Waiting for Discord…
-            </span>
+               <T source={"Waiting for Discord…"} /> </span>
             {href ? (
               <a href={href} target="_blank" rel="noreferrer" className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-                Try again<span className="sr-only"> (opens in a new tab)</span>
+                 <T source={"Try again"} /><span className="sr-only">  <T source={"(opens in a new tab)"} /></span>
               </a>
             ) : null}
           </span>
@@ -241,15 +227,13 @@ export function AppChecks({ app, codeGrant, reads, invite }: {
       return href ? (
         <Button asChild variant="blurple" size="sm" className="h-7 gap-1 px-2.5 text-[13px]">
           <a href={href} target="_blank" rel="noreferrer" onClick={() => setWaiting(true)}>
-            Add to server
-            <ExternalLink aria-hidden className="size-3" />
-            <span className="sr-only"> (opens in a new tab)</span>
+             <T source={"Add to server"} /> <ExternalLink aria-hidden className="size-3" />
+            <span className="sr-only">  <T source={"(opens in a new tab)"} /></span>
           </a>
         </Button>
       ) : (
         <Button variant="blurple" size="sm" className="h-7 px-2.5 text-[13px]" disabled>
-          Add to server
-        </Button>
+           <T source={"Add to server"} /> </Button>
       );
     }
     return null;
@@ -270,13 +254,11 @@ export function AppChecks({ app, codeGrant, reads, invite }: {
               disabled={turnOn.isPending}
               onClick={() => void turnOn.mutateAsync("message-content").then(() => turnOn.mutate("server-members"), () => undefined)}
             >
-              Turn both on
-            </Button>
+               <T source={"Turn both on"} /> </Button>
           ) : null}
           <Button variant="text-link" size="sm" className="h-7 gap-1 px-1.5 text-[13px] text-dc-link" disabled={recheck.isPending} onClick={() => recheck.mutate()}>
             <RotateCw aria-hidden className={cn("size-3.5", recheck.isPending && "animate-spin")} />
-            Check again
-          </Button>
+             <T source={"Check again"} /> </Button>
         </span>
       </div>
       <ul className="grid divide-y divide-border overflow-hidden rounded-lg border bg-card">
@@ -291,7 +273,10 @@ export function AppChecks({ app, codeGrant, reads, invite }: {
                 check.state === "info" && "text-muted-foreground",
               )}
             >
-              {ICON[check.state]}
+              {check.state === "ok" ? <Check aria-label={t("Done")} className="size-3.5" strokeWidth={3} />
+                : check.state === "todo" ? <span aria-label={t("To do")} className="size-2 rounded-full bg-current" />
+                  : check.state === "warn" ? <TriangleAlert aria-label={t("Needs fixing")} className="size-3.5" />
+                    : <Info aria-label={t("Nothing to do")} className="size-3.5" />}
             </span>
             <span className="grid min-w-0 flex-1 gap-0.5">
               <span className="text-sm font-medium text-dc-strong">{check.title}</span>
@@ -303,7 +288,7 @@ export function AppChecks({ app, codeGrant, reads, invite }: {
       </ul>
       {turnOn.isError ? (
         <p role="alert" className="text-sm text-dc-red-text">
-          {errorText(turnOn.error)} <Portal href={portalPage(app.id)}>Open its Bot page</Portal>
+          {errorText(turnOn.error)} <Portal href={portalPage(app.id)}><T source={"Open its Bot page"} /></Portal>
         </p>
       ) : null}
       {recheck.isError ? (

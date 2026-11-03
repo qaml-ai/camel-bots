@@ -9,6 +9,8 @@ import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { setupFailed } from "@/lib/app-setup";
 
+import { T } from "@/i18n";
+
 /**
  * A bot token camel-builder asked for (request_bot_token), on a page of its own (`/connect/<request id>`): where a link
  * from a Discord DM goes (Discord is no place to paste one). The same as the chat's token card; the server answers
@@ -25,24 +27,24 @@ export function TokenRequestPage({ requestId }: { requestId: string }) {
     <main className="grid min-h-dvh place-items-center bg-background p-4">
       <div className="grid w-full max-w-md gap-3 rounded-xl border bg-card p-5">
         <h1 className="text-lg font-semibold text-dc-strong">{title}</h1>
-        {request.isPending ? <p aria-busy="true" className="text-sm text-muted-foreground">Loading…</p> : null}
+        {request.isPending ? <p aria-busy="true" className="text-sm text-muted-foreground"><T source={"Loading…"} /></p> : null}
         {request.isError ? <p role="alert" className="text-sm text-dc-red-text">{requestError(request.error)}</p> : null}
         {connected ? (
           <>
-            <p className="font-semibold text-dc-strong">Connected: {connected.app.name}</p>
+            <p className="font-semibold text-dc-strong"><T source={"Connected:"} /> {connected.app.name}</p>
             <p role="status" className="flex items-start gap-1.5 text-sm text-muted-foreground">
               <Lock aria-hidden className="mt-0.5 size-3.5 shrink-0" />
               <span>
-                Token saved privately. camel-builder never saw it. Keep it private: don't reset it again or paste it anywhere else, or Discord turns it off.{" "}
+                 <T source={"Token saved privately. camel-builder never saw it. Keep it private: don't reset it again or paste it anywhere else, or Discord turns it off."} />{" "}
                 {connected.answered ? "You can go back to Discord." : "camel-builder didn't hear it yet. Open camel-builder and click Tell camel-builder."}
               </span>
             </p>
             {!replace ? <LiveAppChecks app={connected.app} codeGrant={connected.codeGrant} /> : null}
           </>
         ) : asked?.state === "done" ? (
-          <p role="status" className="text-sm text-muted-foreground">A token was added for this already. You can go back to Discord.</p>
+          <p role="status" className="text-sm text-muted-foreground"><T source={"A token was added for this already. You can go back to Discord."} /></p>
         ) : asked?.state === "expired" ? (
-          <p role="alert" className="text-sm text-muted-foreground">This request expired. Ask camel-builder again.</p>
+          <p role="alert" className="text-sm text-muted-foreground"><T source={"This request expired. Ask camel-builder again."} /></p>
         ) : asked ? (
           <>
             {!replace ? <NewAppSteps /> : null}
@@ -66,7 +68,7 @@ export function TokenRequestPage({ requestId }: { requestId: string }) {
           </>
         ) : null}
         <Button asChild variant="grey" size="sm" className="justify-self-start px-3.5">
-          <Link to="/">Open camel-builder</Link>
+          <Link to="/"><T source={"Open camel-builder"} /></Link>
         </Button>
       </div>
     </main>

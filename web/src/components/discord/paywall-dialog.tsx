@@ -17,6 +17,8 @@ import { REFERRAL_COPY, referralDate } from "@shared/referral-copy";
 import { ModalClose, modalBody, modalContent } from "./get-help-dialog";
 import { InviteShare } from "./invite-share";
 
+import {T, useI18n} from "@/i18n";
+
 const copy = REFERRAL_COPY.invite;
 
 /** How often the page asks for the balance while a purchase is under way in Discord's tab, and for how long. */
@@ -57,6 +59,7 @@ export function PaywallDialog() {
 }
 
 function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
+  const { locale } = useI18n();
   const client = useQueryClient();
   const credits = me.credits;
   const referrals = useReferrals(me.referrals === true).data;
@@ -99,7 +102,7 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
   const buying = credits ? <Buying credits={credits} trigger={trigger} waiting={!!left} onBuy={buy} /> : null;
   const inviting = invites ? <Inviting invites={invites} trigger={trigger} withHeading={!giftFirst} earning={me.rewards === true} canApply={me.creator === "offer" || me.creator === "declined"} /> : null;
   const words = giftFirst || trigger === "referrals" ? null : PAYWALL_WORDS[trigger];
-  const held = credits ? [creditsLineWhenAny(credits), planLine(credits)].filter(Boolean).join(" ") : "";
+  const held = credits ? [creditsLineWhenAny(credits, locale), planLine(credits, locale)].filter(Boolean).join(" ") : "";
 
   return (
     <div className={modalBody}>
@@ -126,8 +129,8 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
 }
 
 /** What they hold, once there's anything to say: a zero says nothing the headline didn't. */
-function creditsLineWhenAny(credits: NonNullable<Me["credits"]>) {
-  return credits.balance ? `${creditsLine(credits)}.` : null;
+function creditsLineWhenAny(credits: NonNullable<Me["credits"]>, locale: string) {
+  return credits.balance ? `${creditsLine(credits, locale)}.` : null;
 }
 
 function Divider({ children }: { children: string }) {
@@ -141,15 +144,15 @@ function Divider({ children }: { children: string }) {
 }
 
 function Buying({ credits, trigger, waiting, onBuy }: { credits: NonNullable<Me["credits"]>; trigger: PaywallTrigger; waiting: boolean; onBuy: (product: CreditProduct) => void }) {
+  const { t } = useI18n();
   const { cards, more } = paywallOffers(trigger, !!credits.plan);
   const link = (product: CreditProduct) => credits.products?.[product] ?? credits.store;
   return (
-    <section aria-label="Buy credits" className="grid gap-2.5">
+    <section aria-label={t("Buy credits")} className="grid gap-2.5">
       {waiting ? (
         <p role="status" className="flex items-center gap-2 rounded-md bg-dc-embed px-3 py-2 text-[13px] text-dc-text">
           <LoaderCircle aria-hidden className="size-4 flex-none animate-spin text-muted-foreground" />
-          Finish in Discord's tab. Your credits show up here a few seconds after you pay.
-        </p>
+           <T source={"Finish in Discord's tab. Your credits show up here a few seconds after you pay."} /> </p>
       ) : null}
       <div className="grid gap-2.5 sm:grid-cols-2">
         {cards.map((offer, index) => (
@@ -157,19 +160,18 @@ function Buying({ credits, trigger, waiting, onBuy }: { credits: NonNullable<Me[
         ))}
       </div>
       <p className="text-[13px] text-muted-foreground">
-        More packs.{" "}
+         <T source={"More packs."} />{" "}
         {more.map((offer, index) => (
           <span key={offer.product}>
             {index ? " · " : null}
             <a href={link(offer.product)} target="_blank" rel="noreferrer" onClick={() => onBuy(offer.product)} className="text-dc-link hover:underline">
-              {offer.name} for {offer.price}
+              {offer.name}  <T source={"for"} /> {offer.price}
             </a>
           </span>
         ))}
       </p>
       <p className="text-xs text-muted-foreground">
-        You'll pay in Discord's store, in a new tab. Discord shows your final price and any tax first.
-      </p>
+         <T source={"You'll pay in Discord's store, in a new tab. Discord shows your final price and any tax first."} /> </p>
     </section>
   );
 }
@@ -258,13 +260,14 @@ function Inviting({ invites, trigger, withHeading, earning, canApply }: { invite
 
 /** The purchase landed: said at once, with the balance, and the way back to what they were doing. */
 function Arrived({ balance }: { balance: number }) {
+  const { number } = useI18n();
   const { retry } = usePaywall();
   return (
     <div className={cn(modalBody, "justify-items-center py-10 text-center")}>
       <CircleCheck aria-hidden className="size-12 text-dc-green-text" />
       <div className="grid gap-1">
-        <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong">Your credits are here</DialogTitle>
-        <DialogDescription className="text-sm text-muted-foreground">You have {balance.toLocaleString("en-US")} credits now. Thanks for your support.</DialogDescription>
+        <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong"><T source={"Your credits are here"} /></DialogTitle>
+        <DialogDescription className="text-sm text-muted-foreground"><T source={"You have"} /> {number(balance)}  <T source={"credits now. Thanks for your support."} /></DialogDescription>
       </div>
       <Button
         type="button"

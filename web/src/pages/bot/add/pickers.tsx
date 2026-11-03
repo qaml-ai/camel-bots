@@ -8,6 +8,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
+import {T, useI18n} from "@/i18n";
+
 /** How long a server's picture takes to fade in over its placeholder (its `duration-150`). */
 const FADE_MS = 150;
 
@@ -17,6 +19,7 @@ const FADE_MS = 150;
  * then the picture, fading in.
  */
 export function GuildIcon({ guild, loading = false, className }: { guild: Pick<Guild, "name" | "iconUrl">; loading?: boolean; className?: string }) {
+  const { t } = useI18n();
   // The picture that didn't load (gone from Discord since): its initials, till the server has another.
   const [broken, setBroken] = useState<string | null>(null);
   // The picture that has come (it fades in over its placeholder), and the one done fading (its placeholder gone).
@@ -47,7 +50,7 @@ export function GuildIcon({ guild, loading = false, className }: { guild: Pick<G
         <img
           ref={img}
           src={url}
-          alt=""
+          alt={t("")}
           onLoad={() => setLoaded(url)}
           onError={() => setBroken(url)}
           className={cn("relative block size-full object-cover opacity-0 transition-opacity duration-150 motion-reduce:transition-none", shown && "opacity-100")}
@@ -85,8 +88,7 @@ export function NoServer({ bot, checking, onCheck }: { bot: Pick<Bot, "name" | "
           }}
         >
           {checking ? <Loader2 className="animate-spin" /> : <RotateCw />}
-          Check again
-        </Button>
+           <T source={"Check again"} /> </Button>
         <span aria-live="polite" className="text-xs text-muted-foreground">{checked && !checking ? "Still no server you can add it to." : null}</span>
       </div>
     </div>
@@ -94,6 +96,7 @@ export function NoServer({ bot, checking, onCheck }: { bot: Pick<Bot, "name" | "
 }
 
 export function GuildPicker({ guilds, loading, value, onChange }: { guilds: Guild[]; loading: boolean; value: Guild | null; onChange: (guild: Guild) => void }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   if (loading) return <Skeleton className="h-11 w-full rounded-lg" />;
   return (
@@ -103,16 +106,16 @@ export function GuildPicker({ guilds, loading, value, onChange }: { guilds: Guil
           {value ? (
             <span className="flex min-w-0 items-center gap-2"><GuildIcon guild={value} /><span className="truncate">{value.name}</span></span>
           ) : (
-            <span className="text-muted-foreground">Choose a server</span>
+            <span className="text-muted-foreground"><T source={"Choose a server"} /></span>
           )}
           <ChevronsUpDown className="opacity-50" />
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-(--radix-popover-trigger-width) p-0" align="start">
         <Command>
-          <CommandInput placeholder="Search servers" />
+          <CommandInput placeholder={t("Search servers")} />
           <CommandList>
-            <CommandEmpty>No servers match.</CommandEmpty>
+            <CommandEmpty><T source={"No servers match."} /></CommandEmpty>
             <CommandGroup>
               {guilds.map((guild) => (
                 <CommandItem
@@ -128,9 +131,9 @@ export function GuildPicker({ guilds, loading, value, onChange }: { guilds: Guil
                   <GuildIcon guild={guild} />
                   <span className="flex-1 truncate">{guild.name}</span>
                   {!guild.canManage ? (
-                    <span className="flex items-center gap-1 text-xs text-muted-foreground"><Lock className="size-3" />Needs Manage Server</span>
+                    <span className="flex items-center gap-1 text-xs text-muted-foreground"><Lock className="size-3" /><T source={"Needs Manage Server"} /></span>
                   ) : !guild.botInstalled ? (
-                    <span className="rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand">Install</span>
+                    <span className="rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand"><T source={"Install"} /></span>
                   ) : null}
                   {value?.id === guild.id ? <Check className="size-4" /> : null}
                 </CommandItem>
@@ -151,6 +154,7 @@ export function ChannelPicker({ channels, loading, value, taken, onChange, all =
   channels: Channel[]; loading: boolean; value: Channel | null; taken: Set<string>; onChange: (channel: Channel) => void;
   all?: boolean; allTaken?: boolean; onAll?: () => void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   if (loading) return <Skeleton className="h-11 w-full rounded-lg" />;
   const groups = new Map<string, Channel[]>();
@@ -163,20 +167,20 @@ export function ChannelPicker({ channels, loading, value, taken, onChange, all =
       <PopoverTrigger asChild>
         <Button id="pick-channel" variant="outline" role="combobox" aria-expanded={open} className="h-11 w-full justify-between px-3 font-normal">
           {all ? (
-            <span className="flex items-center gap-1.5"><Layers className="size-4 text-muted-foreground" />All channels</span>
+            <span className="flex items-center gap-1.5"><Layers className="size-4 text-muted-foreground" /><T source={"All channels"} /></span>
           ) : value ? (
             <span className="flex items-center gap-1.5"><Hash className="size-4 text-muted-foreground" />{value.name}</span>
           ) : (
-            <span className="text-muted-foreground">Choose a channel</span>
+            <span className="text-muted-foreground"><T source={"Choose a channel"} /></span>
           )}
           <ChevronsUpDown className="opacity-50" />
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-(--radix-popover-trigger-width) p-0" align="start">
         <Command>
-          <CommandInput placeholder="Search channels" />
+          <CommandInput placeholder={t("Search channels")} />
           <CommandList>
-            <CommandEmpty>No channels match.</CommandEmpty>
+            <CommandEmpty><T source={"No channels match."} /></CommandEmpty>
             {onAll ? (
               <CommandGroup heading="Every channel">
                 <CommandItem
@@ -188,8 +192,8 @@ export function ChannelPicker({ channels, loading, value, taken, onChange, all =
                   }}
                 >
                   <Layers className="text-muted-foreground" />
-                  <span className="flex-1">All channels</span>
-                  {allTaken ? <span className="text-xs text-muted-foreground">Already here</span> : <span className="text-xs text-muted-foreground">New ones too</span>}
+                  <span className="flex-1"><T source={"All channels"} /></span>
+                  {allTaken ? <span className="text-xs text-muted-foreground"><T source={"Already here"} /></span> : <span className="text-xs text-muted-foreground"><T source={"New ones too"} /></span>}
                   {all ? <Check className="size-4" /> : null}
                 </CommandItem>
               </CommandGroup>
@@ -208,7 +212,7 @@ export function ChannelPicker({ channels, loading, value, taken, onChange, all =
                   >
                     <Hash className="text-muted-foreground" />
                     <span className="flex-1">{channel.name}</span>
-                    {taken.has(channel.id) ? <span className="text-xs text-muted-foreground">Already here</span> : null}
+                    {taken.has(channel.id) ? <span className="text-xs text-muted-foreground"><T source={"Already here"} /></span> : null}
                     {value?.id === channel.id ? <Check className="size-4" /> : null}
                   </CommandItem>
                 ))}

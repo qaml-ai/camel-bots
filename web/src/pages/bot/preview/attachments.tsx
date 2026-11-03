@@ -5,6 +5,7 @@ import type { PreviewFile } from "@/api";
 import { errorText } from "@/api/queries";
 import { cn } from "@/lib/utils";
 
+import { useI18n } from "@/i18n";
 /**
  * Files for a message in the test channel: picked, pasted or dropped, uploaded at once (kept a week, 20 MB each, 10
  * a message, as on Discord), shown above the box until sent; and voice messages, recorded here and sent as one.
@@ -84,12 +85,13 @@ export function AttachButton({ onFiles, disabled, label = "Attach files" }: { on
 
 /** The files picked for the next message: each uploading, ready, or why it didn't upload, with a way to take it off. */
 export function StagedFiles({ staged, onRemove }: { staged: readonly Staged<unknown>[]; onRemove: (key: string) => void }) {
+  const { t } = useI18n();
   if (!staged.length) return null;
   return (
-    <ul aria-label="Files to send" className="mb-2 flex flex-wrap gap-2">
+    <ul aria-label={t("Files to send")} className="mb-2 flex flex-wrap gap-2">
       {staged.map((entry) => (
         <li key={entry.key} className={cn("flex max-w-[240px] items-center gap-1.5 rounded-md border bg-dc-embed py-1 pr-1 pl-2 text-xs", entry.failed ? "border-destructive/60" : "border-input")}>
-          {entry.file ? <Paperclip aria-hidden className="size-3.5 shrink-0 text-dc-muted" /> : entry.failed ? null : <LoaderCircle aria-label="Uploading" className="size-3.5 shrink-0 animate-spin text-dc-muted" />}
+          {entry.file ? <Paperclip aria-hidden className="size-3.5 shrink-0 text-dc-muted" /> : entry.failed ? null : <LoaderCircle aria-label={t("Uploading")} className="size-3.5 shrink-0 animate-spin text-dc-muted" />}
           <span className="truncate text-dc-text" title={entry.failed ?? entry.name}>{entry.name}</span>
           {entry.failed ? <span className="sr-only">{entry.failed}</span> : null}
           <button type="button" aria-label={`Remove ${entry.name}`} onClick={() => onRemove(entry.key)} className="grid size-5 shrink-0 place-items-center rounded text-dc-muted hover:bg-white/10 hover:text-dc-text">
@@ -109,6 +111,7 @@ const RECORDING_TYPES = ["audio/ogg;codecs=opus", "audio/webm;codecs=opus", "aud
  * Escape or × cancels. Hidden where the browser can't record.
  */
 export function VoiceButton({ onRecorded, disabled }: { onRecorded: (file: File, seconds: number) => void; disabled?: boolean }) {
+  const { t } = useI18n();
   const [recording, setRecording] = useState<{ recorder: MediaRecorder; started: number; cancelled: boolean } | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const supported = typeof window !== "undefined" && "MediaRecorder" in window && !!navigator.mediaDevices?.getUserMedia;
@@ -162,15 +165,15 @@ export function VoiceButton({ onRecorded, disabled }: { onRecorded: (file: File,
         <span aria-hidden className="size-2 animate-pulse rounded-full bg-destructive" />
         {Math.floor(elapsed / 60)}:{String(Math.floor(elapsed % 60)).padStart(2, "0")}
       </span>
-      <button type="button" aria-label="Cancel the voice message" onClick={() => stop(true)} className="grid size-7 place-items-center rounded-md text-dc-muted hover:text-dc-text">
+      <button type="button" aria-label={t("Cancel the voice message")} onClick={() => stop(true)} className="grid size-7 place-items-center rounded-md text-dc-muted hover:text-dc-text">
         <X className="size-4" />
       </button>
-      <button type="button" aria-label="Stop and send the voice message" onClick={() => stop()} autoFocus className="grid size-7 place-items-center rounded-md bg-destructive/20 text-destructive hover:bg-destructive/30">
+      <button type="button" aria-label={t("Stop and send the voice message")} onClick={() => stop()} autoFocus className="grid size-7 place-items-center rounded-md bg-destructive/20 text-destructive hover:bg-destructive/30">
         <Square className="size-3.5 fill-current" />
       </button>
     </span>
   ) : (
-    <button type="button" aria-label="Record a voice message" disabled={disabled} onClick={() => void start()} className="grid size-8 shrink-0 place-items-center rounded-md text-dc-muted hover:text-dc-text disabled:opacity-40">
+    <button type="button" aria-label={t("Record a voice message")} disabled={disabled} onClick={() => void start()} className="grid size-8 shrink-0 place-items-center rounded-md text-dc-muted hover:text-dc-text disabled:opacity-40">
       <Mic className="size-4" />
     </button>
   );

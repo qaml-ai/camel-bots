@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import type { ReactNode } from "react";
 import { labelProblem, VERSION_LABEL } from "@shared/version-label";
 import type { Bot, Version } from "@/api";
 import { errorText, useVersions } from "@/api/queries";
@@ -12,10 +13,10 @@ import { useLabelVersion, usePending, useRelease, useRollback } from "../../bot/
 import { useConfirmFocus } from "./confirm-focus";
 import { small } from "./problems";
 
-const day = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+import {T, useI18n} from "@/i18n";
 
 /** A small label beside a version: Live, Not published. */
-export function Tag({ live, children }: { live?: boolean; children: string }) {
+export function Tag({ live, children }: { live?: boolean; children: ReactNode }) {
   return <span className={cn("ml-2 rounded px-1.5 py-px text-[11px] font-bold uppercase", live ? "bg-success/18 text-[#57d38c]" : "bg-secondary text-foreground")}>{children}</span>;
 }
 
@@ -24,6 +25,7 @@ export function Tag({ live, children }: { live?: boolean; children: string }) {
  * own; the label only names it (src/shared/version-label.ts).
  */
 function LabelForm({ bot, version, onDone }: { bot: Bot; version: Version; onDone: () => void }) {
+  const { t } = useI18n();
   const [text, setText] = useState(version.label ?? "");
   const label = useLabelVersion(bot);
   const id = useId();
@@ -41,11 +43,11 @@ function LabelForm({ bot, version, onDone }: { bot: Bot; version: Version; onDon
     >
       <Input
         autoFocus
-        aria-label="Label"
+        aria-label={t("Label")}
         aria-describedby={id}
         aria-invalid={!!problem || label.isError}
         maxLength={VERSION_LABEL.max}
-        placeholder="1.1"
+        placeholder={t("1.1")}
         value={text}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
@@ -54,16 +56,13 @@ function LabelForm({ bot, version, onDone }: { bot: Bot; version: Version; onDon
         className="h-7 w-28 font-mono text-[13px]"
       />
       <Button type="submit" variant="blurple" className={small} disabled={label.isPending || !!problem || trimmed === (version.label ?? "")}>
-        Save
-      </Button>
+         <T source={"Save"} /> </Button>
       {version.label ? (
         <Button type="button" variant="grey" className={small} disabled={label.isPending} onClick={() => save(null)}>
-          Remove
-        </Button>
+           <T source={"Remove"} /> </Button>
       ) : null}
       <Button type="button" variant="text-link" className={small} onClick={onDone}>
-        Cancel
-      </Button>
+         <T source={"Cancel"} /> </Button>
       <span id={id} role={problem || label.isError ? "alert" : undefined} className={cn("basis-full text-right text-[13px]", problem || label.isError ? "text-dc-red-text" : "text-muted-foreground")}>
         {problem ?? (label.isError ? errorText(label.error) : "A name shown beside its number, like 1.1 or 2.0.")}
       </span>
@@ -76,6 +75,8 @@ function LabelForm({ bot, version, onDone }: { bot: Bot; version: Version; onDon
  * one can be published, and an older one (with its code kept) rolled back to, after a confirm in its row.
  */
 export function VersionsPanel({ bot }: { bot: Bot }) {
+  const { date } = useI18n();
+  const { t } = useI18n();
   const versions = useVersions(bot.id);
   const release = useRelease(bot);
   const rollback = useRollback(bot);
@@ -91,23 +92,21 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
   if (!list.length)
     return (
       <p className="rounded-xl border border-dashed border-input p-8 text-center text-sm text-muted-foreground">
-        No versions yet. Each time you publish, a version is saved here, so you can always go back.
-      </p>
+         <T source={"No versions yet. Each time you publish, a version is saved here, so you can always go back."} /> </p>
     );
   const action = (version: Version) => {
     if (live === null || version.version === live) return null;
     if (notPublished(version, live))
       return (
         <Button variant="blurple" className={small} disabled={release.isPending} onClick={() => release.mutate({ version: version.version })}>
-          Publish
-        </Button>
+           <T source={"Publish"} /> </Button>
       );
     if (!version.hasSources) return null;
     if (confirming === version.version)
       return (
         <span role="group" aria-label={`Roll back to version ${version.version}?`} className="flex basis-full flex-wrap items-center justify-end gap-2">
           <span id={question} className="text-[13px] text-muted-foreground">
-            Discord switches to version {version.version}'s code now, as a new version. Saved data stays.{pending ? " Your unpublished changes are replaced." : ""}
+             <T source={"Discord switches to version"} /> {version.version}<T source={"'s code now, as a new version. Saved data stays."} />{pending ? " Your unpublished changes are replaced." : ""}
           </span>
           <Button
             variant="blurple"
@@ -119,8 +118,7 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
               rollback.mutate(version.version);
             }}
           >
-            Roll back
-          </Button>
+             <T source={"Roll back"} /> </Button>
           <Button
             ref={focus.safe}
             variant="text-link"
@@ -131,18 +129,16 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
               setConfirming(null);
             }}
           >
-            Cancel
-          </Button>
+             <T source={"Cancel"} /> </Button>
         </span>
       );
     return (
       <Button ref={focus.asker} variant="grey" className={small} onClick={() => setConfirming(version.version)}>
-        Roll back
-      </Button>
+         <T source={"Roll back"} /> </Button>
     );
   };
   return (
-    <ol aria-label="Versions" className="rounded-xl border bg-card">
+    <ol aria-label={t("Versions")} className="rounded-xl border bg-card">
       {list.map((version) => {
         const isLive = version.version === live;
         const newer = notPublished(version, live);
@@ -153,10 +149,10 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
           <li key={version.version} className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 border-t px-3.5 py-2.5 text-sm first:border-t-0", isLive && "bg-success/[0.06]")}>
             <div className="grid min-w-0 flex-1 gap-0.5">
               <div>
-                <b className="font-semibold text-dc-strong">Version {version.version}</b>
+                <b className="font-semibold text-dc-strong"><T source={"Version"} /> {version.version}</b>
                 {version.label ? <span className="ml-2 rounded bg-secondary px-1.5 py-px font-mono text-[12px] text-dc-strong">{version.label}</span> : null}
-                {isLive ? <Tag live>Live</Tag> : null}
-                {newer ? <Tag>Not published</Tag> : null}
+                {isLive ? <Tag live><T source={"Live"} /></Tag> : null}
+                {newer ? <Tag><T source={"Not published"} /></Tag> : null}
                 {labeling !== version.version ? (
                   <Button variant="text-link" className={cn(small, "ml-1")} onClick={() => setLabeling(version.version)}>
                     {version.label ? "Edit label" : "Add label"}
@@ -164,7 +160,7 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
                 ) : null}
               </div>
               <span className="text-[13px] text-muted-foreground">
-                {commands || "No commands"} · {day(version.createdAt)}
+                {commands || "No commands"} · {date(version.createdAt, { month: "short", day: "numeric" })}
                 {version.rolledBackFrom !== null ? ` · from version ${version.rolledBackFrom}'s code` : ""}
               </span>
             </div>

@@ -10,6 +10,8 @@ import { cn } from "@/lib/utils";
 import { AttachButton, StagedFiles, useStaged } from "../../bot/preview/attachments";
 import type { ChatUi } from "./chat-store";
 
+import { T, useI18n } from "@/i18n";
+
 /** The box's text with its @mentions as pills, drawn under the (transparent) text the person types. */
 function mirror(text: string, names: readonly string[]): ReactNode[] {
   const out: ReactNode[] = [];
@@ -40,6 +42,8 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
   onSend: (text: string, files: BuilderFile[]) => void;
   cue: ChatUi["cue"];
 }) {
+  const { t } = useI18n();
+  const { number } = useI18n();
   const upload = useCallback((file: File) => api.uploadBuilderFile(file, { name: file.name }), []);
   const staged = useStaged(upload);
   // Waiting on an upload: not sent until it's in (or taken off).
@@ -117,7 +121,7 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
       {open && matches.length ? (
         <div className="mb-2 rounded-lg border border-input bg-popover p-2 shadow-[0_8px_24px_rgb(0_0_0/0.5)]">
           <div id={`${list}-head`} className="px-2 pt-1 pb-2 text-xs font-semibold text-muted-foreground uppercase">
-            Bots matching <strong className="text-dc-strong normal-case">@{typed!.query}</strong>
+             <T source={"Bots matching"} /> <strong className="text-dc-strong normal-case">@{typed!.query}</strong>
           </div>
           <div id={list} role="listbox" aria-labelledby={`${list}-head`}>
             {matches.map((bot, index) => (
@@ -152,7 +156,7 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
         }}
         className={cn("flex items-end rounded-lg border border-input bg-dc-embed focus-within:border-[#42434a]", tooLong && "border-dc-red-text focus-within:border-dc-red-text")}>
         <div className="mb-2.5 ml-3 flex-none">
-          <AttachButton onFiles={staged.add} label="Attach files for camel-builder" />
+          <AttachButton onFiles={staged.add} label={t("Attach files for camel-builder")} />
         </div>
         <div className="grid max-h-[40vh] min-w-0 flex-1 overflow-y-auto">
           <div aria-hidden className="pointer-events-none col-start-1 row-start-1 min-h-11 px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-dc-text [overflow-wrap:anywhere]">
@@ -164,8 +168,8 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
             rows={1}
             value={value}
             role="combobox"
-            aria-label="Message camel-builder"
-            placeholder="Message camel-builder"
+            aria-label={t("Message camel-builder")}
+            placeholder={t("Message camel-builder")}
             aria-autocomplete="list"
             aria-haspopup="listbox"
             aria-expanded={open && matches.length > 0}
@@ -216,7 +220,7 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
         {/* Phones have no Enter that sends. */}
         <button
           type="button"
-          aria-label="Send"
+          aria-label={t("Send")}
           disabled={!sendable}
           onClick={send}
           className="mr-1.5 mb-1.5 grid size-8 flex-none place-items-center rounded-md text-muted-foreground hover:text-dc-strong disabled:opacity-40 md:hidden"
@@ -227,8 +231,7 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
       {tooLong ? (
         // Said once as it gets too long, not again with each key: only the count changes.
         <p id={`${list}-long`} className="mt-1 text-sm text-dc-red-text">
-          <span role="alert">That's too long to send.</span> {value.length.toLocaleString("en-US")} of {MAX_MESSAGE.toLocaleString("en-US")} characters.
-        </p>
+          <span role="alert"><T source={"That's too long to send."} /></span> {number(value.length)}  <T source={"of"} /> {number(MAX_MESSAGE)}  <T source={"characters."} /> </p>
       ) : null}
     </div>
   );

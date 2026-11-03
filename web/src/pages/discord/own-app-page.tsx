@@ -12,6 +12,8 @@ import { setupErrorText } from "@/lib/app-setup";
 import { AppTag } from "./create/discord-bits";
 import { StepHead } from "./create/step-head";
 
+import {T, useI18n} from "@/i18n";
+
 /**
  * Set up your own Discord app (`/apps/new`), on a page of its own: where camel-builder sends someone who wants a bot
  * with its own @name, or a second bot that chats in a server, and anyone setting one up outside the create flow. The
@@ -20,6 +22,7 @@ import { StepHead } from "./create/step-head";
  * app of theirs connected already, to check and finish.
  */
 export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const apps = useApps();
   const [connected, setConnected] = useState<{ id: string; codeGrant: boolean } | null>(appId ? { id: appId, codeGrant: false } : null);
@@ -54,22 +57,19 @@ export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
   if (apps.isError && appsUnavailable(apps.error))
     return (
       <Page>
-        <StepHead title="Set up your own Discord app" focus>
-          Using your own Discord app isn't switched on here yet.
-        </StepHead>
+        <StepHead title={t("Set up your own Discord app")} focus>
+           <T source={"Using your own Discord app isn't switched on here yet."} /> </StepHead>
       </Page>
     );
   return (
     <Page>
-      <StepHead title="Set up your own Discord app" focus>
-        Your bot gets its own @name, picture and About me everywhere in Discord, DMs too, and can chat in a server next to your other bots. About 5 minutes on
-        Discord's developer site; we check each step.
-      </StepHead>
+      <StepHead title={t("Set up your own Discord app")} focus>
+         <T source={"Your bot gets its own @name, picture and About me everywhere in Discord, DMs too, and can chat in a server next to your other bots. About 5 minutes on Discord's developer site; we check each step."} /> </StepHead>
       <ol className="mt-2 grid">
-        <SetupStep n={1} state={connected ? "done" : "todo"} title="Create an application">
+        <SetupStep n={1} state={connected ? "done" : "todo"} title={t("Create an application")}>
           <CreateAppHelp appName={name} />
         </SetupStep>
-        <SetupStep n={2} state={connected ? "done" : "todo"} title="Copy its bot token">
+        <SetupStep n={2} state={connected ? "done" : "todo"} title={t("Copy its bot token")}>
           <TokenHelp />
         </SetupStep>
         <SetupStep n={3} state={connected ? "done" : "current"} title={connected ? "Connected" : "Paste it here"} keepBody>
@@ -81,13 +81,11 @@ export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
                 <AppTag />
               </span>
               <Button variant="text-link" size="sm" className="-mx-1.5 h-auto px-1.5 py-0 text-[13px] text-dc-link" onClick={() => setConnected(null)}>
-                Use a different token
-              </Button>
+                 <T source={"Use a different token"} /> </Button>
             </div>
           ) : connected ? (
             <p aria-busy="true" className="text-sm text-muted-foreground">
-              Loading…
-            </p>
+               <T source={"Loading…"} /> </p>
           ) : (
             <>
               {elsewhere ? (
@@ -95,18 +93,15 @@ export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
                   <TriangleAlert aria-hidden className="size-[18px] shrink-0 text-warning" />
                   <span className="min-w-[200px] flex-1">
                     {elsewhere.confirmed ? (
-                      <>Paste {elsewhere.name}'s token again to connect it.</>
+                      <><T source={"Paste"} /> {elsewhere.name}<T source={"'s token again to connect it."} /></>
                     ) : (
                       <>
-                        {elsewhere.name}'s Interactions Endpoint URL points to <span className="break-all">{elsewhere.url}</span>. Connecting points it at camel bots instead,
-                        so its commands come here.
-                      </>
+                        {elsewhere.name}<T source={"'s Interactions Endpoint URL points to"} /> <span className="break-all">{elsewhere.url}</span><T source={". Connecting points it at camel bots instead, so its commands come here."} /> </>
                     )}
                   </span>
                   {elsewhere.confirmed ? null : (
                     <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => setElsewhere({ ...elsewhere, confirmed: true })}>
-                      Connect anyway
-                    </Button>
+                       <T source={"Connect anyway"} /> </Button>
                   )}
                 </div>
               ) : null}
@@ -114,21 +109,20 @@ export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
             </>
           )}
         </SetupStep>
-        <SetupStep n={4} state={live ? "current" : "todo"} title="Intents and a server" last keepBody={!!live}>
+        <SetupStep n={4} state={live ? "current" : "todo"} title={t("Intents and a server")} last keepBody={!!live}>
           {live ? (
             <AppChecks app={live} codeGrant={connected?.codeGrant} invite />
           ) : (
-            <p className="text-[13px] text-muted-foreground">Once it's connected: the settings it needs, each one click, and a button that adds it to your server.</p>
+            <p className="text-[13px] text-muted-foreground"><T source={"Once it's connected: the settings it needs, each one click, and a button that adds it to your server."} /></p>
           )}
         </SetupStep>
       </ol>
       {live ? (
         <p className="mt-2 text-sm text-muted-foreground">
-          Next, tell camel-builder which bot runs on {live.name}: a new one, or one of yours moved onto it. Its slash commands become {live.name}'s own.
-        </p>
+           <T source={"Next, tell camel-builder which bot runs on"} /> {live.name}<T source={": a new one, or one of yours moved onto it. Its slash commands become"} /> {live.name}<T source={"'s own."} /> </p>
       ) : null}
       <Button asChild variant={live ? "blurple" : "grey"} size="sm" className="mt-1 justify-self-start px-3.5">
-        <Link to="/">Back to camel-builder</Link>
+        <Link to="/"><T source={"Back to camel-builder"} /></Link>
       </Button>
     </Page>
   );

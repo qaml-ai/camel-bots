@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { small } from "./problems";
 
+import { T } from "@/i18n";
+
 /**
  * Settings → Webhooks: the bot's inbound webhook URLs (src/app/webhooks.ts), only when it has some. Each is a secret, for
  * its owner alone: copy it into the service, rotate it (asks first: the old URL stops at once), or fire a test POST into
@@ -43,13 +45,11 @@ export function WebhooksRow({ bot }: { bot: Bot }) {
     <div className="border-t px-4 py-2">
       <Collapsible>
         <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1 rounded-sm py-1 text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-          Webhooks
-          <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+           <T source={"Webhooks"} /> <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
         </CollapsibleTrigger>
         <CollapsibleContent className="grid gap-3 py-2">
           <p className="text-[13px] text-muted-foreground">
-            Paste a URL into the service's webhook settings. Keep them private: anyone with one can send {bot.name} events.
-          </p>
+             <T source={"Paste a URL into the service's webhook settings. Keep them private: anyone with one can send"} /> {bot.name}  <T source={"events."} /> </p>
           {hooks.data.map((hook) => (
             <div key={hook.name} className="grid min-w-0 gap-1.5">
               <label htmlFor={`webhook-${bot.id}-${hook.name}`} className="text-sm font-semibold text-dc-strong">
@@ -58,39 +58,34 @@ export function WebhooksRow({ bot }: { bot: Bot }) {
               <Input id={`webhook-${bot.id}-${hook.name}`} readOnly value={hook.url} className="font-mono text-xs" onFocus={(event) => event.target.select()} />
               <div className="flex flex-wrap gap-2">
                 <Button variant="grey" className={small} onClick={() => void navigator.clipboard.writeText(hook.url).then(() => toast.success("URL copied"), () => toast.error("Couldn't copy: select the URL and copy it."))}>
-                  Copy
-                </Button>
+                   <T source={"Copy"} /> </Button>
                 <Button variant="grey" className={small} disabled={test.isPending} onClick={() => test.mutate(hook.name)}>
-                  Send test
-                </Button>
+                   <T source={"Send test"} /> </Button>
                 <Button variant="text-link" className={small} disabled={rotate.isPending} onClick={() => setRotating(hook.name)}>
-                  Rotate…
-                </Button>
+                   <T source={"Rotate…"} /> </Button>
               </div>
             </div>
           ))}
           <div className="grid gap-1.5">
             <label htmlFor={bodyId} className="text-sm text-dc-strong">
-              Test body
-            </label>
+               <T source={"Test body"} /> </label>
             <Textarea id={bodyId} className="font-mono text-xs" value={body} maxLength={4000} onChange={(event) => setBody(event.target.value)} />
-            <span className="text-[13px] text-muted-foreground">A test has no signature header: code that checks signatures should refuse it.</span>
+            <span className="text-[13px] text-muted-foreground"><T source={"A test has no signature header: code that checks signatures should refuse it."} /></span>
           </div>
         </CollapsibleContent>
       </Collapsible>
       <AlertDialog open={rotating !== null} onOpenChange={(open) => !open && setRotating(null)}>
         <AlertDialogContent className="border-input bg-popover">
           <AlertDialogHeader>
-            <AlertDialogTitle className="text-dc-strong">Rotate the {rotating} URL?</AlertDialogTitle>
-            <AlertDialogDescription>The old URL stops working at once: events the service sends there are refused until you give it the new one.</AlertDialogDescription>
+            <AlertDialogTitle className="text-dc-strong"><T source={"Rotate the"} /> {rotating}  <T source={"URL?"} /></AlertDialogTitle>
+            <AlertDialogDescription><T source={"The old URL stops working at once: events the service sends there are refused until you give it the new one."} /></AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel asChild>
-              <Button variant="text-link">Cancel</Button>
+              <Button variant="text-link"><T source={"Cancel"} /></Button>
             </AlertDialogCancel>
             <Button variant="danger" disabled={rotate.isPending} onClick={() => rotating && rotate.mutate(rotating)}>
-              Rotate URL
-            </Button>
+               <T source={"Rotate URL"} /> </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

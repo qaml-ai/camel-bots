@@ -1,18 +1,18 @@
-const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-
 /** "just now", "5 min ago", "yesterday". */
-export function ago(at: number, now = Date.now()): string {
+export function ago(at: number, now = Date.now(), locale = "en"): string {
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: locale === "en" ? "long" : "short" });
   const seconds = Math.round((at - now) / 1000);
-  if (Math.abs(seconds) < 45) return "just now";
+  if (Math.abs(seconds) < 45) return locale === "en" ? "just now" : rtf.format(0, "second");
   const minutes = Math.round(seconds / 60);
-  if (Math.abs(minutes) < 60) return rtf.format(minutes, "minute").replace("minutes", "min").replace("minute", "min");
+  if (Math.abs(minutes) < 60) return locale === "en" ? rtf.format(minutes, "minute").replace("minutes", "min").replace("minute", "min") : rtf.format(minutes, "minute");
   const hours = Math.round(minutes / 60);
   if (Math.abs(hours) < 24) return rtf.format(hours, "hour");
   return rtf.format(Math.round(hours / 24), "day");
 }
 
 /** "Today at 3:04 PM", "Yesterday at 9:05 PM", as Discord shows it. */
-export function discordTime(at: number, now = Date.now()): string {
+export function discordTime(at: number, now = Date.now(), locale = "en"): string {
+  if (locale !== "en") return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
   const time = new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   const day = new Date(at).toDateString();
   if (day === new Date(now).toDateString()) return `Today at ${time}`;
@@ -21,6 +21,6 @@ export function discordTime(at: number, now = Date.now()): string {
   return day === yesterday.toDateString() ? `Yesterday at ${time}` : `${new Date(at).toLocaleDateString("en-US")} ${time}`;
 }
 
-export function clock(at: number): string {
-  return new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
+export function clock(at: number, locale = "en-US"): string {
+  return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", second: "2-digit" }).format(at);
 }

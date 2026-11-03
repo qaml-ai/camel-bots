@@ -13,6 +13,7 @@ import { AccountMenu } from "./account-menu";
 import { BotPicture } from "./bot-picture";
 import { CamelMark } from "./camel-mark";
 import { useGetHelp } from "./use-get-help";
+import {LanguagePicker, useI18n} from "@/i18n";
 
 // Its code loads when it first opens.
 const PaywallDialog = lazy(() => import("./paywall-dialog").then(module => ({ default: module.PaywallDialog })));
@@ -31,6 +32,7 @@ const icon =
  * help above your avatar (the account menu). Only the middle scrolls.
  */
 export function Rail({ me, className }: { me: Me; className?: string }) {
+  const { t } = useI18n();
   const bots = useBots();
   const { trigger } = usePaywall();
   const [opened, setOpened] = useState(false);
@@ -41,13 +43,13 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
   // Get help starts on the bot whose page is open.
   const onBot = match({ to: "/bots/$botId", ...onPage });
   return (
-    <nav aria-label="camel-builder and your bots" className={cn("flex w-[72px] flex-none flex-col bg-background", className)}>
+    <nav aria-label={t("camel-builder and your bots")} className={cn("flex w-[72px] flex-none flex-col bg-background", className)}>
       <div className="flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto py-3 [scrollbar-width:none]">
         <RailItem tip="camel-builder" sub="Make and change your bots" active={home}>
           <Link
             to="/"
             activeOptions={exact}
-            aria-label="camel-builder, make and change your bots"
+            aria-label={t("camel-builder, make and change your bots")}
             className={cn(icon, home ? "rounded-[14px] bg-white text-black" : "text-white group-hover/item:bg-white group-hover/item:text-black")}
           >
             <CamelMark className="size-7" />
@@ -57,7 +59,7 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
         {bots.isPending ? <div aria-hidden className="size-11 flex-none animate-pulse rounded-full bg-muted" /> : null}
         {bots.isError ? (
           <RailItem tip="Your bots didn't load" sub="Click to try again" active={false}>
-            <button type="button" aria-label="Your bots didn't load. Try again" onClick={() => void bots.refetch()} className={cn(icon, "text-warning group-hover/item:bg-secondary")}>
+            <button type="button" aria-label={t("Your bots didn't load. Try again")} onClick={() => void bots.refetch()} className={cn(icon, "text-warning group-hover/item:bg-secondary")}>
               <RotateCw aria-hidden className={cn("size-5", bots.isFetching && "animate-spin")} />
             </button>
           </RailItem>
@@ -67,7 +69,7 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
           <Link
             to="/new"
             activeOptions={exact}
-            aria-label="Make a new bot"
+            aria-label={t("Make a new bot")}
             className={cn(icon, making ? "rounded-[14px] bg-success text-white" : "text-success group-hover/item:bg-success group-hover/item:text-white")}
           >
             <Plus className="size-[22px]" />
@@ -75,9 +77,10 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
         </RailItem>
       </div>
       <div className="flex flex-none flex-col items-center gap-2 pt-2.5 pb-3.5">
+        <LanguagePicker className="[&_span]:sr-only [&_select]:w-[60px] [&_select]:px-1" />
         {me.referrals === true || me.rewards === true ? (
           <RailItem tip="Get free credits" sub="Invite friends, share your bots" active={!!match({ to: "/free-credits", ...onPage })}>
-            <Link to="/free-credits" aria-label="Get free credits" className={cn(icon, "text-brand group-hover/item:bg-brand group-hover/item:text-white")}>
+            <Link to="/free-credits" aria-label={t("Get free credits")} className={cn(icon, "text-brand group-hover/item:bg-brand group-hover/item:text-white")}>
               <Gift aria-hidden className="size-[22px]" />
             </Link>
           </RailItem>
@@ -92,6 +95,7 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
 
 /** Get help: a ? that turns blurple on hover, opening the modal about the bot whose page is open (if any). */
 function GetHelp({ botId }: { botId: string | null }) {
+  const { t } = useI18n();
   const help = useGetHelp(botId);
   return (
     <>
@@ -99,7 +103,7 @@ function GetHelp({ botId }: { botId: string | null }) {
         <button
           {...help.trigger}
           type="button"
-          aria-label="Get help"
+          aria-label={t("Get help")}
           className={cn(icon, "text-muted-foreground group-hover/item:bg-brand group-hover/item:text-white", help.open && "rounded-[14px] bg-brand text-white")}
         >
           <CircleHelp aria-hidden className="size-[22px]" />

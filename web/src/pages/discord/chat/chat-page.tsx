@@ -23,6 +23,8 @@ import { Composer } from "./composer";
 import { TestPanel } from "./test-panel";
 import { useBuilderState, useUserChat } from "./use-user-chat";
 
+import {T, useI18n} from "@/i18n";
+
 /** Keeps a scrolled log at its newest message while the person is there (or just sent one), as content grows. */
 function useStickToBottom(force: unknown) {
   const ref = useRef<HTMLDivElement>(null);
@@ -61,11 +63,9 @@ function Working({ on, onStop }: { on: boolean; onStop: () => void }) {
               <i key={delay} className="size-[5px] rounded-full bg-current [animation:dc-dots_1.4s_ease-in-out_infinite_both]" style={{ animationDelay: `${delay}s` }} />
             ))}
           </span>
-          <strong className="font-semibold">camel-builder</strong> is working…
-          {/* A finger-sized target on phones. */}
+          <strong className="font-semibold"><T source={"camel-builder"} /></strong>  <T source={"is working…"} /> {/* A finger-sized target on phones. */}
           <button type="button" onClick={onStop} className="ml-1 rounded-sm px-1 text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring max-md:-my-2.5 max-md:min-h-11 max-md:px-3">
-            Stop
-          </button>
+             <T source={"Stop"} /> </button>
         </>
       ) : null}
     </div>
@@ -78,6 +78,7 @@ function Working({ on, onStop }: { on: boolean; onStop: () => void }) {
  * test channel over it.
  */
 export function ChatPage({ me }: { me: Me }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const bots = useBots();
   const list = useMemo(() => bots.data ?? [], [bots.data]);
@@ -224,43 +225,39 @@ export function ChatPage({ me }: { me: Me }) {
       <div data-chat-status={snapshot.status} className="flex min-w-0 flex-[1_1_0] flex-col">
         <header className="flex h-[52px] flex-none items-center gap-2.5 border-b pr-3 pl-4">
           <CamelAvatar className="size-6" />
-          <h1 className="text-base font-semibold whitespace-nowrap text-dc-strong">camel-builder</h1>
+          <h1 className="text-base font-semibold whitespace-nowrap text-dc-strong"><T source={"camel-builder"} /></h1>
           <span className="flex-1" />
           {panel ? (
             <Button variant="grey" size="sm" aria-label={`Try ${panel.name} in its test channel`} onClick={() => setTrying(true)} className="px-2.5 min-[901px]:hidden">
               <BotPicture {...faceOf(panel)} className="size-4 text-[16px]" />
-              Try
-            </Button>
+               <T source={"Try"} /> </Button>
           ) : null}
         </header>
         <p aria-live="polite" className="sr-only">
           {asking ?? ""}
         </p>
-        <div ref={scroll.ref} onScroll={scroll.onScroll} role="log" aria-label="Messages with camel-builder" className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:thin]">
+        <div ref={scroll.ref} onScroll={scroll.onScroll} role="log" aria-label={t("Messages with camel-builder")} className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:thin]">
           <div className="mt-auto pb-4">
             {snapshot.hasOlder ? (
               <div className="flex justify-center pt-4">
                 <Button variant="grey" size="sm" onClick={() => void chat?.loadOlder()}>
-                  Show earlier messages
-                </Button>
+                   <T source={"Show earlier messages"} /> </Button>
               </div>
             ) : (
               <div className="px-4 pt-4 pb-1">
                 <CamelAvatar className="size-[72px]" />
-                <h2 className="mt-2 mb-1 text-[28px] font-bold text-dc-strong">camel-builder</h2>
+                <h2 className="mt-2 mb-1 text-[28px] font-bold text-dc-strong"><T source={"camel-builder"} /></h2>
                 <p className="max-w-[640px] text-muted-foreground">
-                  Tell camel-builder what you want a bot to do. It builds and tries the bot, and you publish it when you're happy.
-                  {list[0] ? (
+                   <T source={"Tell camel-builder what you want a bot to do. It builds and tries the bot, and you publish it when you're happy."} /> {list[0] ? (
                     <>
                       {" "}
-                      Mention a bot, like <span className="rounded-[3px] bg-dc-mention px-0.5 font-medium text-dc-mention-text">@{list[0].name}</span>, to change it.
-                    </>
+                       <T source={"Mention a bot, like"} /> <span className="rounded-[3px] bg-dc-mention px-0.5 font-medium text-dc-mention-text">@{list[0].name}</span><T source={", to change it."} /> </>
                   ) : null}
                 </p>
               </div>
             )}
             {!snapshot.loaded && !problem ? (
-              <div aria-busy="true" aria-label="Loading the chat" className="grid gap-5 px-4 pt-6">
+              <div aria-busy="true" aria-label={t("Loading the chat")} className="grid gap-5 px-4 pt-6">
                 {[0, 1, 2].map((index) => (
                   <div key={index} className="flex gap-4">
                     <Skeleton className="size-10 rounded-full" />
@@ -282,10 +279,9 @@ export function ChatPage({ me }: { me: Me }) {
         <div className="flex-none px-4">
           {problem ? (
             <div role="alert" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-input bg-dc-embed px-3 py-2 text-sm">
-              <span className="text-dc-text">We couldn't reach camel-builder. {problem}</span>
+              <span className="text-dc-text"><T source={"We couldn't reach camel-builder."} /> {problem}</span>
               <Button variant="grey" size="sm" onClick={retry} className="ml-auto">
-                Try again
-              </Button>
+                 <T source={"Try again"} /> </Button>
             </div>
           ) : null}
           {/* One bar: the bot's LiveBar (a must-do) wins; an announcement waits for it, and for the chat to say which bot it's about. */}

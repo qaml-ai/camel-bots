@@ -20,6 +20,8 @@ import { small } from "./problems";
 import { AppTag, StatusChip } from "./settings";
 import { useNewToken } from "./use-token";
 
+import {T, useI18n} from "@/i18n";
+
 /**
  * Why a switch didn't go through, plainly: the server's own words for a conflict (409: the app runs another bot, or
  * needs a new token, or a name clashes), and for a move that stands although a step after it failed (502, 422).
@@ -88,6 +90,7 @@ export function SwitchAppDialog({ bot, open, onOpenChange }: { bot: Bot; open: b
 }
 
 function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const apps = useApps();
   const bots = useBots();
@@ -234,7 +237,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
       {
         id: CAMEL,
         picture: <CamelAvatar className="size-10" />,
-        name: <>Camel's app</>,
+        name: <><T source={"Camel's app"} /></>,
         sub: `Custom name and picture in your servers. Commands like ${commandText({ name: bot.name, app: null }, cmd)}.`,
         pickable: true,
         app: null as DiscordApp | null,
@@ -276,7 +279,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                   <Plus className="size-5" />
                 </span>
               ),
-              name: <>Connect your own app</>,
+              name: <><T source={"Connect your own app"} /></>,
               sub: !full
                 ? `Custom name and picture everywhere, DMs too, and its own commands. You make it in Discord (about 5 minutes). ${counted} of ${MAX_APPS} apps connected.`
                 : all.some((app) => !usedBy(app))
@@ -306,9 +309,8 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
     body = (
       <>
         <div ref={lead} tabIndex={-1} className="text-sm outline-none">
-          Which Discord app should {bot.name} use?
-        </div>
-        <div ref={group} role="radiogroup" aria-label="Discord app" className="grid gap-2">
+           <T source={"Which Discord app should"} /> {bot.name}  <T source={"use?"} /> </div>
+        <div ref={group} role="radiogroup" aria-label={t("Discord app")} className="grid gap-2">
           {rows.map((row) => {
             const on = choice === row.id;
             const unused = row.app && !usedBy(row.app) ? row.app : null;
@@ -335,7 +337,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                   <span className="grid min-w-0 gap-0.5">
                     <span className="flex flex-wrap items-center gap-1.5 font-semibold text-dc-strong">
                       {row.name}
-                      {row.id === current ? <span className="rounded bg-secondary px-1.5 py-px text-[11px] font-bold">Current</span> : null}
+                      {row.id === current ? <span className="rounded bg-secondary px-1.5 py-px text-[11px] font-bold"><T source={"Current"} /></span> : null}
                     </span>
                     <span className="text-[13px] text-muted-foreground">{row.sub}</span>
                   </span>
@@ -346,13 +348,12 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                 {on && row.id === NEW && !full ? (
                   <div className="grid gap-2 sm:pl-[64px]">
                     <p className="text-[13px] text-muted-foreground">
-                      Make one on{" "}
+                       <T source={"Make one on"} />{" "}
                       <a href={PORTAL} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">
-                        Discord's developer site
-                        <ExternalLink aria-hidden className="ml-0.5 inline size-3 align-[-1px]" />
-                        <span className="sr-only"> (opens in a new tab)</span>
+                         <T source={"Discord's developer site"} /> <ExternalLink aria-hidden className="ml-0.5 inline size-3 align-[-1px]" />
+                        <span className="sr-only">  <T source={"(opens in a new tab)"} /></span>
                       </a>{" "}
-                      (click New Application), then paste its token here.{tokenSaid ? "" : " A token is the key Discord gives you for your app."}
+                       <T source={"(click New Application), then paste its token here."} />{tokenSaid ? "" : " A token is the key Discord gives you for your app."}
                     </p>
                     <TokenField submitLabel="Connect" autoFocus={grab} onToken={connect} />
                   </div>
@@ -361,21 +362,18 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                 {unused && confirming !== unused.id && (on || unused.status !== "ready") ? (
                   <div className="pl-[64px] max-sm:pl-0">
                     <Button ref={confirmFocus.asker} variant="grey" className={small} disabled={!!confirming} onClick={() => setConfirming(unused.id)}>
-                      Disconnect {unused.name}…
+                       <T source={"Disconnect"} /> {unused.name}…
                     </Button>
                   </div>
                 ) : null}
                 {unused && confirming === unused.id ? (
                   <div role="group" aria-label={`Disconnect ${unused.name}?`} className="grid gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
                     <p id={question}>
-                      <strong className="text-dc-strong">Disconnect {unused.name} from Camel?</strong> Its commands are cleared. You can connect it again with its
-                      token.
-                    </p>
+                      <strong className="text-dc-strong"><T source={"Disconnect"} /> {unused.name}  <T source={"from Camel?"} /></strong>  <T source={"Its commands are cleared. You can connect it again with its token."} /> </p>
                     {disconnect.isError ? <p role="alert" className="text-[13px] text-dc-red-text">{errorText(disconnect.error)}</p> : null}
                     <div className="flex flex-wrap gap-2">
                       <Button variant="danger" className={small} disabled={disconnect.isPending} onClick={() => disconnect.mutate(unused)}>
-                        Disconnect
-                      </Button>
+                         <T source={"Disconnect"} /> </Button>
                       <Button
                         ref={confirmFocus.safe}
                         variant="text-link"
@@ -387,8 +385,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                           setConfirming(null);
                         }}
                       >
-                        Keep it
-                      </Button>
+                         <T source={"Keep it"} /> </Button>
                     </div>
                   </div>
                 ) : null}
@@ -399,14 +396,12 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         {apps.isPending && !retryingApps ? (
           <p className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
             <Loader2 aria-hidden className="size-3 animate-spin" />
-            Loading your apps…
-          </p>
+             <T source={"Loading your apps…"} /> </p>
         ) : null}
         {appsFailed ? (
           <div className="flex flex-wrap items-center gap-2.5 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2 text-[13px]">
             <p role="alert" className="min-w-[180px] flex-1 text-dc-red-text">
-              Your Discord apps didn't load.
-            </p>
+               <T source={"Your Discord apps didn't load."} /> </p>
             <Button variant="grey" className={cn(small, "aria-disabled:opacity-60")} aria-disabled={retryingApps || undefined} onClick={() => !retryingApps && void retryApps()}>
               {retryingApps ? "Trying again…" : "Try again"}
             </Button>
@@ -417,8 +412,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
     footer = (
       <>
         <Button variant="text-link" size="sm" disabled={!!confirming} onClick={onClose}>
-          Cancel
-        </Button>
+           <T source={"Cancel"} /> </Button>
         <Button
           variant="blurple"
           size="sm"
@@ -426,8 +420,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           disabled={!!confirming || choice === current || choice === NEW || !pickable.includes(choice) || (!!picked && picked.status !== "ready")}
           onClick={toConfirm}
         >
-          Continue
-        </Button>
+           <T source={"Continue"} /> </Button>
       </>
     );
   } else if (step === "confirm") {
@@ -449,25 +442,22 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             <li>
               {stands ? (
                 <>
-                  {was.name} is now called <strong className="text-dc-strong">{plan.name}</strong>, after its Discord app's name. It follows the app's name from now on.
-                </>
+                  {was.name}  <T source={"is now called"} /> <strong className="text-dc-strong">{plan.name}</strong><T source={", after its Discord app's name. It follows the app's name from now on."} /> </>
               ) : (
                 <>
-                  {was.name} will be renamed <strong className="text-dc-strong">{plan.name}</strong>, after its Discord app's name. It follows the app's name from then on.
-                </>
+                  {was.name}  <T source={"will be renamed"} /> <strong className="text-dc-strong">{plan.name}</strong><T source={", after its Discord app's name. It follows the app's name from then on."} /> </>
               )}
               {target ? (
                 <>
                   {" "}
-                  If you switch back to Camel's app later, it stays {plan.name}
+                   <T source={"If you switch back to Camel's app later, it stays"} /> {plan.name}
                   {back ? (
                     <>
                       {" "}
                       (<code className="font-mono text-[13px] text-dc-strong">{back}</code>)
                     </>
                   ) : null}{" "}
-                  unless you rename it in Settings.
-                </>
+                   <T source={"unless you rename it in Settings."} /> </>
               ) : null}
             </li>
           ) : null}
@@ -476,12 +466,12 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           ))}
           {plan.command ? (
             <li>
-              Commands change from <code className="font-mono text-[13px] text-dc-strong">{plan.command.before}</code> to{" "}
+               <T source={"Commands change from"} /> <code className="font-mono text-[13px] text-dc-strong">{plan.command.before}</code>  <T source={"to"} />{" "}
               <code className="font-mono text-[13px] text-dc-strong">{plan.command.after}</code>.
             </li>
           ) : null}
           {bot.bindings.length ? <KeepsChannels bot={bot} target={target} /> : null}
-          {was.app ? <li>Its old Discord app stays connected, free for another bot.</li> : null}
+          {was.app ? <li><T source={"Its old Discord app stays connected, free for another bot."} /></li> : null}
         </ul>
         {move.isError ? (
           <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2 text-[13px] text-dc-red-text">
@@ -495,8 +485,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         {/* Once it has moved, there's no going back a step: leave it for now, or try the rest again. */}
         {stands ? (
           <Button key="later" variant="text-link" size="sm" disabled={move.isPending} onClick={onClose}>
-            Not now
-          </Button>
+             <T source={"Not now"} /> </Button>
         ) : (
           <Button
             key="back"
@@ -509,8 +498,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
               setStep("app");
             }}
           >
-            Back
-          </Button>
+             <T source={"Back"} /> </Button>
         )}
         {/* Stays focusable while it works (so the focus isn't lost), and says so. */}
         <Button key="go" variant="blurple" size="sm" className="px-3.5 aria-disabled:opacity-70" aria-disabled={move.isPending || undefined} onClick={() => !move.isPending && move.mutate()}>
@@ -542,8 +530,8 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           {incomplete ? <p>{incomplete}</p> : null}
           <p>
             {/* The bot by its name, the app by its own, never both in one sentence ("pebble" beside "Pebble"). */}
-            {incomplete ? "" : "Done. "}It now uses {bot.app ? `your own app, ${bot.app.name}` : "Camel's app"}.
-            {before && before.name !== bot.name ? ` The bot is called ${bot.name} now.` : ""} It keeps its channels.{lookAfter}
+            {incomplete ? "" : "Done. "}<T source={"It now uses"} /> {bot.app ? `your own app, ${bot.app.name}` : "Camel's app"}.
+            {before && before.name !== bot.name ? ` The bot is called ${bot.name} now.` : ""}  <T source={"It keeps its channels."} />{lookAfter}
           </p>
         </div>
         <ServersToAdd bot={bot} />
@@ -552,8 +540,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
     );
     footer = (
       <Button variant="blurple" size="sm" className="px-3.5" onClick={onClose}>
-        Done
-      </Button>
+         <T source={"Done"} /> </Button>
     );
   }
 
@@ -569,8 +556,8 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
       className="top-4 flex max-h-[calc(100dvh-2rem)] translate-y-0 flex-col gap-0 border-input bg-popover p-0 sm:top-[8vh] sm:max-h-[84vh] sm:max-w-lg"
     >
       <DialogHeader className="border-b px-5 py-4 text-left">
-        <DialogTitle className="text-dc-strong">Switch {before?.name ?? bot.name}'s app</DialogTitle>
-        <DialogDescription className="sr-only">Pick the Discord app it runs on, see what changes, then switch.</DialogDescription>
+        <DialogTitle className="text-dc-strong"><T source={"Switch"} /> {before?.name ?? bot.name}<T source={"'s app"} /></DialogTitle>
+        <DialogDescription className="sr-only"><T source={"Pick the Discord app it runs on, see what changes, then switch."} /></DialogDescription>
       </DialogHeader>
       <div className="grid min-h-0 gap-3 overflow-y-auto px-5 py-4">{body}</div>
       {/* A new footer for each step: a button that had the focus doesn't become the next step's (Enter twice). */}
@@ -676,7 +663,7 @@ function ServersToAdd({ bot }: { bot: Bot }) {
   const camel = useCamelBot();
   const name = bot.app?.name ?? camel.name;
   if (!servers?.length) return null;
-  if (!missing.length && !listed) return <p className="text-sm text-muted-foreground">{name} is already in all its servers.</p>;
+  if (!missing.length && !listed) return <p className="text-sm text-muted-foreground">{name}  <T source={"is already in all its servers."} /></p>;
   return (
     <div className="grid gap-2 text-sm">
       <p>{missing.length && !addable ? `Someone who manages these servers needs to add ${name} so it can answer there:` : `Add ${name} to these servers so it can answer there:`}</p>
@@ -689,20 +676,17 @@ function ServersToAdd({ bot }: { bot: Bot }) {
               {server.added ? (
                 <span className="inline-flex items-center gap-1 text-[13px] font-medium text-success">
                   <Check aria-hidden className="size-3.5" />
-                  Added
-                </span>
+                   <T source={"Added"} /> </span>
               ) : !server.canAdd ? (
                 // Discord's page wouldn't offer it: someone who manages it adds the app.
                 <span className="inline-flex items-center gap-1 text-[13px] text-muted-foreground">
                   <Lock aria-hidden className="size-3" />
-                  Needs Manage Server
-                </span>
+                   <T source={"Needs Manage Server"} /> </span>
               ) : link ? (
                 <Button asChild variant="blurple" className={small}>
                   <a href={link} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>
-                    Add to server
-                    <ExternalLink aria-hidden className="size-3.5" />
-                    <span className="sr-only"> {server.name} (opens in a new tab)</span>
+                     <T source={"Add to server"} /> <ExternalLink aria-hidden className="size-3.5" />
+                    <span className="sr-only"> {server.name}  <T source={"(opens in a new tab)"} /></span>
                   </a>
                 </Button>
               ) : null}
@@ -728,28 +712,25 @@ function Freed({ app }: { app: Pick<DiscordApp, "id" | "name"> }) {
     return (
       // Takes the focus from the button that did it.
       <p ref={(element) => element?.focus()} tabIndex={-1} className="text-[13px] text-muted-foreground outline-none">
-        {app.name} is disconnected.
-      </p>
+        {app.name}  <T source={"is disconnected."} /> </p>
     );
   if (!sure)
     return (
       <div className="flex flex-wrap items-center gap-2.5">
-        <span className="text-[13px] text-muted-foreground">Its old Discord app, {app.name}, is free now.</span>
+        <span className="text-[13px] text-muted-foreground"><T source={"Its old Discord app,"} /> {app.name}<T source={", is free now."} /></span>
         <Button ref={focus.asker} variant="grey" className={small} onClick={() => setSure(true)}>
-          Disconnect {app.name}…
+           <T source={"Disconnect"} /> {app.name}…
         </Button>
       </div>
     );
   return (
     <div role="group" aria-label={`Disconnect ${app.name}?`} className="grid gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
       <p id={question}>
-        <strong className="text-dc-strong">Disconnect {app.name} from Camel?</strong> Its commands are cleared. You can connect it again with its token.
-      </p>
+        <strong className="text-dc-strong"><T source={"Disconnect"} /> {app.name}  <T source={"from Camel?"} /></strong>  <T source={"Its commands are cleared. You can connect it again with its token."} /> </p>
       {disconnect.isError ? <p role="alert" className="text-[13px] text-dc-red-text">{errorText(disconnect.error)}</p> : null}
       <div className="flex flex-wrap gap-2">
         <Button variant="danger" className={small} disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
-          Disconnect
-        </Button>
+           <T source={"Disconnect"} /> </Button>
         <Button
           ref={focus.safe}
           variant="text-link"
@@ -761,8 +742,7 @@ function Freed({ app }: { app: Pick<DiscordApp, "id" | "name"> }) {
             setSure(false);
           }}
         >
-          Keep it
-        </Button>
+           <T source={"Keep it"} /> </Button>
       </div>
     </div>
   );

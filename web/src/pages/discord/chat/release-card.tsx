@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { type Anchor, dismiss, dismissed as readDismissed, publishSummary, releaseCard } from "@/lib/release-cards";
 import { BLURPLE, Embed, GREEN } from "./cards";
 
+import { T, useI18n } from "@/i18n";
+
 /** How long a card that sent the person to Discord's screen looks for the bot in a channel (it checks every few seconds). */
 const WAIT_MS = 10 * 60_000;
 const POLL_MS = 3_000;
@@ -81,6 +83,7 @@ const NO_CHANGES = { files: [], commands: { added: [], removed: [] } };
  * click to release it (the click is the approval).
  */
 function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const changes = useQuery({
     queryKey: [...keys.bot(bot.id), "changes", bot.updatedAt],
@@ -98,12 +101,13 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const next = changes.data?.nextVersion;
   const files = changes.data?.files ?? [];
   const capabilities = changes.data?.capabilities ?? [];
+  const capabilityLabels = capabilities.map((capability) => t(CAPABILITY[capability.name]));
+  const capabilityText = capabilityLabels.length < 2 ? capabilityLabels[0] : t("{items} and {last}", { items: capabilityLabels.slice(0, -1).join(", "), last: capabilityLabels[capabilityLabels.length - 1] });
   return (
     <section aria-label={`Publish @${bot.name}`} className="ml-[72px] pr-4 max-md:ml-4">
       <Embed accent={GREEN}>
         <p className="text-sm font-semibold text-dc-strong">
-          Publish @{bot.name}
-          {next ? ` as version ${next}` : ""}?
+          {t("Publish @{name}{version}?", { name: bot.name, version: next ? t(" as version {version}", { version: next }) : "" })}
         </p>
         <p className="text-[13px] text-muted-foreground">
           {publishSummary(bot, changes.data ?? NO_CHANGES)}
@@ -111,32 +115,25 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             <>
               {" "}
               <button type="button" aria-expanded={details} aria-controls={details ? detailsId : undefined} onClick={() => setDetails(!details)} className="rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-                Details
-              </button>
+                 <T source={"Details"} /> </button>
             </>
           ) : null}
         </p>
         {details && files.length ? (
           <ul id={detailsId} className="rounded-md bg-muted px-2 py-1.5 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
-            {files.map((file) => (
+                {files.map((file) => (
               <li key={file.path}>
-                {file.path} {CHANGE[file.change]}
+                {file.path} {t(CHANGE[file.change])}
               </li>
             ))}
           </ul>
         ) : null}
         {capabilities.length ? (
           <p className="text-[13px] text-muted-foreground">
-            It asks Discord to let it{" "}
-            {capabilities.map((capability, index) => (
-              <span key={capability.name}>
-                {index ? (index === capabilities.length - 1 ? " and " : ", ") : ""}
-                {CAPABILITY[capability.name]}
-                {capability.added ? <strong className="font-semibold text-dc-strong"> (new)</strong> : null}
-              </span>
-            ))}
-            . Publishing approves it.
-          </p>
+             <T source={"It asks Discord to let it"} />{" "}
+            {capabilityText}
+            {capabilities.some((capability) => capability.added) ? <strong className="font-semibold text-dc-strong">  <T source={"(new)"} /></strong> : null}
+             <T source={". Publishing approves it."} /> </p>
         ) : null}
         {publish.isError ? (
           <p role="alert" className="text-sm text-dc-red-text">
@@ -146,11 +143,10 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         <div className="mt-1 flex flex-wrap gap-2">
           <Button variant="green" size="sm" className="px-3.5" disabled={publish.isPending} onClick={() => publish.mutate()}>
             {publish.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Rocket aria-hidden />}
-            {next ? `Publish v${next}` : "Publish"}
+            {next ? t("Publish v{version}", { version: next }) : t("Publish")}
           </Button>
           <Button variant="grey" size="sm" className="px-3.5" disabled={publish.isPending} onClick={onClose}>
-            Not now
-          </Button>
+             <T source={"Not now"} /> </Button>
         </div>
       </Embed>
     </section>
@@ -163,6 +159,7 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
  * under its own app without a client secret picks on its page instead, which invites the app.
  */
 function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const navigate = useNavigate();
   const [since, setSince] = useState<number | null>(null);
@@ -192,10 +189,10 @@ function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   return (
     <section aria-label={`Add @${bot.name} to Discord`} className="ml-[72px] pr-4 max-md:ml-4">
       <Embed accent={BLURPLE}>
-        <p className="text-sm font-semibold text-dc-strong">@{bot.name} is published. Add it to a channel?</p>
+        <p className="text-sm font-semibold text-dc-strong">@{bot.name}  <T source={"is published. Add it to a channel?"} /></p>
         <p className="text-[13px] text-muted-foreground">
-          {chatsInDms(bot) ? "You can talk to it in your Discord DMs with camelBot. In a server, it only answers in the channels it's added to." : "A bot only answers in the channels it's added to."}{" "}
-          {onPage ? `Its page invites ${bot.app!.name} to your server and picks the channel.` : "Discord's own screen picks the server, in a new tab, then its page picks the channel."}
+          {chatsInDms(bot) ? t("You can talk to it in your Discord DMs with camelBot. In a server, it only answers in the channels it's added to.") : t("A bot only answers in the channels it's added to.")}{" "}
+          {onPage ? t("Its page invites {app} to your server and picks the channel.", { app: bot.app!.name }) : t("Discord's own screen picks the server, in a new tab, then its page picks the channel.")}
         </p>
         {open.isError && !picksHere(open.error) ? (
           <p role="alert" className="text-sm text-dc-red-text">
@@ -205,16 +202,13 @@ function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <Button variant="blurple" size="sm" className="px-3.5" disabled={open.isPending} onClick={() => (onPage ? pick() : open.mutate())}>
             <Plug aria-hidden />
-            Add to a channel
-          </Button>
+             <T source={"Add to a channel"} /> </Button>
           <Button variant="grey" size="sm" className="px-3.5" onClick={onClose}>
-            Not now
-          </Button>
+             <T source={"Not now"} /> </Button>
           {since !== null ? (
             <span aria-live="polite" className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
               <LoaderCircle aria-hidden className="size-3.5 animate-spin" />
-              Waiting for Discord…
-            </span>
+               <T source={"Waiting for Discord…"} /> </span>
           ) : null}
         </div>
       </Embed>

@@ -5,10 +5,12 @@ import { keys } from "@/api/queries";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 
+import { useI18n } from "@/i18n";
 export function UserAvatar({ me, className, initialClassName }: { me: Me; className?: string; initialClassName?: string }) {
+  const { t } = useI18n();
   return (
     <Avatar className={className}>
-      {me.avatarUrl ? <AvatarImage src={me.avatarUrl} alt="" /> : null}
+      {me.avatarUrl ? <AvatarImage src={me.avatarUrl} alt={t("")} /> : null}
       <AvatarFallback className={cn("bg-brand text-brand-foreground text-xs font-semibold", initialClassName)}>{me.name.slice(0, 1).toUpperCase()}</AvatarFallback>
     </Avatar>
   );

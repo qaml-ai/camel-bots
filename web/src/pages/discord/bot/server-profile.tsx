@@ -22,6 +22,8 @@ import { small } from "./problems";
 import { AppTag } from "./settings";
 import { MadeWithSwitch } from "./made-with-switch";
 
+import {T, useI18n} from "@/i18n";
+
 /** Discord's limit for a member's nick; a bio's is Discord's less the made-with line Camel adds at its end (@shared/made-with). */
 const NAME_MAX = LOOK_LIMITS.name;
 const BIO_MAX = ABOUT_ME_MAX.camelApp;
@@ -47,16 +49,14 @@ export function ServerProfileRow({ bot, onSwitchApp }: { bot: Bot; onSwitchApp?:
     <section aria-labelledby={titleId} className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
       <div className="grid gap-0.5 text-sm">
         <b id={titleId} className="font-semibold text-dc-strong">
-          Look in Discord
-        </b>
+           <T source={"Look in Discord"} /> </b>
         <LookIntro bot={bot} data={profile.data} />
-        <span className="text-[13px] text-muted-foreground">Don't make it look like another bot, a person or Discord. Discord's rules don't allow it.</span>
+        <span className="text-[13px] text-muted-foreground"><T source={"Don't make it look like another bot, a person or Discord. Discord's rules don't allow it."} /></span>
       </div>
       {profile.isPending ? (
         <span className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
           <Loader2 aria-hidden className="size-3 animate-spin" />
-          Loading…
-        </span>
+           <T source={"Loading…"} /> </span>
       ) : profile.isError ? (
         <p role="alert" className="text-[13px] text-dc-red-text">
           {errorText(profile.error)}
@@ -80,9 +80,7 @@ function LookIntro({ bot, data }: { bot: Bot; data: ServerProfile | undefined })
   const instead = data ? lookInstead(data.servers, bot.id) : null;
   return (
     <span className="text-[13px] text-muted-foreground">
-      {saved ? `In its servers, people see ${saved.displayName || bot.name} instead of camelBot.` : `Until you set a look, ${bot.name} shows as camelBot in its servers.`} DMs and
-      Discord's add screen always show camelBot.
-      {/* Only where another person's (or bot's) look shows: and the way out. */}
+      {saved ? `In its servers, people see ${saved.displayName || bot.name} instead of camelBot.` : `Until you set a look, ${bot.name} shows as camelBot in its servers.`}  <T source={"DMs and Discord's add screen always show camelBot."} /> {/* Only where another person's (or bot's) look shows: and the way out. */}
       {instead ? ` ${instead}. If you want to show your custom look, use your own app.` : null}
     </span>
   );
@@ -102,6 +100,7 @@ async function pictureUri(bot: Bot): Promise<string> {
 }
 
 function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const save = useSaveProfile(bot.id);
   const saved = data.profile;
@@ -168,7 +167,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
           the line off (paid credits: `line`). */}
       <ProfileCard
         role="group"
-        aria-label="Preview"
+        aria-label={t("Preview")}
         className="rounded-lg border sm:max-w-sm"
         banner={saved?.bannerUrl ?? camel.bannerUrl}
         bannerColor="var(--color-brand)"
@@ -188,7 +187,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         bio={previewing ? <AboutMeLines text={bio} app="camelApp" line={line} /> : camel.bio}
       />
       {/* Its picture has one place, Settings' Picture above: in Camel, and in its look here. */}
-      <p className="-mt-1 text-[13px] text-muted-foreground">Uses its picture from above.</p>
+      <p className="-mt-1 text-[13px] text-muted-foreground"><T source={"Uses its picture from above."} /></p>
       <div className="flex flex-wrap items-center gap-2">
         <input ref={bannerFile} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={pickedBanner} />
         <Button variant="grey" className={small} disabled={pending} onClick={() => bannerFile.current?.click()}>
@@ -196,8 +195,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         </Button>
         {saved?.bannerUrl ? (
           <Button variant="text-link" className={small} disabled={pending} onClick={() => void send({ banner: null }, "Banner removed")}>
-            Remove the banner
-          </Button>
+             <T source={"Remove the banner"} /> </Button>
         ) : null}
       </div>
       <form
@@ -211,7 +209,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         }}
       >
         <div className="grid gap-1 text-[13px] text-muted-foreground">
-          <label htmlFor={nameId}>Name people see in its servers</label>
+          <label htmlFor={nameId}><T source={"Name people see in its servers"} /></label>
           <input
             id={nameId}
             value={name}
@@ -231,18 +229,17 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
           ) : null}
           {/* What blank means: its own name (src/discord/server-profiles.ts, `nick: display_name ?? name`). */}
           <span id={nameHintId} className="text-xs">
-            Leave blank to use {bot.name}.
+             <T source={"Leave blank to use"} /> {bot.name}.
           </span>
         </div>
         <div className="grid gap-1">
           <label htmlFor={bioId} className="grid gap-1 text-[13px] text-muted-foreground">
-            About me
-            <textarea
+             <T source={"About me"} /> <textarea
               id={bioId}
               rows={3}
               maxLength={BIO_MAX}
               value={bio}
-              placeholder="What it does, in a line or two."
+              placeholder={t("What it does, in a line or two.")}
               aria-describedby={bioNotesId}
               onChange={(event) => setBio(event.target.value)}
               className={cn(field, "resize-none py-2")}
@@ -261,8 +258,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         <div className="flex flex-wrap items-center gap-2">
           {textChanged || bioTooLong ? (
             <Button type="submit" variant="blurple" className={small} disabled={pending || bioTooLong || !!nameRefused}>
-              Save
-            </Button>
+               <T source={"Save"} /> </Button>
           ) : null}
           {saved ? (
             <Button
@@ -278,8 +274,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
                 })
               }
             >
-              Remove {bot.name}'s look
-            </Button>
+               <T source={"Remove"} /> {bot.name}<T source={"'s look"} /> </Button>
           ) : null}
         </div>
       </form>
@@ -298,16 +293,16 @@ function ServerList({ bot, profile, servers, onSwitchApp }: { bot: Bot; profile:
   if (!servers.length)
     return (
       <div className="grid gap-1">
-        <b className="text-[13px] font-semibold text-dc-strong">In its servers</b>
-        <p className="text-[13px] text-muted-foreground">{bot.name} isn't in a server yet. Its look shows once you add it to one.</p>
+        <b className="text-[13px] font-semibold text-dc-strong"><T source={"In its servers"} /></b>
+        <p className="text-[13px] text-muted-foreground">{bot.name}  <T source={"isn't in a server yet. Its look shows once you add it to one."} /></p>
       </div>
     );
   return (
     <div className="grid gap-2">
       <div className="grid gap-0.5">
-        <b className="text-[13px] font-semibold text-dc-strong">Servers {bot.name} is in</b>
+        <b className="text-[13px] font-semibold text-dc-strong"><T source={"Servers"} /> {bot.name}  <T source={"is in"} /></b>
         {/* The rule, once for every row. */}
-        <span className="text-[13px] text-muted-foreground">All Camel bots in a server share one look in Discord: the look of the first bot added there that has one.</span>
+        <span className="text-[13px] text-muted-foreground"><T source={"All Camel bots in a server share one look in Discord: the look of the first bot added there that has one."} /></span>
       </div>
       <ul className="grid gap-2">
         {servers.map((server) => (
@@ -364,7 +359,7 @@ function ServerLine({ bot, profile, server, onSwitchApp }: { bot: Bot; profile: 
           {ownApp && onSwitchApp ? (
             <>
               {" "}
-              Or{" "}
+               <T source={"Or"} />{" "}
               {/* Words in the sentence that wrap with it (a <button> can't), so its "." never sits alone on a line. */}
               <span
                 role="button"
@@ -377,7 +372,7 @@ function ServerLine({ bot, profile, server, onSwitchApp }: { bot: Bot; profile: 
                 }}
                 className="cursor-pointer rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
-                connect your own Discord app for {bot.name}
+                 <T source={"connect your own Discord app for"} /> {bot.name}
               </span>
               .
             </>
@@ -386,13 +381,12 @@ function ServerLine({ bot, profile, server, onSwitchApp }: { bot: Bot; profile: 
       ) : null}
       {server.state === "partial" ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-muted-foreground">
-          <p className="min-w-0 flex-1 basis-64">Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.</p>
+          <p className="min-w-0 flex-1 basis-64"><T source={"Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own."} /></p>
           {server.grantUrl ? (
             <Button asChild variant="grey" className={small}>
               <a href={server.grantUrl} target="_blank" rel="noreferrer">
-                Let camelBot change its name
-                <ExternalLink aria-hidden className="size-3.5" />
-                <span className="sr-only"> (opens Discord in a new tab)</span>
+                 <T source={"Let camelBot change its name"} /> <ExternalLink aria-hidden className="size-3.5" />
+                <span className="sr-only">  <T source={"(opens Discord in a new tab)"} /></span>
               </a>
             </Button>
           ) : null}

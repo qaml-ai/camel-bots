@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { startIdea } from "@/lib/idea";
 import { startInChat } from "../chat/chat-store";
 
+import { T } from "@/i18n";
+
 /**
  * `/new?idea=<id>`: a new bot from an idea's link (`lib/idea.ts`). Its bot is made once, then the chat opens on it
  * while camel-builder starts on the idea, as after the create flow's Create. Should it fail, it says so, with the
@@ -40,10 +42,10 @@ export function StartFromIdea({ idea }: { idea: string }) {
     return (
       <main className="grid min-h-dvh place-items-center p-6 text-center">
         <div className="max-w-sm">
-          <h1 className="text-lg font-semibold text-dc-strong">We couldn't start your bot</h1>
+          <h1 className="text-lg font-semibold text-dc-strong"><T source={"We couldn't start your bot"} /></h1>
           <p role="alert" className="mt-2 text-sm text-muted-foreground">{failed}</p>
           <Button asChild className="mt-4" variant="blurple" size="sm">
-            <Link to="/new" search={{}}>Make a bot</Link>
+            <Link to="/new" search={{}}><T source={"Make a bot"} /></Link>
           </Button>
         </div>
       </main>
@@ -52,8 +54,7 @@ export function StartFromIdea({ idea }: { idea: string }) {
     <main className="grid min-h-dvh place-items-center p-6" aria-busy="true">
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="size-4 animate-spin" />
-        Making your bot…
-      </p>
+         <T source={"Making your bot…"} /> </p>
     </main>
   );
 }

@@ -9,11 +9,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { askTestData, testDataKey, testDataQueryKey } from "@/lib/test-data";
 import { cn } from "@/lib/utils";
 
+import {T, useI18n} from "@/i18n";
+
 /**
  * What the bot saved while you tried it (its test data, apart from the live bot's): its tables, each table's rows, or
  * what a SELECT of yours finds. Reading changes nothing.
  */
 export function TestData({ botId, botName, open, onOpenChange }: { botId: string; botName: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const tables = useQuery({ queryKey: testDataKey(botId), queryFn: () => api.previewData(botId), enabled: open });
   const [sql, setSql] = useState("");
@@ -33,14 +36,14 @@ export function TestData({ botId, botName, open, onOpenChange }: { botId: string
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[760px]">
         <DialogHeader>
-          <DialogTitle>{botName}'s test data</DialogTitle>
-          <DialogDescription>What it saved while you (and camel-builder) tried it, apart from the live bot's. Reading it changes nothing.</DialogDescription>
+          <DialogTitle>{botName}<T source={"'s test data"} /></DialogTitle>
+          <DialogDescription><T source={"What it saved while you (and camel-builder) tried it, apart from the live bot's. Reading it changes nothing."} /></DialogDescription>
         </DialogHeader>
-        {tables.isPending ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
+        {tables.isPending ? <p className="text-sm text-muted-foreground"><T source={"Loading…"} /></p> : null}
         {tables.error ? <p className="text-sm text-destructive">{errorText(tables.error)}</p> : null}
-        {tables.data && !tables.data.tables.length ? <p className="text-sm text-muted-foreground">Nothing saved yet.</p> : null}
+        {tables.data && !tables.data.tables.length ? <p className="text-sm text-muted-foreground"><T source={"Nothing saved yet."} /></p> : null}
         {tables.data?.tables.length ? (
-          <ul aria-label="Tables" className="flex flex-wrap gap-2">
+          <ul aria-label={t("Tables")} className="flex flex-wrap gap-2">
             {tables.data.tables.map((table) => (
               <li key={table.name}>
                 <Button variant="grey" size="sm" onClick={() => show(`select * from "${table.name.replace(/"/g, '""')}" limit 50`)} title={table.columns.map((column) => `${column.name} ${column.type}`.trim()).join(", ")}>
@@ -59,13 +62,13 @@ export function TestData({ botId, botName, open, onOpenChange }: { botId: string
             ask(sql);
           }}
         >
-          <Textarea aria-label="A SELECT to run on the test data" value={sql} onChange={(event) => setSql(event.target.value)} rows={2} placeholder="select * from notes limit 10" className="font-mono text-[13px]" />
+          <Textarea aria-label={t("A SELECT to run on the test data")} value={sql} onChange={(event) => setSql(event.target.value)} rows={2} placeholder={t("select * from notes limit 10")} className="font-mono text-[13px]" />
           <Button type="submit" variant="blurple" size="sm" className="self-end" disabled={!sql.trim()}>{running ? "Running…" : "Run"}</Button>
         </form>
         {result.error ? <p role="alert" className="text-sm text-destructive">{errorText(result.error)}</p> : null}
         {result.data ? (
           <div className={cn("overflow-x-auto rounded-md border border-input", running && "opacity-60")} aria-busy={running}>
-            <table className="w-full text-left text-xs" aria-label="Rows">
+            <table className="w-full text-left text-xs" aria-label={t("Rows")}>
               <thead className="bg-dc-embed">
                 <tr>{result.data.columns.map((column) => <th key={column} className="px-2 py-1.5 font-semibold whitespace-nowrap">{column}</th>)}</tr>
               </thead>
@@ -77,8 +80,8 @@ export function TestData({ botId, botName, open, onOpenChange }: { botId: string
                 ))}
               </tbody>
             </table>
-            {!result.data.rows.length ? <p className="px-2 py-2 text-xs text-muted-foreground">No rows.</p> : null}
-            {result.data.more ? <p className="px-2 py-2 text-xs text-muted-foreground">And {result.data.more} more rows.</p> : null}
+            {!result.data.rows.length ? <p className="px-2 py-2 text-xs text-muted-foreground"><T source={"No rows."} /></p> : null}
+            {result.data.more ? <p className="px-2 py-2 text-xs text-muted-foreground"><T source={"And"} /> {result.data.more}  <T source={"more rows."} /></p> : null}
           </div>
         ) : null}
       </DialogContent>

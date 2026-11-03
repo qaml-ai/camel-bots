@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { channelLabel, listed, reachProblem } from "@/lib/reach-problem";
 import { Notice, small } from "./problems";
 
+import { T } from "@/i18n";
+
 /**
  * A voice bot whose app lacks Connect or Speak in one of its servers (Grant, on Discord's screen), on either app; and
  * why its own app's bot misses messages while its slash commands still work (`reachProblem`), with the fix, when
@@ -49,12 +51,11 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
       <Notice text={`${app} lacks ${listed(problem.missing)} in ${where}, so ${bot.name} can't ${problem.missing.includes("Connect") ? "join its voice channels" : "talk in its voice channels"}. Someone who manages ${where} grants it on Discord's screen.`}>
         <Button variant="blurple" className={small} asChild>
           <a href={problem.grantUrl} target="_blank" rel="noopener noreferrer">
-            Grant {listed(problem.missing)}
+             <T source={"Grant"} /> {listed(problem.missing)}
           </a>
         </Button>
         <Button variant="grey" className={small} disabled={reach.isFetching} onClick={() => void reach.refetch()}>
-          Check again
-        </Button>
+           <T source={"Check again"} /> </Button>
       </Notice>
     );
   }
@@ -71,8 +72,7 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
         }
       >
         <Button variant="grey" className={small} disabled={reach.isFetching} onClick={() => void reach.refetch()}>
-          Check again
-        </Button>
+           <T source={"Check again"} /> </Button>
       </Notice>
     );
   }
@@ -81,7 +81,7 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
     return (
       <Notice text={`You wrote in ${where}, but ${bot.name} isn't added there, so it only hears messages there that mention it.`}>
         <Button variant="blurple" className={small} disabled={add.isPending} onClick={() => add.mutate({ guildId: problem.channel.guildId, id: problem.channel.id })}>
-          Add to {where}
+           <T source={"Add to"} /> {where}
         </Button>
       </Notice>
     );
@@ -92,8 +92,7 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
       text={`${own.name} can only read messages that mention it, reply to it, or are DMs. Discord's Message Content setting lets it read every message in its channels.`}
     >
       <Button variant="grey" className={small} disabled={content.isPending} onClick={() => content.mutate()}>
-        Turn it on
-      </Button>
+         <T source={"Turn it on"} /> </Button>
     </Notice>
   );
 }
