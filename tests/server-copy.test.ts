@@ -127,12 +127,51 @@ test("unknown bots and another person's bots do not expose a copy or choices", a
 
 test("a picked server takes precedence over bindings; a made-up pick stops copying", async () => {
   await bind(BOT, GUILD);
+  failures.set(`/guilds/${SECOND}/members/${OWNER}`, { body: { roles: [ADMIN] } });
   await pick(SECOND);
   copied(await copies.source(OWNER, BOT), SECOND, true);
   await pick(null);
   const count = fake.requests.length;
   assert.deepEqual(await copies.read(OWNER, BOT), { source: { kind: "made-up", chosen: true }, copy: null });
   assert.equal(fake.requests.length, count);
+});
+
+test("an unbound pick stays only for its owner, administrators or managers, using the copy's name and roles", async () => {
+  await pick(GUILD);
+  await installed(GUILD, null, true, "Old name");
+  const raw = handler(APP_USER)({ path: `/guilds/${GUILD}` } as RecordedRequest).body as Record<string, unknown>;
+  const denied = {
+    source: { kind: "made-up", chosen: true, problem: "You don't manage Cozy Corner anymore", tried: { name: "Cozy Corner", app: "camelBot", gone: false, notManager: true } }, copy: null,
+  };
+  for (const access of ["owner", "administrator", "manageServer", "revoked", "missing"]) {
+    failures.set(`/guilds/${GUILD}`, { body: { ...raw, owner_id: access === "owner" ? OWNER : OTHER } });
+    failures.set(`/guilds/${GUILD}/roles`, { body: roles(GUILD).map(role => role.id === ROLE && access === "manageServer" ? { ...role, permissions: String(Permissions.MANAGE_GUILD) } : role) });
+    failures.set(`/guilds/${GUILD}/members/${OWNER}`, access === "missing"
+      ? { status: 404, body: { code: 10007 } } : { body: { roles: [access === "administrator" ? ADMIN : ROLE] } });
+    const result = await copies.read(OWNER, BOT);
+    if (access === "revoked" || access === "missing") assert.deepEqual(result, denied);
+    else copied(result.source, GUILD, true);
+    now += COPY_TTL_MS;
+  }
+  assert.equal(fake.find("GET", `/guilds/${GUILD}/members/${OWNER}`).length, 5, "permissions reuse the member read");
+  assert.equal(fake.find("GET", `/guilds/${GUILD}/roles`).length, 5);
+  await bind(BOT, GUILD);
+  copied(await copies.source(OWNER, BOT), GUILD, true);
+});
+
+test("copy and join-check reads pass fail-fast options to both REST clients", async t => {
+  const shared = t.mock.method(rest, "get");
+  const own = t.mock.method(ownRest, "get");
+  failures.set(`/guilds/${GUILD}/members/${OWNER}`, { body: { roles: [ADMIN] } });
+  copied(await copies.choose(OWNER, BOT, GUILD), GUILD, true);
+  copied(await copies.choose(OWNER, OWN_BOT, GUILD), GUILD, true);
+  assert.equal(shared.mock.calls.length, 7);
+  assert.equal(own.mock.calls.length, 6);
+  for (const call of [...shared.mock.calls, ...own.mock.calls]) {
+    const [path, options] = call.arguments;
+    assert.equal(options?.retries, 0, path);
+    assert.equal(options?.maxWaitMs?.(), 2000, path);
+  }
 });
 
 test("without a pick, one bound server is copied and two use the made-up server", async () => {
@@ -210,22 +249,47 @@ test("a missing person has null ownerRoles; missing role lists give no highest a
   }
 });
 
-test("a picked server whose app is gone fails open with its remembered name and logs no names", async t => {
+test("a 403 or 404 copy is cached for 30 seconds, with its remembered name and no names in logs", async t => {
   const logs: string[] = [];
   t.mock.method(console, "error", (line: string) => logs.push(line));
   await pick(GUILD);
-  await installed(GUILD, null, false);
+  await installed(GUILD);
+  failures.set(`/guilds/${GUILD}/members/${OWNER}`, { body: { roles: [ADMIN] } });
   for (const status of [403, 404]) {
     failures.set(`/guilds/${GUILD}`, { status, body: { code: 50001, message: "private error text" } });
-    assert.deepEqual(await copies.read(OWNER, BOT), {
+    const failed = await copies.read(OWNER, BOT);
+    assert.deepEqual(failed, {
       source: { kind: "made-up", chosen: true, problem: "camelBot isn't in Cozy Corner anymore", tried: { name: "Cozy Corner", app: "camelBot", gone: true } }, copy: null,
     });
+    const count = fake.requests.length;
+    assert.deepEqual(await copies.read(OWNER, BOT), failed);
+    now += COPY_TTL_MS - 1;
+    assert.deepEqual(await copies.read(OWNER, BOT), failed);
+    assert.equal(fake.requests.length, count, "even the member read stays off Discord while the gone result is cached");
+    now++;
   }
-  assert.equal(fake.find("GET", `/guilds/${GUILD}?with_counts=true`).length, 2, "failed copies are not cached");
-  assert.deepEqual(logs.map(line => JSON.parse(line)), [403, 404].map(status => ({ type: "server_copy_failed", bot: BOT, guild: GUILD, app: null, status, code: 50001 })));
+  assert.equal(fake.find("GET", `/guilds/${GUILD}?with_counts=true`).length, 2, "the gone result expires at COPY_TTL_MS");
+  assert.deepEqual(logs.map(line => JSON.parse(line)), [403, 403, 403, 404, 404, 404].map(status => ({ type: "server_copy_failed", bot: BOT, guild: GUILD, app: null, status, code: 50001 })));
   assert.ok(logs.every(line => !/Cozy Corner|private error text/.test(line)));
   failures.delete(`/guilds/${GUILD}`);
   copied(await copies.source(OWNER, BOT), GUILD, true);
+});
+
+test("a not-installed row skips Discord for an unbound pick on either app; a binding still reads", async () => {
+  for (const [bot, app] of [[BOT, null], [OWN_BOT, OWN_APP]] as const) {
+    await pick(GUILD, bot);
+    await installed(GUILD, app, false);
+    const source = await copies.source(OWNER, bot);
+    assert.equal(source.kind, "made-up");
+    assert.ok(source.kind === "made-up" && source.tried?.gone);
+    assert.equal(fake.requests.length + ownFake.requests.length, 0);
+  }
+  await bind(BOT, GUILD);
+  copied(await copies.source(OWNER, BOT), GUILD, true);
+  assert.ok(fake.requests.length > 0);
+  await bind(OWN_BOT, GUILD);
+  copied(await copies.source(OWNER, OWN_BOT), GUILD, true);
+  assert.ok(ownFake.requests.length > 0);
 });
 
 test("an own app's failed copy uses its own app and server names; unnamed servers use that server", async t => {
@@ -235,6 +299,7 @@ test("an own app's failed copy uses its own app and server names; unnamed server
   await installed(GUILD, OWN_APP, false, "Own server");
   failures.set(`/guilds/${GUILD}`, { status: 403, body: { code: 50001 } });
   assert.deepEqual(await copies.source(OWNER, OWN_BOT), { kind: "made-up", chosen: true, problem: "My App isn't in Own server anymore", tried: { name: "Own server", app: "My App", gone: true } });
+  assert.equal(ownFake.requests.length, 0);
   await db.query("delete from app_guilds where app = $1", [OWN_APP]);
   assert.deepEqual(await copies.source(OWNER, OWN_BOT), { kind: "made-up", chosen: true, problem: "My App isn't in that server anymore", tried: { name: "that server", app: "My App", gone: true } });
 });
@@ -249,9 +314,13 @@ test("other Discord failures and unusable own apps fail open without saying the 
   });
   failures.clear();
   copied(await copies.source(OWNER, BOT));
+  assert.equal(fake.find("GET", `/guilds/${GUILD}/roles`).length, 2, "a 500 is not cached");
   now += COPY_TTL_MS;
   failures.set(`/guilds/${GUILD}/members/${OWNER}`, { status: 403, body: { code: 50013 } });
   assert.deepEqual(await copies.source(OWNER, BOT), { kind: "made-up", chosen: false, problem: "Couldn't copy Cozy Corner just now", tried: { name: "Cozy Corner", app: "camelBot", gone: false } });
+  failures.clear();
+  copied(await copies.source(OWNER, BOT));
+  assert.equal(fake.find("GET", `/guilds/${GUILD}/members/${OWNER}`).length, 3, "a member failure is not cached as a gone server");
   await bind(OWN_BOT, SECOND);
   await installed(SECOND, OWN_APP);
   unavailable = true;
@@ -330,6 +399,7 @@ test("choose refuses an absent app with the app's add link and base permissions"
 
 test("choose accepts bindings, installed rows and a live join; uncertain reads get the benefit", async t => {
   t.mock.method(console, "error", () => {});
+  for (const guild of [GUILD, SECOND, THIRD]) failures.set(`/guilds/${guild}/members/${OWNER}`, { body: { roles: [ADMIN] } });
   await bind(BOT, GUILD);
   copied(await copies.choose(OWNER, BOT, GUILD), GUILD, true);
   assert.equal(fake.find("GET", `/guilds/${GUILD}`).length, 0, "a binding needs no join check");
@@ -349,6 +419,7 @@ test("choose accepts bindings, installed rows and a live join; uncertain reads g
 });
 
 test("choosing another effective server drops only the current generation; choosing the same keeps it", async () => {
+  failures.set(`/guilds/${SECOND}/members/${OWNER}`, { body: { roles: [ADMIN] } });
   await bind(BOT, GUILD);
   await installed(SECOND);
   await db.query("update app_bots set preview_generation = 7 where bot = $1", [BOT]);
@@ -376,13 +447,21 @@ test("choosing another effective server drops only the current generation; choos
   assert.equal(await count(7), 3);
 });
 
-test("a failed copy is already the made-up server when deciding whether a choice drops state", async t => {
+test("choose compares stored picks even when a copy fails, and reads the source only once after picking", async t => {
   t.mock.method(console, "error", () => {});
+  const source = t.mock.method(copies, "source");
   await pick(GUILD);
+  await installed(GUILD);
   failures.set(`/guilds/${GUILD}`, { status: 403, body: {} });
   await server.writes(BOT, 1).channel({ id: GENERAL, label: "#made", channel: true });
+  assert.equal((await copies.choose(OWNER, BOT, GUILD)).kind, "made-up");
+  assert.equal((await server.read(BOT, 1)).channels.length, 1, "the same stored pick keeps state despite a failed read");
+  assert.equal(source.mock.calls.length, 1);
+  const count = fake.requests.length;
   assert.deepEqual(await copies.choose(OWNER, BOT, null), { kind: "made-up", chosen: true });
-  assert.equal((await server.read(BOT, 1)).channels.length, 1);
+  assert.equal((await server.read(BOT, 1)).channels.length, 0, "a different stored pick drops state despite the earlier failure");
+  assert.equal(source.mock.calls.length, 2);
+  assert.equal(fake.requests.length, count, "the previous source isn't read again");
 });
 
 test("known lists ready servers by the owner's bot count then name, skipping missing names and other owners", async () => {
@@ -397,6 +476,10 @@ test("known lists ready servers by the owner's bot count then name, skipping mis
   await bind("sibling1", GUILD, SECOND, THIRD, "100000000000000005");
   await bind("sibling2", GUILD);
   await bind("outsider", UNKNOWN);
+  const ownOnlyGuild = "100000000000000006";
+  await installed(ownOnlyGuild, null, true, "Own app only");
+  await bind(OWN_BOT, ownOnlyGuild);
+  assert.ok(!(await copies.known(OWNER, BOT)).some(choice => choice.guild === ownOnlyGuild));
   assert.deepEqual(await copies.known(OWNER, BOT), [GUILD, SECOND, THIRD].map(guild => ({ guild, name: NAMES[guild], iconUrl: null, ready: true })));
   await installed(SECOND, null, false);
   assert.deepEqual((await copies.known(OWNER, BOT)).map(choice => choice.guild), [GUILD, THIRD]);
@@ -412,8 +495,8 @@ test("own app known servers include its installed servers after the owner's used
   await installed(UNKNOWN, OWN_APP, true, "A quiet server");
   assert.deepEqual(await copies.known(OWNER, OWN_BOT), [
     { guild: SECOND, name: NAMES[SECOND], iconUrl: null, ready: true },
-    { guild: GUILD, name: NAMES[GUILD], iconUrl: null, ready: true },
     { guild: UNKNOWN, name: "A quiet server", iconUrl: null, ready: true },
+    { guild: GUILD, name: NAMES[GUILD], iconUrl: null, ready: true },
   ]);
   assert.equal(ownFake.requests.length, 0);
 });

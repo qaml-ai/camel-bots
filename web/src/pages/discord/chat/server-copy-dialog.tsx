@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/i18n";
-import { appName, failedCopyLine, pickerRows } from "@/lib/server-copy";
+import { appName, failedCopyLine, madeUpInUse, pickerRows } from "@/lib/server-copy";
 import { cn } from "@/lib/utils";
 import { GuildIcon } from "../../bot/add/pickers";
 
@@ -191,7 +191,7 @@ function Servers({ bot, server, picking, busy, onPick }: {
           );
         })}
         <li className="mt-1.5 border-t pt-2">
-          {server.copying ? (
+          {!madeUpInUse(server) ? (
             <button type="button" disabled={busy} onClick={() => onPick(null)} className={cn(rowBox, pickable)}>
               <MadeUp end={picking === null ? spinner : null} />
             </button>

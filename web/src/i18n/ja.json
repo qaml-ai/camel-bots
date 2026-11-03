@@ -2682,6 +2682,7 @@
   "Copy your server": "サーバーをコピー",
   "Only you see this. Its channels and roles come from {server}. Nothing goes to Discord.": "これはあなただけに表示されます。チャンネルとロールは{server}のものです。Discordには何も送信されません。",
   "Its channels and roles come from {server}.": "チャンネルとロールは{server}のものです。",
+  "You don't manage {server} anymore, so this test used the made-up server.": "{server}を管理する権限がなくなったため、このテストでは架空のサーバーを使いました。",
   "{app} isn't in {server} anymore, so this test used the made-up server.": "{app}が{server}から外れたため、このテストでは架空のサーバーを使いました。",
   "Couldn't copy {server} just now, so this test used the made-up server.": "{server}を今はコピーできなかったため、このテストでは架空のサーバーを使いました。",
   "Couldn't copy your server just now, so this test used the made-up server.": "サーバーを今はコピーできなかったため、このテストでは架空のサーバーを使いました。",

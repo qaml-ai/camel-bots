@@ -1014,8 +1014,8 @@ export type CopyChoice = z.infer<typeof copyChoiceSchema>;
 export const previewServerSchema = z.object({
   copying: z.object({ guild: z.string(), name: z.string(), iconUrl: z.string().nullable(), chosen: z.boolean() }).nullable(),
   problem: z.string().optional(),
-  /** With problem: the server it tried to copy, the app that reads it, and whether that app left it. */
-  tried: z.object({ name: z.string(), app: z.string(), gone: z.boolean() }).optional(),
+  /** With problem: the server it tried to copy, its app, and whether the app left or the person no longer manages it. */
+  tried: z.object({ name: z.string(), app: z.string(), gone: z.boolean(), notManager: z.literal(true).optional() }).optional(),
   madeUpChosen: z.boolean(),
   choices: z.array(copyChoiceSchema),
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { PreviewServer } from "@/api/types";
-import { appName, copyMenuLabel, failedCopyLine, lockText, pickerRows, welcomeCopyLine } from "./server-copy";
+import { previewServerSchema, type PreviewServer } from "@/api/types";
+import { appName, copyMenuLabel, failedCopyLine, lockText, madeUpInUse, pickKey, pickerRows, welcomeCopyLine } from "./server-copy";
 
 const COZY = { guild: "900000000000000001", name: "Cozy Corner", iconUrl: null };
 const STUDY = { guild: "900000000000000003", name: "Study Hall", iconUrl: null, ready: false, addUrl: "https://discord.com/oauth2/authorize?guild_id=900000000000000003" };
@@ -38,6 +38,37 @@ describe("a test channel that copies a server", () => {
     const elsewhere: PreviewServer = { ...copying, copying: { guild: "900000000000000005", name: "Book Club", iconUrl: null, chosen: false } };
     expect(pickerRows(elsewhere).map((row) => [row.name, row.copying, row.ready])).toEqual([["Book Club", true, true], ["Cozy Corner", false, true], ["Study Hall", false, false]]);
     expect(pickerRows({ ...madeUp, choices: [] })).toEqual([]);
+  });
+  it("lets them pick the made-up server after a failed copy, even though the test already uses it", () => {
+    expect(madeUpInUse(copying)).toBe(false);
+    expect(madeUpInUse(madeUp)).toBe(true);
+    expect(madeUpInUse({ ...madeUp, madeUpChosen: true })).toBe(true);
+    for (const madeUpChosen of [false, true]) {
+      expect(madeUpInUse({ ...madeUp, madeUpChosen, problem: "Couldn't copy Cozy Corner just now" })).toBe(false);
+    }
+  });
+  it("compares only the person's pick, ignoring failed copies", () => {
+    expect(pickKey(undefined)).toBeUndefined();
+    expect(pickKey(madeUp)).toBe("none");
+    expect(pickKey(copying)).toBe("none");
+    const picked: PreviewServer = { ...copying, copying: { ...COZY, chosen: true } };
+    expect(pickKey(picked)).toBe(`copy:${COZY.guild}`);
+    expect(pickKey({ ...copying, copying: { ...STUDY, chosen: true } })).toBe(`copy:${STUDY.guild}`);
+    expect(pickKey({ ...picked, copying: { ...COZY, name: "New name", chosen: true } })).toBe(pickKey(picked));
+    expect(pickKey({ ...madeUp, madeUpChosen: true })).toBe("made-up");
+    for (const server of [madeUp, { ...madeUp, madeUpChosen: true }, picked]) {
+      expect(pickKey({ ...server, problem: "Couldn't copy Cozy Corner just now" })).toBeUndefined();
+    }
+  });
+  it("keeps the lost-manager reason from the API and says it before other copy failures", () => {
+    for (const gone of [false, true]) {
+      const server = previewServerSchema.parse({
+        ...madeUp, problem: "You don't manage Study Hall anymore",
+        tried: { name: "Study Hall", app: "camelBot", gone, notManager: true },
+      });
+      expect(server.tried?.notManager).toBe(true);
+      expect(failedCopyLine(server)).toBe("You don't manage Study Hall anymore, so this test used the made-up server.");
+    }
   });
   it("adds camelBot, or the bot's own app", () => {
     expect(appName({ app: null })).toBe("camelBot");

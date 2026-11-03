@@ -2,7 +2,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { Agents } from "@camelai/run";
-import { Bots, PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, type BotsDeps, type PreviewInput } from "../src/api/bots.ts";
+import { Bots, PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE, type BotsDeps, type PreviewInput } from "../src/api/bots.ts";
 import { Drafts } from "../src/api/drafts.ts";
 import { ApiError } from "../src/api/http.ts";
 import { createNode } from "../src/app/index.ts";
@@ -27,7 +27,7 @@ const BOT = "preview-copy";
 const APP = "500000000000000555", APP_USER = "500000000000000556";
 const GUILD = "100000000000000555", GONE_GUILD = "100000000000000556";
 const WELCOME = "200000000000000555", ROLES = "200000000000000556", VOICE = "200000000000000557";
-const CATEGORY = "200000000000000558", PRIVATE = "200000000000000559";
+const CATEGORY = "200000000000000558", PRIVATE = "200000000000000559", STAGE = "200000000000000560";
 const MEMBERS = "400000000000000555", ADMIN = "400000000000000556", APP_ROLE = "400000000000000557", MANAGED = "400000000000000558";
 
 const role = (id: string, name: string, position: number, permissions: GuildRole["permissions"], managed = false): GuildRole => ({
@@ -67,6 +67,7 @@ test("Bots.preview uses copied event guilds, picks and permissions, and keeps th
     assert.equal(bot, BOT);
     return { source: { kind: "copy", guild: GUILD, name: copy.server.name, iconUrl: null, chosen: false }, copy };
   } } as ServerCopies;
+  const reads = t.mock.method(copies, "read");
   const bots = new Bots({ ...deps, copies });
   await db.query("insert into users (id, name) values ($1, $2)", [OWNER.id, OWNER.name]);
   await db.query("insert into discord_bots (bot, name) values ($1, 'copybot')", [BOT]);
@@ -97,11 +98,16 @@ test("Bots.preview uses copied event guilds, picks and permissions, and keeps th
   ];
   for (const input of inputs) {
     const before = requests.length;
+    const beforeReads = reads.mock.calls.length;
     const run = await bots.preview(OWNER, BOT, input);
     assert.equal(run.outcome?.ok, true, JSON.stringify(run));
     assert.equal(requests.length, before + 1, input.kind);
     assert.equal(requests.at(-1)!.event.kind, input.kind);
     assert.equal(requests.at(-1)!.event.guild, GUILD, input.kind);
+    assert.equal(reads.mock.calls.length, beforeReads + 1, "one copy read per preview");
+    assert.deepEqual(JSON.parse(JSON.stringify(requests.at(-1)!.copied)), {
+      source: { kind: "copy", guild: GUILD, name: copy.server.name, iconUrl: null, chosen: false }, copy,
+    }, "the dispatched copy is plain JSON");
   }
   const command = requests.at(-1)!.event;
   assert.equal(command.kind, "command");
@@ -134,14 +140,19 @@ test("Bots.preview uses copied event guilds, picks and permissions, and keeps th
   assert.equal(interaction.user.id, PREVIEW_PEOPLE.alex.id);
   assert.deepEqual(interaction.permissions, ["view", "send", "useCommands"]);
 
-  for (const fallback of [new Bots(deps), new Bots({ ...deps, copies: { ...copies,
-    read: async () => ({ source: { kind: "made-up", chosen: false }, copy: null }),
-  } })]) {
+  const madeUpCopy = { source: { kind: "made-up", chosen: false }, copy: null } as const;
+  for (const { fallback, copied } of [
+    { fallback: new Bots(deps), copied: undefined },
+    { fallback: new Bots({ ...deps, copies: { ...copies, read: async () => madeUpCopy } }), copied: madeUpCopy },
+    { fallback: new Bots({ ...deps, copies: { ...copies, read: async () => { throw new Error("Copy unavailable"); } } }), copied: undefined },
+  ]) {
     for (const input of inputs) {
       const madeUp = input.kind === "command" ? { ...input, options: { channel: "general", role: "Member" } } : input;
       const run = await fallback.preview(OWNER, BOT, madeUp);
       assert.equal(run.outcome?.ok, true, JSON.stringify(run));
       assert.equal(requests.at(-1)!.event.guild, PREVIEW_GUILD, input.kind);
+      assert.deepEqual(requests.at(-1)!.copied, copied);
+      assert.equal(Object.hasOwn(requests.at(-1)!, "copied"), copied !== undefined);
     }
     const run = await fallback.preview(OWNER, BOT, { kind: "command", command: "kick", as: "alex" });
     assert.equal(run.outcome?.reason, "refused");
@@ -168,6 +179,7 @@ test("a node's dispatcher previews its server copy and falls back when Discord l
       { id: WELCOME, name: "welcome", type: 0, parent_id: CATEGORY, position: 0 },
       { id: ROLES, name: "roles", type: 0, parent_id: CATEGORY, position: 1 },
       { id: VOICE, name: "Music", type: 2, parent_id: CATEGORY, position: 2 },
+      { id: STAGE, name: "Talks", type: 13, parent_id: CATEGORY, position: 3 },
       { id: PRIVATE, name: "private", type: 0, position: 3, permission_overwrites: [
         { id: GUILD, type: 0, allow: "0", deny: String(Permissions.VIEW_CHANNEL) },
       ] },
@@ -191,8 +203,10 @@ test("a node's dispatcher previews its server copy and falls back when Discord l
     internalSecret: "preview-copy-test", pool,
     discord: { token: "fake-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: camel.url, apiKey: camel.apiKey, fetch: camel.fetch, configureCredits: false },
+    voice: { webhookSecret: `whsec_${Buffer.from("preview copy").toString("base64")}` },
   });
   t.after(() => node.crash());
+  const reads = t.mock.method(node.copies, "read");
   await node.db.query("insert into users (id, name) values ($1, $2)", [OWNER.id, OWNER.name]);
   const add = async (bot: string, guild: string) => {
     await node.directory.upsertBot({ id: bot, name: bot });
@@ -236,8 +250,9 @@ test("a node's dispatcher previews its server copy and falls back when Discord l
     };
   };
   const run = await node.dispatcher.preview(request(BOT, GUILD));
+  assert.equal(reads.mock.calls.length, 1, "a caller without a copy still reads it");
   const seen = summary(run);
-  assert.deepEqual(new Set(seen.channels.map(channel => channel[1])), new Set(["Community", "welcome", "roles", "Music", "try", "Lounge", "Games"]));
+  assert.deepEqual(new Set(seen.channels.map(channel => channel[1])), new Set(["Community", "welcome", "roles", "Music", "Talks", "try", "Lounge", "Games"]));
   assert.ok(seen.channels.some(([id, name, type]) => id === WELCOME && name === "welcome" && type === "text"));
   assert.ok(!seen.channels.some(([id]) => id === PRIVATE || id === PREVIEW_CHANNELS.general));
   assert.deepEqual(seen.roles, [[ADMIN, "Admin"], [APP_ROLE, "camel"], [MANAGED, "Managed"], [MEMBERS, "Members"], [GUILD, "@everyone"]]);
@@ -266,6 +281,44 @@ test("a node's dispatcher previews its server copy and falls back when Discord l
     if (guild === null) noGuild.event.guild = null;
     else delete (noGuild.event as { guild?: string | null }).guild;
     assert.deepEqual(summary(await node.dispatcher.preview(noGuild)), seen);
+  }
+
+  const passed = { ...copy, server: { ...copy.server, name: "Passed copy" } };
+  const beforeReads = reads.mock.calls.length;
+  const supplied = JSON.parse(JSON.stringify({ ...request(BOT, GUILD), copied: {
+    source: { kind: "copy", guild: GUILD, name: "Passed copy", iconUrl: null, chosen: false }, copy: passed,
+  } })) as PreviewRequest;
+  assert.equal(summary(await node.dispatcher.preview(supplied)).server.name, "Passed copy");
+  supplied.copied = { source: { kind: "made-up", chosen: true, problem: "You don't manage Cozy Corner anymore" }, copy: null };
+  const noCopy = await node.dispatcher.preview(supplied);
+  assert.deepEqual(new Set(summary(noCopy).channels.map(channel => channel[1])), new Set(["try", "general", "Lounge", "Games"]));
+  assert.ok(noCopy.outcome.logs.some(log => log.message === "camel: You don't manage Cozy Corner anymore, so this test used the made-up server."));
+  assert.equal(reads.mock.calls.length, beforeReads, "a supplied copy or made-up result is never read again");
+
+  const voice = await bundleBot({ "bot.ts": `
+    export const manifest = { listen: true };
+    export default {
+      async message(event, ctx) {
+        const joined = [];
+        for (const channel of ["${VOICE}", "${STAGE}", "${PREVIEW_VOICE.lounge}", "${PREVIEW_VOICE.games}"]) {
+          joined.push(await ctx.voice.join(channel));
+        }
+        let refusal = "";
+        try { await ctx.voice.join("${WELCOME}"); } catch (error) { refusal = error.message; }
+        await ctx.reply(JSON.stringify({ joined, refusal }));
+      },
+      speech() {},
+    };
+  ` }, "bot.ts", { pool });
+  const voiced = await node.dispatcher.preview({ ...request(BOT, GUILD), script: voice.script, manifest: voice.manifest });
+  assert.equal(voiced.outcome.ok, true, JSON.stringify(voiced));
+  const reply = voiced.actions.find(action => action.type === "reply");
+  assert.ok(reply?.type === "reply" && reply.message.content);
+  const voiceResult = JSON.parse(reply.message.content);
+  assert.deepEqual(voiceResult.joined, [VOICE, STAGE, PREVIEW_VOICE.lounge, PREVIEW_VOICE.games].map(channel => ({ channel, guild: GUILD })));
+  assert.match(voiceResult.refusal, /isn't a voice channel.*copied voice or stage channel, Lounge or Games/);
+  for (const label of ["voice channel Music", "stage channel Talks", "voice channel Lounge", "voice channel Games"]) {
+    assert.ok(voiced.actions.some(action => action.type === "discord" && action.note.startsWith(`Joined ${label} to listen`)), label);
   }
 
   // A different guild avoids the first server's 30-second cache, without timing-dependent sleeps.

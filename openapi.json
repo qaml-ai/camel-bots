@@ -7321,7 +7321,14 @@
               },
               "gone": {
                 "type": "boolean",
-                "description": "The app isn't in the server anymore; false: the read failed"
+                "description": "The app isn't in the server anymore"
+              },
+              "notManager": {
+                "description": "The person no longer manages the server",
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
               }
             },
             "required": [

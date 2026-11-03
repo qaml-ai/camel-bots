@@ -438,7 +438,8 @@ export const PreviewServer = z.object({
   problem: z.string().optional().describe("A copy that couldn't be made, in words for the person: the test channel uses the made-up server meanwhile"),
   tried: z.object({
     name: z.string(), app: z.string().describe("The app that reads it: camelBot, or the bot's own"),
-    gone: z.boolean().describe("The app isn't in the server anymore; false: the read failed"),
+    gone: z.boolean().describe("The app isn't in the server anymore"),
+    notManager: z.literal(true).optional().describe("The person no longer manages the server"),
   }).optional().describe("With problem: the server it tried to copy, for words in the person's language"),
   madeUpChosen: z.boolean().describe("The person picked the made-up server"),
   choices: z.array(CopyChoice).describe("The servers the person manages, as Discord says now"),

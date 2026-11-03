@@ -27,6 +27,7 @@ export function failedCopyLine(server: PreviewServer | undefined): string | null
   if (!server?.problem || server.copying) return null;
   const tried = server.tried;
   if (tried) {
+    if (tried.notManager) return translate("You don't manage {server} anymore, so this test used the made-up server.", { server: tried.name });
     return tried.gone
       ? translate("{app} isn't in {server} anymore, so this test used the made-up server.", { app: tried.app, server: tried.name })
       : translate("Couldn't copy {server} just now, so this test used the made-up server.", { server: tried.name });
@@ -40,6 +41,16 @@ export function failedCopyLine(server: PreviewServer | undefined): string | null
 
 /** The app that has to be in a server to copy it: camelBot, or the bot's own. */
 export const appName = (bot: Pick<Bot, "app">) => bot.app?.name ?? "camelBot";
+
+/** A failed copy still lets the person pick the made-up server. */
+export const madeUpInUse = (server: PreviewServer) => !server.copying && !server.problem;
+
+/** The person's pick, ignoring failed copies and servers worked out for them. */
+export function pickKey(server: PreviewServer | undefined): string | undefined {
+  if (!server || server.problem) return undefined;
+  if (server.copying?.chosen) return `copy:${server.copying.guild}`;
+  return server.madeUpChosen ? "made-up" : "none";
+}
 
 /**
  * The picker's servers, in the server's order, the one copied marked. One copied that isn't among those the person

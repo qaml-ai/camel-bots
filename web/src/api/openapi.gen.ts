@@ -2456,8 +2456,13 @@ export interface components {
                 name: string;
                 /** @description The app that reads it: camelBot, or the bot's own */
                 app: string;
-                /** @description The app isn't in the server anymore; false: the read failed */
+                /** @description The app isn't in the server anymore */
                 gone: boolean;
+                /**
+                 * @description The person no longer manages the server
+                 * @enum {boolean}
+                 */
+                notManager?: true;
             };
             /** @description The person picked the made-up server */
             madeUpChosen: boolean;

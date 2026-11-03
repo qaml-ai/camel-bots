@@ -2682,6 +2682,7 @@
   "Copy your server": "Copy your server",
   "Only you see this. Its channels and roles come from {server}. Nothing goes to Discord.": "Only you see this. Its channels and roles come from {server}. Nothing goes to Discord.",
   "Its channels and roles come from {server}.": "Its channels and roles come from {server}.",
+  "You don't manage {server} anymore, so this test used the made-up server.": "You don't manage {server} anymore, so this test used the made-up server.",
   "{app} isn't in {server} anymore, so this test used the made-up server.": "{app} isn't in {server} anymore, so this test used the made-up server.",
   "Couldn't copy {server} just now, so this test used the made-up server.": "Couldn't copy {server} just now, so this test used the made-up server.",
   "Couldn't copy your server just now, so this test used the made-up server.": "Couldn't copy your server just now, so this test used the made-up server.",

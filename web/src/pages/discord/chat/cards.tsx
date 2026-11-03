@@ -18,6 +18,7 @@ import { appBot, botById, choiceOptions, findBot, helloParts, pickServerChoice, 
 import { type CardKind, botSecretRequest, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
 import { inputOutcome } from "@/lib/inputs";
+import { pickKey } from "@/lib/server-copy";
 import { UNKNOWN_BOT, unknownBotReason } from "@shared/card-answers";
 import { toolName } from "@/lib/steps";
 import { faceOf } from "@/lib/rail";
@@ -698,8 +699,7 @@ function pickerHere(url: string): string | null {
 /** Answers the card once the bot's test channel copies another server, or the made-up one by choice, than it did. */
 function AnswerOnPick({ bot, onPicked }: { bot: string; onPicked: () => void }) {
   const server = usePreviewServer(bot);
-  const data = server.data;
-  const now = data ? (data.copying ? `copy:${data.copying.guild}:${data.copying.chosen}` : `made-up:${data.madeUpChosen}`) : undefined;
+  const now = pickKey(server.data);
   const first = useRef<string | undefined>(undefined);
   const done = useRef(false);
   useEffect(() => {

@@ -2682,6 +2682,7 @@
   "Copy your server": "Copiar seu servidor",
   "Only you see this. Its channels and roles come from {server}. Nothing goes to Discord.": "Só você vê isso. Os canais e cargos vêm de {server}. Nada vai para o Discord.",
   "Its channels and roles come from {server}.": "Os canais e cargos vêm de {server}.",
+  "You don't manage {server} anymore, so this test used the made-up server.": "Você não administra mais {server}, então este teste usou o servidor fictício.",
   "{app} isn't in {server} anymore, so this test used the made-up server.": "{app} não está mais em {server}, então este teste usou o servidor fictício.",
   "Couldn't copy {server} just now, so this test used the made-up server.": "Não foi possível copiar {server} agora, então este teste usou o servidor fictício.",
   "Couldn't copy your server just now, so this test used the made-up server.": "Não foi possível copiar seu servidor agora, então este teste usou o servidor fictício.",

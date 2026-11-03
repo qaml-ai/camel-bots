@@ -171,7 +171,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     copying: source.kind === "copy" ? { guild: source.guild, name: source.name, iconUrl: source.iconUrl, chosen: source.chosen } : null,
     ...(source.kind === "made-up" && source.problem ? { problem: source.problem } : {}),
     ...(source.kind === "made-up" && source.tried ? { tried: source.tried } : {}),
-    madeUpChosen: source.kind === "made-up" && source.chosen,
+    madeUpChosen: source.kind === "made-up" && source.chosen && !source.tried,
     choices: choices.map(({ guild, name, iconUrl, ready, addUrl }) => ({ guild, name, iconUrl, ready, ...(!ready && addUrl ? { addUrl } : {}) })),
   });
   const appsOn = () => {
@@ -1220,8 +1220,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/preview/server", async (_request, params, context) => {
     const copies = serverCopies();
     const { session, bot } = await owned(context, params);
-    const [source, guilds] = await Promise.all([copies.source(session.user.id, bot), managed(session)]);
-    return ok(S.PreviewServer, previewServer(source, await copies.choices(session.user.id, bot, guilds.map(({ id, name, icon }) => ({ id, name, icon })))));
+    const [source, guilds] = await Promise.all([copies.source(session.user.id, bot), managed(session).catch(() => null)]);
+    return ok(S.PreviewServer, previewServer(source, guilds === null ? [] : await copies.choices(session.user.id, bot, guilds.map(({ id, name, icon }) => ({ id, name, icon })))));
   });
   route("PUT", "/api/bots/:id/preview/server", async (request, params, context) => {
     const copies = serverCopies();

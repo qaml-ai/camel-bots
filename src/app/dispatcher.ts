@@ -17,7 +17,7 @@ import type { Erlc } from "./erlc.ts";
 import { robloxHost } from "./roblox-host.ts";
 import type { RobloxLinks } from "./roblox-links.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost, copyNames, previewMessages, type PreviewAction } from "./preview.ts";
-import type { ServerCopies } from "./server-copy.ts";
+import type { CopySource, ServerCopies, ServerCopy } from "./server-copy.ts";
 import { botPermissions, grantUrl } from "../discord/install.ts";
 import { PreviewServer } from "./preview-server.ts";
 import { previewLayout, previewSent } from "./preview-runs.ts";
@@ -235,6 +235,8 @@ export type Dispatched = { ran: false; reason: string; retry?: boolean; skipped?
  */
 export interface PreviewRequest {
   bot: string; owner?: string; store: string; script: string; manifest: BotManifest; event: BotEvent;
+  /** The copy already read for this event, also sent when another node runs it. */
+  copied?: { source: CopySource; copy: ServerCopy | null };
   /** Which test data and code, and who ran it: what a turn its agent.send starts carries (src/app/agents.ts). */
   preview?: { generation: number; code: "saved" | "draft"; actor: "person" | "builder" };
 }
@@ -926,9 +928,10 @@ export class Dispatcher {
     const { store, outbound, ai } = this.options;
     const { bot, event } = request;
     const database = await store.open(request.store);
-    const copied = request.owner && this.options.copies ? await this.options.copies.read(request.owner, bot).catch(() => null) : null;
+    const copied = request.copied ?? (request.owner && this.options.copies ? await this.options.copies.read(request.owner, bot).catch(() => null) : null);
     const copy = copied?.copy && (event.guild == null || event.guild === copied.copy.guild) ? copied.copy : null;
-    const labels = { [PREVIEW_CHANNELS.try]: "#try", ...(!copy || event.channel === PREVIEW_CHANNELS.general ? { [PREVIEW_CHANNELS.general]: "#general" } : {}), [PREVIEW_VOICE.lounge]: "voice channel Lounge", [PREVIEW_VOICE.games]: "voice channel Games", ...Object.fromEntries(Object.values(PREVIEW_PEOPLE).map(person => [person.id, person.name])) };
+    const copiedVoice = copy?.channels.filter(channel => channel.type === "voice" || channel.type === "stage") ?? [];
+    const labels = { [PREVIEW_CHANNELS.try]: "#try", ...(!copy || event.channel === PREVIEW_CHANNELS.general ? { [PREVIEW_CHANNELS.general]: "#general" } : {}), [PREVIEW_VOICE.lounge]: "voice channel Lounge", [PREVIEW_VOICE.games]: "voice channel Games", ...Object.fromEntries(copiedVoice.map(channel => [channel.id, `${channel.type} channel ${channel.name}`])), ...Object.fromEntries(Object.values(PREVIEW_PEOPLE).map(person => [person.id, person.name])) };
     const { directory } = this.options.discord;
     const previewLogs: EventOutcome["logs"] = [];
     if (copied?.source.kind === "made-up" && copied.source.problem) {
@@ -938,9 +941,9 @@ export class Dispatcher {
     const generation = request.preview?.generation;
     const kept = new PreviewServer(this.options.db);
     const server = generation !== undefined ? { state: await kept.read(bot, generation, copy ? copy.roles : PREVIEW_ROLES), writes: kept.writes(bot, generation) } : undefined;
-    // The test server's voice channels (Lounge, Games), and those the bot made; and the call it is in, as live: a
+    // The copy's voice channels, Lounge, Games, and those the bot made; and the call it is in, as live: a
     // speech event's, else the one an earlier run since the last reset joined.
-    const voiceChannels = [...Object.values(PREVIEW_VOICE) as string[], ...(server?.state.channels ?? []).filter(made => made.type === "voice").map(made => made.id)];
+    const voiceChannels = [...Object.values(PREVIEW_VOICE) as string[], ...copiedVoice.map(channel => channel.id), ...(server?.state.channels ?? []).filter(made => made.type === "voice").map(made => made.id)];
     let inVoice: string | null = event.kind === "speech" ? event.channel : await this.previewCall(bot, voiceChannels);
     // Audio a preview "plays": described, and kept for ctx.voice.audio within the run.
     const previewTracks: Array<{ id: string; title: string | null }> = [];
@@ -1011,9 +1014,10 @@ export class Dispatcher {
           // "Join me": in the test server everyone is in Lounge, where its speech events are.
           const channel = asked ?? PREVIEW_VOICE.lounge;
           if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
-          // As live: only a voice channel (the test server's are Lounge and Games).
+          // As live: only a voice channel.
           if (!voiceChannels.includes(channel)) {
             const label = (labels as Record<string, string>)[channel];
+            if (copy) throw new HostError(`channel ${channel}${label ? ` (${label})` : ""} isn't a voice channel in the test server: use a copied voice or stage channel, Lounge or Games`);
             throw new HostError(label ? `channel ${channel} (${label}) isn't a voice channel: ctx.voice.join takes a voice channel's id (the test server's are Lounge and Games)`
               : `channel ${channel} isn't a voice channel in the test server: its voice channels are Lounge (${PREVIEW_VOICE.lounge}) and Games (${PREVIEW_VOICE.games})`);
           }

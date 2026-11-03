@@ -17,6 +17,7 @@ import type { PreviewServer } from "./preview-server.ts";
 
 /** How long a node keeps a copy before reading the server again. */
 export const COPY_TTL_MS = 30_000;
+const COPY_REQUEST = { retries: 0, maxWaitMs: () => 2000 };
 
 /** What a test channel copies of a real server. */
 export interface ServerCopy {
@@ -40,9 +41,9 @@ export type CopySource =
   | { kind: "copy"; guild: Snowflake; name: string; iconUrl: string | null; chosen: boolean }
   /**
    * `problem`: a copy that couldn't be made, in words for the person ("camelBot isn't in Cozy Corner anymore"), and
-   * `tried`, the same as facts for words in the person's language: the server, the app, and whether the app left it.
+   * `tried`, the same as facts for words in the person's language: the server, the app, and why it couldn't be copied.
    */
-  | { kind: "made-up"; chosen: boolean; problem?: string; tried?: { name: string; app: string; gone: boolean } };
+  | { kind: "made-up"; chosen: boolean; problem?: string; tried?: { name: string; app: string; gone: boolean; notManager?: true } };
 
 /** A server the person could copy: `ready` when the bot's app is in it, else `addUrl`, Discord's screen to add it. */
 export interface CopyChoice { guild: Snowflake; name: string; iconUrl: string | null; ready: boolean; addUrl?: string }
@@ -122,27 +123,38 @@ export class PgServerCopies implements ServerCopies {
       app = owned.app;
       ({ guild, chosen } = await this.#resolve(owner, bot, app));
       if (guild === null) return { source: { kind: "made-up", chosen }, copy: null };
+      const bound = (await this.#options.directory.botGuilds(bot)).includes(guild);
+      if (!bound) {
+        const { rows } = app === null
+          ? await this.#options.db.query<{ installed: boolean }>("select installed from discord_guilds where guild = $1", [guild])
+          : await this.#options.db.query<{ installed: boolean }>("select installed from app_guilds where app = $1 and guild = $2", [app, guild]);
+        if (rows[0]?.installed === false) {
+          const names = await this.#names(app, guild);
+          return { source: { kind: "made-up", chosen, problem: `${names.app} isn't in ${names.guild} anymore`, tried: { name: names.guild, app: names.app, gone: true } }, copy: null };
+        }
+      }
       const key = `${app ?? "shared"}:${guild}`;
       let pending: Promise<Client> | undefined;
       const client = () => pending ??= this.#client(app);
-      const reads = [
-        this.#cached(this.#guilds, key, () => this.#copy(guild!, client)),
-        this.#cached(this.#members, `${key}:${owner}`, async () => {
-          const { rest } = await client();
-          try {
-            return (await rest.get<{ roles?: Snowflake[] }>(`/guilds/${guild}/members/${owner}`)).roles ?? [];
-          } catch (error) {
-            if (error instanceof DiscordApiError && (error.status === 404 || error.code === 10007 || error.code === 10013)) return null;
-            throw error;
-          }
-        }),
-      ] as const;
-      // Finish both reads before retrying, and prefer the server's failure when both failed.
-      await Promise.allSettled(reads);
-      const [base, ownerRoles] = await Promise.all(reads);
+      // A cached gone server needs no member read either.
+      const base = await this.#cached(this.#guilds, key, () => this.#copy(guild!, client));
+      const ownerRoles = await this.#cached(this.#members, `${key}:${owner}`, async () => {
+        const { rest } = await client();
+        try {
+          return (await rest.get<{ roles?: Snowflake[] }>(`/guilds/${guild}/members/${owner}`, COPY_REQUEST)).roles ?? [];
+        } catch (error) {
+          if (error instanceof DiscordApiError && (error.status === 404 || error.code === 10007 || error.code === 10013)) return null;
+          throw error;
+        }
+      });
+      const copy = { ...base, ownerRoles };
+      if (chosen && !bound && !copyPermissions(copy, ownerRoles ?? [], owner).some(permission => permission === "manageServer" || permission === "administrator")) {
+        const names = await this.#names(app, guild);
+        return { source: { kind: "made-up", chosen, problem: `You don't manage ${copy.server.name} anymore`, tried: { name: copy.server.name, app: names.app, gone: false, notManager: true } }, copy: null };
+      }
       return {
         source: { kind: "copy", guild, name: base.server.name, iconUrl: base.server.icon, chosen },
-        copy: { ...base, ownerRoles },
+        copy,
       };
     } catch (failure) {
       const error = failure instanceof GuildReadError ? failure.cause : failure;
@@ -165,15 +177,15 @@ export class PgServerCopies implements ServerCopies {
       const names = await this.#names(owned.app, guild);
       throw new NotAddedError(`${names.app} isn't in ${names.guild} yet`, this.#addUrl(owned.app, guild));
     }
-    const before = await this.source(owner, bot);
+    const before = await this.#resolve(owner, bot, owned.app);
     await this.#options.db.query(`
       insert into preview_copies (bot, guild) values ($1, $2)
       on conflict (bot) do update set guild = excluded.guild, chosen_at = now()`, [bot, guild]);
-    const after = await this.source(owner, bot);
-    if ((before.kind === "copy" ? before.guild : null) !== (after.kind === "copy" ? after.guild : null)) {
+    const after = await this.#resolve(owner, bot, owned.app);
+    if (before.guild !== after.guild) {
       await this.#options.server.drop(bot, owned.generation);
     }
-    return after;
+    return this.source(owner, bot);
   }
 
   async known(owner: string, bot: string): Promise<CopyChoice[]> {
@@ -182,7 +194,8 @@ export class PgServerCopies implements ServerCopies {
     const { rows } = await this.#options.db.query<{ guild: string; name: string }>(`
       with used as (
         select b.guild, count(*) as bots from discord_bindings b join app_bots a on a.bot = b.bot
-        where a.owner = $1 group by b.guild
+        join discord_bots d on d.bot = b.bot
+        where a.owner = $1 and d.app is not distinct from $2::text group by b.guild
       ), candidates as (
         select guild from used union select guild from app_guilds where app = $2 and installed
       )
@@ -233,7 +246,7 @@ export class PgServerCopies implements ServerCopies {
 
   #sharedUser(): Promise<Snowflake> {
     if (!this.#me) {
-      const pending = this.#options.rest.get<{ id: Snowflake }>("/users/@me").then(user => user.id);
+      const pending = this.#options.rest.get<{ id: Snowflake }>("/users/@me", COPY_REQUEST).then(user => user.id);
       this.#me = pending;
       void pending.catch(() => { if (this.#me === pending) this.#me = undefined; });
     }
@@ -244,12 +257,12 @@ export class PgServerCopies implements ServerCopies {
     const { rest, botUserId } = await client();
     try {
       const reads = [
-        rest.get<RawGuild>(`/guilds/${guild}`, { query: { with_counts: "true" } }),
-        rest.get<RawChannel[]>(`/guilds/${guild}/channels`),
-        rest.get<RawRole[]>(`/guilds/${guild}/roles`),
+        rest.get<RawGuild>(`/guilds/${guild}`, { ...COPY_REQUEST, query: { with_counts: "true" } }),
+        rest.get<RawChannel[]>(`/guilds/${guild}/channels`, COPY_REQUEST),
+        rest.get<RawRole[]>(`/guilds/${guild}/roles`, COPY_REQUEST),
         (async () => {
           const me = botUserId ?? await this.#sharedUser();
-          const member = await rest.get<{ roles?: Snowflake[] }>(`/guilds/${guild}/members/${me}`);
+          const member = await rest.get<{ roles?: Snowflake[] }>(`/guilds/${guild}/members/${me}`, COPY_REQUEST);
           return { me, memberRoles: member.roles ?? [] };
         })(),
       ] as const;
@@ -270,8 +283,9 @@ export class PgServerCopies implements ServerCopies {
     if (held) return held.pending;
     const entry: Cached<T> = { until: Infinity, pending: read() };
     cache.set(key, entry);
-    void entry.pending.then(() => { entry.until = this.#now() + COPY_TTL_MS; }, () => {
-      if (cache.get(key) === entry) cache.delete(key);
+    void entry.pending.then(() => { entry.until = this.#now() + COPY_TTL_MS; }, error => {
+      if (error instanceof GuildReadError && absent(error.cause)) entry.until = this.#now() + COPY_TTL_MS;
+      else if (cache.get(key) === entry) cache.delete(key);
     });
     return entry.pending;
   }
@@ -290,7 +304,7 @@ export class PgServerCopies implements ServerCopies {
     if ((await this.#ready(bot, app, [guild])).has(guild)) return true;
     try {
       const { rest } = await this.#client(app);
-      try { await rest.get(`/guilds/${guild}`); }
+      try { await rest.get(`/guilds/${guild}`, COPY_REQUEST); }
       catch (error) { return !absent(error); }
     } catch { /* Let a temporarily unusable app try again when the copy is read. */ }
     return true;

@@ -3,8 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createApi, type ApiConfig } from "../src/api/api.ts";
-import { notFound } from "../src/api/http.ts";
+import { ApiError, notFound } from "../src/api/http.ts";
 import type { CopyChoice, CopySource, ServerCopies } from "../src/app/server-copy.ts";
+import { DiscordApiError } from "../src/discord/rest.ts";
 
 const OWNER = "100000000000000001", BOT = "200000000000000001";
 const OWNED = "300000000000000001", ADMIN = "300000000000000002", UNMANAGED = "300000000000000003";
@@ -38,14 +39,15 @@ class FakeServerCopies implements ServerCopies {
 }
 
 function api(serverCopies?: ServerCopies) {
-  const state: { session: { user: { id: string; name: string } } | null } = { session: { user: { id: OWNER, name: "ana" } } };
+  const state: { session: { user: { id: string; name: string } } | null; tokenError?: Error; discordError?: Error } = { session: { user: { id: OWNER, name: "ana" } } };
   const handle = createApi({
     auth: {
       session: async () => state.session,
-      accessToken: async (session: unknown) => { assert.equal(session, state.session); return "test-access"; },
+      accessToken: async (session: unknown) => { assert.equal(session, state.session); if (state.tokenError) throw state.tokenError; return "test-access"; },
       discord: async (token: string, path: string) => {
         assert.equal(token, "test-access");
         assert.equal(path, "/users/@me/guilds");
+        if (state.discordError) throw state.discordError;
         return GUILDS;
       },
     },
@@ -100,11 +102,17 @@ test("the test channel's server: what it copies, the servers they manage, and pi
   ]]]);
   const problem = "The bot isn't in Cozy Corner anymore";
   for (const chosen of [false, true]) {
-    copies.current = { kind: "made-up", chosen, problem };
+    const tried = { name: "Cozy Corner", app: "camelBot", gone: true };
+    copies.current = { kind: "made-up", chosen, problem, tried };
     const madeUp = await request("GET");
     assert.equal(madeUp.status, 200);
-    assert.deepEqual(await madeUp.json(), { copying: null, problem, madeUpChosen: chosen, choices: copies.choiceValues });
+    assert.deepEqual(await madeUp.json(), { copying: null, problem, tried, madeUpChosen: false, choices: copies.choiceValues });
   }
+  const notManager = { name: "Cozy Corner", app: "camelBot", gone: false, notManager: true as const };
+  copies.current = { kind: "made-up", chosen: true, problem: "You don't manage Cozy Corner anymore", tried: notManager };
+  assert.deepEqual(await (await request("GET")).json(), {
+    copying: null, problem: copies.current.problem, tried: notManager, madeUpChosen: false, choices: copies.choiceValues,
+  });
 
   // PUT uses the source returned by choose, rather than the earlier source.
   copies.chosen = { kind: "copy", ...COPYING, chosen: true };
@@ -126,5 +134,27 @@ test("the test channel's server: what it copies, the servers they manage, and pi
     assert.equal(error.code, code);
     if (status === 409) assert.equal(error.addUrl, copies.choiceValues[1].addUrl);
     assert.deepEqual(copies.chooseCalls, [[OWNER, BOT, OWNED], [OWNER, BOT, null]]);
+  }
+});
+
+test("GET keeps the source when managed servers fail; PUT still checks them", async t => {
+  t.mock.method(console, "error", () => {});
+  for (const status of [403, 429, 500]) {
+    const copies = new FakeServerCopies();
+    const { state, request } = api(copies);
+    if (status === 403) state.tokenError = new ApiError(403, "discord_required", "Sign in with Discord");
+    else state.discordError = new DiscordApiError("GET", "/users/@me/guilds", status, {});
+    const response = await request("GET");
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { copying: COPYING, madeUpChosen: false, choices: [] });
+    copies.current = { kind: "made-up", chosen: true, problem: "You don't manage Cozy Corner anymore", tried: { name: "Cozy Corner", app: "camelBot", gone: false, notManager: true } };
+    const failed = await request("GET");
+    assert.equal(failed.status, 200);
+    assert.deepEqual(await failed.json(), { copying: null, problem: copies.current.problem, tried: copies.current.tried, madeUpChosen: false, choices: [] });
+    assert.deepEqual(copies.choicesCalls, []);
+    const refused = await request("PUT", { guild: OWNED });
+    assert.ok(refused.status >= 400);
+    if (status === 403) assert.equal((await refused.json()).error.code, "discord_required");
+    assert.deepEqual(copies.chooseCalls, []);
   }
 });
