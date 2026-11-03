@@ -23,6 +23,7 @@ export const ApiErrorBody = z.object({
   error: z.object({
     code: z.string(), message: z.string(), problems: z.array(Problem).optional().describe("draft_invalid: what check found"),
     retryAfter: z.number().int().optional().describe("A 429: whole seconds until asking again works (also the Retry-After header)"),
+    addUrl: z.string().optional().describe("not_added: Discord's screen that adds the bot's app to that server"),
   }),
 }).meta({ id: "Error" });
 
@@ -288,7 +289,7 @@ export const StartTemplate = StartIdea.extend({
   pickedMessage: z.string().trim().min(1).max(4_000).optional().describe("The known picked add-ons' sentences, one per line, resolved by the web's start screen"),
 }).meta({ id: "StartTemplate" });
 export const TemplateStarted = IdeaStarted.extend({ templated: z.boolean() }).meta({ id: "TemplateStarted" });
-export const PendingTemplateStart = z.object({ id: z.string(), bot: z.string(), slug: z.string(), picks: z.array(z.string()) }).meta({ id: "PendingTemplateStart" });
+export const PendingTemplateStart = z.object({ id: z.string(), bot: z.string(), slug: z.string(), picks: z.array(z.string()), madeAt: z.string().optional().describe("When its bot was made (ISO 8601)") }).meta({ id: "PendingTemplateStart" });
 export const UpdateBot = z.object({
   name: botName.optional().describe("Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app)"), description: z.string().trim().min(1).max(100).optional(),
   avatarEmoji: z.string().min(1).max(16).optional(), paused: z.boolean().optional(),
@@ -423,6 +424,27 @@ export const PreviewSchedule = z.object({
   auto: z.boolean().optional().describe("at: it goes off by itself when due (it was set to go off within 15 minutes)"),
 }).meta({ id: "PreviewSchedule" });
 export const PreviewRuns = z.object({ runs: z.array(PreviewRun), rev: z.number().int().describe("Ask for runs after this next") }).meta({ id: "PreviewRuns" });
+/** A server the test channel could copy (docs/test-server-copy.md, src/app/server-copy.ts CopyChoice). */
+export const CopyChoice = z.object({
+  guild: snowflake, name: z.string(), iconUrl: z.string().nullable(),
+  ready: z.boolean().describe("The bot's Discord app is in it, so it can be copied"),
+  addUrl: z.string().optional().describe("Not ready: Discord's screen that adds the bot's app there (the shared app's base permissions; no channel, no bot)"),
+}).meta({ id: "CopyChoice" });
+export const PreviewServer = z.object({
+  copying: z.object({
+    guild: snowflake, name: z.string(), iconUrl: z.string().nullable(),
+    chosen: z.boolean().describe("The person picked it; false: worked out (the one server the bot is in)"),
+  }).nullable().describe("The server the test channel copies; null: the made-up server"),
+  problem: z.string().optional().describe("A copy that couldn't be made, in words for the person: the test channel uses the made-up server meanwhile"),
+  tried: z.object({
+    name: z.string(), app: z.string().describe("The app that reads it: camelBot, or the bot's own"),
+    gone: z.boolean().describe("The app isn't in the server anymore"),
+    notManager: z.literal(true).optional().describe("The person no longer manages the server"),
+  }).optional().describe("With problem: the server it tried to copy, for words in the person's language"),
+  madeUpChosen: z.boolean().describe("The person picked the made-up server"),
+  choices: z.array(CopyChoice).describe("The servers the person manages, as Discord says now"),
+}).meta({ id: "PreviewServer" });
+export const SetPreviewServer = z.object({ guild: snowflake.nullable().describe("null: the made-up server") }).meta({ id: "SetPreviewServer" });
 export const VoiceTestRequest = z.object({
   voice: z.union([z.string().max(32), VoiceCharacterSchema]).optional(), style: z.string().max(1000).optional(), bargeIn: z.boolean().optional(),
   pauseMs: z.number().int().min(200).max(5000).optional(), language: z.string().max(16).optional(), vocabulary: z.array(z.string().max(100)).max(50).optional(),

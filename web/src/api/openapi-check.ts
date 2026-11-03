@@ -6,7 +6,7 @@ import type { AppPage } from "@shared/app-start";
 import type {
   creatorMeSchema, creatorCodeCheckSchema, referralInviteSchema, ApplyCreator, AddCreatorVideo, OpsCreator,
   activitySchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, SafetyLimits, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, helloSchema, helloResultSchema, HelloAction, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
-  templateStartSchema, templateStartedSchema, ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, voiceTestSchema, VoiceTestOptions, previewScheduleSchema, ProfilePatch, serverIdentitySchema, serverProfileSchema, botSecretSchema, botSecretsSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema,
+  templateStartSchema, templateStartedSchema, ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, voiceTestSchema, VoiceTestOptions, previewScheduleSchema, ProfilePatch, serverIdentitySchema, serverProfileSchema, botSecretSchema, botSecretsSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema, previewServerSchema,
 } from "./types";
 
 /**
@@ -43,6 +43,8 @@ export type Contract = [
   Check<Fits<S["PreviewRuns"], z.input<typeof previewRunsSchema>>>,
   Check<Fits<S["VoiceTest"], z.input<typeof voiceTestSchema>>>,
   Check<Fits<S["PreviewSchedule"], z.input<typeof previewScheduleSchema>>>,
+  Check<Fits<S["PreviewServer"], z.input<typeof previewServerSchema>>>,
+  Check<Fits<{ guild: string | null }, S["SetPreviewServer"]>>,
   Check<Fits<S["PreviewFile"], z.input<typeof previewFileSchema>>>,
   Check<Fits<S["BuilderFile"], z.input<typeof builderFileSchema>>>,
   Check<Fits<S["PreviewTables"], z.input<typeof previewTablesSchema>>>,

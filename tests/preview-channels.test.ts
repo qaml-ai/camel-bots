@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { MemberEvent, MessageEvent } from "../src/types.ts";
 import { HostError } from "../src/discord/manage.ts";
-import { PREVIEW_ROLES, RecordingDiscordHost, previewMessages, type PreviewAction } from "../src/app/preview.ts";
+import { PREVIEW_ROLES, RecordingDiscordHost, plainChannelMentions, copyNames, previewMessages, type PreviewAction } from "../src/app/preview.ts";
 import type { PreviewServerState, PreviewServerWrites } from "../src/app/preview-server.ts";
 
 const TRY = "100000000000000001";
@@ -386,4 +386,83 @@ test("getChannel: a channel made in an earlier run keeps its kind", async () => 
   const state: PreviewServerState = { roles: [], channels: writes as PreviewServerState["channels"], members: {} };
   const later = new RecordingDiscordHost(event, { manifest: { channels: true }, labels, server: { state, writes: sink } });
   assert.deepEqual((({ name, type }) => ({ name, type }))(await later.getChannel(made.id)), { name: "Hangout", type: "voice" });
+});
+
+const copiedGuild = "600000000000000000";
+const welcome = "600000000000000001";
+const music = "600000000000000002";
+const copiedRole = "600000000000000011";
+const copiedServer: import("../src/app/server-copy.ts").ServerCopy = {
+  guild: copiedGuild, readAt: 0, ownerRoles: [], botRole: null,
+  server: { id: copiedGuild, name: "Cozy Corner", icon: null, owner: event.user.id, members: 5, online: 3, boosts: 0, level: 0, systemChannel: welcome, createdAt: 0 },
+  channels: [
+    { id: welcome, guild: copiedGuild, name: "Welcome", type: "text", topic: "Hello", category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] },
+    { id: music, guild: copiedGuild, name: "Music", type: "stage", topic: null, category: null, slowmode: 0, nsfw: false, position: 1, overwrites: [] },
+  ],
+  roles: [{ id: copiedRole, name: "Helper", color: 0, position: 1, hoist: false, mentionable: true, managed: false, permissions: [] }],
+};
+
+test("copied channels keep the live access warning and the refusals for channels the bot did not make", async () => {
+  const host = new RecordingDiscordHost({ ...event, guild: copiedGuild }, { copy: copiedServer, labels: { [TRY]: "#try" }, manifest: { channels: true, roles: true }, live: async () => false });
+  await host.send(welcome, "hello");
+  const sent = host.actions[0];
+  assert.ok(sent?.type === "send" && sent.warning?.includes("the live bot isn't added to #Welcome"));
+  await host.send(TRY, "a test");
+  assert.ok(!("warning" in host.actions[1]!));
+  await assert.rejects(host.deleteChannel(welcome), refused(/takes a channel the bot made/));
+  await assert.rejects(host.setPermissions(welcome, { user: event.user.id }, { allow: ["view"] }), refused(/takes a channel the bot made/));
+  await assert.rejects(host.addMember(welcome, event.user.id), refused(/takes a thread, or a channel the bot made/));
+  await assert.rejects(host.removeMember(welcome, event.user.id), refused(/takes a thread, or a channel the bot made/));
+  await assert.rejects(host.editThread(welcome, { archived: true }), refused(/takes a thread/));
+  const inCopy = new RecordingDiscordHost({ ...event, guild: copiedGuild, channel: welcome }, { copy: copiedServer, live: async () => false });
+  await inCopy.send(welcome, "still checked in the event's channel");
+  assert.ok(inCopy.actions[0]?.type === "send" && inCopy.actions[0].warning?.includes("isn't added"));
+});
+
+test("plainChannelMentions finds names once in order, excluding code, URLs, Discord mentions and colours", () => {
+  assert.deepEqual(plainChannelMentions("#roles #welcome #ROLES #café #日本語 #go-live #under_score"), ["roles", "welcome", "café", "日本語", "go-live", "under_score"]);
+  assert.deepEqual(plainChannelMentions("`#inline` ```txt\n#fenced\n``` ``#double ` #inside`` #outside"), ["outside"]);
+  assert.deepEqual(plainChannelMentions("https://example.com/#url www.example.com/#other <#123> <:emoji:123> <@&123> <@123> #real"), ["real"]);
+  assert.deepEqual(plainChannelMentions("C# issue#12 ##x <#word &amp; &#thing @#other /#path x#name #123 #ff0000 #123abc #0f0 #123a #ff0000ff #abc #abcdef"), ["abc", "abcdef"]);
+  assert.deepEqual(plainChannelMentions("#first, (#second) and #first. `#unfinished"), ["first", "second"]);
+});
+
+test("copied-server #name warnings scan message text, embeds and layouts once per event", async () => {
+  const warnings: string[] = [];
+  const host = new RecordingDiscordHost(event, { copy: copiedServer, warn: warning => { warnings.push(warning); } });
+  await host.send(TRY, "Go to #roles, then #welcome. `#code` https://example.com/#ignored");
+  await host.send(TRY, { embeds: [{ title: "#title", description: "#description", fields: [{ name: "#field", value: "#value" }], footer: { text: "#footer" }, ...{ author: { name: "#author" } } }] });
+  await host.send(TRY, { layout: [{ type: "container", components: [{ type: "text", content: "#layout" }, { type: "section", text: ["#section", "#WELCOME"], accessory: { type: "thumbnail", url: "https://example.com/p.png" } }] }] });
+  await host.send(TRY, "#Roles #welcome #Music");
+  assert.deepEqual(warnings, [
+    "Says #roles, but Cozy Corner has no #roles channel.",
+    `Says #Welcome as plain text: write <#${welcome}> so it links.`,
+    "embeds[0].author left out: an embed sets title, description, url, color, fields, footer, image, thumbnail",
+    ...["title", "description", "footer", "field", "value", "layout", "section"].map(name => `Says #${name}, but Cozy Corner has no #${name} channel.`),
+    `Says #Music as plain text: write <#${music}> so it links.`,
+  ]);
+  const oldWarnings: string[] = [];
+  await new RecordingDiscordHost(event, { warn: warning => { oldWarnings.push(warning); } }).send(TRY, "#roles #welcome");
+  assert.deepEqual(oldWarnings, []);
+});
+
+test("copyNames gives referenced channels and roles their pills in first appearance order", () => {
+  const actions: PreviewAction[] = [
+    { type: "send", id: "1", channel: welcome, message: { content: `<@&${copiedRole}> <#${music}> <#${welcome}> <@&${copiedGuild}>` } },
+    { type: "edit", channel: music, messageId: "1", message: { embeds: [{ description: `<@&${copiedRole}>` }] } },
+    { type: "delete", channel: welcome, messageId: "1" },
+    { type: "react", channel: music, messageId: "1", emoji: "✅" },
+    { type: "reply", id: "2", channel: music, message: { layout: [{ type: "text", content: `<#${welcome}>` }] } },
+    { type: "discord", id: TRY, name: "#try", note: "" },
+  ];
+  assert.deepEqual(copyNames(copiedServer, actions), [
+    { type: "discord", id: welcome, name: "#Welcome", note: "" },
+    { type: "discord", id: copiedRole, name: "@Helper", note: "" },
+    { type: "discord", id: music, name: "#Music", note: "" },
+  ]);
+  for (const action of actions.slice(1, 5)) {
+    const name = copyNames(copiedServer, [action])[0];
+    assert.ok(name?.type === "discord" && "channel" in action && name.id === action.channel);
+  }
+  assert.deepEqual(copyNames(copiedServer, [{ type: "send", id: "1", channel: TRY, message: { content: "No mentions" } }]), []);
 });

@@ -54,7 +54,10 @@ remain for it to finish. A failed demo is logged and does not fail the start.
 ## The opening card and lead block
 
 `Builder.state` returns the newest made, templated start whose bot still exists and whose card has not been delivered.
-The web shows it only for the bot in view. The next message about that bot takes it once: an explicit `@name` takes
+Only a start made in the last 24 hours counts, for the card and for the lead block, so an ignored card stops after a day.
+It carries `madeAt`, when its bot was made. The web shows the card only for the bot in view, and while it waits the chat
+is about that bot, whatever older messages name, however late the history loads, and after a reload, until the person
+turns to another bot: picks one, or names one in a message sent after `madeAt`. The next message about that bot takes it once: an explicit `@name` takes
 precedence over the open bot. `answer` is an answer id when its message matches, otherwise `picked` when the picked
 message matches, otherwise `typed`. An add-on with the same words as a regular answer records that answer id.
 
@@ -79,7 +82,9 @@ counting in bot metrics. No starts gives a null message median.
 
 Add an entry in `src/shared/template-starts.ts` whose slug is also in `START_SCREENS` in
 `web/src/lib/start-screens.ts`. Use offered template catalog ids. Keep the written limits and at most four answers,
-with distinct slug-shaped ids. The entry's seed suggests its name and picture; its card says what the copied bot does.
+with distinct slug-shaped ids. The entry's `name` and `emoji` are the bot's name (numbered when the person has one by
+that name) and picture (the seed's when another of their bots shows it), and must pass the web's name rules and be one
+of its `PICTURES`. The seed gives the description; the card says what the copied bot does.
 If a page's URL differs from `<slug>-bot`, update `templateStartBlock`'s page mapping too.
 
 Only add a demo when the fresh bot gives a useful visible reply without setup or AI, and prove it in the demo tests.

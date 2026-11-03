@@ -6,7 +6,7 @@ import type { CamelRun } from "../app/camelrun.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { resumeId } from "../app/builder-dm.ts";
 import { REFUSAL_MESSAGE, providerRefusal } from "../app/refusal.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, led, type Builder } from "./builder.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, led, type Builder } from "./builder.ts";
 import { creditRefused, creditStopped, refusedAtStart } from "../app/credits.ts";
 import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
@@ -332,6 +332,11 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   /** What an input asks, for the model to relay. */
   const asked = async (owner: Owner, input: AgentInput) => {
     const detail = input.detail as Record<string, any>;
+    const choices = choiceForm(input);
+    if (choices) {
+      const title = input.message.split("\n\n")[0];
+      return { kind: "question", message: input.message, questions: [{ question: title, options: choices.options.map(option => option.title), ownWords: false }], next: "Ask the person, then send their answer with message_builder." };
+    }
     if (input.kind === "approval") {
       const tool = String(detail.tool ?? "").replace(/^bot__/, "");
       const bot = typeof detail.arguments?.bot === "string" ? (await bots.list(owner.id)).find(entry => entry.id === detail.arguments.bot) : undefined;
@@ -469,7 +474,20 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   /** Answer camel-builder's pending question with `text` when it fits every question; the turn it resumes, or null. */
   const answer = async (owner: Owner, agent: string, text: string): Promise<string | null> => {
-    const question = (await builder.pendingInputs(agent)).find(input => input.kind === "question");
+    const pending = await builder.pendingInputs(agent);
+    const question = pending.find(input => input.kind === "question");
+    if (!question) {
+      const input = pending.find(input => choiceForm(input));
+      const form = input && choiceForm(input);
+      const option = form?.options.find(option => option.title.trim().toLowerCase() === text.trim().toLowerCase());
+      if (!input || !form || !option) return null;
+      try { await builder.answerInput(agent, input.id, { action: "accept", content: { [form.field]: option.value } }, { id: owner.id, name: owner.name }); }
+      catch (error) {
+        if ((error as { status?: number }).status === 409) return null;
+        throw error;
+      }
+      return input.requestId;
+    }
     const questions = ((question?.detail as { questions?: Array<{ question: string; options: Array<{ label: string }>; multiSelect?: boolean; allowOther?: boolean }> })?.questions ?? []);
     if (!question || !questions.length) return null;
     const answers: Record<string, string | string[]> = {};

@@ -48,11 +48,17 @@ test("template starts: ownership, expiry, claims, failure, deletion and the lead
   assert.deepEqual(await first, { bot: "clatter", templated: true, created: true });
   assert.deepEqual(await starts.start("ana", id, null, async () => { throw new Error("must not make"); }), { bot: "clatter", templated: true, created: false });
   assert.equal(made, 1);
-  const pending = { id, bot: "clatter", slug: "dnd", picks: ["crits"] };
-  assert.deepEqual(await starts.pending("ana"), pending);
+  const shown = await starts.pending("ana");
+  assert.match(shown?.madeAt ?? "", /^\d{4}-\d{2}-\d{2}T/, "it says when its bot was made");
+  const pending = { id, bot: "clatter", slug: "dnd", picks: ["crits"], madeAt: shown!.madeAt };
+  assert.deepEqual(shown, pending);
   const builder = new Builder({ db, bots: null as never, auth: null as never, credits: null as never,
     camelRun: { url: "https://camelrun.test", apiKey: "test" }, publicUrl: "https://bots.test" });
   assert.deepEqual((await builder.state("ana")).templateStart, pending);
+  await db.query("update template_starts set made_at = now() - interval '25 hours' where id = $1", [id]);
+  assert.equal(await starts.pending("ana"), null, "old cards expire");
+  assert.equal((await builder.state("ana")).templateStart, null);
+  await db.query("update template_starts set made_at = now() where id = $1", [id]);
   await db.query("insert into builder_agents (owner, agent, setup, open_bot) values ('ana', 'agent', 'test', 'clatter')");
   assert.equal(await starts.lead("ana", "@another hello", "clatter"), null, "another explicit bot beats the open bot");
   const answer = TEMPLATE_STARTS.dnd.answers[0];

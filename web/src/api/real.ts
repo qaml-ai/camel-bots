@@ -11,7 +11,7 @@ import {
   activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsActiveDaySchema, opsBlockerDaysSchema, opsBlockersSchema, opsBotCohortSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsMoneySchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema,
   opsUserSchema,
-  templateStartSchema, templateStartedSchema, emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, dictationSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, botSecretSchema, botSecretsSchema, helloSchema, helloResultSchema,
+  templateStartSchema, templateStartedSchema, emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, dictationSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, botSecretSchema, botSecretsSchema, helloSchema, helloResultSchema, previewServerSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -174,6 +174,8 @@ export const realApi: Api = {
   previewData: (id) => json(previewTablesSchema, "GET", `/api/bots/${enc(id)}/preview/data`),
   queryPreviewData: (id, sql) => json(previewQueryResultSchema, "POST", `/api/bots/${enc(id)}/preview/data`, { sql }),
   previewSchedules: (id) => json(previewScheduleSchema.array(), "GET", `/api/bots/${enc(id)}/preview/schedules`),
+  previewServer: (id) => json(previewServerSchema, "GET", `/api/bots/${enc(id)}/preview/server`),
+  setPreviewServer: (id, guild) => json(previewServerSchema, "PUT", `/api/bots/${enc(id)}/preview/server`, { guild }),
   async resetPreview(id) {
     await request("DELETE", `/api/bots/${enc(id)}/preview`);
   },

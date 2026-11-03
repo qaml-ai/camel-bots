@@ -3005,6 +3005,90 @@
         }
       }
     },
+    "/api/bots/{id}/preview/server": {
+      "get": {
+        "summary": "Which server the test channel copies (its channels, roles and server details; never members or messages): copying null for the made-up server, with problem when a copy couldn't be made. choices: the servers the person manages, each ready when the bot's app is in it, else with addUrl. 503 server_copies_unavailable where copies are off",
+        "operationId": "getApiBotsBy_idPreviewServer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewServer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Pick the server the test channel copies, or the made-up server (guild null). What earlier tests made of the old one goes; the test data stays. 403 not_a_manager for a server the person doesn't manage; 409 not_added (with addUrl) while the bot's app isn't in it",
+        "operationId": "putApiBotsBy_idPreviewServer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPreviewServer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewServer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/versions": {
       "get": {
         "summary": "Versions, newest first",
@@ -4339,6 +4423,10 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "addUrl": {
+                "description": "not_added: Discord's screen that adds the bot's app to that server",
+                "type": "string"
               }
             },
             "required": [
@@ -6077,6 +6165,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "madeAt": {
+            "description": "When its bot was made (ISO 8601)",
+            "type": "string"
           }
         },
         "required": [
@@ -7153,6 +7245,132 @@
         "required": [
           "runs",
           "rev"
+        ]
+      },
+      "CopyChoice": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "iconUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "The bot's Discord app is in it, so it can be copied"
+          },
+          "addUrl": {
+            "description": "Not ready: Discord's screen that adds the bot's app there (the shared app's base permissions; no channel, no bot)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "guild",
+          "name",
+          "iconUrl",
+          "ready"
+        ]
+      },
+      "PreviewServer": {
+        "type": "object",
+        "properties": {
+          "copying": {
+            "nullable": true,
+            "description": "The server the test channel copies; null: the made-up server",
+            "type": "object",
+            "properties": {
+              "guild": {
+                "type": "string",
+                "pattern": "^\\d{15,21}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "iconUrl": {
+                "nullable": true,
+                "type": "string"
+              },
+              "chosen": {
+                "type": "boolean",
+                "description": "The person picked it; false: worked out (the one server the bot is in)"
+              }
+            },
+            "required": [
+              "guild",
+              "name",
+              "iconUrl",
+              "chosen"
+            ]
+          },
+          "problem": {
+            "description": "A copy that couldn't be made, in words for the person: the test channel uses the made-up server meanwhile",
+            "type": "string"
+          },
+          "tried": {
+            "description": "With problem: the server it tried to copy, for words in the person's language",
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "app": {
+                "type": "string",
+                "description": "The app that reads it: camelBot, or the bot's own"
+              },
+              "gone": {
+                "type": "boolean",
+                "description": "The app isn't in the server anymore"
+              },
+              "notManager": {
+                "description": "The person no longer manages the server",
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "app",
+              "gone"
+            ]
+          },
+          "madeUpChosen": {
+            "type": "boolean",
+            "description": "The person picked the made-up server"
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CopyChoice"
+            },
+            "description": "The servers the person manages, as Discord says now"
+          }
+        },
+        "required": [
+          "copying",
+          "madeUpChosen",
+          "choices"
+        ]
+      },
+      "SetPreviewServer": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "nullable": true,
+            "description": "null: the made-up server",
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          }
+        },
+        "required": [
+          "guild"
         ]
       },
       "VoiceTestRequest": {

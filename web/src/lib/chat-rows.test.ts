@@ -33,6 +33,10 @@ describe("cards in the chat", () => {
     // A bot's hello: its form while it waits, and the card it stays once answered.
     expect(cardKind(tool("11", "bot__post_hello", { bot: "b1" }, { state: "input_required", input: input("form", { requestedSchema: {} }) }))).toBe("hello");
     expect(cardKind(tool("12", "bot__post_hello", { bot: "b1" }))).toBe("hello");
+    expect(cardKind(tool("13", "bot__pick_test_server", { bot: "b1" }, { state: "input_required", input: input("form", { requestedSchema: {} }) }))).toBe("pickServer");
+    expect(cardKind(tool("14", "bot__pick_test_server", { bot: "b1" }, { state: "input_required", input: input("url", { url: "https://camel.example/?copyServer=b1" }) }))).toBe("pickServer");
+    expect(cardKind(tool("15", "bot__pick_test_server", { bot: "b1" }))).toBe("pickServer");
+    expect(cardKind(tool("16", "pick_test_server", { bot: "b1" }))).toBeNull();
   });
 
   it("show request_client_secret's page as its own card, and uninstall as an approval", () => {

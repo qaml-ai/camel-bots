@@ -1004,6 +1004,23 @@ export const previewScheduleSchema = z.object({
 });
 export type PreviewSchedule = z.infer<typeof previewScheduleSchema>;
 
+/** A server the test channel could copy: `ready` when the bot's app is in it, else `addUrl`, Discord's screen to add it. */
+export const copyChoiceSchema = z.object({ guild: z.string(), name: z.string(), iconUrl: z.string().nullable(), ready: z.boolean(), addUrl: z.string().optional() });
+export type CopyChoice = z.infer<typeof copyChoiceSchema>;
+/**
+ * Which server the bot's test channel copies (docs/test-server-copy.md): `copying` null for the made-up server, with
+ * `problem` when a copy couldn't be made; `choices`, the servers the person manages.
+ */
+export const previewServerSchema = z.object({
+  copying: z.object({ guild: z.string(), name: z.string(), iconUrl: z.string().nullable(), chosen: z.boolean() }).nullable(),
+  problem: z.string().optional(),
+  /** With problem: the server it tried to copy, its app, and whether the app left or the person no longer manages it. */
+  tried: z.object({ name: z.string(), app: z.string(), gone: z.boolean(), notManager: z.literal(true).optional() }).optional(),
+  madeUpChosen: z.boolean(),
+  choices: z.array(copyChoiceSchema),
+});
+export type PreviewServer = z.infer<typeof previewServerSchema>;
+
 export const versionSchema = z.object({
   version: z.number(),
   /** Its label ("1.1"), shown beside its number; null without one (or from an older server). */
@@ -1150,7 +1167,7 @@ export type BuilderBudget = z.infer<typeof builderBudgetSchema>;
 /** A message from the camel team to the person, not yet given to camel-builder: the chat shows it as the team's. */
 export const teamMessageSchema = z.object({ id: z.string(), text: z.string(), report: z.object({ id: z.string(), summary: z.string() }).nullable(), at: z.string() });
 export type TeamMessage = z.infer<typeof teamMessageSchema>;
-export const pendingTemplateStartSchema = z.object({ id: z.string(), bot: z.string(), slug: z.string(), picks: z.array(z.string()) });
+export const pendingTemplateStartSchema = z.object({ id: z.string(), bot: z.string(), slug: z.string(), picks: z.array(z.string()), madeAt: z.string().optional() });
 export const builderStateSchema = z.object({ endpoint: z.string(), agentId: z.string().nullable(), openBot: z.string().nullable(), templateStart: pendingTemplateStartSchema.nullable().default(null), teamMessages: z.array(teamMessageSchema) });
 export type BuilderState = z.infer<typeof builderStateSchema>;
 

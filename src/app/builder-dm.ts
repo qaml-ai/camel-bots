@@ -36,7 +36,7 @@ import type pg from "pg";
 import { endUserCredit, type AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
 import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, snowflakeTime, type BotDirectory, type BuilderVia, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, dailyBuilderLimit, helloForm, led, resumeId, type Builder } from "../api/builder.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, dailyBuilderLimit, helloForm, led, resumeId, type Builder } from "../api/builder.ts";
 import { buyRow, premiumRefused, withStoreLink, type PaidCredits } from "./credit-skus.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
@@ -296,6 +296,8 @@ export function builderToolStatus(name: string, args: unknown, botName?: string)
     case "preview": return "▶️ trying it out";
     case "preview_transcript": return "📋 reading the test channel";
     case "preview_data": return "🗃 looking at its test data";
+    case "read_test_server": return "🗺 reading the test server";
+    case "pick_test_server": return "🗺 asking which server it's for";
     case "logs": return `📜 reading${bot}'s logs`.replace("reading's", "reading its");
     case "versions": case "read_version_file": return "🗂 looking at versions";
     case "label_version": return "🏷 labelling a version";
@@ -353,6 +355,16 @@ export function helloCard(input: string, message: string): { content: string; co
       button("Not now", ButtonStyle.secondary, { customId: `cb:f:${input}:no` }),
     ])],
   };
+}
+
+/** A server choice: its name on each button, in rows of at most five. */
+export function choicesCard(input: string, message: string, options: ReadonlyArray<{ value: string; title: string }>): { content: string; components: Component[] } {
+  const [title = "", ...words] = message.split("\n\n");
+  const buttons = options.map((option, index) => button(clipText(option.title, 80), ButtonStyle.secondary, { customId: `cb:o:${input}:${index}` }));
+  buttons.push(button("Not now", ButtonStyle.secondary, { customId: `cb:o:${input}:no` }));
+  const components: Component[] = [];
+  for (let index = 0; index < buttons.length; index += 5) components.push(row(buttons.slice(index, index + 5)));
+  return { content: `**${escapeMarkdown(clipText(title, 300))}**\n${words.join("\n\n")}`, components };
 }
 
 /**
@@ -1129,13 +1141,19 @@ export class BuilderDm {
       };
     }
     if (helloForm(input)) return { ...helloCard(id, input.message), tool: "post_hello" };
+    const choices = choiceForm(input);
+    if (choices) return { ...choicesCard(id, input.message, choices.options), tool: "pick_test_server" };
     if (input.kind === "url") {
       const url = String(input.detail.url ?? "");
       // The app's own install page (request_install) is Discord's "add to a server" screen.
       const path = URL.canParse(url) ? new URL(url).pathname : "";
-      const label = /^\/bots\/[^/]+\/add$/.test(path) ? "Add to Discord" : /^\/client-secret\/[^/]+$/.test(path) ? "Add the client secret" : /^\/connect\/[^/]+$/.test(path) ? "Add the bot token"
+      const copyServer = URL.canParse(url) && new URL(url).searchParams.has("copyServer");
+      const label = copyServer ? "Pick the server" : /^\/bots\/[^/]+\/add$/.test(path) ? "Add to Discord" : /^\/client-secret\/[^/]+$/.test(path) ? "Add the client secret" : /^\/connect\/[^/]+$/.test(path) ? "Add the bot token"
         : /^\/bots\/[^/]+$/.test(path) && new URL(url).searchParams.has("secret") ? "Add it on its page" : "Open";
-      return { content: `**${clipText(input.message, 300)}**\n-# It opens in your browser.`, components: url.startsWith("https://") ? [row([button(label, ButtonStyle.link, { url })])] : [] };
+      return { content: `**${clipText(input.message, 300)}**\n-# It opens in your browser.`, components: url.startsWith("https://") ? [row([
+        button(label, ButtonStyle.link, { url }),
+        ...(copyServer ? [button("I picked one", ButtonStyle.secondary, { customId: `cb:u:${id}:done` }), button("Not now", ButtonStyle.secondary, { customId: `cb:u:${id}:no` })] : []),
+      ])] : [] };
     }
     const questions = (input.detail.questions ?? []) as Question[];
     // Questions answered in words only (no options): asked as they are, and a reply answers them (answerWithWords).
@@ -1312,6 +1330,19 @@ export class BuilderDm {
       await answer({ action: "accept", content: { hello: choice } }, choice === "post" ? "answered" : "copied", choice === "post" ? "✅ Post it" : "📋 Copied below.");
       const where = found?.turn.channel ?? interaction.channel_id;
       if (choice === "copy" && where) await this.say(where, input.message.split("\n\n").slice(1).join("\n\n"));
+      return;
+    }
+    if (kind === "o") {
+      const form = choiceForm(input);
+      if (!form) return;
+      if (rest[0] === "no") return answer({ action: "decline" }, "declined", "-# Not now");
+      const option = /^\d+$/.test(rest[0] ?? "") ? form.options[Number(rest[0])] : undefined;
+      if (!option) return;
+      return answer({ action: "accept", content: { [form.field]: option.value } }, "answered", `✅ ${escapeMarkdown(option.title)}`);
+    }
+    if (kind === "u" && input.kind === "url") {
+      if (rest[0] === "done") return answer({ action: "accept" }, "answered", "✅ Picked");
+      if (rest[0] === "no") return answer({ action: "decline" }, "declined", "-# Not now");
       return;
     }
     const questions = (input.detail.questions ?? []) as Question[];

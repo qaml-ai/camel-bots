@@ -3,7 +3,7 @@ import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { diffFiles, healDiffReason } from "../ops/heal-verdict.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
-import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
+import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotModal, ChannelInfo, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import { COMMAND_PERMISSIONS } from "../types.ts";
 import {
   ALL_CHANNELS, AppError, AppUnavailable, BotChatBreaker, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
@@ -17,6 +17,7 @@ import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatch
 import { PREVIEW_EVERYONE, PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { Webhooks, webhookEvent, webhookName } from "../app/webhooks.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
+import { copyPermissions, type ServerCopy, type ServerCopies } from "../app/server-copy.ts";
 import { PreviewServer } from "../app/preview-server.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
@@ -35,7 +36,7 @@ import { needsChannel, readsChannels, voiceUse, type StepsManifest, type VoiceUs
 import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
-import { AUDIT_ACTIONS, notAddedChannel } from "../discord/manage.ts";
+import { AUDIT_ACTIONS, COMMAND_PERMISSION_BITS, notAddedChannel } from "../discord/manage.ts";
 import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
 import { commandPath, fileTypeFits, findCommand, missingPermissions } from "../discord/commands.ts";
 import { commandModal, type ModalValues } from "../discord/modals.ts";
@@ -164,6 +165,7 @@ export function filePath(path: string): string {
 }
 
 export interface BotsDeps {
+  copies?: ServerCopies;
   webhooks?: Webhooks;
   voiceLibrary?: Pick<import("../app/camelrun.ts").CamelRun, "searchVoices">;
   journey?: import("../journey/journey.ts").BotJourney;
@@ -473,27 +475,37 @@ function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: stri
   const id = /^<(?:@[!&]?|#)(\d{15,21})>$/.exec(text)?.[1] ?? text.replace(/^[@#]/, "");
   const key = id.toLowerCase();
   const person = kind === "user" || kind === "mentionable" ? people.find(p => p.id === id || p.keys.includes(key)) : undefined;
-  const roles = [...PREVIEW_ROLES, ...made.roles];
+  const roles = [...(made.copy ? made.copy.roles.filter(role => role.id !== made.copy!.guild) : PREVIEW_ROLES), ...made.roles];
   const role = kind === "role" || kind === "mentionable" ? roles.find(r => r.id === id || r.name.toLowerCase() === key) : undefined;
   // The test server's channels: its text ones and those the bot made, and its voice channels; only the kinds an
   // option's channelTypes offer, as Discord's picker.
-  const channels = [
+  const allChannels = made.copy ? [
+    ...made.copy.channels.map(channel => ({ id: channel.id, name: channel.name, kind: channel.type })),
+    { id: PREVIEW_CHANNELS.try, name: "try", kind: "text" },
+    ...Object.entries(PREVIEW_VOICE).map(([name, cid]) => ({ id: cid, name, kind: "voice" })),
+    ...made.channels.map(channel => ({ ...channel, kind: channel.type ?? "text" })),
+  ] : [
     ...Object.entries(PREVIEW_CHANNELS).map(([name, cid]) => ({ id: cid, name, kind: "text" })), ...made.channels.map(c => ({ ...c, kind: "text" })),
     ...Object.entries(PREVIEW_VOICE).map(([name, cid]) => ({ id: cid, name, kind: "voice" })),
-  ].filter(c => !channelTypes?.length || channelTypes.includes(c.kind));
+  ];
+  const channels = allChannels.filter(c => !channelTypes?.length || channelTypes.includes(c.kind));
   const channel = kind === "channel" ? channels.find(c => c.id === id || c.name.toLowerCase() === key) : undefined;
   if (person) resolved.users[person.id] = { id: person.id, name: person.name, avatar: discordAvatar(person) };
   else if (role) resolved.roles[role.id] = { id: role.id, name: role.name };
   else if (channel) resolved.channels[channel.id] = { id: channel.id, name: channel.name };
   else if (!/^\d{15,21}$/.test(id)) {
-    const names = (list: string[]) => list.length > 1 ? `${list.slice(0, -1).join(", ")} or ${list[list.length - 1]}` : list.join("");
+    const names = (list: string[]) => made.copy && list.length > 25 ? `${list.slice(0, 25).join(", ")} and ${list.length - 25} more`
+      : list.length > 1 ? `${list.slice(0, -1).join(", ")} or ${list[list.length - 1]}` : list.join("");
     const roleNames = names(roles.map(r => r.name));
     // An option for a kind of channel the test server has none of (category, forum…): say what it has, not "()".
+    if (made.copy && kind === "channel" && !channels.length) {
+      throw badRequest(`${at}: ${made.copy.server.name} has no ${channelTypes!.join(" or ")} channel (only ${names(allChannels.map(channel => channel.name))}): give a Discord id (any 17–20 digits), which the preview passes on as it is`);
+    }
     if (kind === "channel" && !channels.length) {
       throw badRequest(`${at}: the test server has no ${channelTypes!.join(" or ")} channel (only text channels try and general, and voice channels lounge and games): give a Discord id (any 17–20 digits), which the preview passes on as it is`);
     }
-    const known = { user: "you, alex or sam", role: roleNames, mentionable: `you, alex, sam, ${roleNames}`, channel: names(channels.map(c => c.name)) }[kind];
-    throw badRequest(`${at}: ${JSON.stringify(text)} isn't one of the test server's (${known}): give one of those, or a Discord id`);
+    const known = { user: "you, alex or sam", role: roleNames, mentionable: made.copy ? names(["you", "alex", "sam", ...roles.map(role => role.name)]) : `you, alex, sam, ${roleNames}`, channel: names(channels.map(c => c.name)) }[kind];
+    throw badRequest(`${at}: ${JSON.stringify(text)} isn't one of ${made.copy && kind !== "user" ? `${made.copy.server.name}'s` : "the test server's"} (${known}): give one of those, or a Discord id`);
   }
   return person?.id ?? role?.id ?? channel?.id ?? id;
 }
@@ -501,7 +513,7 @@ function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: stri
 const picked = () => ({ users: {}, roles: {}, channels: {} }) as Required<Resolved>;
 
 /** The roles and channels the bot made in earlier previews of its test data (#225): picked by name too. */
-type Made = { roles: ReadonlyArray<{ id: Snowflake; name: string }>; channels: ReadonlyArray<{ id: Snowflake; name: string }> };
+type Made = { roles: ReadonlyArray<{ id: Snowflake; name: string }>; channels: ReadonlyArray<{ id: Snowflake; name: string; type?: ChannelInfo["type"] }>; copy?: ServerCopy };
 const NOTHING_MADE: Made = { roles: [], channels: [] };
 /** `resolved` without its empty maps, or nothing. */
 function found(resolved: Required<Resolved>): { resolved?: Resolved } {
@@ -1506,6 +1518,9 @@ export class Bots {
 
   async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule } = {}): Promise<PreviewRun & { requires?: string[] }> {
     const { previewGeneration } = await this.owned(user.id, bot);
+    const copied = await this.deps.copies?.read(user.id, bot).catch(() => null);
+    const copy = copied?.copy ?? null;
+    const guild = copy?.guild ?? PREVIEW_GUILD;
     const actor = options.actor ?? "person";
     const { draft } = options;
     const id = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + BigInt(Math.floor(Math.random() * 4096)));
@@ -1521,12 +1536,13 @@ export class Bots {
       ? await previewMessageChannel(this.deps.db, bot, input.messageId) : null;
     const channel = on ? on.sent ?? PREVIEW_CHANNELS[on.home] : input.channel ? PREVIEW_CHANNELS[input.channel] : PREVIEW_CHANNEL;
     const who = pip ? { id: PREVIEW_BOT.id, name: PREVIEW_BOT.name } : person ?? { id: user.id, name: user.name };
-    const base = { bot, guild: PREVIEW_GUILD, channel, user: { ...who, avatar: discordAvatar(who), ...(person === PREVIEW_PEOPLE.sam ? { serverTag: { ...PREVIEW_SERVER_TAG } } : {}) }, at: Date.now() };
+    const everyoneBits = copy ? copyPermissions(copy, [], PREVIEW_PEOPLE.alex.id).reduce((bits, name) => bits | COMMAND_PERMISSION_BITS[name], 0n).toString() : "0";
+    const base = { bot, guild, channel, user: { ...who, avatar: discordAvatar(who), ...(person === PREVIEW_PEOPLE.sam ? { serverTag: { ...PREVIEW_SERVER_TAG } } : {}) }, at: Date.now() };
     // Alex and Sam are members without any permission; the person is the test server's owner. A command that needs
     // one is refused them, as Discord does: the run's outcome (reason "refused"), the bot not run.
     const refuse = (spec: Parameters<typeof missingPermissions>[0], command: string) => {
-      const missing = person ? missingPermissions(spec, { permissions: "0" }) : [];
-      if (missing.length) throw new ApiError(400, "refused", `Discord refuses /${command} for ${person!.name}: it needs ${missing.join(" and ")}, and ${person!.name} has no permissions in the test server. Refused before the bot's code ran, as Discord refuses it live: the preview checked the command's permission, and it works; the bot didn't run. To run the handler, preview it without as (you are the server's owner)`);
+      const missing = person ? missingPermissions(spec, { permissions: everyoneBits }) : [];
+      if (missing.length) throw new ApiError(400, "refused", `Discord refuses /${command} for ${person!.name}: it needs ${missing.join(" and ")}, and ${person!.name} has ${copy ? `only what @everyone has in ${copy.server.name}` : "no permissions in the test server"}. Refused before the bot's code ran, as Discord refuses it live: the preview checked the command's permission, and it works; the bot didn't run. To run the handler, preview it without as (you are the server's owner)`);
     };
     // Who and where, as the run records it, when not the owner in the test channel.
     const where = { ...(person ? { as: person.name } : pip ? { as: PREVIEW_BOT.name } : {}), ...(channel === PREVIEW_CHANNELS.general ? { channel: "general" as const } : {}) };
@@ -1569,7 +1585,7 @@ export class Bots {
       };
     } else if (input.kind === "command") {
       if (!input.command) throw badRequest("command: the command's name, as its manifest names it (no /). A button or select is kind interaction, with its customId");
-      const made = await this.made(bot, previewGeneration);
+      const made = await this.made(bot, previewGeneration, copy ?? undefined);
       const { command, options: values = {} } = input;
       // Its files fill its attachment options, in order, as Discord's file pickers would.
       const files = (await this.attachments(bot, previewGeneration, input.attachments)).map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size }));
@@ -1579,7 +1595,7 @@ export class Bots {
         const spec = previewCommand(bundled.manifest, command);
         // As live: whoever may not use it is refused before its form opens.
         if (spec) refuse(spec, command);
-        restricted = spec ? missingPermissions(spec, { permissions: "0" }) : [];
+        restricted = spec ? missingPermissions(spec, { permissions: everyoneBits }) : [];
         if (spec?.modal) throw badRequest(`/${command} opens a form: submit it (kind interaction, customId "${command}", fields)`);
         const pickers = (spec?.options ?? []).filter(option => option.type === "attachment");
         const typed = pickers.find(option => option.name in values);
@@ -1656,7 +1672,7 @@ export class Bots {
       event = bundled => {
         if (!bundled.manifest.members) throw badRequest("The bot hears no members: its manifest needs `members: true` (and a member handler)");
         const now = Date.now();
-        return { kind: "member", bot, action, guild: PREVIEW_GUILD, channel: null, user: base.user, at: now, member: { bot: false, ...(action === "join" ? { joinedAt: now } : {}) } };
+        return { kind: "member", bot, action, guild, channel: null, user: base.user, at: now, member: { bot: false, ...(action === "join" ? { joinedAt: now } : {}) } };
       };
     } else if (input.kind === "voice") {
       const action = input.action ?? "join";
@@ -1666,7 +1682,7 @@ export class Bots {
         if (!bundled.manifest.voice) throw badRequest("The bot hears no voice channels: its manifest needs `voice: true` (and a voice handler)");
         const { lounge, games } = PREVIEW_VOICE;
         const where = action === "join" ? { channel: lounge } : action === "leave" ? { channel: null, from: lounge } : { channel: games, from: lounge };
-        return { kind: "voice", bot, action, guild: PREVIEW_GUILD, ...where, user: base.user, at: Date.now(), member: { bot: false } };
+        return { kind: "voice", bot, action, guild, ...where, user: base.user, at: Date.now(), member: { bot: false } };
       };
     } else if (input.kind === "speech") {
       // What someone said in voice channel Lounge, typed: a test channel joins no voice, so nothing is really heard.
@@ -1683,7 +1699,7 @@ export class Bots {
         const addressed = !!named;
         decision = named ? `heard as addressed: it says “${named}”` : "heard as not addressed: it says neither the bot's name nor a wake word";
         const now = Date.now();
-        return { kind: "speech", bot, guild: PREVIEW_GUILD, channel: PREVIEW_VOICE.lounge, user: base.user, at: now, startedAt: now - seconds * 1000, text, seconds, language: "en", addressed };
+        return { kind: "speech", bot, guild, channel: PREVIEW_VOICE.lounge, user: base.user, at: now, startedAt: now - seconds * 1000, text, seconds, language: "en", addressed };
       };
     } else if (input.kind === "authorized") {
       // Someone (the person, or `as`) allowed the bot's own app on Discord's screen from its authorize link; `content`: the
@@ -1722,7 +1738,7 @@ export class Bots {
         const custom = (text: string | null) => ({ status: "online" as const, customStatus: text, activities: text ? [{ type: "custom" as const, name: "Custom Status", state: text }] : [] });
         const offline = { status: "offline" as const, customStatus: null, activities: [] };
         const [before, after] = action === "leave" ? [custom(status), offline] : status ? [custom(null), custom(status)] : [offline, custom(null)];
-        return { kind: "presence", bot, guild: PREVIEW_GUILD, channel: null, user: { id: base.user.id, name: "" }, at: Date.now(), presence: after, before };
+        return { kind: "presence", bot, guild, channel: null, user: { id: base.user.id, name: "" }, at: Date.now(), presence: after, before };
       };
     } else if (input.kind === "erlc") {
       // A new entry in the bot's ER:LC server's logs: the person (or `as`) ran `content` there (a command, ":h hi"), or
@@ -1757,7 +1773,7 @@ export class Bots {
         const target = /^(channel|permission|thread|message)/.test(action) ? PREVIEW_CHANNELS.general : /^role/.test(action) ? PREVIEW_ROLES[1]!.id
           : person?.id === PREVIEW_PEOPLE.alex.id ? PREVIEW_PEOPLE.sam.id : PREVIEW_PEOPLE.alex.id;
         const entry = { id: entryId, action, type, user: base.user.id, target, reason: null, at: Date.now() };
-        return { kind: "audit", bot, guild: PREVIEW_GUILD, channel: null, user: { id: base.user.id, name: "" }, at: entry.at, entry };
+        return { kind: "audit", bot, guild, channel: null, user: { id: base.user.id, name: "" }, at: entry.at, entry };
       };
     } else if (input.kind === "messageEdited" || input.kind === "messageDeleted") {
       // A message someone edited (to `content`) or deleted: one the preview showed, else one that reads like one.
@@ -1771,7 +1787,7 @@ export class Bots {
         const now = Date.now();
         return kind === "messageEdited"
           ? { ...base, kind, message: { id: messageId, content, editedAt: now } }
-          : { kind, bot, guild: PREVIEW_GUILD, channel, user: null, at: now, messages: [messageId] };
+          : { kind, bot, guild, channel, user: null, at: now, messages: [messageId] };
       };
     } else if (input.kind === "tool") {
       if (!input.tool) throw badRequest("tool: which of the bot's tools to call");
@@ -1781,11 +1797,11 @@ export class Bots {
       event = bundled => ({ ...base, kind: "tool", name: tool, args, call: call ?? { id: `preview-${id()}`, agent: { name: Object.keys(bundled.manifest.agents ?? {})[0] ?? "preview", key: "preview" }, turn: null } });
     } else {
       if (!input.customId) throw badRequest("customId: the button's or select's customId (a preview's actions list them); a command's form: customId the command's name, with its fields. A slash command itself is kind command");
-      const permissions = [...(person ? PREVIEW_EVERYONE : COMMAND_PERMISSIONS)];
+      const permissions = copy ? copyPermissions(copy, person ? [] : copy.ownerRoles ?? [], who.id) : [...(person ? PREVIEW_EVERYONE : COMMAND_PERMISSIONS)];
       const { customId, values, fields, selected, checked, modal } = input;
       // The message the component is on, when it is one the preview showed (else one that reads like one).
       const messageId = input.messageId && /^\d{17,20}$/.test(input.messageId) ? input.messageId : id();
-      const made = await this.made(bot, previewGeneration);
+      const made = await this.made(bot, previewGeneration, copy ?? undefined);
       if (fields || selected || checked || modal) {
         // A form, submitted: a command's (customId its name; no message, private when the command is), or one a
         // button opened (`modal` its name; customId the button's), as the live edge makes its event.
@@ -1858,6 +1874,7 @@ export class Bots {
       }
       const result = await this.deps.dispatcher.preview({
         bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event(bundled),
+        ...(copied ? { copied } : {}),
         preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor },
       });
       if (decision) result.outcome.logs.unshift({ level: "info", message: `camel: ${decision}`, at: Date.now() });
@@ -1894,11 +1911,13 @@ export class Bots {
   }
 
   /** The roles and channels (not threads) the bot made in earlier previews of this test data, by name: picks name them. */
-  private async made(bot: string, generation: number): Promise<Made> {
+  private async made(bot: string, generation: number, copy?: ServerCopy): Promise<Made> {
     const state = await this.server.read(bot, generation);
     return {
       roles: state.roles.map(role => ({ id: role.id, name: role.name })),
-      channels: state.channels.filter(channel => channel.channel && channel.label.startsWith("#")).map(channel => ({ id: channel.id, name: channel.label.slice(1) })),
+      channels: copy ? state.channels.filter(channel => channel.channel).map(channel => ({ id: channel.id, name: channel.label.replace(/^#/, ""), ...(channel.type ? { type: channel.type } : {}) }))
+        : state.channels.filter(channel => channel.channel && channel.label.startsWith("#")).map(channel => ({ id: channel.id, name: channel.label.slice(1) })),
+      ...(copy ? { copy } : {}),
     };
   }
 

@@ -420,7 +420,7 @@ function resultText(run: PreviewRun): string {
     else if (action.type === "agent") done.push(`asked agent ${action.agent} (key ${action.key}; its answer is a run of its own)`);
     else if (action.type === "delete") done.push(`deleted message ${action.messageId}`);
     else if (action.type === "edit") done.push(`edited message ${action.messageId}: ${messageText(action.message)}`);
-    else if (action.type === "discord") done.push(`${action.note}${action.id ? ` (id ${action.id})` : ""}`);
+    else if (action.type === "discord") { if (action.note) done.push(`${action.note}${action.id ? ` (id ${action.id})` : ""}`); }
     else done.push(`${action.type === "reply" ? `replied${action.channel ? ` in channel ${action.channel}` : ""}` : `sent to channel ${action.channel}`} (message ${action.id}): ${messageText(action.message)}`);
   }
   // Discord refused someone the command (as it should): the bot didn't run.

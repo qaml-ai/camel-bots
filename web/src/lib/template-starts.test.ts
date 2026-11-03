@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRouter, createRootRoute, createMemoryHistory, RouterContextProvider } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vitest";
 import { TEMPLATE_STARTS, templateStartBlock, templateStartCard } from "@shared/template-starts";
+import { knownName, newNameRefusal } from "@shared/known-names";
 import type { Bot } from "@/api";
 import { builderStateSchema, ApiError } from "@/api/types";
 import { TemplateStartCardBody } from "@/pages/discord/chat/template-start-card";
@@ -12,7 +13,9 @@ import { StartFromLink } from "@/pages/discord/create/start-idea";
 import { START_SCREENS, allAddOns, startScreen } from "./start-screens";
 import { KICKOFF_KEY } from "./kickoff";
 import { splitUserMessage } from "./preview-news";
-import { pickedMessage, startTemplate, templateAnswerMessage, templateAnswers } from "./template-starts";
+import { PICTURES, PICTURE_COLORS, nameProblem } from "./create-flow";
+import { ideaBot } from "./idea";
+import { pickedMessage, startTemplate, templateAnswerMessage, templateAnswers, templateBot } from "./template-starts";
 
 const bot = { id: "b1", name: "clatter", app: null, avatarEmoji: "🎲" } as Bot;
 const start = { id: "s1", bot: bot.id, slug: "dnd", picks: [] };
@@ -71,6 +74,40 @@ describe("template opening card", () => {
   });
 });
 
+describe("a template's name and picture", () => {
+  it("every entry has an allowed name and picture", () => {
+    for (const [slug, entry] of Object.entries(TEMPLATE_STARTS)) {
+      expect(entry.name, slug).toBeTruthy();
+      expect(entry.emoji, slug).toBeTruthy();
+      expect(PICTURES, slug).toContain(entry.emoji);
+      expect(nameProblem(entry.name!, []), slug).toBeNull();
+      expect(knownName(entry.name!), slug).toBeNull();
+      expect(newNameRefusal(entry.name!), slug).toBeNull();
+    }
+  });
+  it("uses the page's name and picture when free", () => {
+    expect(templateBot(TEMPLATE_STARTS.dnd, [])).toEqual({ name: "dice", description: TEMPLATE_STARTS.dnd.seed, avatarEmoji: "🎲", avatarColor: PICTURE_COLORS["🎲"] });
+  });
+  it("numbers a taken name", () => {
+    const bots = ["dice", "dice-2", "mochi"].map(name => ({ name, avatarEmoji: "🐸", app: null }) as unknown as Bot);
+    expect(templateBot(TEMPLATE_STARTS.dnd, bots).name).toBe("dice-3");
+    expect(templateBot(TEMPLATE_STARTS.voice, bots).name).toBe("mochi-2");
+  });
+  it.each([undefined, "#5865f2"])("uses the seed's picture when the page's is taken on %s", (avatarColor) => {
+    const bots = [{ ...bot, avatarColor } as unknown as Bot];
+    const idea = ideaBot(TEMPLATE_STARTS.dnd.seed, bots);
+    const made = templateBot(TEMPLATE_STARTS.dnd, bots);
+    expect(made).toMatchObject({ avatarEmoji: idea.avatarEmoji, avatarColor: idea.avatarColor });
+    expect(made).not.toMatchObject({ avatarEmoji: "🎲", avatarColor: PICTURE_COLORS["🎲"] });
+  });
+  it("keeps the page's picture when another bot shows its emoji on another colour", () => {
+    expect(templateBot(TEMPLATE_STARTS.dnd, [{ ...bot, avatarColor: "#c0392b" }])).toMatchObject({ avatarEmoji: "🎲", avatarColor: PICTURE_COLORS["🎲"] });
+  });
+  it("keeps the page's picture when another bot shows an uploaded picture", () => {
+    expect(templateBot(TEMPLATE_STARTS.dnd, [{ ...bot, picture: "https://example.com/bot.png" }])).toMatchObject({ avatarEmoji: "🎲", avatarColor: PICTURE_COLORS["🎲"] });
+  });
+});
+
 describe("starting a template", () => {
   const seed = TEMPLATE_STARTS.dnd.seed;
   const read = async () => ({ slug: "dnd", picks: [], arm: "template" as const, botId: null });
@@ -78,7 +115,7 @@ describe("starting a template", () => {
     const storage = { setItem: vi.fn() };
     const api = { templateStart: read, startTemplate: vi.fn(async (_id: string, _input: unknown) => ({ bot, created, templated })) };
     expect(await startTemplate(api, "s1", [], storage)).toEqual({ bot, created, templated });
-    expect(api.startTemplate.mock.calls[0]).toEqual(["s1", expect.objectContaining({ name: expect.any(String), description: seed })]);
+    expect(api.startTemplate.mock.calls[0]).toEqual(["s1", expect.objectContaining({ name: "dice", description: seed, avatarEmoji: "🎲" })]);
     if (kickoff) expect(storage.setItem).toHaveBeenCalledWith(KICKOFF_KEY(bot.id), seed);
     else expect(storage.setItem).not.toHaveBeenCalled();
   });

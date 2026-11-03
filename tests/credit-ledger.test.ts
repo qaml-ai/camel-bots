@@ -5,7 +5,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createApi, type ApiConfig } from "../src/api/api.ts";
-import { CreditLedger, historyKind, resourceOf, MAX_USAGE_PAGES } from "../src/app/credit-ledger.ts";
+import { CreditLedger, historyKind, resourceOf } from "../src/app/credit-ledger.ts";
 import { EndUserCredits, decideBucket } from "../src/app/credits.ts";
 import { migrate } from "../src/db.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -114,12 +114,18 @@ test("lots: the plan's credits that expire first, said with their date", async (
   assert.deepEqual(view.expiring, { credits: 300, at: new Date(expires).toISOString() });
 });
 
-test("spend reads a bounded window: past MAX_USAGE_PAGES pages it stops and says the rest is missing", async () => {
+test("spend is camelRun's sums, whatever the number of calls: one read, nothing cut off", async () => {
   const now = Date.now();
-  for (let i = 0; i < MAX_USAGE_PAGES * 200 + 5; i++) camelRun.charge("bo", "bot:b9", 1_000, now - 1_000, "response");
+  for (let i = 0; i < 3_005; i++) camelRun.charge("bo", "bot:b9", 1_000, now - 1_000, "response");
+  const reads = (pattern: RegExp) => camelRun.calls.filter(call => pattern.test(call.path)).length;
+  const [usage, paged] = [reads(/^\/v1\/end-users\/bo\/usage\?/), reads(/^\/v1\/end-users\/bo\/ledger\?.*kind=usage/)];
   const view = await ledger.view("bo", { now });
-  assert.equal(view.spend!.truncated, true);
-  assert.equal(view.spend!.rows.length, 1, "one row for the hour, however many calls");
+  assert.equal(reads(/^\/v1\/end-users\/bo\/usage\?/), usage + 1, "one read of camelRun's sums");
+  assert.equal(reads(/^\/v1\/end-users\/bo\/ledger\?.*kind=usage/), paged, "no usage paged from the ledger");
+  assert.equal(view.spend!.truncated, false);
+  const b9 = view.spend!.rows.filter(row => row.pool === "bot:b9");
+  assert.deepEqual([...new Set(b9.map(row => row.resource))], ["ai"]);
+  assert.ok(b9.reduce((sum, row) => sum + row.credits, 0) > 0);
 });
 
 test("GET /api/credits: the signed-in person's own ledger; week by day; a bad range or page refused; 503 without camelRun", async () => {

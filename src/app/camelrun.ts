@@ -11,6 +11,11 @@ import type { EndUser, EndUserLedgerEntry, VoiceSessionInput as SdkVoiceSessionI
  * takes them): a grant made with `expiresAt` (a Plus month) or one marked so, then (key null) what never expires. The
  * SDK has no type for it yet (0.22.1).
  */
+/** camelRun's usage sums for an end user (GET /v1/end-users/:id/usage; the SDK has no type for it yet). Micro-USD. */
+export interface EndUserUsage {
+  step: "hour" | "day"; from: number; to: number;
+  rows: Array<{ at: number; bucket: string | null; call: string | null; agent: string | null; calls: number; raw: number; allowance: number; paid: number; writtenOff: number }>;
+}
 export interface EndUserLot { key: string | null; amount: number; remaining: number; expiresAt: number | null; createdAt: number | null }
 /** An end user's lots, read from what camelRun answered; none from a camelRun without lots. */
 export const lotsOf = (user: EndUser): EndUserLot[] => {
@@ -240,6 +245,15 @@ export class CamelRun {
   /** Mark part of an end user's credit that never expires as a lot that does (POST /v1/end-users/:id/lots): no balance moves; once per key. */
   async markLot(id: string, body: { key: string; amount: number; expiresAt: number }): Promise<{ lot: EndUserLot; replayed: boolean }> {
     return (await this.call<{ lot: EndUserLot; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/lots`, { body }))!;
+  }
+
+  /**
+   * An end user's usage summed by hour or UTC day, bucket, call and agent (GET /v1/end-users/:id/usage), oldest first:
+   * per row its calls, raw cost, what the allowance paid (raw) and the balance paid (charged), and what was written off.
+   */
+  async endUserUsage(id: string, query: { from: number; to: number; step: "hour" | "day"; bucket?: string }): Promise<EndUserUsage> {
+    const params = new URLSearchParams({ from: String(query.from), to: String(query.to), step: query.step, ...(query.bucket ? { bucket: query.bucket } : {}) });
+    return (await this.call<EndUserUsage>("GET", `/v1/end-users/${encodeURIComponent(id)}/usage?${params}`))!;
   }
 
   /** A request's record, waiting up to `wait` seconds (at most 25) for a running one to settle. */

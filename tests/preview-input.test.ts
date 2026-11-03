@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { previewAsked, previewCommand, previewComponents, previewDefaults, previewMentions, type PreviewInput } from "../src/api/bots.ts";
+import { previewAsked, previewCommand, previewComponents, previewDefaults, previewMentions, previewPicks, type PreviewInput } from "../src/api/bots.ts";
 import type { PreviewAction } from "../src/app/preview.ts";
 
 test("preview kinds follow an unambiguous command, component or message, without inventing input", () => {
@@ -139,3 +139,50 @@ test("a preview names a command by its group and name (/giveaway create, /ember 
   assert.throws(() => previewCommand(manifest, "create"), /\/create is in more than one group \(\/giveaway create, \/ember create\): name it with its group, as "giveaway create"/);
 });
 
+
+const copied: import("../src/app/server-copy.ts").ServerCopy = {
+  guild: "600000000000000000", readAt: 0, ownerRoles: [], botRole: null,
+  server: { id: "600000000000000000", name: "Cozy Corner", icon: null, owner: "300000000000000001", members: 1, online: 1, boosts: 0, level: 0, systemChannel: null, createdAt: 0 },
+  channels: [
+    { id: "600000000000000001", guild: "600000000000000000", name: "Welcome", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] },
+    { id: "600000000000000002", guild: "600000000000000000", name: "Hangouts", type: "category", topic: null, category: null, slowmode: 0, nsfw: false, position: 1, overwrites: [] },
+    { id: "600000000000000003", guild: "600000000000000000", name: "Music", type: "stage", topic: null, category: null, slowmode: 0, nsfw: false, position: 2, overwrites: [] },
+  ],
+  roles: [
+    { id: "600000000000000011", name: "Helper", color: 0, position: 1, hoist: false, mentionable: true, managed: false, permissions: [] },
+    { id: "600000000000000000", name: "@everyone", color: 0, position: 0, hoist: false, mentionable: false, managed: false, permissions: [] },
+  ],
+};
+const pickerOwner = { id: "300000000000000001", name: "Ana" };
+const madeCopy = { copy: copied, roles: [{ id: "700000000000000011", name: "Made" }], channels: [{ id: "700000000000000001", name: "Made room", type: "voice" as const }] };
+
+test("preview picks copied channels and roles by name, mention or id, with the pretend and made ones", () => {
+  const options = { name: "pick", description: "Pick", options: [{ name: "where", description: "Where", type: "channel" as const }, { name: "role", description: "Role", type: "role" as const }] };
+  for (const where of ["#welcome", "WELCOME", "600000000000000001", "<#600000000000000001>"]) {
+    assert.deepEqual(previewMentions(options, { where, role: "@helper" }, pickerOwner, madeCopy), {
+      options: { where: "600000000000000001", role: "600000000000000011" },
+      resolved: { roles: { "600000000000000011": { id: "600000000000000011", name: "Helper" } }, channels: { "600000000000000001": { id: "600000000000000001", name: "Welcome" } } },
+    });
+  }
+  assert.deepEqual(previewPicks("channelSelect", ["#try", "lounge", "games", "Made room", "Music"], pickerOwner, madeCopy).values,
+    ["100000000000000001", "100000000000000003", "100000000000000004", "700000000000000001", "600000000000000003"]);
+  assert.deepEqual(previewPicks("roleSelect", ["Helper", "Made"], pickerOwner, madeCopy).values, ["600000000000000011", "700000000000000011"]);
+  assert.deepEqual(previewPicks("userSelect", ["you", "alex", "sam"], pickerOwner, madeCopy).values, [pickerOwner.id, "200000000000000101", "200000000000000102"]);
+  assert.throws(() => previewPicks("channelSelect", ["general"], pickerOwner, madeCopy), /isn't one of Cozy Corner's \(Welcome, Hangouts, Music, try, lounge, games or Made room\)/);
+  assert.throws(() => previewPicks("roleSelect", ["Moderator"], pickerOwner, madeCopy), /isn't one of Cozy Corner's \(Helper or Made\)/);
+  assert.throws(() => previewPicks("roleSelect", ["@everyone"], pickerOwner, madeCopy), /isn't one of Cozy Corner's/);
+  assert.deepEqual(previewPicks("channelSelect", ["general"], pickerOwner).values, ["100000000000000002"]);
+  assert.deepEqual(previewPicks("roleSelect", ["Moderator"], pickerOwner).values, ["100000000000000011"]);
+});
+
+test("copied channel picks filter real types and cap the names in a refusal", () => {
+  const category = { name: "pick", description: "Pick", options: [{ name: "where", description: "Where", type: "channel" as const, channelTypes: ["category" as const] }] };
+  assert.equal(previewMentions(category, { where: "hangouts" }, pickerOwner, madeCopy).options.where, "600000000000000002");
+  assert.throws(() => previewMentions(category, { where: "Welcome" }, pickerOwner, madeCopy), /isn't one of Cozy Corner's \(Hangouts\)/);
+  const voice = { ...category, options: [{ ...category.options[0]!, channelTypes: ["voice" as const] }] };
+  assert.equal(previewMentions(voice, { where: "Made room" }, pickerOwner, madeCopy).options.where, "700000000000000001");
+  const forum = { ...category, options: [{ ...category.options[0]!, channelTypes: ["forum" as const] }] };
+  assert.throws(() => previewMentions(forum, { where: "none" }, pickerOwner, madeCopy), /Cozy Corner has no forum channel \(only Welcome, Hangouts, Music, try, lounge, games or Made room\)/);
+  const many = { ...madeCopy, copy: { ...copied, roles: Array.from({ length: 28 }, (_, i) => ({ ...copied.roles[0]!, id: String(600000000000000100n + BigInt(i)), name: `Role${i}` })) } };
+  assert.throws(() => previewPicks("roleSelect", ["missing"], pickerOwner, many), /Role24 and 4 more\)/);
+});
