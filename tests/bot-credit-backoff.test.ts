@@ -46,6 +46,16 @@ test("marked only when nothing is left of the bot's own bucket, for the UTC day 
   assert.equal(await out("b1"), true);
   assert.equal(await out("b2"), false);
   assert.equal(await out("b1", now + 86_400_000), false);
+  // Out of credit with a balance above zero: calls in flight held it, and give back what they don't spend: no mark.
+  // camelRun's words without a balance (another wording) mark nothing either.
+  await noteCreditRefusal(db, "b2", now, refusal("bot:b2", "This end user is out of credit: the free $1.00 for \"bot:b2\" today is used up, and their balance is $1.20"));
+  await noteCreditRefusal(db, "b2", now, refusal("bot:b2", "This end user is out of credit"));
+  assert.equal(await out("b2"), false);
+  // A balance below zero (a refund's debt) is out, as zero is.
+  await quiet(() => noteCreditRefusal(db, "b2", now, refusal("bot:b2", "This end user is out of credit: the free $1.00 for \"bot:b2\" today is used up, and their balance is -$0.04")));
+  assert.equal(await out("b2"), true);
+  await creditResumed(db, "ana");
+  await db.query("update credit_resumed set at = at - interval '1 minute'");
   // A paid limit (no words of a balance) marks too; a run stopped mid-way (no bucket named) by its words.
   await quiet(() => noteCreditRefusal(db, "b3", now, { status: 402, code: "END_USER_CREDIT", bucket: "bot:b3", reason: "daily_limit", message: "This end user reached their daily credit limit of $5.00" }));
   await quiet(() => noteCreditRefusal(db, "b2", now, { code: "end_user_credit", reason: "balance", message: OUT }));

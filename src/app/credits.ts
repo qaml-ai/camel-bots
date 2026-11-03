@@ -328,12 +328,18 @@ const RESUME_SKEW_MS = 1_000;
  * UTC day the call began: until then, or until its owner's credit changes (`creditResumed`), its AI calls are refused
  * here with the same words rather than each asking camelRun again (one bot retrying a refused image made thousands of
  * refusals). Only when nothing at all is left of the bot's own bucket: "too little credit left" for one call may still
- * leave room for a smaller one. Never when the owner's credit changed after the call began.
+ * leave room for a smaller one, and a balance above zero (camelRun's words say it: "their balance is $1.20") was only
+ * held by calls in flight, which give back what they don't spend. Never when the owner's credit changed after the call
+ * began.
  */
 export async function noteCreditRefusal(db: pg.Pool, bot: string, since: number, error: unknown): Promise<void> {
   const refused = endUserCredit(error) as { bucket?: string; endUser?: string; reason?: string; message?: string } | undefined;
   if (!refused || (refused.bucket !== undefined && refused.bucket !== botBucket(bot))) return;
-  if ((refused.reason ?? "balance") === "balance" && !/is out of credit/.test(refused.message ?? "")) return;
+  if ((refused.reason ?? "balance") === "balance") {
+    if (!/is out of credit/.test(refused.message ?? "")) return;
+    const balance = /their balance is (-?)\$([\d,]+(?:\.\d+)?)/.exec(refused.message ?? "");
+    if (!balance || (balance[1] !== "-" && Number(balance[2]!.replace(/,/g, "")) > 0)) return;
+  }
   try {
     const { rowCount } = await db.query(`
       with payer as (select coalesce($2, (select owner from app_bots where bot = $1), 'bot:' || $1) as subject)

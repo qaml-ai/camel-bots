@@ -99,8 +99,8 @@ interface PurchaseRow {
 /** A credit_plan_months row, as read. */
 interface MonthRow {
   subscription: string; period_start: Date; owner: string; entitlement: string | null; test: boolean; period_end: Date | null; credits: number;
-  granted_at: Date | null; expired: string | null; expired_at: Date | null; paid_before: string;
-  /** Its credits are a camelRun lot that expires at the period's end (granted with expiresAt, or marked): camelRun expires them, not us. */
+  granted_at: Date | null; expired: string | null; expired_at: Date | null;
+  /** Its credits are a camelRun lot that expires at the period's end: every month since the plan-lots migration (2026-11-03). */
   lot: boolean;
 }
 
@@ -401,17 +401,20 @@ export class Purchases implements PaidCredits {
 
   /**
    * A plan month's 1,250 credits (key `discord-plan:<subscription>:<period start>`), once: a camelRun lot that expires at
-   * the period's end (`expiresAt`), spent before packs' credits by every bucket, and taken away by camelRun then (an
-   * `expiry` entry). A month whose end isn't known, or has passed, is a plain grant as before (`lot` false): what is left
-   * of it is worked out and taken away here (expireMonth). Earlier months not yet ended go first. The person's paid spend
-   * so far on the grant's UTC day (camelRun's `today.paidSpent`, read just before) is kept with it (`paid_before`), for
-   * such a month's leftover.
+   * the period's end (`expiresAt`; 31 days from its start when Discord gives no end), spent before packs' credits by
+   * every bucket, and taken away by camelRun then (an `expiry` entry). A period already over (a month never granted while
+   * it ran) gets nothing: its credits would expire as they came. Earlier months not yet ended are marked ended.
    */
   private async grantMonth(s: Subscription, entitlement: PurchaseRow, start: string, end: string | null): Promise<void> {
     const { db, credits } = this.options;
     const { rows: [month] } = await db.query("select * from credit_plan_months where subscription = $1 and period_start = $2", [s.id, start]);
     if (month?.granted_at) {
       if (end && month.period_end?.toISOString() !== end) await db.query("update credit_plan_months set period_end = $3 where subscription = $1 and period_start = $2", [s.id, start, end]);
+      return;
+    }
+    const endsAt = end ? Date.parse(end) : Date.parse(start) + 31 * DAY_MS;
+    if (!(endsAt > Date.now() + 60_000)) {
+      console.error(JSON.stringify({ type: "plan_month_over", owner: s.user_id, subscription: s.id, periodStart: start, periodEnd: end, reason: "its period is over: nothing granted" }));
       return;
     }
     const { rows: open } = await db.query(`
@@ -423,59 +426,25 @@ export class Purchases implements PaidCredits {
       insert into credit_plan_months (subscription, period_start, owner, entitlement, test, period_end, credits) values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (subscription, period_start) do update set period_end = coalesce(excluded.period_end, credit_plan_months.period_end)`,
     [s.id, start, s.user_id, entitlement.entitlement, entitlement.test, end, amount]);
-    const { today } = await credits.get(s.user_id);
-    // A lot only while its end is ahead (and within camelRun's 400 days): a grant can't expire in the past.
-    const endsAt = end ? Date.parse(end) : NaN;
-    const lot = Number.isFinite(endsAt) && endsAt > Date.now() + 60_000 && endsAt < Date.now() + 400 * DAY_MS;
     await credits.grant(s.user_id, {
       amount: microOfCredits(amount), key: `discord-plan:${s.id}:${start}`, reference: `camelBot Plus: ${amount} credits for the month from ${start.slice(0, 10)}${entitlement.test ? " (test)" : ""}`,
-      description: `camelBot Plus: ${amount} credits for the month`, ...(lot ? { expiresAt: endsAt } : {}),
+      description: `camelBot Plus: ${amount} credits for the month`, expiresAt: Math.min(endsAt, Date.now() + 399 * DAY_MS),
       metadata: { subscription: s.id, entitlement: entitlement.entitlement, periodStart: start, test: entitlement.test },
     });
-    // That day's spend before it, only if the grant is on the same UTC day (a read just before midnight: none of it).
-    await db.query(`
-      update credit_plan_months set granted_at = now(), lot = $5, paid_before = case when to_char((now() at time zone 'utc')::date, 'YYYY-MM-DD') = $3 then $4::bigint else 0 end
-      where subscription = $1 and period_start = $2 and granted_at is null`, [s.id, start, today.day, Math.max(0, Math.round(today.paidSpent)), lot]);
+    await db.query("update credit_plan_months set granted_at = now(), lot = true where subscription = $1 and period_start = $2 and granted_at is null", [s.id, start]);
     console.log(JSON.stringify({ type: "plan_month_granted", owner: s.user_id, subscription: s.id, periodStart: start, credits: amount, test: entitlement.test }));
     this.onPlan?.(s.user_id);
   }
 
-  /**
-   * What is left of a plan month, in camelRun's units: its grant less the paid spend since it (plan credits are spent
-   * first; camelRun's per-day `paidCharged` from its UTC day, less what that day spent before the grant) and the credits
-   * spent since on other things (`spend`), never below 0 nor above the balance calls in flight don't hold.
-   */
-  private leftover(month: MonthRow, user?: EndUser): Promise<number> {
-    return monthLeftover(this.options.db, this.options.credits, month, user);
+  /** What is left of a plan month, in camelRun's units: its lot's remaining, as camelRun keeps it (spent first, by AI and spends alike). */
+  private async leftover(month: MonthRow, user?: EndUser): Promise<number> {
+    const person = user ?? await this.options.credits.get(month.owner);
+    return lotsOf(person).find(lot => lot.key === monthKey(month))?.remaining ?? 0;
   }
 
-  /**
-   * What is left of a plan month taken away (an adjustment, key `discord-plan-expire:<subscription>:<period start>`):
-   * the amount decided once, in our records, before camelRun is asked, so a retry or another node asks the same.
-   */
+  /** A plan month over (the next came, or the plan ended): recorded. camelRun takes what is left of its lot away at its end. */
   private async expireMonth(month: MonthRow): Promise<void> {
-    const { db, credits } = this.options;
-    const start = month.period_start.toISOString();
-    // A lot: camelRun takes what is left of it away at its end, itself.
-    if (month.lot) {
-      await db.query("update credit_plan_months set expired_at = now() where subscription = $1 and period_start = $2 and expired_at is null", [month.subscription, start]);
-      return;
-    }
-    let amount = month.expired === null ? null : Number(month.expired);
-    if (amount === null) {
-      const left = await this.leftover(month);
-      await db.query("update credit_plan_months set expired = $3 where subscription = $1 and period_start = $2 and expired is null", [month.subscription, start, left]);
-      const { rows: [decided] } = await db.query("select expired from credit_plan_months where subscription = $1 and period_start = $2", [month.subscription, start]);
-      amount = Number(decided.expired);
-    }
-    if (amount > 0) {
-      await credits.adjust(month.owner, {
-        amount: -amount, key: `discord-plan-expire:${month.subscription}:${start}`, reference: `camelBot Plus: what was left of the month from ${start.slice(0, 10)}`,
-        metadata: { subscription: month.subscription, periodStart: start, test: month.test },
-      });
-    }
-    await db.query("update credit_plan_months set expired_at = now() where subscription = $1 and period_start = $2 and expired_at is null", [month.subscription, start]);
-    console.log(JSON.stringify({ type: "plan_month_expired", owner: month.owner, subscription: month.subscription, periodStart: start, credits: amount / CREDIT_MICRO_USD }));
+    await this.options.db.query("update credit_plan_months set expired_at = now() where subscription = $1 and period_start = $2 and expired_at is null", [month.subscription, month.period_start]);
   }
 
   /** A plan that ended (its entitlement's ends_at passed): what is left of its last month taken away, once. */
@@ -737,83 +706,4 @@ export async function purchasesReport(db: Db, days: number, team: string[] = [])
       event_error: state.event_error === null ? null : String(state.event_error).slice(0, 300), unconsumed: state.unconsumed, skus_wrong_at: state.skus_wrong_at,
     },
   };
-}
-
-/**
- * What is left of a plan month (see Purchases.leftover), in camelRun's units: a lot's remaining as camelRun keeps it;
- * a month granted before lots, its grant less the paid spend since it and the credits spent since, never below 0 nor
- * above the balance calls in flight don't hold.
- */
-export async function monthLeftover(db: Db, credits: EndUserCredits, month: MonthRow, user?: EndUser): Promise<number> {
-  const person = user ?? await credits.get(month.owner);
-  // A lot: camelRun keeps what is left of it (spent first, by AI and spends alike).
-  if (month.lot) return lotsOf(person).find(lot => lot.key === monthKey(month))?.remaining ?? 0;
-  const granted = month.granted_at?.getTime() ?? Date.now();
-  // camelRun reads at most 366 days at a time.
-  const from = utcDay(Math.max(granted, Date.now() - 365 * DAY_MS));
-  let paid = 0;
-  for (let to: string | undefined, pages = 0; pages < 12; pages++) {
-    const page = await credits.days(month.owner, { from, ...(to ? { to } : {}), limit: 100 });
-    paid += page.days.reduce((sum, day) => sum + day.paidCharged, 0);
-    if (!page.next) break;
-    to = page.next;
-  }
-  if (from === utcDay(granted)) paid = Math.max(0, paid - Number(month.paid_before ?? 0));
-  const { rows: [spent] } = await db.query("select coalesce(sum(credits), 0)::int as credits from credit_spends where owner = $1 and spent_at >= $2", [month.owner, new Date(granted)]);
-  const left = microOfCredits(month.credits) - paid - microOfCredits(spent.credits);
-  return Math.max(0, Math.min(left, person.balance - person.held));
-}
-
-/** One Plus month in the plan-lots migration: a person's balance by when it expires, before and after. */
-export interface PlanLotRow {
-  owner: string; key: string; periodEnd: string | null; credits: number;
-  /** In credits: the balance, what lots already hold of it, what of it never expires, before and after. */
-  balance: number; lotsBefore: number; neverBefore: number; lot: number; neverAfter: number; balanceAfter: number;
-  /** mark: the month's leftover becomes a lot; empty: nothing left of it (no lot, marked done); skip: why it waits. */
-  action: "mark" | "empty" | "skip"; reason?: string;
-  /** With apply: what was done, and the balance read again after it (it must equal the one before). */
-  done?: "marked" | "empty" | "failed"; error?: string; balanceRead?: number;
-}
-
-/**
- * The plan-lots migration (scripts/ops.ts plan-lots): each Plus month granted before lots, still open, whose end is
- * ahead, has what is left of it (monthLeftover) marked in camelRun as a lot expiring at the period's end, so camelRun
- * takes it away then instead of expireMonth. Marking moves no balance: each row says the balance before and after,
- * which must be equal, and what of it never expires. A dry run (`apply` false) reads only. With `apply`, each row is
- * marked (once per key in camelRun), then flagged `lot`, then the balance read again.
- */
-export async function planLots(db: Db, credits: EndUserCredits, { apply = false, now = Date.now() } = {}): Promise<{ apply: boolean; rows: PlanLotRow[]; ok: boolean }> {
-  const { rows: months } = await db.query<MonthRow>("select * from credit_plan_months where granted_at is not null and expired_at is null and not lot order by owner, period_start");
-  const rows: PlanLotRow[] = [];
-  for (const month of months) {
-    const person = await credits.get(month.owner);
-    const left = await monthLeftover(db, credits, month, person);
-    const lotsBefore = lotsOf(person).filter(lot => lot.expiresAt !== null).reduce((sum, lot) => sum + lot.remaining, 0);
-    const end = month.period_end?.getTime() ?? null;
-    const reason = end === null ? "its period's end isn't known: expireMonth takes it away when the next month comes"
-      : end <= now + 60_000 ? "its period ends within a minute: expireMonth takes it away"
-      : end > now + 400 * DAY_MS ? "its period ends more than 400 days ahead" : undefined;
-    const action: PlanLotRow["action"] = reason ? "skip" : left > 0 ? "mark" : "empty";
-    const lot = action === "mark" ? left : 0;
-    const row: PlanLotRow = {
-      owner: month.owner, key: monthKey(month), periodEnd: month.period_end?.toISOString() ?? null, credits: month.credits,
-      balance: creditsOf(person.balance), lotsBefore: creditsOf(lotsBefore), neverBefore: creditsOf(person.balance - lotsBefore),
-      lot: creditsOf(lot), neverAfter: creditsOf(person.balance - lotsBefore - lot), balanceAfter: creditsOf(person.balance), action, ...(reason ? { reason } : {}),
-    };
-    if (apply && action !== "skip") {
-      try {
-        if (action === "mark") await credits.markLot(month.owner, { key: row.key, amount: lot, expiresAt: end! });
-        await db.query("update credit_plan_months set lot = true where subscription = $1 and period_start = $2", [month.subscription, month.period_start]);
-        row.done = action === "mark" ? "marked" : "empty";
-        row.balanceRead = creditsOf((await credits.get(month.owner)).balance);
-      } catch (error) {
-        row.done = "failed";
-        row.error = clip(error, 300);
-      }
-    }
-    rows.push(row);
-  }
-  // Every row's balance is unchanged: before and after, and, applied, as read again (spend in between may lower it).
-  const ok = rows.every(row => row.balanceAfter === row.balance && row.neverAfter >= 0 && row.done !== "failed");
-  return { apply, rows, ok };
 }
