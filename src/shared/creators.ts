@@ -11,7 +11,7 @@ export type VideoAuthorCheck = typeof VIDEO_AUTHOR_CHECKS[number];
 export interface CreatorProfile { platform: CreatorPlatform; handle: string; url: string; key: string }
 export const CREATORS = {
   maxProfiles: 3,
-  /** Days someone has to be active before the offer shows: their first day and two returns (user_days). */
+  /** Days someone has to be active, with a published bot, before anything links to the offer: their first day and two returns (user_days). A soft limit: anyone sent to /creators can apply. */
   minActiveDays: 3,
   /** Free AI a UTC day while a creator's limits run, at cost: camel-builder, and each bot. Everyone else has $1 of each. */
   builderDailyUsd: 5,
@@ -108,6 +108,7 @@ export function creatorVideoKey(value: string): string {
   return host + path + (video ? `?v=${video}` : "");
 }
 
+/** "locked": nothing links to the offer yet, though the page still takes an application. */
 export const CREATOR_STATUSES = ["locked", "offer", "pending", "approved", "ended", "declined", "removed"] as const;
 export type CreatorStatus = (typeof CREATOR_STATUSES)[number];
 export const DECLINE_REASONS = ["not_about_camelbot", "not_found", "other"] as const;

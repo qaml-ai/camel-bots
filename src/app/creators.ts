@@ -6,7 +6,7 @@ import { FIRST_LIVE_SQL } from "../api/community-card.ts";
 import { clip } from "../ops/events.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { CREATORS, CREATOR_CODE, CREATOR_COPY, CREATOR_DAILY_CREDITS, DECLINE_REASONS, VIDEO_REASONS, RESERVED_CREATOR_CODES, creatorCode, creatorLink, creatorVideoKey, type CreatorStatus, type CreatorsMode, type DeclineReason, type VideoReason } from "../shared/creators.ts";
-import { CREATOR_ACTIVE_DAYS_SQL, CREATOR_QUALIFIES_SQL } from "./creator-sql.ts";
+import { CREATOR_ACTIVE_DAYS_SQL } from "./creator-sql.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import type { EndUserCredits } from "./credits.ts";
 import { CREATOR_PLATFORM_NAMES, creatorProfile, videoAccount, type CreatorPlatform, type CreatorProfile, type VideoAuthorCheck } from "../shared/creators.ts";
@@ -31,6 +31,7 @@ export async function creatorCodeTaken(sql: Sql | Db, code: string, user: string
 const badCode = () => new ApiError(400, "bad_code", "Choose 3 to 20 letters and digits, without a reserved name.");
 const codeTaken = () => new ApiError(409, "code_taken", "That code is taken. Choose another.");
 const videoUsed = () => new ApiError(409, "video_used", "That video has already been added. Add a new one.");
+const notOpen = () => new ApiError(403, "not_eligible", "Creator accounts aren't open yet.");
 const creatorState = () => new ApiError(409, "creator_state", "That action is not available for this creator's current status.");
 const profileTaken = (profile: Pick<CreatorProfile, "platform" | "handle">) => new ApiError(409, "profile_taken",
   `Someone else already claimed @${profile.handle} on ${CREATOR_PLATFORM_NAMES[profile.platform]}. Use Get help if it's yours.`);
@@ -97,10 +98,7 @@ export class Creators {
   }
   private link(path = "/creators") { return new URL(path, this.options.notices?.publicUrl ?? "http://localhost").toString(); }
   async checkCode(user: string, input: string): Promise<{ code: string; available: boolean; reason: "bad_code" | "taken" | null; suggestion: string | null }> {
-    if (!this.covered(user)) {
-      limitHit("creator_eligibility", null, user, CREATORS.minActiveDays);
-      throw new ApiError(403, "not_eligible", `Publish a bot and use camelBot on ${CREATORS.minActiveDays} days to apply.`);
-    }
+    if (!this.covered(user)) throw notOpen();
     const code = creatorCode(input), { db } = this.options;
     if (!validCreatorCode(code)) return { code, available: false, reason: "bad_code", suggestion: null };
     if (!await creatorCodeTaken(db, code, user)) return { code, available: true, reason: null, suggestion: null };
@@ -156,13 +154,11 @@ export class Creators {
     try {
       application = await transaction(this.options.db, async sql => {
         await lockCreditCodes(sql);
-        const { rows: [account] } = await sql.query(`select name, ${CREATOR_QUALIFIES_SQL} as qualifies from users where id = $1 for no key update`, [user]);
+        const { rows: [account] } = await sql.query("select name from users where id = $1 for no key update", [user]);
         const { rows: [row] } = await sql.query("select status from creators where user_id = $1 for update", [user]);
         if (row?.status === "removed") throw new ApiError(403, "creator_removed", "Your creator account was removed. Use Get help to contact the team.");
-        if (!this.covered(user) || !account || (!row && !account.qualifies)) {
-          limitHit("creator_eligibility", null, user, CREATORS.minActiveDays);
-          throw new ApiError(403, "not_eligible", `Publish a bot and use camelBot on ${CREATORS.minActiveDays} days to apply.`);
-        }
+        // A soft limit: the offer waits for CREATOR_QUALIFIES_SQL, but anyone the team sends to /creators can apply.
+        if (!this.covered(user) || !account) throw notOpen();
         if (row && row.status !== "declined" && row.status !== "pending") throw new ApiError(409, "already_applied", "You already have a creator application.");
         const social = profiles[0].url, code = creatorCode(input.code);
         if ((await sql.query("select 1 from creator_videos where url_key=$1", [creatorVideoKey(video)])).rowCount) throw videoUsed();

@@ -8,6 +8,8 @@ The code is `src/app/creators.ts`, the numbers and DMs `src/shared/creators.ts`.
 
 1. **The offer.** Someone with a published bot and at least 3 active days (`user_days`: their first day and two returns)
    sees it. On 2026-11-02, 444 people qualified and about 25% of a sign-up week got there, so about 200 more a week.
+   This is a soft limit (founder, 2026-11-03): it decides only who is shown the links. `/creators` takes an application
+   from anyone signed in, so the team can send a new person who asks straight there, and review decides as for anyone.
 2. **Applying.** `/creators` asks for 1 to 3 social profiles (platform and handle or link), a link to one video already posted, a code and an
    agreement to say the video is sponsored. There is no follower minimum. While pending, they can edit or withdraw
    the application. Edits keep its place in the queue and do not send another team email.
@@ -75,7 +77,7 @@ link becomes the code's. The old link still works.
 
 | Limit | Value | Why this number |
 |---|---|---|
-| Who sees the offer | 3 active days and a published bot | Founder's "come back more than once". 444 people on 2026-11-02 |
+| Who sees the offer | 3 active days and a published bot | Founder's "come back more than once". 444 people on 2026-11-02. Soft: anyone can apply at `/creators` |
 | Creator free AI | $5 a day for camel-builder, $5 for each bot | 5× is felt at once and rarely reached. With $50 and $5 limits, the heaviest person in 14 days used $39 in all ($2.80 a day) |
 | Each new video (`weekDays`) | 7 days | One new video a week keeps the higher limits; videos do not stack |
 | Ending DM (`endingNoticeDays`) | 2 days before | Time to post the next video |
@@ -92,7 +94,8 @@ month: it is the number to compare.
 
 ## Where people see it
 
-Only people who qualify see any of it, and nothing here adds a step for anyone else.
+Only people who qualify are shown any of it, and nothing here adds a step for anyone else. Someone who doesn't qualify yet
+and opens `/creators` gets the same page and form.
 
 - A card on `/free-credits`, after the invite. It also shows a creator their code and date.
 - One line in the paywall, in place of "your bots can earn credits". The paywall opens when someone runs out, which is
@@ -116,7 +119,7 @@ count anything of value. So the form asks them to agree to say the video is spon
 
 | `status` | `active_until` | What `/api/creators/me` says |
 |---|---|---|
-| no row, not qualified | | `locked` |
+| no row, not qualified | | `locked`: nothing links to the page, but it takes an application |
 | no row, qualified | | `offer` |
 | `pending` | null | `pending`: can edit profiles or withdraw to free them |
 | `declined` | null | `declined`: keeps profile claims; can apply again, with `declineReason` |

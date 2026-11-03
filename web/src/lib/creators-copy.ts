@@ -11,7 +11,6 @@ const EVERYONE = Math.round(creditsOfCostUsd(1));
 export const CREATOR_WORDS = {
   loadFailed: "Couldn't load this page. Refresh to try again.",
   closed: "Creator accounts aren't open yet.",
-  locked: "Creator accounts open up after you've used camelBot for a few days and published a bot.",
   removed: { title: "Your creator account has ended", line: "Use Get help if that looks wrong." },
   offer: {
     title: "Post videos, get 5× the free AI",
@@ -72,7 +71,7 @@ export const CREATOR_WORDS = {
       no_disclosure: "Please agree to say your videos are sponsored.",
       video_used: "That video is already in. Post a new one.",
       already_applied: "We already have your application. Refresh to see it.",
-      not_eligible: "Creator accounts open up after you've used camelBot for a few days and published a bot.",
+      not_eligible: "Creator accounts aren't open yet.",
       creator_removed: "Your creator account has ended. Use Get help if that looks wrong.",
       rate_limited: "Too many tries. Wait a minute and try again.",
     } as Record<string, string>,
