@@ -20,7 +20,7 @@ scripts/sprite-test --status          # who holds which sprite, and the commit e
 The pool is `bots-pool-1..8`. Each sprite keeps Node 22, Postgres (1000 connections, durability off, as CI), node_modules
 and the v8-exec build between runs; a sleeping sprite costs nothing. A run leases its sprites through the
 `rt-coordinator` sprite (shared with camelRun's pool), sends only the committed tree at the ref (never `.env.local` or
-ignored files) with rsync, skipped when the sprite already has the commit, and runs the command detached with
+ignored files) with rsync (a check of half a second when the sprite already has it), and runs the command detached with
 `TEST_DATABASE_URL` set, so the Postgres tests run. A full suite takes about 3.5 minutes and runs as many tests as CI.
 How it works, the settings and the exit codes: the header of `scripts/sprite-test`.
 
