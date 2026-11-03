@@ -135,6 +135,26 @@ Words:
 
 After Add camelBot, Discord's screen opens in a new tab; the dialog checks again when the page gets focus back.
 
+## Counts
+
+Whether people use it, what the question and the picker lead to, and what it catches, by UTC day
+(`test_server_counts`, src/app/test-server-counts.ts: a kind, who ran the test, the owner's and bot's ids, how many;
+never a server's, channel's or role's name). Read with `scripts/ops.ts test-servers`, the ops connector's
+`test_servers` and the dashboard's Usage tab (**Test channels**), outside the team unless asked.
+
+- `run_*`: each test run (an agent turn's end isn't another), by the person or camel-builder: on a copy, picked or
+  worked out; on the made-up server with no copy tried; or on it because a copy failed (the app gone, Discord didn't
+  answer, the person no longer manages the server).
+- `caught_*`: in a run on a copy, a plain-text #name the server doesn't have, one it has (so `<#id>` would link it),
+  and a role change refused because the role is at or above the bot's.
+- `read_test_server`, and the card: shown, a server, Another server (and after it, a new server copied), Lots of
+  servers, Not now.
+- `picker_*`: the web picker opened, a server or the made-up server picked, Add camelBot clicked.
+
+The ops tools add, beside each kind's counts, how many different owners and bots, and how many different people
+tested themselves on a copy, on the made-up server or at all (by day and over the window, since people can't be added
+up across days).
+
 ## Not in this version
 
 - Channel permission overwrites for Alex and Sam (they get @everyone's server-wide permissions).

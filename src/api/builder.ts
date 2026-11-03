@@ -14,6 +14,7 @@ import type { BotManifest } from "../types.ts";
 import { unknownBotReason } from "../shared/card-answers.ts";
 import { maskSecrets } from "../shared/secrets.ts";
 import { noServerHelp } from "../shared/no-server.ts";
+import type { TestServerCounter, TestServerKind } from "../app/test-server-counts.ts";
 import { CamelRun } from "../app/camelrun.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
@@ -203,6 +204,8 @@ export interface BuilderConfig {
    * asks the person which server a bot is for. Absent, `testServer` is left out and the test channel is the made-up server.
    */
   serverCopies?: ServerCopies;
+  /** Test channels' counts (src/app/test-server-counts.ts): read_test_server, and pick_test_server's card and answers. Absent, nothing is counted. */
+  testServers?: TestServerCounter;
 }
 
 /**
@@ -2508,21 +2511,41 @@ export class Builder {
       console.error(JSON.stringify({ type: "builder_test_server_failed", bot: found.id, error: error instanceof Error ? error.message : String(error) }));
       return [];
     })).slice(0, 3);
-    const answer = await context.ask<{ server?: unknown }>(pickServerMessage(), pickServerForm(known));
-    if (!answer) return { done: false, reason: "Not now: the person chose not to say. Write it in NOTES.md, and don't ask again unless they do." };
-    if (answer.server === MANY_SERVERS) return { done: true, bot: found, audience: "many", next: "The bot is for many servers: each server's staff pick its channels and roles (a setup command); name none in code. Write in NOTES.md that it's for many servers, so no one asks again." };
+    const count = (kind: TestServerKind) => this.config.testServers?.add(kind, { owner, bot: found.id, actor: "" });
+    let answer: { server?: unknown } | undefined;
+    try { answer = await context.ask<{ server?: unknown }>(pickServerMessage(), pickServerForm(known)); }
+    catch (error) {
+      if (error instanceof InputRequired) count("card_shown");
+      throw error;
+    }
+    if (!answer) {
+      count("card_not_now");
+      return { done: false, reason: "Not now: the person chose not to say. Write it in NOTES.md, and don't ask again unless they do." };
+    }
+    if (answer.server === MANY_SERVERS) {
+      count("card_many");
+      return { done: true, bot: found, audience: "many", next: "The bot is for many servers: each server's staff pick its channels and roles (a setup command); name none in code. Write in NOTES.md that it's for many servers, so no one asks again." };
+    }
     if (answer.server === ANOTHER_SERVER) {
+      // Keep the copy from when they answered: this call runs again after the web picker.
+      const before = await this.once(context, caller, "pick_test_server", async () => {
+        count("card_another");
+        const source = await copies.source(owner, found.id);
+        return { guild: source.kind === "copy" ? source.guild : null };
+      }, async kept => kept);
       const url = new URL("/", this.config.publicUrl);
       url.searchParams.set("copyServer", found.id);
       const accepted = await context.requireUrl(url.toString(), "Pick the server your test channel should copy");
       if (!accepted) return { done: false, reason: "The person chose not to pick one now" };
       const source = await copies.source(owner, found.id);
+      if (source.kind === "copy" && source.guild !== before.guild) count("card_another_picked");
       return { done: true, bot: found, testServer: testServerOf(source), ...(source.kind === "made-up" ? { next: "They didn't pick one: the test channel still uses the made-up server." } : {}) };
     }
     // Only a server the card offered: any other id would copy a server that isn't theirs.
     const guild = answer.server;
     if (typeof guild !== "string" || !known.some(server => server.guild === guild)) return { done: false, reason: "Their answer wasn't one of the servers. Ask again only if they ask." };
     return this.once(context, caller, "pick_test_server", async () => {
+      count("card_server");
       try { return testServerOf(await copies.choose(owner, found.id, guild)); }
       catch (error) { throw error instanceof ApiError ? new Error(error.message) : error; }
     }, async kept => ({ done: true, bot: found, testServer: kept }));
@@ -2898,6 +2921,7 @@ export class Builder {
         execute: async (args, context) => {
           const actor = await this.actor(context.identity);
           const found = await this.actorBot(actor, args.bot);
+          this.config.testServers?.add("read_test_server", { owner: actor.owner, bot: found.id, actor: "" });
           const { source, copy } = await this.config.serverCopies?.read(actor.owner, found.id)
             ?? { source: { kind: "made-up", chosen: false } as const, copy: null };
           const testServer = testServerOf(source);

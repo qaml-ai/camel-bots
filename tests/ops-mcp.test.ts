@@ -11,6 +11,7 @@ import { lastSeenDue } from "../src/api/auth.ts";
 import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { FetchHosts } from "../src/ops/fetch-hosts.ts";
 import { OPS_TOOL_NAMES } from "../src/ops/mcp.ts";
+import { TEST_SERVER_KINDS } from "../src/app/test-server-counts.ts";
 import { DM_KINDS } from "../src/discord/dm-counts.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -176,6 +177,17 @@ await db.query(`insert into bot_journey_accounts (user_id, account_ref, signup_a
 await db.query(`insert into dm_counts (day, kind, count) values
   ((now() at time zone 'utc')::date, 'to_builder', 3), ((now() at time zone 'utc')::date, 'to_bot_target', 1), ((now() at time zone 'utc')::date, 'skipped', 1),
   ((now() at time zone 'utc')::date - 2, 'bot_reply', 4), ((now() at time zone 'utc')::date - 40, 'heard', 2)`);
+
+// Test-server counts include repeated people across days and kinds, plus the team's account.
+await db.query(`insert into test_server_counts (day, kind, actor, owner, bot, n) values
+  ((now() at time zone 'utc')::date - 2, 'run_copy_auto', 'person', $1, 'copy-bot', 2),
+  ((now() at time zone 'utc')::date - 2, 'run_copy_auto', 'builder', $1, 'copy-bot', 3),
+  ((now() at time zone 'utc')::date, 'run_copy_auto', 'person', $1, 'copy-bot', 1),
+  ((now() at time zone 'utc')::date, 'run_copy_picked', 'person', $1, 'copy-bot', 4),
+  ((now() at time zone 'utc')::date, 'run_made_up', 'person', $1, 'copy-bot', 2),
+  ((now() at time zone 'utc')::date, 'picker_opened', '', 'picker-only', 'picker-bot', 6),
+  ((now() at time zone 'utc')::date, 'run_copy_auto', 'person', $2, 'team-copy-bot', 9),
+  ((now() at time zone 'utc')::date - 40, 'run_failed', 'person', $1, 'copy-bot', 7)`, [EVE.id, MIGUEL.id]);
 
 // The front door (src/api/front-door.ts): views and sign-ins by UTC day and how the visit came, counts only.
 await db.query(`insert into front_door_days (day, event, source, count) values
@@ -523,7 +535,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     ["used_by_others", {}], ["used_by_others", { days: 30 }], ["first_users", {}], ["template_starts", {}], ["template_starts", { days: 7, team: "true" }],
     ["spend", {}], ["spend", { days: 7 }], ["spend", { days: 90, team: "true" }],
     ["blockers", {}], ["blockers", { days: 1 }], ["blockers", { days: 14 }], ["blockers", { days: 14, parts: "days" }],
-    ["dms", {}], ["dms", { days: 365 }], ["front_door_daily", {}], ["front_door_daily", { days: 1 }],
+    ["dms", {}], ["dms", { days: 365 }], ["test_servers", {}], ["test_servers", { days: 1, team: "true" }], ["front_door_daily", {}], ["front_door_daily", { days: 1 }],
     ["triage", {}], ["triage_problem", { key: "bot_failures:handler" }], ["triage_problem", { key: "feature:dark-mode" }], ["triage_problem", { key: "#42" }],
   ];
   for (const [name, args] of asked) {
@@ -538,7 +550,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     "/api/ops/findings?days=31", "/api/ops/signups_daily?days=ten", "/api/ops/events_hourly?hours=1.5", "/api/ops/daily?days=366", "/api/ops/daily?days=0",
     "/api/ops/reports?days=0", "/api/ops/errors?hours=721", "/api/ops/cohorts?weeks=13", "/api/ops/cohorts?weeks=0",
     "/api/ops/actives?days=91", "/api/ops/actives?days=0", "/api/ops/bot_cohorts?weeks=13", "/api/ops/bot_cohorts?weeks=0", "/api/ops/used_by_others?days=91", "/api/ops/used_by_others?days=0", "/api/ops/spend?days=91", "/api/ops/spend?team=1",
-    "/api/ops/dms?days=366", "/api/ops/dms?days=0", "/api/ops/front_door_daily?days=366", "/api/ops/front_door_daily?days=0",
+    "/api/ops/dms?days=366", "/api/ops/dms?days=0", "/api/ops/test_servers?days=366", "/api/ops/test_servers?days=0", "/api/ops/front_door_daily?days=366", "/api/ops/front_door_daily?days=0",
     "/api/ops/blockers?days=15", "/api/ops/blockers?days=0", "/api/ops/blockers?parts=people", "/api/ops/triage_problem", "/api/ops/triage_problem?key="]) {
     const response = await page(bad, miguel);
     assert.equal(response.status, 400, bad);
@@ -1087,4 +1099,40 @@ test("fetch_hosts MCP and ops API show only outside accounts, counts and domains
   assert.deepEqual(await api.json(), result.structuredContent);
   const invalid = await call(login.tokens.access_token, "fetch_hosts", { days: 31 });
   assert.equal(invalid.isError, true);
+});
+
+test("test_servers: its schema, every kind, daily counts, distinct people and the optional team", async () => {
+  const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
+  const { tools } = JSON.parse((await rpc("/ops/mcp", access_token, "tools/list")).text).result;
+  const tool = tools.find((entry: any) => entry.name === "test_servers");
+  assert.equal(tool.title, "Test channels that copy a server");
+  assert.deepEqual(tool.inputSchema.properties.days, { type: "integer", minimum: 1, maximum: 365, default: 30, description: "How many UTC days, today's included (1 to 365; 30 by default)" });
+  assert.deepEqual(tool.inputSchema.properties.team, {
+    // As template_starts' team: the schema keeps no default past the string's transform (false when left out, below).
+    anyOf: [{ type: "boolean" }, { type: "string", enum: ["true", "false"] }], description: "Include the team's accounts",
+  });
+  for (const [kind, what] of Object.entries(TEST_SERVER_KINDS)) assert.ok(tool.description.includes(`${kind} (${what})`), kind);
+  const count = (n: number, person: number, builder: number, owners = 1, bots = 1) => ({ n, person, builder, owners, bots });
+  const month = (await call(access_token, "test_servers")).structuredContent;
+  assert.deepEqual(month, {
+    rows: [
+      { day: dayAgo(2), kind: "run_copy_auto", ...count(5, 2, 3) },
+      { day: dayAgo(0), kind: "picker_opened", ...count(6, 0, 0) },
+      { day: dayAgo(0), kind: "run_copy_auto", ...count(1, 1, 0) },
+      { day: dayAgo(0), kind: "run_copy_picked", ...count(4, 4, 0) },
+      { day: dayAgo(0), kind: "run_made_up", ...count(2, 2, 0) },
+    ],
+    totals: { picker_opened: count(6, 0, 0), run_copy_auto: count(6, 3, 3), run_copy_picked: count(4, 4, 0), run_made_up: count(2, 2, 0) },
+    people: { rows: [{ day: dayAgo(2), on_copy: 1, on_made_up: 0, ran: 1 }, { day: dayAgo(0), on_copy: 1, on_made_up: 1, ran: 1 }], totals: { on_copy: 1, on_made_up: 1, ran: 1 } },
+  });
+  const team = (await call(access_token, "test_servers", { team: true })).structuredContent;
+  assert.deepEqual(team.totals.run_copy_auto, count(15, 12, 3, 2, 2));
+  assert.deepEqual(team.people.totals, { on_copy: 2, on_made_up: 1, ran: 2 });
+  assert.deepEqual((await call(access_token, "test_servers", { team: "true" })).structuredContent, team);
+  for (const team of [false, "false"]) assert.deepEqual((await call(access_token, "test_servers", { team })).structuredContent, month);
+  const today = (await call(access_token, "test_servers", { days: 1 })).structuredContent;
+  assert.equal(today.people.rows.length, 1);
+  assert.deepEqual(today.totals.run_copy_auto, count(1, 1, 0));
+  assert.equal((await call(access_token, "test_servers", { days: 60 })).structuredContent.totals.run_failed.n, 7);
+  for (const days of [0, 366]) assert.equal((await call(access_token, "test_servers", { days })).isError, true);
 });

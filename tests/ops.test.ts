@@ -18,6 +18,8 @@ import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns, USAGE_SQL } from "../src/ops/queries.ts";
 import { CHECK_CLASS, camelRunBusy, camelRunSpend, classOf, detect, digest, fixFor, guilds, hiddenChannels, notify, reach, reconcile, refreshExternal, sendDigest, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
+import { TEST_SERVER_KINDS } from "../src/app/test-server-counts.ts";
+import { OPS_MCP_USERS } from "../src/ops/mcp.ts";
 import { DM_KINDS, MADE_WITH_GATE_SQL, MADE_WITH_LINE } from "../src/discord/index.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { channelVisibility } from "../src/discord/visibility.ts";
@@ -1328,5 +1330,87 @@ test("dms: DMs with camelBot by UTC day and kind, with their totals and what eac
   assert.deepEqual([cells(day(20))[column("heard")], cells(day(0))[column("to_builder")], cells(day(0))[column("skipped")], cells(day(0))[column("heard")]], ["7", "2", "1", "0"]);
   assert.deepEqual([cells("total")[column("bot_reply")], cells("total")[column("heard")]], ["5", "7"]);
   assert.ok(printed.some(line => line.trim() === `skipped        ${DM_KINDS.skipped}`), printed.join("\n"));
+  assert.ok(!printed.join("\n").includes(TOKEN), "never the token");
+});
+
+test("test-servers: daily and window counts, distinct people, team inclusion and the CLI", async () => {
+  await db.query(`insert into test_server_counts (day, kind, actor, owner, bot, n) values
+    ((now() at time zone 'utc')::date - 2, 'run_copy_auto', 'person', 'copy-ana', 'welcome', 2),
+    ((now() at time zone 'utc')::date - 2, 'run_copy_auto', 'person', 'copy-ana', 'roles', 3),
+    ((now() at time zone 'utc')::date - 2, 'run_copy_auto', 'builder', 'copy-ana', 'welcome', 4),
+    ((now() at time zone 'utc')::date - 2, 'run_made_up', 'person', 'copy-ana', 'welcome', 1),
+    ((now() at time zone 'utc')::date, 'run_copy_auto', 'person', 'copy-ana', 'welcome', 5),
+    ((now() at time zone 'utc')::date, 'run_copy_auto', 'person', 'copy-ben', 'other', 7),
+    ((now() at time zone 'utc')::date, 'run_copy_picked', 'person', 'copy-ana', 'roles', 2),
+    ((now() at time zone 'utc')::date, 'run_failed', 'person', 'copy-ben', 'other', 3),
+    ((now() at time zone 'utc')::date, 'run_gone', 'person', 'copy-ana', 'welcome', 1),
+    ((now() at time zone 'utc')::date, 'run_not_manager', 'person', 'copy-ben', 'other', 1),
+    ((now() at time zone 'utc')::date, 'run_made_up', 'builder', 'builder-only', 'builder-bot', 9),
+    ((now() at time zone 'utc')::date, 'caught_missing_channel', 'builder', 'copy-ana', 'welcome', 8),
+    ((now() at time zone 'utc')::date, 'picker_opened', '', 'picker-only', 'untested', 6),
+    ((now() at time zone 'utc')::date, 'future_kind', '', 'picker-only', 'untested', 10),
+    ((now() at time zone 'utc')::date - 30, 'run_copy_auto', 'person', 'old-owner', 'old-bot', 11),
+    ((now() at time zone 'utc')::date, 'run_copy_auto', 'person', $1, 'team-bot', 100),
+    ((now() at time zone 'utc')::date, 'run_copy_auto', 'person', 'pw_copy_test', 'pw-bot', 200)`, [OPS_MCP_USERS[0]]);
+  const day = (back: number) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10);
+  const count = (n: number, person: number, builder: number, owners = 1, bots = 1) => ({ n, person, builder, owners, bots });
+  const body = await (await ops("test-servers")).json();
+  assert.equal(body.days, 30);
+  assert.equal(body.team, false);
+  assert.deepEqual(body.kinds, TEST_SERVER_KINDS);
+  assert.deepEqual(body.rows, [
+    { day: day(2), kind: "run_copy_auto", ...count(9, 5, 4, 1, 2) },
+    { day: day(2), kind: "run_made_up", ...count(1, 1, 0) },
+    { day: day(0), kind: "caught_missing_channel", ...count(8, 0, 8) },
+    { day: day(0), kind: "future_kind", ...count(10, 0, 0) },
+    { day: day(0), kind: "picker_opened", ...count(6, 0, 0) },
+    { day: day(0), kind: "run_copy_auto", ...count(12, 12, 0, 2, 2) },
+    { day: day(0), kind: "run_copy_picked", ...count(2, 2, 0) },
+    { day: day(0), kind: "run_failed", ...count(3, 3, 0) },
+    { day: day(0), kind: "run_gone", ...count(1, 1, 0) },
+    { day: day(0), kind: "run_made_up", ...count(9, 0, 9) },
+    { day: day(0), kind: "run_not_manager", ...count(1, 1, 0) },
+  ]);
+  assert.deepEqual(body.totals, {
+    run_copy_auto: count(21, 17, 4, 2, 3), run_copy_picked: count(2, 2, 0), run_made_up: count(10, 1, 9, 2, 2),
+    run_failed: count(3, 3, 0), run_gone: count(1, 1, 0), run_not_manager: count(1, 1, 0),
+    caught_missing_channel: count(8, 0, 8), picker_opened: count(6, 0, 0), future_kind: count(10, 0, 0),
+  });
+  assert.deepEqual(body.people, {
+    rows: [{ day: day(2), on_copy: 1, on_made_up: 1, ran: 1 }, { day: day(0), on_copy: 2, on_made_up: 2, ran: 2 }],
+    totals: { on_copy: 2, on_made_up: 2, ran: 2 },
+  });
+  const team = await (await ops("test-servers?team=true")).json();
+  assert.equal(team.team, true);
+  assert.deepEqual(team.totals.run_copy_auto, count(321, 317, 4, 4, 5));
+  assert.deepEqual(team.people.totals, { on_copy: 4, on_made_up: 2, ran: 4 });
+  assert.deepEqual(await (await ops("test-servers?team=false")).json(), body);
+  const today = await (await ops("test-servers?days=1")).json();
+  assert.deepEqual(today.totals.run_copy_auto, count(12, 12, 0, 2, 2));
+  assert.equal(today.people.rows.length, 1);
+  assert.equal((await (await ops("test-servers?days=31")).json()).totals.run_copy_auto.n, 32);
+  assert.deepEqual(await Promise.all(["9999", "-3", "ten"].map(async days => (await (await ops(`test-servers?days=${days}`)).json()).days)), [365, 1, 30]);
+
+  const cliHome = tempDir();
+  mkdirSync(join(cliHome, ".config", "camel-bots"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(cliHome, ".config", "camel-bots", "ops-token"), `${TOKEN}\n`, { mode: 0o600 });
+  const script = fileURLToPath(new URL("../scripts/ops.ts", import.meta.url));
+  const cli = async (...args: string[]) => (await promisify(execFile)(process.execPath, ["--experimental-strip-types", "--disable-warning=ExperimentalWarning", script, "test-servers", ...args], {
+    env: { ...process.env, HOME: cliHome, OPS_URL: node.url },
+  })).stdout;
+  assert.deepEqual(JSON.parse(await cli("--json")), body);
+  assert.deepEqual(JSON.parse(await cli("--team", "--json")), team);
+  assert.deepEqual(JSON.parse(await cli("--days", "1", "--json")), today);
+  const printed = (await cli()).split("\n");
+  const header = printed.find(line => line.trim().startsWith("day "))!.trim().split(/\s+/);
+  assert.deepEqual(header, ["day", ...Object.keys(TEST_SERVER_KINDS).filter(kind => body.totals[kind]), "future_kind"]);
+  const cells = (first: string) => printed.find(line => line.trim().startsWith(first))!.trim().split(/\s+/);
+  assert.equal(cells(day(2))[header.indexOf("run_copy_auto")], "9");
+  assert.equal(cells(day(2))[header.indexOf("picker_opened")], "0");
+  assert.equal(cells("total")[header.indexOf("run_copy_auto")], "21");
+  assert.ok(printed.some(line => /^kind\s+n\s+person\s+builder\s+owners\s+bots$/.test(line.trim())));
+  assert.ok(printed.some(line => /^day\s+on a copy\s+made-up\s+ran$/.test(line.trim())));
+  assert.ok(printed.some(line => /^all 30 days\s+2\s+2\s+2$/.test(line.trim())), "distinct people over the window");
+  for (const [kind, what] of Object.entries(TEST_SERVER_KINDS)) assert.ok(printed.includes(`  ${kind}  ${what}`));
   assert.ok(!printed.join("\n").includes(TOKEN), "never the token");
 });

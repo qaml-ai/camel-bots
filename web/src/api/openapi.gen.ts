@@ -404,7 +404,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, test_servers, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -1019,6 +1019,23 @@ export interface paths {
         /** Pick the server the test channel copies, or the made-up server (guild null). What earlier tests made of the old one goes; the test data stays. 403 not_a_manager for a server the person doesn't manage; 409 not_added (with addUrl) while the bot's app isn't in it */
         put: operations["putApiBotsBy_idPreviewServer"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/preview/server/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record the owner's test-server picker opening or Add bot click; 204 even when counting is off; 429 past ten events per person per minute */
+        post: operations["postApiBotsBy_idPreviewServerEvents"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2470,6 +2487,13 @@ export interface components {
             madeUpChosen: boolean;
             /** @description The servers the person manages, as Discord says now */
             choices: components["schemas"]["CopyChoice"][];
+        };
+        PreviewServerEvent: {
+            /**
+             * @description The test channel's server picker opened, or its Add bot link was clicked
+             * @enum {string}
+             */
+            kind: "picker_opened" | "picker_add_clicked";
         };
         SetPreviewServer: {
             /** @description null: the made-up server */
@@ -3996,7 +4020,7 @@ export interface operations {
     getApiOpsBy_tool: {
         parameters: {
             query?: {
-                /** @description signups_daily and daily: 1 to 365 (90 by default); dms and front_door_daily: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default) */
+                /** @description signups_daily and daily: 1 to 365 (90 by default); dms, test_servers and front_door_daily: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default) */
                 days?: string;
                 /** @description events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default) */
                 hours?: string;
@@ -4008,7 +4032,7 @@ export interface operations {
                 category?: string;
                 /** @description bot_insights: review, only bots that need a look */
                 risk?: string;
-                /** @description spend: true to count the team's accounts in with everyone's and list them (false by default) */
+                /** @description spend and test_servers: true to include the team's accounts (false by default); spend also lists them */
                 team?: string;
             };
             header?: never;
@@ -5681,6 +5705,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PreviewServer"];
                 };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idPreviewServerEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewServerEvent"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error */
             default: {

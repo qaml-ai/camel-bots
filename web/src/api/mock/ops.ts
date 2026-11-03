@@ -5,7 +5,7 @@ import type { Api } from "../contract";
 import {
   ApiError, type OpsActiveDay, type OpsBlocker, type OpsBlockerDay, type OpsBlockers, type OpsBot, type OpsBotCohort, type OpsBotInsight, type OpsBotInsights, type OpsCohort, type OpsDay,
   type OpsFailingBot, type OpsFinding,
-  type OpsHealth, type OpsHour, type OpsMoney, type OpsMoneyDay, type OpsRange, type OpsReport, type OpsServer, type OpsSignup, type OpsSpend, type OpsSpendDay, type OpsUser,
+  type OpsHealth, type OpsHour, type OpsMoney, type OpsMoneyDay, type OpsRange, type OpsReport, type OpsServer, type OpsSignup, type OpsSpend, type OpsSpendDay, type OpsTestServers, type OpsUser,
 } from "../types";
 import { triageOf, triageProblemOf } from "./ops-triage";
 
@@ -26,7 +26,7 @@ const fresh = opsMode === "fresh";
 const busy = opsMode === "busy";
 /** Nothing sold yet: paid credits not launched. */
 const unsold = opsMode === "unsold" || opsMode === "fresh";
-/** `old`: a server from before the newest tools (cohorts, spend, reports, blockers, triage, actives, bot_cohorts, money): they answer 404, as a half-done deploy's would. */
+/** `old`: a server from before the newest tools (cohorts, spend, reports, blockers, triage, actives, bot_cohorts, money, test_servers): they answer 404, as a half-done deploy's would. */
 const old = opsMode === "old";
 
 const HOUR = 3_600_000;
@@ -896,6 +896,80 @@ let data: OpsData | null = null;
 const rows = () => (data ??= build(Date.now()));
 let ledger: SpendLedger | null = null;
 
+/**
+ * Test channels that copy a server (`test_servers`) over the last `days` UTC days (30 at most): people trying their
+ * bots in a copy, a few more each day, about a third of those who test themselves; most copies worked out from the one
+ * server a bot is in; a failed copy now and then; and camel-builder's question and the web picker a few times a day.
+ * Over a window, owners and bots are fewer than the days' added up, as the same people come back.
+ */
+function testServersOf(days: number, now: number): OpsTestServers {
+  const random = seeded(650);
+  const today = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
+  const span = 30;
+  type Count = OpsTestServers["totals"][string];
+  const counts: Array<{ day: string; kind: string } & Count> = [];
+  const people: OpsTestServers["people"]["rows"] = [];
+  const round = (value: number) => Math.max(0, Math.round(value));
+  for (let index = 0; index < span; index++) {
+    const day = new Date(today - (span - 1 - index) * DAY).toISOString().slice(0, 10);
+    // Today is still going: about half a day's.
+    const part = index === span - 1 ? 0.5 : 1;
+    const ran = round((24 + random() * 10 + index * 0.35) * part);
+    const onCopy = round(ran * (0.2 + index * 0.006 + random() * 0.06));
+    const onMadeUp = round(ran - onCopy + ran * 0.04);
+    people.push({ day, on_copy: onCopy, on_made_up: onMadeUp, ran });
+    const add = (kind: string, person: number, builder: number, owners: number, bots = owners) => {
+      const n = round(person) + round(builder);
+      if (n) counts.push({ day, kind, n, person: round(person), builder: round(builder), owners: Math.max(1, round(Math.min(owners, n))), bots: Math.max(1, round(Math.min(bots, n))) });
+    };
+    const pickedShare = 0.24 + random() * 0.08;
+    add("run_copy_picked", onCopy * 4 * pickedShare, onCopy * 9 * pickedShare, onCopy * pickedShare * 1.2, onCopy * pickedShare * 1.4);
+    add("run_copy_auto", onCopy * 4 * (1 - pickedShare), onCopy * 9 * (1 - pickedShare), onCopy * (1 - pickedShare), onCopy * (1 - pickedShare) * 1.3);
+    add("run_made_up", onMadeUp * 3.6, onMadeUp * 8, onMadeUp, onMadeUp * 1.2);
+    add("run_gone", random() < 0.55 ? 1 + random() * 2 : 0, random() < 0.4 ? 1 + random() * 3 : 0, 1);
+    add("run_failed", random() < 0.3 ? 1 : 0, random() < 0.25 ? 1 + random() * 2 : 0, 1);
+    add("run_not_manager", random() < 0.2 ? 1 : 0, random() < 0.15 ? 2 : 0, 1);
+    add("caught_missing_channel", onCopy * 0.3 * random(), onCopy * 0.9 * random(), onCopy * 0.2, onCopy * 0.25);
+    add("caught_plain_channel", onCopy * 0.4 * random(), onCopy * 1.4 * random(), onCopy * 0.3, onCopy * 0.35);
+    add("caught_role_refused", onCopy * 0.2 * random(), onCopy * 0.5 * random(), onCopy * 0.12, onCopy * 0.14);
+    add("read_test_server", 0, onCopy * (1.6 + random()), onCopy * 0.8, onCopy);
+    const shown = round((3 + random() * 4 + index * 0.08) * part);
+    const server = round(shown * (0.35 + random() * 0.15)), another = round(shown * 0.15 * random() * 2), many = round(shown * 0.18 * random() * 1.6);
+    const notNow = round(Math.min(shown - server - another - many, shown * 0.12 * random() * 2));
+    add("card_shown", 0, shown, shown);
+    add("card_server", 0, server, server);
+    add("card_another", 0, another, another);
+    add("card_another_picked", 0, another * (0.5 + random() * 0.3), another);
+    add("card_many", 0, many, many);
+    add("card_not_now", 0, notNow, notNow);
+    const opened = round((4 + random() * 4 + index * 0.1) * part);
+    add("picker_opened", 0, opened, opened * 0.85, opened * 0.9);
+    add("picker_server", 0, opened * (0.35 + random() * 0.15), opened * 0.35);
+    add("picker_made_up", 0, opened * 0.08 * random() * 2, 1);
+    add("picker_add_clicked", 0, opened * (0.2 + random() * 0.15), opened * 0.2);
+  }
+  const first = new Date(today - (days - 1) * DAY).toISOString().slice(0, 10);
+  const rows = counts.filter((row) => row.day >= first);
+  const shown = people.filter((row) => row.day >= first);
+  // Over a week about half the days' owners are different people; over a month about a third.
+  const repeat = days <= 7 ? 0.55 : 0.34;
+  const totals: OpsTestServers["totals"] = {};
+  for (const row of rows) {
+    const total = (totals[row.kind] ??= { n: 0, person: 0, builder: 0, owners: 0, bots: 0 });
+    total.n += row.n;
+    total.person += row.person;
+    total.builder += row.builder;
+    total.owners += row.owners;
+    total.bots += row.bots;
+  }
+  for (const total of Object.values(totals)) {
+    total.owners = Math.max(1, Math.min(total.n, Math.round(total.owners * repeat)));
+    total.bots = Math.max(1, Math.min(total.n, Math.round(total.bots * repeat * 1.1)));
+  }
+  const sum = (key: "on_copy" | "on_made_up" | "ran") => Math.round(shown.reduce((all, row) => all + row[key], 0) * repeat);
+  return { rows, totals, people: { rows: shown.filter((row) => row.ran), totals: { on_copy: sum("on_copy"), on_made_up: sum("on_made_up"), ran: sum("ran") } } };
+}
+
 export function mockOps(latency: () => Promise<unknown>, state?: MockState): Api["ops"] {
   const answer = async <T>(read: (from: OpsData) => T): Promise<T> => {
     await latency();
@@ -963,6 +1037,11 @@ export function mockOps(latency: () => Promise<unknown>, state?: MockState): Api
       const found = triageProblemOf(key, from, fresh, Date.now());
       if (!found) throw new ApiError(404, "not_found", `No triage problem or issue ${key}`);
       return found;
+    }),
+    testServers: (days) => answer(() => {
+      if (old) throw new ApiError(404, "not_found", "No test_servers");
+      if (fresh) return { rows: [], totals: {}, people: { rows: [], totals: { on_copy: 0, on_made_up: 0, ran: 0 } } };
+      return testServersOf(Math.min(30, days), Date.now());
     }),
     botInsights: (filter = {}) => answer((from) => {
       const rows = fresh

@@ -687,7 +687,10 @@ function loadState(params: URLSearchParams): MockState {
   return state;
 }
 
-/** How many times some calls were made in this page, for tests (`window.mockCalls`): Discord's (appGuilds), a bot's logs, and the list of bots. */
+/**
+ * How many times some calls were made in this page, for tests (`window.mockCalls`): Discord's (appGuilds), a bot's
+ * logs, the list of bots, and the server picker's events.
+ */
 export function countCall(name: string) {
   const calls = ((window as unknown as { mockCalls?: Record<string, number> }).mockCalls ??= {});
   calls[name] = (calls[name] ?? 0) + 1;

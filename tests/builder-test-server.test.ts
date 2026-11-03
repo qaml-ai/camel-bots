@@ -6,6 +6,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder, type BuilderConfig } from "../src/api/builder.ts";
 import { ApiError } from "../src/api/http.ts";
 import type { CopyChoice, CopySource, ServerCopies, ServerCopy } from "../src/app/server-copy.ts";
+import type { TestServerCounter } from "../src/app/test-server-counts.ts";
 import type { ChannelInfo, GuildRole } from "../src/types.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -94,12 +95,15 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
   const camelRun = await fakeCamelRun();
   const v8 = new V8Exec({ prespawn: 0 });
   const copies = new FakeCopies();
+  const counts: Parameters<TestServerCounter["add"]>[] = [];
+  const testServers: TestServerCounter = { add: (...args) => { counts.push(args); } };
   let current: ServerCopies | undefined = copies;
   let node: BotsNode | undefined;
   const toolServer = Builder.prototype.toolServer;
   Builder.prototype.toolServer = function () {
     const config = (this as unknown as { config: BuilderConfig }).config;
     Object.defineProperty(config, "serverCopies", { configurable: true, get: () => current });
+    config.testServers = testServers;
     return toolServer.call(this);
   };
   t.after(async () => {
@@ -158,8 +162,10 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
   const bot = made.body.id as string;
   const found = { id: bot, name: "cozy" };
   const read = async () => {
+    const before = counts.length;
     const result = await call("read_test_server", { bot });
     assert.equal(result.error, false, result.value);
+    assert.deepEqual(counts.slice(before), [["read_test_server", { owner: USERS.ana.id, bot, actor: "" }]]);
     return result.value;
   };
   const choose = (server: unknown) => ({ input_1: { action: "accept", content: { server } } } satisfies Record<string, Answer>);
@@ -284,7 +290,9 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
   });
 
   await t.test("pick_test_server asks the exact card, then chooses once per key", async () => {
+    counts.length = 0;
     const asked = await call("pick_test_server", { bot }, { key: "pick-one" });
+    assert.deepEqual(counts, [["card_shown", { owner: USERS.ana.id, bot, actor: "" }]]);
     const form = asked.asked.input_1.params;
     assert.equal(form.mode, "form");
     assert.equal(form.message, "Which server is this bot for?\n\nYour test channel will copy its channels and roles, so you can try the bot the way your members will see it.");
@@ -300,38 +308,51 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
     assert.deepEqual(picked.value, { done: true, bot: found, testServer: { copies: "Cozy Corner", guild: GUILD, chosen: true } });
     assert.deepEqual((await call("pick_test_server", { bot }, { key: "pick-one", answers: choose(GUILD) })).value, picked.value);
     assert.deepEqual(copies.calls.filter(entry => entry.method === "choose"), [{ method: "choose", owner: USERS.ana.id, bot, guild: GUILD }]);
+    assert.deepEqual(counts, ["card_shown", "card_server"].map(kind => [kind, { owner: USERS.ana.id, bot, actor: "" }]));
   });
 
   await t.test("Another server asks for the web picker, then reads its current source", async () => {
+    counts.length = 0;
     const asked = await call("pick_test_server", { bot }, { key: "pick-web", answers: choose("another") });
     assert.deepEqual({ mode: asked.asked.input_2.params.mode, url: asked.asked.input_2.params.url, message: asked.asked.input_2.params.message }, {
       mode: "url", url: `https://bots.example/?copyServer=${bot}`, message: "Pick the server your test channel should copy",
     });
+    assert.deepEqual(counts, [["card_another", { owner: USERS.ana.id, bot, actor: "" }]]);
     copies.sources.set(bot, { ...source, chosen: true, guild: "100000000000000003", name: "Server 2" });
     const accepted = { ...choose("another"), input_2: { action: "accept" } } satisfies Record<string, Answer>;
     assert.deepEqual((await call("pick_test_server", { bot }, { key: "pick-web", answers: accepted })).value, {
       done: true, bot: found, testServer: { copies: "Server 2", guild: "100000000000000003", chosen: true },
     });
+    assert.deepEqual(counts, ["card_another", "card_another_picked"].map(kind => [kind, { owner: USERS.ana.id, bot, actor: "" }]));
+    // Returning from the picker with the same copy is not a new selection.
+    await call("pick_test_server", { bot }, { key: "pick-web-same", answers: choose("another") });
+    await call("pick_test_server", { bot }, { key: "pick-web-same", answers: accepted });
+    assert.deepEqual(counts.map(([kind]) => kind), ["card_another", "card_another_picked", "card_another"]);
     copies.sources.set(bot, { kind: "made-up", chosen: false });
     const unpicked = await call("pick_test_server", { bot }, { key: "pick-web-empty", answers: accepted });
     assert.deepEqual(unpicked.value, { done: true, bot: found, testServer: { madeUp: true }, next: "They didn't pick one: the test channel still uses the made-up server." });
     assert.deepEqual((await call("pick_test_server", { bot }, { key: "pick-web-declined", answers: { ...choose("another"), input_2: { action: "decline" } } })).value,
       { done: false, reason: "The person chose not to pick one now" });
     assert.equal(copies.calls.filter(entry => entry.method === "choose").length, 1);
+    assert.deepEqual(counts, ["card_another", "card_another_picked", "card_another", "card_another", "card_another"]
+      .map(kind => [kind, { owner: USERS.ana.id, bot, actor: "" }]));
   });
 
   await t.test("Lots of servers and Not now make no choice; refused choices and missing service are tool errors", async () => {
+    counts.length = 0;
     assert.deepEqual((await call("pick_test_server", { bot }, { answers: choose("many") })).value, {
       done: true, bot: found, audience: "many", next: "The bot is for many servers: each server's staff pick its channels and roles (a setup command); name none in code. Write in NOTES.md that it's for many servers, so no one asks again.",
     });
     assert.deepEqual((await call("pick_test_server", { bot }, { answers: { input_1: { action: "decline" } } })).value,
       { done: false, reason: "Not now: the person chose not to say. Write it in NOTES.md, and don't ask again unless they do." });
+    assert.deepEqual(counts, ["card_many", "card_not_now"].map(kind => [kind, { owner: USERS.ana.id, bot, actor: "" }]));
     // An id the card didn't offer (a server that isn't theirs) is never copied.
     for (const invalid of [null, 123, "not-a-server", "100000000000000099"]) {
       assert.deepEqual((await call("pick_test_server", { bot }, { answers: choose(invalid) })).value,
         { done: false, reason: "Their answer wasn't one of the servers. Ask again only if they ask." });
     }
     assert.equal(copies.calls.filter(entry => entry.method === "choose").length, 1);
+    assert.deepEqual(counts.map(([kind]) => kind), ["card_many", "card_not_now"]);
     // One offered whose app left before the click: choose refuses it.
     copies.allowed.delete(GUILD);
     const refused = await call("pick_test_server", { bot }, { key: "pick-refused", answers: choose(GUILD) });
@@ -363,12 +384,14 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
 
   await t.test("owners read and pick only their bots; workers read only their assigned bot", async () => {
     const before = copies.calls.length;
+    const beforeCounts = counts.length;
     for (const name of ["read_test_server", "pick_test_server"]) {
       const refused = await call(name, { bot }, { as: asBo });
       assert.equal(refused.error, true);
       assert.match(refused.value, /No bot/);
     }
     assert.equal(copies.calls.length, before);
+    assert.equal(counts.length, beforeCounts);
     const handed = await call("work_on_bot", { bot, task: "Read the test server's channels and roles" });
     assert.equal(handed.error, false, handed.value);
     const agent = handed.result._meta["camelrun/spawn"].agent;
@@ -377,6 +400,7 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
     const own = await call("read_test_server", { bot }, { as: worker });
     assert.equal(own.error, false, own.value);
     assert.deepEqual(own.value.bot, found);
+    assert.deepEqual(counts.slice(beforeCounts), [["read_test_server", { owner: USERS.ana.id, bot, actor: "" }]]);
     const other = await call("read_test_server", { bot: "plain" }, { as: worker });
     assert.equal(other.error, true);
     assert.match(other.value, /You work on your own bot only/);

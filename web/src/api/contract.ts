@@ -146,6 +146,8 @@ export interface Api {
   previewServer(id: string): Promise<PreviewServer>;
   /** Copy this server (one the bot's app is in: else 409 not_added), or the made-up server (null). */
   setPreviewServer(id: string, guild: string | null): Promise<PreviewServer>;
+  /** What happened in the test channel's server picker, for the team's counts: it opened, or Add camelBot was clicked. */
+  previewServerEvent(id: string, kind: "picker_opened" | "picker_add_clicked"): Promise<void>;
 
   versions(id: string): Promise<Version[]>;
   /** A version's files, as released (404 source_not_recorded for versions released before code was kept). */
@@ -254,6 +256,8 @@ export interface Api {
     servers(): Promise<OpsServer[]>;
     /** What published bots do (`bot_insights`): all of them, or one category, or only those that need a look. */
     botInsights(filter?: { category?: string; risk?: "review" }): Promise<OpsBotInsights>;
+    /** Test channels that copy a real server (`test_servers`), outside the team, the last `days` UTC days (1 to 365): runs, what they caught, camel-builder's card and the web picker. */
+    testServers(days: number): Promise<import("./types").OpsTestServers>;
     /** Do people come back: outside sign-ups by week, the last `weeks` (1 to 12), and how many came back each week since. */
     cohorts(weeks: number): Promise<OpsCohort[]>;
     /** Who is active, by UTC day, the last `days` (1 to 90): builders and bots that day, in 7 and in 30 days, and the 7 days' new, returning, back and lost. */

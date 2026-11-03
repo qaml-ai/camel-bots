@@ -18,6 +18,7 @@ import { robloxHost } from "./roblox-host.ts";
 import type { RobloxLinks } from "./roblox-links.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost, copyNames, previewMessages, type PreviewAction } from "./preview.ts";
 import type { CopySource, ServerCopies, ServerCopy } from "./server-copy.ts";
+import type { TestServerCounter, TestServerKind } from "./test-server-counts.ts";
 import { botPermissions, grantUrl } from "../discord/install.ts";
 import { PreviewServer } from "./preview-server.ts";
 import { previewLayout, previewSent } from "./preview-runs.ts";
@@ -167,6 +168,8 @@ export interface DispatcherOptions {
    * (skipped, not run, heard, failed), and its bots' messages there (the event's Discord host counts those).
    */
   dms?: DmCounter;
+  /** Test channels' counts (src/app/test-server-counts.ts): each test run, and what a run on a copy caught. Absent, nothing is counted. */
+  testServers?: TestServerCounter;
   /** People's DMs with the shared app (src/discord/dm-chat.ts): its bots' buttons there, and their name line's "can't read replies". */
   dmChat?: DmChat;
   /** How long a forward waits for a draining or gone owner (FORWARD_WAIT_MS; tests shorten it). */
@@ -925,11 +928,19 @@ export class Dispatcher {
   }
 
   private async previewHere(request: PreviewRequest): Promise<PreviewResult> {
-    const { store, outbound, ai } = this.options;
-    const { bot, event } = request;
+    const { store, outbound, ai, testServers } = this.options;
+    const { bot, event, owner } = request;
     const database = await store.open(request.store);
     const copied = request.copied ?? (request.owner && this.options.copies ? await this.options.copies.read(request.owner, bot).catch(() => null) : null);
     const copy = copied?.copy && (event.guild == null || event.guild === copied.copy.guild) ? copied.copy : null;
+    const count = owner && testServers
+      ? (kind: TestServerKind) => testServers.add(kind, { owner, bot, actor: request.preview?.actor ?? "" }) : undefined;
+    // An agent's finished turn belongs to the run counted when it started.
+    if (copied && event.kind !== "agent") {
+      const tried = copied.source.kind === "made-up" ? copied.source.tried : undefined;
+      count?.(copy ? (copied.source.chosen ? "run_copy_picked" : "run_copy_auto")
+        : tried ? (tried.notManager ? "run_not_manager" : tried.gone ? "run_gone" : "run_failed") : "run_made_up");
+    }
     const copiedVoice = copy?.channels.filter(channel => channel.type === "voice" || channel.type === "stage") ?? [];
     const labels = { [PREVIEW_CHANNELS.try]: "#try", ...(!copy || event.channel === PREVIEW_CHANNELS.general ? { [PREVIEW_CHANNELS.general]: "#general" } : {}), [PREVIEW_VOICE.lounge]: "voice channel Lounge", [PREVIEW_VOICE.games]: "voice channel Games", ...Object.fromEntries(copiedVoice.map(channel => [channel.id, `${channel.type} channel ${channel.name}`])), ...Object.fromEntries(Object.values(PREVIEW_PEOPLE).map(person => [person.id, person.name])) };
     const { directory } = this.options.discord;
@@ -958,6 +969,7 @@ export class Dispatcher {
     const profile = await directory.bot(bot).catch(() => null);
     const reads = profile && !profile.app ? request.manifest.dmChat ?? await directory.dmChats(bot).catch(() => true) : true;
     const discord = new RecordingDiscordHost(event, {
+      ...(count ? { caught: count } : {}),
       ...(profile && !profile.app ? { dmLine: nameLine(profile, reads) } : {}), ...(profile?.app ? { ownApp: true } : {}),
       ...(server ? { server } : {}),
       ...(copy ? { copy, grant: grantUrl(profile?.app ?? this.options.discord.applicationId, copy.guild, botPermissions(request.manifest)) } : {}),

@@ -678,6 +678,11 @@ export const mockApi: Api = {
     await latency();
     return mockServerCopy.choose(state, find(id), guild);
   },
+  // What the team's counts would get, counted for tests (window.mockCalls: picker_opened, picker_add_clicked).
+  async previewServerEvent(id, kind) {
+    find(id);
+    countCall(kind);
+  },
   previewRuns: (id, after, options) => {
     find(id);
     return mockRuns.since(id, after, options);

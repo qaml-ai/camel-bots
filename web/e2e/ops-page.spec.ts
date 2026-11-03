@@ -373,6 +373,44 @@ test("Usage: Top builders with search, the team switch, sorting and each person'
   await expect(card(page, "Runs on").getByText("Owner's own Discord app", { exact: true })).toBeVisible();
 });
 
+test("Usage's Test channels: the week's figures, people testing each day, camel-builder's question, the picker and what copies caught", async ({ page }) => {
+  await page.goto(`${TEAM}&tab=usage`);
+  await expect(page.getByRole("heading", { name: "Test channels", exact: true })).toBeVisible();
+  await expect(page.getByText("Whether people try their bots in a copy of their real server, and what that catches.")).toBeVisible();
+  // Between Bots and Servers.
+  await expect(page.getByRole("heading", { level: 2 })).toContainText(["People", "Bots", "Test channels", "Servers"]);
+  const stat = (label: string) => page.getByText(label, { exact: true }).locator("..");
+  await expect(stat("Testing in their real server")).toContainText(/\d+ of \d+\s*\d+%/);
+  await expect(stat("Testing in their real server")).toContainText("People who tried a bot in its test channel");
+  await expect(stat("Picked by them")).toContainText(/\d+%\s*\d+ of [\d,]+ runs/);
+  await expect(stat("Picked by them")).toContainText("The rest were worked out from the one server a bot is in");
+  for (const reason of ["camelBot left the server", "Discord didn't answer", "They don't manage it anymore"]) await expect(stat("Copies that failed")).toContainText(reason);
+
+  const days = card(page, "People testing each day");
+  await expect(days.getByRole("img", { name: "People testing in a copy of their server and in the made-up server, each day of the last 30" })).toBeVisible();
+  await expect(days.getByRole("list", { name: "Legend" })).toHaveText(/In a copy of their server.*In the made-up server/);
+
+  const asked = card(page, "Which server is this bot for?");
+  await expect(asked).toContainText(/\d+\s*shown/);
+  await expect(asked.getByRole("listitem")).toHaveText([/^A server\d+$/, /^Another serverOf those, \d+ picked one\d+$/, /^Lots of servers\d+$/, /^Not now\d+$/, /^No answer\d+$/]);
+  const picker = card(page, "The server picker");
+  await expect(picker).toContainText(/\d+\s*opened/);
+  await expect(picker.getByRole("listitem")).toHaveText([/^Picked a server\d+$/, /^Picked the made-up server\d+$/, /^Add camelBot clicked\d+$/]);
+  await expect(card(page, "What it caught").getByRole("listitem")).toHaveText([
+    /^A #channel the server doesn't havein \d+ bots\d+$/, /^A #channel written as plain textin \d+ bots\d+$/, /^A role above the bot'sin \d+ bots\d+$/,
+  ]);
+
+  // Before anyone has tested: each card says it fills in; and a server without the tool says it shows once it's updated.
+  await page.goto("/ops?mock=seeded&fast&mockOps=fresh&tab=usage");
+  for (const title of ["People testing each day", "What it caught", "Which server is this bot for?", "The server picker"]) {
+    await expect(card(page, title).getByText("Fills in as people try their bots in test channels.")).toBeVisible();
+  }
+  await expect(stat("Testing in their real server")).toContainText("—");
+  await page.goto("/ops?mock=seeded&fast&mockOps=old&tab=usage");
+  await expect(card(page, "What it caught").getByText(/^Shows once the server is updated/)).toBeVisible();
+  await expect(page.getByText("Testing in their real server", { exact: true })).toHaveCount(0);
+});
+
 test("before the profiler's first rounds and the servers' first count, each card says what will show and when", async ({ page }) => {
   await page.goto("/ops?mock=seeded&fast&mockOps=fresh&tab=usage");
   await expect(card(page, "What bots do").getByText(/The profiler hasn't looked at any published bots yet\. It reads 20 every 15 minutes/)).toBeVisible();

@@ -7,7 +7,8 @@ import { Drafts } from "../src/api/drafts.ts";
 import { ApiError } from "../src/api/http.ts";
 import { createNode } from "../src/app/index.ts";
 import type { PreviewRequest, PreviewResult } from "../src/app/dispatcher.ts";
-import type { ServerCopies, ServerCopy } from "../src/app/server-copy.ts";
+import { TestServerCounts, type TestServerCounter, type TestServerKind } from "../src/app/test-server-counts.ts";
+import type { CopySource, ServerCopies, ServerCopy } from "../src/app/server-copy.ts";
 import { Versions } from "../src/app/versions.ts";
 import { Permissions } from "../src/discord/api.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
@@ -163,6 +164,8 @@ test("Bots.preview uses copied event guilds, picks and permissions, and keeps th
 });
 
 test("a node's dispatcher previews its server copy and falls back when Discord loses the server", options, async t => {
+  const counts: Parameters<TestServerCounter["add"]>[] = [];
+  t.mock.method(TestServerCounts.prototype, "add", (...args: Parameters<TestServerCounter["add"]>) => { counts.push(args); });
   const rest = await new FakeRest().start();
   t.after(() => rest.stop());
   rest.handler = request => {
@@ -250,6 +253,8 @@ test("a node's dispatcher previews its server copy and falls back when Discord l
     };
   };
   const run = await node.dispatcher.preview(request(BOT, GUILD));
+  assert.deepEqual(counts, ["run_copy_auto", "caught_role_refused", "caught_plain_channel", "caught_missing_channel"]
+    .map(kind => [kind, { owner: OWNER.id, bot: BOT, actor: "person" }]));
   assert.equal(reads.mock.calls.length, 1, "a caller without a copy still reads it");
   const seen = summary(run);
   assert.deepEqual(new Set(seen.channels.map(channel => channel[1])), new Set(["Community", "welcome", "roles", "Music", "Talks", "try", "Lounge", "Games"]));
@@ -329,4 +334,71 @@ test("a node's dispatcher previews its server copy and falls back when Discord l
   assert.deepEqual(new Set(summary(fallback).channels.map(channel => channel[1])), new Set(["try", "general", "Lounge", "Games"]));
   assert.ok(fallback.outcome.logs.some(log => log.level === "warn" && log.message === "camel: camelBot isn't in Gone Corner anymore, so this test used the made-up server."));
   assert.deepEqual(await node.copies.source(OWNER.id, goneBot), { kind: "made-up", chosen: false, problem: "camelBot isn't in Gone Corner anymore", tried: { name: "Gone Corner", app: "camelBot", gone: true } });
+
+  await t.test("run counts use the copy actually used and who ran it", async () => {
+    const empty = await bundleBot({ "bot.ts": "export const manifest = {}; export default { message() {}, agent() {} };" }, "bot.ts", { pool });
+    const cases: Array<{ source: CopySource; copy: ServerCopy | null; kind: TestServerKind; guild?: string }> = [
+      { source: { kind: "copy", guild: GUILD, name: "Cozy Corner", iconUrl: null, chosen: true }, copy, kind: "run_copy_picked" },
+      { source: { kind: "copy", guild: GUILD, name: "Cozy Corner", iconUrl: null, chosen: false }, copy, kind: "run_copy_auto" },
+      { source: { kind: "made-up", chosen: false }, copy: null, kind: "run_made_up" },
+      { source: { kind: "made-up", chosen: true }, copy: null, kind: "run_made_up" },
+      { source: { kind: "made-up", chosen: true, tried: { name: "Cozy Corner", app: "camelBot", gone: true } }, copy: null, kind: "run_gone" },
+      { source: { kind: "made-up", chosen: false, tried: { name: "Cozy Corner", app: "camelBot", gone: false } }, copy: null, kind: "run_failed" },
+      { source: { kind: "made-up", chosen: true, tried: { name: "Cozy Corner", app: "camelBot", gone: false, notManager: true } }, copy: null, kind: "run_not_manager" },
+      { source: { kind: "copy", guild: GUILD, name: "Cozy Corner", iconUrl: null, chosen: true }, copy, guild: PREVIEW_GUILD, kind: "run_made_up" },
+    ];
+    for (const entry of cases) for (const actor of ["person", "builder", ""] as const) {
+      counts.length = 0;
+      const input = { ...request(BOT, entry.guild ?? GUILD), script: empty.script, manifest: empty.manifest,
+        copied: { source: entry.source, copy: entry.copy } };
+      if (actor) input.preview = { generation: 1, code: "saved", actor };
+      else delete input.preview;
+      assert.equal((await node.dispatcher.preview(input)).outcome.ok, true);
+      assert.deepEqual(counts, [[entry.kind, { owner: OWNER.id, bot: BOT, actor }]]);
+    }
+    counts.length = 0;
+    const noOwner = { ...request(BOT, GUILD), script: empty.script, manifest: empty.manifest, copied: { source: cases[0].source, copy } };
+    delete noOwner.owner;
+    assert.equal((await node.dispatcher.preview(noOwner)).outcome.ok, true);
+    assert.deepEqual(counts, []);
+    // A failed copy-service read is not a made-up source that was read successfully.
+    reads.mock.mockImplementation(async () => { throw new Error("Copy service unavailable"); });
+    assert.equal((await node.dispatcher.preview({ ...request(BOT, GUILD), script: empty.script, manifest: empty.manifest })).outcome.ok, true);
+    assert.deepEqual(counts, []);
+  });
+
+  await t.test("caught counts include agent events, once per channel name, and only roles at or above the bot", async () => {
+    const catches = await bundleBot({ "bot.ts": `
+      export const manifest = { roles: true, manageRoles: true };
+      async function check(event, ctx) {
+        await ctx.discord.send("${WELCOME}", "#roles #missing #roles");
+        await ctx.discord.send("${WELCOME}", "#missing #roles");
+        for (const call of ["addRole", "removeRole"]) {
+          for (const role of ["${ADMIN}", "${APP_ROLE}", "${MANAGED}"]) {
+            try { await ctx.discord[call]("${GUILD}", "${OWNER.id}", role); } catch {}
+          }
+        }
+        for (const role of ["${ADMIN}", "${APP_ROLE}", "${MANAGED}"]) {
+          try { await ctx.discord.editRole(role, { name: "Changed" }); } catch {}
+          try { await ctx.discord.deleteRole(role); } catch {}
+        }
+      }
+      export default { message: check, agent: check };
+    ` }, "bot.ts", { pool });
+    const input: PreviewRequest = { ...request(BOT, GUILD), script: catches.script, manifest: catches.manifest,
+      copied: { source: { kind: "copy", guild: GUILD, name: "Cozy Corner", iconUrl: null, chosen: true },
+        copy: { ...copy, roles: [...copy.roles, role(MANAGED, "Managed", 2, [], true)] } } };
+    for (const agent of [false, true]) {
+      counts.length = 0;
+      if (agent) input.event = { kind: "agent", bot: BOT, guild: GUILD, channel: PREVIEW_CHANNELS.try, user: OWNER, at: Date.now(),
+        agent: { name: "helper", key: "one" }, turn: "turn-one", phase: "done", text: "Done", messages: [], data: {} };
+      assert.equal((await node.dispatcher.preview(input)).outcome.ok, true);
+      assert.deepEqual(counts, [...(agent ? [] : ["run_copy_picked"]), "caught_plain_channel", "caught_missing_channel", ...Array(8).fill("caught_role_refused")]
+        .map(kind => [kind, { owner: OWNER.id, bot: BOT, actor: "person" }]));
+    }
+    counts.length = 0;
+    delete input.owner;
+    assert.equal((await node.dispatcher.preview(input)).outcome.ok, true);
+    assert.deepEqual(counts, []);
+  });
 });

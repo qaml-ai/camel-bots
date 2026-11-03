@@ -9,10 +9,12 @@ import {
 import { cn } from "@/lib/utils";
 import { HBars, SplitBar, Stat } from "./charts";
 import { AppPills, Card, Empty, FOCUS, Figure, Hint, OPS_OPTIONS, Pill, SectionHead, Table, failedCell, numberCell, opsKey, type ColumnDef, type TableState } from "./parts";
+import { TestChannels } from "./test-channels";
 
 /**
- * Usage: who builds (Top builders), what their bots do (the profiler's categories, tags and features, every bot) and
- * where they run (the Discord servers, each counted once). What needs a look is on Support.
+ * Usage: who builds (Top builders), what their bots do (the profiler's categories, tags and features, every bot),
+ * whether they test in a copy of their real server (Test channels) and where they run (the Discord servers, each
+ * counted once). What needs a look is on Support.
  */
 
 /** The profiler's pace (src/ops/profiler.ts PROFILER_LIMITS): 20 published bots a round, a round every 15 minutes. */
@@ -296,6 +298,8 @@ export function UsageTab({ users, bots, health, view, setView }: {
           }
         />
       </Card>
+
+      <TestChannels />
 
       <SectionHead title="Servers">Big communities or small personal servers? Each Discord server counts once, however many of our bots or channels are in it.</SectionHead>
       <div className="grid items-start gap-4 lg:grid-cols-[2fr_1fr]">

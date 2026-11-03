@@ -1,6 +1,6 @@
 import { focusManager, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, Loader2, RotateCw, Shapes } from "lucide-react";
-import { useEffect, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot, type PreviewServer } from "@/api";
 import { errorText, keys, usePreviewServer } from "@/api/queries";
@@ -71,6 +71,17 @@ export function ServerCopyDialog({ bot, open, onOpenChange, returnFocus }: {
     },
     onSettled: () => setPicking(undefined),
   });
+  // Counted once each time it opens (for the team: src/app/test-server-counts.ts), not again on a re-render.
+  const counted = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      counted.current = false;
+      return;
+    }
+    if (counted.current) return;
+    counted.current = true;
+    void api.previewServerEvent(bot.id, "picker_opened").catch(() => {});
+  }, [open, bot.id]);
   const refetch = server.refetch;
   useEffect(() => {
     if (!open) return;
@@ -177,7 +188,7 @@ function Servers({ bot, server, picking, busy, onPick }: {
                     end={
                       row.addUrl ? (
                         <Button asChild variant="blurple" size="sm" className="flex-none px-2.5 max-sm:ml-[52px]">
-                          <a href={row.addUrl} target="_blank" rel="noopener noreferrer">
+                          <a href={row.addUrl} target="_blank" rel="noopener noreferrer" onClick={() => void api.previewServerEvent(bot.id, "picker_add_clicked").catch(() => {})}>
                             <ExternalLink aria-hidden />
                             {t("Add {app}", { app })}
                           </a>

@@ -9,7 +9,7 @@ import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  opsActiveDaySchema, opsBlockerDaysSchema, opsBlockersSchema, opsBotCohortSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsMoneySchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema,
+  opsActiveDaySchema, opsBlockerDaysSchema, opsBlockersSchema, opsBotCohortSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsMoneySchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTestServersSchema, opsTriageProblemSchema, opsTriageSchema,
   opsUserSchema,
   templateStartSchema, templateStartedSchema, emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, dictationSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, botSecretSchema, botSecretsSchema, helloSchema, helloResultSchema, previewServerSchema,
 } from "./types";
@@ -176,6 +176,7 @@ export const realApi: Api = {
   previewSchedules: (id) => json(previewScheduleSchema.array(), "GET", `/api/bots/${enc(id)}/preview/schedules`),
   previewServer: (id) => json(previewServerSchema, "GET", `/api/bots/${enc(id)}/preview/server`),
   setPreviewServer: (id, guild) => json(previewServerSchema, "PUT", `/api/bots/${enc(id)}/preview/server`, { guild }),
+  async previewServerEvent(id, kind) { await request("POST", `/api/bots/${enc(id)}/preview/server/events`, { kind }); },
   async resetPreview(id) {
     await request("DELETE", `/api/bots/${enc(id)}/preview`);
   },
@@ -296,6 +297,7 @@ export const realApi: Api = {
       const query = new URLSearchParams(Object.entries(filter).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
       return json(opsBotInsightsSchema, "GET", `/api/ops/bot_insights${query.size ? `?${query}` : ""}`);
     },
+    testServers: (days) => json(opsTestServersSchema, "GET", `/api/ops/test_servers?days=${days}`),
     cohorts: async (weeks) => (await json(rowsOf(opsCohortSchema), "GET", `/api/ops/cohorts?weeks=${weeks}`)).rows,
     actives: async (days) => (await json(rowsOf(opsActiveDaySchema), "GET", `/api/ops/actives?days=${days}`)).rows,
     botCohorts: async (weeks) => (await json(rowsOf(opsBotCohortSchema), "GET", `/api/ops/bot_cohorts?weeks=${weeks}`)).rows,
