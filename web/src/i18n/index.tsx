@@ -29,9 +29,9 @@ export function resolveLocale(query: string | null, saved: string | null, browse
   return validLocale(query) ?? validLocale(saved) ?? browserLanguages.map(validLocale).find((locale): locale is Locale => !!locale) ?? "en";
 }
 export function formatMessage(source: string, values: Record<string, string | number> = {}, catalog: Catalog = {}): string {
-  let output = catalog[source] ?? source;
-  for (const [name, replacement] of Object.entries(values)) output = output.replaceAll(`{${name}}`, () => String(replacement));
-  return output;
+  return (catalog[source] ?? source).replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (token, name: string) =>
+    Object.hasOwn(values, name) ? String(values[name]) : token,
+  );
 }
 export function translate(source: string, values: Record<string, string | number> = {}, locale = activeLocale): string {
   return formatMessage(source, values, locale === activeLocale ? activeCatalog : {});
