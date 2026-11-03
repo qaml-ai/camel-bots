@@ -23,6 +23,8 @@ export interface PreviewServerState {
   channels: MadeChannel[];
   /** The roles given to each person (only the test server's and the bot's own that are still there). */
   members: Record<Snowflake, Snowflake[]>;
+  /** Roles taken from the person in the copied server. */
+  taken?: Record<Snowflake, Snowflake[]>;
 }
 
 /** Where a preview's host records what it changed. */
@@ -32,9 +34,10 @@ export interface PreviewServerWrites {
   channel(channel: MadeChannel): Promise<void>;
   channelGone(id: Snowflake): Promise<void>;
   member(user: Snowflake, role: Snowflake, has: boolean): Promise<void>;
+  taken?(user: Snowflake, role: Snowflake, taken: boolean): Promise<void>;
 }
 
-export const EMPTY_SERVER: PreviewServerState = Object.freeze({ roles: [], channels: [], members: {} }) as PreviewServerState;
+export const EMPTY_SERVER: PreviewServerState = Object.freeze({ roles: [], channels: [], members: {}, taken: {} }) as PreviewServerState;
 
 export class PreviewServer {
   private readonly db: pg.Pool;
@@ -46,12 +49,13 @@ export class PreviewServer {
     const roles = rows.filter(row => row.kind === "role").map(row => ({ ...row.value, id: row.id }) as GuildRole);
     const there = new Set([...known.map(role => role.id), ...roles.map(role => role.id)]);
     const members: Record<Snowflake, Snowflake[]> = {};
+    const taken: Record<Snowflake, Snowflake[]> = {};
     for (const row of rows.filter(row => row.kind === "member")) {
       const [user, role] = String(row.id).split(":");
-      if (user && role && there.has(role)) (members[user] ??= []).push(role);
+      if (user && role && there.has(role)) ((row.value.taken === true ? taken : members)[user] ??= []).push(role);
     }
     const channels = rows.filter(row => row.kind === "channel").map(row => ({ id: row.id, label: String(row.value.label), channel: row.value.channel === true, ...(row.value.type ? { type: row.value.type } : {}) }));
-    return { roles, channels, members };
+    return { roles, channels, members, taken };
   }
 
   /** What a preview's host writes to: this generation's. */
@@ -66,6 +70,7 @@ export class PreviewServer {
       roleGone: id => gone("role", id),
       channel: ({ id, label, channel, type }) => put("channel", id, { label, channel, ...(type ? { type } : {}) }),
       channelGone: id => gone("channel", id),
+      taken: (user, role, taken) => taken ? put("member", `${user}:${role}`, { taken: true }) : gone("member", `${user}:${role}`),
       member: (user, role, has) => has ? put("member", `${user}:${role}`, {}) : gone("member", `${user}:${role}`),
     };
   }

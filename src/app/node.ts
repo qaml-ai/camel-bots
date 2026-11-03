@@ -1,3 +1,5 @@
+import { PgServerCopies, type ServerCopies } from "./server-copy.ts";
+import { PreviewServer } from "./preview-server.ts";
 import { ownerNoticeDm } from "../ops/owner-notices.ts";
 import { inviteCommand } from "../discord/camel/invite.ts";
 import { BuilderHealer } from "../ops/heal-builder.ts";
@@ -327,6 +329,8 @@ export interface NodeConfig {
 }
 
 export interface BotsNode {
+  /** Which server each bot's test channel copies (src/app/server-copy.ts); the Builder's and the API's config are given it at integration */
+  readonly copies: ServerCopies;
   readonly node: string;
   readonly url: string;
   readonly db: pg.Pool;
@@ -580,7 +584,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const erlcFeed = roblox?.erlc.authenticated && secrets ? new ErlcFeed({
     db, erlc: roblox.erlc, secret: async (bot, name) => (await secrets.values(bot, [name]))[name], deliver: (key, events) => inbox.accept(key, events),
   }) : undefined;
+  const copies = new PgServerCopies({ db, directory, rest, ...(apps ? { apps } : {}), sharedAppId: config.discord.applicationId, server: new PreviewServer(db) });
   const dispatcher = new Dispatcher({
+    copies,
     node: config.node, db, store, versions, schedules, webhooks, feeds, internalSecret: config.internalSecret, pool, dms, dmChat,
     ...(twitch ? { twitch } : {}),
     outbound, ...(secrets ? { secrets } : {}),
@@ -751,6 +757,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     });
     firstUsers = hellos;
     const bots: Bots = new Bots({
+      copies,
       voiceLibrary: new CamelRun(camelRun),
       db, journey, webhooks, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
       sharedAppId: config.discord.applicationId,
@@ -1363,7 +1370,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     asks?.stop();
   };
   return {
-    node: config.node, url, db, referrals, rewards, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(paidCredits ? { paidCredits } : {}), ...(purchases ? { purchases } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
+    node: config.node, url, db, referrals, rewards, directory, copies, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(paidCredits ? { paidCredits } : {}), ...(purchases ? { purchases } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
     async drain() {
       clearTimeout(smokeTimer);
       const started = Date.now();
