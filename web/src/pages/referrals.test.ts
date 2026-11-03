@@ -30,3 +30,17 @@ test("welcome copy follows the friend's grant state; refused claims show nothing
   expect(referralNotice({ name: "Alex", amount: 100, credits: "granted" })).toBe("Welcome! Alex's invite added 100 credits to your balance.");
   expect(referralNotice({ name: "Alex", amount: 100, credits: "waiting" })).toBe("Welcome! Your 100 credits from Alex's invite arrive next month.");
 });
+
+// These isolated view tests use English; the provider and language handoff run in localization-mobile.spec.ts.
+vi.mock("@/i18n", async (original) => {
+  const actual = await original<typeof import("@/i18n")>();
+  return {
+    ...actual,
+    useI18n: () => ({
+      locale: "en", t: actual.formatMessage,
+      number: (value: number, options?: Intl.NumberFormatOptions) => new Intl.NumberFormat("en", options).format(value),
+      date: (value: Date | number | string, options?: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en", options).format(new Date(value)),
+    }),
+    T: ({ source }: { source: string }) => source,
+  };
+});

@@ -122,7 +122,7 @@ function InviteWay({ invites }: { invites: Referrals }) {
         <>
           <InviteShare link={invites.link!} trigger="referrals" preview />
           <CopyLink link={invites.link!} />
-          <p className="text-muted-foreground">{t("Friends this month: {count}", { count: number(invites.thisMonth) })}</p>
+          <p className="text-muted-foreground">{t("Friends this month: {count} (up to {cap})", { count: number(invites.thisMonth), cap: number(invites.cap) })}</p>
           {invites.thisMonth >= invites.cap ? <p>{t("You've earned credits for 10 friends this month. Friends who sign up now still get their {credits} credits. Your count starts again on {date}.", { credits: number(REFERRAL_CREDITS), date: date(`${invites.resetsOn}T00:00:00Z`, { month: "long", day: "numeric", timeZone: "UTC" }) })}</p> : null}
           {invites.friends.length ? (
             <details>

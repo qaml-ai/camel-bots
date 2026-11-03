@@ -10,7 +10,7 @@ export function InviteLink({ bot, app, onOpen }: { bot: Pick<Bot, "name" | "app"
   return (
     <div className="grid gap-2 border-t px-4 py-3.5 text-sm">
       <b className="font-semibold text-dc-strong"><T source={"Invite link"} /></b>
-      <p className="text-[13px] text-muted-foreground"><T source={"Anyone with this link can add"} /> {bot.app.name}  <T source={"to a server they manage."} /></p>
+      <p className="text-[13px] text-muted-foreground">{t("Anyone with this link can add {name} to a server they manage.", { name: bot.app.name })}</p>
       <div className="flex items-center gap-3">
         <a href={app.installUrl} target="_blank" rel="noreferrer" onClick={onOpen} className="min-w-0 flex-1 break-all text-dc-link hover:underline">{app.installUrl}</a>
         <CopyButton text={app.installUrl} label={t("invite link")} />
@@ -19,7 +19,7 @@ export function InviteLink({ bot, app, onOpen }: { bot: Pick<Bot, "name" | "app"
       {app.userInstallUrl && (
         <>
           <b className="mt-2 font-semibold text-dc-strong"><T source={"Add to my apps"} /></b>
-          <p className="text-[13px] text-muted-foreground"><T source={"Anyone with this link can add"} /> {bot.app.name}  <T source={"to their own Discord account and use its commands in any server or DM."} /></p>
+          <p className="text-[13px] text-muted-foreground">{t("Anyone with this link can add {name} to their own Discord account and use its commands in any server or DM.", { name: bot.app.name })}</p>
           <div className="flex items-center gap-3">
             <a href={app.userInstallUrl} target="_blank" rel="noreferrer" className="min-w-0 flex-1 break-all text-dc-link hover:underline">{app.userInstallUrl}</a>
             <CopyButton text={app.userInstallUrl} label={t("Add to my apps link")} />

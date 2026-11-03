@@ -2512,5 +2512,8 @@
   "another account": "another account",
   "your own app": "your own app",
   "Discord Activity entry point (kept)": "Discord Activity entry point (kept)",
-  "It": "It"
+  "It": "It",
+  "Anyone with this link can add {name} to a server they manage.": "Anyone with this link can add {name} to a server they manage.",
+  "Anyone with this link can add {name} to their own Discord account and use its commands in any server or DM.": "Anyone with this link can add {name} to their own Discord account and use its commands in any server or DM.",
+  "Friends this month: {count} (up to {cap})": "Friends this month: {count} (up to {cap})"
 }
