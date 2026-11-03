@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ProfileCard } from "@/components/discord/profile-card";
 import { AppTag, Tag } from "./discord-bits";
 
+import { useI18n } from "@/i18n";
 /**
  * Its profile in "Name your bot"'s Discord preview, as it opens when someone clicks its name: under the reply, with a
  * label on its edge (`label`). What it shows is what Discord shows: a look's empty banner is its app's own (camelBot's
@@ -17,12 +18,13 @@ export function PreviewProfile({ label, face, name, username, banner, bannerColo
   bannerColor: string;
   about: ReactNode;
 }) {
+  const { t } = useI18n();
   return (
     <div className="relative mt-2.5 ml-11 w-[min(260px,calc(100%-44px))]">
-      <Tag className="absolute -top-2.5 right-2.5 z-10 bg-[#3c45a5] text-white">{label}</Tag>
+      <Tag className="absolute -top-2.5 right-2.5 z-10 bg-[#3c45a5] text-white">{t(label)}</Tag>
       <ProfileCard
         role="group"
-        aria-label="Its profile in Discord"
+        aria-label={t("Its profile in Discord")}
         surface="popout"
         className="rounded-[10px] shadow-[0_10px_30px_rgb(0_0_0/0.6)]"
         banner={banner}

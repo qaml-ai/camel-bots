@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
+import { useI18n } from "@/i18n";
 const SURFACES = {
   /** Settings' cards. */
   field: { card: "bg-dc-field", ring: "border-dc-field" },
@@ -30,6 +31,7 @@ export function ProfileCard({ surface = "field", banner, bannerColor, bannerClas
   bio?: ReactNode;
   footer?: ReactNode;
 }) {
+  const { t } = useI18n();
   const colors = SURFACES[surface];
   return (
     <div {...props} className={cn("overflow-hidden", colors.card, className)}>
@@ -48,7 +50,7 @@ export function ProfileCard({ surface = "field", banner, bannerColor, bannerClas
         {username ? (
           <div className="flex min-w-0 items-center gap-1.5 text-xs text-foreground">
             <span className="truncate">{username}</span>
-            <span aria-hidden title="Supports commands" className="rounded-[4px] bg-[#23a55a] px-[3px] font-mono text-[9px] leading-[14px] font-bold text-white">
+            <span aria-hidden title={t("Supports commands")} className="rounded-[4px] bg-[#23a55a] px-[3px] font-mono text-[9px] leading-[14px] font-bold text-white">
               {"{/}"}
             </span>
           </div>

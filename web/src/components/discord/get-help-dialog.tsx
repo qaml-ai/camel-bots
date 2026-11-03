@@ -19,6 +19,8 @@ import { EmailOnFile, EmailVerify, linkButton, YourEmail } from "./email-verify"
 import { InviteCard } from "./invite-card";
 import { modalBody, modalContent, modalFooter } from "./modal";
 
+import {T, useI18n} from "@/i18n";
+
 export { modalBody, modalContent, modalFooter };
 
 /** The modal's ×, where Discord puts it. */
@@ -29,7 +31,7 @@ export function ModalClose({ disabled }: { disabled?: boolean }) {
       className="absolute top-[18px] right-[18px] grid size-6 place-items-center rounded-sm text-foreground opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none max-sm:top-4 max-sm:right-3"
     >
       <X aria-hidden className="size-4" />
-      <span className="sr-only">Close</span>
+      <span className="sr-only"><T source={"Close"} /></span>
     </DialogClose>
   );
 }
@@ -139,6 +141,7 @@ function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
   onSend: (request: ReturnType<typeof helpRequest>) => void;
   onCancel: () => void;
 }) {
+  const { t, locale } = useI18n();
   const id = useId();
   const bots = useBots();
   // What's missing shows once they've tried to send, and goes as it's filled in.
@@ -164,13 +167,13 @@ function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
   return (
     <>
       <div className="px-6 pt-[22px] pr-[52px] max-sm:px-4 max-sm:pt-5 max-sm:pr-12">
-        <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong">Get help</DialogTitle>
-        <DialogDescription className="mt-1.5 text-sm text-muted-foreground">Tell us what's going on and we'll take a look.</DialogDescription>
+        <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong"><T source={"Get help"} /></DialogTitle>
+        <DialogDescription className="mt-1.5 text-sm text-muted-foreground"><T source={"Tell us what's going on and we'll take a look."} /></DialogDescription>
       </div>
       <form noValidate onSubmit={submit} aria-busy={sending} className="flex min-h-0 flex-1 flex-col">
         <div className={modalBody}>
           <InviteCard />
-          <Field id={`${id}-topic`} label="What do you need help with?" required error={problems.topic}>
+          <Field id={`${id}-topic`} label={t("What do you need help with?")} required error={problems.topic}>
             <Select value={draft.topic ?? ""} onValueChange={(value) => onChange({ topic: value as HelpTopic })}>
               <SelectTrigger
                 ref={topic}
@@ -180,18 +183,18 @@ function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
                 aria-describedby={problems.topic ? `${id}-topic-error` : undefined}
                 className={selectBox}
               >
-                <SelectValue placeholder="Make a selection" />
+                <SelectValue placeholder={t("Make a selection")} />
               </SelectTrigger>
               <SelectContent position="popper" sideOffset={listGap} className={selectList}>
                 {HELP_TOPICS.map((value) => (
                   <SelectItem key={value} value={value}>
-                    {TOPIC_LABELS[value]}
+                    {t(TOPIC_LABELS[value])}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </Field>
-          <Field id={`${id}-bot`} label="Which bot?">
+          <Field id={`${id}-bot`} label={t("Which bot?")}>
             <Select value={botValue} onValueChange={(value) => onChange({ botId: value === NO_BOT ? null : value })}>
               <SelectTrigger id={`${id}-bot`} className={selectBox}>
                 <SelectValue />
@@ -208,14 +211,13 @@ function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
                   <span aria-hidden className="grid size-[22px] flex-none place-items-center rounded-full bg-secondary text-[13px] leading-none text-muted-foreground">
                     –
                   </span>
-                  Not about a specific bot
-                </SelectItem>
+                   <T source={"Not about a specific bot"} /></SelectItem>
               </SelectContent>
             </Select>
           </Field>
           <fieldset className="min-w-0">
             <legend className="mb-1.5 text-sm leading-[1.2] font-medium">
-              How much is this blocking you?<span aria-hidden className="text-destructive"> *</span>
+               <T source={"How much is this blocking you?"} /><span aria-hidden className="text-destructive"> *</span>
             </legend>
             <div className="grid gap-1.5">
               {HELP_BLOCKING.map((value) => (
@@ -225,12 +227,12 @@ function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
                 >
                   <input type="radio" name={`${id}-blocking`} value={value} checked={draft.blocking === value} onChange={() => onChange({ blocking: value })} className="peer sr-only" />
                   <span aria-hidden className="size-5 flex-none rounded-full border-2 border-muted-foreground peer-checked:border-0 peer-checked:bg-[radial-gradient(circle,#fff_0_3.5px,var(--brand)_4.5px)]" />
-                  {BLOCKING_LABELS[value]}
+                  {t(BLOCKING_LABELS[value])}
                 </label>
               ))}
             </div>
           </fieldset>
-          <Field id={`${id}-description`} label="What's going on?" required error={problems.description}>
+          <Field id={`${id}-description`} label={t("What's going on?")} required error={problems.description}>
             <Textarea
               ref={description}
               id={`${id}-description`}
@@ -240,11 +242,11 @@ function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
               aria-required
               aria-invalid={!!problems.description || undefined}
               aria-describedby={problems.description ? `${id}-description-error` : undefined}
-              placeholder="What happened, and what did you expect? If a bot is acting up, tell us what you typed in Discord and what it did."
+              placeholder={t("What happened, and what did you expect? If a bot is acting up, tell us what you typed in Discord and what it did.")}
               onChange={(event) => onChange({ description: event.target.value })}
               className="max-h-[min(40dvh,320px)] min-h-[92px] rounded-md text-sm leading-[1.45]"
             />
-            {showCounter(draft.description) ? <p className="justify-self-end text-xs text-muted-foreground tabular-nums">{counterText(draft.description)}</p> : null}
+            {showCounter(draft.description) ? <p className="justify-self-end text-xs text-muted-foreground tabular-nums">{counterText(draft.description, locale)}</p> : null}
           </Field>
           <ReplyHow me={me} />
         </div>
@@ -255,12 +257,10 @@ function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
         ) : null}
         <div className={modalFooter}>
           <Button type="button" variant="text-link" className="px-3" onClick={onCancel}>
-            Cancel
-          </Button>
+             <T source={"Cancel"} /></Button>
           <Button type="submit" variant="blurple" disabled={sending}>
             {sending ? <Loader2 aria-hidden className="animate-spin" /> : null}
-            Send request
-          </Button>
+             <T source={"Send request"} /></Button>
         </div>
       </form>
     </>
@@ -320,8 +320,7 @@ function ReplyHow({ me }: { me: Me }) {
   return (
     <div role="group" aria-labelledby={id} className="grid min-w-0 gap-1.5">
       <p id={id} className="text-sm leading-[1.2] font-medium">
-        How we'll reply
-      </p>
+         <T source={"How we'll reply"} /></p>
       {state === "adding" ? (
         <EmailVerify
           onConfirmed={() => {
@@ -355,20 +354,17 @@ function NoEmail({ onAdd, addRef }: { onAdd: () => void; addRef: RefObject<HTMLB
         <Info aria-hidden className="mt-px size-[18px] flex-none text-dc-blurple-text" />
         <div className="min-w-0">
           <p>
-            <strong className="font-semibold text-dc-strong">Want a reply by email?</strong> Add and confirm an email before you send.
-          </p>
+            <strong className="font-semibold text-dc-strong"><T source={"Want a reply by email?"} /></strong>  <T source={"Add and confirm an email before you send."} /></p>
           <p className="mt-1 text-[13px] text-muted-foreground">
-            Otherwise we'll answer in your camel-builder chat, and you can always find us in the{" "}
+             <T source={"Otherwise we'll answer in your camel-builder chat, and you can always find us in the"} />{" "}
             <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer" className={linkButton}>
-              camelAI Discord
-            </a>
+               <T source={"camelAI Discord"} /></a>
             .
           </p>
         </div>
       </div>
       <Button ref={addRef} type="button" variant="grey" size="sm" className="ml-7 justify-self-start" onClick={onAdd}>
-        Add email
-      </Button>
+         <T source={"Add email"} /></Button>
     </div>
   );
 }
@@ -402,8 +398,7 @@ function Sent({ me, sent, onDone }: { me: Me; sent: HelpSent; onDone: () => void
         />
         <div className={modalFooter}>
           <Button type="button" variant="blurple" onClick={onDone}>
-            Done
-          </Button>
+             <T source={"Done"} /></Button>
         </div>
       </>
     );
@@ -415,32 +410,27 @@ function Sent({ me, sent, onDone }: { me: Me; sent: HelpSent; onDone: () => void
         <span aria-hidden className="grid size-14 place-items-center rounded-full bg-success text-white">
           <Check strokeWidth={3} className="size-[30px]" />
         </span>
-        <DialogTitle className="mt-4 mb-2 text-[22px] leading-tight font-semibold text-dc-strong">Request sent</DialogTitle>
+        <DialogTitle className="mt-4 mb-2 text-[22px] leading-tight font-semibold text-dc-strong"><T source={"Request sent"} /></DialogTitle>
         <DialogDescription asChild>
           {sent.replyEmail ? (
             <p className="max-w-[390px] text-sm text-foreground">
-              We emailed a copy to <strong className="font-semibold wrap-anywhere text-dc-strong">{sent.replyEmail}</strong>. We usually reply within a few hours on
-              business days. Reply to that email to add anything.
-            </p>
+               <T source={"We emailed a copy to"} /> <strong className="font-semibold wrap-anywhere text-dc-strong">{sent.replyEmail}</strong><T source={". We usually reply within a few hours on business days. Reply to that email to add anything."} /></p>
           ) : (
             <p className="max-w-[390px] text-sm text-foreground">
-              The team has it. You don't have an email on your account, so we'll reply in your <strong className="font-semibold text-dc-strong">camel-builder chat</strong>.
-              For the fastest help, join the <strong className="font-semibold text-dc-strong">camelAI Discord</strong> and mention request ID {id}.
+               <T source={"The team has it. You don't have an email on your account, so we'll reply in your"} /> <strong className="font-semibold text-dc-strong"><T source={"camel-builder chat"} /></strong><T source={". For the fastest help, join the"} /> <strong className="font-semibold text-dc-strong"><T source={"camelAI Discord"} /></strong>  <T source={"and mention request ID"} /> {id}.
             </p>
           )}
         </DialogDescription>
-        {sent.replyEmail ? <p className="mt-3.5 inline-flex items-center gap-2 rounded-md border bg-card px-2.5 py-[5px] text-[13px] text-muted-foreground">Request ID {id}</p> : null}
+        {sent.replyEmail ? <p className="mt-3.5 inline-flex items-center gap-2 rounded-md border bg-card px-2.5 py-[5px] text-[13px] text-muted-foreground"><T source={"Request ID"} /> {id}</p> : null}
         <InviteCard className="mt-[22px] w-full" />
       </div>
       <div className={cn(modalFooter, !sent.replyEmail && "justify-between")}>
         {sent.replyEmail ? null : (
           <button ref={link} type="button" className={cn(linkButton, "text-sm")} onClick={() => setAdding(true)}>
-            Add an email for next time
-          </button>
+             <T source={"Add an email for next time"} /></button>
         )}
         <Button type="button" variant="blurple" onClick={onDone}>
-          Done
-        </Button>
+           <T source={"Done"} /></Button>
       </div>
     </>
   );

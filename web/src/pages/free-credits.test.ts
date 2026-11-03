@@ -51,3 +51,18 @@ test("creator codes can be typed when invites are on and credit rewards are off"
     expect(html).toContain('type="submit"');
   }
 });
+
+
+// These isolated view tests use English; the provider and language handoff run in localization-mobile.spec.ts.
+vi.mock("@/i18n", async (original) => {
+  const actual = await original<typeof import("@/i18n")>();
+  return {
+    ...actual,
+    useI18n: () => ({
+      locale: "en", t: actual.formatMessage,
+      number: (value: number, options?: Intl.NumberFormatOptions) => new Intl.NumberFormat("en", options).format(value),
+      date: (value: Date | number | string, options?: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en", options).format(new Date(value)),
+    }),
+    T: ({ source }: { source: string }) => source,
+  };
+});

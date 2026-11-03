@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -22,6 +24,8 @@ import { BoxBar } from "./announcement-bar";
 import { Composer } from "./composer";
 import { TestPanel } from "./test-panel";
 import { useBuilderState, useUserChat } from "./use-user-chat";
+
+import {T, useI18n} from "@/i18n";
 
 /** Keeps a scrolled log at its newest message while the person is there (or just sent one), as content grows. */
 function useStickToBottom(force: unknown) {
@@ -61,11 +65,9 @@ function Working({ on, onStop }: { on: boolean; onStop: () => void }) {
               <i key={delay} className="size-[5px] rounded-full bg-current [animation:dc-dots_1.4s_ease-in-out_infinite_both]" style={{ animationDelay: `${delay}s` }} />
             ))}
           </span>
-          <strong className="font-semibold">camel-builder</strong> is working…
-          {/* A finger-sized target on phones. */}
+          <strong className="font-semibold"><T source={"camel-builder"} /></strong>  <T source={"is working…"} /> {/* A finger-sized target on phones. */}
           <button type="button" onClick={onStop} className="ml-1 rounded-sm px-1 text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring max-md:-my-2.5 max-md:min-h-11 max-md:px-3">
-            Stop
-          </button>
+             <T source={"Stop"} /></button>
         </>
       ) : null}
     </div>
@@ -78,6 +80,8 @@ function Working({ on, onStop }: { on: boolean; onStop: () => void }) {
  * test channel over it.
  */
 export function ChatPage({ me }: { me: Me }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const client = useQueryClient();
   const bots = useBots();
   const list = useMemo(() => bots.data ?? [], [bots.data]);
@@ -93,7 +97,7 @@ export function ChatPage({ me }: { me: Me }) {
     // A bot just made: once it's in the list (the create flow adds it as it leaves).
     if (ui.request.quiet && !bots.data.some((bot) => bot.id === ui.request!.bot.id)) return;
     const kept = takeRequest(bots.data, newest);
-    if (kept) toast(`What you were writing about ${kept} is kept. It comes back when you build ${kept} again.`);
+    if (kept) toast(translateText("What you were writing about {value1} is kept. It comes back when you build {value2} again.", { value1: String(kept), value2: String(kept) }));
   }, [ui.request, bots.data, snapshot.loaded, newest]);
 
   // A bot just made: camel-builder starts on what was asked, "@mochi <what it should do>", once (lib/kickoff.ts). Each
@@ -126,7 +130,7 @@ export function ChatPage({ me }: { me: Me }) {
         const named = { getSnapshot: chat.getSnapshot, send: (text: string) => chat.send(`@${bot.name} ${text}`, { data: { viewing: bot.id } }) };
         const result = await kickoff(named, bot, sessionStore());
         // Too long to send (it would fail every time): dropped, and said.
-        if (result === "too-long") toast.error(`What you asked ${bot.name} to do was too long to send. Tell camel-builder again in fewer words.`);
+        if (result === "too-long") toast.error(translateText("What you asked {value1} to do was too long to send. Tell camel-builder again in fewer words.", { value1: String(bot.name) }));
         window.clearTimeout(timers.current.get(bot.id));
         timers.current.delete(bot.id);
         if (result !== "waiting") continue;
@@ -157,7 +161,7 @@ export function ChatPage({ me }: { me: Me }) {
   const scroll = useStickToBottom(`${sent.current}:${snapshot.loaded}`);
   const send = async (typed: string, files: BuilderFile[] = []) => {
     // Not connected yet: the message stays in the box.
-    if (!chat) return void toast("camel-builder is still connecting. Send it again in a moment.");
+    if (!chat) return void toast(translateText("camel-builder is still connecting. Send it again in a moment."));
     // "yes" while an approval card waits answers that card (lib/cards.ts typedApprovalOf), rather than closing it.
     const approving = files.length ? null : typedApprovalOf(typed, waiting, list);
     if (approving) {
@@ -176,7 +180,7 @@ export function ChatPage({ me }: { me: Me }) {
     const { hidden } = masked;
     // Files alone go with a few words (a message has some): the server adds what they are.
     const pictures = files.every((file) => file.contentType.startsWith("image/"));
-    const text = masked.text.trim() || !files.length ? masked.text : `(sent ${files.length === 1 ? `a ${pictures ? "picture" : "file"}` : `${files.length} ${pictures ? "pictures" : "files"}`})`;
+    const text = masked.text.trim() || !files.length ? masked.text : translateText("(sent {value1})", { value1: String((files.length === 1 ? `a ${pictures ? "picture" : "file"}` : `${files.length} ${pictures ? "pictures" : "files"}`)) });
     if (hidden.length) toast.warning(secretsHiddenNotice(hidden));
     setDraftText("");
     sent.current++;
@@ -224,43 +228,39 @@ export function ChatPage({ me }: { me: Me }) {
       <div data-chat-status={snapshot.status} className="flex min-w-0 flex-[1_1_0] flex-col">
         <header className="flex h-[52px] flex-none items-center gap-2.5 border-b pr-3 pl-4">
           <CamelAvatar className="size-6" />
-          <h1 className="text-base font-semibold whitespace-nowrap text-dc-strong">camel-builder</h1>
+          <h1 className="text-base font-semibold whitespace-nowrap text-dc-strong"><T source={"camel-builder"} /></h1>
           <span className="flex-1" />
           {panel ? (
-            <Button variant="grey" size="sm" aria-label={`Try ${panel.name} in its test channel`} onClick={() => setTrying(true)} className="px-2.5 min-[901px]:hidden">
+            <Button variant="grey" size="sm" aria-label={translateMessage("Try {value1} in its test channel", { value1: panel.name })} onClick={() => setTrying(true)} className="px-2.5 min-[901px]:hidden">
               <BotPicture {...faceOf(panel)} className="size-4 text-[16px]" />
-              Try
-            </Button>
+               <T source={"Try"} /></Button>
           ) : null}
         </header>
         <p aria-live="polite" className="sr-only">
           {asking ?? ""}
         </p>
-        <div ref={scroll.ref} onScroll={scroll.onScroll} role="log" aria-label="Messages with camel-builder" className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:thin]">
+        <div ref={scroll.ref} onScroll={scroll.onScroll} role="log" aria-label={t("Messages with camel-builder")} className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:thin]">
           <div className="mt-auto pb-4">
             {snapshot.hasOlder ? (
               <div className="flex justify-center pt-4">
                 <Button variant="grey" size="sm" onClick={() => void chat?.loadOlder()}>
-                  Show earlier messages
-                </Button>
+                   <T source={"Show earlier messages"} /></Button>
               </div>
             ) : (
               <div className="px-4 pt-4 pb-1">
                 <CamelAvatar className="size-[72px]" />
-                <h2 className="mt-2 mb-1 text-[28px] font-bold text-dc-strong">camel-builder</h2>
+                <h2 className="mt-2 mb-1 text-[28px] font-bold text-dc-strong"><T source={"camel-builder"} /></h2>
                 <p className="max-w-[640px] text-muted-foreground">
-                  Tell camel-builder what you want a bot to do. It builds and tries the bot, and you publish it when you're happy.
-                  {list[0] ? (
+                   <T source={"Tell camel-builder what you want a bot to do. It builds and tries the bot, and you publish it when you're happy."} /> {list[0] ? (
                     <>
                       {" "}
-                      Mention a bot, like <span className="rounded-[3px] bg-dc-mention px-0.5 font-medium text-dc-mention-text">@{list[0].name}</span>, to change it.
-                    </>
+                       <T source={"Mention a bot, like"} /> <span className="rounded-[3px] bg-dc-mention px-0.5 font-medium text-dc-mention-text">@{list[0].name}</span><T source={", to change it."} /></>
                   ) : null}
                 </p>
               </div>
             )}
             {!snapshot.loaded && !problem ? (
-              <div aria-busy="true" aria-label="Loading the chat" className="grid gap-5 px-4 pt-6">
+              <div aria-busy="true" aria-label={t("Loading the chat")} className="grid gap-5 px-4 pt-6">
                 {[0, 1, 2].map((index) => (
                   <div key={index} className="flex gap-4">
                     <Skeleton className="size-10 rounded-full" />
@@ -282,10 +282,9 @@ export function ChatPage({ me }: { me: Me }) {
         <div className="flex-none px-4">
           {problem ? (
             <div role="alert" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-input bg-dc-embed px-3 py-2 text-sm">
-              <span className="text-dc-text">We couldn't reach camel-builder. {problem}</span>
+              <span className="text-dc-text"><T source={"We couldn't reach camel-builder."} /> {problem}</span>
               <Button variant="grey" size="sm" onClick={retry} className="ml-auto">
-                Try again
-              </Button>
+                 <T source={"Try again"} /></Button>
             </div>
           ) : null}
           {/* One bar: the bot's LiveBar (a must-do) wins; an announcement waits for it, and for the chat to say which bot it's about. */}

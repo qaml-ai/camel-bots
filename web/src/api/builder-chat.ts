@@ -1,3 +1,4 @@
+import { waitForLanguageSave } from "@/i18n/preference-save";
 import { createAgentChat, type AgentChatOptions, type ChatSnapshot } from "@camelai/run/chat";
 import type { BuilderChat, BuilderSnapshot } from "./contract";
 
@@ -63,10 +64,10 @@ export function builderChat(options: AgentChatOptions): BuilderChat {
         unsubscribe();
       };
     },
-    send: (text, options) => chat.send(text, options),
-    answer: (input, value) => chat.answer(input, value),
-    decline: (input) => chat.decline(input),
-    retry: (messageId) => chat.retry(messageId),
+    send: async (text, options) => { await waitForLanguageSave(); return chat.send(text, options); },
+    answer: async (input, value) => { await waitForLanguageSave(); return chat.answer(input, value); },
+    decline: async (input) => { await waitForLanguageSave(); return chat.decline(input); },
+    retry: async (messageId) => { await waitForLanguageSave(); return chat.retry(messageId); },
     loadOlder: () => chat.loadOlder(),
     // camelRun links files in the agent's own workspace (where the person's pictures are) through the chat's route.
     fileUrl: (path) => chat.fileUrl(path),

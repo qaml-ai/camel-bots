@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import type { CommandSpec } from "@/api/types";
 
 /** Slash commands typed in the preview, the way Discord takes them: `/roll sides:6 count:2`. */
@@ -18,21 +19,21 @@ function coerce(option: Option, raw: string): string | number | boolean | Error 
   switch (option.type) {
     case "integer": {
       const value = Number(raw);
-      return Number.isInteger(value) ? value : new Error(`${option.name} needs a whole number`);
+      return Number.isInteger(value) ? value : new Error(translateText("{value1} needs a whole number", { value1: String(option.name) }));
     }
     case "number": {
       const value = Number(raw);
-      return Number.isFinite(value) ? value : new Error(`${option.name} needs a number`);
+      return Number.isFinite(value) ? value : new Error(translateText("{value1} needs a number", { value1: String(option.name) }));
     }
     case "boolean":
-      return /^(true|yes|1)$/i.test(raw) ? true : /^(false|no|0)$/i.test(raw) ? false : new Error(`${option.name} needs true or false`);
+      return /^(true|yes|1)$/i.test(raw) ? true : /^(false|no|0)$/i.test(raw) ? false : new Error(translateText("{value1} needs true or false", { value1: String(option.name) }));
     case "user":
     case "channel":
     case "role":
     case "mentionable":
       return raw.replace(/^[@#]/, "");
     case "attachment":
-      return new Error(`${option.name} is a file: attach it (📎) instead of typing it`);
+      return new Error(translateText("{value1} is a file: attach it (📎) instead of typing it", { value1: String(option.name) }));
     default:
       return raw;
   }
@@ -76,7 +77,7 @@ export function parseSlash(input: string, commands: CommandSpec[], attached = 0)
   const { command, name, rest: typed } = named(trimmed.slice(1), commands);
   const options: Parsed["options"] = {};
   const problems: string[] = [];
-  if (!command) return { command, name, options, problems: name ? [`There's no /${name} yet`] : [] };
+  if (!command) return { command, name, options, problems: name ? [translateText("There's no /{value1} yet", { value1: String(name) })] : [] };
   const specs = command.options ?? [];
   // One of its options named with nothing after it (`question:`, as picking it leaves it) isn't given: it's no value
   // either. Any other word with a colon ("Lunch options: pizza") is just words.
@@ -86,7 +87,7 @@ export function parseSlash(input: string, commands: CommandSpec[], attached = 0)
     consumed += found[0];
     const spec = specs.find((option) => option.name === found[1].toLowerCase());
     if (!spec) {
-      problems.push(`/${commandPath(command)} has no ${found[1]} option`);
+      problems.push(translateText("/{value1} has no {value2} option", { value1: String(commandPath(command)), value2: String(found[1]) }));
       continue;
     }
     const value = coerce(spec, found[2] ?? found[3]);
@@ -100,12 +101,12 @@ export function parseSlash(input: string, commands: CommandSpec[], attached = 0)
     if (value instanceof Error) problems.push(value.message);
     else options[specs[0].name] = value;
   } else if (bare) {
-    problems.push(`Use name:value for options, like ${specs[0]?.name ?? "option"}:something`);
+    problems.push(translateText("Use name:value for options, like {value1}:something", { value1: String(specs[0]?.name ?? "option") }));
   }
-  for (const option of specs) if (option.required && !isFile(option) && !(option.name in options)) problems.push(`${option.name} is required`);
+  for (const option of specs) if (option.required && !isFile(option) && !(option.name in options)) problems.push(translateText("{value1} is required", { value1: String(option.name) }));
   const files = specs.filter(isFile);
-  for (const option of files.slice(attached)) if (option.required) problems.push(`${option.name} needs a file: attach one (📎)`);
-  if (attached > files.length && files.length) problems.push(`/${commandPath(command)} takes ${files.length} file${files.length === 1 ? "" : "s"}`);
+  for (const option of files.slice(attached)) if (option.required) problems.push(translateText("{value1} needs a file: attach one (📎)", { value1: String(option.name) }));
+  if (attached > files.length && files.length) problems.push(translateText("/{value1} takes {value2} file{value3}", { value1: String(commandPath(command)), value2: String(files.length), value3: String((files.length === 1 ? "" : "s")) }));
   return { command, name, options, problems };
 }
 

@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 /** The largest picture file read at all. */
 const MAX_FILE = 10 * 1024 * 1024;
 
@@ -7,9 +8,9 @@ const MAX_FILE = 10 * 1024 * 1024;
  * GIFs come out still.
  */
 export async function imageDataUri(file: File, width: number, height: number, maxBytes = 700 * 1024, fallback: "image/webp" | "image/jpeg" = "image/webp"): Promise<string> {
-  if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) throw new Error("Pick a PNG, JPEG, GIF or WebP image.");
+  if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) throw new Error(translateText("Pick a PNG, JPEG, GIF or WebP image."));
   // Not decoded at all past this: a huge image can take the page's memory.
-  if (file.size > MAX_FILE) throw new Error("That picture is too big. Pick one under 10 MB.");
+  if (file.size > MAX_FILE) throw new Error(translateText("That picture is too big. Pick one under 10 MB."));
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, width / bitmap.width, height / bitmap.height);
   const canvas = document.createElement("canvas");
@@ -23,7 +24,7 @@ export async function imageDataUri(file: File, width: number, height: number, ma
     if (bytes(uri) <= maxBytes) break;
     uri = canvas.toDataURL(fallback, quality);
   }
-  if (bytes(uri) > maxBytes) throw new Error("That image is too large even after shrinking it. Try a smaller one.");
+  if (bytes(uri) > maxBytes) throw new Error(translateText("That image is too large even after shrinking it. Try a smaller one."));
   return uri;
 }
 

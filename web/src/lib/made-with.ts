@@ -1,32 +1,36 @@
 import type { MadeWith } from "@/api/types";
+import { translate } from "@/i18n";
 
 /** A day as the switch's line says it: "Nov 28", in the viewer's time zone (`timeZone` for tests). */
-export const shortDate = (iso: string, timeZone?: string) =>
-  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", ...(timeZone ? { timeZone } : {}) });
+export const shortDate = (iso: string, timeZone?: string, locale = "en-US") =>
+  new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...(timeZone ? { timeZone } : {}) }).format(new Date(iso));
 
 /**
  * The one line under "Show “Made with camelAI”" in a bot's Settings (docs/paid-credits.md): what it costs (the
  * server's `price`, which the switch sends back as `expect`), why it's off, or why it came back. With camelBot Plus,
  * it covers up to `plan.of` bots for free, and says how many are used.
  */
-export function madeWithNote(madeWith: MadeWith, timeZone?: string): string {
+export function madeWithNote(madeWith: MadeWith, timeZone?: string, locale = "en-US"): string {
   const plan = madeWith.plan ?? null;
   const room = plan !== null && plan.used < plan.of;
-  if (madeWith.why === "plan") return `Included in camelBot Plus (${plan ? `${plan.used} of ${plan.of}` : "up to 3"} bots).`;
+  const number = (value: number) => new Intl.NumberFormat(locale).format(value);
+  if (madeWith.why === "plan") return plan
+    ? translate("Included in camelBot Plus ({used} of {total} bots).", { used: number(plan.used), total: number(plan.of) })
+    : translate("Included in camelBot Plus (up to 3 bots).");
   if (madeWith.why === "paid" && madeWith.until) {
-    return `Off until ${shortDate(madeWith.until, timeZone)}. ${room ? "Then camelBot Plus covers it." : "Renews from your credits."}`;
+    return `${translate("Off until {date}.", { date: shortDate(madeWith.until, timeZone, locale) })} ${room ? translate("Then camelBot Plus covers it.") : translate("Renews from your credits.")}`;
   }
-  if (madeWith.why === "paying") return "A payment for this bot is still going through. Try again in a few minutes.";
+  if (madeWith.why === "paying") return translate("A payment for this bot is still going through. Try again in a few minutes.");
   if (madeWith.price === 0) {
-    if (plan && room) return `Turning it off is free with camelBot Plus. You've used ${plan.used} of ${plan.of} bots.`;
+    if (plan && room) return translate("Turning it off is free with camelBot Plus. You've used {used} of {total} bots.", { used: number(plan.used), total: number(plan.of) });
     // Switched back on with paid days left: off again costs nothing until they end.
-    if (madeWith.until) return `Turning it off is free until ${shortDate(madeWith.until, timeZone)}, then 100 credits every 30 days.`;
-    return "Turning it off is free.";
+    if (madeWith.until) return translate("Turning it off is free until {date}, then {credits} credits every 30 days.", { date: shortDate(madeWith.until, timeZone, locale), credits: number(100) });
+    return translate("Turning it off is free.");
   }
-  const full = plan ? `camelBot Plus covers ${plan.of} bots, and all ${plan.of} are in use. ` : "";
-  if (madeWith.why === "short") return `${full}It's back on. There weren't enough credits to renew it.`;
-  if (plan) return `${full}This one costs 100 credits every 30 days.`;
-  return "Turning it off costs 100 credits every 30 days for this bot. It's free on up to 3 bots with camelBot Plus.";
+  const full = plan ? translate("camelBot Plus covers {count} bots, and all {count} are in use. ", { count: number(plan.of) }) : "";
+  if (madeWith.why === "short") return `${full}${translate("It's back on. There weren't enough credits to renew it.")}`;
+  if (plan) return `${full}${translate("This one costs {credits} credits every 30 days.", { credits: number(100) })}`;
+  return translate("Turning it off costs {credits} credits every 30 days for this bot. It's free on up to 3 bots with camelBot Plus.", { credits: number(100) });
 }
 
 /** Whether Discord shows the line at the end of this bot's About me: always without paid credits (no `madeWith`). */

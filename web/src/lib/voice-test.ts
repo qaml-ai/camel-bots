@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 /**
  * Testing a voice bot's speech handler in its test channel (src/pages/bot/preview/voice-panel.tsx): the browser's own
  * speech recognition, to say what someone says. Not camelRun's: the transcript is the browser's, close enough to try
@@ -48,7 +49,7 @@ export function listenOnce(handlers: { partial(text: string): void; done(text: s
   };
   recognition.onerror = (event) => {
     if (event.error === "no-speech" || event.error === "aborted") return;
-    handlers.failed(event.error === "not-allowed" ? "The microphone is blocked for this page: allow it in the address bar." : `Listening failed (${event.error}).`);
+    handlers.failed(event.error === "not-allowed" ? "The microphone is blocked for this page: allow it in the address bar." : translateText("Listening failed ({value1}).", { value1: String(event.error) }));
   };
   recognition.onend = () => {
     if (ended) return;

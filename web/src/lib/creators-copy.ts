@@ -2,6 +2,7 @@ import { CREATOR_DAILY_CREDITS as DAILY, CREATORS } from "@shared/creators";
 import { creditsOfCostUsd } from "@shared/paywall";
 import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import { REWARDS } from "@shared/rewards";
+import { useI18n } from "@/i18n";
 
 /** What everyone else gets a day: production's BUILDER_DAILY_USD and AI_DAILY_USD, $1 each. */
 const EVERYONE = Math.round(creditsOfCostUsd(1));
@@ -149,3 +150,41 @@ export const CREATOR_WORDS = {
   /** The paywall's one line, in place of the bots' line, for someone who can apply. */
   paywall: { line: `Make videos? Creators get ${DAILY} free credits a day.`, all: "See how" },
 };
+
+type T = (source: string, values?: Record<string, string | number>) => string;
+function localize(value: unknown, t: T): unknown {
+  if (typeof value === "string") return t(value);
+  if (Array.isArray(value)) return value.map(item => localize(item, t));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, localize(item, t)]));
+  return value;
+}
+
+/** Return translated creator copy, formatting runtime values with the selected locale. */
+export function useCreatorCopy() {
+  const { t, number } = useI18n();
+  const words = localize(CREATOR_WORDS, t) as typeof CREATOR_WORDS;
+  words.tiles = CREATOR_WORDS.tiles.map(tile => ({
+    ...tile,
+    what: t(tile.what),
+    note: t("Everyone else gets {credits}", { credits: number(Math.round(creditsOfCostUsd(1))) }),
+  }));
+  words.how.steps[2] = t("Your higher limits last {days} days from your newest video. Add a new one each week to keep them.", { days: number(CREATORS.weekDays) });
+  words.ideas.say = link => t("Say your link out loud. People can type it, even where you can't post one: \"Go to {link} for {credits} free credits.\"", { link, credits: number(REFERRAL_CREDITS) });
+  words.form.platformLabel = n => t("App for profile {n}", { n });
+  words.form.handleLabel = n => t("Profile {n}", { n });
+  words.form.removeProfile = n => t("Remove profile {n}", { n });
+  words.form.codeHelp = link => t("3 to 20 letters and numbers. New people type it, or go to {link}, and get {credits} free credits.", { link, credits: number(REFERRAL_CREDITS) });
+  words.form.codeFree = code => t("{code} is available.", { code });
+  words.form.codeTaken = code => t("Someone already has {code}.", { code });
+  words.form.useCode = code => t("Use {code}", { code });
+  words.approved.lead = date => t("Your higher limits run until {date}. Add your next video by then to keep them.", { date });
+  words.code.line = t("Only new accounts can use it, in their first {days} days. They get {credits} free credits. They type it on the free credits page, or use your link.", { days: number(CREATORS.codeWindowDays), credits: number(REFERRAL_CREDITS) });
+  words.numbers.invites = t("You still earn invite credits too. {credits} when someone signs up, up to 10 a month, and {botCredits} when they publish a bot, with no limit.", { credits: number(REFERRAL_CREDITS), botCredits: number(REWARDS.friend_bot.credits) });
+  words.videos.line = t("Each video keeps your higher limits on for {days} days from when you add it. Adding several at once doesn't add more days.", { days: number(CREATORS.weekDays) });
+  words.card.offer.tag = t("{credits} a day", { credits: number(DAILY) });
+  words.card.offer.line = t("Post a video about camelBot each week and get {credits} credits a day for camel-builder and for each bot. You don't need a big following.", { credits: number(DAILY) });
+  words.card.approved.tag = t("{credits} a day", { credits: number(DAILY) });
+  words.card.approved.line = (code, date) => t("Your code is {code}. Your higher limits run until {date}.", { code, date });
+  words.paywall.line = t("Make videos? Creators get {credits} free credits a day.", { credits: number(DAILY) });
+  return words;
+}

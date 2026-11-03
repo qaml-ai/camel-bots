@@ -1,6 +1,8 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useRef, type RefObject } from "react";
 import { CODE_LENGTH, enterDigits, pasteDigits, type CodeBoxes } from "@/lib/email-code";
 
+import { useI18n } from "@/i18n";
 export const EMPTY_CODE: readonly string[] = Array.from({ length: CODE_LENGTH }, () => "");
 
 /** Puts the focus in a code's first empty box (the last when it's full), its group being `group`. */
@@ -27,6 +29,8 @@ export function CodeInput({ value, onChange, onEnter, invalid, disabled, describ
   /** The boxes' group (for focusCode). */
   ref?: RefObject<HTMLDivElement | null>;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const boxes = useRef<Array<HTMLInputElement | null>>([]);
   const focusBox = (index: number) => {
     const box = boxes.current[index];
@@ -38,7 +42,7 @@ export function CodeInput({ value, onChange, onEnter, invalid, disabled, describ
     focusBox(focus);
   };
   return (
-    <div ref={ref} role="group" aria-label="6-digit code" className="flex min-w-0 flex-[0_1_270px] gap-1.5">
+    <div ref={ref} role="group" aria-label={t("6-digit code")} className="flex min-w-0 flex-[0_1_270px] gap-1.5">
       {EMPTY_CODE.map((_, index) => (
         <input
           key={index}
@@ -50,7 +54,7 @@ export function CodeInput({ value, onChange, onEnter, invalid, disabled, describ
           inputMode="numeric"
           pattern="[0-9]*"
           autoComplete={index === 0 ? "one-time-code" : "off"}
-          aria-label={`Digit ${index + 1} of ${CODE_LENGTH}`}
+          aria-label={translateMessage("Digit {value1} of {value2}", { value1: index + 1, value2: CODE_LENGTH })}
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
           onFocus={(event) => event.target.select()}

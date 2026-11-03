@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { AtSign, Hash } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CamelBotProfile, Me } from "@/api";
@@ -7,6 +8,7 @@ import { advance, FADE_MS, playScene, progress, sceneLengths, SCENES, startTour,
 import { cn } from "@/lib/utils";
 import { appAuthor, SCENE_VIEWS, type Look } from "./scenes";
 
+import { useI18n } from "@/i18n";
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
@@ -26,6 +28,8 @@ export function SceneCarousel({ app, name, appName, look, camelLook, camel, kind
   kind: KindInfo;
   me: Me;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const [reduce] = useState(reducedMotion);
   const [tour, setTour] = useState(() => startTour(reduce));
   // During the tour, pointing at it or focusing it holds on the current scene; each lets go on its own.
@@ -61,7 +65,7 @@ export function SceneCarousel({ app, name, appName, look, camelLook, camel, kind
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocus(false);
       }}
     >
-      <TabsList variant="underline" aria-label="What changes">
+      <TabsList variant="underline" aria-label={t("What changes")}>
         {SCENES.map((item) => (
           <TabsTrigger
             key={item.id}
@@ -70,7 +74,7 @@ export function SceneCarousel({ app, name, appName, look, camelLook, camel, kind
             // The tab that's already picked doesn't change the value, so a click on it plays its scene again here.
             onClick={() => item.id === scene.id && pick(item.id)}
           >
-            {item.label}
+            {t(item.label)}
             {item.id === scene.id ? (
               <span
                 data-slot="scene-progress"
@@ -88,7 +92,7 @@ export function SceneCarousel({ app, name, appName, look, camelLook, camel, kind
           {item.id === scene.id ? (
             <div
               role="img"
-              aria-label={`${item.label}, with ${own ? "your own app" : "Camel's app"}`}
+              aria-label={translateMessage("{value1}, with {value2}", { value1: t(item.label), value2: t(own ? "your own app" : "Camel's app") })}
               className={cn("grid h-[260px] transition-opacity ease-out", leaving && "opacity-0")}
               style={{ transitionDuration: `${FADE_MS}ms` }}
             >

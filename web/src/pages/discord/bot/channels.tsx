@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -10,6 +12,8 @@ import { ALL_CHANNELS, bindingKey, placeText } from "@/lib/binding";
 import { howToUse } from "@/lib/bot-settings";
 import { GuildIcon } from "../../bot/add/pickers";
 import { small } from "./problems";
+
+import {T, useI18n} from "@/i18n";
 
 /** After a row goes, the rows below move up: clicks on × wait this long, so one meant for it can't take the next. */
 const SETTLE_MS = 500;
@@ -25,6 +29,8 @@ export function useFirstCommand(bot: Bot): string | null {
 
 /** Where it is: its channels (open one in Discord, or take it out of one), Add to a channel, and how people use it there. */
 export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const client = useQueryClient();
   // Each server's picture: a placeholder while the list of servers comes, then the picture, else (not in it, or the list
   // didn't come) its initials. isLoading, not isPending: off (no channels), the query is pending but never comes.
@@ -64,7 +70,7 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
       settled.current = Date.now() + SETTLE_MS;
       storeBot(client, { ...now, bindings: now.bindings.filter((item) => bindingKey(item) !== key) });
       void client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true });
-      toast(`${bot.name} left ${placeText(binding)}`);
+      toast(translateText("{value1} left {value2}", { value1: String(bot.name), value2: String(placeText(binding)) }));
     } catch (error) {
       toast.error(errorText(error));
     } finally {
@@ -74,7 +80,7 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
   };
   return (
     <div className="grid gap-3">
-      <ul ref={list} aria-label="Its channels" className="rounded-xl border bg-card">
+      <ul ref={list} aria-label={t("Its channels")} className="rounded-xl border bg-card">
         {bot.bindings.map((binding) => {
           const key = bindingKey(binding);
           const leaving = removing.has(key);
@@ -83,16 +89,16 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
             <li key={key} data-channel={key} aria-busy={leaving} className="flex items-center gap-3 border-t px-3.5 py-2.5 text-sm first:border-t-0">
               <GuildIcon guild={{ name: binding.guildName, iconUrl: guilds.data?.get(binding.guildId) ?? null }} loading={guilds.isLoading} className="size-8 rounded-[30%] text-xs" />
               <div className="grid min-w-0 flex-1">
-                <b className="truncate font-semibold text-dc-strong">{binding.allChannels ? "All channels" : `#${binding.channelName}`}</b>
+                <b className="truncate font-semibold text-dc-strong">{binding.allChannels ? translateMessage("All channels") : `#${binding.channelName}`}</b>
                 <span className="truncate text-[13px] text-muted-foreground">
-                  {leaving ? "Removing…" : binding.auto ? `${binding.guildName}: its commands work everywhere; it reads no channel` : binding.joined ? `${binding.guildName}: every channel it can view, new ones too (added with its app)` : binding.allChannels ? `${binding.guildName}: every channel it can view, new ones too` : binding.guildName}
+                  {leaving ? translateMessage("Removing…") : binding.auto ? translateMessage("{value1}: its commands work everywhere; it reads no channel", { value1: binding.guildName }) : binding.joined ? translateMessage("{value1}: every channel it can view, new ones too (added with its app)", { value1: binding.guildName }) : binding.allChannels ? translateMessage("{value1}: every channel it can view, new ones too", { value1: binding.guildName }) : binding.guildName}
                 </span>
               </div>
               <Button asChild variant="grey" className={small}>
                 <a href={`https://discord.com/channels/${binding.guildId}${binding.channelId ? `/${binding.channelId}` : ""}`} target="_blank" rel="noreferrer">
-                  <span className="max-sm:sr-only">Open in Discord</span>
+                  <span className="max-sm:sr-only"><T source={"Open in Discord"} /></span>
                   <ExternalLink aria-hidden className="size-3.5" />
-                  <span className="sr-only"> {binding.allChannels ? binding.guildName : place} (opens in a new tab)</span>
+                  <span className="sr-only"> {binding.allChannels ? binding.guildName : place}  <T source={"(opens in a new tab)"} /></span>
                 </a>
               </Button>
               {/* Off while it works, but still focusable: the focus stays on it till the row goes. */}
@@ -101,8 +107,8 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
                 size="icon-sm"
                 className="text-muted-foreground aria-disabled:opacity-60"
                 data-remove={key}
-                aria-label={binding.allChannels ? `Remove from ${binding.guildName}` : `Remove from ${place}`}
-                title={binding.allChannels ? `Remove from ${binding.guildName} (it hears every channel there)` : `Remove from ${place}`}
+                aria-label={binding.allChannels ? translateMessage("Remove from {value1}", { value1: binding.guildName }) : translateMessage("Remove from {value1}", { value1: place })}
+                title={binding.allChannels ? translateMessage("Remove from {value1} (it hears every channel there)", { value1: binding.guildName }) : translateMessage("Remove from {value1}", { value1: place })}
                 aria-disabled={leaving || undefined}
                 onClick={() => void remove(binding)}
               >
@@ -114,16 +120,15 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
         {!bot.bindings.length ? (
           <li className="p-6 text-center text-sm text-muted-foreground">
             {chatsInDms(bot)
-              ? `${bot.name} isn't in any channel right now. In a server, it only answers in the channels it's added to. You can still talk to it in your Discord DMs with camelBot.`
-              : `${bot.name} isn't in any channel right now. It only answers in the channels it's added to.`}
+              ? translateMessage("{value1} isn't in any channel right now. In a server, it only answers in the channels it's added to. You can still talk to it in your Discord DMs with camelBot.", { value1: bot.name })
+              : translateMessage("{value1} isn't in any channel right now. It only answers in the channels it's added to.", { value1: bot.name })}
           </li>
         ) : null}
       </ul>
       <div>
         <Button ref={add} variant="grey" size="sm" className="px-3.5" onClick={onAdd}>
           <Plus />
-          Add to a channel
-        </Button>
+           <T source={"Add to a channel"} /></Button>
       </div>
       {bot.bindings.length ? <HowToUse bot={bot} /> : null}
     </div>
@@ -135,6 +140,7 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
  * handlers), and its name first on its own app only with Message Content on.
  */
 function HowToUse({ bot }: { bot: Bot }) {
+  const { t: translateMessage } = useMessageTranslation();
   const command = useFirstCommand(bot);
   const check = useCheck(bot.id);
   const app = useApp(bot.app?.id ?? null);
@@ -143,10 +149,9 @@ function HowToUse({ bot }: { bot: Bot }) {
   return (
     <section aria-labelledby="how-to-use" className="rounded-xl border bg-card px-4 py-3.5">
       <h3 id="how-to-use" className="mb-1 text-[15px] font-semibold text-dc-strong">
-        How people use it
-      </h3>
+         <T source={"How people use it"} /></h3>
       <p className="text-[13px] text-muted-foreground">
-        {!how.replies ? `People use ${bot.app ? bot.app.name : bot.name}'s commands:` : bot.app ? `People reach ${bot.app.name} like this, in its servers:` : `In its channels, ${bot.name} sees every message. Anywhere else in those servers:`}
+        {!how.replies ? translateMessage("People use {value1}'s commands:", { value1: bot.app ? bot.app.name : bot.name }) : bot.app ? translateMessage("People reach {value1} like this, in its servers:", { value1: bot.app.name }) : translateMessage("In its channels, {value1} sees every message. Anywhere else in those servers:", { value1: bot.name })}
       </p>
       <ul className="mt-2.5 grid gap-1.5">
         {how.lines.map((line) => (
@@ -155,11 +160,11 @@ function HowToUse({ bot }: { bot: Bot }) {
             <span className="text-[13px] text-muted-foreground">{line.note}</span>
           </li>
         ))}
-        {how.replies ? <li className="text-[13px] text-muted-foreground">or reply to one of its messages</li> : null}
+        {how.replies ? <li className="text-[13px] text-muted-foreground"><T source={"or reply to one of its messages"} /></li> : null}
       </ul>
       {how.nameNeedsContent ? (
         <p className="mt-2.5 text-[13px] text-muted-foreground">
-          Turn on Message Content in Settings and people can also start with its name: <code className="font-mono text-foreground">{how.nameNeedsContent}</code>.
+           <T source={"Turn on Message Content in Settings and people can also start with its name:"} /> <code className="font-mono text-foreground">{how.nameNeedsContent}</code>.
         </p>
       ) : null}
     </section>

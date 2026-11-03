@@ -115,3 +115,15 @@ test("removed has no code and no form", () => {
   expect(page).not.toContain("SKY");
   expect(page).not.toContain(copy.form.sponsored);
 });
+
+vi.mock("@/i18n", async (original) => {
+  const actual = await original<typeof import("@/i18n")>();
+  return {
+    ...actual,
+    useI18n: () => ({
+      locale: "en", t: actual.formatMessage,
+      number: (value: number, options?: Intl.NumberFormatOptions) => new Intl.NumberFormat("en", options).format(value),
+      date: (value: Date | number | string, options?: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en", options).format(new Date(value)),
+    }),
+  };
+});

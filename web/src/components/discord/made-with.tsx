@@ -1,5 +1,8 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { ABOUT_ME_MAX, aboutMeFits, aboutMeForDiscord, type AboutMeApp, MADE_WITH_LINE, ownAboutMe } from "@shared/made-with";
 import { cn } from "@/lib/utils";
+
+import { T } from "@/i18n";
 
 /** The line as a preview shows it: never broken at the "·" (non-breaking spaces around it). */
 const PREVIEW_LINE = MADE_WITH_LINE.replace(" · ", "\u00a0·\u00a0");
@@ -46,19 +49,20 @@ export function AboutMeLines({ text, app, line = true }: { text: string | null |
  * limit stays, so the text still fits if the line comes back.
  */
 export function AboutMeNotes({ id, text, app, line = true }: { id: string; text: string; app: AboutMeApp; line?: boolean }) {
+  const { t: translateMessage } = useMessageTranslation();
   // As the field's maxlength counts (an emoji is two), so the count stops where typing does.
   const length = text.length;
   const max = ABOUT_ME_MAX[app];
   if (aboutMeTooLongHere(text, app)) {
     return (
       <p id={id} className="text-xs text-warning">
-        Too long: {length} of {max} characters. Cut {length - max} to save.{line ? <> Camel adds “{MADE_WITH_LINE}” after your text.</> : null}
+         <T source={"Too long:"} /> {length}  <T source={"of"} /> {max}  <T source={"characters. Cut"} /> {length - max}  <T source={"to save."} />{line ? <>  <T source={"Camel adds “"} />{MADE_WITH_LINE}<T source={"” after your text."} /></> : null}
       </p>
     );
   }
   return (
     <div id={id} className="flex items-start justify-between gap-3 text-xs text-muted-foreground">
-      <span>{line ? <>Camel adds “{MADE_WITH_LINE}” at the end of every bot's About me.</> : "“Made with camelAI” is off for this bot, so Camel adds nothing to its About me."}</span>
+      <span>{line ? <><T source={"Camel adds “"} />{MADE_WITH_LINE}<T source={"” at the end of every bot's About me."} /></> : translateMessage("“Made with camelAI” is off for this bot, so Camel adds nothing to its About me.")}</span>
       {length >= max - NEAR ? (
         <span className="shrink-0 tabular-nums">
           {length}/{max}

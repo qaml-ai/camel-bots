@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { Loader2, Mic, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -11,6 +13,7 @@ import { cn } from "@/lib/utils";
  * a recording can be, and leaving the page drops a recording and stops the microphone.
  */
 export function DictationButton({ onText, className }: { onText: (text: string) => void; className?: string }) {
+  const { t: translateMessage } = useMessageTranslation();
   const [state, setState] = useState<"idle" | "starting" | "recording" | "hearing">("idle");
   const [elapsed, setElapsed] = useState(0);
   const recording = useRef<Recording | null>(null);
@@ -41,9 +44,9 @@ export function DictationButton({ onText, className }: { onText: (text: string) 
       const text = audio ? (await api.dictate(audio, { signal: controller.signal })).text.trim() : "";
       if (gone.current) return;
       if (text) listener.current(text);
-      else toast.error("Didn't catch that. Try again.");
+      else toast.error(translateText("Didn't catch that. Try again."));
     } catch {
-      if (!gone.current) toast.error("That didn't work. Try again, or type it.");
+      if (!gone.current) toast.error(translateText("That didn't work. Try again, or type it."));
     }
     if (!gone.current) setState("idle");
   };
@@ -83,7 +86,7 @@ export function DictationButton({ onText, className }: { onText: (text: string) 
     <span className={cn("flex items-center gap-1.5", className)}>
       {/* Read out as it changes; the button's own label says what a press does. */}
       <span role="status" className="sr-only">
-        {state === "recording" ? "Recording" : state === "hearing" ? "Writing down what you said" : ""}
+        {state === "recording" ? translateMessage("Recording") : state === "hearing" ? translateMessage("Writing down what you said") : ""}
       </span>
       {state === "recording" ? (
         <span aria-hidden className="flex items-center gap-1 rounded bg-muted px-1 text-xs text-destructive tabular-nums">
@@ -95,9 +98,9 @@ export function DictationButton({ onText, className }: { onText: (text: string) 
           disabled, so the keyboard's focus stays on it while it works. */}
       <button
         type="button"
-        aria-label={state === "recording" ? "Stop recording" : "Speak instead of typing"}
+        aria-label={state === "recording" ? translateMessage("Stop recording") : translateMessage("Speak instead of typing")}
         aria-disabled={busy}
-        title={state === "recording" ? "Stop recording" : "Speak instead of typing"}
+        title={state === "recording" ? translateMessage("Stop recording") : translateMessage("Speak instead of typing")}
         onClick={() => {
           if (state === "idle") void start();
           else if (state === "recording") void stop();

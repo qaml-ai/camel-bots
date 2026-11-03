@@ -4,11 +4,13 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Markdown } from "@/components/markdown";
 import { cn } from "@/lib/utils";
 
+import {T, useI18n} from "@/i18n";
+
 /** Small pieces of Discord, for the create flow's previews: as people will see them there. */
 
 /** The tag beside an app's name. */
 export function AppTag() {
-  return <span className="inline-flex h-4 items-center rounded-[4px] bg-brand px-[5px] align-middle text-[10px] leading-4 font-bold tracking-[0.02em] text-white">APP</span>;
+  return <span className="inline-flex h-4 items-center rounded-[4px] bg-brand px-[5px] align-middle text-[10px] leading-4 font-bold tracking-[0.02em] text-white"><T source={"APP"} /></span>;
 }
 
 /** Discord's pills for @mentions, #channels and slash commands in text. */
@@ -57,19 +59,21 @@ export function Tag({ on = true, children, className }: { on?: boolean; children
 
 /** You, as Discord shows you: your picture, or your initial. */
 export function UserFace({ me, className }: { me: Pick<Me, "name" | "avatarUrl">; className?: string }) {
+  const { t } = useI18n();
   return (
     <Avatar className={cn("size-8", className)}>
-      {me.avatarUrl ? <AvatarImage src={me.avatarUrl} alt="" /> : null}
+      {me.avatarUrl ? <AvatarImage src={me.avatarUrl} alt={t("")} /> : null}
       <AvatarFallback className="bg-brand text-[0.42em] font-bold text-white">{me.name.slice(0, 1).toUpperCase()}</AvatarFallback>
     </Avatar>
   );
 }
 
 /** The time beside a message, as Discord shows it: now. */
-export const clock = () => new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+export const clock = (locale = "en-US") => new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(new Date());
 
 /** One message as Discord shows it: picture, name (an APP tag for apps), time, an optional label, then the text. */
 export function PeekMessage({ face, name, app, tag, children, className }: { face: ReactNode; name: ReactNode; app?: boolean; tag?: ReactNode; children: ReactNode; className?: string }) {
+  const { locale } = useI18n();
   return (
     <div className={cn("flex gap-3 pt-1.5", className)}>
       {face}
@@ -77,7 +81,7 @@ export function PeekMessage({ face, name, app, tag, children, className }: { fac
         <div className="flex flex-wrap items-center gap-1.5 font-semibold whitespace-nowrap text-dc-strong">
           {name}
           {app ? <AppTag /> : null}
-          <span className="text-xs font-normal text-muted-foreground">{clock()}</span>
+          <span className="text-xs font-normal text-muted-foreground">{clock(locale)}</span>
           {tag}
         </div>
         <div className="text-foreground [overflow-wrap:anywhere] [&_strong]:font-semibold [&_strong]:text-dc-strong">{typeof children === "string" ? <Markdown text={children} /> : children}</div>

@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import type { ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { type StepWords, stepLabel, toolName } from "./steps";
 
@@ -37,16 +38,16 @@ export type WorkerState = "live" | "done" | "failed" | "stopped";
  */
 export function workerLine(part: ToolPart, notice: UserChatMessage | null, bot: string, words: StepWords = {}, watched?: readonly unknown[] | null): { state: WorkerState; text: string; output: WorkerOutput | null } {
   const output = workerOutput(notice);
-  if (part.state === "error") return { state: "failed", text: `Couldn't hand ${bot} to its worker`, output };
+  if (part.state === "error") return { state: "failed", text: translateText("Couldn't hand {value1} to its worker", { value1: String(bot) }), output };
   const status = notice?.agent?.status ?? part.subagent?.status;
-  if (status === "aborted") return { state: "stopped", text: `Stopped working on ${bot}`, output };
-  if (status === "failed" || status === "input_required") return { state: "failed", text: `Couldn't finish ${bot}`, output };
+  if (status === "aborted") return { state: "stopped", text: translateText("Stopped working on {value1}", { value1: String(bot) }), output };
+  if (status === "failed" || status === "input_required") return { state: "failed", text: translateText("Couldn't finish {value1}", { value1: String(bot) }), output };
   if (status === "completed" || notice) {
     const done = [output?.checks === "passed" ? "checks passed" : output?.checks === "failed" ? "checks failed" : null, output?.saved ? "saved" : null].filter(Boolean);
-    return { state: output?.checks === "failed" ? "failed" : "done", text: [`Updated ${bot}`, ...done].join(" · "), output };
+    return { state: output?.checks === "failed" ? "failed" : "done", text: [translateText("Updated {value1}", { value1: String(bot) }), ...done].join(" · "), output };
   }
   const step = stepOf(watched ?? part.subagent?.messages ?? [], words);
-  return { state: "live", text: `Updating ${bot}…${step ? ` ${step}` : ""}`, output };
+  return { state: "live", text: translateText("Updating {value1}…{value2}", { value1: String(bot), value2: String((step ? ` ${step}` : "")) }), output };
 }
 
 /** A worker's newest step in its current task (since the task's message): "Trying /mochi roll". */

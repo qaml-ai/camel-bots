@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 import { focusSignInNext } from "@/pages/discord/signed-out";
 import { modalContent, modalFooter } from "./modal";
 
+import { T } from "@/i18n";
+
 const link = "whitespace-nowrap text-dc-link underline underline-offset-2 hover:decoration-2 focus-visible:decoration-2 focus-visible:outline-none";
 
 /**
@@ -25,21 +27,18 @@ export function TermsDialog({ next = "use camelBot", changed = false }: { next?:
     <AlertDialog open>
       <AlertDialogContent onEscapeKeyDown={(event) => event.preventDefault()} className={cn(modalContent(false), "data-[size=default]:sm:max-w-[440px]")}>
         <div className="grid gap-3 px-6 pt-[22px] pb-6 max-sm:px-4 max-sm:pt-5 max-sm:pb-5">
-          <AlertDialogTitle className="text-xl leading-tight font-semibold text-dc-strong">Our Terms and Privacy Policy</AlertDialogTitle>
+          <AlertDialogTitle className="text-xl leading-tight font-semibold text-dc-strong"><T source={"Our Terms and Privacy Policy"} /></AlertDialogTitle>
           {/* What changed is part of the description, so a screen reader says it with the rest when the dialog opens. */}
           <AlertDialogDescription asChild className="grid gap-3 text-[15px] leading-relaxed text-foreground">
             <div>
               <p>
-                Please read our{" "}
+                 <T source={"Please read our"} />{" "}
                 <a href={TERMS_URL} target="_blank" rel="noreferrer" className={link}>
-                  Terms of Service
-                </a>{" "}
-                and{" "}
+                   <T source={"Terms of Service"} /></a>{" "}
+                 <T source={"and"} />{" "}
                 <a href={PRIVACY_URL} target="_blank" rel="noreferrer" className={link}>
-                  Privacy Policy
-                </a>
-                . To {next}, you need to agree to them.
-              </p>
+                   <T source={"Privacy Policy"} /></a>
+                 <T source={". To"} /> {next}<T source={", you need to agree to them."} /></p>
               {changed ? <p>{TERMS_CHANGES}</p> : null}
             </div>
           </AlertDialogDescription>
@@ -59,11 +58,9 @@ export function TermsDialog({ next = "use camelBot", changed = false }: { next?:
               void signOut();
             }}
           >
-            Sign out
-          </Button>
+             <T source={"Sign out"} /></Button>
           <Button type="button" variant="blurple" disabled={agree.isPending} onClick={() => agree.mutate(TERMS_VERSION)}>
-            I agree
-          </Button>
+             <T source={"I agree"} /></Button>
         </div>
       </AlertDialogContent>
     </AlertDialog>

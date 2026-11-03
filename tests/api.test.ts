@@ -253,7 +253,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     return { status: response.status, body: type.includes("json") ? await response.json() : type.includes("sqlite") ? new Uint8Array(await response.arrayBuffer()) : await response.text() };
   };
 
-  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, emailSource: null, notifyOffline: true, notifyTips: true, notifyReferrals: true, rewards: true, ops: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
+  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, emailSource: null, notifyOffline: true, notifyTips: true, notifyReferrals: true, preferredLocale: null, rewards: true, ops: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
   assert.deepEqual((await call(null, "GET", "/api/me")).body, { error: { code: "unauthenticated", message: "Sign in first" } });
   assert.equal((await call(`${ana}x`, "GET", "/api/me")).status, 401);
 
@@ -270,6 +270,13 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await call(null, "GET", "/api/referrals")).status, 401);
   assert.equal((await call(ana, "GET", "/api/referrals")).body.enabled, false);
   assert.equal((await call(ana, "PATCH", "/api/me", { notifyReferrals: false })).body.notifyReferrals, false);
+  const discordLocale = (await db.query("select locale from users where id = $1", [USERS.ana.id])).rows[0].locale;
+  assert.equal((await call(ana, "PATCH", "/api/me", { preferredLocale: "pt-BR" })).body.preferredLocale, "pt-BR");
+  assert.equal((await call(ana, "GET", "/api/me")).body.preferredLocale, "pt-BR");
+  assert.equal((await db.query("select locale from users where id = $1", [USERS.ana.id])).rows[0].locale, discordLocale, "the app preference never replaces Discord's locale");
+  assert.equal((await call(ana, "PATCH", "/api/me", { preferredLocale: "en-US" })).status, 400);
+  assert.equal((await call(ana, "GET", "/api/me")).body.preferredLocale, "pt-BR");
+  assert.equal((await call(ana, "PATCH", "/api/me", { preferredLocale: "en" })).body.preferredLocale, "en");
   assert.equal((await call(ana, "GET", "/api/me")).body.notifyTips, true);
   assert.equal((await call(ana, "PATCH", "/api/me", { notifyReferrals: true })).body.notifyReferrals, true);
   assert.equal((await call(null, "GET", "/api/referrals/invite/UNKNOWN")).status, 404);

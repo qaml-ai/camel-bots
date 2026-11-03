@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { Mic, PhoneCall, PhoneOff, Volume2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -8,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { canListen, listenOnce } from "@/lib/voice-test";
 import { cn } from "@/lib/utils";
+
+import {T, useI18n} from "@/i18n";
 
 const WHO = { alex: "Alex", sam: "Sam" } as const;
 
@@ -25,6 +28,8 @@ export function VoicePanel({ botId, me, meId, place, onSay, onHeard, onClose }: 
   onHeard: (session: string, text: string) => Promise<PreviewRun | null>;
   onClose: () => void;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const [typed, setTyped] = useState("");
   const [heard, setHeard] = useState<string | null>(null);
   const stop = useRef<(() => void) | null>(null);
@@ -51,13 +56,13 @@ export function VoicePanel({ botId, me, meId, place, onSay, onHeard, onClose }: 
   const release = () => stop.current?.();
 
   return (
-    <section aria-label="Voice channel Lounge" className="flex max-h-[55vh] flex-col gap-3 overflow-y-auto border-t bg-[#111214] px-3 py-3 text-sm">
+    <section aria-label={t("Voice channel Lounge")} className="flex max-h-[55vh] flex-col gap-3 overflow-y-auto border-t bg-[#111214] px-3 py-3 text-sm">
       <header className="flex items-center gap-2">
         <Volume2 aria-hidden className="size-4 text-muted-foreground" />
-        <strong className="font-semibold text-dc-strong">Voice channel Lounge</strong>
-        <span className="text-xs text-muted-foreground">a test call: nothing joins Discord</span>
+        <strong className="font-semibold text-dc-strong"><T source={"Voice channel Lounge"} /></strong>
+        <span className="text-xs text-muted-foreground"><T source={"a test call: nothing joins Discord"} /></span>
         <span className="flex-1" />
-        <Button variant="ghost" size="icon-sm" aria-label="Close the voice channel" onClick={onClose}>
+        <Button variant="ghost" size="icon-sm" aria-label={t("Close the voice channel")} onClick={onClose}>
           <X />
         </Button>
       </header>
@@ -68,7 +73,7 @@ export function VoicePanel({ botId, me, meId, place, onSay, onHeard, onClose }: 
           <Button
             variant={heard !== null ? "blurple" : "grey"}
             size="sm"
-            aria-label={`Hold to talk as ${speaker}`}
+            aria-label={translateMessage("Hold to talk as {value1}", { value1: speaker })}
             onPointerDown={listen}
             onPointerUp={release}
             onPointerLeave={() => { if (stop.current) release(); }}
@@ -77,7 +82,7 @@ export function VoicePanel({ botId, me, meId, place, onSay, onHeard, onClose }: 
             className="gap-1.5"
           >
             <Mic aria-hidden />
-            {heard !== null ? "Listening…" : "Hold to talk"}
+            {heard !== null ? translateMessage("Listening…") : translateMessage("Hold to talk")}
           </Button>
         ) : null}
         <form
@@ -89,14 +94,13 @@ export function VoicePanel({ botId, me, meId, place, onSay, onHeard, onClose }: 
             setTyped("");
           }}
         >
-          <Input value={typed} onChange={(event) => setTyped(event.target.value)} placeholder={`Say in voice as ${speaker}…`} aria-label={`What ${speaker} says in voice`} className="h-8" />
-          <Button type="submit" variant="grey" size="sm">Say</Button>
+          <Input value={typed} onChange={(event) => setTyped(event.target.value)} placeholder={translateMessage("Say in voice as {value1}…", { value1: speaker })} aria-label={translateMessage("What {value1} says in voice", { value1: speaker })} className="h-8" />
+          <Button type="submit" variant="grey" size="sm"><T source={"Say"} /></Button>
         </form>
       </div>
-      {heard !== null ? <p aria-live="polite" className="text-xs text-muted-foreground">Heard so far: {heard || "…"}</p> : null}
+      {heard !== null ? <p aria-live="polite" className="text-xs text-muted-foreground"><T source={"Heard so far:"} /> {heard || "…"}</p> : null}
       <p className="text-xs text-muted-foreground">
-        {canListen() ? "Your browser transcribes what you say (not camelRun), and" : "Type what someone says:"} it reaches the bot&apos;s speech handler as a transcript, as live. Nothing is said back: to hear the bot, start a live call. Pick who is talking with the circle in the message box.
-      </p>
+        {canListen() ? translateMessage("Your browser transcribes what you say (not camelRun), and") : translateMessage("Type what someone says:")}  <T source={"it reaches the bot&apos;s speech handler as a transcript, as live. Nothing is said back: to hear the bot, start a live call. Pick who is talking with the circle in the message box."} /></p>
     </section>
   );
 }
@@ -109,6 +113,8 @@ type Heard = { seq: number; text: string; transcriptMs?: number; decision?: stri
  * saved code's speech handler, when it has one, as a transcript.
  */
 export function LiveCall({ botId, meId, onHeard }: { botId: string; meId: string; onHeard: (session: string, text: string) => Promise<PreviewRun | null> }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const [state, setState] = useState<"idle" | "connecting" | "live">("idle");
   const [heard, setHeard] = useState<Heard[]>([]);
   const [why, setWhy] = useState<string | null>(null);
@@ -155,27 +161,26 @@ export function LiveCall({ botId, meId, onHeard }: { botId: string; meId: string
         {state === "idle" ? (
           <Button variant="blurple" size="sm" onClick={() => void start()} className="gap-1.5">
             <PhoneCall aria-hidden />
-            Start a live call
-          </Button>
+             <T source={"Start a live call"} /></Button>
         ) : (
           <Button variant="danger" size="sm" onClick={() => call.current?.stop("hung up")} className="gap-1.5" disabled={state === "connecting"}>
             <PhoneOff aria-hidden />
-            {state === "connecting" ? "Connecting…" : "Hang up"}
+            {state === "connecting" ? translateMessage("Connecting…") : translateMessage("Hang up")}
           </Button>
         )}
         <span className="text-xs text-muted-foreground">
-          {state === "live" ? "Live: talk to it. Its voice model hears you as in Discord and answers as the bot, asking its agent when it needs to." : "Talk to it for real: your microphone, its voice (a bot that only listens just transcribes). Headphones keep it from hearing itself."}
+          {state === "live" ? translateMessage("Live: talk to it. Its voice model hears you as in Discord and answers as the bot, asking its agent when it needs to.") : translateMessage("Talk to it for real: your microphone, its voice (a bot that only listens just transcribes). Headphones keep it from hearing itself.")}
         </span>
       </div>
       {why ? <p className="mt-1.5 text-xs text-muted-foreground">{why}</p> : null}
       {heard.length ? (
-        <ol aria-label="What the live call heard" className="mt-2 flex flex-col gap-1.5">
+        <ol aria-label={t("What the live call heard")} className="mt-2 flex flex-col gap-1.5">
           {heard.map((item) => (
             <li key={item.seq} className="rounded-md bg-dc-embed px-2.5 py-1.5 text-xs">
-              <p className="text-dc-text">“{item.text}”{item.transcriptMs !== undefined ? <span className="text-muted-foreground"> · transcribed {item.transcriptMs} ms after you stopped</span> : null}</p>
+              <p className="text-dc-text">“{item.text}”{item.transcriptMs !== undefined ? <span className="text-muted-foreground">  <T source={"· transcribed"} /> {item.transcriptMs}  <T source={"ms after you stopped"} /></span> : null}</p>
               {item.decision ? <p className={cn("mt-0.5", item.decision.startsWith("heard as addressed") ? "text-success" : "text-muted-foreground")}>{item.decision}</p> : null}
-              {item.latencyMs !== undefined ? <p className="mt-0.5 flex gap-1.5 text-muted-foreground"><Volume2 aria-label="Answered aloud" className="mt-px size-3.5 flex-none" />answered aloud (first audio in {item.latencyMs} ms)</p> : null}
-              {item.error ? <p className="mt-0.5 text-destructive">Failed: {item.error}</p> : null}
+              {item.latencyMs !== undefined ? <p className="mt-0.5 flex gap-1.5 text-muted-foreground"><Volume2 aria-label={t("Answered aloud")} className="mt-px size-3.5 flex-none" /><T source={"answered aloud (first audio in"} /> {item.latencyMs}  <T source={"ms)"} /></p> : null}
+              {item.error ? <p className="mt-0.5 text-destructive"><T source={"Failed:"} /> {item.error}</p> : null}
             </li>
           ))}
         </ol>

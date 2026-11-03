@@ -14,6 +14,8 @@ import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import { chatUi, fillBox, focusComposer } from "./chat-store";
 import { LiveBar, useLiveBar } from "./live-bar";
 
+import {T, useI18n} from "@/i18n";
+
 /** Closed in this tab (Try it, ×): gone at once, even should /api/me be asked again before the server has heard. */
 const closedHere = new Set<string>();
 /** What this page told the server already: each once a page (the server keeps each once anyway). */
@@ -67,6 +69,7 @@ const RING = "focus-visible:outline-white";
  * good, on the server. It comes in once, gently (not with reduced motion), and nothing in it moves after.
  */
 export function AnnouncementBar({ announcement, bot, bots }: { announcement: Announcement; bot: Bot | null; bots: readonly Bot[] }) {
+  const { t } = useI18n();
   const id = useId();
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -85,7 +88,7 @@ export function AnnouncementBar({ announcement, bot, bots }: { announcement: Ann
     close("tried");
     if (copy.to) void navigate({ to: copy.to });
     else if (copy.opens) openPaywall(copy.opens);
-    else if (copy.prompt) fillBox(withPrompt(chatUi().draft, copy.prompt(bot), bots));
+    else if (copy.prompt) fillBox(withPrompt(chatUi().draft, t(copy.prompt(bot)), bots));
   };
   const dismiss = (event: MouseEvent<HTMLButtonElement>) => {
     // From the keyboard, the focus goes on to the box; a tap on a phone doesn't open its keyboard.
@@ -108,18 +111,18 @@ export function AnnouncementBar({ announcement, bot, bots }: { announcement: Ann
             <span className="mr-2 inline-block rounded-full bg-white px-1.5 align-[1.5px] text-[10.5px] leading-4 font-bold tracking-[0.06em] text-[#4651d9] uppercase @max-lg:mr-1.5 @max-lg:px-1 @max-lg:text-[9.5px] @max-lg:leading-[14px]">
               {/* Capitals sit high in their line, and the tracking leaves room after the W: down 1px, and that room taken
                   off. The smaller compact pill needs 0.75px, by a translate: Chrome moves text by `top` in whole pixels. */}
-              <span className="relative top-px -mr-[0.06em] @max-lg:top-0 @max-lg:inline-block @max-lg:translate-y-[0.75px]">New</span>
+              <span className="relative top-px -mr-[0.06em] @max-lg:top-0 @max-lg:inline-block @max-lg:translate-y-[0.75px]"><T source={"New"} /></span>
             </span>
-            <span id={id}>{copy.headline}</span>
+            <span id={id}>{t(copy.headline)}</span>
           </h2>
           {/* Balanced lines: no word or two left alone on the second. */}
-          <p className="mt-0.5 text-[13px] leading-[18px] text-balance text-white @max-lg:sr-only">{copy.line}</p>
+          <p className="mt-0.5 text-[13px] leading-[18px] text-balance text-white @max-lg:sr-only">{t(copy.line)}</p>
         </div>
         <Button size="sm" onClick={tryIt} className={cn("h-8 bg-white px-3.5 font-semibold text-[#3f49cf] hover:bg-[#eceefe] @max-lg:px-2.5 @max-lg:text-[13px]", RING)}>
-          {copy.button}
+          {t(copy.button)}
         </Button>
         {/* Compact, a finger-sized target: 44 px square around the 32 px button, drawn by nothing, moving nothing. */}
-        <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={dismiss} className={cn("relative text-white/80 hover:bg-white/15 hover:text-white @max-lg:after:absolute @max-lg:after:-inset-1.5 @max-lg:after:content-[''] dark:hover:bg-white/15", RING)}>
+        <Button variant="ghost" size="icon-sm" aria-label={t("Dismiss")} title={t("Dismiss")} onClick={dismiss} className={cn("relative text-white/80 hover:bg-white/15 hover:text-white @max-lg:after:absolute @max-lg:after:-inset-1.5 @max-lg:after:content-[''] dark:hover:bg-white/15", RING)}>
           <X />
         </Button>
       </div>

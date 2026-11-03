@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, Download, ExternalLink, Info, Loader2, MoreHorizontal, Trash2, Upload } from "lucide-react";
@@ -39,17 +41,19 @@ import { WebhooksRow } from "./webhooks";
 import { InviteLink } from "./invite-link";
 import { SecretsRow } from "./secrets";
 
+import {T, useI18n} from "@/i18n";
+
 const PORTAL = "https://discord.com/developers/applications";
 const field =
   "h-8 w-full rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand disabled:text-muted-foreground sm:w-52";
 /** The APP tag Discord puts beside a bot's name. */
-export const AppTag = () => <span className="rounded bg-brand px-1 text-[10px] leading-4 font-semibold text-white">APP</span>;
+export const AppTag = () => <span className="rounded bg-brand px-1 text-[10px] leading-4 font-semibold text-white"><T source={"APP"} /></span>;
 export const STATUS_LABEL: Record<DiscordApp["status"], string> = { ready: "Ready", needs_token: "Needs a new token", disabled: "Turned off", deleted: "Deleted on Discord" };
 export function StatusChip({ status }: { status: DiscordApp["status"] }) {
   if (status === "ready") return null;
   return (
     <span className={cn("rounded-full px-2 py-px text-xs font-semibold whitespace-nowrap", status === "needs_token" || status === "deleted" ? "bg-warning/15 text-warning" : "bg-secondary text-muted-foreground")}>
-      {STATUS_LABEL[status]}
+      {translateText(STATUS_LABEL[status])}
     </span>
   );
 }
@@ -96,6 +100,7 @@ export function SettingsPanel({ bot, onSwitchApp, onInvite, secret }: { bot: Bot
 
 /** The Discord app it runs on, in one line, with Change (the Switch app picker) and, for its own app, a ⋯ menu. */
 function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefined; onSwitchApp: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const client = useQueryClient();
   const command = useFirstCommand(bot);
   const check = useCheck(bot.id);
@@ -126,20 +131,20 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
     mutationFn: () => api.enableMessageContent(own!.id),
     onSuccess: (fresh) => {
       storeApp(client, fresh);
-      toast.success(`Message Content is on for ${fresh.name}`);
+      toast.success(translateText("Message Content is on for {value1}", { value1: String(fresh.name) }));
     },
     onError: (error) => toast.error(errorText(error)),
   });
   const camel = useCamelBot();
   const commandPart = command ? (
     <>
-      , with <code className="font-mono text-[13px] text-foreground">{commandText(bot, command)}</code>
+       <T source={", with"} /> <code className="font-mono text-[13px] text-foreground">{commandText(bot, command)}</code>
     </>
   ) : null;
   const readsMessages = check.data?.handlers?.includes("message") ?? false;
   return (
     <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
-      <b className="text-sm font-semibold text-dc-strong">Discord app</b>
+      <b className="text-sm font-semibold text-dc-strong"><T source={"Discord app"} /></b>
       <div className="flex flex-wrap items-center gap-3 max-md:gap-y-2">
         {own ? <BotPicture picture={own.avatarUrl} emoji={bot.avatarEmoji} className="size-10 text-[40px]" /> : <CamelBotFace camel={camel} size={40} />}
         <div className="min-w-0 flex-1">
@@ -152,11 +157,11 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
             {/* On Camel's app, its servers show its look (Look in Discord, below), or another bot's there: never "Replies as camelBot". */}
             {own ? (
               <>
-                Your own app. Replies as {own.name} everywhere, DMs too{commandPart}.
+                 <T source={"Your own app. Replies as"} /> {own.name}  <T source={"everywhere, DMs too"} />{commandPart}.
               </>
             ) : (
               <>
-                Camel's app{commandPart}. Its look in its servers (its name and picture there) is set in Look in Discord, below. DMs show {camel.name}.
+                 <T source={"Camel's app"} />{commandPart}<T source={". Its look in its servers (its name and picture there) is set in Look in Discord, below. DMs show"} /> {camel.name}.
               </>
             )}
           </p>
@@ -164,13 +169,12 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
         <div className="flex flex-none items-center gap-2 max-md:basis-full max-md:pl-[52px]">
           {canChange ? (
             <Button variant="grey" className={small} onClick={onSwitchApp}>
-              Change
-            </Button>
+               <T source={"Change"} /></Button>
           ) : null}
           {own ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button ref={more} variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`More for ${own.name}`}>
+                <Button ref={more} variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={translateMessage("More for {value1}", { value1: own.name })}>
                   <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
@@ -187,22 +191,20 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
                 {/* Deleted on Discord: nothing to ask it, and no token to paste (the notice above removes it). */}
                 {own.status !== "deleted" ? (
                   <>
-                    <DropdownMenuItem onSelect={() => refresh.mutate()}>Update from Discord</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => refresh.mutate()}><T source={"Update from Discord"} /></DropdownMenuItem>
                     <DropdownMenuItem
                       onSelect={() => {
                         toField.current = true;
                         setPasting(true);
                       }}
                     >
-                      Paste a new token
-                    </DropdownMenuItem>
+                       <T source={"Paste a new token"} /></DropdownMenuItem>
                   </>
                 ) : null}
                 <DropdownMenuItem asChild>
                   <a href={app?.portalUrl ?? `${PORTAL}/${own.id}/bot`} target="_blank" rel="noreferrer">
-                    Open Discord's developer site
-                    <ExternalLink aria-hidden className="ml-auto" />
-                    <span className="sr-only"> (opens in a new tab)</span>
+                     <T source={"Open Discord's developer site"} /> <ExternalLink aria-hidden className="ml-auto" />
+                    <span className="sr-only">  <T source={"(opens in a new tab)"} /></span>
                   </a>
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -214,19 +216,18 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
         {refresh.isPending ? (
           <span className="inline-flex items-center gap-1.5">
             <Loader2 aria-hidden className="size-3 animate-spin" />
-            Asking Discord…
-          </span>
+             <T source={"Asking Discord…"} /></span>
         ) : refresh.isError ? (
           <span className="text-dc-red-text">{errorText(refresh.error)}</span>
         ) : refresh.isSuccess ? (
-          "Up to date with Discord."
+          translateMessage("Up to date with Discord.")
         ) : null}
       </div>
       {own && pasting ? (
         <div ref={tokenBox} className="grid gap-2">
           {/* Needing one, the notice above the tabs has said what a token is. */}
           {own.status === "ready" ? (
-            <p className="text-[13px] text-muted-foreground">A token is the key Discord gives you for your app. Paste a new one here after you reset it on Discord.</p>
+            <p className="text-[13px] text-muted-foreground"><T source={"A token is the key Discord gives you for your app. Paste a new one here after you reset it on Discord."} /></p>
           ) : null}
           <TokenField
             appId={own.id}
@@ -245,11 +246,9 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-brand/35 bg-brand/12 px-4 py-3 text-sm">
           <Info aria-hidden className="size-[18px] shrink-0 text-dc-blurple-text" />
           <p className="min-w-[200px] flex-1">
-            {own.name} can only read messages that mention it, reply to it, or are DMs. Discord's Message Content setting lets it read every message in its channels.
-          </p>
+            {own.name}  <T source={"can only read messages that mention it, reply to it, or are DMs. Discord's Message Content setting lets it read every message in its channels."} /></p>
           <Button variant="grey" className={small} disabled={content.isPending} onClick={() => content.mutate()}>
-            Turn it on
-          </Button>
+             <T source={"Turn it on"} /></Button>
         </div>
       ) : null}
     </div>
@@ -262,6 +261,7 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
  * optional, and its steps on Discord's developer site stay behind Set it up.
  */
 function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const save = useMutation({
     mutationFn: (value: string | null) => api.setAppClientSecret(app.id, value),
@@ -269,26 +269,25 @@ function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
       storeApp(client, fresh);
       void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
-      toast.success(fresh.clientSecret ? `Add to Discord is one screen for ${app.name} now` : `${app.name}'s client secret is removed`);
+      toast.success(fresh.clientSecret ? translateText("Add to Discord is one screen for {value1} now", { value1: String(app.name) }) : translateText("{value1}'s client secret is removed", { value1: String(app.name) }));
     },
   });
   if (app.clientSecret)
     return (
-      <Row title="Add to Discord in one screen" hint={`On: Discord's own screen picks the server, then you pick the channel here for ${bot.name}.`} error={save.isError ? errorText(save.error) : null}>
+      <Row title={t("Add to Discord in one screen")} hint={`On: Discord's own screen picks the server, then you pick the channel here for ${bot.name}.`} error={save.isError ? errorText(save.error) : null}>
         <Button variant="grey" className={small} disabled={save.isPending} onClick={() => save.mutate(null)}>
-          Turn off
-        </Button>
+           <T source={"Turn off"} /></Button>
       </Row>
     );
   return (
-    <Row column title="Add to Discord in one screen" hint="Optional. Without it, Add to Discord still works: you pick the channel here." error={save.isError ? errorText(save.error) : null}>
+    <Row column title={t("Add to Discord in one screen")} hint="Optional. Without it, Add to Discord still works: you pick the channel here." error={save.isError ? errorText(save.error) : null}>
       <Collapsible>
         <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1 rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-          Set it up<span className="sr-only"> (Add to Discord in one screen)</span>
+           <T source={"Set it up"} /><span className="sr-only">  <T source={"(Add to Discord in one screen)"} /></span>
           <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
         </CollapsibleTrigger>
         <CollapsibleContent className="mt-1 grid gap-3">
-          <p className="text-[13px] text-muted-foreground">Then Discord's own screen picks the server, and you pick the channel here. It takes two steps on Discord's developer site:</p>
+          <p className="text-[13px] text-muted-foreground"><T source={"Then Discord's own screen picks the server, and you pick the channel here. It takes two steps on Discord's developer site:"} /></p>
           <ClientSecretForm appName={app.name} oauthPortalUrl={app.oauthPortalUrl} installRedirectUri={app.installRedirectUri} busy={save.isPending} onSecret={(secret) => save.mutateAsync(secret)} />
         </CollapsibleContent>
       </Collapsible>
@@ -298,6 +297,7 @@ function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
 
 /** Its name on Camel's app: also its command, so lowercase. The rules only show when one is broken. */
 function NameRow({ bot }: { bot: Bot }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const bots = useBots();
   const command = useFirstCommand(bot);
@@ -311,17 +311,15 @@ function NameRow({ bot }: { bot: Bot }) {
     mutationFn: () => api.updateBot(bot.id, { name: next }),
     onSuccess: (renamed) => {
       storeBot(client, renamed);
-      toast.success(`Renamed to ${renamed.name}`);
+      toast.success(translateText("Renamed to {value1}", { value1: String(renamed.name) }));
     },
   });
   return (
     <Row
-      title="Name"
+      title={t("Name")}
       hint={
         <>
-          Used in its commands (<code className="font-mono text-foreground">{commandText({ ...bot, name: (newNameRefusal(next, bot.name) ? "" : next) || bot.name }, command ?? "help")}</code>) and here in
-          Camel. Lowercase, because it's also the command. The name people see in its servers is under Look in Discord, below.
-        </>
+           <T source={"Used in its commands ("} /><code className="font-mono text-foreground">{commandText({ ...bot, name: (newNameRefusal(next, bot.name) ? "" : next) || bot.name }, command ?? "help")}</code><T source={") and here in Camel. Lowercase, because it's also the command. The name people see in its servers is under Look in Discord, below."} /></>
       }
       error={(changed ? problem : null) ?? (rename.isError ? errorText(rename.error) : null)}
     >
@@ -333,8 +331,7 @@ function NameRow({ bot }: { bot: Bot }) {
         }}
       >
         <label htmlFor={id} className="sr-only">
-          Name
-        </label>
+           <T source={"Name"} /></label>
         <input
           id={id}
           value={typed}
@@ -350,8 +347,7 @@ function NameRow({ bot }: { bot: Bot }) {
         />
         {changed ? (
           <Button type="submit" variant="blurple" className={small} disabled={!!problem || rename.isPending}>
-            Save
-          </Button>
+             <T source={"Save"} /></Button>
         ) : null}
       </form>
     </Row>
@@ -363,10 +359,11 @@ const discordSays = (error: unknown) => errorText(error);
 
 /** Why its own app's name and picture can't change now (its app isn't ready). */
 const lockedHint = (status: DiscordApp["status"], what: "it" | "them" = "it") =>
-  status === "needs_token" ? `You can change ${what} after you paste a new token.` : status === "disabled" ? `You can't change ${what} while its Discord app is turned off.` : `You can't change ${what}: its Discord app was deleted.`;
+  status === "needs_token" ? translateText("You can change {value1} after you paste a new token.", { value1: String(what) }) : status === "disabled" ? translateText("You can't change {value1} while its Discord app is turned off.", { value1: String(what) }) : translateText("You can't change {value1}: its Discord app was deleted.", { value1: String(what) });
 
 /** On its own app the name is the app's, and changes it in Discord too; the bot's name in Camel follows. */
 function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
+  const { t } = useI18n();
   const id = useId();
   const own = bot.app!;
   const locked = own.status !== "ready";
@@ -378,7 +375,7 @@ function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
   const refused = changed ? (newNameRefusal(next, own.name)?.text ?? null) : null;
   return (
     <Row
-      title="Name"
+      title={t("Name")}
       hint={locked ? lockedHint(own.status) : "Changes it in Discord too. Discord allows about two name changes an hour."}
       error={refused ?? (update.isError ? discordSays(update.error) : null)}
     >
@@ -390,8 +387,7 @@ function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
         }}
       >
         <label htmlFor={id} className="sr-only">
-          Name
-        </label>
+           <T source={"Name"} /></label>
         <input
           id={id}
           value={typed}
@@ -407,8 +403,7 @@ function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
         />
         {changed && !locked ? (
           <Button type="submit" variant="blurple" className={small} disabled={update.isPending || next.length < 2 || !!refused}>
-            Save
-          </Button>
+             <T source={"Save"} /></Button>
         ) : null}
       </form>
     </Row>
@@ -435,13 +430,15 @@ function useAppUpdate(appId: string, botId: string) {
  * never show different ones; Look in Discord uses it.
  */
 function PictureRow({ bot }: { bot: Bot }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const client = useQueryClient();
   const update = useUpdateBot(bot.id);
   const bots = useBots();
   const look = useServerProfile(bot.id).data?.profile ?? null;
   const used = usedPictures((bots.data ?? []).filter((other) => other.id !== bot.id));
   // One notice at a time, however many are picked in a row.
-  const saved = (where: string) => toast.success(`${bot.name}'s picture is saved, ${where}`, { id: `picture-${bot.id}` });
+  const saved = (where: string) => toast.success(translateText("{value1}'s picture is saved, {value2}", { value1: String(bot.name), value2: String(where) }), { id: `picture-${bot.id}` });
   const choose = (patch: BotPatch, forDiscord: () => string, quiet: boolean) =>
     update.mutate(patch, {
       onSuccess: () => {
@@ -451,14 +448,14 @@ function PictureRow({ bot }: { bot: Bot }) {
             client.setQueryData(keys.serverProfile(bot.id), fresh);
             saved("in Camel and Discord");
           },
-          (error) => toast.error(`${bot.name}'s picture is saved in Camel, but not in Discord: ${errorText(error)}`),
+          (error) => toast.error(translateText("{value1}'s picture is saved in Camel, but not in Discord: {value2}", { value1: String(bot.name), value2: String(errorText(error)) })),
         );
       },
     });
   return (
-    <Row title="Picture" hint="Its picture here in Camel, and in its look in Discord when it has one." column>
+    <Row title={t("Picture")} hint="Its picture here in Camel, and in its look in Discord when it has one." column>
       <PicturePicker
-        label={`Picture for ${bot.name}`}
+        label={translateMessage("Picture for {value1}", { value1: bot.name })}
         value={bot.picture ? null : { emoji: bot.avatarEmoji, color: pictureColor(bot.avatarEmoji, bot.avatarColor) ?? "#4f545c" }}
         upload={bot.picture}
         onUpload={(uri) => choose({ picture: uri }, () => uri, false)}
@@ -472,6 +469,8 @@ function PictureRow({ bot }: { bot: Bot }) {
 
 /** Its own app's picture and banner, in Discord too, and More profile options (About me, presence). */
 function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const own = bot.app!;
   const locked = own.status !== "ready";
   const update = useAppUpdate(own.id, bot.id);
@@ -481,7 +480,7 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
   const banner = app?.bannerUrl ?? null;
   return (
     <Row
-      title="Picture and banner"
+      title={t("Picture and banner")}
       hint={locked ? lockedHint(own.status, "them") : "Changes them in Discord too."}
       error={problem ?? (update.isError ? discordSays(update.error) : null)}
       column
@@ -511,13 +510,12 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
         />
         <Button variant="grey" className={small} disabled={locked || update.isPending} onClick={() => file.current?.click()}>
           <Upload aria-hidden />
-          Upload a picture
-        </Button>
+           <T source={"Upload a picture"} /></Button>
       </div>
       {/* Its banner (PATCH /users/@me, as the picture): what its profile shows above its picture. */}
       {app ? (
         <div className="flex flex-wrap items-center gap-3">
-          {banner ? <img src={banner} alt="" className="aspect-[5/2] h-16 rounded-md object-cover" /> : null}
+          {banner ? <img src={banner} alt={t("")} className="aspect-[5/2] h-16 rounded-md object-cover" /> : null}
           <input
             ref={bannerFile}
             type="file"
@@ -540,7 +538,7 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
             }}
           />
           <Button variant="grey" className={small} disabled={locked || update.isPending} onClick={() => bannerFile.current?.click()}>
-            {banner ? "Change the banner" : "Add a banner"}
+            {banner ? translateMessage("Change the banner") : translateMessage("Add a banner")}
           </Button>
           {banner ? (
             <Button
@@ -549,8 +547,7 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
               disabled={locked || update.isPending}
               onClick={() => update.mutate({ banner: null }, { onSuccess: (saved) => toast.success(`${saved.name}'s banner is removed in Discord`) })}
             >
-              Remove the banner
-            </Button>
+               <T source={"Remove the banner"} /></Button>
           ) : null}
         </div>
       ) : null}
@@ -561,6 +558,8 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
 
 /** About me and presence (status and activity), one click away; Save to Discord once something changed. */
 function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const update = useAppUpdate(app.id, bot.id);
   const [about, setAbout] = useState(app.description);
   const [presence, setPresence] = useState(() => presenceForm(app));
@@ -581,19 +580,17 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
   return (
     <Collapsible>
       <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1 rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-        More profile options
-        <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+         <T source={"More profile options"} /> <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-1 grid gap-3">
         <div className="grid gap-1">
           <label htmlFor={aboutId} className="grid gap-1 text-[13px] text-muted-foreground">
-            About me
-            <textarea
+             <T source={"About me"} /> <textarea
               id={aboutId}
               rows={3}
               maxLength={ABOUT_ME_MAX.ownApp}
               value={about}
-              placeholder="What it does, in a line or two."
+              placeholder={t("What it does, in a line or two.")}
               aria-describedby={aboutNotesId}
               onChange={(event) => setAbout(event.target.value)}
               className="resize-none rounded-md border border-input bg-dc-field px-2.5 py-2 text-sm text-dc-strong outline-none focus:border-brand"
@@ -604,59 +601,58 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
         <MadeWithSwitch bot={bot} />
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="grid gap-1 text-[13px] text-muted-foreground">
-            <label htmlFor={statusId}>Status</label>
+            <label htmlFor={statusId}><T source={"Status"} /></label>
             <Select value={presence.status} onValueChange={(status) => setPresence({ ...presence, status: status as PresenceStatus })}>
               <SelectTrigger id={statusId} className={select}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {PRESENCE_STATUSES.map((status) => (
-                  <SelectItem key={status} value={status}>{STATUS_LABELS[status]}</SelectItem>
+                  <SelectItem key={status} value={status}>{translateText(STATUS_LABELS[status])}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
           <div className="grid gap-1 text-[13px] text-muted-foreground">
-            <label htmlFor={typeId}>Activity</label>
+            <label htmlFor={typeId}><T source={"Activity"} /></label>
             <Select value={presence.type} onValueChange={(type) => setPresence({ ...presence, type: type as ActivityType })}>
               <SelectTrigger id={typeId} className={select}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {ACTIVITY_TYPES.map((type) => (
-                  <SelectItem key={type} value={type}>{TYPE_LABELS[type]}</SelectItem>
+                  <SelectItem key={type} value={type}>{translateText(TYPE_LABELS[type])}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
         </div>
         <label htmlFor={textId} className="grid gap-1 text-[13px] text-muted-foreground">
-          {presence.type === "custom" ? "Custom status" : "Activity text"}
+          {presence.type === "custom" ? translateMessage("Custom status") : translateMessage("Activity text")}
           <input
             id={textId}
             maxLength={128}
             value={presence.text}
-            placeholder={presence.type === "custom" ? "🎯 Playing trivia" : "trivia"}
+            placeholder={presence.type === "custom" ? translateMessage("🎯 Playing trivia") : translateMessage("trivia")}
             onChange={(event) => setPresence({ ...presence, text: event.target.value })}
             className={field}
           />
         </label>
         {presence.type === "streaming" ? (
           <label htmlFor={urlId} className="grid gap-1 text-[13px] text-muted-foreground">
-            Stream link
-            <input
+             <T source={"Stream link"} /> <input
               id={urlId}
               type="url"
               maxLength={512}
               value={presence.url}
-              placeholder="https://twitch.tv/…"
+              placeholder={t("https://twitch.tv/…")}
               onChange={(event) => setPresence({ ...presence, url: event.target.value })}
               className={field}
             />
-            <span className="text-xs">Discord shows the live stream only for twitch.tv and youtube.com links.</span>
+            <span className="text-xs"><T source={"Discord shows the live stream only for twitch.tv and youtube.com links."} /></span>
           </label>
         ) : null}
-        {line ? <p className="text-xs text-muted-foreground">On Discord: {line}</p> : null}
+        {line ? <p className="text-xs text-muted-foreground"><T source={"On Discord:"} /> {line}</p> : null}
         {problem ? <p className="text-[13px] text-dc-red-text">{problem}</p> : null}
         {update.isError ? (
           <p role="alert" className="text-[13px] text-dc-red-text">
@@ -676,8 +672,7 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
                 )
               }
             >
-              Save to Discord
-            </Button>
+               <T source={"Save to Discord"} /></Button>
           </div>
         ) : null}
       </CollapsibleContent>
@@ -687,6 +682,7 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
 
 /** Pause, download or delete, behind one row. */
 function MoreRow({ bot }: { bot: Bot }) {
+  const { t: translateMessage } = useMessageTranslation();
   const update = useUpdateBot(bot.id);
   const [deleting, setDeleting] = useState(false);
   const pauseId = useId();
@@ -695,17 +691,15 @@ function MoreRow({ bot }: { bot: Bot }) {
     <div className="border-t px-4 py-2">
       <Collapsible>
         <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1 rounded-sm py-1 text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-          Pause, download or delete
-          <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+           <T source={"Pause, download or delete"} /> <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
         </CollapsibleTrigger>
         <CollapsibleContent className="grid">
           {bot.releasedVersion !== null || paused ? (
             <div className="flex items-center gap-4 py-3">
               <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
                 <label htmlFor={pauseId} className="font-semibold text-dc-strong">
-                  Pause
-                </label>
-                <span className="text-[13px] text-muted-foreground">{paused ? `${bot.name} is paused: it ignores messages and commands.` : "Stop answering in Discord for now. Nothing is lost."}</span>
+                   <T source={"Pause"} /></label>
+                <span className="text-[13px] text-muted-foreground">{paused ? translateMessage("{value1} is paused: it ignores messages and commands.", { value1: bot.name }) : translateMessage("Stop answering in Discord for now. Nothing is lost.")}</span>
               </div>
               <Switch
                 id={pauseId}
@@ -717,25 +711,23 @@ function MoreRow({ bot }: { bot: Bot }) {
           ) : null}
           <div className="flex flex-col gap-3 border-t py-3 sm:flex-row sm:items-center">
             <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
-              <b className="font-semibold text-dc-strong">Download its data</b>
-              <span className="text-[13px] text-muted-foreground">A copy of everything {bot.name} has saved.</span>
+              <b className="font-semibold text-dc-strong"><T source={"Download its data"} /></b>
+              <span className="text-[13px] text-muted-foreground"><T source={"A copy of everything"} /> {bot.name}  <T source={"has saved."} /></span>
             </div>
             <Button asChild variant="grey" className={small}>
               <a href={api.exportUrl(bot.id)} download={`${bot.name}.sqlite`}>
                 <Download aria-hidden />
-                Download
-              </a>
+                 <T source={"Download"} /></a>
             </Button>
           </div>
           <div className="flex flex-col gap-3 border-t py-3 sm:flex-row sm:items-center">
             <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
-              <b className="font-semibold text-dc-red-text">Delete bot</b>
-              <span className="text-[13px] text-muted-foreground">Removes it from Discord and erases its versions and data for good.</span>
+              <b className="font-semibold text-dc-red-text"><T source={"Delete bot"} /></b>
+              <span className="text-[13px] text-muted-foreground"><T source={"Removes it from Discord and erases its versions and data for good."} /></span>
             </div>
             <Button variant="ghost" className={cn(small, "border border-destructive text-dc-red-text hover:bg-destructive hover:text-white")} onClick={() => setDeleting(true)}>
               <Trash2 aria-hidden />
-              Delete
-            </Button>
+               <T source={"Delete"} /></Button>
           </div>
         </CollapsibleContent>
       </Collapsible>
@@ -750,6 +742,8 @@ function MoreRow({ bot }: { bot: Bot }) {
  * bot's code and versions.
  */
 function DeleteDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const client = useQueryClient();
   const navigate = useNavigate();
   const [typed, setTyped] = useState("");
@@ -761,7 +755,7 @@ function DeleteDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; on
     onSuccess: () => {
       client.setQueryData<Bot[]>(keys.bots, (bots) => bots?.filter((candidate) => candidate.id !== bot.id));
       client.removeQueries({ queryKey: keys.bot(bot.id) });
-      toast(`${bot.name} is deleted`);
+      toast(translateText("{value1} is deleted", { value1: String(bot.name) }));
       void navigate({ to: "/" });
     },
   });
@@ -774,27 +768,22 @@ function DeleteDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; on
     <AlertDialog open={open} onOpenChange={change}>
       <AlertDialogContent className="border-input bg-popover">
         <AlertDialogHeader>
-          <AlertDialogTitle className="text-dc-strong">Delete {bot.name}?</AlertDialogTitle>
+          <AlertDialogTitle className="text-dc-strong"><T source={"Delete"} /> {bot.name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            {bot.bindings.length ? `${bot.name} leaves every server it's in, and its` : `${bot.name}'s`} versions and saved data are gone for good. This can't be
-            undone.
-          </AlertDialogDescription>
+            {bot.bindings.length ? translateMessage("{value1} leaves every server it's in, and its", { value1: bot.name }) : `${bot.name}'s`}  <T source={"versions and saved data are gone for good. This can't be undone."} /></AlertDialogDescription>
         </AlertDialogHeader>
         {bot.app && (bot.app.status === "needs_token" || bot.app.status === "deleted") ? (
           <div className="flex flex-wrap items-center gap-3 rounded-md border border-warning/35 bg-warning/10 px-3 py-2.5 text-[13px]">
             <p className="min-w-[200px] flex-1">
-              {bot.app.status === "deleted" ? `${bot.app.name} was deleted on Discord.` : `Discord stopped accepting ${bot.app.name}'s token.`} Deleting {bot.name} also erases
-              its code and versions. To keep them, remove the app instead: {bot.name} moves to Camel's app, ready for another app or server.
-            </p>
-            <RemoveApp bot={bot} appId={bot.app.id} app={bot.app.name} onRemoved={() => change(false)} label="Remove app instead…" />
+              {bot.app.status === "deleted" ? translateMessage("{value1} was deleted on Discord.", { value1: bot.app.name }) : translateMessage("Discord stopped accepting {value1}'s token.", { value1: bot.app.name })}  <T source={"Deleting"} /> {bot.name}  <T source={"also erases its code and versions. To keep them, remove the app instead:"} /> {bot.name}  <T source={"moves to Camel's app, ready for another app or server."} /></p>
+            <RemoveApp bot={bot} appId={bot.app.id} app={bot.app.name} onRemoved={() => change(false)} label={t("Remove app instead…")} />
           </div>
         ) : null}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted px-3 py-2.5">
-          <span className="text-[13px] text-muted-foreground">Want to keep its data?</span>
+          <span className="text-[13px] text-muted-foreground"><T source={"Want to keep its data?"} /></span>
           <Button asChild variant="grey" className={small}>
             <a href={api.exportUrl(bot.id)} download={`${bot.name}.sqlite`}>
-              Download a copy first
-            </a>
+               <T source={"Download a copy first"} /></a>
           </Button>
         </div>
         <form
@@ -806,8 +795,7 @@ function DeleteDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; on
           }}
         >
           <label htmlFor={inputId} className="text-[13px] text-muted-foreground">
-            Type <strong className="text-dc-strong">{bot.name}</strong> to confirm
-          </label>
+             <T source={"Type"} /> <strong className="text-dc-strong">{bot.name}</strong>  <T source={"to confirm"} /></label>
           <input id={inputId} value={typed} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoFocus onChange={(event) => setTyped(event.target.value)} className={cn(field, "sm:w-full")} />
         </form>
         {remove.isError ? (
@@ -817,10 +805,10 @@ function DeleteDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; on
         ) : null}
         <AlertDialogFooter>
           <AlertDialogCancel asChild>
-            <Button variant="text-link">Cancel</Button>
+            <Button variant="text-link"><T source={"Cancel"} /></Button>
           </AlertDialogCancel>
           <Button type="submit" form="delete-bot" variant="danger" disabled={!confirmed || remove.isPending}>
-            Delete {bot.name}
+             <T source={"Delete"} /> {bot.name}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

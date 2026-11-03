@@ -1,4 +1,5 @@
 import { CREATOR_DAILY_CREDITS } from "@shared/creators";
+import { translate as translateText } from "@/i18n";
 import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import type { Me } from "@/api/types";
 import { announcementRunning, CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
@@ -27,13 +28,13 @@ export interface AnnouncementCopy {
 export const ANNOUNCEMENT_COPY = {
   [CREATOR_ANNOUNCEMENT]: {
     headline: "Post videos, get 5× the free AI",
-    line: `Creators get ${CREATOR_DAILY_CREDITS} credits a day for camel-builder and for each bot. No big following needed.`,
+    get line() { return translateText("Creators get {credits} credits a day for camel-builder and for each bot. No big following needed.", { credits: CREATOR_DAILY_CREDITS }); },
     button: "See how",
     to: "/creators" as const,
   },
   [INVITE_ANNOUNCEMENT]: {
-    headline: `Invite friends, get ${REFERRAL_CREDITS} free credits`,
-    line: `A friend who signs up with your link gets ${REFERRAL_CREDITS} too.`,
+    get headline() { return translateText("Invite friends, get {credits} free credits", { credits: REFERRAL_CREDITS }); },
+    get line() { return translateText("A friend who signs up with your link gets {credits} too.", { credits: REFERRAL_CREDITS }); },
     button: "Get my link",
     opens: "gift" as const,
   },
@@ -43,7 +44,7 @@ export const ANNOUNCEMENT_COPY = {
     button: "Try it",
     prompt: (bot: BotRef | null) =>
       bot
-        ? `Make @${bot.name} talk in voice chat. It should join our voice channel and answer out loud.`
+        ? translateText("Make @{value1} talk in voice chat. It should join our voice channel and answer out loud.", { value1: String(bot.name) })
         : "Make me a voice chat bot. It joins our voice channel and answers out loud when someone says its name.",
   },
 } satisfies Record<Announcement, AnnouncementCopy>;

@@ -569,6 +569,17 @@ test("team emails are escaped, failures never undo applications; builder wording
   assert.ok(!creditsNote("app", { builderUsd: 1, botUsd: 1 }, true).includes("creator"));
 });
 
+/** Builder.admit records spend asynchronously; wait for that write before the next test truncates its rows. */
+async function waitForBuilderSpend(owner: string, agent: string, atLeastUsd: number) {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const { rows: [row] } = await db.query("select usd from builder_spend_daily where owner=$1 and agent=$2 and day=(now() at time zone 'utc')::date", [owner, agent]);
+    if (row && Number(row.usd) >= atLeastUsd) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.fail(`Builder spend write for ${owner} did not reach $${atLeastUsd.toFixed(2)} before the test cleanup`);
+}
+
 test("a creator can keep using the builder past the standard dollar without an agent limit", async () => {
   const f = await fixture(); await f.approve();
   const builder = new Builder({ db, auth: null as never, bots: {} as never, credits,
@@ -577,10 +588,12 @@ test("a creator can keep using the builder past the standard dollar without an a
   assert.equal(camelRun.agents.get(userAgentKey("https://bots.example", f.user))!.spendLimit, undefined);
   camelRun.endUser(f.user).spent.builder = 2_000_000;
   assert.equal(await builder.admit(f.user, agent, "web", false), null);
+  await waitForBuilderSpend(f.user, agent, 2);
   assert.equal((await builder.budget(f.user)).dailyUsd, CREATORS.builderDailyUsd);
   assert.equal(Number((await db.query("select spend_usd from builder_agents where owner=$1", [f.user])).rows[0].spend_usd), CREATORS.builderDailyUsd);
   camelRun.endUser(f.user).spent.builder = CREATORS.builderDailyUsd * 1e6;
   assert.equal((await builder.admit(f.user, agent, "web", false))?.credit, true);
+  await waitForBuilderSpend(f.user, agent, CREATORS.builderDailyUsd);
 });
 
 

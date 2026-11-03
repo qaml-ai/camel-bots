@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 /**
  * A live voice test (src/pages/bot/preview/voice-panel.tsx): the browser is the call of a camelRun voice session, over
  * its socket (camelRun's docs/guides/voice-calls.md, "From a browser"). The microphone goes in as 20 ms frames of 48 kHz
@@ -127,7 +128,7 @@ export async function startCall(url: string, speakerId: string, onEvent: (event:
     void context.close().catch(() => {});
     onClosed(why);
   };
-  socket.onclose = (event) => stop(event.code === 4009 ? "another tab has this call" : event.code === 1000 ? "hung up" : `the call dropped (${event.code})`);
+  socket.onclose = (event) => stop(event.code === 4009 ? "another tab has this call" : event.code === 1000 ? "hung up" : translateText("the call dropped ({value1})", { value1: String(event.code) }));
   socket.onerror = () => stop("the call couldn't connect");
   return { stop };
 }

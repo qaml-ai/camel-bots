@@ -9,6 +9,8 @@ import { ApiError } from "@/api";
 import { dropFreshMark, reloadOnStaleBuild } from "@/lib/stale-build";
 import { router } from "./router";
 import { startBotJourney } from "@/lib/bot-journey";
+import { AccountLanguage } from "@/i18n/account-language";
+import { I18nProvider, translate } from "@/i18n";
 
 void startBotJourney(capture => { router.subscribe("onResolved", capture); }).catch(() => {});
 
@@ -19,7 +21,7 @@ reloadOnStaleBuild();
 const signedOut = (error: unknown) => {
   if (!(error instanceof ApiError && error.status === 401) || client.getQueryData(["me"]) === null) return;
   client.setQueryData(["me"], null);
-  toast("You're signed out. Sign in again to keep going.");
+  toast(translate("You're signed out. Sign in again to keep going."));
 };
 
 const client: QueryClient = new QueryClient({
@@ -39,7 +41,11 @@ const client: QueryClient = new QueryClient({
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={client}>
-      <RouterProvider router={router} context={{ queryClient: client }} />
+      <I18nProvider>
+        <AccountLanguage>
+          <RouterProvider router={router} context={{ queryClient: client }} />
+        </AccountLanguage>
+      </I18nProvider>
     </QueryClientProvider>
   </StrictMode>,
 );

@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import type { FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { Check, ChevronRight, FlaskConical, LoaderCircle, Megaphone, Paperclip, RotateCw, Square, Users, Wrench, X } from "lucide-react";
 import { watchAgent, type Watcher } from "@camelai/run/watch";
@@ -22,10 +24,14 @@ import { CARDS } from "./cards";
 import { ReleaseCard } from "./release-card";
 import { useFileUrl } from "./use-file-url";
 
+import { T } from "@/i18n";
+import { useI18n } from "@/i18n";
+
 const initial = "text-[0.42em] font-bold text-white";
 
 /** Text with the person's bots' @mentions as pills: clicking one opens it for building. */
 function withMentions(bots: readonly Bot[], onMention: (bot: Bot) => void) {
+  const { t: translateMessage } = useMessageTranslation();
   const names = bots.map((bot) => bot.name);
   return (text: string, key: string): ReactNode => {
     const mentions = findMentions(text, names);
@@ -40,7 +46,7 @@ function withMentions(bots: readonly Bot[], onMention: (bot: Bot) => void) {
           key={`${key}-${mention.start}`}
           type="button"
           onClick={() => onMention(bot)}
-          aria-label={`@${bot.name}: open it for building`}
+          aria-label={translateMessage("@{value1}: open it for building", { value1: bot.name })}
           className="rounded-[3px] bg-dc-mention px-0.5 font-medium text-dc-mention-text hover:bg-brand hover:text-white"
         >
           @{text.slice(mention.start + 1, mention.end)}
@@ -65,11 +71,12 @@ const prose = "text-base leading-[1.375] break-words text-dc-text [overflow-wrap
 
 /** A message in Discord's layout: the avatar in a 72 px gutter, a header (name, time) unless it follows its author's last. */
 function Message({ who, avatar, at, grouped, children, label }: { who: string; avatar: ReactNode; at: number; grouped: boolean; children: ReactNode; label: string }) {
+  const { date, locale } = useI18n();
   return (
     <article aria-label={label} className={cn("group grid grid-cols-[72px_minmax(0,1fr)] py-0.5 pr-12 hover:bg-white/[0.025] max-md:pr-4", grouped ? "mt-0" : "mt-[17px]")}>
       <div className="flex justify-center pt-0.5">
         {grouped ? (
-          <time className="invisible text-[11px] leading-[22px] text-muted-foreground group-hover:visible">{new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</time>
+          <time className="invisible text-[11px] leading-[22px] text-muted-foreground group-hover:visible">{date(at, { hour: "numeric", minute: "2-digit" })}</time>
         ) : (
           avatar
         )}
@@ -78,7 +85,7 @@ function Message({ who, avatar, at, grouped, children, label }: { who: string; a
         {grouped ? null : (
           <p className="flex flex-wrap items-baseline gap-x-1.5 leading-[22px]">
             <span className="font-medium text-dc-strong">{who}</span>
-            <time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at)}</time>
+            <time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at, Date.now(), locale)}</time>
           </p>
         )}
         {children}
@@ -122,8 +129,8 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
           <ChevronRight aria-hidden className={cn("size-3.5 flex-none transition-transform", open && "rotate-90")} />
           {live ? <LoaderCircle aria-hidden className="size-3.5 flex-none animate-spin" /> : null}
           <span className="min-w-0">
-            <span>{line.lead}</span>
-            {line.detail ? <span className="text-muted-foreground/70"> · {line.detail}</span> : null}
+            <span>{translateText(line.lead)}</span>
+            {line.detail ? <span className="text-muted-foreground/70"> · {translateText(line.detail)}</span> : null}
           </span>
           {live ? null : failed ? <X aria-hidden className="size-3.5 flex-none" /> : <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" />}
         </button>
@@ -146,7 +153,7 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
                 ) : (
                   <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" />
                 )}
-                {rowStepLabel(row.parts, index, live, words)}
+                {translateText(rowStepLabel(row.parts, index, live, words))}
               </li>,
             ])}
           </ul>
@@ -192,6 +199,7 @@ function useWorkerMessages(agentId: string | null, live: boolean): readonly unkn
  * with a Stop for that worker only), then how it ended; what it answered inside.
  */
 function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots: readonly Bot[] }) {
+  const { t: translateMessage } = useMessageTranslation();
   const [open, setOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
@@ -225,14 +233,13 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
           <button type="button" aria-expanded={open} disabled={!detail} onClick={() => setOpen(!open)} className="flex max-w-full items-center gap-1.5 rounded-sm text-left enabled:hover:text-dc-text focus-visible:outline-2 focus-visible:outline-ring">
             <ChevronRight aria-hidden className={cn("size-3.5 flex-none transition-transform", open && "rotate-90", !detail && "invisible")} />
             {live ? <LoaderCircle aria-hidden className="size-3.5 flex-none animate-spin" /> : null}
-            <span className="min-w-0">{live && stopping ? `Stopping ${name}…` : line.text}</span>
+            <span className="min-w-0">{live && stopping ? translateMessage("Stopping {value1}…", { value1: name }) : line.text}</span>
             {live ? null : line.state === "done" ? <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" /> : <X aria-hidden className="size-3.5 flex-none" />}
           </button>
           {live && row.agentId && !stopping ? (
-            <button type="button" onClick={() => void stop()} aria-label={`Stop working on ${row.bot ?? "this bot"}`} className="flex items-center gap-1 rounded-sm text-xs text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+            <button type="button" onClick={() => void stop()} aria-label={translateMessage("Stop working on {value1}", { value1: row.bot ?? "this bot" })} className="flex items-center gap-1 rounded-sm text-xs text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
               <Square aria-hidden className="size-3" />
-              Stop
-            </button>
+               <T source={"Stop"} /></button>
           ) : null}
         </div>
         {stopError ? <p className="text-xs text-dc-red-text">{stopError}</p> : null}
@@ -256,6 +263,7 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
 
 /** A worker's notification or message with no line above it (its call scrolled out of what's loaded). */
 function NoticeRow({ row }: { row: Extract<Row, { kind: "notice" }> }) {
+  const { t: translateMessage } = useMessageTranslation();
   const status = row.message.agent?.status;
   return (
     <div className="mt-2 grid grid-cols-[72px_minmax(0,1fr)] py-[3px] pr-12 text-[15px] text-muted-foreground max-md:pr-4 [&+&]:mt-0">
@@ -263,7 +271,7 @@ function NoticeRow({ row }: { row: Extract<Row, { kind: "notice" }> }) {
         <Users className="size-4" />
       </span>
       <p className="min-w-0">
-        {row.message.agent?.kind === "message" ? `A worker wrote to camel-builder (${row.message.agent.name})` : `A worker ${status === "completed" ? "finished" : status === "aborted" ? "was stopped" : "stopped"} (${row.message.agent?.name})`}
+        {row.message.agent?.kind === "message" ? translateMessage("A worker wrote to camel-builder ({value1})", { value1: row.message.agent.name }) : translateMessage("A worker {value1} ({value2})", { value1: status === "completed" ? "finished" : status === "aborted" ? "was stopped" : "stopped", value2: row.message.agent?.name ?? "" })}
       </p>
     </div>
   );
@@ -275,8 +283,10 @@ function NoticeRow({ row }: { row: Extract<Row, { kind: "notice" }> }) {
  * takes it to camel-builder; after that it shows just before that message.
  */
 export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t, locale } = useI18n();
   return (
-    <article aria-label="camel team" data-team-message={note.id} className="mt-[17px] grid grid-cols-[72px_minmax(0,1fr)] py-0.5 pr-12 max-md:pr-4">
+    <article aria-label={t("camel team")} data-team-message={note.id} className="mt-[17px] grid grid-cols-[72px_minmax(0,1fr)] py-0.5 pr-12 max-md:pr-4">
       <div className="flex justify-center pt-0.5">
         <span aria-hidden className="grid size-10 place-items-center rounded-full bg-brand text-white">
           <Megaphone className="size-5" />
@@ -284,14 +294,14 @@ export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
       </div>
       <div className="min-w-0">
         <p className="flex flex-wrap items-baseline gap-x-1.5 leading-[22px]">
-          <span className="font-medium text-dc-strong">camel team</span>
-          <span className="rounded-[3px] bg-brand px-1 text-[10px] leading-4 font-semibold tracking-wide text-white uppercase">Team</span>
-          <time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at)}</time>
+          <span className="font-medium text-dc-strong"><T source={"camel team"} /></span>
+          <span className="rounded-[3px] bg-brand px-1 text-[10px] leading-4 font-semibold tracking-wide text-white uppercase"><T source={"Team"} /></span>
+          <time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at, Date.now(), locale)}</time>
         </p>
         <div className="mt-0.5 max-w-[640px] rounded-md border border-l-4 border-input border-l-brand bg-dc-embed px-3 py-2">
           {note.report ? (
             <p className="mb-1 text-xs text-muted-foreground">
-              {/^HR-/i.test(note.report.id) ? "About your help request" : "About your report"} <code className="font-mono">{note.report.id}</code>
+              {/^HR-/i.test(note.report.id) ? translateMessage("About your help request") : translateMessage("About your report")} <code className="font-mono">{note.report.id}</code>
               {note.report.summary ? `: ${note.report.summary}` : null}
             </p>
           ) : null}
@@ -303,13 +313,14 @@ export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
 }
 
 function UserText({ message, mentions, onRetry }: { message: UserChatMessage; mentions: ReturnType<typeof withMentions>; onRetry: () => void }) {
+  const { t } = useI18n();
   // What the person tried in a test channel went along with it, for camel-builder: folded away under their words.
   const { news, text, files } = splitUserMessage(message);
   return (
     <>
       <div className={cn(prose, "whitespace-pre-wrap", message.status === "sending" && "opacity-60")}>{mentions(text, message.id)}</div>
       {files.length ? (
-        <ul aria-label="Attached files" className="mt-1 flex flex-wrap gap-2">
+        <ul aria-label={t("Attached files")} className="mt-1 flex flex-wrap gap-2">
           {files.map((file) => (
             <li key={file.path} className="flex max-w-[240px] items-center gap-1.5 rounded-md border border-input bg-dc-embed px-2 py-1 text-xs text-dc-text">
               <Paperclip aria-hidden className="size-3.5 shrink-0 text-dc-muted" />
@@ -324,22 +335,19 @@ function UserText({ message, mentions, onRetry }: { message: UserChatMessage; me
         <details className="group mt-0.5 text-xs text-muted-foreground">
           <summary className="w-fit cursor-pointer list-none rounded-sm hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-ring">
             <FlaskConical aria-hidden className="mr-1 inline size-3.5 align-[-2px]" />
-            camel-builder saw what you tried in the test channel
-          </summary>
+             <T source={"camel-builder saw what you tried in the test channel"} /></summary>
           <pre className="mt-1 max-w-[640px] overflow-x-auto rounded-md border border-input bg-dc-embed p-2 font-mono text-[12px] leading-snug whitespace-pre-wrap">{news}</pre>
         </details>
       ) : null}
       {message.status === "failed" ? (
         <p className="flex flex-wrap items-center gap-x-2 text-sm text-dc-red-text">
-          Didn't send.{message.error?.message ? ` ${message.error.message}` : ""}
+           <T source={"Didn't send."} />{message.error?.message ? ` ${message.error.message}` : ""}
           {message.error?.code === "free_ai_used" ? (
             <button type="button" onClick={() => openPaywall("out")} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-              Get more AI
-            </button>
+               <T source={"Get more AI"} /></button>
           ) : null}
           <button type="button" onClick={onRetry} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-            Try again
-          </button>
+             <T source={"Try again"} /></button>
         </p>
       ) : null}
     </>
@@ -349,14 +357,12 @@ function UserText({ message, mentions, onRetry }: { message: UserChatMessage; me
 /** An image camel-builder showed you (one it drew, say), as Discord shows one: it opens full size in a new tab. */
 function PresentedImage({ part, chat }: { part: FilePart; chat: BuilderChat }) {
   const { url, state, broken, again, fresh } = useFileUrl(chat, part.path, part.url);
-  if (state === "gone") return <p className="mt-1 text-sm text-muted-foreground">This image isn't available any more. Ask camel-builder to draw a new one.</p>;
+  if (state === "gone") return <p className="mt-1 text-sm text-muted-foreground"><T source={"This image isn't available any more. Ask camel-builder to draw a new one."} /></p>;
   if (state === "failed")
     return (
       <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-        The image didn't load.
-        <button type="button" onClick={again} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-          Try again
-        </button>
+         <T source={"The image didn't load."} /> <button type="button" onClick={again} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+           <T source={"Try again"} /></button>
       </p>
     );
   const alt = part.caption || "Image from camel-builder";
@@ -389,7 +395,7 @@ function BuilderBlock({ block, chat, bots, mentions, onMention }: { block: Block
     return (
       <div className={prose}>
         <Markdown blocks text={block.streaming ? settle(block.text) : block.text} plain={mentions} />
-        {block.paywall ? <Button variant="blurple" size="sm" className="mt-1.5 h-7 px-3" onClick={() => openPaywall("out")}>Get more AI</Button> : null}
+        {block.paywall ? <Button variant="blurple" size="sm" className="mt-1.5 h-7 px-3" onClick={() => openPaywall("out")}><T source={"Get more AI"} /></Button> : null}
       </div>
     );
   if (block.kind === "image") return <PresentedImage part={block.part} chat={chat} />;
@@ -399,6 +405,8 @@ function BuilderBlock({ block, chat, bots, mentions, onMention }: { block: Block
 
 /** The chat so far, laid out as Discord does. */
 export function ChatLog({ messages, chat, bots, me, onMention }: { messages: Parameters<typeof chatRows>[0]; chat: BuilderChat; bots: readonly Bot[]; me: Me; onMention: (bot: Bot) => void }) {
+  const { t } = useI18n();
+  const { date } = useI18n();
   const credits = me.credits;
   const rows = useMemo(() => chatRows(messages, bots, credits), [messages, bots, credits]);
   const mentions = useMemo(() => withMentions(bots, onMention), [bots, onMention]);
@@ -416,7 +424,7 @@ export function ChatLog({ messages, chat, bots, me, onMention }: { messages: Par
     if (row.kind === "day")
       return (
         <div key={row.key} role="separator" className="mx-4 mt-6 mb-1 flex items-center gap-1 text-xs font-semibold text-muted-foreground before:h-px before:flex-1 before:bg-input after:h-px after:flex-1 after:bg-input [&+article]:mt-2">
-          <span className="px-1">{new Date(row.at).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}</span>
+          <span className="px-1">{date(row.at, { month: "long", day: "numeric", year: "numeric" })}</span>
         </div>
       );
     if (row.kind === "work") return <WorkRow key={row.key} row={row} bots={bots} />;
@@ -437,7 +445,7 @@ export function ChatLog({ messages, chat, bots, me, onMention }: { messages: Par
       );
     }
     return (
-      <Message key={row.key} who="camel-builder" label="camel-builder" at={row.at} grouped={row.grouped} avatar={<CamelAvatar className="size-10" />}>
+      <Message key={row.key} who="camel-builder" label={t("camel-builder")} at={row.at} grouped={row.grouped} avatar={<CamelAvatar className="size-10" />}>
         {row.blocks.map((block) => (
           <BuilderBlock key={block.key} block={block} chat={chat} bots={bots} mentions={mentions} onMention={onMention} />
         ))}

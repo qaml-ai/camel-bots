@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import type { ServerIdentity } from "@/api/types";
 
 /**
@@ -7,7 +8,7 @@ import type { ServerIdentity } from "@/api/types";
  */
 
 /** Names in a list, as people say them: "a", "a and b", "a, b and c". */
-const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+const listed = (names: string[]) => (names.length < 2 ? names.join("") : translateText("{value1} and {value2}", { value1: String(names.slice(0, -1).join(", ")), value2: String(names.at(-1)) }));
 
 function shownElsewhere(servers: readonly ServerIdentity[], botId: string) {
   const elsewhere = servers.filter((server) => server.identity && server.identity.id !== botId);
@@ -20,7 +21,7 @@ function shownElsewhere(servers: readonly ServerIdentity[], botId: string) {
 /** The servers that show another bot's look now: "Dice Goblins, where goblin-gm's look shows". */
 export function otherLooks(servers: readonly ServerIdentity[], botId: string): string | null {
   const found = shownElsewhere(servers, botId);
-  return found && `${found.names}, where ${found.one ? `${found.one}'s look shows` : "other bots' looks show"}`;
+  return found && translateText("{value1}, where {value2}", { value1: String(found.names), value2: String((found.one ? translateText("{value1}'s look shows", { value1: String(found.one) }) : translateText("other bots' looks show"))) });
 }
 
 /**
@@ -32,13 +33,13 @@ export function otherLooksOnceSet(servers: readonly ServerIdentity[]): string | 
   if (!ahead.length) return null;
   const shown = [...new Set(ahead.map((server) => server.withLook!.name))];
   const names = listed([...new Set(ahead.map((server) => server.guildName ?? "a server"))]);
-  return `${names}, where ${shown.length === 1 ? `${shown[0]}'s look shows` : "other bots' looks show"}`;
+  return translateText("{value1}, where {value2}", { value1: String(names), value2: String((shown.length === 1 ? translateText("{value1}'s look shows", { value1: String(shown[0]) }) : translateText("other bots' looks show"))) });
 }
 
 /** The same as a sentence of its own: "Dice Goblins shows goblin-gm's look instead". */
 export function lookInstead(servers: readonly ServerIdentity[], botId: string): string | null {
   const found = shownElsewhere(servers, botId);
-  return found && `${found.names} ${found.many ? "show" : "shows"} ${found.one ? `${found.one}'s look` : "other bots' looks"} instead`;
+  return found && translateText("{value1} {value2} {value3} instead", { value1: String(found.names), value2: String((found.many ? translateText("show") : translateText("shows"))), value3: String((found.one ? translateText("{value1}'s look", { value1: String(found.one) }) : translateText("other bots' looks"))) });
 }
 
 /** Whether any of its servers has another Camel bot in it, whose look may show there once the bot's own is removed. */

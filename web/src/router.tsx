@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { toast } from "sonner";
 import { CreatorsPage } from "@/pages/creators";
 import { FreeCreditsPage } from "@/pages/free-credits";
@@ -30,6 +31,8 @@ const DiscordBotPage = lazy(() => loadDiscordBotPage().then((module) => ({ defau
 const ChatPage = lazy(() => import("@/pages/discord/chat/chat-page").then((module) => ({ default: module.ChatPage })));
 import { signinErrorText } from "@/lib/errors";
 import { useNotice } from "@/lib/use-notice";
+
+import { T } from "@/i18n";
 
 /** Tells the server the app started for someone signed in (lib/app-start.ts): where new accounts stop, for operations. */
 function BootBeacon() {
@@ -70,8 +73,8 @@ const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
     <div className="grid min-h-dvh place-items-center p-6 text-center">
       <div>
         <div className="text-5xl">🫥</div>
-        <h1 className="mt-4 text-xl font-semibold">Nothing here</h1>
-        <Link to="/" className="mt-4 inline-block text-brand hover:underline">Back to your bots</Link>
+        <h1 className="mt-4 text-xl font-semibold"><T source={"Nothing here"} /></h1>
+        <Link to="/" className="mt-4 inline-block text-brand hover:underline"><T source={"Back to your bots"} /></Link>
       </div>
     </div>
   ),
@@ -84,7 +87,7 @@ const index = createRoute({
   validateSearch: z.object({ signinError: z.string().optional(), installError: z.string().optional() }),
   component: function Index() {
     const search = index.useSearch();
-    useNotice(search.installError ? `Adding camel bots to a server didn't finish: ${search.installError}` : null);
+    useNotice(search.installError ? translateText("Adding camel bots to a server didn't finish: {value1}", { value1: String(search.installError) }) : null);
     const notice = search.signinError ? signinErrorText(search.signinError) : undefined;
     // Signed out, the sign-in page here is the front door: its views and sign-ins are counted.
     return (
