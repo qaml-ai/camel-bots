@@ -2519,8 +2519,9 @@ export class Builder {
       const source = await copies.source(owner, found.id);
       return { done: true, bot: found, testServer: testServerOf(source), ...(source.kind === "made-up" ? { next: "They didn't pick one: the test channel still uses the made-up server." } : {}) };
     }
+    // Only a server the card offered: any other id would copy a server that isn't theirs.
     const guild = answer.server;
-    if (typeof guild !== "string" || !/^\d{15,21}$/.test(guild)) return { done: false, reason: "Their answer wasn't one of the servers. Ask again only if they ask." };
+    if (typeof guild !== "string" || !known.some(server => server.guild === guild)) return { done: false, reason: "Their answer wasn't one of the servers. Ask again only if they ask." };
     return this.once(context, caller, "pick_test_server", async () => {
       try { return testServerOf(await copies.choose(owner, found.id, guild)); }
       catch (error) { throw error instanceof ApiError ? new Error(error.message) : error; }

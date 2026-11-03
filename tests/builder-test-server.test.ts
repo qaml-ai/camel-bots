@@ -325,12 +325,16 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
     });
     assert.deepEqual((await call("pick_test_server", { bot }, { answers: { input_1: { action: "decline" } } })).value,
       { done: false, reason: "Not now: the person chose not to say. Don't ask again unless they do." });
-    for (const invalid of [null, 123, "not-a-server"]) {
+    // An id the card didn't offer (a server that isn't theirs) is never copied.
+    for (const invalid of [null, 123, "not-a-server", "100000000000000099"]) {
       assert.deepEqual((await call("pick_test_server", { bot }, { answers: choose(invalid) })).value,
         { done: false, reason: "Their answer wasn't one of the servers. Ask again only if they ask." });
     }
     assert.equal(copies.calls.filter(entry => entry.method === "choose").length, 1);
-    const refused = await call("pick_test_server", { bot }, { key: "pick-refused", answers: choose("100000000000000099") });
+    // One offered whose app left before the click: choose refuses it.
+    copies.allowed.delete(GUILD);
+    const refused = await call("pick_test_server", { bot }, { key: "pick-refused", answers: choose(GUILD) });
+    copies.allowed.add(GUILD);
     assert.equal(refused.error, true);
     assert.equal(refused.value, "Error: camelBot isn't in that server. Add it first.");
     current = undefined;
