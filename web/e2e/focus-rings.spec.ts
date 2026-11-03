@@ -81,7 +81,7 @@ test("the rail, the account menu and the test channel's buttons ring for the key
   await page.mouse.click(700, 500);
   await expectNoRing(more);
 
-  for (const name of [/^Testing mochi/, /^Schedules and alarms/, /^Talking as/]) {
+  for (const name of [/^Testing mochi/, /^Simulate$/, /^Talking as/]) {
     const button = panel(page).getByRole("button", { name });
     await tabTo(page, button);
     await expectRing(button);

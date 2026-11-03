@@ -1,5 +1,6 @@
 import { translate as translateText } from "@/i18n";
 import type { EventOutcome, OutgoingMessage, PreviewAction, PreviewRequest, PreviewRun } from "@/api";
+import { timerLabel } from "@/lib/timer-words";
 import { layoutControls, layoutWords } from "./layout";
 
 /**
@@ -139,11 +140,15 @@ function described(request: Asked, entries: readonly PreviewEntry[], words: Entr
   if (request.kind === "webhook") return { trigger: translateText("sent test webhook “{value1}”", { value1: String(request.webhook) }), failedOn: "a test webhook" };
   if (request.kind === "feed") return { trigger: translateText("tested the latest feed item ({value1})", { value1: String(request.feed ?? "feed") }), failedOn: "a feed item" };
   if (request.kind === "schedule") {
-    const what = `${request.once ? "alarm" : "schedule"} “${request.schedule}”`;
-    return { trigger: request.auto ? translateText("⏰ The {value1} went off", { value1: String(what) }) : translateText("ran the ⏰ {value1}", { value1: String(what) }), failedOn: translateText("the {value1}", { value1: String(what) }) };
+    // As the Simulate menu names it: "Daily roll" for daily-roll.
+    const what = translateText("timer “{name}”", { name: timerLabel(request.schedule ?? "") });
+    return { trigger: request.auto ? translateText("⏰ The {value1} ran by itself", { value1: what }) : translateText("ran the ⏰ {value1}", { value1: what }), failedOn: translateText("the {value1}", { value1: what }) };
   }
   return { trigger: undefined, failedOn: "your message" };
 }
+
+/** "the timer “Remind”" at a sentence's start, in any language: "el temporizador" → "El temporizador". */
+const capitalized = (text: string) => text.charAt(0).toLocaleUpperCase() + text.slice(1);
 
 /**
  * What mentions in the test channel name (#239): its people (you, Alex, Sam), its channels and roles, and the threads,
@@ -294,7 +299,7 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
     if (first && !asked) {
       const content =
         request.kind === "agent" ? translateText("The {value1} agent's turn ended without a reply.", { value1: String(request.agent) })
-        : request.kind === "schedule" ? translateText("{value1} ran without posting anything.", { value1: String(described(request, out, words).failedOn.replace(/^the/, "The")) })
+        : request.kind === "schedule" ? translateText("{value1} ran without posting anything.", { value1: capitalized(described(request, out, words).failedOn) })
         : request.kind !== "message" ? "The bot finished without replying."
         // In its channels the bot gets every message (#222): the note says only that this one didn't address it.
         : request.mentionsBot === false ? translateText("No reply. This message didn't address the bot (like “{value1}”); in its channels on Discord it still gets it.", { value1: String(words.address) })

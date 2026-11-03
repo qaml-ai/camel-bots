@@ -116,13 +116,13 @@ it("an agent's answer shows as it streams, under its name, then with what the ag
   expect(previewEntries([done], [], words).map((entry) => [entry.message.content, entry.streaming ?? false])).toEqual([["Found it.", false], ["turn done", false]]);
 });
 
-it("a schedule run by hand says who ran it; an alarm that went off by itself, no one", () => {
+it("a timer run by hand says who ran it; an alarm that ran by itself, no one", () => {
   const byHand = run({ request: { kind: "schedule", schedule: "daily" }, actions: [{ type: "send", id: "60", channel: "1", message: { content: "good morning" } }] });
   const alarm = run({ actor: "builder", code: "draft", request: { kind: "schedule", schedule: "remind", once: true, auto: true } });
   const entries = previewEntries([byHand, alarm], [], words);
   expect(entries.map((entry) => [entry.author, entry.message.content, entry.trigger, entry.byBot ?? false])).toEqual([
-    ["bot", "good morning", "ran the ⏰ schedule “daily”", false],
-    ["system", "The alarm “remind” ran without posting anything.", undefined, true],
+    ["bot", "good morning", "ran the ⏰ timer “Daily”", false],
+    ["system", "The timer “Remind” ran without posting anything.", undefined, true],
   ]);
 });
 
@@ -184,7 +184,7 @@ it("every message the bot sends shows, labelled with where it goes on Discord: a
   const closed = run({ request: { kind: "interaction", customId: "close", messageId: "91" }, actions: [{ type: "reply", id: "93", channel: "90", message: { content: "Closing" } }] });
   const entries = previewEntries([drawn, daily, here, ticket, closed], [], words);
   expect(entries.find((entry) => entry.messageId === "81")).toMatchObject({ author: "bot", byBot: true, to: "channel 200000000000000077", warning: expect.stringMatching(/isn't added/), message: { files: [image] } });
-  expect(entries.find((entry) => entry.messageId === "82")).toMatchObject({ to: "#general", trigger: "ran the ⏰ schedule “daily”" });
+  expect(entries.find((entry) => entry.messageId === "82")).toMatchObject({ to: "#general", trigger: "ran the ⏰ timer “Daily”" });
   expect(entries.find((entry) => entry.messageId === "83")?.to).toBeUndefined();
   expect(entries.find((entry) => entry.messageId === "91")).toMatchObject({ to: "thread “Ticket 1”", trigger: "used /mochi ticket" });
   expect(entries.find((entry) => entry.messageId === "92")?.to).toBeUndefined();
