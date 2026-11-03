@@ -1,6 +1,6 @@
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
-import { redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
+import { creditLedgerSchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
@@ -51,6 +51,10 @@ export const realApi: Api = {
   async paywallEvent(body) { await request("POST", "/api/me/paywall", body); },
   redeemCode: (code) => json(redeemedCodeSchema, "POST", "/api/rewards/redeem", { code }),
   rewards: () => json(rewardsSchema, "GET", "/api/rewards"),
+  credits: (options = {}) => {
+    const query = new URLSearchParams({ ...(options.range ? { range: options.range } : {}), ...(options.before ? { before: String(options.before) } : {}) }).toString();
+    return json(creditLedgerSchema, "GET", `/api/credits${query ? `?${query}` : ""}`);
+  },
   referrals: () => json(referralsSchema, "GET", "/api/referrals"),
   referralInvite: (code) => json(referralInviteSchema, "GET", `/api/referrals/invite/${enc(code)}`),
   async me() {

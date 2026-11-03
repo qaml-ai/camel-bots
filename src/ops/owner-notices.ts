@@ -19,6 +19,7 @@ import type { FirstUserNotices, PlannedTip } from "./first-user-notices.ts";
 import { buyRow, premiumRefused, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { readChangelog, type ChangelogEntry } from "../templates/changelog.ts";
 import type { UpdateRow } from "../templates/update.ts";
+import { creditsPageUrl } from "../app/credit-ledger.ts";
 
 /**
  * Telling owners their own app's bot went offline (docs/operations/owner-notices.md). Every few minutes, on whichever
@@ -411,10 +412,12 @@ export function freeAiNotice(bot: { id: string; name: string }, store: string, p
   // In a DM only: /camel invite is Discord's. It goes before the line about stopping these messages.
   const invite = referrals ? `\n\n${REFERRAL_COPY.dayUsed}` : "";
   const stop = `To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
+  // Where they see their credits and what used them (the web app's Credits page).
+  const ledger = `Your credits and what used them: ${creditsPageUrl(publicUrl)}`;
   return {
     ...problemNotice(`@${bot.name} used today's free AI`, words, bot.name, store, "Buy credits", publicUrl),
-    dm: `${escapeMarkdown(words)}${invite}\n\n${stop}`,
-    plainDm: `${escapeMarkdown(words)}${invite}\n\nBuy credits: ${store}\n\n${stop}`,
+    dm: `${escapeMarkdown(words)}${invite}\n\n${ledger}\n\n${stop}`,
+    plainDm: `${escapeMarkdown(words)}${invite}\n\nBuy credits: ${store}\n${ledger}\n\n${stop}`,
   };
 }
 

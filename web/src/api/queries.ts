@@ -213,6 +213,12 @@ export function useRewards(wanted = true) {
   return useQuery({ queryKey: ["rewards", me.data?.id], queryFn: () => api.rewards(), enabled: !!me.data?.rewards && wanted, staleTime: 30_000 });
 }
 
+/** The credit ledger (the Credits page): the spend's window, and the history's page. Read fresh: credit moves as bots run. */
+export function useCredits(range: import("./types").CreditRange, before?: number) {
+  const me = useMe();
+  return useQuery({ queryKey: ["credits", me.data?.id, range, before ?? null], queryFn: () => api.credits({ range, ...(before ? { before } : {}) }), enabled: !!me.data, staleTime: 15_000 });
+}
+
 export function useRedeemCode() {
   const client = useQueryClient();
   return useMutation({ mutationFn: (code: string) => api.redeemCode(code), onSuccess: async () => {

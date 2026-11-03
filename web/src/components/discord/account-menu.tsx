@@ -3,7 +3,7 @@ import { useI18n as useMessageTranslation } from "@/i18n";
 import { REFERRAL_COPY as referralCopy } from "@shared/referral-copy";
 import { referralNotice } from "@/lib/referral-notice";
 import { Link } from "@tanstack/react-router";
-import { ChartColumn, Coins, Gift, LifeBuoy, LogOut, Mail } from "lucide-react";
+import { ChartColumn, Coins, Gift, LifeBuoy, LogOut, Mail, ReceiptText } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Me } from "@/api";
@@ -76,6 +76,7 @@ export function AccountMenu({ me }: { me: Me }) {
               <DropdownMenuItem onSelect={() => openPaywall("menu", avatar.current)} className="gap-2.5">
                 <Coins />
                  <T source={"Buy credits"} /></DropdownMenuItem>
+              <DropdownMenuItem asChild className="gap-2.5"><Link to="/credits"><ReceiptText /><T source={"Credits and usage"} /></Link></DropdownMenuItem>
             </>
           ) : null}
           {referrals?.enabled || me.rewards ? <DropdownMenuItem asChild className="gap-2.5"><Link to="/free-credits"><Gift />{referralCopy.menu}</Link></DropdownMenuItem> : null}

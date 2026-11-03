@@ -54,6 +54,8 @@ export interface Api {
   opsCreator(user: string, input: import("./types").OpsCreator): Promise<import("./types").CreatorMe>;
   redeemCode(code: string): Promise<import("./types").RedeemedCode>;
   rewards(): Promise<import("./types").Rewards>;
+  /** The person's credit ledger (GET /api/credits): `range` the spend's window, `before` the history's next page. */
+  credits(options?: { range?: import("./types").CreditRange; before?: number }): Promise<import("./types").CreditLedger>;
   referrals(): Promise<import("./types").Referrals>;
   referralInvite(code: string): Promise<import("./types").ReferralInvite>;
   /** null when signed out. Its `email` is /api/me's `email` and `emailSource` read as one (types.ts, meSchema). */

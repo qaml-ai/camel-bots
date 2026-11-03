@@ -683,6 +683,34 @@ export const Rewards = z.object({
   codes: z.object({ earnedCredits: z.number().int() }),
 }).meta({ id: "Rewards" });
 
+/**
+ * A person's credit ledger (GET /api/credits, src/app/credit-ledger.ts), read from camelRun: credits throughout (paid as
+ * charged, free at the same rate). `lots`/`expiring` are null on a camelRun without lots; `today`/`spend` null when it
+ * couldn't be read just now.
+ */
+export const CreditLedger = z.object({
+  balance: z.number().int().nullable(),
+  lots: z.array(z.object({ credits: z.number().int(), expiresAt: z.string().nullable(), plan: z.boolean() })).nullable(),
+  expiring: z.object({ credits: z.number().int(), at: z.string() }).nullable(),
+  pools: z.array(z.object({ id: z.string(), kind: z.enum(["builder", "bot"]), name: z.string(), deleted: z.boolean() })),
+  today: z.object({
+    day: z.string(), resetsAt: z.string(),
+    pools: z.array(z.object({
+      pool: z.string(), freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number(), paidCredits: z.number(),
+      decide: z.object({ freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number() }).nullable(),
+    })),
+  }).nullable(),
+  spend: z.object({
+    range: z.enum(["day", "week"]), from: z.string(), to: z.string(), truncated: z.boolean(),
+    rows: z.array(z.object({ at: z.string(), pool: z.string(), resource: z.enum(["agent", "ai", "images", "voice", "decide", "builder", "other"]), credits: z.number() })),
+  }).nullable(),
+  days: z.array(z.object({ day: z.string(), pool: z.string(), freeCredits: z.number(), paidCredits: z.number() })),
+  history: z.object({
+    rows: z.array(z.object({ id: z.string(), at: z.string(), kind: z.enum(["purchase", "plan", "expiry", "refund", "reward", "referral", "spend", "writeoff", "adjustment", "grant"]), credits: z.number(), label: z.string() })),
+    next: z.number().int().nullable(),
+  }),
+}).meta({ id: "CreditLedger" });
+
 export const RedeemCode = z.object({ code: z.string() }).meta({ id: "RedeemCode" });
 export const RedeemedCode = z.object({ credits: z.number().int(), waiting: z.boolean() }).meta({ id: "RedeemedCode" });
 

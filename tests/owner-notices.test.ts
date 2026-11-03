@@ -837,8 +837,9 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
   const [refusedDm, plainDm] = dmsTo(USERS.cy.id);
   assert.deepEqual(refusedDm!.body.components, [buyRow(skus)]);
   const plain = freeAiNotice({ id: voiced, name: "free4" }, storeUrl(APP), publicUrl);
-  assert.equal(plainDm!.body.content, plain.text);
+  assert.equal(plainDm!.body.content, plain.plainDm);
   assert.ok(plainDm!.body.content.includes(`Buy credits: ${storeUrl(APP)}`));
+  assert.ok(plainDm!.body.content.includes(`Your credits and what used them: ${publicUrl.replace(/\/$/, "")}/credits`));
   assert.equal("components" in plainDm!.body, false);
   assert.deepEqual((await ledger(voiced)).map(row => [row.via, row.result]), [["dm", "sent"]]);
   delete dmAnswer[USERS.cy.id];

@@ -289,6 +289,54 @@
         }
       }
     },
+    "/api/credits": {
+      "get": {
+        "summary": "The signed-in user's credit ledger, read from camelRun: paid balance and its lots, today's free pools, spend per pool and resource, the last 30 days, and the history of entries (newest first, paged)",
+        "operationId": "getApiCredits",
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "day (default: per hour, the last 24 hours) or week (per day, the last 7)"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The previous page's history.next"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditLedger"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/referrals": {
       "get": {
         "summary": "The signed-in user's referral link, counts and display names",
@@ -9177,6 +9225,316 @@
           "makers",
           "friendBots",
           "codes"
+        ]
+      },
+      "CreditLedger": {
+        "type": "object",
+        "properties": {
+          "balance": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "lots": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "credits": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "expiresAt": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "plan": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "credits",
+                "expiresAt",
+                "plan"
+              ]
+            }
+          },
+          "expiring": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "credits": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "credits",
+              "at"
+            ]
+          },
+          "pools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "builder",
+                    "bot"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "deleted": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "name",
+                "deleted"
+              ]
+            }
+          },
+          "today": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string"
+              },
+              "resetsAt": {
+                "type": "string"
+              },
+              "pools": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "pool": {
+                      "type": "string"
+                    },
+                    "freeCredits": {
+                      "type": "number"
+                    },
+                    "usedCredits": {
+                      "type": "number"
+                    },
+                    "leftCredits": {
+                      "type": "number"
+                    },
+                    "paidCredits": {
+                      "type": "number"
+                    },
+                    "decide": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "freeCredits": {
+                          "type": "number"
+                        },
+                        "usedCredits": {
+                          "type": "number"
+                        },
+                        "leftCredits": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "freeCredits",
+                        "usedCredits",
+                        "leftCredits"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "pool",
+                    "freeCredits",
+                    "usedCredits",
+                    "leftCredits",
+                    "paidCredits",
+                    "decide"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "day",
+              "resetsAt",
+              "pools"
+            ]
+          },
+          "spend": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "range": {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "week"
+                ]
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string"
+                    },
+                    "pool": {
+                      "type": "string"
+                    },
+                    "resource": {
+                      "type": "string",
+                      "enum": [
+                        "agent",
+                        "ai",
+                        "images",
+                        "voice",
+                        "decide",
+                        "builder",
+                        "other"
+                      ]
+                    },
+                    "credits": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "pool",
+                    "resource",
+                    "credits"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "range",
+              "from",
+              "to",
+              "truncated",
+              "rows"
+            ]
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "day": {
+                  "type": "string"
+                },
+                "pool": {
+                  "type": "string"
+                },
+                "freeCredits": {
+                  "type": "number"
+                },
+                "paidCredits": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "day",
+                "pool",
+                "freeCredits",
+                "paidCredits"
+              ]
+            }
+          },
+          "history": {
+            "type": "object",
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "purchase",
+                        "plan",
+                        "expiry",
+                        "refund",
+                        "reward",
+                        "referral",
+                        "spend",
+                        "writeoff",
+                        "adjustment",
+                        "grant"
+                      ]
+                    },
+                    "credits": {
+                      "type": "number"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "at",
+                    "kind",
+                    "credits",
+                    "label"
+                  ]
+                }
+              },
+              "next": {
+                "nullable": true,
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "rows",
+              "next"
+            ]
+          }
+        },
+        "required": [
+          "balance",
+          "lots",
+          "expiring",
+          "pools",
+          "today",
+          "spend",
+          "days",
+          "history"
         ]
       },
       "RedeemCode": {

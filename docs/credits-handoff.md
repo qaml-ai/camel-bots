@@ -69,13 +69,35 @@ creator limits.
 
 - **Plan credits expire** at month end (`docs/paid-credits.md`); the target says bought credits never expire. Confirm
   with the founder.
-- **Realtime voice** is fully metered by camelRun, but camelBots only records the cost of answers that play (about 40%
-  of voice spend). The bill is right; camelBots' own records, and a log built on them, are not.
+- **Realtime voice** is fully metered by camelRun, and since 2026-10-28 (fb03ae12) camelBots records each call's whole
+  total when it ends (voice_session_spend), not only the answers that played. Checked 2026-11-03: the top voice bots'
+  `bot_ai_spend` matched camelRun's bucket spend, a little above it by write-offs. The Credits page reads camelRun.
 - **Where per-person amounts live:** a camelRun-native multiplier would remove the second copy of the rule here.
 - **Team-set budgets** (`users.ai_daily_usd`, `scripts/ops.ts budget`): keep or fold into the new model.
 - **Internal buckets** in a log: show or hide `decide:*`.
 - **Rewards waiting** for budget exist only in camelBots; a log must show them.
 - **Display rate:** changing `CREDIT_MARKUP_BPS` changes how every free amount reads.
+
+## Credit log: the Credits page (built 2026-11-03)
+
+`/credits` in the web app (account menu, "Credits and usage"; `GET /api/credits`, `src/app/credit-ledger.ts`,
+`web/src/pages/credits.tsx`). Everything is read from camelRun each time; camel-bots keeps no second ledger:
+
+- **Balance and lots**: camelRun's `balance`, and its `lots` once camelRun has them (soonest-expiring first: "940 plan
+  credits expire on Dec 1"). Without lots, the balance alone.
+- **Today**: `credits.get(owner, buckets)` for `builder`, each bot's `bot:<id>` and `decide:<id>` (50 buckets at most):
+  free amount, used (spent and held), left, paid today; back at 00:00 UTC.
+- **Spend**: camelRun's usage entries for the last 24 hours (per hour) or 7 days (per day), summed per pool and resource,
+  at most `MAX_USAGE_PAGES` (15) pages of 200, else marked partial. Resource: `decide:*` bucket or call `decision`
+  → decisions; call `image` → images; `voice`, `voice_say`, `voice_realtime`, `speech` → voice; `builder` bucket →
+  camel-builder; a model call (`response`, `compaction`, `web_search`, `transcription`) whose `metadata.agent` is one of
+  the bot's `bot_agents` → agent turns, else ctx.ai. `tests/camelrun-real.test.ts` checks this against camelRun's real
+  entries.
+- **History**: the ledger's grant, refund, adjustment, spend and expiry entries, 50 a page, each named by its key
+  (`discord:` bought, `discord-plan:` Plus, `discord-plan-expire:`/`expiry` expired, `discord-refund*` refunded,
+  `reward:`, `referral*`, `made-with:`/`spend`) and labelled with its description or reference; each day's write-offs
+  (from `days`) as one line.
+- **Discord**: the "free AI used" DMs (camel-builder's, and the owner notice of a bot's) end with a link to the page.
 
 ## Credit log: what exists to read
 
@@ -85,7 +107,7 @@ creator limits.
 | Balance and plan | `balance` and `plan` on the account response (`src/api/schemas.ts`) | |
 | Credits in | camelRun ledger (`credits.ledger`), camelBots `purchases`, `referrals`, `credit_rewards` | A reason a person can read on each entry |
 | Spend by day and bucket | camelRun days (`credits.days`), free and paid per bucket | Bucket ids map to bot names here, deleted bots included |
-| What a spend was for | `bot_ai_spend`, `builder_preview_spend` (dashboard records) | Voice under-recorded; camelRun must be the source of truth |
+| What a spend was for | camelRun usage entries' `metadata.call` and `agent` (the Credits page) | `bot_ai_spend` (dashboard records) has voice in full since 2026-10-28 (fb03ae12), plus write-offs camelRun doesn't charge |
 
 Stable bucket names and a labelled reason on every ledger entry make the log a read, not a rebuild.
 

@@ -22,6 +22,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { CamelRunAi } from "../src/app/ai.ts";
 import { EndUserCredits } from "../src/app/credits.ts";
 import { migrate } from "../src/db.ts";
+import { CreditLedger } from "../src/app/credit-ledger.ts";
 import { Agents } from "@camelai/run";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { runSmoke } from "../src/ops/smoke.ts";
@@ -199,6 +200,13 @@ test("a node runs a bot's agent turn, its tool and ctx.ai through camelRun's rea
     assert.deepEqual([...buckets], [`bot:${BOT}`], JSON.stringify(ledger.entries));
     const usage = ledger.entries.filter(entry => entry.kind === "usage").map(entry => entry.metadata?.kind);
     assert.ok(usage.length >= 4, `the turn's two responses, the started run's and ctx.ai's: ${JSON.stringify(usage)}`);
+
+    // The Credits page reads these entries as camelRun writes them (src/app/credit-ledger.ts): the bot's agent turns by
+    // their agent (bot_agents' id), ctx.ai's stateless runs apart, each summed per hour, never one row per call.
+    const page = await new CreditLedger({ db: node.db, credits: new EndUserCredits({ db: node.db, camelRun: { url: camelRun.url, apiKey: TOKEN }, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 10 }) }).view("ana");
+    const resources = new Set(page.spend!.rows.filter(row => row.pool === `bot:${BOT}`).map(row => row.resource));
+    assert.deepEqual([resources.has("agent"), resources.has("ai")], [true, true], JSON.stringify({ rows: page.spend!.rows, metadata: ledger.entries.map(entry => entry.metadata) }));
+    assert.ok(page.today!.pools.some(row => row.pool === `bot:${BOT}` && row.usedCredits > 0), JSON.stringify(page.today));
 
     // The post-deploy smoke, as a deploy waits for it: a real agent turn of the bot and its ctx.ai, at /healthz/smoke.
     const smoked = await runSmoke({ db: node.db, agents: node.agents, ai, bot: BOT, release: "contract-camel-bots-r1", node: "contract" });

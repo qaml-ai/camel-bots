@@ -373,7 +373,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         credit: { ownUsd: own === undefined ? null : usd(own), balanceUsd: usd(user.balance), day: user.today.day },
         ledger: ledger.entries.map(entry => ({
           at: new Date(entry.createdAt).toISOString(), kind: entry.kind, bucket: entry.bucket, amountUsd: usd(entry.amount), rawUsd: usd(entry.raw),
-          allowanceUsd: usd(entry.allowance), call: typeof entry.metadata?.kind === "string" ? entry.metadata.kind : null,
+          allowanceUsd: usd(entry.allowance), call: typeof entry.metadata?.call === "string" ? entry.metadata.call : typeof entry.metadata?.kind === "string" ? entry.metadata.kind : null,
         })),
       };
     } catch (error) {

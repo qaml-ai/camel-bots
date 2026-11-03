@@ -1267,6 +1267,34 @@ export const rewardsSchema = z.object({
 });
 export type Rewards = z.infer<typeof rewardsSchema>;
 
+/** GET /api/credits (the server's src/app/credit-ledger.ts): credits throughout, read from camelRun each time. */
+export const creditLedgerSchema = z.object({
+  balance: z.number().int().nullable(),
+  lots: z.array(z.object({ credits: z.number().int(), expiresAt: z.string().nullable(), plan: z.boolean() })).nullable(),
+  expiring: z.object({ credits: z.number().int(), at: z.string() }).nullable(),
+  pools: z.array(z.object({ id: z.string(), kind: z.enum(["builder", "bot"]), name: z.string(), deleted: z.boolean() })),
+  today: z.object({
+    day: z.string(), resetsAt: z.string(),
+    pools: z.array(z.object({
+      pool: z.string(), freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number(), paidCredits: z.number(),
+      decide: z.object({ freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number() }).nullable(),
+    })),
+  }).nullable(),
+  spend: z.object({
+    range: z.enum(["day", "week"]), from: z.string(), to: z.string(), truncated: z.boolean(),
+    rows: z.array(z.object({ at: z.string(), pool: z.string(), resource: z.enum(["agent", "ai", "images", "voice", "decide", "builder", "other"]), credits: z.number() })),
+  }).nullable(),
+  days: z.array(z.object({ day: z.string(), pool: z.string(), freeCredits: z.number(), paidCredits: z.number() })),
+  history: z.object({
+    rows: z.array(z.object({ id: z.string(), at: z.string(), kind: z.enum(["purchase", "plan", "expiry", "refund", "reward", "referral", "spend", "writeoff", "adjustment", "grant"]), credits: z.number(), label: z.string() })),
+    next: z.number().int().nullable(),
+  }),
+});
+export type CreditLedger = z.infer<typeof creditLedgerSchema>;
+export type CreditRange = NonNullable<CreditLedger["spend"]>["range"];
+export type CreditResource = NonNullable<CreditLedger["spend"]>["rows"][number]["resource"];
+export type CreditHistoryKind = CreditLedger["history"]["rows"][number]["kind"];
+
 export const redeemedCodeSchema = z.object({ credits: z.number().int(), waiting: z.boolean() });
 export type RedeemedCode = z.infer<typeof redeemedCodeSchema>;
 

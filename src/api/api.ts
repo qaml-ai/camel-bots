@@ -32,6 +32,7 @@ import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, typ
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
 import { CREDIT_PRODUCTS, type CreditProduct } from "../shared/paywall.ts";
 import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
+import type { CreditLedger } from "../app/credit-ledger.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { connectionLost, retrying, type Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
@@ -90,6 +91,8 @@ export interface ApiConfig {
    * the store's link (the account menu), and the MCP app says where credits are bought. Absent, /api/me has no credits.
    */
   paidCredits?: PaidCredits;
+  /** The Credits page (GET /api/credits, src/app/credit-ledger.ts): absent, 503 credits_unavailable. */
+  creditLedger?: CreditLedger;
   referrals?: Referrals;
   rewards?: Rewards;
   creators?: Creators;
@@ -872,6 +875,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!config.rewards?.covered(user.id)) throw new ApiError(404, "not_found", "Rewards are not available.");
     return ok(S.RedeemedCode, await config.rewards.redeem(user.id, code));
   });
+  route("GET", "/api/credits", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!config.creditLedger) throw new ApiError(503, "credits_unavailable", "Credits can't be read here.");
+    const url = new URL(request.url);
+    const range = url.searchParams.get("range") ?? "day";
+    if (range !== "day" && range !== "week") throw new ApiError(400, "bad_request", "range is day or week");
+    const before = url.searchParams.get("before");
+    if (before !== null && !/^[1-9]\d{0,15}$/.test(before)) throw new ApiError(400, "bad_request", "before is an entry id from the previous page's next");
+    return ok(S.CreditLedger, await config.creditLedger.view(user.id, { range, ...(before ? { before: Number(before) } : {}) }));
+  });
   route("GET", "/api/referrals", async (_request, _params, context) => {
     const { user } = signedIn(context);
     if (config.referrals) return ok(S.Referrals, await config.referrals.summary(user.id, config.publicUrl));
@@ -1465,6 +1478,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/api/ops/creators/{user}", summary: "Team-only creator decision, extension or video rejection (reject_video with video id and optional reason)", body: S.OpsCreator, response: S.CreatorMe },
   { method: "POST", path: "/api/rewards/redeem", summary: "Redeem a free-credit code; 10 attempts per signed-in user per minute", body: S.RedeemCode, response: S.RedeemedCode },
   { method: "GET", path: "/api/rewards", summary: "The signed-in user’s paid and waiting earned credits, monthly counts and recent servers", response: S.Rewards },
+  { method: "GET", path: "/api/credits", summary: "The signed-in user's credit ledger, read from camelRun: paid balance and its lots, today's free pools, spend per pool and resource, the last 30 days, and the history of entries (newest first, paged)", query: { range: "day (default: per hour, the last 24 hours) or week (per day, the last 7)", before: "The previous page's history.next" }, response: S.CreditLedger },
   { method: "GET", path: "/api/referrals", summary: "The signed-in user's referral link, counts and display names", response: S.Referrals },
   { method: "GET", path: "/api/referrals/invite/{code}", summary: "Public invite lookup; 404 for an unknown, disabled or inactive link; 429 past 30 requests per client per minute", response: S.ReferralInvite },
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },

@@ -272,10 +272,11 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const prefix = Object.keys(merged).filter(key => key !== "*" && key.endsWith("*") && bucket.startsWith(key.slice(0, -1))).sort((a, b) => b.length - a.length)[0];
     return prefix ? merged[prefix]! : merged["*"] ?? 0;
   };
+  /** A bucket's day as camelRun says it: its allowance and what it spent (raw), and what the balance paid (charged, with the markup). */
   const bucketDay = (user: FakeEndUser, bucket: string) => {
     const allowance = allowanceOf(user, bucket);
     const allowanceSpent = Math.min(allowance, user.spent[bucket] ?? 0);
-    return { bucket, allowance, allowanceSpent, paidSpent: Math.max(0, (user.spent[bucket] ?? 0) - allowance), held: user.held[bucket] ?? 0, allowanceLeft: Math.max(0, allowance - (user.spent[bucket] ?? 0) - (user.held[bucket] ?? 0)) };
+    return { bucket, allowance, allowanceSpent, paidSpent: Math.round(Math.max(0, (user.spent[bucket] ?? 0) - allowance) * (10_000 + credits.settings.markupBps) / 10_000), held: user.held[bucket] ?? 0, allowanceLeft: Math.max(0, allowance - (user.spent[bucket] ?? 0) - (user.held[bucket] ?? 0)) };
   };
   const lotsView = (user: FakeEndUser) => {
     const live = user.lots.filter(lot => lot.remaining > 0).sort((a, b) => a.expiresAt - b.expiresAt);
@@ -298,8 +299,11 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
   const creditRefusal = (subject: string, bucket: string): [number, unknown] =>
     [402, { error: `This end user is out of credit: the free allowance for "${bucket}" today is used up, and their balance is $0.00`, code: "END_USER_CREDIT", endUser: subject, bucket, reason: "balance" }];
-  /** Charge `micro` to the subject's bucket, recorded as a usage entry. */
-  const charge = (subject: string, bucket: string, micro: number, kind: string, at = Date.now()) => {
+  /**
+   * Charge `micro` to the subject's bucket, recorded as a usage entry naming its call as camelRun does (`call`: response,
+   * image, decision, voice…; `agent` for an agent's model call).
+   */
+  const charge = (subject: string, bucket: string, micro: number, kind: string, at = Date.now(), agent?: string) => {
     const user = endUser(subject);
     const before = bucketDay(user, bucket).allowanceLeft;
     user.spent[bucket] = (user.spent[bucket] ?? 0) + micro;
@@ -311,7 +315,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const day = dayOf(user, at).buckets;
     const spentDay = day.get(bucket) ?? { freeRaw: 0, paidCharged: 0, writtenOff: 0 };
     day.set(bucket, { ...spentDay, freeRaw: spentDay.freeRaw + covered, paidCharged: spentDay.paidCharged + paid });
-    user.ledger.unshift({ id: user.ledger.length + 1, kind: "usage", amount: -paid, raw: micro, allowance: covered, bucket, key: `usage_${randomBytes(4).toString("hex")}`, reference: null, metadata: { kind }, balanceAfter: user.balance, createdAt: at });
+    user.ledger.unshift({ id: user.ledger.length + 1, kind: "usage", amount: -paid, raw: micro, allowance: covered, bucket, key: `usage_${randomBytes(4).toString("hex")}`, reference: null, metadata: { call: kind, ...(agent ? { agent } : {}) }, balanceAfter: user.balance, createdAt: at });
   };
   /** By key (the upsert's Idempotency-Key). */
   const definitions = new Map<string, FakeDefinition>();
@@ -502,7 +506,16 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       return [200, { days: page, ...(found.length > limit ? { next: page.at(-1)!.day } : {}) }];
     }
     const endUserPath = /^\/v1\/end-users\/([^/]+)(\/ledger)?$/.exec(path);
-    if (endUserPath && method === "GET" && endUserPath[2]) return [200, { entries: endUser(decodeURIComponent(endUserPath[1]!)).ledger.slice(0, Number(query.get("limit") ?? 50)) }];
+    if (endUserPath && method === "GET" && endUserPath[2]) {
+      // camelRun's filters: kind (comma-separated), from/to on createdAt (to exclusive), before (an id), newest first.
+      const kinds = query.get("kind")?.split(",").filter(Boolean);
+      const from = Number(query.get("from") ?? 0), to = Number(query.get("to") ?? Infinity), before = Number(query.get("before") ?? Infinity);
+      const limit = Math.min(Math.max(Number(query.get("limit") ?? 50) || 50, 1), 200);
+      const found = endUser(decodeURIComponent(endUserPath[1]!)).ledger.filter(entry => (!kinds || kinds.includes(entry.kind)) && entry.createdAt >= from && entry.createdAt < to && entry.id < before)
+        .sort((a, b) => b.id - a.id);
+      const page = found.slice(0, limit);
+      return [200, { entries: page, ...(found.length > limit ? { next: page.at(-1)!.id } : {}) }];
+    }
     if (endUserPath && method === "GET") return [200, endUserView(endUser(decodeURIComponent(endUserPath[1]!)), (query.get("buckets") ?? "").split(",").filter(Boolean))];
     if (endUserPath && method === "PATCH" && !endUserPath[2]) {
       const user = endUser(decodeURIComponent(endUserPath[1]!));
@@ -977,7 +990,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   return {
     url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, voiceSessions, images, decisions, settings, model, credits, endUser,
     /** Charge `micro` (raw cost) to a person's bucket, as a model call would (on the day of `at`, now by default): its allowance first, then their balance at the markup. */
-    charge: (subject: string, bucket: string, micro: number, at?: number) => charge(subject, bucket, micro, "test", at),
+    charge: (subject: string, bucket: string, micro: number, at?: number, call = "test", agent?: string) => charge(subject, bucket, micro, call, at, agent),
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
     fail: (method: string, path: RegExp, status = 500, code?: string) => { faults.push({ method, path, status, ...(code ? { code } : {}) }); },
     /** Refuse every request of `method` to a path matching `path` with `status` until `heal` (camelRun down). */

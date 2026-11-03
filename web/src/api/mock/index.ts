@@ -2,6 +2,7 @@ import { TEMPLATE_STARTS, templateStartBlock } from "@shared/template-starts";
 import { startAddOnIds } from "@shared/create-flow-steps";
 import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
 import { mockRewards, mockRedeemCode } from "./rewards";
+import { mockCredits } from "./credits";
 import { mockReferrals, mockReferralInvite, mockReferralsMode } from "./referrals";
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { labelProblem } from "@shared/version-label";
@@ -374,6 +375,7 @@ export const mockApi: Api = {
   },
   async redeemCode(code) { await latency(); return mockRedeemCode(state, code); },
   async rewards() { await latency(); return mockRewards(state, window.location.search); },
+  async credits(options) { await latency(); return mockCredits(state, window.location.search, options); },
   async referrals() { await latency(); return mockReferrals(state, window.location.search); },
   async referralInvite(code) { await latency(); return mockReferralInvite(code); },
   async me() {

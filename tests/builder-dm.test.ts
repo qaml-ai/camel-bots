@@ -1805,7 +1805,7 @@ test("paid credits on: camel-builder's day used up says so in the free AI's word
   // Switched on in this node's camelBot DMs and its camel-builder (node.ts leaves the real one to CREDIT_SKUS).
   const options = (node.builderDm as unknown as { options: { paidCredits?: PaidCredits; builder: { config: { paidCredits?: PaidCredits } } } }).options;
   options.paidCredits = options.builder.config.paidCredits = paidCredits;
-  const words = /^camel-builder's free AI for today is used up\. It comes back at midnight UTC \((in about an hour|in \d+ hours)\), or buy credits to keep going\.$/;
+  const words = /^camel-builder's free AI for today is used up\. It comes back at midnight UTC \((in about an hour|in \d+ hours)\), or buy credits to keep going\.\n\nYour credits and what used them: <[^>]+\/credits>$/;
   const told = () => posts("pc").filter(post => words.test(post.body.content ?? ""));
   try {
     // Stopped mid-way for credit: what it wrote stays, marked stopped; the words and the buttons follow.

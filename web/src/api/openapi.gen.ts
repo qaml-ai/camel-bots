@@ -124,6 +124,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/credits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The signed-in user's credit ledger, read from camelRun: paid balance and its lots, today's free pools, spend per pool and resource, the last 30 days, and the history of entries (newest first, paged) */
+        get: operations["getApiCredits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/referrals": {
         parameters: {
             query?: never;
@@ -2972,6 +2989,72 @@ export interface components {
                 earnedCredits: number;
             };
         };
+        CreditLedger: {
+            balance: number | null;
+            lots: {
+                credits: number;
+                expiresAt: string | null;
+                plan: boolean;
+            }[] | null;
+            expiring: {
+                credits: number;
+                at: string;
+            } | null;
+            pools: {
+                id: string;
+                /** @enum {string} */
+                kind: "builder" | "bot";
+                name: string;
+                deleted: boolean;
+            }[];
+            today: {
+                day: string;
+                resetsAt: string;
+                pools: {
+                    pool: string;
+                    freeCredits: number;
+                    usedCredits: number;
+                    leftCredits: number;
+                    paidCredits: number;
+                    decide: {
+                        freeCredits: number;
+                        usedCredits: number;
+                        leftCredits: number;
+                    } | null;
+                }[];
+            } | null;
+            spend: {
+                /** @enum {string} */
+                range: "day" | "week";
+                from: string;
+                to: string;
+                truncated: boolean;
+                rows: {
+                    at: string;
+                    pool: string;
+                    /** @enum {string} */
+                    resource: "agent" | "ai" | "images" | "voice" | "decide" | "builder" | "other";
+                    credits: number;
+                }[];
+            } | null;
+            days: {
+                day: string;
+                pool: string;
+                freeCredits: number;
+                paidCredits: number;
+            }[];
+            history: {
+                rows: {
+                    id: string;
+                    at: string;
+                    /** @enum {string} */
+                    kind: "purchase" | "plan" | "expiry" | "refund" | "reward" | "referral" | "spend" | "writeoff" | "adjustment" | "grant";
+                    credits: number;
+                    label: string;
+                }[];
+                next: number | null;
+            };
+        };
         RedeemCode: {
             code: string;
         };
@@ -3297,6 +3380,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Rewards"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiCredits: {
+        parameters: {
+            query?: {
+                /** @description day (default: per hour, the last 24 hours) or week (per day, the last 7) */
+                range?: string;
+                /** @description The previous page's history.next */
+                before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditLedger"];
                 };
             };
             /** @description An error */

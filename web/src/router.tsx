@@ -2,6 +2,7 @@ import { translate as translateText } from "@/i18n";
 import { toast } from "sonner";
 import { CreatorsPage } from "@/pages/creators";
 import { FreeCreditsPage } from "@/pages/free-credits";
+import { CreditsPage } from "@/pages/credits";
 import { ReferralLanding } from "@/pages/referrals";
 import { useReferrals } from "@/api/queries";
 import { referralNotice } from "@/lib/referral-notice";
@@ -327,6 +328,10 @@ const freeCredits = createRoute({
   getParentRoute: () => root, path: "/free-credits", staticData: { shell: true },
   component: () => <RequireMe>{() => <FreeCreditsPage />}</RequireMe>,
 });
+const creditsPage = createRoute({
+  getParentRoute: () => root, path: "/credits", staticData: { shell: true },
+  component: () => <RequireMe>{() => <CreditsPage />}</RequireMe>,
+});
 const creators = createRoute({
   getParentRoute: () => root, path: "/creators", staticData: { shell: true },
   component: () => <RequireMe>{() => <CreatorsPage />}</RequireMe>,
@@ -342,7 +347,7 @@ const referralLanding = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall] : [freeCredits, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall] : [freeCredits, creditsPage, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },
