@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
 import type { DiscordApp } from "@/api";
@@ -13,6 +14,8 @@ import { LookFields } from "./look-fields";
 import { PreviewProfile } from "./preview-profile";
 import { BotFace } from "./scenes";
 import { FieldLabel, StepHead } from "./step-head";
+
+import {T, useI18n} from "@/i18n";
 
 /** Discord's answer when a change to the app's profile comes too soon (429), and what it was about. */
 export interface TooSoon {
@@ -46,6 +49,8 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, banner, onB
   kind: KindInfo;
   onEnter: () => void;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const field = useRef<HTMLInputElement>(null);
   const problemId = useId();
   useEffect(() => field.current?.focus(), []);
@@ -57,9 +62,9 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, banner, onB
   const shownAbout = about ?? app.description;
   return (
     <>
-      <StepHead title="Name your bot">This is {app.name} in Discord. Changes here update it there too.</StepHead>
+      <StepHead title={t("Name your bot")}><T source={"This is"} /> {app.name}  <T source={"in Discord. Changes here update it there too."} /></StepHead>
       <label className="grid gap-1.5">
-        <FieldLabel>Name</FieldLabel>
+        <FieldLabel><T source={"Name"} /></FieldLabel>
         <Input
           ref={field}
           value={name}
@@ -82,9 +87,9 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, banner, onB
         </p>
       ) : null}
       <div className="grid gap-1.5">
-        <FieldLabel>Picture</FieldLabel>
+        <FieldLabel><T source={"Picture"} /></FieldLabel>
         <PicturePicker
-          label={`Picture for ${shown}`}
+          label={translateMessage("Picture for {value1}", { value1: shown })}
           value={picture?.emoji ? { emoji: picture.emoji, color: picture.color ?? pictureColor(picture.emoji) ?? "#4f545c" } : null}
           onEmoji={(chosen) => onPicture({ ...chosen, uri: emojiPicture(chosen.emoji, chosen.color) })}
           upload={picture && !picture.emoji ? picture.uri : null}
@@ -110,23 +115,21 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, banner, onB
           <span className="min-w-[200px] flex-1">{tooSoon.text}</span>
           {tooSoon.name && name !== app.name ? (
             <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => onName(undefined)}>
-              Keep {app.name}
+               <T source={"Keep"} /> {app.name}
             </Button>
           ) : null}
           {tooSoon.picture && picture ? (
             <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => onPicture(null)}>
-              Keep the current picture
-            </Button>
+               <T source={"Keep the current picture"} /></Button>
           ) : null}
           {tooSoon.banner && banner !== undefined ? (
             <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => onBanner(undefined)}>
-              Keep the current banner
-            </Button>
+               <T source={"Keep the current banner"} /></Button>
           ) : null}
         </div>
       ) : null}
-      <section aria-label="In Discord" className="mt-1.5 grid content-start gap-2">
-        <FieldLabel>In Discord</FieldLabel>
+      <section aria-label={t("In Discord")} className="mt-1.5 grid content-start gap-2">
+        <FieldLabel><T source={"In Discord"} /></FieldLabel>
         <div className="grid grid-cols-1 gap-1 rounded-xl border border-dc-window-border bg-dc-window px-3.5 pt-3 pb-3.5 text-[13.5px] select-none">
           <div className="mb-1.5 rounded-lg border border-[#2f3036] bg-[#222327] p-1.5">
             <SlashRow picture={(px) => <BotFace look={look} size={px} />} header={shown} command={`/${kind.command.name}`} description={kind.command.description} app={shown} />
@@ -139,12 +142,12 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, banner, onB
               </Callout>
             }
             app
-            tag={<Tag>your bot's own name and picture</Tag>}
+            tag={<Tag><T source={"your bot's own name and picture"} /></Tag>}
           >
             {kind.reply}
           </PeekMessage>
           <PreviewProfile
-            label="its profile"
+            label={t("its profile")}
             face={<BotFace look={look} size={48} />}
             name={shown}
             banner={shownBanner}

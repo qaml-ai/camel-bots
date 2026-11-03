@@ -1,5 +1,8 @@
+import { translate as translateText } from "@/i18n";
 import { toast } from "sonner";
+import { CreatorsPage } from "@/pages/creators";
 import { FreeCreditsPage } from "@/pages/free-credits";
+import { CreditsPage } from "@/pages/credits";
 import { ReferralLanding } from "@/pages/referrals";
 import { useReferrals } from "@/api/queries";
 import { referralNotice } from "@/lib/referral-notice";
@@ -12,6 +15,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { DiscordLayout } from "@/components/discord/shell";
 import { RequireMe } from "@/pages/require-me";
 import { CreateFlow } from "@/pages/discord/create/create-flow";
+import { StartFromTemplate } from "@/pages/discord/create/start-template";
 import { StartFromIdea } from "@/pages/discord/create/start-idea";
 import { chatUi } from "@/pages/discord/chat/chat-store";
 import { BotsFailed } from "@/pages/discord/bots-failed";
@@ -29,6 +33,8 @@ const DiscordBotPage = lazy(() => loadDiscordBotPage().then((module) => ({ defau
 const ChatPage = lazy(() => import("@/pages/discord/chat/chat-page").then((module) => ({ default: module.ChatPage })));
 import { signinErrorText } from "@/lib/errors";
 import { useNotice } from "@/lib/use-notice";
+
+import { T } from "@/i18n";
 
 /** Tells the server the app started for someone signed in (lib/app-start.ts): where new accounts stop, for operations. */
 function BootBeacon() {
@@ -69,8 +75,8 @@ const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
     <div className="grid min-h-dvh place-items-center p-6 text-center">
       <div>
         <div className="text-5xl">🫥</div>
-        <h1 className="mt-4 text-xl font-semibold">Nothing here</h1>
-        <Link to="/" className="mt-4 inline-block text-brand hover:underline">Back to your bots</Link>
+        <h1 className="mt-4 text-xl font-semibold"><T source={"Nothing here"} /></h1>
+        <Link to="/" className="mt-4 inline-block text-brand hover:underline"><T source={"Back to your bots"} /></Link>
       </div>
     </div>
   ),
@@ -89,7 +95,7 @@ const index = createRoute({
   component: function Index() {
     const search = index.useSearch();
     const navigate = useNavigate();
-    useNotice(search.installError ? `Adding camel bots to a server didn't finish: ${search.installError}` : null);
+    useNotice(search.installError ? translateText("Adding camel bots to a server didn't finish: {value1}", { value1: String(search.installError) }) : null);
     const notice = search.signinError ? signinErrorText(search.signinError) : undefined;
     // Once the picker is open, the link's ask is gone from the address: a reload doesn't open it again.
     const tookCopyServer = useCallback(() => void navigate({ to: "/", search: (prev) => ({ ...prev, copyServer: undefined }), replace: true }), [navigate]);
@@ -138,14 +144,15 @@ const create = createRoute({
   validateSearch: z.object({
     step: z.enum(["describe", "app", "connect", "name"]).optional().catch(undefined),
     idea: z.string().optional(),
+    start: z.string().optional(),
     for: z.string().max(64).optional().catch(undefined),
     add: z.string().max(MAX_START_ADD_LENGTH).optional().catch(undefined),
   }),
   component: function Create() {
-    const { idea } = create.useSearch();
+    const { idea, start } = create.useSearch();
     return (
-      <RequireMe termsNext={idea ? "start making your bot" : undefined}>
-        {(me) => (!idea ? <CreateFlow me={me} /> : me.termsAgreed ? <StartFromIdea idea={idea} /> : <main className="min-h-dvh" />)}
+      <RequireMe termsNext={idea || start ? "start making your bot" : undefined}>
+        {(me) => (!(idea || start) ? <CreateFlow me={me} /> : !me.termsAgreed ? <main className="min-h-dvh" /> : start ? <StartFromTemplate start={start} /> : <StartFromIdea idea={idea!} />)}
       </RequireMe>
     );
   },
@@ -268,7 +275,7 @@ const ops = createRoute({
   getParentRoute: () => root,
   path: "/ops",
   /** `tab`: usage, money, support, health or triage, so a tab can be linked; growth (the default) has none. Anything else is growth. Other keys stay (mock mode's). */
-  validateSearch: z.looseObject({ tab: z.enum(["growth", "usage", "money", "support", "health", "triage"]).optional().catch(undefined) }),
+  validateSearch: z.looseObject({ tab: z.enum(["growth", "usage", "money", "creators", "support", "health", "triage"]).optional().catch(undefined) }),
   component: function Ops() {
     const { tab } = ops.useSearch();
     const navigate = useNavigate({ from: "/ops" });
@@ -347,6 +354,14 @@ const freeCredits = createRoute({
   getParentRoute: () => root, path: "/free-credits", staticData: { shell: true },
   component: () => <RequireMe>{() => <FreeCreditsPage />}</RequireMe>,
 });
+const creditsPage = createRoute({
+  getParentRoute: () => root, path: "/credits", staticData: { shell: true },
+  component: () => <RequireMe>{() => <CreditsPage />}</RequireMe>,
+});
+const creators = createRoute({
+  getParentRoute: () => root, path: "/creators", staticData: { shell: true },
+  component: () => <RequireMe>{() => <CreatorsPage />}</RequireMe>,
+});
 // Its old address: reward DMs and old messages link here.
 const referrals = createRoute({
   getParentRoute: () => root, path: "/referrals",
@@ -358,7 +373,7 @@ const referralLanding = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

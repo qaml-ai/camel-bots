@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { LoaderCircle, Plug, Rocket } from "lucide-react";
@@ -8,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { picksHere } from "@/lib/errors";
 import { liveBar, liveBarSettled, type LiveBarState } from "@/lib/live-bar";
 import { usePending } from "../../bot/use-publish";
+
+import { T } from "@/i18n";
 
 /** The LiveBar of the bot the chat is about (null: none), and whether that's settled or still loading (lib/live-bar.ts). */
 export function useLiveBar(bot: Bot): { bar: LiveBarState | null; settled: boolean } {
@@ -25,6 +29,7 @@ export function useLiveBar(bot: Bot): { bar: LiveBarState | null; settled: boole
  * `bar`: what useLiveBar says. It goes before any announcement (announcement-bar.tsx).
  */
 export function LiveBar({ bot, bar }: { bot: Bot; bar: LiveBarState }) {
+  const { t: translateMessage } = useMessageTranslation();
   const client = useQueryClient();
   const navigate = useNavigate();
   const refresh = () => {
@@ -36,7 +41,7 @@ export function LiveBar({ bot, bar }: { bot: Bot; bar: LiveBarState }) {
     mutationFn: () => api.release(bot.id),
     onSuccess: (released) => {
       refresh();
-      toast.success(`@${bot.name} version ${released.version} is live${bot.bindings.length ? " in Discord" : ""}`);
+      toast.success(translateText("@{value1} version {value2} is live{value3}", { value1: String(bot.name), value2: String(released.version), value3: String((bot.bindings.length ? translateText(" in Discord") : "")) }));
     },
     onError: (error) => toast.error(errorText(error)),
   });
@@ -48,20 +53,18 @@ export function LiveBar({ bot, bar }: { bot: Bot; bar: LiveBarState }) {
   });
   const busy = publish.isPending || add.isPending;
   return (
-    <div role="status" aria-label={`@${bot.name} in Discord`} className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-input bg-dc-embed px-3 py-1.5 text-sm">
+    <div role="status" aria-label={translateMessage("@{value1} in Discord", { value1: bot.name })} className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-input bg-dc-embed px-3 py-1.5 text-sm">
       <span className="min-w-0 flex-1 text-dc-text">
         <strong className="font-semibold text-dc-strong">@{bot.name}</strong> {bar.text}
       </span>
       {bar.action === "publish" ? (
         <Button variant="green" size="sm" className="h-7 px-3" disabled={busy} onClick={() => publish.mutate()}>
           {publish.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Rocket aria-hidden />}
-          Publish
-        </Button>
+           <T source={"Publish"} /></Button>
       ) : (
         <Button variant="blurple" size="sm" className="h-7 px-3" disabled={busy} onClick={() => (bot.app && !bot.app.oneScreenInstall ? pick() : add.mutate())}>
           {add.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Plug aria-hidden />}
-          Add to a channel
-        </Button>
+           <T source={"Add to a channel"} /></Button>
       )}
     </div>
   );

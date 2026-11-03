@@ -1,7 +1,8 @@
+import { CREATOR_DAILY_CREDITS } from "../shared/creators.ts";
 import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
 import { REWARDS } from "../shared/rewards.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type DefinitionInput, type EndUser, type Mount, type Tool, type ToolContext } from "@camelai/run";
+import { Agents, InputRequired, publishTool, schema, tool, type ProjectFile, type ProjectVersion, type Project, type AgentInput, type DefinitionInput, type EndUser, type Mount, type Tool, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -31,6 +32,7 @@ import { planTemplate, templateAnswer, templateIds, templateToolDescription } fr
 import { DraftProject, DraftWriteError, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
+import { TemplateStarts } from "./template-starts.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
 import { TEMPLATE, type Bots, type DeletedBot } from "./bots.ts";
 import type { Auth } from "./auth.ts";
@@ -173,6 +175,7 @@ export interface BuilderConfig {
    * credits. Not while they're off or for the team only: the prompt is everyone's.
    */
   referrals?: boolean;
+  creators?: boolean;
   /**
    * camelRun's end-user credits (src/app/credits.ts), which keep each person's camel-builder day (bucket "builder": their
    * builder's turns, its workers, drawings, pictures described and previews' AI) and refuse or stop their work at the
@@ -290,14 +293,15 @@ const FREE_LOW_USD = 4 * BUILDER_MESSAGE_USD;
  * instructions: the free amounts as configured (`free`: BUILDER_DAILY_USD and AI_DAILY_USD), where credits are bought,
  * and never to promise free AI it can't give.
  */
-export const creditsNote = (applicationId: string, free: { builderUsd: number; botUsd: number }, referrals = false) => [
+export const creditsNote = (applicationId: string, free: { builderUsd: number; botUsd: number }, referrals = false, creators = false) => [
   "## Free AI and credits",
-  `- Free AI comes every UTC day: ${Math.round(creditsOfCostUsd(free.builderUsd))} credits of yours (about ${Math.max(1, Math.round(free.builderUsd / BUILDER_MESSAGE_USD))} messages) and ${Math.round(creditsOfCostUsd(free.botUsd))} credits for each of the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC.`,
+  `- The standard free AI comes every UTC day: ${Math.round(creditsOfCostUsd(free.builderUsd))} credits of yours (about ${Math.max(1, Math.round(free.builderUsd / BUILDER_MESSAGE_USD))} messages) and ${Math.round(creditsOfCostUsd(free.botUsd))} credits for each of the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC.`,
   "- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out.",
   `- Credits are bought in Discord: the buy buttons camelBot shows in their DMs, or the store (${storeUrl(applicationId)}). On the web, the account menu (their avatar) has Buy credits. ${PRODUCT_CREDITS.pack1000.toLocaleString("en-US")} credits are $9.99; there are packs of ${PRODUCT_CREDITS.pack500} and ${PRODUCT_CREDITS.pack2500.toLocaleString("en-US")}, and a monthly plan.`,
   ...(referrals ? [`- Anyone with a published bot can also invite friends: \`/camel invite\` in Discord, or Invite friends in the web's account menu. When a friend makes a new account with their link, both get ${REFERRAL_CREDITS} credits, for up to 10 friends a month.`] : []),
   ...(referrals ? [`- People can also earn credits free, and the web app's Get free credits page (the gift in the rail, /free-credits) shows them all: ${REWARDS.person.credits} for each new person who uses one of their bots, ${REWARDS.server.credits} when someone else uses a bot in a server with ${REWARDS.server.minMembers} or more people, ${REWARDS.maker.credits} when someone who used their bot publishes their own, and codes we post in the camelAI Discord. Say this when they ask how to get more; never push them to add a bot to servers just for credits.`] : []),
-  `- Never promise free AI you can't give, or more of it. When they ask how to get more, say credits${referrals ? ", invites and the Get free credits page; never promise credits for anything else" : ""}.`,
+  ...(creators ? [`- People who post videos about camelBot can apply for a creator account, with ${CREATOR_DAILY_CREDITS} credits a day for themselves and for each bot, on the web app's /creators page. Mention it only if they ask about making videos or promoting camelBot, or say they have one. Don't bring it up. Only people who have used camelBot for a few days can apply.`] : []),
+  `- Never promise free AI you can't give${creators ? ", or approval for a creator account" : ""}. When they ask how to get more, say credits${referrals ? ", invites and the Get free credits page; never promise credits for anything else" : ""}.`,
 ].join("\n");
 
 /** Why a message isn't taken now (Builder.admit): the words for the person, and whether camelRun's credit stops it (false: the rate). */
@@ -641,9 +645,9 @@ export class Builder {
     // client): the agent's history never holds them.
     const masked = maskSecrets(text, { discordTokens: false });
     if (masked.hidden.length) console.error(JSON.stringify({ type: "builder_secret_hidden", owner: auth.userId, via: "web", kinds: masked.hidden }));
-    const lead = await this.lead(auth.userId, masked.text);
-    const own = ownWords(masked.text);
     const viewing = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
+    const lead = await this.lead(auth.userId, masked.text, typeof viewing === "string" ? viewing : undefined);
+    const own = ownWords(masked.text);
     const theirs = typeof viewing === "string" && !!(await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount;
     // Files the person attached (uploaded first: POST /api/builder/files) follow their words, as a block naming them.
     const attached = data && typeof data === "object" ? await this.attachedFiles(auth.userId, await this.ensureAgent(auth.userId), (data as { files?: unknown }).files) : "";
@@ -652,8 +656,9 @@ export class Builder {
   }
 
   /**
-   * What leads the person's next message to camel-builder (from the web, a DM or the ChatGPT app): the camel team's
-   * messages waiting for them (each taken once: claimTeamMessages), then what is new in the bot SDK since its
+   * What leads the person's next message to camel-builder (from the web, a DM or the ChatGPT app): the opening
+   * template card first (when this message is about its bot), then team messages (claimTeamMessages), then what is new
+   * in the bot SDK since its
    * conversation last read it (sdkNews, once a version), then bots they deleted on their pages (deletedNews),
    * then problems with their bots they may not know about (appNews), then what they tried in their bots' test channels
    * (previewNews). `team` is what was taken, for
@@ -661,12 +666,16 @@ export class Builder {
    * waiting). The web chat shows the person's message from camelRun's history and hides blocks at its front by their
    * shape (src/shared/lead-block.ts); a new block's tag goes in ownWords, so the person's words can't pass as it.
    */
-  async lead(owner: string, text = ""): Promise<{ text: string | null; team: TeamMessage[] }> {
+  async lead(owner: string, text = "", viewing?: string): Promise<{ text: string | null; team: TeamMessage[] }> {
     let team: TeamMessage[] = [];
     try { team = await claimTeamMessages(this.config.db, owner); }
     catch (error) { console.error(JSON.stringify({ type: "team_messages_failed", owner, error: (error as Error).message })); }
     const [deleted, news, apps, unpublished, noServer, sdk] = await Promise.all([this.deletedNews(owner), this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner), this.sdkNews(owner)]);
-    const blocks = [...team.map(teamMessageBlock), ...(sdk ? [sdk] : []), ...(deleted ? [deleted] : []), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : []), ...(noServer ? [noServer] : [])];
+    const template = await new TemplateStarts(this.config.db).lead(owner, text, viewing).catch(error => {
+      console.error(JSON.stringify({ type: "template_start_lead_failed", owner, error: (error as Error).message }));
+      return null;
+    });
+    const blocks = [...(template ? [template] : []), ...team.map(teamMessageBlock), ...(sdk ? [sdk] : []), ...(deleted ? [deleted] : []), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : []), ...(noServer ? [noServer] : [])];
     if (team.length) console.log(JSON.stringify({ type: "team_messages_delivered", owner, messages: team.map(message => message.id) }));
     return { text: blocks.length ? blocks.join("\n\n") : null, team };
   }
@@ -843,7 +852,7 @@ export class Builder {
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
       // Paid credits on: what it says of free AI and credits follows (creditsNote), so it never promises free AI it can't give;
       // and a bot's made-with line can be taken off (withMadeWithSwitch).
-      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, this.config.twitch === true, templates), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true)}\n`] : [])].join(""),
+      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, this.config.twitch === true, templates), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true, this.config.creators === true)}\n`] : [])].join(""),
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
@@ -895,10 +904,9 @@ export class Builder {
     const [definition, { rows }, { rows: [user] }] = await Promise.all([
       this.defined(),
       this.config.db.query("select agent, setup from builder_agents where owner = $1", [owner]),
-      this.config.db.query<{ locale: string | null }>("select locale from users where id = $1", [owner]),
+      this.config.db.query<{ locale: string | null }>("select coalesce(preferred_locale, locale) as locale from users where id = $1", [owner]),
     ]);
-    // Its language: the person's Discord locale (users.locale, from a sign-in or an interaction), so it answers in their
-    // language unless they write in another; none without one. A locale that changes sets it again on their next turn.
+    // Its language: the app preference when chosen, else Discord's locale (users.locale). A change sets it on the next turn.
     const language = localeLanguage(user?.locale);
     // The setup names the credit bucket: an agent set up before credits were on is set up again. It names a language
     // only when there is one, so a person without one keeps the setup they had.
@@ -1284,12 +1292,13 @@ export class Builder {
    * it) and the bot open in it.
    */
   async state(owner: string) {
-    const [{ rows }, teamMessages] = await Promise.all([
+    const [{ rows }, teamMessages, templateStart] = await Promise.all([
       this.config.db.query("select agent, open_bot from builder_agents where owner = $1", [owner]),
       // Shown in the chat from now on, as the camel team's: they go to camel-builder with the next message.
       pendingTeamMessages(this.config.db, owner),
+      new TemplateStarts(this.config.db).pending(owner),
     ]);
-    return { endpoint: CHAT_PATH, agentId: (rows[0]?.agent as string | undefined) ?? null, openBot: (rows[0]?.open_bot as string | null | undefined) ?? null, teamMessages };
+    return { endpoint: CHAT_PATH, agentId: (rows[0]?.agent as string | undefined) ?? null, openBot: (rows[0]?.open_bot as string | null | undefined) ?? null, teamMessages, templateStart };
   }
 
   /**
@@ -2592,6 +2601,39 @@ export class Builder {
     return warnings.length ? { ...checked, warnings } : checked;
   }
 
+  /** The same snapshot check and store for the save tool and a template start. */
+  saveOptions() {
+    const bots = this.config.bots;
+    const validate = async (files: ProjectFile[]) => {
+      const draft = draftOf(files);
+      const { problems, handlers, warnings, manifest } = this.linted(await bots.checkDraft(draft), draft);
+      const shown = problems.slice(0, MAX_PROBLEMS).map(({ file, line, message }: { file?: string; line?: number; message: string }) => ({ ...(file ? { path: file } : {}), ...(line ? { line } : {}), message }));
+      return { problems: problems.length > MAX_PROBLEMS ? [...shown, { message: `…and ${problems.length - MAX_PROBLEMS} more` }] : shown, data: { draft, handlers, warnings, manifest } };
+    };
+    const store = async (_files: ProjectFile[], version: ProjectVersion, { project, checked }: { project: Project; checked?: Awaited<ReturnType<typeof validate>>["data"] }) => {
+      const { bot: found } = project as DraftProject;
+      const { draft, handlers, manifest } = checked!;
+      const warnings = [...(checked!.warnings ?? []), ...await bots.botWarnings(found.id, { handlers, manifest }, draft.files)];
+      const saved = await bots.saveDraft(found.id, draft.files, version);
+      return { bot: found, ...saved, live: liveOf(await bots.live(found.id)), servers: serverSetup(manifest, draft.files), handlers, ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
+    };
+    return { validate, store };
+  }
+
+  /** Copy and save a new bot, without a model turn or a release. Failed copies keep the saved starter. */
+  async startTemplate(bot: { id: string; name: string }, ids: readonly string[]): Promise<boolean> {
+    try {
+      const copied = await this.useTemplate(bot, ids);
+      if (copied.conflicts) throw new Error("The template draft changed while it was being copied");
+      const result = await new DraftProject(await this.drafts.volume(bot.id), bot).publish(this.saveOptions());
+      if (!result.ok) throw new Error(result.problems.map(problem => problem.message).join("; "));
+      return true;
+    } catch (error) {
+      console.error(JSON.stringify({ type: "template_start_failed", bot: bot.id, error: (error as Error).message }));
+      return false;
+    }
+  }
+
   toolset() {
     const { bots, db } = this.config;
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
@@ -2762,20 +2804,7 @@ export class Builder {
       save: publishTool({
         description: "Save the open bot's draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the call fails with the problems (file:line: message). Saving releases nothing: `live` says what runs live, read at the save; `servers`, what its servers must give it (say this, not your own list).",
         project: identity => this.openDraft(identity),
-        // The check's handlers and the files it read go on to store: nothing is worked out twice.
-        validate: async files => {
-          const draft = draftOf(files);
-          const { problems, handlers, warnings, manifest } = this.linted(await bots.checkDraft(draft), draft);
-          const shown = problems.slice(0, MAX_PROBLEMS).map(({ file, line, message }: { file?: string; line?: number; message: string }) => ({ ...(file ? { path: file } : {}), ...(line ? { line } : {}), message }));
-          return { problems: problems.length > MAX_PROBLEMS ? [...shown, { message: `…and ${problems.length - MAX_PROBLEMS} more` }] : shown, data: { draft, handlers, warnings, manifest } };
-        },
-        store: async (_files, version, { project, checked }) => {
-          const { bot: found } = project as DraftProject;
-          const { draft, handlers, manifest } = checked!;
-          const warnings = [...(checked!.warnings ?? []), ...await bots.botWarnings(found.id, { handlers, manifest }, draft.files)];
-          const saved = await bots.saveDraft(found.id, draft.files, version);
-          return { bot: found, ...saved, live: liveOf(await bots.live(found.id)), servers: serverSetup(manifest, draft.files), handlers, ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
-        },
+        ...this.saveOptions(),
         published: ({ stored }) => stored,
       }),
       preview: tool({

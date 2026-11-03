@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import type { ToolPart } from "@camelai/run/chat";
 
 /**
@@ -36,7 +37,7 @@ const problems = (part: ToolPart) => {
   const data = (part.result?.data ?? safeJson(part.result?.text)) as { problems?: unknown } | undefined;
   return Array.isArray(data?.problems) ? data.problems.length : 0;
 };
-const toFix = (count: number) => `Found ${count} ${count === 1 ? "thing" : "things"} to fix`;
+const toFix = (count: number) => translateText("Found {value1} {value2} to fix", { value1: String(count), value2: String((count === 1 ? translateText("thing") : translateText("things"))) });
 
 /** What looks something up: camelRun's tool search, and the SDK's types. */
 const LOOKUP = same("Looking up how to do this", "Looked up how to do this");
@@ -56,8 +57,8 @@ export const STEPS: Record<string, Step> = {
   glob: same("Looking through its files", "Looked through its files"),
   grep: same("Searching its code", "Searched its code"),
   present_file: (args) => {
-    const what = /\.(png|jpe?g|gif|webp)$/i.test(String(args.path ?? "")) ? "the image" : "a file";
-    return same(`Showing you ${what}`, `Showed you ${what}`, `Didn't show you ${what}`);
+    const what = translateText(/\.(png|jpe?g|gif|webp)$/i.test(String(args.path ?? "")) ? "the image" : "a file");
+    return same(translateText("Showing you {value1}", { value1: String(what) }), translateText("Showed you {value1}", { value1: String(what) }), translateText("Didn't show you {value1}", { value1: String(what) }));
   },
   // Code mode: what it is for, from the tools its code calls.
   js_exec: (args) => {
@@ -80,8 +81,8 @@ export const STEPS: Record<string, Step> = {
   // camel-builder's own (src/api/builder.ts, docs/builder.md): one bot at a time, open at /bot.
   search_voices: same("Looking for a voice", "Found voice options", "Couldn’t look up voices"),
   list_bots: same("Looking at your bots", "Looked at your bots"),
-  open_bot: (args) => same(`Opening ${botOf(args) ?? "the bot"}`, `Opened ${botOf(args) ?? "the bot"}`),
-  work_on_bot: (args) => same(`Updating ${botOf(args) ?? "the bot"}`, `Updated ${botOf(args) ?? "the bot"}`, `Couldn't update ${botOf(args) ?? "the bot"}`),
+  open_bot: (args) => same(translateText("Opening {value1}", { value1: String(botOf(args) ?? translateText("the bot")) }), translateText("Opened {value1}", { value1: String(botOf(args) ?? translateText("the bot")) })),
+  work_on_bot: (args) => same(translateText("Updating {value1}", { value1: String(botOf(args) ?? translateText("the bot")) }), translateText("Updated {value1}", { value1: String(botOf(args) ?? translateText("the bot")) }), translateText("Couldn't update {value1}", { value1: String(botOf(args) ?? translateText("the bot")) })),
   read_sdk_reference: LOOKUP,
   read_guide: same("Reading up on how bots work", "Read up on how bots work"),
   check: (_args, part) => {
@@ -97,12 +98,12 @@ export const STEPS: Record<string, Step> = {
     const command = typeof args.command === "string" ? args.command.replace(/^\//, "") : null;
     if (command) {
       const typed = words.command?.(command) ?? `/${command}`;
-      return same(`Trying ${typed}`, `Tried ${typed}`);
+      return same(translateText("Trying {value1}", { value1: String(typed) }), translateText("Tried {value1}", { value1: String(typed) }));
     }
     const content = typeof args.content === "string" ? args.content.trim() : "";
     if (args.kind === "message" && content) {
       const said = content.length > 24 ? `${content.slice(0, 24)}…` : content;
-      return same(`Trying “${said}”`, `Tried “${said}”`);
+      return same(translateText("Trying “{value1}”", { value1: String(said) }), translateText("Tried “{value1}”", { value1: String(said) }));
     }
     if (args.kind === "interaction" || typeof args.customId === "string") return same("Pressing a button in the test channel", "Pressed a button in the test channel");
     if (args.kind === "schedule") return same("Trying a scheduled post", "Tried a scheduled post");
@@ -120,19 +121,19 @@ export const STEPS: Record<string, Step> = {
   read_version_file: same("Looking at an earlier version", "Looked at an earlier version"),
   label_version: same("Labelling a version", "Labelled a version"),
   create_bot: (args) => {
-    const name = typeof args.name === "string" && args.name.trim() ? args.name.trim().replace(/^@/, "") : "a bot";
-    return same(`Making ${name}`, `Made ${name}`, `Couldn't make ${name}`);
+    const name = typeof args.name === "string" && args.name.trim() ? args.name.trim().replace(/^@/, "") : translateText("a bot");
+    return same(translateText("Making {value1}", { value1: String(name) }), translateText("Made {value1}", { value1: String(name) }), translateText("Couldn't make {value1}", { value1: String(name) }));
   },
   // Ready-made parts (templates: moderation, tickets…) written into the bot's code by camel-bots.
-  use_template: (args) => same(`Adding ready-made parts to ${botOf(args) ?? "the bot"}`, `Added ready-made parts to ${botOf(args) ?? "the bot"}`, `Couldn't add ready-made parts to ${botOf(args) ?? "the bot"}`),
-  template_updates: (args) => same(`Checking ${botOf(args) ?? "the bot"} for fixes to its ready-made parts`, `Checked ${botOf(args) ?? "the bot"} for fixes to its ready-made parts`, `Couldn't check ${botOf(args) ?? "the bot"} for fixes`),
+  use_template: (args) => same(translateText("Adding ready-made parts to {value1}", { value1: String(botOf(args) ?? translateText("the bot")) }), translateText("Added ready-made parts to {value1}", { value1: String(botOf(args) ?? translateText("the bot")) }), translateText("Couldn't add ready-made parts to {value1}", { value1: String(botOf(args) ?? translateText("the bot")) })),
+  template_updates: (args) => same(translateText("Checking {value1} for fixes to its ready-made parts", { value1: String(botOf(args) ?? translateText("the bot")) }), translateText("Checked {value1} for fixes to its ready-made parts", { value1: String(botOf(args) ?? translateText("the bot")) }), translateText("Couldn't check {value1} for fixes", { value1: String(botOf(args) ?? translateText("the bot")) })),
   update_bot: same("Changing its settings", "Changed its settings"),
   save_file: same("Saving a file", "Saved a file", "Couldn't save a file"),
   draw_picture: (args) => (args.kind === "banner" ? same("Drawing a banner", "Drew a banner", "Didn't draw a banner") : same("Drawing an image", "Drew an image", "Didn't draw an image")),
   set_bot_profile: (args) => {
     // Its look in Discord (Camel's app), changed or removed (`clear`), once the person approves it.
     const [verb, doing, did] = args.clear === true ? ["remove", "Removing", "Removed"] : ["change", "Changing", "Changed"];
-    return asks(`Waiting for you to ${verb} its look`, `${doing} its look in Discord`, `${did} its look in Discord`, `Didn't ${verb} its look`);
+    return asks(translateText("Waiting for you to {value1} its look", { value1: String(translateText(verb)) }), translateText("{value1} its look in Discord", { value1: String(translateText(doing)) }), translateText("{value1} its look in Discord", { value1: String(translateText(did)) }), translateText("Didn't {value1} its look", { value1: String(translateText(verb)) }));
   },
   list_apps: same("Looking at your Discord apps", "Looked at your Discord apps"),
   request_bot_token: asks("Asking for a bot token", "Asking for a bot token", "Asked for a bot token", "Didn't get a bot token"),
@@ -140,14 +141,14 @@ export const STEPS: Record<string, Step> = {
   list_channels: (args) => (typeof args.guild === "string" ? same("Looking at the server's channels", "Looked at the server's channels") : same("Looking at your servers", "Looked at your servers")),
   add_channel: (args) => {
     const many = Array.isArray(args.channels) && args.channels.length > 1;
-    return same(`Adding it to ${many ? "channels" : "a channel"}`, `Added it to ${many ? "channels" : "a channel"}`, "Didn't add it to a channel");
+    return same(translateText("Adding it to {value1}", { value1: String((many ? translateText("channels") : translateText("a channel"))) }), translateText("Added it to {value1}", { value1: String((many ? translateText("channels") : translateText("a channel"))) }), "Didn't add it to a channel");
   },
   add_all_channels: asks("Waiting for you to add it everywhere", "Adding it to every channel", "Added it to every channel", "Didn't add it to every channel"),
   request_install: asks("Waiting for you to add it to a server", "Adding it to a server", "Added it to a server", "Didn't add it to a server"),
   post_hello: asks("Waiting for you to post its hello", "Posting its hello", "Offered its hello", "Didn't post its hello"),
   request_bot_secret: (args) => {
-    const name = typeof args.name === "string" && args.name ? args.name : "a secret";
-    return asks(`Asking you to add ${name}`, `Asking you to add ${name}`, `Got ${name}`, `Didn't get ${name}`);
+    const name = typeof args.name === "string" && args.name ? args.name : translateText("a secret");
+    return asks(translateText("Asking you to add {value1}", { value1: String(name) }), translateText("Asking you to add {value1}", { value1: String(name) }), translateText("Got {value1}", { value1: String(name) }), translateText("Didn't get {value1}", { value1: String(name) }));
   },
   request_client_secret: asks("Asking for a client secret", "Asking for a client secret", "Got the client secret", "Didn't get a client secret"),
   switch_app: same("Switching its Discord app", "Switched its Discord app"),
@@ -158,7 +159,7 @@ export const STEPS: Record<string, Step> = {
     // Its own app's picture, banner or both, as its card says (approval.ts, pictureWords); "none" removes.
     const { what, removes } = pictureWords(args);
     const [verb, doing, did] = removes ? ["remove", "Removing", "Removed"] : ["change", "Changing", "Changed"];
-    return asks(`Waiting for you to ${verb} its ${what}`, `${doing} its ${what}`, `${did} its ${what}`, `Didn't ${verb} its ${what}`);
+    return asks(translateText("Waiting for you to {value1} its {value2}", { value1: String(translateText(verb)), value2: String(what) }), translateText("{value1} its {value2}", { value1: String(translateText(doing)), value2: String(what) }), translateText("{value1} its {value2}", { value1: String(translateText(did)), value2: String(what) }), translateText("Didn't {value1} its {value2}", { value1: String(translateText(verb)), value2: String(what) }));
   },
   report_issue: same("Telling the camel team", "Told the camel team"),
   // Closed without running (not now, a new message) or failed: it didn't happen.
@@ -200,9 +201,9 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
 export function rowStepLabel(parts: readonly ToolPart[], index: number, live: boolean, words: StepWords = {}): string {
   const part = parts[index]!;
   const label = stepLabel(part, words);
-  if (part.state !== "error" || label !== SNAG) return label;
-  if (index < parts.length - 1) return `${SNAG}, kept going`;
-  return live ? `${SNAG}, fixing it` : SNAG;
+  if (part.state !== "error" || label !== SNAG) return translateText(label);
+  if (index < parts.length - 1) return translateText("{value1}, kept going", { value1: String(translateText(SNAG)) });
+  return live ? translateText("{value1}, fixing it", { value1: String(translateText(SNAG)) }) : translateText(SNAG);
 }
 
 function safeJson(text?: string): unknown {
@@ -231,8 +232,8 @@ export function workOutcome(parts: readonly ToolPart[], bot: string | null | und
   const checked = [...finished].reverse().find((part) => /^(check|save)$/.test(toolName(part.name)) && (part.result?.data ?? safeJson(part.result?.text)));
   const found = checked ? problems(checked) : 0;
   const ran = finished.some((part) => toolName(part.name) === "check");
-  const tail = found ? `${found} ${found === 1 ? "thing" : "things"} to fix` : ran ? "checks passed" : null;
-  return `${built ? "Built" : "Updated"} ${bot}${tail ? ` · ${tail}` : ""}`;
+  const tail = found ? translateText("{value1} {value2} to fix", { value1: String(found), value2: String((found === 1 ? translateText("thing") : translateText("things"))) }) : ran ? translateText("checks passed") : null;
+  return translateText(built ? "Built {name}" : "Updated {name}", { name: bot }) + (tail ? ` · ${tail}` : "");
 }
 
 /** Steps that only look around (open, list, read, search): left out when saying what a run of steps did. */
@@ -255,13 +256,13 @@ export function workTime(ms: number | null | undefined): string | null {
 export function workLine(parts: readonly ToolPart[], options: StepWords & { bot?: string | null; ms?: number | null } = {}): { lead: string; detail: string | null } {
   const outcome = workOutcome(parts, options.bot);
   const time = workTime(options.ms);
-  const steps = `${parts.length} ${parts.length === 1 ? "step" : "steps"}`;
+  const steps = translateText(parts.length === 1 ? "{count} step" : "{count} steps", { count: parts.length });
   if (outcome) return { lead: outcome, detail: [time, steps].filter(Boolean).join(" · ") };
   // One thing done besides looking around ("Drew an image" after opening the bot): that thing.
   const did = [...new Set(parts.map((part, index) => (LOOKS.has(toolName(part.name)) ? null : rowStepLabel(parts, index, false, options))).filter(Boolean))];
   const only = parts.length === 1 ? rowStepLabel(parts, 0, false, options) : did.length === 1 ? did[0]! : null;
   if (only) return { lead: only, detail: [time, parts.length > 1 ? steps : null].filter(Boolean).join(" · ") || null };
-  return { lead: time ? `Worked for ${time}` : "Worked", detail: steps };
+  return { lead: time ? translateText("Worked for {value1}", { value1: String(time) }) : translateText("Worked"), detail: steps };
 }
 
 /**
@@ -271,8 +272,8 @@ export function workLine(parts: readonly ToolPart[], options: StepWords & { bot?
 export function liveLine(parts: readonly ToolPart[], words: StepWords = {}): string {
   const running = [...parts].reverse().find((part) => part.state === "running" || part.state === "input_streaming");
   const part = running ?? parts.at(-1)!;
-  if (!running && part.state === "error" && stepLabel(part, words) === SNAG) return `${SNAG}, fixing it…`;
-  return `${stepWords(part, words).doing}…`;
+  if (!running && part.state === "error" && stepLabel(part, words) === SNAG) return translateText("{value1}, fixing it…", { value1: String(translateText(SNAG)) });
+  return `${translateText(stepWords(part, words).doing)}…`;
 }
 
 /**
@@ -281,5 +282,5 @@ export function liveLine(parts: readonly ToolPart[], words: StepWords = {}): str
  */
 export function pictureWords(args: { avatar?: unknown; banner?: unknown }): { what: string; removes: boolean } {
   const given = ([["picture", args.avatar], ["banner", args.banner]] as Array<[string, unknown]>).filter((entry): entry is [string, string] => typeof entry[1] === "string");
-  return { what: given.map(([word]) => word).join(" and ") || "picture", removes: given.length > 0 && given.every(([, value]) => value === "none") };
+  return { what: given.map(([word]) => translateText(word)).join(translateText(" and ")) || translateText("picture"), removes: given.length > 0 && given.every(([, value]) => value === "none") };
 }

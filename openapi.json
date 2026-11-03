@@ -6,6 +6,223 @@
     "description": "Signed in with a session cookie (GET /auth/discord). Mutations need an X-Requested-With header. Errors are { error: { code, message } }."
   },
   "paths": {
+    "/api/creators/me": {
+      "get": {
+        "summary": "Creator eligibility, application, limits, growth and 10 newest videos",
+        "operationId": "getApiCreatorsMe",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorMe"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/creators/code": {
+      "get": {
+        "summary": "Check a creator code while typing; 30 a minute per user",
+        "operationId": "getApiCreatorsCode",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The creator code to check; trimmed and upper-cased"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorCodeCheck"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/creators/apply": {
+      "post": {
+        "summary": "Apply for a creator account or edit a pending application; 10 attempts per user per minute",
+        "operationId": "postApiCreatorsApply",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyCreator"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorMe"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Withdraw a pending creator application",
+        "operationId": "deleteApiCreatorsApply",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorMe"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/creators/videos": {
+      "post": {
+        "summary": "Add a new creator video for a week of higher limits; videos do not stack; 10 attempts per user per minute",
+        "operationId": "postApiCreatorsVideos",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddCreatorVideo"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorMe"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ops/creators/{user}": {
+      "post": {
+        "summary": "Team-only creator decision, extension or video rejection (reject_video with video id and optional reason)",
+        "operationId": "postApiOpsCreatorsBy_user",
+        "parameters": [
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsCreator"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorMe"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/rewards/redeem": {
       "post": {
         "summary": "Redeem a free-credit code; 10 attempts per signed-in user per minute",
@@ -55,6 +272,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Rewards"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/credits": {
+      "get": {
+        "summary": "The signed-in user's credit ledger, read from camelRun: paid balance and its lots, today's free pools, spend per pool and resource, the last 30 days, and the history of entries (newest first, paged)",
+        "operationId": "getApiCredits",
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "day (default: per hour, the last 24 hours) or week (per day, the last 7)"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The previous page's history.next"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditLedger"
                 }
               }
             }
@@ -166,7 +431,7 @@
         }
       },
       "patch": {
-        "summary": "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals (each only when given)",
+        "summary": "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals and preferredLocale (each only when given)",
         "operationId": "patchApiMe",
         "requestBody": {
           "required": true,
@@ -608,7 +873,7 @@
     },
     "/api/ops/{tool}": {
       "get": {
-        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
         "operationId": "getApiOpsBy_tool",
         "parameters": [
           {
@@ -3601,6 +3866,92 @@
         }
       }
     },
+    "/api/template-starts/{id}": {
+      "get": {
+        "summary": "The owner's page start: slug, picks, arm and bot. 404 for another owner or after 24 hours",
+        "operationId": "getApiTemplatestartsBy_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateStart"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/template-starts/{id}/start": {
+      "post": {
+        "summary": "Make and save the template bot once. 409 start_starting while claimed; 410 start_used after deletion. templated false falls back to a builder kickoff",
+        "operationId": "postApiTemplatestartsBy_idStart",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartTemplate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateStarted"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ideas/{ideaId}": {
       "get": {
         "summary": "A new bot's idea the user opened a link with (GET /new?prompt=…&ref=…, which answers /new?idea={ideaId}): its prompt, and the bot made from it if one was. 404 when it is someone else's or a day old",
@@ -4123,6 +4474,32 @@
             "type": "boolean",
             "description": "Whether they get a DM when they earn free credits (\"Free credit updates\")"
           },
+          "preferredLocale": {
+            "description": "The language they chose for the web app; null when they have not chosen one. Independent of Discord's locale",
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "en",
+              "es",
+              "pt-BR",
+              "fr",
+              "de",
+              "ja",
+              "hi"
+            ]
+          },
+          "creator": {
+            "description": "Creator program state; absent when locked or uncovered",
+            "type": "string",
+            "enum": [
+              "offer",
+              "pending",
+              "approved",
+              "ended",
+              "declined",
+              "removed"
+            ]
+          },
           "rewards": {
             "description": "Whether earned credits are open to them (CREDIT_REWARDS covers them)",
             "type": "boolean"
@@ -4175,11 +4552,12 @@
             "items": {
               "type": "string",
               "enum": [
+                "creator-2026-11",
                 "invite-2026-10",
                 "voice-2026-10"
               ]
             },
-            "description": "The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"
+            "description": "The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"
           },
           "credits": {
             "description": "Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset)",
@@ -4352,6 +4730,18 @@
           },
           "notifyReferrals": {
             "type": "boolean"
+          },
+          "preferredLocale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "es",
+              "pt-BR",
+              "fr",
+              "de",
+              "ja",
+              "hi"
+            ]
           }
         }
       },
@@ -4429,6 +4819,7 @@
           "announcement": {
             "type": "string",
             "enum": [
+              "creator-2026-11",
               "invite-2026-10",
               "voice-2026-10"
             ],
@@ -5669,6 +6060,118 @@
         "required": [
           "bot",
           "created"
+        ]
+      },
+      "TemplateStart": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "picks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "arm": {
+            "type": "string",
+            "enum": [
+              "template",
+              "control"
+            ]
+          },
+          "botId": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "picks",
+          "arm",
+          "botId"
+        ]
+      },
+      "StartTemplate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Its name: numbered (name-2, …) when the user has a bot by that name",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "avatarEmoji": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          },
+          "avatarColor": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "pickedMessage": {
+            "description": "The known picked add-ons' sentences, one per line, resolved by the web's start screen",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ]
+      },
+      "TemplateStarted": {
+        "type": "object",
+        "properties": {
+          "bot": {
+            "$ref": "#/components/schemas/Bot"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "This call made the bot (false: an earlier call did, and this is that bot)"
+          },
+          "templated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bot",
+          "created",
+          "templated"
+        ]
+      },
+      "PendingTemplateStart": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "bot": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "picks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "bot",
+          "slug",
+          "picks"
         ]
       },
       "UpdateBot": {
@@ -7501,6 +8004,14 @@
       "BuilderState": {
         "type": "object",
         "properties": {
+          "templateStart": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PendingTemplateStart"
+              }
+            ]
+          },
           "endpoint": {
             "type": "string",
             "description": "The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"
@@ -7524,6 +8035,7 @@
           }
         },
         "required": [
+          "templateStart",
           "endpoint",
           "agentId",
           "openBot",
@@ -8593,11 +9105,15 @@
           },
           "rewards": {
             "type": "boolean"
+          },
+          "creator": {
+            "type": "boolean"
           }
         },
         "required": [
           "referrer",
-          "rewards"
+          "rewards",
+          "creator"
         ]
       },
       "Referrals": {
@@ -8918,6 +9434,317 @@
           "codes"
         ]
       },
+      "CreditLedger": {
+        "type": "object",
+        "properties": {
+          "balance": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "lots": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "credits": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "expiresAt": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "plan": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "credits",
+                "expiresAt",
+                "plan"
+              ]
+            }
+          },
+          "expiring": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "credits": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "credits",
+              "at"
+            ]
+          },
+          "pools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "builder",
+                    "bot"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "deleted": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "name",
+                "deleted"
+              ]
+            }
+          },
+          "today": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string"
+              },
+              "resetsAt": {
+                "type": "string"
+              },
+              "pools": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "pool": {
+                      "type": "string"
+                    },
+                    "freeCredits": {
+                      "type": "number"
+                    },
+                    "usedCredits": {
+                      "type": "number"
+                    },
+                    "leftCredits": {
+                      "type": "number"
+                    },
+                    "paidCredits": {
+                      "type": "number"
+                    },
+                    "decide": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "freeCredits": {
+                          "type": "number"
+                        },
+                        "usedCredits": {
+                          "type": "number"
+                        },
+                        "leftCredits": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "freeCredits",
+                        "usedCredits",
+                        "leftCredits"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "pool",
+                    "freeCredits",
+                    "usedCredits",
+                    "leftCredits",
+                    "paidCredits",
+                    "decide"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "day",
+              "resetsAt",
+              "pools"
+            ]
+          },
+          "spend": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "range": {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "week"
+                ]
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string"
+                    },
+                    "pool": {
+                      "type": "string"
+                    },
+                    "resource": {
+                      "type": "string",
+                      "enum": [
+                        "agent",
+                        "ai",
+                        "images",
+                        "voice",
+                        "decide",
+                        "builder",
+                        "other"
+                      ]
+                    },
+                    "credits": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "pool",
+                    "resource",
+                    "credits"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "range",
+              "from",
+              "to",
+              "truncated",
+              "rows"
+            ]
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "day": {
+                  "type": "string"
+                },
+                "pool": {
+                  "type": "string"
+                },
+                "freeCredits": {
+                  "type": "number"
+                },
+                "paidCredits": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "day",
+                "pool",
+                "freeCredits",
+                "paidCredits"
+              ]
+            }
+          },
+          "history": {
+            "type": "object",
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "purchase",
+                        "plan",
+                        "expiry",
+                        "refund",
+                        "reward",
+                        "referral",
+                        "spend",
+                        "writeoff",
+                        "adjustment",
+                        "grant"
+                      ]
+                    },
+                    "credits": {
+                      "type": "number"
+                    },
+                    "label": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "at",
+                    "kind",
+                    "credits",
+                    "label"
+                  ]
+                }
+              },
+              "next": {
+                "nullable": true,
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "rows",
+              "next"
+            ]
+          }
+        },
+        "required": [
+          "balance",
+          "lots",
+          "expiring",
+          "pools",
+          "today",
+          "spend",
+          "days",
+          "history"
+        ]
+      },
       "RedeemCode": {
         "type": "object",
         "properties": {
@@ -8944,6 +9771,328 @@
         "required": [
           "credits",
           "waiting"
+        ]
+      },
+      "CreatorMe": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "locked",
+              "offer",
+              "pending",
+              "approved",
+              "ended",
+              "declined",
+              "removed"
+            ]
+          },
+          "activeDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "needDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "live": {
+            "type": "boolean"
+          },
+          "code": {
+            "nullable": true,
+            "type": "string"
+          },
+          "link": {
+            "nullable": true,
+            "type": "string"
+          },
+          "socialUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "videoUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "appliedAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "activeUntil": {
+            "nullable": true,
+            "type": "string"
+          },
+          "declineReason": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "not_about_camelbot",
+              "not_found",
+              "other"
+            ]
+          },
+          "suggestedCode": {
+            "nullable": true,
+            "type": "string"
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "platform": {
+                  "type": "string",
+                  "enum": [
+                    "tiktok",
+                    "youtube",
+                    "instagram",
+                    "x",
+                    "other"
+                  ]
+                },
+                "handle": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "platform",
+                "handle",
+                "url"
+              ]
+            }
+          },
+          "videos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "addedAt": {
+                  "type": "string"
+                },
+                "rejected": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "nullable": true,
+                  "type": "string",
+                  "enum": [
+                    "not_about_camelbot",
+                    "not_found",
+                    "other",
+                    "not_new"
+                  ]
+                },
+                "author": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "authorCheck": {
+                  "type": "string",
+                  "enum": [
+                    "link",
+                    "lookup",
+                    "unchecked"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "url",
+                "addedAt",
+                "rejected",
+                "reason",
+                "author",
+                "authorCheck"
+              ]
+            }
+          },
+          "stats": {
+            "type": "object",
+            "properties": {
+              "views": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "signups": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "makers": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "views",
+              "signups",
+              "makers"
+            ]
+          },
+          "dailyCredits": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "enabled",
+          "status",
+          "activeDays",
+          "needDays",
+          "live",
+          "code",
+          "link",
+          "socialUrl",
+          "videoUrl",
+          "appliedAt",
+          "activeUntil",
+          "declineReason",
+          "suggestedCode",
+          "profiles",
+          "videos",
+          "stats",
+          "dailyCredits"
+        ]
+      },
+      "CreatorCodeCheck": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "bad_code",
+              "taken"
+            ]
+          },
+          "suggestion": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "available",
+          "reason",
+          "suggestion"
+        ]
+      },
+      "ApplyCreator": {
+        "type": "object",
+        "properties": {
+          "profiles": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "platform": {
+                  "type": "string",
+                  "enum": [
+                    "tiktok",
+                    "youtube",
+                    "instagram",
+                    "x",
+                    "other"
+                  ]
+                },
+                "handle": {
+                  "type": "string",
+                  "maxLength": 300
+                }
+              },
+              "required": [
+                "platform",
+                "handle"
+              ]
+            }
+          },
+          "socialUrl": {
+            "type": "string"
+          },
+          "videoUrl": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "disclosure": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "videoUrl",
+          "code",
+          "disclosure"
+        ]
+      },
+      "AddCreatorVideo": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
+      "OpsCreator": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "decline",
+              "remove",
+              "extend",
+              "reject_video"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "video": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "action"
         ]
       }
     }

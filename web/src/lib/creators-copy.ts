@@ -1,0 +1,190 @@
+import { CREATOR_DAILY_CREDITS as DAILY, CREATORS } from "@shared/creators";
+import { creditsOfCostUsd } from "@shared/paywall";
+import { REFERRAL_CREDITS } from "@shared/referral-copy";
+import { REWARDS } from "@shared/rewards";
+import { useI18n } from "@/i18n";
+
+/** What everyone else gets a day: production's BUILDER_DAILY_USD and AI_DAILY_USD, $1 each. */
+const EVERYONE = Math.round(creditsOfCostUsd(1));
+
+/** The creator page (web/src/pages/creators.tsx) and the places that lead to it. */
+export const CREATOR_WORDS = {
+  loadFailed: "Couldn't load this page. Refresh to try again.",
+  closed: "Creator accounts aren't open yet.",
+  locked: "Creator accounts open up after you've used camelBot for a few days and published a bot.",
+  removed: { title: "Your creator account has ended", line: "Use Get help if that looks wrong." },
+  offer: {
+    title: "Post videos, get 5× the free AI",
+    lead: "Post a video about camelBot each week and get much higher limits. You don't need a big following.",
+  },
+  tiles: [
+    { credits: DAILY, what: "a day for camel-builder", note: `Everyone else gets ${EVERYONE}` },
+    { credits: DAILY, what: "a day for each bot", note: `Everyone else gets ${EVERYONE}` },
+  ],
+  how: {
+    title: "How it works",
+    steps: [
+      "Post a video about camelBot, anywhere people watch videos.",
+      "Apply here with the link. We watch every video and tell you in a DM from camelBot.",
+      `Your higher limits last ${CREATORS.weekDays} days from your newest video. Add a new one each week to keep them.`,
+    ],
+  },
+  ideas: {
+    title: "Need a video idea?",
+    list: [
+      "Make a bot on camera. Describe it in one sentence, then show it working in your server.",
+      "Prank your friends. Make a bot that roasts them or joins voice chat, and film what happens.",
+      "Let viewers choose. Ask what you should make next, then make it in your next video.",
+    ],
+    every: "In every video",
+    say: (link: string) => `Say your link out loud. People can type it, even where you can't post one: "Go to ${link} for ${REFERRAL_CREDITS} free credits."`,
+    sponsored: "Say it's sponsored. Add #ad, or say you get free credits for posting.",
+  },
+  form: {
+    title: "Apply",
+    profiles: "Where you post",
+    profilesHelp: "Pick the app and type your @name, or paste your profile's link. Each profile belongs to one creator, and your videos need to come from these.",
+    platformLabel: (n: number) => `App for profile ${n}`,
+    handleLabel: (n: number) => `Profile ${n}`,
+    handleHint: "@yourname",
+    otherHint: "Link to your profile",
+    addProfile: "Add another profile",
+    removeProfile: (n: number) => `Remove profile ${n}`,
+    video: "Your video about camelBot",
+    videoHint: "tiktok.com/@yourname/video/...",
+    code: "Pick your code",
+    codeHint: "YOURCODE",
+    codeHelp: (link: string) => `3 to 20 letters and numbers. New people type it, or go to ${link}, and get ${REFERRAL_CREDITS} free credits.`,
+    codeFree: (code: string) => `${code} is available.`,
+    codeTaken: (code: string) => `Someone already has ${code}.`,
+    useCode: (code: string) => `Use ${code}`,
+    sponsored: "I'll say my videos are sponsored, with #ad or by saying I get free credits for them.",
+    send: "Apply",
+    sending: "Sending...",
+    failed: "Couldn't send that. Try again.",
+    refused: {
+      bad_social_url: "That profile link doesn't look right. Use one like tiktok.com/@yourname.",
+      bad_profiles: "Add at least one profile.",
+      bad_profile: "One of your profiles doesn't look right. Type your @name, or paste your profile's link.",
+      bad_video_url: "That video link doesn't look right. Copy the video's link and paste it here.",
+      bad_code: "Pick another code. It needs 3 to 20 letters and numbers, and can't sound like it's from us.",
+      code_taken: "Someone already has that code. Pick another.",
+      no_disclosure: "Please agree to say your videos are sponsored.",
+      video_used: "That video is already in. Post a new one.",
+      already_applied: "We already have your application. Refresh to see it.",
+      not_eligible: "Creator accounts open up after you've used camelBot for a few days and published a bot.",
+      creator_removed: "Your creator account has ended. Use Get help if that looks wrong.",
+      rate_limited: "Too many tries. Wait a minute and try again.",
+    } as Record<string, string>,
+  },
+  declined: { title: "We couldn't approve your last application", again: "Post another video and apply again." },
+  pending: {
+    title: "We got your application",
+    lead: "We watch every video. camelBot will DM you with the answer, and it'll show here too.",
+    sent: "What you sent",
+    profiles: "Your profiles",
+    video: "Your video",
+    code: "Your code",
+    change: "Change it",
+    withdraw: "Withdraw",
+    withdrawing: "Withdrawing...",
+    withdrawFailed: "Couldn't withdraw it. Try again.",
+    editTitle: "Change your application",
+    save: "Save changes",
+    cancel: "Cancel",
+  },
+  approved: {
+    title: "You're a creator",
+    lead: (date: string) => `Your higher limits run until ${date}. Add your next video by then to keep them.`,
+  },
+  ended: {
+    title: "Your higher limits ended",
+    lead: "Add a new video to turn them back on for a week. Your code still works.",
+  },
+  code: {
+    title: "Your code",
+    line: `Only new accounts can use it, in their first ${CREATORS.codeWindowDays} days. They get ${REFERRAL_CREDITS} free credits. They type it on the free credits page, or use your link.`,
+    copy: "Copy code",
+    copyLink: "Copy link",
+    copied: "Copied",
+    copyFailed: "Couldn't copy. Select it and copy it yourself.",
+  },
+  numbers: {
+    title: "How your videos are doing",
+    views: "Views of your link",
+    signups: "Signed up",
+    makers: "Made a bot",
+    invites: `You still earn invite credits too. ${REFERRAL_CREDITS} when someone signs up, up to 10 a month, and ${REWARDS.friend_bot.credits} when they publish a bot, with no limit.`,
+  },
+  videos: {
+    title: "Your videos",
+    line: `Each video keeps your higher limits on for ${CREATORS.weekDays} days from when you add it. Adding several at once doesn't add more days.`,
+    label: "Link to your new video",
+    hint: "tiktok.com/@yourname/video/...",
+    add: "Add video",
+    adding: "Adding...",
+    notCounted: "Not counted.",
+    failed: "Couldn't add that. Try again.",
+    refused: {
+      bad_video_url: "That link doesn't look right. Copy the video's link and paste it here.",
+      video_used: "That video is already in. Post a new one.",
+      creator_state: "Refresh the page and try again.",
+      rate_limited: "Too many tries. Wait a minute and try again.",
+    } as Record<string, string>,
+  },
+  footer: "Higher limits and free credits have no cash value. We can change or end this program at any time.",
+  terms: "Terms",
+  /** The card on the free credits page. */
+  card: {
+    offer: {
+      title: "Post videos, get 5× the free AI",
+      tag: `${DAILY} a day`,
+      line: `Post a video about camelBot each week and get ${DAILY} credits a day for camel-builder and for each bot. You don't need a big following.`,
+      button: "See how it works",
+    },
+    declined: { title: "Your creator application", line: "We couldn't approve your last one. Post another video and apply again.", button: "Apply again" },
+    pending: { title: "Your creator application", line: "We're watching your video. camelBot will DM you with the answer.", button: "See my application" },
+    approved: { title: "You're a creator", tag: `${DAILY} a day`, line: (code: string, date: string) => `Your code is ${code}. Your higher limits run until ${date}.`, button: "Add a video" },
+    ended: { title: "Your creator limits ended", line: "Add a new video to turn them back on for a week.", button: "Add a video" },
+  },
+  /** The paywall's one line, in place of the bots' line, for someone who can apply. */
+  paywall: { line: `Make videos? Creators get ${DAILY} free credits a day.`, all: "See how" },
+};
+
+type T = (source: string, values?: Record<string, string | number>) => string;
+function localize(value: unknown, t: T): unknown {
+  if (typeof value === "string") return t(value);
+  if (Array.isArray(value)) return value.map(item => localize(item, t));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, localize(item, t)]));
+  return value;
+}
+
+/** Return translated creator copy, formatting runtime values with the selected locale. */
+export function useCreatorCopy() {
+  const { t, number } = useI18n();
+  const words = localize(CREATOR_WORDS, t) as typeof CREATOR_WORDS;
+  words.tiles = CREATOR_WORDS.tiles.map(tile => ({
+    ...tile,
+    what: t(tile.what),
+    note: t("Everyone else gets {credits}", { credits: number(Math.round(creditsOfCostUsd(1))) }),
+  }));
+  words.how.steps[2] = t("Your higher limits last {days} days from your newest video. Add a new one each week to keep them.", { days: number(CREATORS.weekDays) });
+  words.ideas.say = link => t("Say your link out loud. People can type it, even where you can't post one: \"Go to {link} for {credits} free credits.\"", { link, credits: number(REFERRAL_CREDITS) });
+  words.form.platformLabel = n => t("App for profile {n}", { n });
+  words.form.handleLabel = n => t("Profile {n}", { n });
+  words.form.removeProfile = n => t("Remove profile {n}", { n });
+  words.form.codeHelp = link => t("3 to 20 letters and numbers. New people type it, or go to {link}, and get {credits} free credits.", { link, credits: number(REFERRAL_CREDITS) });
+  words.form.codeFree = code => t("{code} is available.", { code });
+  words.form.codeTaken = code => t("Someone already has {code}.", { code });
+  words.form.useCode = code => t("Use {code}", { code });
+  words.approved.lead = date => t("Your higher limits run until {date}. Add your next video by then to keep them.", { date });
+  words.code.line = t("Only new accounts can use it, in their first {days} days. They get {credits} free credits. They type it on the free credits page, or use your link.", { days: number(CREATORS.codeWindowDays), credits: number(REFERRAL_CREDITS) });
+  words.numbers.invites = t("You still earn invite credits too. {credits} when someone signs up, up to 10 a month, and {botCredits} when they publish a bot, with no limit.", { credits: number(REFERRAL_CREDITS), botCredits: number(REWARDS.friend_bot.credits) });
+  words.videos.line = t("Each video keeps your higher limits on for {days} days from when you add it. Adding several at once doesn't add more days.", { days: number(CREATORS.weekDays) });
+  words.card.offer.tag = t("{credits} a day", { credits: number(DAILY) });
+  words.card.offer.line = t("Post a video about camelBot each week and get {credits} credits a day for camel-builder and for each bot. You don't need a big following.", { credits: number(DAILY) });
+  words.card.approved.tag = t("{credits} a day", { credits: number(DAILY) });
+  words.card.approved.line = (code, date) => t("Your code is {code}. Your higher limits run until {date}.", { code, date });
+  words.paywall.line = t("Make videos? Creators get {credits} free credits a day.", { credits: number(DAILY) });
+  return words;
+}

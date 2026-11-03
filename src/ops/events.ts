@@ -69,6 +69,9 @@ export type OpsEventKind =
   // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
   | "credit_skus_wrong" | "purchase_event_abandoned"
   | "referral_refused" | "reward_blocked" | "reward_unblocked"
+  | "creator_approved" | "creator_declined" | "creator_removed" | "creator_extended"
+  // The plan-lots migration applied (src/app/purchases.ts planLots): who, and how many months marked or failed.
+  | "plan_lots_applied"
   // The team read a bot's code (src/ops/bot-code.ts): who, how, which version and path; never the content.
   | "ops_code_read"
   // camelRun refused a voice call for a bot (src/app/voice.ts): its status and code, for the paying_person_limited check.

@@ -1,3 +1,6 @@
+import { CREATOR_STATUS_SQL } from "../app/creator-sql.ts";
+import { CREATOR_ANNOUNCEMENT } from "../shared/announcements.ts";
+import type { CreatorStatus } from "../shared/creators.ts";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import type { BotJourney } from "../journey/journey.ts";
@@ -32,7 +35,8 @@ export const lastSeenDue = (lastSeen: string, now: string) =>
 export interface AuthConfig {
   journey?: BotJourney;
   /** Attribution errors never fail a sign-in. */
-  referrals?: { claim: (input: import("../app/referrals.ts").ReferralClaim) => Promise<void> };
+  creators?: { covered: (user: string) => boolean };
+  referrals?: { isCreatorCode?: (code: string) => Promise<boolean>; claim: (input: import("../app/referrals.ts").ReferralClaim) => Promise<void> };
   db: Db;
   /** Where browsers reach the app: the OAuth redirect and the Origin check are built from it. */
   publicUrl: string;
@@ -252,9 +256,12 @@ export class Auth {
    */
   async start(next?: string, from?: { prompt: string | null; ref: string | null; referral?: string | null }, request?: Request, agreed = false, begun?: SigninStart): Promise<string> {
     const state = base64url(randomBytes(24)), verifier = base64url(randomBytes(48));
+    let creator = false;
+    try { creator = !!from?.referral && await this.config.referrals?.isCreatorCode?.(from.referral) === true; }
+    catch (error) { console.error(JSON.stringify({ type: "creator_code_lookup_failed", error: clip(error) })); }
     await this.config.db.query("delete from oauth_states where created_at < now() - make_interval(secs => $1)", [STATE_MS / 1000]);
     await this.config.db.query("insert into oauth_states (state, verifier, next, idea_prompt, idea_ref, journey_visitor_id, terms_version, start, referral_code) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-      [state, verifier, localPath(next), from?.prompt ?? null, from?.ref ?? (from?.referral ? "referral" : null), request ? this.config.journey?.visitor(request) ?? null : null, agreed ? TERMS_VERSION : null,
+      [state, verifier, localPath(next), from?.prompt ?? null, creator ? "creator" : from?.ref ?? (from?.referral ? "referral" : null), request ? this.config.journey?.visitor(request) ?? null : null, agreed ? TERMS_VERSION : null,
         begun ? JSON.stringify(begun) : null, from?.referral ?? null]);
     const url = new URL("/oauth2/authorize", this.config.oauthBase ?? "https://discord.com");
     url.search = new URLSearchParams({
@@ -550,6 +557,7 @@ export class Auth {
 
   /** What happened with an announcement above `user`'s chat (POST /api/me/announcement): kept the first time only. */
   async announcement(user: string, announcement: Announcement, action: AnnouncementAction): Promise<void> {
+    if (announcement === CREATOR_ANNOUNCEMENT && !this.config.creators?.covered(user)) return;
     await recordAnnouncement(this.config.db, user, announcement, action);
   }
 
@@ -611,21 +619,22 @@ export class Auth {
    * (`termsChanged`, as src/api/terms.ts termsChanged): the dialog then says what changed. And the announcements above
    * their chat now (`announcements`, src/api/announcements.ts).
    */
-  async account(user: string, change: { notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; notifyTips: boolean; notifyReferrals: boolean; termsAgreed: boolean; termsChanged: boolean; communityCard: CommunityCard | null; announcements: Announcement[] }> {
+  async account(user: string, change: { notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean; preferredLocale?: string } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; notifyTips: boolean; notifyReferrals: boolean; preferredLocale: string | null; termsAgreed: boolean; termsChanged: boolean; communityCard: CommunityCard | null; announcements: Announcement[]; creator?: Exclude<CreatorStatus, "locked"> }> {
     const agreed = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version = $2) as terms_agreed";
     const earlier = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version <> $2) as terms_earlier";
-    const columns = `email, contact_email, notify_offline, notify_tips, notify_referrals, ${agreed}, ${earlier}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}, ${ANNOUNCEMENT_SQL}`;
+    const columns = `email, contact_email, notify_offline, notify_tips, notify_referrals, preferred_locale, ${agreed}, ${earlier}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}, ${ANNOUNCEMENT_SQL}, ${CREATOR_STATUS_SQL}`;
     // Each switch changes only when given (null: as it is).
-    const { rows } = change.notifyOffline === undefined && change.notifyTips === undefined && change.notifyReferrals === undefined
+    const { rows } = change.notifyOffline === undefined && change.notifyTips === undefined && change.notifyReferrals === undefined && change.preferredLocale === undefined
       ? await this.config.db.query(`select ${columns} from users where id = $1`, [user, TERMS_VERSION])
-      : await this.config.db.query(`update users set notify_offline = coalesce($3, notify_offline), notify_tips = coalesce($4, notify_tips), notify_referrals = coalesce($5, notify_referrals), updated_at = now() where id = $1 returning ${columns}`,
-        [user, TERMS_VERSION, change.notifyOffline ?? null, change.notifyTips ?? null, change.notifyReferrals ?? null]);
+      : await this.config.db.query(`update users set notify_offline = coalesce($3, notify_offline), notify_tips = coalesce($4, notify_tips), notify_referrals = coalesce($5, notify_referrals), preferred_locale = coalesce($6, preferred_locale), updated_at = now() where id = $1 returning ${columns}`,
+        [user, TERMS_VERSION, change.notifyOffline ?? null, change.notifyTips ?? null, change.notifyReferrals ?? null, change.preferredLocale ?? null]);
     const email = emailOf(rows[0]);
     return {
-      email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, notifyTips: rows[0]?.notify_tips ?? true, notifyReferrals: rows[0]?.notify_referrals ?? true, termsAgreed: rows[0]?.terms_agreed ?? false,
+      email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, notifyTips: rows[0]?.notify_tips ?? true, notifyReferrals: rows[0]?.notify_referrals ?? true, preferredLocale: rows[0]?.preferred_locale ?? null, termsAgreed: rows[0]?.terms_agreed ?? false,
       termsChanged: !rows[0]?.terms_agreed && !!rows[0]?.terms_earlier,
       communityCard: rows[0] ? communityCardOf(user, rows[0].first_live, rows[0].community_closed) : null,
-      announcements: announcementsOf(rows[0]),
+      announcements: announcementsOf(rows[0]).filter(id => id !== CREATOR_ANNOUNCEMENT || this.config.creators?.covered(user)),
+      ...(this.config.creators?.covered(user) && rows[0]?.creator ? { creator: rows[0].creator } : {}),
     };
   }
 

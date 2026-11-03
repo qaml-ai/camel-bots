@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { commandCharacters } from "../src/discord/commands.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { BOT, BUNDLE_BUDGET, bundleSize, checkBot, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BOT, BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { TOOLS } from "../templates/lib/voice/tools.ts";
 import { COMMAND_LIST } from "../templates/lib/voice/commands.ts";
 import { INSTRUCTIONS } from "../templates/lib/voice/instructions.ts";
@@ -68,7 +68,7 @@ test("voice, alone and composed, checks clean: no problems, no warnings; its siz
   for (const ids of [["voice"], ["voice", "leveling"]]) {
     const { files, problems } = await assembleTemplate(ids);
     assert.deepEqual(problems, [], ids.join("+"));
-    const checked = await checkBot(files, { pool });
+    const checked = await checkBotClean(files, { pool });
     assert.deepEqual(checked.problems, [], `${ids.join("+")}: problems`);
     assert.deepEqual(checked.warnings, [], `${ids.join("+")}: warnings`);
     const budget = checked.commands!;
@@ -692,7 +692,7 @@ test("The README's rename recipe (no group, prefixed generic names) checks clean
   const { files, modules } = await assembleTemplate(["voice", "leveling"]);
   files["lib/voice/commands.ts"] = files["lib/voice/commands.ts"]!.replace(/group: GROUP, /g, "").replace('forget: "forget", notes: "notes"', 'forget: "forget-calls", notes: "call-notes"');
   files["bot.ts"] = botTs(modules);
-  const checked = await checkBot(files, { pool });
+  const checked = await checkBotClean(files, { pool });
   assert.deepEqual(checked.problems, []);
   assert.deepEqual(checked.warnings, []);
   const rig = await TemplateRig.start(files, pool);

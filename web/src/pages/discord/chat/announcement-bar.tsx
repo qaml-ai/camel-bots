@@ -1,5 +1,6 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { Gift, Volume2, X } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { Gift, Video, Volume2, X } from "lucide-react";
 import { type MouseEvent, useEffect, useId, useState } from "react";
 import { api, type Bot, type Me } from "@/api";
 import { keys, useMe, useBuilderBudget } from "@/api/queries";
@@ -12,6 +13,8 @@ import { cn } from "@/lib/utils";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import { chatUi, fillBox, focusComposer } from "./chat-store";
 import { LiveBar, useLiveBar } from "./live-bar";
+
+import {T, useI18n} from "@/i18n";
 
 /** Closed in this tab (Try it, ×): gone at once, even should /api/me be asked again before the server has heard. */
 const closedHere = new Set<string>();
@@ -66,8 +69,10 @@ const RING = "focus-visible:outline-white";
  * good, on the server. It comes in once, gently (not with reduced motion), and nothing in it moves after.
  */
 export function AnnouncementBar({ announcement, bot, bots }: { announcement: Announcement; bot: Bot | null; bots: readonly Bot[] }) {
+  const { t } = useI18n();
   const id = useId();
   const client = useQueryClient();
+  const navigate = useNavigate();
   const copy: AnnouncementCopy = ANNOUNCEMENT_COPY[announcement];
   const [enter] = useState(() => !entered);
   useEffect(() => {
@@ -81,8 +86,9 @@ export function AnnouncementBar({ announcement, bot, bots }: { announcement: Ann
   };
   const tryIt = () => {
     close("tried");
-    if (copy.opens) openPaywall(copy.opens);
-    else if (copy.prompt) fillBox(withPrompt(chatUi().draft, copy.prompt(bot), bots));
+    if (copy.to) void navigate({ to: copy.to });
+    else if (copy.opens) openPaywall(copy.opens);
+    else if (copy.prompt) fillBox(withPrompt(chatUi().draft, t(copy.prompt(bot)), bots));
   };
   const dismiss = (event: MouseEvent<HTMLButtonElement>) => {
     // From the keyboard, the focus goes on to the box; a tap on a phone doesn't open its keyboard.
@@ -98,25 +104,25 @@ export function AnnouncementBar({ announcement, bot, bots }: { announcement: Ann
       <div className="flex items-center gap-3 rounded-lg bg-[linear-gradient(100deg,#5865f2_0%,#6656ea_50%,#7e45d8_100%)] py-2.5 pr-2 pl-3 text-white shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)] @max-lg:gap-2 @max-lg:py-2 @max-lg:pr-1.5 @max-lg:pl-2.5">
         {/* A speaker, Discord's voice-channel icon: bots that speak (the test channel's mic is for recording). */}
         <span aria-hidden className="grid size-10 flex-none place-items-center rounded-full bg-white/15 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.22)] @max-lg:hidden">
-          {copy.opens ? <Gift className="size-5" /> : <Volume2 className="size-5" />}
+          {copy.to ? <Video className="size-5" /> : copy.opens ? <Gift className="size-5" /> : <Volume2 className="size-5" />}
         </span>
         <div className="mr-2 min-w-0 flex-1 @max-lg:mr-0">
           <h2 className="text-[15px] leading-5 font-semibold text-pretty text-white @max-lg:text-[13.5px] @max-lg:leading-[18px]">
             <span className="mr-2 inline-block rounded-full bg-white px-1.5 align-[1.5px] text-[10.5px] leading-4 font-bold tracking-[0.06em] text-[#4651d9] uppercase @max-lg:mr-1.5 @max-lg:px-1 @max-lg:text-[9.5px] @max-lg:leading-[14px]">
               {/* Capitals sit high in their line, and the tracking leaves room after the W: down 1px, and that room taken
                   off. The smaller compact pill needs 0.75px, by a translate: Chrome moves text by `top` in whole pixels. */}
-              <span className="relative top-px -mr-[0.06em] @max-lg:top-0 @max-lg:inline-block @max-lg:translate-y-[0.75px]">New</span>
+              <span className="relative top-px -mr-[0.06em] @max-lg:top-0 @max-lg:inline-block @max-lg:translate-y-[0.75px]"><T source={"New"} /></span>
             </span>
-            <span id={id}>{copy.headline}</span>
+            <span id={id}>{t(copy.headline)}</span>
           </h2>
           {/* Balanced lines: no word or two left alone on the second. */}
-          <p className="mt-0.5 text-[13px] leading-[18px] text-balance text-white @max-lg:sr-only">{copy.line}</p>
+          <p className="mt-0.5 text-[13px] leading-[18px] text-balance text-white @max-lg:sr-only">{t(copy.line)}</p>
         </div>
         <Button size="sm" onClick={tryIt} className={cn("h-8 bg-white px-3.5 font-semibold text-[#3f49cf] hover:bg-[#eceefe] @max-lg:px-2.5 @max-lg:text-[13px]", RING)}>
-          {copy.button}
+          {t(copy.button)}
         </Button>
         {/* Compact, a finger-sized target: 44 px square around the 32 px button, drawn by nothing, moving nothing. */}
-        <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={dismiss} className={cn("relative text-white/80 hover:bg-white/15 hover:text-white @max-lg:after:absolute @max-lg:after:-inset-1.5 @max-lg:after:content-[''] dark:hover:bg-white/15", RING)}>
+        <Button variant="ghost" size="icon-sm" aria-label={t("Dismiss")} title={t("Dismiss")} onClick={dismiss} className={cn("relative text-white/80 hover:bg-white/15 hover:text-white @max-lg:after:absolute @max-lg:after:-inset-1.5 @max-lg:after:content-[''] dark:hover:bg-white/15", RING)}>
           <X />
         </Button>
       </div>

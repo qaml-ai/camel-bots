@@ -1,4 +1,6 @@
-import { redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
+import { waitForLanguageSave } from "@/i18n/preference-save";
+import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
+import { creditLedgerSchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
@@ -9,7 +11,7 @@ import {
   activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsActiveDaySchema, opsBlockerDaysSchema, opsBlockersSchema, opsBotCohortSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsMoneySchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema,
   opsUserSchema,
-  emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, dictationSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, voiceTestSchema, previewScheduleSchema, previewServerSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, botSecretSchema, botSecretsSchema, helloSchema, helloResultSchema,
+  templateStartSchema, templateStartedSchema, emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, dictationSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, botSecretSchema, botSecretsSchema, helloSchema, helloResultSchema, previewServerSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -40,9 +42,19 @@ const rowsOf = <T extends z.ZodType>(row: T) => z.object({ rows: z.array(row) })
 
 export const realApi: Api = {
   mode: "real",
+  creatorMe: () => json(creatorMeSchema, "GET", "/api/creators/me"),
+  checkCreatorCode: (code) => json(creatorCodeCheckSchema, "GET", `/api/creators/code?code=${enc(code)}`),
+  applyCreator: (input) => json(creatorMeSchema, "POST", "/api/creators/apply", input),
+  addCreatorVideo: (input) => json(creatorMeSchema, "POST", "/api/creators/videos", input),
+  withdrawCreator: () => json(creatorMeSchema, "DELETE", "/api/creators/apply"),
+  opsCreator: (user, input) => json(creatorMeSchema, "POST", `/api/ops/creators/${enc(user)}`, input),
   async paywallEvent(body) { await request("POST", "/api/me/paywall", body); },
   redeemCode: (code) => json(redeemedCodeSchema, "POST", "/api/rewards/redeem", { code }),
   rewards: () => json(rewardsSchema, "GET", "/api/rewards"),
+  credits: (options = {}) => {
+    const query = new URLSearchParams({ ...(options.range ? { range: options.range } : {}), ...(options.before ? { before: String(options.before) } : {}) }).toString();
+    return json(creditLedgerSchema, "GET", `/api/credits${query ? `?${query}` : ""}`);
+  },
   referrals: () => json(referralsSchema, "GET", "/api/referrals"),
   referralInvite: (code) => json(referralInviteSchema, "GET", `/api/referrals/invite/${enc(code)}`),
   async me() {
@@ -91,7 +103,7 @@ export const realApi: Api = {
 
   bots: () => json(bots, "GET", "/api/bots"),
   bot: (id) => json(botSchema, "GET", `/api/bots/${enc(id)}`),
-  createBot: (input) => json(botSchema, "POST", "/api/bots", input),
+  createBot: async (input) => { await waitForLanguageSave(); return json(botSchema, "POST", "/api/bots", input); },
   webhooks: id => json(z.array(z.object({ name: z.string(), url: z.string() })), "GET", `/api/bots/${enc(id)}/webhooks`),
   rotateWebhook: (id, name) => json(z.object({ name: z.string(), url: z.string() }), "POST", `/api/bots/${enc(id)}/webhooks/${enc(name)}/rotate`),
   updateBot: (id, patch) => json(botSchema, "PATCH", `/api/bots/${enc(id)}`, patch),
@@ -99,8 +111,10 @@ export const realApi: Api = {
   async deleteBot(id) {
     await request("DELETE", `/api/bots/${enc(id)}`);
   },
+  templateStart: (id) => json(templateStartSchema, "GET", `/api/template-starts/${enc(id)}`),
+  startTemplate: (id, input) => json(templateStartedSchema, "POST", `/api/template-starts/${enc(id)}/start`, input),
   idea: (id) => json(ideaSchema, "GET", `/api/ideas/${enc(id)}`),
-  startIdea: (id, input) => json(ideaStartedSchema, "POST", `/api/ideas/${enc(id)}/start`, input),
+  startIdea: async (id, input) => { await waitForLanguageSave(); return json(ideaStartedSchema, "POST", `/api/ideas/${enc(id)}/start`, input); },
 
   files: (id) => json(botFileSchema.array(), "GET", `/api/bots/${enc(id)}/files`),
   async file(id, path) {
@@ -268,6 +282,7 @@ export const realApi: Api = {
   setMadeWith: (id, shown, expect) => json(botSchema, "PUT", `/api/bots/${enc(id)}/made-with`, { shown, ...(expect === undefined ? {} : { expect }) }),
 
   ops: {
+    creators: () => json(opsCreatorsSchema, "GET", "/api/ops/creators"),
     users: async () => (await json(rowsOf(opsUserSchema), "GET", "/api/ops/users")).rows,
     bots: async () => (await json(rowsOf(opsBotSchema), "GET", "/api/ops/bots")).rows,
     signupsDaily: async (days) => (await json(rowsOf(opsSignupSchema), "GET", `/api/ops/signups_daily?days=${days}`)).rows,

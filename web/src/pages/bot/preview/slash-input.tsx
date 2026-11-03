@@ -1,8 +1,12 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { SendHorizontal, Slash } from "lucide-react";
 import { type ReactNode, useId, useMemo, useState } from "react";
 import type { CommandSpec } from "@/api";
 import { applySuggestion, commandPath, enterPicks as picksOnEnter, parseSlash, suggest, type Suggestion, withoutBotName } from "@/lib/slash";
 import { cn } from "@/lib/utils";
+
+import {T, useI18n} from "@/i18n";
 
 /**
  * The preview's message box: plain messages, or slash commands with Discord-style autocomplete. `command` writes a
@@ -28,6 +32,8 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
   /** Files pasted into the box. */
   onFiles?: (files: File[]) => void;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const [value, setValue] = useState("");
   const shown = command ?? ((name: string) => `/${name}`);
   const [active, setActive] = useState(0);
@@ -53,7 +59,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
     if ((!text && !ready) || disabled) return;
     if (text.startsWith("/")) {
       const parsed = parseSlash(withoutBotName(text, botName), commands, attached);
-      if (!parsed?.command) return setProblem(parsed?.name ? `${botName} doesn't have /${parsed.name}. Type / to see its commands.` : "Type a command name after /");
+      if (!parsed?.command) return setProblem(parsed?.name ? translateText("{value1} doesn't have /{value2}. Type / to see its commands.", { value1: String(botName), value2: String(parsed.name) }) : "Type a command name after /");
       if (parsed.problems.length) return setProblem(parsed.problems.join(" · "));
       // By its group and name (`giveaway create`): two groups may each have a command of that name.
       onCommand(commandPath(parsed.command), parsed.options);
@@ -66,9 +72,9 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
   return (
     <div className="relative px-4 pb-4">
       {open ? (
-        <ul id={list} role="listbox" aria-label={suggestions[0].kind === "command" ? "Commands" : "Options"} className="absolute inset-x-4 bottom-full mb-2 max-h-64 overflow-y-auto rounded-lg border bg-popover p-1.5 shadow-xl">
+        <ul id={list} role="listbox" aria-label={suggestions[0].kind === "command" ? translateMessage("Commands") : translateMessage("Options")} className="absolute inset-x-4 bottom-full mb-2 max-h-64 overflow-y-auto rounded-lg border bg-popover p-1.5 shadow-xl">
           <li role="presentation" className="px-2 pt-1 pb-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
-            {suggestions[0].kind === "command" ? `${botName}'s commands` : `${shown(commandPath(suggestions[0].command))} options`}
+            {suggestions[0].kind === "command" ? translateMessage("{value1}'s commands", { value1: botName }) : translateMessage("{value1} options", { value1: shown(commandPath(suggestions[0].command)) })}
           </li>
           {suggestions.map((suggestion, index) => {
             const key = suggestion.kind === "command" ? commandPath(suggestion.command) : suggestion.option.name;
@@ -86,7 +92,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
                 className={cn("flex cursor-pointer items-baseline gap-2 rounded-md px-2 py-1.5 text-sm", index === current && "bg-accent")}
               >
                 <span className="font-medium">{suggestion.kind === "command" ? shown(key) : `${key}:`}</span>
-                {suggestion.kind === "option" && suggestion.option.required ? <span className="text-xs text-brand">required</span> : null}
+                {suggestion.kind === "option" && suggestion.option.required ? <span className="text-xs text-brand"><T source={"required"} /></span> : null}
                 <span className="truncate text-muted-foreground">{suggestion.kind === "command" ? suggestion.command.description : suggestion.option.description}</span>
               </li>
             );
@@ -103,12 +109,12 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
         className="flex items-center gap-2 rounded-lg bg-dc-input px-3 focus-within:ring-2 focus-within:ring-ring"
       >
         {start}
-        <button type="button" aria-label="Show commands" onClick={() => change("/")} className="grid size-6 shrink-0 place-items-center rounded-full bg-dc-muted/25 text-dc-text hover:bg-dc-muted/40">
+        <button type="button" aria-label={t("Show commands")} onClick={() => change("/")} className="grid size-6 shrink-0 place-items-center rounded-full bg-dc-muted/25 text-dc-text hover:bg-dc-muted/40">
           <Slash className="size-3.5" />
         </button>
         <input
           role="combobox"
-          aria-label={`Message #${channel}`}
+          aria-label={translateMessage("Message #{value1}", { value1: channel })}
           aria-expanded={open}
           aria-controls={open ? list : undefined}
           aria-activedescendant={open ? `${list}-${current}` : undefined}
@@ -140,16 +146,16 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
               setDismissed(true);
             }
           }}
-          placeholder={command ? `Message #${channel}` : `Message #${channel} — type / for commands`}
+          placeholder={command ? translateMessage("Message #{value1}", { value1: channel }) : translateMessage("Message #{value1} — type / for commands", { value1: channel })}
           className="h-11 min-w-0 flex-1 bg-transparent text-[15px] text-dc-text outline-none placeholder:text-dc-muted"
         />
         {end}
-        <button type="submit" aria-label="Send" disabled={(!value.trim() && !ready) || disabled} className="grid size-8 shrink-0 place-items-center rounded-md text-dc-muted hover:text-dc-text disabled:opacity-40">
+        <button type="submit" aria-label={t("Send")} disabled={(!value.trim() && !ready) || disabled} className="grid size-8 shrink-0 place-items-center rounded-md text-dc-muted hover:text-dc-text disabled:opacity-40">
           <SendHorizontal className="size-4" />
         </button>
       </form>
       <p id={hint} aria-live="polite" className={cn("mt-1.5 min-h-4 text-xs empty:hidden", !command && "empty:block", problem ? "text-destructive" : "text-dc-muted")}>
-        {problem ?? (command ? "" : commands.length ? `Try ${commands.slice(0, 3).map((spec) => `/${spec.name}`).join(", ")}, or just say hi` : "")}
+        {problem ?? (command ? "" : commands.length ? translateMessage("Try {value1}, or just say hi", { value1: commands.slice(0, 3).map((spec) => `/${spec.name}`).join(", ") }) : "")}
       </p>
     </div>
   );

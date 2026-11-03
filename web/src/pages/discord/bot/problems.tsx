@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Info, Loader2, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -12,11 +14,13 @@ import { useConfirmFocus } from "./confirm-focus";
 import { ReachNotice } from "./reach";
 import { useNewToken } from "./use-token";
 
+import {T, useI18n} from "@/i18n";
+
 /** A notice's small button, like the prototype's. */
 export const small = "h-7 gap-1.5 px-2.5 text-[13px]";
 
 /** Said to screen readers after a link that opens a new tab. */
-const NewTab = () => <span className="sr-only"> (opens in a new tab)</span>;
+const NewTab = () => <span className="sr-only">  <T source={"(opens in a new tab)"} /></span>;
 
 export function Notice({ icon = "warn", text, children, ref }: { icon?: "warn" | "info"; text: string; children: ReactNode; ref?: RefObject<HTMLDivElement | null> }) {
   const Icon = icon === "warn" ? TriangleAlert : Info;
@@ -50,6 +54,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
   openToken?: boolean;
   settingsOpen?: boolean;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const resume = useUpdateBot(bot.id);
   const problem = botProblem(bot, servers);
   const notice = useRef<HTMLDivElement>(null);
@@ -109,15 +114,14 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
     );
   else if (problem.kind === "app_off")
     shown = (
-      <Notice ref={notice} text={`Its Discord app is turned off, so ${bot.name} isn't answering. Switch to another app to keep it going.`}>
+      <Notice ref={notice} text={translateMessage("Its Discord app is turned off, so {value1} isn't answering. Switch to another app to keep it going.", { value1: bot.name })}>
         <Button variant="blurple" className={small} onClick={onSwitchApp}>
-          Switch app
-        </Button>
+           <T source={"Switch app"} /></Button>
       </Notice>
     );
   else if (problem.kind === "disconnected")
     shown = (
-      <Notice ref={notice} text={`${bot.name} isn't hearing messages right now: ${problem.app} lost its connection to Discord, and camel bots is reconnecting it by itself. Its slash commands still work.`}>
+      <Notice ref={notice} text={translateMessage("{value1} isn't hearing messages right now: {value2} lost its connection to Discord, and camel bots is reconnecting it by itself. Its slash commands still work.", { value1: bot.name, value2: problem.app })}>
         {null}
       </Notice>
     );
@@ -127,8 +131,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         {problem.fixUrl ? (
           <Button asChild variant="blurple" className={small}>
             <a href={problem.fixUrl} target="_blank" rel="noreferrer">
-              Open the Developer Portal
-              <ExternalLink aria-hidden className="size-3.5" />
+               <T source={"Open the Developer Portal"} /> <ExternalLink aria-hidden className="size-3.5" />
               <NewTab />
             </a>
           </Button>
@@ -137,7 +140,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
     );
   else if (problem.kind === "paused")
     shown = (
-      <Notice ref={notice} icon="info" text={`${bot.name} is paused. It ignores messages and commands until you resume it.`}>
+      <Notice ref={notice} icon="info" text={translateMessage("{value1} is paused. It ignores messages and commands until you resume it.", { value1: bot.name })}>
         <Button
           variant="blurple"
           className={small}
@@ -147,22 +150,21 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
             resume.mutate({ paused: false }, { onSuccess: (next) => toast(`${next.name} is answering again`) });
           }}
         >
-          Resume
-        </Button>
+           <T source={"Resume"} /></Button>
       </Notice>
     );
   else if (problem.kind === "not_added")
     shown = (
       <Notice
         ref={notice}
-        text={`${bot.name} tried to post in ${notAddedNames(problem.channels)} but isn't added there, so ${problem.failures === 1 ? "an event" : `${problem.failures} events`} failed in the last day. Add it to that channel, or ask camel-builder to post in one of its own channels.`}
+        text={translateMessage("{value1} tried to post in {value2} but isn't added there, so {value3} failed in the last day. Add it to that channel, or ask camel-builder to post in one of its own channels.", { value1: bot.name, value2: notAddedNames(problem.channels), value3: problem.failures === 1 ? "an event" : `${problem.failures} events` })}
       >
         {null}
       </Notice>
     );
   else
     shown = (
-      <Notice ref={notice} text={`${problem.app} isn't in ${problem.servers.map((server) => server.name).join(" or ")} yet, so it can't answer there.`}>
+      <Notice ref={notice} text={translateMessage("{value1} isn't in {value2} yet, so it can't answer there.", { value1: problem.app, value2: problem.servers.map((server) => server.name).join(" or ") })}>
         <AddToServers appId={bot.app!.id} servers={problem.servers} waiting={waiting} onWait={onWait} />
       </Notice>
     );
@@ -188,8 +190,9 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
  * counting toward the 5.
  */
 function DeletedNotice({ bot, appId, app, onRemoved, ref }: { bot: Bot; appId: string; app: string; onRemoved: () => void; ref: RefObject<HTMLDivElement | null> }) {
+  const { t: translateMessage } = useMessageTranslation();
   return (
-    <Notice ref={ref} text={`${app} was deleted on Discord, so ${bot.name} can't answer under it. Remove it here: ${bot.name} keeps its code and history, and the app no longer counts toward your 5.`}>
+    <Notice ref={ref} text={translateMessage("{value1} was deleted on Discord, so {value2} can't answer under it. Remove it here: {value3} keeps its code and history, and the app no longer counts toward your 5.", { value1: app, value2: bot.name, value3: bot.name })}>
       <RemoveApp bot={bot} appId={appId} app={app} onRemoved={onRemoved} />
     </Notice>
   );
@@ -208,6 +211,7 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
   label?: string;
   variant?: "blurple" | "grey";
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const client = useQueryClient();
   const [sure, setSure] = useState(false);
   const focus = useConfirmFocus();
@@ -223,8 +227,8 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
       const known = now === bot.name ? null : knownNameRefusal(bot.name);
       toast.success(
         known
-          ? `${app} is removed. ${bot.name} is ${known.is}, so on Camel's app your bot is now ${now}, and its command is /${now}. You can change it in Settings, and add it to Discord to use it again.`
-          : `${app} is removed. ${now} is on Camel's app now, in no server yet: add it to Discord to use it again.`,
+          ? translateText("{value1} is removed. {value2} is {value3}, so on Camel's app your bot is now {value4}, and its command is /{value5}. You can change it in Settings, and add it to Discord to use it again.", { value1: String(app), value2: String(bot.name), value3: String(known.is), value4: String(now), value5: String(now) })
+          : translateText("{value1} is removed. {value2} is on Camel's app now, in no server yet: add it to Discord to use it again.", { value1: String(app), value2: String(now) }),
       );
     },
   });
@@ -235,11 +239,9 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
       </Button>
     );
   return (
-    <div role="group" aria-label={`Remove ${app}?`} className="grid basis-full gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
+    <div role="group" aria-label={translateMessage("Remove {value1}?", { value1: app })} className="grid basis-full gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
       <p id={question}>
-        <strong className="text-dc-strong">Remove {app} from Camel?</strong> {bot.name} keeps its code and versions, and moves to Camel's app, in no server: add it to
-        Discord again, or switch it to another of your apps.
-      </p>
+        <strong className="text-dc-strong"><T source={"Remove"} /> {app}  <T source={"from Camel?"} /></strong> {bot.name}  <T source={"keeps its code and versions, and moves to Camel's app, in no server: add it to Discord again, or switch it to another of your apps."} /></p>
       {remove.isError ? (
         <p role="alert" className="text-[13px] text-dc-red-text">
           {errorText(remove.error)}
@@ -247,8 +249,7 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
       ) : null}
       <div className="flex flex-wrap gap-2">
         <Button variant="danger" className={small} disabled={remove.isPending} onClick={() => remove.mutate()}>
-          Remove it
-        </Button>
+           <T source={"Remove it"} /></Button>
         <Button
           ref={focus.safe}
           variant="text-link"
@@ -260,8 +261,7 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
             setSure(false);
           }}
         >
-          Keep it
-        </Button>
+           <T source={"Keep it"} /></Button>
       </div>
     </div>
   );
@@ -280,6 +280,8 @@ function TokenNotice({ bot, appId, app, open, onSaved, onRemoved, ref }: {
   onRemoved: () => void;
   ref: RefObject<HTMLDivElement | null>;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   // Refused soon after it was added: say why and how, with the field open, since that's the one thing to do.
   const soon = tokenResetSoon(app, bot.app?.tokenLastedMinutes);
   const [pasting, setPasting] = useState(open || !!soon);
@@ -289,19 +291,18 @@ function TokenNotice({ bot, appId, app, open, onSaved, onRemoved, ref }: {
     onSaved();
     setPasting(false);
     toast.success(
-      `${bot.status === "paused" ? `New token saved. ${bot.name} stays paused until you resume it.` : `New token saved. ${bot.name} is answering again.`} Keep it private: don't reset it again.`,
+      translateText("{value1} Keep it private: don't reset it again.", { value1: String((bot.status === "paused" ? translateText("New token saved. {value1} stays paused until you resume it.", { value1: String(bot.name) }) : translateText("New token saved. {value1} is answering again.", { value1: String(bot.name) }))) }),
     );
   };
   return (
     <Notice
       ref={ref}
-      text={`${soon ?? `${app} isn't answering because Discord stopped accepting its token, the key Discord gives you for your app. Paste a new one to fix it. It keeps its channels.`} Deleted the app on Discord? Remove it instead: ${bot.name} keeps its code and versions.`}
+      text={translateMessage("{value1} Deleted the app on Discord? Remove it instead: {value2} keeps its code and versions.", { value1: soon ?? `${app} isn't answering because Discord stopped accepting its token, the key Discord gives you for your app. Paste a new one to fix it. It keeps its channels.`, value2: bot.name })}
     >
       {soon ? (
         <Button asChild variant="grey" className={small}>
           <a href={`https://discord.com/developers/applications/${appId}/bot`} target="_blank" rel="noreferrer">
-            Open its Bot page
-            <ExternalLink aria-hidden className="size-3.5" />
+             <T source={"Open its Bot page"} /> <ExternalLink aria-hidden className="size-3.5" />
             <NewTab />
           </a>
         </Button>
@@ -310,10 +311,9 @@ function TokenNotice({ bot, appId, app, open, onSaved, onRemoved, ref }: {
         <TokenField className="basis-full" appId={appId} submitLabel="Save" autoFocus onToken={save} onCancel={() => setPasting(false)} />
       ) : (
         <Button variant="blurple" className={small} onClick={() => setPasting(true)}>
-          Paste a new token
-        </Button>
+           <T source={"Paste a new token"} /></Button>
       )}
-      <RemoveApp bot={bot} appId={appId} app={app} onRemoved={onRemoved} label="Remove app (keeps the bot)…" variant="grey" />
+      <RemoveApp bot={bot} appId={appId} app={app} onRemoved={onRemoved} label={t("Remove app (keeps the bot)…")} variant="grey" />
     </Notice>
   );
 }
@@ -336,7 +336,7 @@ function AddToServers({ appId, servers, waiting, onWait }: { appId: string; serv
     onWait(id);
   };
   return servers.map((server, index) => {
-    const label = servers.length > 1 ? `Add to ${server.name}` : "Add to server";
+    const label = servers.length > 1 ? translateText("Add to {value1}", { value1: String(server.name) }) : "Add to server";
     const href = links.data?.[index];
     if (waiting.includes(server.id))
       return (
@@ -354,12 +354,11 @@ function AddToServers({ appId, servers, waiting, onWait }: { appId: string; serv
             className="inline-flex items-center gap-1.5 outline-none"
           >
             <Loader2 aria-hidden className="size-3 animate-spin" />
-            Waiting for Discord{servers.length > 1 ? ` (${server.name})` : ""}…
+             <T source={"Waiting for Discord"} />{servers.length > 1 ? ` (${server.name})` : ""}…
           </span>
           {href ? (
             <a href={href} target="_blank" rel="noreferrer" onClick={() => onWait(server.id)} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-              Try again
-              <NewTab />
+               <T source={"Try again"} /> <NewTab />
             </a>
           ) : null}
         </span>
@@ -383,12 +382,12 @@ function AddToServers({ appId, servers, waiting, onWait }: { appId: string; serv
 
 /** Always shown, including beside unrelated bot problems; Resume only changes the named schedule. */
 function SchedulePauses({ bot }: { bot: Bot }) {
+  const { t: translateMessage } = useMessageTranslation();
   const resume = useUpdateBot(bot.id);
   return <>{bot.pausedSchedules?.map(schedule => <Notice key={schedule.name}
-    text={`Schedule “${schedule.name}” is paused after ${schedule.failures} failures in a day: ${schedule.reason}. Other features keep working. Ask camel-builder to fix it, or resume it.`}>
+    text={translateMessage("Schedule “{value1}” is paused after {value2} failures in a day: {value3}. Other features keep working. Ask camel-builder to fix it, or resume it.", { value1: schedule.name, value2: schedule.failures, value3: schedule.reason })}>
     <Button variant="blurple" className={small} disabled={resume.isPending}
       onClick={() => resume.mutate({ resumeSchedule: schedule.name }, { onSuccess: () => toast(`Schedule “${schedule.name}” resumed`), onError: error => toast.error(errorText(error)) })}>
-      Resume
-    </Button>
+       <T source={"Resume"} /></Button>
   </Notice>)}</>;
 }

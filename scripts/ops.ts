@@ -21,10 +21,15 @@
 //                                              unless we gave them their own) and today's spend; with <usd>, give them
 //                                              their own ($50 at most), from their bots' next AI call; default: everyone's.
 //                                              camelRun's count, their balance and ledger
+//   scripts/ops.ts plan-lots [--apply]          camelBot Plus months granted before credit lots: each one's leftover, to be
+//                                              marked a camelRun lot expiring at its period's end; each person's balance before
+//                                              and after (must be equal). Reads only, unless --apply (a write: Miguel's)
 //   scripts/ops.ts rewards [--days 30] [--user <id|name>]     earned credits, budget and waiting rewards
 //   scripts/ops.ts reward block <user> [reason...]            stop earning and paying (a write)
 //   scripts/ops.ts reward unblock <user>                      resume earning and paying (a write)
 //   scripts/ops.ts referrals [--days 30] [--user <id|name>]   referral grants, budget and review flags
+//   scripts/ops.ts creators                                creator applications, growth and AI cost
+//   scripts/ops.ts creator approve|decline|extend|remove|reject-video  operator decisions (writes)
 //   scripts/ops.ts reward code new <CODE> [--credits 50] [--uses 1000] [--days 14] [--note ...]
 //   scripts/ops.ts reward code list                         uses, expiry and disabled codes
 //   scripts/ops.ts reward code disable <CODE>                stop redemptions (a write)
@@ -59,6 +64,7 @@ import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "nod
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { healAttemptReport, healAttemptsReport, healReport } from "../src/ops/heal-report.ts";
+import { compactCreatorsReport } from "../src/ops/creators-report.ts";
 import { templateUpdatesReport } from "../src/ops/template-updates-report.ts";
 
 const TOKEN_FILE = join(homedir(), ".config", "camel-bots", "ops-token");
@@ -81,6 +87,7 @@ const fromDraft = flag("draft") !== undefined;
 const apply = flag("apply") !== undefined;
 const days = flag("days");
 const user = flag("user");
+const creatorCode = flag("code"), creatorReason = flag("reason");
 const codeCredits = flag("credits"), codeUses = flag("uses"), codeNote = flag("note");
 const attempts = flag("attempts") !== undefined;
 const show = flag("show");
@@ -282,6 +289,24 @@ const commands: Record<string, () => Promise<void> | void> = {
       for (const turn of body.turns) console.log(`\n--- ${turn.at}\n> ${turn.prompt ?? ""}\n${turn.reply ?? ""}`);
     }
   },
+  async creators() {
+    const result = await get("creators");
+    if (asJson) return void console.log(JSON.stringify(result, null, 2));
+    const compact = compactCreatorsReport(result);
+    kv(compact.summary); table("pending creator applications", compact.pending); table("creators", compact.creators); table("recent creator videos", compact.recent_videos);
+  },
+  async creator() {
+    const [action, user, ...extra] = rest;
+    if (!["approve", "decline", "remove", "extend", "reject-video"].includes(action) || !user
+      || (action === "extend" || action === "reject-video" ? extra.length !== 1 : action !== "remove" && extra.length > 0))
+      die("usage: scripts/ops.ts creator approve <user> [--code CODE] | decline <user> [--reason not_about_camelbot|not_found|other] | extend <user> <days> | remove <user> [reason...] | reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other]");
+    const result = await get("creators", { method: "POST", body: { action: action === "reject-video" ? "reject_video" : action, user, author: author(),
+      ...(creatorCode !== undefined ? { code: creatorCode } : {}),
+      ...(action === "extend" ? { days: Number(extra[0]) } : {}),
+      ...(action === "reject-video" ? { video: extra[0] } : {}),
+      ...(action === "remove" ? { reason: extra.join(" ") } : creatorReason !== undefined ? { reason: creatorReason } : {}) } });
+    return asJson ? console.log(JSON.stringify(result, null, 2)) : kv(result);
+  },
   async rewards() {
     const query = new URLSearchParams({ days: days ?? "30", ...(user ? { user } : {}) });
     const body = await get(`rewards?${query}`);
@@ -362,7 +387,9 @@ const commands: Record<string, () => Promise<void> | void> = {
     const dollars = (value: number | null) => value === null ? "-" : `$${value}`;
     kv({
       user: `${body.user.name} (${body.user.id})`,
-      "AI a day": `${dollars(body.dailyUsd)} for each bot (${body.ownUsd === null ? "everyone's" : `their own; everyone's is ${dollars(body.defaultUsd)}`})`,
+      // A creator's amount is raised above both while their limits run: not everyone's, and not their own.
+      "AI a day": `${dollars(body.dailyUsd)} for each bot (${body.ownUsd !== null && body.dailyUsd === body.ownUsd ? `their own; everyone's is ${dollars(body.defaultUsd)}`
+        : body.dailyUsd === body.defaultUsd ? "everyone's" : `a creator's; everyone's is ${dollars(body.defaultUsd)}`})`,
     });
     // The day is camelRun's (its end-user credits); this app's records when camelRun could not be read.
     if (body.credit) kv({ "camelRun credit": `balance $${body.credit.balanceUsd}, own allowance ${dollars(body.credit.ownUsd)} for each bot, day ${body.credit.day}` });
@@ -370,6 +397,17 @@ const commands: Record<string, () => Promise<void> | void> = {
     table(`bots: AI spent today (UTC${body.source === "camelRun" ? ", camelRun's count" : ""})`, body.bots.map((bot: any) => ({ bot: bot.name ?? bot.id, id: bot.id, spent: `$${bot.spentTodayUsd}` })));
     if (body.ledger?.length) table("camelRun ledger (latest)", body.ledger.map((entry: any) => ({ at: entry.at, kind: entry.kind, call: entry.call ?? "", bucket: entry.bucket ?? "", raw: `$${entry.rawUsd}`, allowance: `$${entry.allowanceUsd}`, paid: `$${entry.amountUsd}` })));
     if (usd !== undefined) console.log(`\nSet. Their bots' next AI calls use it, today's spend included. See it with: scripts/ops.ts budget ${body.user.id}`);
+  },
+  async "plan-lots"() {
+    const body = apply ? await get("plan-lots", { method: "POST", body: { author: author() } }) : await get("plan-lots");
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    console.log(body.apply ? "APPLIED (writes done):" : "DRY RUN (nothing written; --apply marks the lots):");
+    table("Plus months to mark as lots (credits)", body.rows.map((row: any) => ({
+      owner: row.owner, month: row.key, ends: row.periodEnd ?? "-", action: row.action, balance: row.balance, "lots before": row.lotsBefore,
+      "never expires before": row.neverBefore, lot: row.lot, "never expires after": row.neverAfter, "balance after": row.balanceAfter,
+      ...(body.apply ? { done: row.done ?? "-", "balance read": row.balanceRead ?? "-", error: row.error ?? "" } : {}), why: row.reason ?? "",
+    })));
+    console.log(body.rows.length ? (body.ok ? `\nEvery person's balance is unchanged (${body.rows.length} months).` : "\nNOT OK: a balance would change, a lot exceeds what never expires, or a mark failed: see the rows.") : "\nNo Plus months to mark.");
   },
   async inbox() {
     const body = await get("inbox");

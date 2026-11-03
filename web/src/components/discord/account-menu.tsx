@@ -1,7 +1,9 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { REFERRAL_COPY as referralCopy } from "@shared/referral-copy";
 import { referralNotice } from "@/lib/referral-notice";
 import { Link } from "@tanstack/react-router";
-import { ChartColumn, Coins, Gift, LifeBuoy, LogOut, Mail } from "lucide-react";
+import { ChartColumn, Coins, Gift, LifeBuoy, LogOut, Mail, ReceiptText } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Me } from "@/api";
@@ -13,6 +15,8 @@ import { creditsLine, planLine } from "@/lib/credits";
 import { CAMELAI_INVITE } from "@/lib/help";
 import { PRIVACY_URL, TERMS_URL } from "@/lib/legal";
 import { focusSignInNext } from "@/pages/discord/signed-out";
+
+import { T, useI18n } from "@/i18n";
 
 // "Your email": its code loads when it first opens.
 const EmailDialog = lazy(() => import("./email-dialog").then((module) => ({ default: module.EmailDialog })));
@@ -28,6 +32,8 @@ const initial = "text-[0.42em] font-bold text-white";
  * policy and terms (new tabs). It opens beside the rail, from the avatar up.
  */
 export function AccountMenu({ me }: { me: Me }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { locale } = useI18n();
   const signOut = useSignOut();
   const update = useUpdateMe();
   const notify = me.notifyOffline ?? true;
@@ -35,8 +41,8 @@ export function AccountMenu({ me }: { me: Me }) {
   const referrals = useReferrals(me.referrals === true).data;
   // Paid credits: what they hold (when it could be read) and their plan, then Buy credits.
   const credits = me.credits;
-  const held = credits ? creditsLine(credits) : null;
-  const plan = credits ? planLine(credits) : null;
+  const held = credits ? creditsLine(credits, locale) : null;
+  const plan = credits ? planLine(credits, locale) : null;
   // null until it first opens.
   const [email, setEmail] = useState<boolean | null>(null);
   const avatar = useRef<HTMLButtonElement>(null);
@@ -45,7 +51,7 @@ export function AccountMenu({ me }: { me: Me }) {
       <DropdownMenu>
         <DropdownMenuTrigger
           ref={avatar}
-          aria-label={`${me.name}: your account`}
+          aria-label={translateMessage("{value1}: your account", { value1: me.name })}
           className="rounded-full transition-shadow hover:ring-2 hover:ring-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:ring-2 data-[state=open]:ring-input"
         >
           <UserAvatar me={me} className="size-9 text-[36px]" initialClassName={initial} />
@@ -55,7 +61,7 @@ export function AccountMenu({ me }: { me: Me }) {
             <UserAvatar me={me} className="size-8 text-[32px]" initialClassName={initial} />
             <span className="grid min-w-0">
               <span className="truncate font-semibold text-dc-strong">{me.name}</span>
-              <span className="text-xs text-muted-foreground">Signed in with Discord</span>
+              <span className="text-xs text-muted-foreground"><T source={"Signed in with Discord"} /></span>
             </span>
           </DropdownMenuLabel>
           <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
@@ -69,8 +75,8 @@ export function AccountMenu({ me }: { me: Me }) {
               ) : null}
               <DropdownMenuItem onSelect={() => openPaywall("menu", avatar.current)} className="gap-2.5">
                 <Coins />
-                Buy credits
-              </DropdownMenuItem>
+                 <T source={"Buy credits"} /></DropdownMenuItem>
+              <DropdownMenuItem asChild className="gap-2.5"><Link to="/credits"><ReceiptText /><T source={"Credits and usage"} /></Link></DropdownMenuItem>
             </>
           ) : null}
           {referrals?.enabled || me.rewards ? <DropdownMenuItem asChild className="gap-2.5"><Link to="/free-credits"><Gift />{referralCopy.menu}</Link></DropdownMenuItem> : null}
@@ -80,10 +86,10 @@ export function AccountMenu({ me }: { me: Me }) {
             <Mail />
             {me.email ? (
               <span className="min-w-0">
-                Email · <span className="wrap-anywhere text-muted-foreground">{me.email.address}</span>
+                 <T source={"Email ·"} /> <span className="wrap-anywhere text-muted-foreground">{me.email.address}</span>
               </span>
             ) : (
-              "Add email"
+              translateMessage("Add email")
             )}
           </DropdownMenuItem>
           <DropdownMenuCheckboxItem
@@ -91,45 +97,43 @@ export function AccountMenu({ me }: { me: Me }) {
             disabled={update.isPending}
             // Stays open: what changed shows on the item.
             onSelect={(event) => event.preventDefault()}
-            onCheckedChange={(checked) => update.mutate({ notifyOffline: checked }, { onError: () => toast.error("Couldn't change that. Try again.") })}
+            onCheckedChange={(checked) => update.mutate({ notifyOffline: checked }, { onError: () => toast.error(translateText("Couldn't change that. Try again.")) })}
             className="items-start"
           >
             <span className="grid min-w-0">
-              <span>Tell me when a bot has a problem</span>
-              <span className="text-xs break-words text-muted-foreground">{me.email ? `A DM from camelBot, and an email to ${me.email.address}` : "A DM from camelBot"}</span>
+              <span><T source={"Tell me when a bot has a problem"} /></span>
+              <span className="text-xs break-words text-muted-foreground">{me.email ? translateMessage("A DM from camelBot, and an email to {value1}", { value1: me.email.address }) : translateMessage("A DM from camelBot")}</span>
             </span>
           </DropdownMenuCheckboxItem>
           <DropdownMenuCheckboxItem
             checked={tips}
             disabled={update.isPending}
             onSelect={(event) => event.preventDefault()}
-            onCheckedChange={(checked) => update.mutate({ notifyTips: checked }, { onError: () => toast.error("Couldn't change that. Try again.") })}
+            onCheckedChange={(checked) => update.mutate({ notifyTips: checked }, { onError: () => toast.error(translateText("Couldn't change that. Try again.")) })}
             className="items-start"
           >
             <span className="grid min-w-0">
-              <span>Tips for getting my bots used</span>
-              <span className="text-xs break-words text-muted-foreground">When a bot gets its first user, or nobody has used it yet</span>
+              <span><T source={"Tips for getting my bots used"} /></span>
+              <span className="text-xs break-words text-muted-foreground"><T source={"When a bot gets its first user, or nobody has used it yet"} /></span>
             </span>
           </DropdownMenuCheckboxItem>
           {referrals?.enabled ? <DropdownMenuCheckboxItem checked={me.notifyReferrals ?? true} disabled={update.isPending}
             onSelect={event => event.preventDefault()}
-            onCheckedChange={checked => update.mutate({ notifyReferrals: checked }, { onError: () => toast.error("Couldn't change that. Try again.") })}>
+            onCheckedChange={checked => update.mutate({ notifyReferrals: checked }, { onError: () => toast.error(translateText("Couldn't change that. Try again.")) })}>
             <span className="grid min-w-0"><span>{referralCopy.updates}</span><span className="text-xs break-words text-muted-foreground">{referralCopy.updatesHelp}</span></span>
           </DropdownMenuCheckboxItem> : null}
           <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
           <DropdownMenuItem asChild className="gap-2.5">
             <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer">
               <LifeBuoy />
-              Get help in our Discord
-            </a>
+               <T source={"Get help in our Discord"} /></a>
           </DropdownMenuItem>
           {/* The team's dashboard: only for the team (OPS_MCP_USERS), and nowhere else in the app. */}
           {me.ops ? (
             <DropdownMenuItem asChild className="gap-2.5">
               <Link to="/ops">
                 <ChartColumn />
-                Team dashboard
-              </Link>
+                 <T source={"Team dashboard"} /></Link>
             </DropdownMenuItem>
           ) : null}
           <DropdownMenuItem
@@ -141,19 +145,16 @@ export function AccountMenu({ me }: { me: Me }) {
             className="gap-2.5"
           >
             <LogOut />
-            Sign out
-          </DropdownMenuItem>
+             <T source={"Sign out"} /></DropdownMenuItem>
           <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
           <div className="flex gap-1 px-0.5">
             <DropdownMenuItem asChild className="px-1.5 py-1 text-xs text-muted-foreground">
               <a href={PRIVACY_URL} target="_blank" rel="noreferrer">
-                Privacy
-              </a>
+                 <T source={"Privacy"} /></a>
             </DropdownMenuItem>
             <DropdownMenuItem asChild className="px-1.5 py-1 text-xs text-muted-foreground">
               <a href={TERMS_URL} target="_blank" rel="noreferrer">
-                Terms
-              </a>
+                 <T source={"Terms"} /></a>
             </DropdownMenuItem>
           </div>
         </DropdownMenuContent>

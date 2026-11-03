@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { Check, Plus } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -7,6 +8,8 @@ import { MAX_ASK } from "@/lib/kickoff";
 import { addedIds, toggleAddOn, type StartScreen } from "@/lib/start-screens";
 import { cn } from "@/lib/utils";
 import { FieldLabel, StepHead } from "./step-head";
+
+import { T } from "@/i18n";
 
 /**
  * A chip, ideas' and add-ons' alike, sized like Discord's small buttons: 32 px tall (36 px on phones, where an invisible
@@ -70,7 +73,7 @@ export function DescribeStep({ screen, words, onWords, onIdea, onNext }: {
     if (!element) return;
     const next = withSpoken(element.value, element.selectionEnd, text, MAX_ASK);
     onWords(next.text);
-    if (next.cut) toast.error("That was too long, so some of it was left out.");
+    if (next.cut) toast.error(translateText("That was too long, so some of it was left out."));
     requestAnimationFrame(() => {
       element.focus();
       element.setSelectionRange(next.caret, next.caret);
@@ -136,9 +139,8 @@ export function DescribeStep({ screen, words, onWords, onIdea, onNext }: {
                 {idea.newUntil && now < idea.newUntil ? (
                   <>
                     <span aria-hidden className="rounded-full bg-brand px-1.5 text-[10px] leading-4 font-bold tracking-wide text-brand-foreground uppercase">
-                      New
-                    </span>
-                    <span className="sr-only"> (new)</span>
+                       <T source={"New"} /></span>
+                    <span className="sr-only">  <T source={"(new)"} /></span>
                   </>
                 ) : null}
               </button>

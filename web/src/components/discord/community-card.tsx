@@ -9,6 +9,8 @@ import { communityCardOn } from "@/lib/community-card";
 import { CAMELAI_INVITE } from "@/lib/help";
 import { CamelMark } from "./camel-mark";
 
+import {T, useI18n} from "@/i18n";
+
 /**
  * The camelAI community card (lib/community-card.ts), on the page of someone's first bot to go live: an invite to the
  * camelAI Discord, as InviteCard looks, in the page with the other notices (never over the bot's controls). Join opens
@@ -22,6 +24,7 @@ import { CamelMark } from "./camel-mark";
 let closedHere = false;
 
 export function CommunityCard({ bot }: { bot: Bot }) {
+  const { t } = useI18n();
   const id = useId();
   const client = useQueryClient();
   const me = useMe().data;
@@ -61,18 +64,15 @@ export function CommunityCard({ bot }: { bot: Bot }) {
       </span>
       <div className="grid min-w-[150px] flex-1 gap-0.5 max-sm:pr-6">
         <h3 id={id} className="text-[15px] font-semibold text-dc-strong">
-          Your bot is live 🎉
-        </h3>
+           <T source={"Your bot is live 🎉"} /></h3>
         <p className="text-[13px] text-muted-foreground">
-          Show it off in <span className="rounded-[3px] bg-brand/18 px-0.5 font-medium text-dc-blurple-text">#showcase</span>, get help, and swap ideas with other builders on the camelAI Discord.
-        </p>
+           <T source={"Show it off in"} /> <span className="rounded-[3px] bg-brand/18 px-0.5 font-medium text-dc-blurple-text"><T source={"#showcase"} /></span><T source={", get help, and swap ideas with other builders on the camelAI Discord."} /></p>
       </div>
       <Button asChild variant="green" size="sm" className="px-3.5 max-sm:w-full">
         <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer" onClick={() => close("join_clicked")}>
-          Join the camelAI Discord
-        </a>
+           <T source={"Join the camelAI Discord"} /></a>
       </Button>
-      <Button variant="ghost" size="icon-xs" aria-label="Dismiss" title="Dismiss" className="absolute top-2 right-2 text-muted-foreground hover:text-dc-strong" onClick={() => close("dismissed")}>
+      <Button variant="ghost" size="icon-xs" aria-label={t("Dismiss")} title={t("Dismiss")} className="absolute top-2 right-2 text-muted-foreground hover:text-dc-strong" onClick={() => close("dismissed")}>
         <X />
       </Button>
     </section>

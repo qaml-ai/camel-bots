@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { ImagePlus } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { errorText } from "@/api/queries";
@@ -5,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { freePictures, PICTURE_PALETTE, pictureKey, type EmojiPicture } from "@/lib/create-flow";
 import { profileImage } from "@/lib/look";
 import { cn } from "@/lib/utils";
+
+import {T, useI18n} from "@/i18n";
 
 /** How many emoji show before "More emoji". */
 const QUICK = 8;
@@ -33,6 +36,8 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
   /** Your other bots' pictures (`pictureKey`s). */
   used: readonly string[];
 }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const id = useId();
   const file = useRef<HTMLInputElement>(null);
   const [more, setMore] = useState(false);
@@ -50,8 +55,7 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
           <>
             <Button variant="grey" className="h-10 gap-1.5 rounded-full px-4 text-[13px]" onClick={() => file.current?.click()}>
               <ImagePlus className="size-4" />
-              Upload a picture
-            </Button>
+               <T source={"Upload a picture"} /></Button>
             <input
               ref={file}
               type="file"
@@ -77,23 +81,23 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
         <div role="radiogroup" aria-label={label} className="flex flex-wrap items-center gap-2">
           {current ? (
             <label className="relative">
-              <input type="radio" name={id} className="peer sr-only" aria-label="Its picture in Discord now" checked={!value && !upload} onChange={() => onCurrent?.()} />
+              <input type="radio" name={id} className="peer sr-only" aria-label={t("Its picture in Discord now")} checked={!value && !upload} onChange={() => onCurrent?.()} />
               <span aria-hidden className={option}>
-                <img src={current} alt="" className="size-full object-cover" />
+                <img src={current} alt={t("")} className="size-full object-cover" />
               </span>
             </label>
           ) : null}
           {upload ? (
             <label className="relative">
-              <input type="radio" name={id} className="peer sr-only" aria-label="The picture you uploaded" checked={!value} readOnly />
+              <input type="radio" name={id} className="peer sr-only" aria-label={t("The picture you uploaded")} checked={!value} readOnly />
               <span aria-hidden className={option}>
-                <img src={upload} alt="" className="size-full object-cover" />
+                <img src={upload} alt={t("")} className="size-full object-cover" />
               </span>
             </label>
           ) : null}
           {shown.map((choice) => (
             <label key={choice.emoji} className="relative">
-              <input type="radio" name={id} className="peer sr-only" aria-label={`Picture ${choice.emoji}`} checked={value?.emoji === choice.emoji} onChange={() => onEmoji(choice)} />
+              <input type="radio" name={id} className="peer sr-only" aria-label={translateMessage("Picture {value1}", { value1: choice.emoji })} checked={value?.emoji === choice.emoji} onChange={() => onEmoji(choice)} />
               <span aria-hidden className={option} style={{ background: choice.color }}>
                 {choice.emoji}
               </span>
@@ -102,7 +106,7 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
         </div>
         {all.length > room ? (
           <Button variant="ghost" aria-expanded={more} className="h-10 rounded-full px-3 text-[13px] text-muted-foreground hover:text-dc-strong" onClick={() => setMore(!more)}>
-            {more ? "Fewer emoji" : "More emoji"}
+            {more ? translateMessage("Fewer emoji") : translateMessage("More emoji")}
           </Button>
         ) : null}
       </div>
@@ -111,18 +115,17 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
         {value ? (
           <>
             <span id={`${id}-background`} className="mr-1 text-[13px] text-muted-foreground">
-              Background
-            </span>
+               <T source={"Background"} /></span>
             <div role="radiogroup" aria-labelledby={`${id}-background`} className="flex flex-wrap items-center gap-2">
               {PICTURE_PALETTE.map(({ color, name }) => {
                 const taken = color !== value.color && used.includes(pictureKey(value.emoji, color));
                 return (
-                  <label key={color} className="relative" title={taken ? "Another of your bots has this picture" : name}>
+                  <label key={color} className="relative" title={taken ? translateMessage("Another of your bots has this picture") : name}>
                     <input
                       type="radio"
                       name={`${id}-color`}
                       className="peer sr-only"
-                      aria-label={taken ? `${name}: another of your bots has this picture` : name}
+                      aria-label={taken ? translateMessage("{value1}: another of your bots has this picture", { value1: name }) : name}
                       checked={value.color === color}
                       disabled={taken}
                       onChange={() => onEmoji({ emoji: value.emoji, color })}
@@ -142,7 +145,7 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
             </div>
           </>
         ) : (
-          <span className="text-[13px] text-muted-foreground">Pick an emoji to use it instead.</span>
+          <span className="text-[13px] text-muted-foreground"><T source={"Pick an emoji to use it instead."} /></span>
         )}
       </div>
       <p role="alert" className={cn("text-[13px] text-dc-red-text empty:hidden")}>

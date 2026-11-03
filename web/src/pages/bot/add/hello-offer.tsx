@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, ExternalLink } from "lucide-react";
@@ -7,6 +8,8 @@ import { errorText, keys, useHello } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { HELLO_ASK } from "@shared/hello";
 import { buildInChat } from "@/pages/discord/chat/chat-store";
+
+import { T } from "@/i18n";
 
 /**
  * A bot's hello at its first go-live (src/api/first-users.ts), on the "added to Discord" screen: the bot offers to say
@@ -21,6 +24,7 @@ export function HelloOffer({ bot, onLeave }: { bot: Bot; onLeave: () => void }) 
 }
 
 function Offer({ bot, offer, onLeave }: { bot: Bot; offer: HelloDraft; onLeave: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const id = useId();
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -62,13 +66,12 @@ function Offer({ bot, offer, onLeave }: { bot: Bot; offer: HelloDraft; onLeave: 
       <p role="status" className="mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
         <Check aria-hidden className="size-4 text-dc-green-text" />
         {done === "copied" ? (
-          `Copied. Paste it in #${offer.channel.name}.`
+          translateMessage("Copied. Paste it in #{value1}.", { value1: offer.channel.name })
         ) : (
           <>
-            {`${bot.name} said hi in #${offer.channel.name}.`}
+            {translateMessage("{value1} said hi in #{value2}.", { value1: bot.name, value2: offer.channel.name })}
             <a href={done.posted} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-dc-link hover:underline">
-              See it in Discord
-              <ExternalLink aria-hidden className="size-3.5" />
+               <T source={"See it in Discord"} /> <ExternalLink aria-hidden className="size-3.5" />
             </a>
           </>
         )}
@@ -78,16 +81,13 @@ function Offer({ bot, offer, onLeave }: { bot: Bot; offer: HelloDraft; onLeave: 
     <section aria-labelledby={id} className="mt-4 grid gap-3 rounded-xl border bg-muted/50 p-4 text-left text-sm">
       <div className="grid gap-1">
         <h3 id={id} className="font-semibold text-dc-strong">
-          Want {bot.name} to say hi so your group knows it's there?
-        </h3>
+           <T source={"Want"} /> {bot.name}  <T source={"to say hi so your group knows it's there?"} /></h3>
         <p className="text-muted-foreground">
-          It would post this in #{offer.channel.name}.{" "}
+           <T source={"It would post this in #"} />{offer.channel.name}.{" "}
           {/* A link in a sentence has no room for a ring: focus underlines it (docs/discord-ui.md). */}
           <Button variant="link" className="h-auto p-0 align-baseline text-sm text-dc-link focus-visible:underline focus-visible:outline-none" onClick={ask}>
-            Ask camel-builder
-          </Button>{" "}
-          to change the words or the channel.
-        </p>
+             <T source={"Ask camel-builder"} /></Button>{" "}
+           <T source={"to change the words or the channel."} /></p>
       </div>
       <blockquote className="border-l-4 border-dc-faint py-0.5 pl-3 whitespace-pre-wrap text-dc-text">{offer.text}</blockquote>
       {post.error ? (
@@ -97,14 +97,13 @@ function Offer({ bot, offer, onLeave }: { bot: Bot; offer: HelloDraft; onLeave: 
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="green" size="sm" className="px-3.5" disabled={post.isPending} onClick={() => post.mutate()}>
-          {post.isPending ? "Posting…" : "Post it"}
+          {post.isPending ? translateMessage("Posting…") : translateMessage("Post it")}
         </Button>
         <Button variant="grey" size="sm" className="px-3.5" disabled={post.isPending} onClick={copy}>
-          {copyFailed ? "Select it and copy" : "Copy it"}
+          {copyFailed ? translateMessage("Select it and copy") : translateMessage("Copy it")}
         </Button>
         <Button variant="grey" size="sm" className="px-3.5" disabled={post.isPending} onClick={notNow}>
-          Not now
-        </Button>
+           <T source={"Not now"} /></Button>
       </div>
     </section>
   );

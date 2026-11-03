@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
 import { Check, Info, Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
@@ -32,6 +33,8 @@ import { SwitchAppDialog } from "./switch-app";
 import { useAppServers } from "./use-app-servers";
 import { VersionsPanel } from "./versions";
 
+import {T, useI18n} from "@/i18n";
+
 type Section = "activity" | "versions" | "channels" | "settings";
 
 /**
@@ -40,6 +43,7 @@ type Section = "activity" | "versions" | "channels" | "settings";
  * Activity, Versions, Channels and Settings.
  */
 export function DiscordBotPage({ botId }: { botId: string }) {
+  const { t: translateMessage } = useMessageTranslation();
   const bot = useBot(botId);
   const navigate = useNavigate();
   if (bot.isError) {
@@ -47,9 +51,9 @@ export function DiscordBotPage({ botId }: { botId: string }) {
     return (
       <div className="grid min-h-dvh place-items-center p-6 text-center">
         <div>
-          <h1 className="text-lg font-semibold text-dc-strong">{missing ? "This bot isn't here anymore" : "We couldn't load this bot"}</h1>
+          <h1 className="text-lg font-semibold text-dc-strong">{missing ? translateMessage("This bot isn't here anymore") : translateMessage("We couldn't load this bot")}</h1>
           <Button className="mt-4" variant="grey" size="sm" onClick={() => (missing ? navigate({ to: "/" }) : bot.refetch())}>
-            {missing ? "Back to camel-builder" : "Try again"}
+            {missing ? translateMessage("Back to camel-builder") : translateMessage("Try again")}
           </Button>
         </div>
       </div>
@@ -72,6 +76,8 @@ export function DiscordBotPage({ botId }: { botId: string }) {
 }
 
 function Page({ bot }: { bot: Bot }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t, locale } = useI18n();
   useLive(bot.id);
   const search = useSearch({ from: "/bots/$botId" });
   const navigate = useNavigate({ from: "/bots/$botId" });
@@ -126,7 +132,7 @@ function Page({ bot }: { bot: Bot }) {
                 {status.text}
               </span>
               {status.changes ? <span className="rounded-full bg-brand/18 px-2 py-px text-xs font-semibold whitespace-nowrap text-dc-blurple-text">{status.changes}</span> : null}
-              {bot.lastActivityAt ? <span className="whitespace-nowrap">Last used {ago(bot.lastActivityAt)}</span> : null}
+              {bot.lastActivityAt ? <span className="whitespace-nowrap"><T source={"Last used"} /> {ago(bot.lastActivityAt, Date.now(), locale)}</span> : null}
             </p>
             {bot.description ? <p className="text-sm text-muted-foreground">{bot.description}</p> : null}
           </div>
@@ -135,8 +141,8 @@ function Page({ bot }: { bot: Bot }) {
               variant="grey"
               size="sm"
               className="px-3.5"
-              title="Opens the chat with camel-builder"
-              aria-label={`Build ${bot.name} in the chat`}
+              title={t("Opens the chat with camel-builder")}
+              aria-label={translateMessage("Build {value1} in the chat", { value1: bot.name })}
               // The chat, with "@mochi " in its message box and mochi's test channel beside it.
               onClick={() => {
                 buildInChat({ id: bot.id, name: bot.name });
@@ -144,8 +150,7 @@ function Page({ bot }: { bot: Bot }) {
               }}
             >
               <MessageSquare />
-              Build
-            </Button>
+               <T source={"Build"} /></Button>
           </div>
         </div>
         <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} openToken={search.fix === "token"} settingsOpen={shown === "settings"} />
@@ -162,19 +167,19 @@ function Page({ bot }: { bot: Bot }) {
         {bot.lastActivityAt ? (
           <div className="grid gap-3 md:grid-cols-3">
             <div className="grid gap-0.5 rounded-xl border bg-card px-4 py-3">
-              <span className="text-xs text-muted-foreground">Last 24 hours</span>
+              <span className="text-xs text-muted-foreground"><T source={"Last 24 hours"} /></span>
               <b className="text-lg font-bold text-dc-strong">
-                {uses} {uses === 1 ? "use" : "uses"}
+                {uses} {uses === 1 ? translateMessage("use") : translateMessage("uses")}
               </b>
             </div>
           </div>
         ) : null}
         <Tabs value={shown} onValueChange={(value) => setSection(value as Section)} className="gap-4">
-          <TabsList variant="underline" aria-label={`${bot.name}'s sections`} className="max-md:gap-0">
+          <TabsList variant="underline" aria-label={translateMessage("{value1}'s sections", { value1: bot.name })} className="max-md:gap-0">
             {/* On a phone the tabs share the width with no gap, so the focus ring keeps to its tab. */}
             {sections.map(([id, label]) => (
               <TabsTrigger key={id} value={id} className="max-md:flex-auto! max-md:before:inset-x-0!">
-                {label}
+                {t(label)}
               </TabsTrigger>
             ))}
           </TabsList>
@@ -230,6 +235,7 @@ function Page({ bot }: { bot: Bot }) {
  * unless its app has a client secret (we need it for that screen's code grant).
  */
 function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const pending = usePending(bot);
   const release = useRelease(bot);
   const commands = useCheck(bot.id).data?.manifest?.commands?.length ?? 0;
@@ -239,8 +245,8 @@ function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
   const add = (
     <Button variant="blurple" size="sm" className="px-3.5" disabled={!ready || go.isPending} onClick={start}>
       {go.isPending ? <Loader2 className="animate-spin" /> : <Plug />}
-      <span className="max-sm:hidden">Add to Discord</span>
-      <span className="sm:hidden">Add</span>
+      <span className="max-sm:hidden"><T source={"Add to Discord"} /></span>
+      <span className="sm:hidden"><T source={"Add"} /></span>
     </Button>
   );
   return (
@@ -250,20 +256,20 @@ function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
           <TooltipTrigger asChild>
             <span tabIndex={0} className="rounded-md">{add}</span>
           </TooltipTrigger>
-          <TooltipContent>Ready to add once camel-builder gives it a command</TooltipContent>
+          <TooltipContent><T source={"Ready to add once camel-builder gives it a command"} /></TooltipContent>
         </Tooltip>
       )}
       {bot.releasedVersion !== null && pending ? (
         <Button variant="green" size="sm" className="px-3.5" disabled={release.isPending} onClick={() => release.mutate({})}>
           <Rocket />
-          <span className="max-sm:hidden">Publish changes</span>
-          <span className="sm:hidden">Publish</span>
-          <span className="rounded-full bg-white/20 px-1.5 text-xs tabular-nums" aria-label={`${pending} unpublished ${pending === 1 ? "change" : "changes"}`}>{pending}</span>
+          <span className="max-sm:hidden"><T source={"Publish changes"} /></span>
+          <span className="sm:hidden"><T source={"Publish"} /></span>
+          <span className="rounded-full bg-white/20 px-1.5 text-xs tabular-nums" aria-label={translateMessage("{value1} unpublished {value2}", { value1: pending, value2: pending === 1 ? "change" : "changes" })}>{pending}</span>
         </Button>
       ) : inDiscord ? (
         <Button variant="grey" size="sm" className="px-3.5" disabled>
           <Check className="text-success" />
-          <span className="max-sm:hidden">Up to date</span>
+          <span className="max-sm:hidden"><T source={"Up to date"} /></span>
         </Button>
       ) : null}
     </div>
@@ -291,6 +297,7 @@ function useAddToDiscord(bot: Bot, onPick: () => void) {
  * turned off or not connected, paused): that notice outranks this one.
  */
 function NotInDiscord({ bot, onPick }: { bot: Bot; onPick: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
   const { go, start } = useAddToDiscord(bot, onPick);
   if (bot.releasedVersion === null || bot.bindings.length > 0 || botProblem(bot) || (bot.app && bot.app.status !== "ready")) return null;
   return (
@@ -298,13 +305,12 @@ function NotInDiscord({ bot, onPick }: { bot: Bot; onPick: () => void }) {
       <Info aria-hidden className="size-[18px] shrink-0 text-dc-blurple-text" />
       <p className="min-w-[200px] flex-1">
         {chatsInDms(bot)
-          ? `${bot.name} is published. You can talk to it in your Discord DMs with camelBot. It isn't in a server channel yet, so nobody in a server can use it. Add it to a server and pick its channel.`
-          : `${bot.name} is published, but it isn't in a Discord channel yet, so nobody can use it: a bot only answers in the channels it's added to. Add it to a server and pick its channel.`}
+          ? translateMessage("{value1} is published. You can talk to it in your Discord DMs with camelBot. It isn't in a server channel yet, so nobody in a server can use it. Add it to a server and pick its channel.", { value1: bot.name })
+          : translateMessage("{value1} is published, but it isn't in a Discord channel yet, so nobody can use it: a bot only answers in the channels it's added to. Add it to a server and pick its channel.", { value1: bot.name })}
       </p>
       <Button variant="blurple" size="sm" className="h-7 gap-1.5 px-2.5 text-[13px]" disabled={go.isPending} onClick={start}>
         {go.isPending ? <Loader2 className="animate-spin" /> : <Plug />}
-        Add to Discord
-      </Button>
+         <T source={"Add to Discord"} /></Button>
     </div>
   );
 }
@@ -323,12 +329,10 @@ function PickChannels({ bot, onPick }: { bot: Bot; onPick: (guildId: string) => 
         <div key={binding.guildId} role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-brand/35 bg-brand/12 px-4 py-3 text-sm text-foreground">
           <Info aria-hidden className="size-[18px] shrink-0 text-dc-blurple-text" />
           <p className="min-w-[200px] flex-1">
-            {bot.name} went into {binding.guildName} as a voice bot, reading no channel. It reads messages now, but gets none there until you pick its channels.
-          </p>
+            {bot.name}  <T source={"went into"} /> {binding.guildName}  <T source={"as a voice bot, reading no channel. It reads messages now, but gets none there until you pick its channels."} /></p>
           <Button variant="blurple" size="sm" className="h-7 gap-1.5 px-2.5 text-[13px]" onClick={() => onPick(binding.guildId)}>
             <Plug />
-            Pick channels
-          </Button>
+             <T source={"Pick channels"} /></Button>
         </div>
       ))}
     </>

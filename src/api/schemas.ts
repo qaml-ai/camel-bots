@@ -1,3 +1,4 @@
+import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, DECLINE_REASONS, VIDEO_REASONS } from "../shared/creators.ts";
 import { z } from "zod";
 import { CREDIT_PRODUCTS, PAYWALL_ACTIONS, PAYWALL_TRIGGERS } from "../shared/paywall.ts";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
@@ -27,6 +28,8 @@ export const ApiErrorBody = z.object({
 }).meta({ id: "Error" });
 
 const EmailSource = z.enum(["discord", "added"]);
+const PREFERRED_LOCALES = ["en", "es", "pt-BR", "fr", "de", "ja", "hi"] as const;
+const PreferredLocale = z.enum(PREFERRED_LOCALES);
 /** The effective email and where it came from (src/api/contact-email.ts): Me sends them as `email` and `emailSource`. */
 export const MeEmail = z.object({ address: z.string(), source: EmailSource });
 export const Me = z.object({
@@ -36,6 +39,8 @@ export const Me = z.object({
   emailSource: EmailSource.nullable().optional().describe("Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's"),
   notifyOffline: z.boolean().describe("Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only"),
   notifyReferrals: z.boolean().describe("Whether they get a DM when they earn free credits (\"Free credit updates\")"),
+  preferredLocale: PreferredLocale.nullable().optional().describe("The language they chose for the web app; null when they have not chosen one. Independent of Discord's locale"),
+  creator: z.enum(["offer", "pending", "approved", "ended", "declined", "removed"]).optional().describe("Creator program state; absent when locked or uncovered"),
   rewards: z.boolean().optional().describe("Whether earned credits are open to them (CREDIT_REWARDS covers them)"),
   referrals: z.boolean().optional().describe("Whether referrals are open to them (REFERRALS covers them): the account menu shows Invite friends and asks GET /api/referrals only then"),
   notifyTips: z.boolean().describe("Whether they get tips for getting their bots used (\"Tips for getting my bots used\", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off"),
@@ -46,7 +51,7 @@ export const Me = z.object({
     botId: z.string().describe("Their first live bot: the card is on its page"),
     bucket: z.enum(["shown", "holdout"]).describe("shown: the card shows; holdout: it never does (the A/B test's other half)"),
   }).nullable().describe(`The camelAI community card (src/api/community-card.ts): for ${COMMUNITY_CARD_DAYS} days after their first bot went live (its first version), until they join or dismiss it; null: none`),
-  announcements: z.array(z.enum(ANNOUNCEMENTS)).describe("The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"),
+  announcements: z.array(z.enum(ANNOUNCEMENTS)).describe("The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"),
   credits: z.object({
     balance: z.number().int().nullable().describe("Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down)"),
     plan: z.object({
@@ -69,7 +74,7 @@ export const OpsRows = z.object({
   signins: z.array(z.record(z.string(), z.unknown())).optional().describe("after_signin only: every sign-in with Discord in those days outside the team, by the kinds of browser it started and finished in: completed, other_browser, confirmed and held"),
   connects: z.array(z.record(z.string(), z.unknown())).optional().describe("after_signin only: MCP clients connecting (the OAuth server's steps, counted hourly on each node: mcp_oauth), by UTC day, client (chatgpt, codex, mcp or unknown), step (mcp_401, metadata, register, authorize, consent, token) and outcome: count, over the last days whole UTC days (today's so far included)"),
 }).meta({ id: "OpsRows" });
-export const UpdateMe = z.object({ notifyOffline: z.boolean().optional(), notifyTips: z.boolean().optional(), notifyReferrals: z.boolean().optional() }).meta({ id: "UpdateMe" });
+export const UpdateMe = z.object({ notifyOffline: z.boolean().optional(), notifyTips: z.boolean().optional(), notifyReferrals: z.boolean().optional(), preferredLocale: PreferredLocale.optional() }).meta({ id: "UpdateMe" });
 export const AgreeToTerms = z.object({
   version: z.string().max(40).describe("The Terms' version the dialog showed (their date, 2026-10-21): only the current one is taken"),
 }).meta({ id: "AgreeToTerms" });
@@ -277,6 +282,14 @@ export const IdeaStarted = z.object({
   bot: Bot,
   created: z.boolean().describe("This call made the bot (false: an earlier call did, and this is that bot)"),
 }).meta({ id: "IdeaStarted" });
+export const TemplateStart = z.object({
+  slug: z.string(), picks: z.array(z.string()), arm: z.enum(["template", "control"]), botId: z.string().nullable(),
+}).meta({ id: "TemplateStart" });
+export const StartTemplate = StartIdea.extend({
+  pickedMessage: z.string().trim().min(1).max(4_000).optional().describe("The known picked add-ons' sentences, one per line, resolved by the web's start screen"),
+}).meta({ id: "StartTemplate" });
+export const TemplateStarted = IdeaStarted.extend({ templated: z.boolean() }).meta({ id: "TemplateStarted" });
+export const PendingTemplateStart = z.object({ id: z.string(), bot: z.string(), slug: z.string(), picks: z.array(z.string()) }).meta({ id: "PendingTemplateStart" });
 export const UpdateBot = z.object({
   name: botName.optional().describe("Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app)"), description: z.string().trim().min(1).max(100).optional(),
   avatarEmoji: z.string().min(1).max(16).optional(), paused: z.boolean().optional(),
@@ -523,6 +536,7 @@ export const TeamMessage = z.object({
 }).meta({ id: "TeamMessage" });
 
 export const BuilderState = z.object({
+  templateStart: PendingTemplateStart.nullable(),
   endpoint: z.string().describe("The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"),
   agentId: z.string().nullable().describe("The user's camel-builder agent; null until the chat first opens"),
   openBot: z.string().nullable().describe("The bot whose draft camel-builder has open, if any"),
@@ -671,7 +685,7 @@ export const TokenAdded = z.object({
 
 export const Ok = z.object({ ok: z.literal(true) }).meta({ id: "Ok" });
 
-export const ReferralInvite = z.object({ referrer: z.object({ name: z.string() }), rewards: z.boolean() }).meta({ id: "ReferralInvite" });
+export const ReferralInvite = z.object({ referrer: z.object({ name: z.string() }), rewards: z.boolean(), creator: z.boolean() }).meta({ id: "ReferralInvite" });
 export const Referrals = z.object({
   enabled: z.boolean(), eligible: z.boolean(), link: z.string().nullable(), waiting: z.number().int(), thisMonth: z.number().int(),
   cap: z.literal(10), totalCredits: z.number().int(), resetsOn: z.string(), notifyReferrals: z.boolean(),
@@ -690,5 +704,54 @@ export const Rewards = z.object({
   codes: z.object({ earnedCredits: z.number().int() }),
 }).meta({ id: "Rewards" });
 
+/**
+ * A person's credit ledger (GET /api/credits, src/app/credit-ledger.ts), read from camelRun: credits throughout (paid as
+ * charged, free at the same rate). `lots`/`expiring` are null on a camelRun without lots; `today`/`spend` null when it
+ * couldn't be read just now.
+ */
+export const CreditLedger = z.object({
+  balance: z.number().int().nullable(),
+  lots: z.array(z.object({ credits: z.number().int(), expiresAt: z.string().nullable(), plan: z.boolean() })).nullable(),
+  expiring: z.object({ credits: z.number().int(), at: z.string() }).nullable(),
+  pools: z.array(z.object({ id: z.string(), kind: z.enum(["builder", "bot"]), name: z.string(), deleted: z.boolean() })),
+  today: z.object({
+    day: z.string(), resetsAt: z.string(),
+    pools: z.array(z.object({
+      pool: z.string(), freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number(), paidCredits: z.number(),
+      decide: z.object({ freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number() }).nullable(),
+    })),
+  }).nullable(),
+  spend: z.object({
+    range: z.enum(["day", "week"]), from: z.string(), to: z.string(), truncated: z.boolean(),
+    rows: z.array(z.object({ at: z.string(), pool: z.string(), resource: z.enum(["agent", "ai", "images", "voice", "decide", "builder", "other"]), credits: z.number() })),
+  }).nullable(),
+  days: z.array(z.object({ day: z.string(), pool: z.string(), freeCredits: z.number(), paidCredits: z.number() })),
+  history: z.object({
+    rows: z.array(z.object({ id: z.string(), at: z.string(), kind: z.enum(["purchase", "plan", "expiry", "refund", "reward", "referral", "spend", "writeoff", "adjustment", "grant"]), credits: z.number(), label: z.string().nullable() })),
+    next: z.number().int().nullable(),
+  }),
+}).meta({ id: "CreditLedger" });
+
 export const RedeemCode = z.object({ code: z.string() }).meta({ id: "RedeemCode" });
 export const RedeemedCode = z.object({ credits: z.number().int(), waiting: z.boolean() }).meta({ id: "RedeemedCode" });
+
+export const CreatorMe = z.object({
+  enabled: z.boolean(), status: z.enum(CREATOR_STATUSES), activeDays: z.number().int(), needDays: z.number().int(), live: z.boolean(),
+  code: z.string().nullable(), link: z.string().nullable(), socialUrl: z.string().nullable(), videoUrl: z.string().nullable(),
+  appliedAt: z.string().nullable(), activeUntil: z.string().nullable(), declineReason: z.enum(DECLINE_REASONS).nullable(), suggestedCode: z.string().nullable(),
+  profiles: z.array(z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() })),
+  videos: z.array(z.object({ id: z.string(), url: z.string(), addedAt: z.string(), rejected: z.boolean(), reason: z.enum(VIDEO_REASONS).nullable(),
+    author: z.string().nullable(), authorCheck: z.enum(VIDEO_AUTHOR_CHECKS) })),
+  stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), dailyCredits: z.number().int(),
+}).meta({ id: "CreatorMe" });
+export const CreatorCodeCheck = z.object({
+  code: z.string(), available: z.boolean(), reason: z.enum(["bad_code", "taken"]).nullable(), suggestion: z.string().nullable(),
+}).meta({ id: "CreatorCodeCheck" });
+export const ApplyCreator = z.object({
+  profiles: z.array(z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string().max(300) })).max(10).optional(),
+  socialUrl: z.string().optional(), videoUrl: z.string(), code: z.string(), disclosure: z.boolean(),
+}).refine(input => input.profiles !== undefined || input.socialUrl !== undefined, { message: "Add 1 to 3 profiles." }).meta({ id: "ApplyCreator" });
+export const AddCreatorVideo = z.object({ url: z.string() }).meta({ id: "AddCreatorVideo" });
+export const OpsCreator = z.object({ action: z.enum(["approve", "decline", "remove", "extend", "reject_video"]), code: z.string().optional(), video: z.string().optional(),
+  reason: z.string().max(1000).optional(), days: z.number().int().positive().optional(),
+}).meta({ id: "OpsCreator" });

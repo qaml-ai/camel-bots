@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 "use client"
 
 import * as React from "react"
@@ -45,8 +46,8 @@ function CommandDialog({
   return (
     <Dialog {...props}>
       <DialogHeader className="sr-only">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
+        <DialogTitle>{translateText(title)}</DialogTitle>
+        <DialogDescription>{translateText(description)}</DialogDescription>
       </DialogHeader>
       <DialogContent
         className={cn("overflow-hidden p-0", className)}

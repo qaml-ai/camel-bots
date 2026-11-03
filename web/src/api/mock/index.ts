@@ -1,4 +1,8 @@
+import { TEMPLATE_STARTS, templateStartBlock } from "@shared/template-starts";
+import { startAddOnIds } from "@shared/create-flow-steps";
+import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
 import { mockRewards, mockRedeemCode } from "./rewards";
+import { mockCredits } from "./credits";
 import { mockReferrals, mockReferralInvite, mockReferralsMode } from "./referrals";
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { labelProblem } from "@shared/version-label";
@@ -54,6 +58,15 @@ export function mockIdea(prompt: string): string {
 // page load.
 const linkIdea = new URLSearchParams(window.location.search).get("mockIdea");
 if (linkIdea) ideas.set("idea_link", { prompt: linkIdea, botId: null });
+// `/new?start=template_link&mockTemplate=dnd&mock=empty&fast`: the template opening card without a server.
+const templateParams = new URLSearchParams(window.location.search), templateSlug = templateParams.get("mockTemplate");
+if (templateSlug && Object.hasOwn(TEMPLATE_STARTS, templateSlug)) {
+  state.templateStarts ??= [];
+  if (!state.templateStarts.some(start => start.id === "template_link")) {
+    state.templateStarts.push({ id: "template_link", slug: templateSlug, picks: startAddOnIds(templateParams.get("add")), bot: null, picked: false });
+    save(state);
+  }
+}
 /**
  * `?mockBots=slow|fail` (this page load): your bots' list takes a few seconds, or fails, as a slow or broken server's
  * would. Failing, it works again once sessionStorage has `camel-bots:mock:bots-back` (a test's way of fixing the
@@ -350,9 +363,20 @@ export const mockApi: Api = {
   ...apps,
   ...help,
   mode: "mock",
-  ops: mockOps(latency),
+  ops: mockOps(latency, state),
+  async creatorMe() { await latency(); return mockCreatorMe(state); },
+  async checkCreatorCode(code) { await latency(); return mockCreatorCodeCheck(state, code); },
+  async applyCreator(input) { await latency(); return mockApplyCreator(state, input); },
+  async addCreatorVideo(input) { await latency(); return mockAddCreatorVideo(state, input); },
+  async withdrawCreator() { await latency(); return mockWithdrawCreator(state); },
+  async opsCreator(user, input) {
+    await latency();
+    if (!onTeam) throw new ApiError(403, "not_team", "Creator decisions are for the team only.");
+    return mockOpsCreator(state, user, input);
+  },
   async redeemCode(code) { await latency(); return mockRedeemCode(state, code); },
   async rewards() { await latency(); return mockRewards(state, window.location.search); },
+  async credits(options) { await latency(); return mockCredits(state, window.location.search, options); },
   async referrals() { await latency(); return mockReferrals(state, window.location.search); },
   async referralInvite(code) { await latency(); return mockReferralInvite(code); },
   async me() {
@@ -363,6 +387,7 @@ export const mockApi: Api = {
   },
   async updateMe(patch) {
     await latency();
+    if (patch.preferredLocale !== undefined) ME.preferredLocale = patch.preferredLocale;
     if (patch.notifyOffline !== undefined) ME.notifyOffline = patch.notifyOffline;
     if (patch.notifyTips !== undefined) ME.notifyTips = patch.notifyTips;
     if (patch.notifyReferrals !== undefined) ME.notifyReferrals = patch.notifyReferrals;
@@ -510,6 +535,26 @@ export const mockApi: Api = {
     save(state);
     if (app) await apps.setBotApp(id, app.id);
     return botView(state, find(id).bot);
+  },
+  async templateStart(id) {
+    await latency();
+    const start = state.templateStarts?.find(start => start.id === id);
+    if (!start) throw new ApiError(404, "not_found", "This start expired. Open its link again.");
+    return { slug: start.slug, picks: start.picks, arm: "template", botId: start.bot };
+  },
+  async startTemplate(id, { pickedMessage, ...input }) {
+    const start = state.templateStarts?.find(start => start.id === id);
+    if (!start) throw new ApiError(404, "not_found", "This start expired. Open its link again.");
+    if (start.bot) return { bot: botView(state, find(start.bot).bot), created: false, templated: true };
+    const made = await mockApi.createBot({ ...input, name: uniqueName(input.name, state.bots.map(entry => entry.bot.name)) });
+    const entry = find(made.id), demo = TEMPLATE_STARTS[start.slug].demo;
+    entry.commands = demo?.kind === "command" ? [demo.command] : [];
+    entry.files = sourceFor(made.name, entry.commands);
+    start.bot = made.id;
+    start.picked = !!pickedMessage;
+    save(state);
+    if (demo) await mockPreview(made.id, demo.kind === "command" ? { ...demo, options: demo.options ?? {} } : demo, "builder", entry.commands);
+    return { bot: botView(state, entry.bot), created: true, templated: true };
   },
   async idea(id) {
     await latency();
@@ -971,6 +1016,16 @@ export const mockApi: Api = {
       look: (bot, patch) => mockApi.saveServerProfile(bot, patch),
       preview: (bot, request, commands) => mockPreview(bot, request, "builder", commands),
       news: () => mockRuns.news((bot) => state.bots.find((entry) => entry.bot.id === bot)?.bot.name),
+      template: (text, viewing) => {
+        const start = state.templateStarts?.findLast(start => start.bot && !start.delivered);
+        const bot = start && state.bots.find(entry => entry.bot.id === start.bot)?.bot;
+        if (!start || !bot) return null;
+        const mention = /^@([^\s]+)(?:\s+|$)/.exec(text);
+        if (mention ? mention[1].toLowerCase() !== bot.name.toLowerCase() : (viewing ?? state.openBot) !== bot.id) return null;
+        start.delivered = true;
+        save(state);
+        return templateStartBlock({ ...start, bot: bot.id }, bot.name, start.picked);
+      },
       team: () => {
         const pending = (state.teamMessages ?? []).filter((message) => !message.delivered);
         for (const message of pending) message.delivered = true;

@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { ABOUT_ME_MAX, type AboutMeApp } from "@shared/made-with";
 import { ImagePlus } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
@@ -8,12 +9,14 @@ import { profileImage } from "@/lib/look";
 import { cn } from "@/lib/utils";
 import { FieldLabel } from "./step-head";
 
+import {T, useI18n} from "@/i18n";
+
 /** A field's label with "Optional" beside it. */
 function OptionalLabel({ id, children }: { id?: string; children: ReactNode }) {
   return (
     <span className="flex items-baseline gap-2">
       <FieldLabel id={id}>{children}</FieldLabel>
-      <span className="text-xs text-muted-foreground">Optional</span>
+      <span className="text-xs text-muted-foreground"><T source={"Optional"} /></span>
     </span>
   );
 }
@@ -37,6 +40,8 @@ export function LookFields({ banner, onBanner, about, onAbout, app, later, field
   /** The About me box's colours, as the step's Name field has them. */
   fieldClassName?: string;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const file = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const bannerId = useId();
@@ -44,21 +49,20 @@ export function LookFields({ banner, onBanner, about, onAbout, app, later, field
   return (
     <>
       <div className="grid gap-1.5">
-        <OptionalLabel id={bannerId}>Banner</OptionalLabel>
+        <OptionalLabel id={bannerId}><T source={"Banner"} /></OptionalLabel>
         <div role="group" aria-labelledby={bannerId} className="flex flex-wrap items-center gap-2">
-          {banner ? <img src={banner} alt="" className="aspect-[5/2] h-10 rounded-md object-cover" /> : null}
+          {banner ? <img src={banner} alt={t("")} className="aspect-[5/2] h-10 rounded-md object-cover" /> : null}
           <Button
             variant="ghost"
             className="h-10 gap-1.5 rounded-full border border-dashed border-[#4e5058] px-3.5 text-[13px] text-foreground hover:border-foreground hover:text-dc-strong"
             onClick={() => file.current?.click()}
           >
             <ImagePlus className="size-4" />
-            {banner ? "Change the banner" : "Add a banner"}
+            {banner ? translateMessage("Change the banner") : translateMessage("Add a banner")}
           </Button>
           {banner ? (
             <Button variant="text-link" className="h-10 px-2 text-[13px]" onClick={() => onBanner(null)}>
-              Remove the banner
-            </Button>
+               <T source={"Remove the banner"} /></Button>
           ) : null}
           <input
             ref={file}
@@ -87,12 +91,12 @@ export function LookFields({ banner, onBanner, about, onAbout, app, later, field
       </div>
       <div className="grid gap-1">
         <label className="grid gap-1.5">
-          <OptionalLabel>About me</OptionalLabel>
+          <OptionalLabel><T source={"About me"} /></OptionalLabel>
           <textarea
             rows={2}
             maxLength={ABOUT_ME_MAX[app]}
             value={about}
-            placeholder="What it does, in a line or two."
+            placeholder={t("What it does, in a line or two.")}
             aria-describedby={aboutNotesId}
             onChange={(event) => onAbout(event.target.value)}
             className={cn(

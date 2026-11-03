@@ -4,8 +4,9 @@ import type { components } from "./openapi.gen";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
 import type {
+  creatorMeSchema, creatorCodeCheckSchema, referralInviteSchema, ApplyCreator, AddCreatorVideo, OpsCreator,
   activitySchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, SafetyLimits, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, helloSchema, helloResultSchema, HelloAction, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
-  ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, voiceTestSchema, VoiceTestOptions, previewScheduleSchema, previewServerSchema, ProfilePatch, serverIdentitySchema, serverProfileSchema, botSecretSchema, botSecretsSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema,
+  templateStartSchema, templateStartedSchema, ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, voiceTestSchema, VoiceTestOptions, previewScheduleSchema, ProfilePatch, serverIdentitySchema, serverProfileSchema, botSecretSchema, botSecretsSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema, previewServerSchema,
 } from "./types";
 
 /**
@@ -18,6 +19,12 @@ type Fits<Server, App> = [Server] extends [App] ? true : false;
 type Check<T extends true> = T;
 
 export type Contract = [
+  Check<Fits<S["CreatorMe"], z.input<typeof creatorMeSchema>>>,
+  Check<Fits<S["CreatorCodeCheck"], z.input<typeof creatorCodeCheckSchema>>>,
+  Check<Fits<S["ReferralInvite"], z.input<typeof referralInviteSchema>>>,
+  Check<Fits<ApplyCreator, S["ApplyCreator"]>>,
+  Check<Fits<AddCreatorVideo, S["AddCreatorVideo"]>>,
+  Check<Fits<OpsCreator, S["OpsCreator"]>>,
   Check<Fits<S["Me"], z.input<typeof meSchema>>>,
   // A page loaded before emailSource (8654006) reads /api/me until it is reloaded: what the server says still fits it.
   Check<Fits<S["Me"], z.input<typeof productionMeSchema>>>,
@@ -53,6 +60,9 @@ export type Contract = [
   Check<Fits<S["AppGuild"], z.input<typeof appGuildSchema>>>,
   Check<Fits<S["TokenRequest"], z.input<typeof tokenRequestSchema>>>,
   Check<Fits<S["TokenAdded"], z.input<typeof tokenRequestAnswerSchema>>>,
+  Check<Fits<S["TemplateStart"], z.input<typeof templateStartSchema>>>,
+  Check<Fits<S["TemplateStarted"], z.input<typeof templateStartedSchema>>>,
+  Check<Fits<Parameters<import("./contract").Api["startTemplate"]>[1], S["StartTemplate"]>>,
   Check<Fits<S["Idea"], z.input<typeof ideaSchema>>>,
   Check<Fits<S["IdeaStarted"], z.input<typeof ideaStartedSchema>>>,
   Check<Fits<S["ServerProfile"], z.input<typeof serverProfileSchema>>>,

@@ -8,7 +8,7 @@ export {
   type PostTarget, type Raid, type RaidStart, type Setting, type SettingValue, type SettingValues, type Settings, type Stop, type Sweep, type Timer,
   type TimerInput, type TimerRef,
 } from "./module.ts";
-export type { AnswerOf, Answers, Apis, EventName, Events, Person, TicketInfo, TicketOpen } from "./events.ts";
+export type { AnswerOf, Answers, Apis, EventName, Events, Person, RobloxAccount, RobloxCheck, TicketInfo, TicketOpen } from "./events.ts";
 export { classifyRefusal, fitMessage } from "./post.ts";
 // A Discord call that threw because camel or Discord said "slow down" or was briefly out: retry later, don't count it.
 export { isBusy, isDayBudget } from "./guard.ts";

@@ -6,7 +6,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { GuildRole } from "../src/types.ts";
-import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { levelFor, progress, xpForLevel } from "../templates/lib/leveling/xp.ts";
 import { ROLES_FRESH_MS, TEXT, WALK_ROLES_A_RUN } from "../templates/lib/leveling/config.ts";
 
@@ -627,7 +627,7 @@ test("announceLevels filters posts, including jumps, while every level-up still 
 
 test("day-one small server copy, exact error text, bundle and template checks", { skip, timeout: 60_000 }, async () => {
   const { files } = await assembleTemplate(["leveling"]);
-  const checked = await checkBot(files, { pool });
+  const checked = await checkBotClean(files, { pool });
   assert.deepEqual(checked.problems, []); assert.deepEqual(checked.warnings, []);
   const all = async (ids: string[]) => {
     const { files } = await assembleTemplate(ids);

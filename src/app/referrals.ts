@@ -8,6 +8,10 @@
  * The referrals rows' columns from the first design (friend_deferred, qualified_by, the pending and expired states)
  * stay unused: a claim is `qualified` at once, and nothing defers or expires.
  */
+import { ApiError } from "../api/http.ts";
+import { CREATORS } from "../shared/creators.ts";
+import { lockCreditCodes } from "./creators.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 import { REFERRAL_COPY as copy, REFERRAL_CREDITS, referralDate } from "../shared/referral-copy.ts";
 import { escapeMarkdown } from "../discord/index.ts";
 import { randomInt } from "node:crypto";
@@ -91,15 +95,51 @@ export class Referrals {
     // A collision is harmless: try another code; concurrent asks for the same user select the winning row.
     for (;;) {
       const code = Array.from({ length: 8 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
-      await this.options.db.query("insert into referral_codes(user_id, code) values ($1, $2) on conflict do nothing", [user, code]);
+      await transaction(this.options.db, async sql => {
+        await lockCreditCodes(sql);
+        await sql.query(`insert into referral_codes(user_id, code) select $1, $2
+          where not exists(select 1 from creators where code=$2) and not exists(select 1 from reward_codes where code=$2)
+          on conflict do nothing`, [user, code]);
+      });
       const { rows } = await this.options.db.query("select code, disabled_at from referral_codes where user_id = $1", [user]);
       if (rows[0]) return rows[0].disabled_at ? null : rows[0].code;
     }
   }
-  async lookup(code: string): Promise<{ referrer: { id: string; name: string } } | null> {
-    const { rows } = await this.options.db.query(`select u.id, u.name from referral_codes c join users u on u.id = c.user_id
-      where c.code = $1 and c.disabled_at is null`, [code.trim().toUpperCase()]);
-    return rows[0] && await this.eligible(rows[0].id) ? { referrer: rows[0] } : null;
+  /** The one code-owner lookup, shared by link previews, claims and refusal records. */
+  private async codeOwner(code: string, sql: Db | Sql = this.options.db) {
+    const { rows: [row] } = await sql.query<{ id: string; name: string; email: string | null; contact_email: string | null; creator: boolean }>(`select u.id,u.name,u.email,u.contact_email,c.creator
+      from (select user_id,false as creator from referral_codes where code=$1 and disabled_at is null
+        union all select user_id,true from creators where code=$1 and status='approved') c join users u on u.id=c.user_id`, [code.trim().toUpperCase()]);
+    return row;
+  }
+  async isCreatorCode(code: string): Promise<boolean> { return (await this.codeOwner(code))?.creator === true; }
+  async lookup(code: string, options: { count?: boolean } = {}): Promise<{ referrer: { id: string; name: string }; creator: boolean } | null> {
+    const row = await this.codeOwner(code);
+    if (!row || !row.creator && !await this.eligible(row.id)) return null;
+    if (options.count && row.creator && this.covered(row.id)) await this.options.db.query("update creators set views=views+1 where user_id=$1 and status='approved'", [row.id]);
+    return { referrer: { id: row.id, name: row.name }, creator: row.creator };
+  }
+  async redeemCreatorCode(friend: string, input: string): Promise<{ credits: number; waiting: boolean }> {
+    const code = input.trim().toUpperCase();
+    await transaction(this.options.db, async sql => {
+      const { rows: [user] } = await sql.query("select * from users where id=$1 for update", [friend]);
+      const referrer = await this.codeOwner(code, sql);
+      if (!user || !referrer?.creator || !this.covered(referrer.id))
+        throw new ApiError(404, "unknown_code", "Code not found.");
+      if (this.now().getTime() - user.created_at.getTime() >= CREATORS.codeWindowDays * DAY) {
+        limitHit("creator_code_window", null, friend, CREATORS.codeWindowDays);
+        throw new ApiError(409, "code_new_accounts", `Creator codes work within ${CREATORS.codeWindowDays} days of signing up. You can still earn credits on the Free credits page.`);
+      }
+      if ((await sql.query("select 1 from referrals where friend=$1", [friend])).rowCount)
+        throw new ApiError(409, "code_already_referred", "You already used an invite or creator code.");
+      const emails = [user.email, user.contact_email].map(referralEmail).filter(Boolean);
+      if (referrer.id === friend || [referrer.email, referrer.contact_email].some(email => !!referralEmail(email) && emails.includes(referralEmail(email))))
+        throw new ApiError(409, "own_code", "You can't use your own creator code.");
+      if (!await this.insert(sql, friend, referrer.id, code)) throw new ApiError(409, "code_already_referred", "You already used an invite or creator code.");
+    });
+    await this.payClaim(friend, true);
+    const { rows: [row] } = await this.options.db.query("select credits, friend_granted_at from referrals where friend=$1", [friend]);
+    return { credits: row.credits, waiting: !row.friend_granted_at };
   }
   async summary(user: string, publicUrl: string) {
     const enabled = this.covered(user);
@@ -114,7 +154,8 @@ export class Referrals {
       resetsOn, friends: [] as { name: string; credits: number; status: "pending" | "granted" | "waiting_budget" | "capped" | "expired" }[], invitedBy,
       notifyReferrals: account?.notify_referrals ?? true };
     if (!enabled) return base;
-    const code = await this.codeFor(user);
+    const { rows: [creator] } = await this.options.db.query("select code from creators where user_id=$1 and status='approved'", [user]);
+    const code = creator?.code ?? await this.codeFor(user);
     const { rows: [counts] } = await this.options.db.query(`select
       count(*) filter (where state in ('pending','qualified') and referrer_granted_at is null) as waiting,
       count(*) filter (where referrer_month = $2) as month,
@@ -132,7 +173,7 @@ export class Referrals {
     const { db } = this.options;
     const refuse = async (reason: string) => {
       console.log(JSON.stringify({ type: "referral_refused", friend: input.friend, reason }));
-      await opsEvent(db, "referral_refused", input.friend, { reason, referrer: (await db.query("select user_id from referral_codes where code = $1", [input.code.trim().toUpperCase()])).rows[0]?.user_id ?? null });
+      await opsEvent(db, "referral_refused", input.friend, { reason, referrer: (await this.codeOwner(input.code))?.id ?? null });
     };
     const { rows: [user] } = await db.query(`select signup_ref, created_at,
       (select count(*) from sessions where user_id = users.id) as sessions,
@@ -142,20 +183,28 @@ export class Referrals {
       return refuse("existing_account");
     }
     const code = input.code.trim().toUpperCase();
-    const { rows: [referrer] } = await db.query(`select u.id, u.email, u.contact_email from referral_codes c
-      join users u on u.id = c.user_id where c.code = $1 and c.disabled_at is null`, [code]);
+    const referrer = await this.codeOwner(code);
     if (!referrer) return refuse("unknown_code");
     if (referrer.id === input.friend) return refuse("self");
-    if (!await this.eligible(referrer.id)) return refuse("referrer_not_live");
+    if (!referrer.creator && !await this.eligible(referrer.id)) return refuse("referrer_not_live");
     const email = input.verifiedEmail ? referralEmail(input.email) : null;
     if (email && [referrer.email, referrer.contact_email].some(value => referralEmail(value) === email)) return refuse("same_email");
-    const inserted = await db.query(`insert into referrals(friend, referrer, code, claimed_at, state, qualified_at, friend_deferred, credits)
-      values ($1, $2, $3, $4, 'qualified', $4, false, $5) on conflict (friend) do nothing returning friend`, [input.friend, referrer.id, code, this.now(), REFERRAL_CREDITS]);
-    if (!inserted.rowCount) return refuse("existing_account");
-    // Both sides now, the friend's first; what the cap or the budget holds back, the round pays (or caps) later.
-    if (!this.covered(referrer.id)) return;
-    await this.pay(input.friend, "friend");
-    await this.pay(input.friend, "referrer");
+    if (!await this.insert(db, input.friend, referrer.id, code)) return refuse("existing_account");
+    if (this.covered(referrer.id)) await this.payClaim(input.friend);
+  }
+  private async insert(sql: Sql | Db, friend: string, referrer: string, code: string): Promise<boolean> {
+    const inserted = await sql.query(`insert into referrals(friend, referrer, code, claimed_at, state, qualified_at, friend_deferred, credits)
+      values ($1, $2, $3, $4, 'qualified', $4, false, $5) on conflict (friend) do nothing returning friend`, [friend, referrer, code, this.now(), REFERRAL_CREDITS]);
+    return !!inserted.rowCount;
+  }
+  private async payClaim(friend: string, bestEffort = false): Promise<void> {
+    for (const side of ["friend", "referrer"] as const) {
+      try { await this.pay(friend, side); }
+      catch (error) {
+        if (!bestEffort) throw error;
+        console.error(JSON.stringify({ type: "referral_grant_failed", friend, side, error: clip(error) }));
+      }
+    }
   }
 
   private async row(sql: Sql | Db, friend: string) {

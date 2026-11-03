@@ -8,7 +8,10 @@ import type { Job, Response } from "./typecheck-worker.ts";
  * the bundled script's size. The script is 1 MB at most (from 512 KB on 2026-10-29), so an all-in-one bot of template
  * modules fits with room for its own code; parsing it costs about 1.5 ms of CPU per 100 KB each event.
  */
-export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 256 * 1024, totalBytes: 2 * 1024 * 1024, scriptBytes: 1024 * 1024 });
+// 4 MB, not 1 MB: a bot's bundle is compiled once per version and every event reuses it (prelude.js), so the cost of a
+// bigger script is memory while the version runs and a few tens of milliseconds at publish, not per event. Templates that
+// ship complete (an all-in-one is 891 KB today) stop being near a wall that costs us nothing.
+export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 256 * 1024, totalBytes: 2 * 1024 * 1024, scriptBytes: 4 * 1024 * 1024 });
 
 /** What one bundle or typecheck may take: wall time, and (a typecheck) its worker process's heap. */
 export const BUILD_LIMITS = Object.freeze({ wallMs: 15_000, memoryMb: 384 });

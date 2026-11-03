@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { newNameRefusal } from "@shared/known-names";
 import type { Bot, BotApp } from "@/api/types";
 import { commandText } from "./commands";
@@ -29,16 +30,16 @@ export interface HowToUse {
  */
 export function howToUse(bot: NamedBot, command: string | null, { reads, content }: { reads: boolean; content: boolean }): HowToUse {
   const lines: UseLine[] = [];
-  if (command) lines.push({ text: commandText(bot, command), note: "its commands" });
+  if (command) lines.push({ text: commandText(bot, command), note: translateText("its commands") });
   if (!reads) return { lines, nameNeedsContent: null, replies: false };
   const ask = command ?? "hi";
   if (!bot.app) {
-    lines.push({ text: `${bot.name}, ${ask}`, note: "say its name first, anywhere in those servers" });
+    lines.push({ text: `${bot.name}, ${ask}`, note: translateText("say its name first, anywhere in those servers") });
     return { lines, nameNeedsContent: null, replies: true };
   }
-  lines.push({ text: `@${bot.app.name} ${ask}`, note: "mention it, anywhere it's in" });
+  lines.push({ text: `@${bot.app.name} ${ask}`, note: translateText("mention it, anywhere it's in") });
   const byName = `${bot.app.name}, ${ask}`;
-  if (content) lines.push({ text: byName, note: "or say its name first" });
+  if (content) lines.push({ text: byName, note: translateText("or say its name first") });
   return { lines, nameNeedsContent: content ? null : byName, replies: true };
 }
 
@@ -54,11 +55,11 @@ const RESERVED = ["camel", "help", "settings"];
 export function handleProblem(typed: string, others: readonly string[], current?: string): string | null {
   const name = slugName(typed);
   if (!typed.trim()) return null;
-  if (!name) return "Use letters, digits, - or _.";
-  if (RESERVED.includes(name)) return `${name} is one of Camel's own words. Pick another name.`;
+  if (!name) return translateText("Use letters, digits, - or _.");
+  if (RESERVED.includes(name)) return translateText("{value1} is one of Camel's own words. Pick another name.", { value1: String(name) });
   const known = newNameRefusal(name, current);
   if (known) return known.text;
-  if (others.includes(name)) return `You already have a bot called ${name}.`;
+  if (others.includes(name)) return translateText("You already have a bot called {value1}.", { value1: String(name) });
   return null;
 }
 

@@ -123,7 +123,7 @@ test("sign-in keeps the email Discord verified, and /api/me turns the notices of
     { id: USERS.bo.id, email: null, notify_offline: true },
     { id: USERS.cy.id, email: null, notify_offline: true },
   ]);
-  assert.deepEqual(await me(cookies.ana), { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, rewards: true, ops: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
+  assert.deepEqual(await me(cookies.ana), { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, preferredLocale: null, rewards: true, ops: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
   assert.equal((await me(cookies.ana, { notifyOffline: false })).notifyOffline, false);
   assert.equal((await me(cookies.ana)).notifyOffline, false);
   assert.equal((await me(cookies.ana, { notifyOffline: true })).notifyOffline, true);
@@ -740,6 +740,21 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
   assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free1"], "only the wallet part counts against the allowance");
   await db.query("delete from bot_ai_spend where bot = $1", [deciding]);
 
+  await db.query(`insert into creators(user_id,status,code,social_url,video_url,disclosure_agreed_at,active_until)
+    values($1,'approved','ANA','https://example.org/ana','https://example.org/video',now(),now()+interval '1 day')`, [USERS.ana.id]);
+  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), [], "a creator has more than the standard free day");
+  await spent("ana", "1", 5);
+  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free1"]);
+  await db.query("update users set ai_daily_usd=8 where id=$1", [USERS.ana.id]);
+  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), [], "a higher operator budget wins");
+  await db.query("update users set ai_daily_usd=2 where id=$1", [USERS.ana.id]);
+  await db.query("update creators set active_until=now()-interval '1 second' where user_id=$1", [USERS.ana.id]);
+  await spent("ana", "1", 2);
+  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free1"], "expiry restores the owner's budget");
+  await db.query("delete from creators where user_id=$1", [USERS.ana.id]);
+  await db.query("update users set ai_daily_usd=null where id=$1", [USERS.ana.id]);
+  await spent("ana", "1", 1);
+
   // Paid credits off: no such notice, and the dry run doesn't list them.
   const off = new OwnerNotices(options);
   assert.equal(await off.deliverFreeAi(), 0);
@@ -822,8 +837,9 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
   const [refusedDm, plainDm] = dmsTo(USERS.cy.id);
   assert.deepEqual(refusedDm!.body.components, [buyRow(skus)]);
   const plain = freeAiNotice({ id: voiced, name: "free4" }, storeUrl(APP), publicUrl);
-  assert.equal(plainDm!.body.content, plain.text);
+  assert.equal(plainDm!.body.content, plain.plainDm);
   assert.ok(plainDm!.body.content.includes(`Buy credits: ${storeUrl(APP)}`));
+  assert.ok(plainDm!.body.content.includes(`Your credits and what used them: ${publicUrl.replace(/\/$/, "")}/credits`));
   assert.equal("components" in plainDm!.body, false);
   assert.deepEqual((await ledger(voiced)).map(row => [row.via, row.result]), [["dm", "sent"]]);
   delete dmAnswer[USERS.cy.id];

@@ -1,5 +1,9 @@
+import { creatorsReport } from "./creators-report.ts";
+import { creatorAction, creatorCodeTaken, lockCreditCodes, type Creators } from "../app/creators.ts";
+import { dailyAllowanceSql } from "../app/creator-sql.ts";
+import { OpsCreator } from "../api/schemas.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { transaction, type Db } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
 import type { DefinitionsSweep } from "../app/agents.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { botBucket, bucketSpent, type EndUserCredits } from "../app/credits.ts";
@@ -7,6 +11,7 @@ import { DM_KINDS } from "../discord/dm-counts.ts";
 import { ApiError } from "../api/http.ts";
 import { readBotCode, type BotFiles } from "./bot-code.ts";
 import { clip, opsEvent } from "./events.ts";
+import { planLots } from "../app/purchases.ts";
 import { fetchHosts } from "./fetch-hosts.ts";
 import { healAttempt, healAttempts, healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
@@ -27,7 +32,7 @@ import type { Triage } from "./triage.ts";
  * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent;
  * and `POST /ops/budget`, which sets a person's own daily AI budget for their bots (users.ai_daily_usd); and `POST
  * /ops/definitions`, which deletes the camelRun definitions nothing uses (GET lists them); referral voids and
- * reward block/unblock and code new/disable are operator-only credit controls.
+ * reward block/unblock, code new/disable and creator decisions are operator-only credit controls.
  */
 export interface OpsApiConfig {
   db: Db;
@@ -51,6 +56,7 @@ export interface OpsApiConfig {
   credits?: EndUserCredits;
   referralSettings?: ReferralSettings;
   rewardSettings?: RewardsSettings;
+  creators?: Creators;
   referrals?: import("../app/referrals.ts").Referrals;
   /** For `definitions`: the camelRun definitions sweep (src/app/agents.ts sweepDefinitions). */
   definitions?: (apply: boolean) => Promise<DefinitionsSweep>;
@@ -81,6 +87,17 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (!config.token) return null;
     if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
     const [, , command, ...rest] = url.pathname.split("/");
+    if (command === "creators" && request.method === "POST") {
+      if (!config.creators) return json({ error: "creators unavailable" }, 503);
+      const body = await request.json().catch(() => null);
+      const parsed = OpsCreator.safeParse(body);
+      if (!parsed.success || typeof body.user !== "string" || typeof body.author !== "string" || !body.author.trim())
+        return json({ error: "user, author and a creator action are required" }, 400);
+      const person = await onePerson(body.user);
+      if (person instanceof Response) return person;
+      try { return json(await creatorAction(config.creators, person.id, parsed.data, body.author.slice(0, 100))); }
+      catch (error) { return json({ error: clip(error), ...(error instanceof ApiError ? { code: error.code } : {}) }, error instanceof ApiError ? error.status : 500); }
+    }
     if (command === "reply") return request.method === "POST" ? await reply(request) : json({ error: "POST /ops/reply" }, 405);
     if (command === "referral" && rest[0] === "void" && request.method === "POST") {
       if (!config.referrals) return json({ error: "referrals unavailable" }, 503);
@@ -104,6 +121,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           || !Number.isFinite(new Date(Date.now() + days * 86_400_000).getTime())
           || (body.note !== undefined && typeof body.note !== "string"))) return json({ error: "positive integer credits, uses and days, and optional note required" }, 400);
         return transaction(db, async sql => {
+          await lockCreditCodes(sql);
+          if (rest[1] === "new" && await creatorCodeTaken(sql, code)) return json({ error: "code already exists" }, 409);
           const result = rest[1] === "new"
             ? await sql.query(`insert into reward_codes(code,credits,max_uses,expires_at,note) values($1,$2,$3,$4,$5)
                 on conflict do nothing returning *`, [code, credits, uses, new Date(Date.now() + days * 86_400_000), body.note ?? null])
@@ -129,12 +148,23 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       return json({ user: person.id, rewards_blocked_at: changed.rows[0].rewards_blocked_at });
     }
     if (command === "budget" && request.method === "POST") return await setBudget(request);
+    // The plan-lots migration (src/app/purchases.ts planLots): GET is the dry run, POST {author} applies it (a write).
+    if (command === "plan-lots" && (request.method === "GET" || request.method === "POST")) {
+      if (!config.credits) return json({ error: "end-user credits are off on this node" }, 404);
+      if (request.method === "GET") return json(await planLots(db, config.credits));
+      const body = await request.json().catch(() => null) as { author?: unknown } | null;
+      if (!body || typeof body.author !== "string" || !body.author) return json({ error: "a JSON body: {\"author\": \"<who>\"}" }, 400);
+      const applied = await planLots(db, config.credits, { apply: true });
+      await opsEvent(db, "plan_lots_applied", null, { author: body.author.slice(0, 100), ok: applied.ok, marked: applied.rows.filter(row => row.done === "marked").length, failed: applied.rows.filter(row => row.done === "failed").length }, config.node ?? null);
+      return json(applied);
+    }
     if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable and /ops/definitions" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators and /ops/definitions" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
       switch (command) {
+        case "creators": return json(await creatorsReport(db, config.team ?? []));
         case "rewards": {
           const days = Number(query.get("days") ?? 30);
           if (!Number.isInteger(days) || days < 1 || days > 90) return json({ error: "days must be an integer from 1 to 90" }, 400);
@@ -227,7 +257,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
-        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions", "plan-lots", "POST plan-lots"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
@@ -306,13 +336,16 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     try {
       const person = await onePerson(body.user);
       if (person instanceof Response) return person;
-      // camelRun first: when it fails nothing has changed. Each node also gives it everyone's own as it starts.
-      if (config.credits) {
-        try { await config.credits.setBotAllowance(person.id, usd); }
-        catch (error) { return json({ error: `camelRun refused the allowance, nothing was changed: ${clip(error)}` }, 502); }
-      }
-      const { rows: [before] } = await db.query("update users u set ai_daily_usd = $2 from users old where u.id = $1 and old.id = u.id returning old.ai_daily_usd", [person.id, usd]);
-      await opsEvent(db, "ai_budget_set", person.id, { usd, before: before.ai_daily_usd === null ? null : Number(before.ai_daily_usd), author: body.author.slice(0, 100) }, config.node ?? null);
+      let before: number | string | null = null;
+      try {
+        const change = async (sql: Sql | Db) => {
+          const { rows: [old] } = await sql.query("update users u set ai_daily_usd = $2 from users old where u.id = $1 and old.id = u.id returning old.ai_daily_usd", [person.id, usd]);
+          before = old.ai_daily_usd;
+        };
+        if (config.credits) await config.credits.applyAllowances(person.id, new Date(), change);
+        else await change(db);
+      } catch (error) { return json({ error: `camelRun refused the allowance, the saved budget was not changed: ${clip(error)}` }, 502); }
+      await opsEvent(db, "ai_budget_set", person.id, { usd, before: before === null ? null : Number(before), author: body.author.slice(0, 100) }, config.node ?? null);
       return json(await budgetOf(person));
     } catch (error) {
       console.error(JSON.stringify({ type: "ops_api_failed", command: "budget", error: (error as Error).message }));
@@ -321,7 +354,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
   }
 
   async function budgetOf(person: { id: string; name: string }) {
-    const { rows: [own] } = await db.query("select ai_daily_usd from users where id = $1", [person.id]);
+    const { rows: [own] } = await db.query(`select ai_daily_usd, ${dailyAllowanceSql("users", "$2")} as effective from users where id = $1`, [person.id, config.aiDailyUsd ?? 1]);
     const { rows: bots } = await db.query(`
       select b.bot, d.name, coalesce(s.usd - s.decide_usd, 0) as spent from app_bots b
       left join discord_bots d on d.bot = b.bot
@@ -329,7 +362,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       where b.owner = $1 order by b.created_at`, [person.id]);
     const ownUsd = own.ai_daily_usd === null ? null : Number(own.ai_daily_usd);
     const base = {
-      user: person, ownUsd, defaultUsd: config.aiDailyUsd ?? null, dailyUsd: ownUsd ?? config.aiDailyUsd ?? null,
+      user: person, ownUsd, defaultUsd: config.aiDailyUsd ?? null, dailyUsd: Number(own.effective),
       bots: bots.map(row => ({ id: row.bot as string, name: row.name as string | null, spentTodayUsd: Math.round(Number(row.spent) * 1e4) / 1e4 })),
     };
     return config.credits ? { ...base, ...await creditsOf(config.credits, person.id, base.bots) } : base;
@@ -351,7 +384,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         credit: { ownUsd: own === undefined ? null : usd(own), balanceUsd: usd(user.balance), day: user.today.day },
         ledger: ledger.entries.map(entry => ({
           at: new Date(entry.createdAt).toISOString(), kind: entry.kind, bucket: entry.bucket, amountUsd: usd(entry.amount), rawUsd: usd(entry.raw),
-          allowanceUsd: usd(entry.allowance), call: typeof entry.metadata?.kind === "string" ? entry.metadata.kind : null,
+          allowanceUsd: usd(entry.allowance), call: typeof entry.metadata?.call === "string" ? entry.metadata.call : typeof entry.metadata?.kind === "string" ? entry.metadata.kind : null,
         })),
       };
     } catch (error) {

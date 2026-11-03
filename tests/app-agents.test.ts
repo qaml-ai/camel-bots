@@ -285,11 +285,11 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
   const dispatched = await a.dispatcher.dispatch(event);
   assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
 
-  // The prompt: the user's text, from Ana, within the day's budget (a quarter of $1 by default).
+  // The prompt: the user's text, from Ana, within a turn's own budget ($1 by default, past a $1 day's quarter).
   const prompt = camelRun.calls.find(call => call.method === "POST" && call.path.endsWith("/prompt"))!;
   assert.equal(prompt.body.text, "Where is my order A-1001?");
   assert.deepEqual(prompt.body.from, { id: USER.id, name: "Ana" });
-  assert.deepEqual(prompt.body.spendLimit, { usd: 0.25 });
+  assert.deepEqual(prompt.body.spendLimit, { usd: 1 });
   assert.equal(prompt.headers.authorization, "Bearer camelrun-key");
   const agent = [...camelRun.agents.values()][0];
   assert.deepEqual(agent.body.context, { bot: BOT, agent: "support", key: CHANNEL });
@@ -676,7 +676,7 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
   // How turns end: a time stop, a budget stop, a failure; each delivered as such.
   const ends = [
     { stopped: "turn_limit", reply: "partial", costUsd: 0.001 },
-    { stopped: "spend_limit", reply: "partial", costUsd: 0.25 },
+    { stopped: "spend_limit", reply: "partial", costUsd: 1 },
     { error: "model exploded", code: "failed", costUsd: 0 },
   ];
   for (const end of ends) {
@@ -702,18 +702,18 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
   assert.equal((await env.turnRows()).length, 19);
 
   // The day's budget is camelRun's (src/app/credits.ts): bot_ai_spend, only the dashboard's record, refuses nothing, and
-  // a turn's own limit is a quarter of the day by default.
+  // a turn's own limit is a quarter of the day by default, never under $1 (credits pay past the free day).
   await a.db.query("update bot_ai_spend set usd = 1 where bot = $1", [BOT]);
   camelRun.state.script = async () => ({ reply: "ok" });
   assert.equal(await failure("x"), null);
   const prompts = camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST");
-  assert.deepEqual([prompts.at(-1)!.body.spendLimit, prompts.at(-1)!.body.bucket], [{ usd: 0.25 }, `bot:${BOT}`]);
+  assert.deepEqual([prompts.at(-1)!.body.spendLimit, prompts.at(-1)!.body.bucket], [{ usd: 1 }, `bot:${BOT}`]);
   // An owner we gave their own budget (users.ai_daily_usd): their bot's day is that, and a turn's default a quarter of it.
-  await a.db.query("insert into users (id, name, ai_daily_usd) values ('rich', 'Rich', 2)");
+  await a.db.query("insert into users (id, name, ai_daily_usd) values ('rich', 'Rich', 8)");
   await a.db.query("insert into app_bots (bot, owner) values ($1, 'rich') on conflict (bot) do update set owner = excluded.owner", [BOT]);
   assert.equal(await failure("x"), null);
   const owned = camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST");
-  assert.equal(owned.at(-1)!.body.spendLimit.usd, 0.5);
+  assert.equal(owned.at(-1)!.body.spendLimit.usd, 2);
 });
 
 test("end-user credits: a turn spends from its owner's bot bucket, camelRun refusing or stopping it at the line, not bot_ai_spend", { skip, timeout: 120_000 }, async () => {
@@ -733,7 +733,7 @@ test("end-user credits: a turn spends from its owner's bot bucket, camelRun refu
   // from the bot's bucket under its owner, its own limit still a share of the day.
   await a.db.query("insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, 5)", [BOT]);
   await send("hello");
-  assert.deepEqual([prompts().at(-1)!.body.bucket, prompts().at(-1)!.body.spendLimit], [`bot:${BOT}`, { usd: 0.25 }]);
+  assert.deepEqual([prompts().at(-1)!.body.bucket, prompts().at(-1)!.body.spendLimit], [`bot:${BOT}`, { usd: 1 }]);
   const agent = [...camelRun.agents.values()].find(entry => entry.key.startsWith(`cb-${BOT}-`))!;
   assert.equal(agent.body.subject, "ana");
   // Its cost is still recorded for the dashboard.

@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "sonner";
@@ -58,13 +59,13 @@ export function useRelease(bot: Bot) {
       const undoable = client.getQueryData<Version[]>(keys.versions(bot.id))?.find((version) => version.version === previous)?.hasSources;
       invalidateReleased(client, bot.id);
       // In no channel, nobody sees it yet: the bot's page says so, with Add to Discord.
-      toast.success(bot.bindings.length ? `${bot.name} is updated in Discord` : `${bot.name} is published. It answers once it's in a channel.`, {
+      toast.success(bot.bindings.length ? translateText("{value1} is updated in Discord", { value1: String(bot.name) }) : translateText("{value1} is published. It answers once it's in a channel.", { value1: String(bot.name) }), {
         action: previous !== null && undoable
           ? {
               label: "Undo",
               onClick: () =>
                 void rollBack(client, bot, previous).then(
-                  (released) => toast(`Back on version ${previous}'s code, as version ${released.version}`),
+                  (released) => toast(translateText("Back on version {value1}'s code, as version {value2}", { value1: String(previous), value2: String(released.version) })),
                   (error) => toast.error(errorText(error)),
                 ),
             }
@@ -79,7 +80,7 @@ export function useRollback(bot: Bot) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (version: number) => rollBack(client, bot, version),
-    onSuccess: (released, version) => toast.success(`${bot.name} is back on version ${version}'s code, as version ${released.version}`),
+    onSuccess: (released, version) => toast.success(translateText("{value1} is back on version {value2}'s code, as version {value3}", { value1: String(bot.name), value2: String(version), value3: String(released.version) })),
     onError: (error) => toast.error(errorText(error)),
   });
 }

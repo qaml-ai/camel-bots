@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import type { ChatInput, ToolPart } from "@camelai/run/chat";
 import { typedApproval } from "@shared/card-answers";
 import type { Bot } from "@/api/types";
@@ -16,7 +17,7 @@ export const findBot = <B extends { id: string; name: string }>(bots: readonly B
 export function cardPrompt(part: ToolPart, bots: readonly Bot[]): string | null {
   const kind = cardKind(part);
   const input = part.input;
-  const asking = (words: string) => `camel-builder is asking: ${words}`;
+  const asking = (words: string) => translateText("camel-builder is asking: {value1}", { value1: String(words) });
   if (kind === "question") {
     const question = input?.detail.questions?.[0]?.question;
     return question ? asking(question) : null;
@@ -25,12 +26,12 @@ export function cardPrompt(part: ToolPart, bots: readonly Bot[]): string | null 
     const args = (input?.detail.arguments ?? part.args ?? {}) as Record<string, unknown>;
     const bot = botById(bots, args.bot) ?? appBot(bots, args.app);
     // Never words about a bot the card can't name: it offers nothing to approve.
-    if (typeof args.bot === "string" && !bot) return "camel-builder is asking about a bot that isn't in your list.";
+    if (typeof args.bot === "string" && !bot) return translateText("camel-builder is asking about a bot that isn't in your list.");
     return asking(approvalWords(input?.detail.tool ?? part.name, args, bot).title);
   }
   if (kind === "token") {
     const bot = findBot(bots, part.args?.bot);
-    return asking(bot ? `Connect ${bot.name}'s Discord app` : "Connect your Discord app");
+    return asking(bot ? translateText("Connect {value1}'s Discord app", { value1: String(bot.name) }) : "Connect your Discord app");
   }
   if (kind === "hello" && input) return asking(helloParts(input.message).intro);
   if (kind === "pickServer" && input) return asking(input.kind === "form" ? helloParts(input.message).intro : input.message);

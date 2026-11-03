@@ -296,6 +296,13 @@ export interface SpendDay {
   over_usd: number;
 }
 
+/** Spend by person, shared with creator reporting: builder, previews and owned bots. */
+export const personSpendSql = (first: string) => `select owner, sum(builder) as builder, sum(previews) as previews, sum(bots) as bots from (
+  select owner, usd as builder, 0 as previews, 0 as bots from builder_spend_daily where day >= ${first}
+  union all select owner, 0, usd, 0 from builder_preview_spend where day >= ${first}
+  union all select b.owner, 0, 0, s.usd from bot_ai_spend s join app_bots b using(bot) where s.day >= ${first}
+) spent group by owner`;
+
 /**
  * The `spend` tool's answer for the last `days` UTC days, today's so far the last: one row per day split by what it went
  * to (SpendDay), the people and bots that spent most in those days, and `summary`: the month against camelRun's cap
@@ -328,12 +335,7 @@ export async function spendReport(db: Db, team: string[], days: number, includeT
         left join profiler_spend_daily pr using (day)
       order by s.day`, [team, days]),
     db.query(`
-      with spent as (
-        select owner, usd as builder, 0 as previews, 0 as bots from builder_spend_daily where day >= ${first}
-        union all select owner, 0, usd, 0 from builder_preview_spend where day >= ${first}
-        union all select b.owner, 0, 0, s.usd from bot_ai_spend s join app_bots b using (bot) where s.day >= ${first}
-      ),
-      people as (select owner, sum(builder) as builder, sum(previews) as previews, sum(bots) as bots from spent group by owner)
+      with people as (${personSpendSql(first)})
       select p.owner, u.name, ${TEAM_SQL("p.owner")} as team, p.builder, p.previews, p.bots, p.builder + p.previews + p.bots as total
       from people p left join users u on u.id = p.owner
       where p.builder + p.previews + p.bots > 0 and ($3 or not ${TEAM_SQL("p.owner")})

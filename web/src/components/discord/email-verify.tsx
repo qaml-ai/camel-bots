@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { addressProblem, ADDRESS_MAX, CODE_LENGTH, countdown, secondsLeft } from "@/lib/email-code";
 import { CodeInput, EMPTY_CODE, focusCode } from "./code-input";
 
+import {T, useI18n} from "@/i18n";
+
 /** A link-like button, Discord's blue. */
 export const linkButton = "cursor-pointer text-dc-link hover:underline focus-visible:underline focus-visible:outline-none disabled:cursor-default disabled:text-dc-faint disabled:no-underline";
 
@@ -19,6 +21,7 @@ export const linkButton = "cursor-pointer text-dc-link hover:underline focus-vis
  * the address); without one there's nothing to go back to.
  */
 export function EmailVerify({ onConfirmed, onCancel }: { onConfirmed: (me: Me) => void; onCancel?: () => void }) {
+  const { t } = useI18n();
   const request = useRequestEmailCode();
   const confirm = useConfirmEmailCode();
   const [address, setAddress] = useState("");
@@ -95,8 +98,8 @@ export function EmailVerify({ onConfirmed, onCancel }: { onConfirmed: (me: Me) =
             ref={input}
             type="email"
             autoComplete="email"
-            aria-label="Email address"
-            placeholder="Email address"
+            aria-label={t("Email address")}
+            placeholder={t("Email address")}
             maxLength={ADDRESS_MAX}
             value={address}
             aria-invalid={!!error || undefined}
@@ -116,15 +119,13 @@ export function EmailVerify({ onConfirmed, onCancel }: { onConfirmed: (me: Me) =
           />
           <Button type="button" variant="blurple" disabled={request.isPending} onClick={() => sendCode(address)}>
             {request.isPending ? <Loader2 aria-hidden className="animate-spin" /> : null}
-            Send code
-          </Button>
+             <T source={"Send code"} /></Button>
         </div>
         {problem}
         {onCancel ? (
           <p className="text-[13px]">
             <button type="button" className={linkButton} onClick={onCancel}>
-              Cancel
-            </button>
+               <T source={"Cancel"} /></button>
           </p>
         ) : null}
       </div>
@@ -136,7 +137,7 @@ export function EmailVerify({ onConfirmed, onCancel }: { onConfirmed: (me: Me) =
       <div className="flex items-start gap-2.5">
         <Mail aria-hidden className="mt-px size-[18px] flex-none text-muted-foreground" />
         <p className="min-w-0">
-          We sent a 6-digit code to <strong className="font-semibold wrap-anywhere text-dc-strong">{sent.address}</strong>.
+           <T source={"We sent a 6-digit code to"} /> <strong className="font-semibold wrap-anywhere text-dc-strong">{sent.address}</strong>.
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
@@ -153,17 +154,15 @@ export function EmailVerify({ onConfirmed, onCancel }: { onConfirmed: (me: Me) =
         />
         <Button type="button" variant="blurple" disabled={confirm.isPending} onClick={confirmCode}>
           {confirm.isPending ? <Loader2 aria-hidden className="animate-spin" /> : null}
-          Confirm
-        </Button>
+           <T source={"Confirm"} /></Button>
       </div>
       {problem}
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">
         {left ? (
-          <span className="text-dc-faint tabular-nums">Resend in {countdown(left)}</span>
+          <span className="text-dc-faint tabular-nums"><T source={"Resend in"} /> {countdown(left)}</span>
         ) : (
           <button type="button" className={linkButton} disabled={request.isPending} onClick={() => sendCode(sent.address)}>
-            Resend code
-          </button>
+             <T source={"Resend code"} /></button>
         )}
         <span aria-hidden className="text-dc-faint">
           ·
@@ -179,8 +178,7 @@ export function EmailVerify({ onConfirmed, onCancel }: { onConfirmed: (me: Me) =
             requestAnimationFrame(() => input.current?.select());
           }}
         >
-          Use a different email
-        </button>
+           <T source={"Use a different email"} /></button>
       </p>
     </div>
   );
@@ -208,26 +206,25 @@ export function EmailOnFile({ email, confirmed, onChange, changeRef }: {
   onChange: () => void;
   changeRef?: RefObject<HTMLButtonElement | null>;
 }) {
+  const { t } = useI18n();
   return (
     <div className="flex min-w-0 items-start gap-2.5 rounded-md border bg-card px-3 py-2.5 text-sm">
       <Mail aria-hidden className="mt-px size-[18px] flex-none text-muted-foreground" />
       <div className="min-w-0">
         <p>
-          We'll reply to <strong className="font-semibold wrap-anywhere text-dc-strong">{email.address}</strong>{" "}
+           <T source={"We'll reply to"} /> <strong className="font-semibold wrap-anywhere text-dc-strong">{email.address}</strong>{" "}
           <span aria-hidden className="mx-0.5 text-dc-faint">
             ·
           </span>{" "}
-          <button ref={changeRef} type="button" aria-label="Change email" className={linkButton} onClick={onChange}>
-            Change
-          </button>
+          <button ref={changeRef} type="button" aria-label={t("Change email")} className={linkButton} onClick={onChange}>
+             <T source={"Change"} /></button>
         </p>
         {confirmed ? (
           <p role="status" className="mt-1 flex items-center gap-1.5 text-[13px] font-medium text-dc-green-text">
             <CircleCheck aria-hidden className="size-3.5" />
-            Email confirmed.
-          </p>
+             <T source={"Email confirmed."} /></p>
         ) : email.source === "discord" ? (
-          <p className="mt-0.5 text-xs text-muted-foreground">From your Discord account</p>
+          <p className="mt-0.5 text-xs text-muted-foreground"><T source={"From your Discord account"} /></p>
         ) : null}
       </div>
     </div>
@@ -255,8 +252,8 @@ export function YourEmail({ me, onCancel }: { me: Me; onCancel?: () => void }) {
   return (
     <>
       <div className="px-6 pt-[22px] pr-[52px] max-sm:px-4 max-sm:pt-5 max-sm:pr-12">
-        <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong">Your email</DialogTitle>
-        <DialogDescription className="mt-1.5 text-sm text-muted-foreground">Help replies and bot alerts go to this address.</DialogDescription>
+        <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong"><T source={"Your email"} /></DialogTitle>
+        <DialogDescription className="mt-1.5 text-sm text-muted-foreground"><T source={"Help replies and bot alerts go to this address."} /></DialogDescription>
       </div>
       <div className="grid min-h-0 gap-4 overflow-y-auto px-6 pt-[18px] pb-6 max-sm:px-4 max-sm:pt-4 max-sm:pb-5">
         {adding || !me.email ? (

@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { LoaderCircle, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
@@ -11,6 +12,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { TEST_SERVER_PICKS } from "./message-parts";
+
+import { T } from "@/i18n";
 
 /** A form's answers, as the preview takes them: text and radio choices, chosen values, checkboxes, and files in field order. */
 export interface FormAnswers {
@@ -39,6 +42,7 @@ export function FormDialog({ modal, from, botId, onSubmit, onClose }: {
   onSubmit: (answers: FormAnswers) => void;
   onClose: () => void;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const inputs = modal.fields.filter((field) => kindOf(field) !== "text");
   const [text, setText] = useState<Record<string, string>>(() => Object.fromEntries(inputs.flatMap((field) => {
     const preset = kindOf(field) === "radio" ? field.options?.find((option) => option.default)?.value : field.value;
@@ -84,7 +88,7 @@ export function FormDialog({ modal, from, botId, onSubmit, onClose }: {
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[440px]">
         <DialogHeader>
           <DialogTitle>{modal.title}</DialogTitle>
-          <DialogDescription>{from}'s form, as Discord shows it.</DialogDescription>
+          <DialogDescription>{from}<T source={"'s form, as Discord shows it."} /></DialogDescription>
         </DialogHeader>
         <form
           className="grid gap-4"
@@ -154,7 +158,7 @@ export function FormDialog({ modal, from, botId, onSubmit, onClose }: {
             } else {
               control = (
                 <Select value={selected[field.id]?.[0] ?? ""} onValueChange={(value) => setSelected((current) => ({ ...current, [field.id]: [value] }))}>
-                  <SelectTrigger id={id} className="w-full"><SelectValue placeholder={field.placeholder ?? "Make a selection"} /></SelectTrigger>
+                  <SelectTrigger id={id} className="w-full"><SelectValue placeholder={field.placeholder ?? translateMessage("Make a selection")} /></SelectTrigger>
                   <SelectContent>
                     {choicesOf(field).map((choice) => <SelectItem key={choice.value} value={choice.value}>{choice.label}</SelectItem>)}
                   </SelectContent>
@@ -164,8 +168,8 @@ export function FormDialog({ modal, from, botId, onSubmit, onClose }: {
             return <div key={field.id} className="grid gap-1.5">{label}{description}{control}</div>;
           })}
           <DialogFooter>
-            <Button type="button" variant="grey" onClick={onClose}>Cancel</Button>
-            <Button type="submit" variant="blurple" disabled={missing}>Submit</Button>
+            <Button type="button" variant="grey" onClick={onClose}><T source={"Cancel"} /></Button>
+            <Button type="submit" variant="blurple" disabled={missing}><T source={"Submit"} /></Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -176,6 +180,7 @@ export function FormDialog({ modal, from, botId, onSubmit, onClose }: {
 function FilePicker({ id, field, files, busy, onPick, onRemove }: {
   id: string; field: ModalFieldSpec; files: PreviewFile[]; busy: boolean; onPick: (files: File[]) => void; onRemove: (id: string) => void;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
   const input = useRef<HTMLInputElement>(null);
   // Discord's picker filters by extension; a group (image, video, audio) as the browser knows it.
   const accept = field.fileTypes?.map((type) => (type.startsWith(".") ? type : `${type}/*`)).join(",");
@@ -185,13 +190,13 @@ function FilePicker({ id, field, files, busy, onPick, onRemove }: {
         <div key={file.id} className="flex items-center gap-2 rounded-md border px-2 py-1 text-sm">
           <Paperclip aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{file.name}</span>
-          <button type="button" aria-label={`Remove ${file.name}`} onClick={() => onRemove(file.id)} className="grid size-5 place-items-center rounded hover:bg-muted"><X className="size-3.5" /></button>
+          <button type="button" aria-label={translateMessage("Remove {value1}", { value1: file.name })} onClick={() => onRemove(file.id)} className="grid size-5 place-items-center rounded hover:bg-muted"><X className="size-3.5" /></button>
         </div>
       ))}
       <input ref={input} id={id} type="file" className="hidden" multiple={(field.max ?? 1) > 1} accept={accept} onChange={(event) => { onPick([...(event.target.files ?? [])]); event.target.value = ""; }} />
       <Button type="button" variant="grey" size="sm" className="justify-self-start" disabled={busy} onClick={() => input.current?.click()}>
         {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : <Paperclip aria-hidden className="size-3.5" />}
-        {files.length ? "Add another" : "Choose a file"}
+        {files.length ? translateMessage("Add another") : translateMessage("Choose a file")}
       </Button>
     </div>
   );

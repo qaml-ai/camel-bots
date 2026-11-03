@@ -9,7 +9,7 @@ test("phone: the hello fits on the success screen, and Post it works", async ({ 
   await page.getByRole("banner").getByRole("button", { name: "Add" }).tap();
   await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
   await page.getByRole("button", { name: "Authorize" }).tap();
-  await page.getByRole("dialog", { name: "Pick a channel for penny" }).getByRole("button", { name: "Add penny to #tavern" }).tap();
+  await page.getByRole("dialog", { name: "Where should penny work?" }).getByRole("button", { name: "Add penny to #tavern" }).tap();
   const offer = page.getByRole("dialog").getByRole("region", { name: "Want penny to say hi so your group knows it's there?" });
   await expect(offer).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

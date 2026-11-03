@@ -4,7 +4,19 @@
  * node's API key; nothing here logs a token or a prompt.
  */
 
-import type { EndUser, VoiceSessionInput as SdkVoiceSessionInput, VoiceRealtime as SdkVoiceRealtime } from "@camelai/run";
+import type { EndUser, EndUserLedgerEntry, VoiceSessionInput as SdkVoiceSessionInput, VoiceRealtime as SdkVoiceRealtime } from "@camelai/run";
+
+/**
+ * Part of an end user's balance by when it expires (camelRun's `lots` on GET /v1/end-users/:id, in the order paid spend
+ * takes them): a grant made with `expiresAt` (a Plus month) or one marked so, then (key null) what never expires. The
+ * SDK has no type for it yet (0.22.1).
+ */
+export interface EndUserLot { key: string | null; amount: number; remaining: number; expiresAt: number | null; createdAt: number | null }
+/** An end user's lots, read from what camelRun answered; none from a camelRun without lots. */
+export const lotsOf = (user: EndUser): EndUserLot[] => {
+  const lots = (user as unknown as { lots?: unknown }).lots;
+  return Array.isArray(lots) ? lots as EndUserLot[] : [];
+};
 
 export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch }
 
@@ -19,12 +31,15 @@ export class CamelRunError extends Error {
   readonly code?: string;
   /** How long camelRun asked to wait (Retry-After, on a 429 or 503), in ms. */
   readonly retryAfterMs?: number;
-  constructor(status: number, message: string, code?: string, retryAfterMs?: number) {
+  /** What a refusal says beside its words and code (a 409 INSUFFICIENT_BALANCE's `available`, micro-USD). */
+  readonly available?: number;
+  constructor(status: number, message: string, code?: string, retryAfterMs?: number, available?: number) {
     super(message);
     this.name = "CamelRunError";
     this.status = status;
     if (code) this.code = code;
     if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
+    if (available !== undefined) this.available = available;
   }
 }
 
@@ -150,7 +165,7 @@ export class CamelRun {
     try { body = text ? JSON.parse(text) : null; } catch {}
     if (!response.ok) {
       throw new CamelRunError(response.status, String(body?.error ?? body?.message ?? `camelRun answered ${response.status}`).slice(0, 500), typeof body?.code === "string" ? body.code : undefined,
-        retryAfter(response.headers.get("retry-after")));
+        retryAfter(response.headers.get("retry-after")), typeof body?.available === "number" ? body.available : typeof body?.refundable === "number" ? body.refundable : undefined);
     }
     return body as T;
   }
@@ -211,6 +226,20 @@ export class CamelRun {
   async endUser(id: string, buckets: string[], signal?: AbortSignal): Promise<EndUser> {
     const query = buckets.length ? `?buckets=${buckets.map(encodeURIComponent).join(",")}` : "";
     return (await this.call<EndUser>("GET", `/v1/end-users/${encodeURIComponent(id)}${query}`, signal ? { signal } : {}))!;
+  }
+
+  /**
+   * Post an entry to an end user's ledger (POST /v1/end-users/:id/entries) with what the SDK doesn't send yet: a grant's
+   * `expiresAt` (a lot that expires: a Plus month), a debit's `lot` (the grant whose lot it takes first), a `spend`.
+   * Idempotent by `key`, as the SDK's.
+   */
+  async endUserEntry(id: string, body: { kind: "grant" | "refund" | "adjustment" | "spend"; amount: number; key: string; reference?: string; description?: string; metadata?: Record<string, unknown>; expiresAt?: number; lot?: string }): Promise<{ entry: EndUserLedgerEntry; replayed: boolean }> {
+    return (await this.call<{ entry: EndUserLedgerEntry; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/entries`, { body }))!;
+  }
+
+  /** Mark part of an end user's credit that never expires as a lot that does (POST /v1/end-users/:id/lots): no balance moves; once per key. */
+  async markLot(id: string, body: { key: string; amount: number; expiresAt: number }): Promise<{ lot: EndUserLot; replayed: boolean }> {
+    return (await this.call<{ lot: EndUserLot; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/lots`, { body }))!;
   }
 
   /** A request's record, waiting up to `wait` seconds (at most 25) for a running one to settle. */

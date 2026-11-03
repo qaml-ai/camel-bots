@@ -43,3 +43,26 @@ test("off for this person: a plain line", () => {
   expect(render(null, null)).toBe('<main class="p-6">Free credits aren\'t open yet.</main>');
   expect(render({ ...rewards, enabled: false }, { ...invites, enabled: false })).toContain("aren't open yet");
 });
+test("creator codes can be typed when invites are on and credit rewards are off", () => {
+  for (const off of [null, { ...rewards, enabled: false }]) {
+    const html = render(off, invites);
+    expect(html).toContain("Have a code?");
+    expect(html).toContain('value="CAMEL50"');
+    expect(html).toContain('type="submit"');
+  }
+});
+
+
+// These isolated view tests use English; the provider and language handoff run in localization-mobile.spec.ts.
+vi.mock("@/i18n", async (original) => {
+  const actual = await original<typeof import("@/i18n")>();
+  return {
+    ...actual,
+    useI18n: () => ({
+      locale: "en", t: actual.formatMessage,
+      number: (value: number, options?: Intl.NumberFormatOptions) => new Intl.NumberFormat("en", options).format(value),
+      date: (value: Date | number | string, options?: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en", options).format(new Date(value)),
+    }),
+    T: ({ source }: { source: string }) => source,
+  };
+});

@@ -4,6 +4,7 @@ import { useMe } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { TermsDialog } from "@/components/discord/terms-dialog";
 import { SignedOut } from "./discord/signed-out";
+import { useI18n } from "@/i18n";
 
 /**
  * Renders its children with the signed-in person, or the page to sign in on. `notice`: why the last sign-in didn't
@@ -13,14 +14,15 @@ import { SignedOut } from "./discord/signed-out";
  */
 export function RequireMe({ children, notice, front, termsNext }: { children: (me: Me) => ReactNode; notice?: string; front?: boolean; termsNext?: string }) {
   const me = useMe();
+  const { t } = useI18n();
   if (me.isPending) return <div className="min-h-dvh" aria-busy="true" />;
   if (me.isError)
     return (
       <div className="grid min-h-dvh place-items-center p-6 text-center">
         <div>
-          <h1 className="text-lg font-semibold">We couldn't reach camel bots</h1>
-          <p className="mt-2 text-sm text-muted-foreground">Check your connection, then try again.</p>
-          <Button className="mt-4" variant="outline" onClick={() => me.refetch()}>Try again</Button>
+          <h1 className="text-lg font-semibold">{t("We couldn't reach camel bots")}</h1>
+          <p className="mt-2 text-sm text-muted-foreground">{t("Check your connection, then try again.")}</p>
+          <Button className="mt-4" variant="outline" onClick={() => me.refetch()}>{t("Try again")}</Button>
         </div>
       </div>
     );

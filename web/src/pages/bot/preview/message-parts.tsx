@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { Download, ExternalLink, Mic, Paperclip } from "lucide-react";
 import type { MessageButton, MessagePicker, MessageSelect, OutgoingMessage } from "@/api";
 import { Markdown } from "@/components/markdown";
@@ -5,6 +7,7 @@ import { DiscordMarkdown } from "./discord-text";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
+import { useI18n } from "@/i18n";
 /** Embeds, buttons and selects, styled like Discord's. */
 
 type Embed = NonNullable<OutgoingMessage["embeds"]>[number];
@@ -45,6 +48,7 @@ export function EmbedView({ embed, files }: { embed: Embed; files?: readonly Fil
 
 /** An embed's image: one of the message's files (`attachment://`) where it's kept, or its name when it isn't. */
 function EmbedImage({ url, thumbnail, files }: { url: string; thumbnail?: boolean; files?: readonly File[] }) {
+  const { t } = useI18n();
   const attached = url.startsWith("attachment://") ? files?.find((file) => file.name === url.slice("attachment://".length))?.url : undefined;
   if (attached) url = attached;
   else if (url.startsWith("attachment://")) {
@@ -54,15 +58,16 @@ function EmbedImage({ url, thumbnail, files }: { url: string; thumbnail?: boolea
       </div>
     );
   }
-  return <img src={url} alt="" className={thumbnail ? "size-16 rounded object-cover" : "max-h-72 rounded object-cover"} />;
+  return <img src={url} alt={t("")} className={thumbnail ? "size-16 rounded object-cover" : "max-h-72 rounded object-cover"} />;
 }
 
-const size = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} bytes`);
+const size = (bytes: number) => (bytes >= 1024 * 1024 ? translateText("{value1} MB", { value1: String((bytes / 1024 / 1024).toFixed(1)) }) : bytes >= 1024 ? translateText("{value1} KB", { value1: String(Math.round(bytes / 1024)) }) : translateText("{value1} bytes", { value1: String(bytes) }));
 
 const clockOf = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
 
 /** A message's files: images shown, audio (a voice message too) playable, the rest by name, to download once kept. */
 export function FilesView({ files }: { files: readonly File[] }) {
+  const { t: translateMessage } = useMessageTranslation();
   return (
     <div className="mt-1 flex flex-col items-start gap-2">
       {files.map((file, index) => {
@@ -78,9 +83,9 @@ export function FilesView({ files }: { files: readonly File[] }) {
             <div key={index} className="flex max-w-[432px] flex-col gap-1 rounded-lg border border-dc-muted/20 bg-dc-embed px-3 py-2 text-sm">
               <span className="flex items-center gap-1.5 text-dc-text">
                 {file.voice ? <Mic aria-hidden className="size-4 text-dc-muted" /> : <Paperclip aria-hidden className="size-4 text-dc-muted" />}
-                {file.voice ? `Voice message · ${clockOf(file.voice.seconds)}` : file.name}
+                {file.voice ? translateMessage("Voice message · {value1}", { value1: clockOf(file.voice.seconds) }) : file.name}
               </span>
-              <audio controls preload="none" src={file.url} aria-label={file.voice ? "Voice message" : file.name} className="h-8 w-[280px]" />
+              <audio controls preload="none" src={file.url} aria-label={file.voice ? translateMessage("Voice message") : file.name} className="h-8 w-[280px]" />
             </div>
           );
         }
@@ -168,10 +173,11 @@ export function ButtonView({ button, onClick, disabled }: { button: MessageButto
 }
 
 function SelectView({ select, onClick, disabled }: { select: MessageSelect; onClick: ComponentClick; disabled?: boolean }) {
+  const { t: translateMessage } = useMessageTranslation();
   return (
     <Select disabled={disabled} onValueChange={(value) => onClick(select.customId, select.options.find((option) => option.value === value)?.label ?? value, [value])}>
       <SelectTrigger className="w-full max-w-[400px] rounded-[4px] border-none bg-dc-input text-dc-text">
-        <SelectValue placeholder={select.placeholder ?? "Make a selection"} />
+        <SelectValue placeholder={select.placeholder ?? translateMessage("Make a selection")} />
       </SelectTrigger>
       <SelectContent>
         {select.options.map((option) => (

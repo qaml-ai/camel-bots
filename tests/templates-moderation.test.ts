@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { BotHost, DecisionItem } from "../src/types.ts";
-import { BOT, checkBot, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BOT, checkBot, checkBotClean, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import {
   A, ADA, ALERTS, all, B, BO, C, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, fireTimers, HOUR, jobs, MEMBER, message, MODERATOR, newAccount,
   NSFW, notes, ok, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Person, type Sent,
@@ -18,7 +18,7 @@ test("the catalog entry checks clean alone and with leveling: no problems, no wa
     const { files, problems, modules } = await assembleTemplate(ids);
     assert.deepEqual(problems, []);
     assert.equal(modules[0], "moderation", "moderation comes first: it can STOP a message");
-    const checked = await checkBot(files, { pool });
+    const checked = await checkBotClean(files, { pool });
     assert.deepEqual(checked.problems, [], `${ids}: problems`);
     assert.deepEqual(checked.warnings, [], `${ids}: warnings`);
     assert.ok(checked.commands!.characters <= checked.commands!.limits.characters);

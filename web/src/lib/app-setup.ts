@@ -1,5 +1,6 @@
 import { ApiError, type DiscordApp } from "@/api/types";
 import { errorText } from "./errors";
+import { translate } from "@/i18n";
 
 /**
  * Setting up your own Discord app (the guided setup, `OwnAppSetup`): what each check says once its token is connected,
@@ -31,27 +32,27 @@ export interface SetupCheck {
  */
 export function setupChecks(app: Pick<DiscordApp, "name" | "messageContent" | "serverMembers">, { codeGrant = false, reads = false, servers }: { codeGrant?: boolean; reads?: boolean; servers?: number } = {}): SetupCheck[] {
   const checks: SetupCheck[] = [
-    { id: "token", state: "ok", title: "Bot token", detail: "Discord accepted it. It's saved privately, never shown again." },
-    { id: "endpoint", state: "ok", title: "Interactions Endpoint URL", detail: "Set for you, so its slash commands and buttons reach camel bots." },
+    { id: "token", state: "ok", title: translate("Bot token"), detail: translate("Discord accepted it. It's saved privately, never shown again.") },
+    { id: "endpoint", state: "ok", title: translate("Interactions Endpoint URL"), detail: translate("Set for you, so its slash commands and buttons reach camel bots.") },
     codeGrant
-      ? { id: "code-grant", state: "warn", title: "Requires OAuth2 Code Grant", detail: `It's on, so adding ${app.name} to a server fails. Switch it off on the Bot page, then paste the token again.`, action: "bot-page" }
-      : { id: "code-grant", state: "ok", title: "Requires OAuth2 Code Grant", detail: "Off, as it should be." },
+      ? { id: "code-grant", state: "warn", title: translate("Requires OAuth2 Code Grant"), detail: translate("It's on, so adding {name} to a server fails. Switch it off on the Bot page, then paste the token again.", { name: app.name }), action: "bot-page" }
+      : { id: "code-grant", state: "ok", title: translate("Requires OAuth2 Code Grant"), detail: translate("Off, as it should be.") },
     app.messageContent
-      ? { id: "message-content", state: "ok", title: "Message Content Intent", detail: `On: ${app.name} can read what people write.` }
+      ? { id: "message-content", state: "ok", title: translate("Message Content Intent"), detail: translate("On: {name} can read what people write.", { name: app.name }) }
       : {
-          id: "message-content", state: reads ? "warn" : "todo", title: "Message Content Intent", action: "message-content",
-          detail: `Off: ${app.name} only sees messages that mention it, reply to it, or are DMs. ${reads ? "Yours reads what people write, so it needs this." : "A bot that chats needs it."}`,
+          id: "message-content", state: reads ? "warn" : "todo", title: translate("Message Content Intent"), action: "message-content",
+          detail: translate("Off: {name} only sees messages that mention it, reply to it, or are DMs. {reason}", { name: app.name, reason: reads ? translate("Yours reads what people write, so it needs this.") : translate("A bot that chats needs it.") }),
         },
     app.serverMembers
-      ? { id: "server-members", state: "ok", title: "Server Members Intent", detail: "On: it hears people join and leave." }
-      : { id: "server-members", state: "todo", title: "Server Members Intent", detail: "Off: needed for welcomes, member counts and anything about people joining or leaving.", action: "server-members" },
-    { id: "presence", state: "info", title: "Presence Intent", detail: "Only for a bot that reads members' statuses (vanity or status roles): switch it on then. camel bots asks Discord for presences only for such a bot." },
+      ? { id: "server-members", state: "ok", title: translate("Server Members Intent"), detail: translate("On: it hears people join and leave.") }
+      : { id: "server-members", state: "todo", title: translate("Server Members Intent"), detail: translate("Off: needed for welcomes, member counts and anything about people joining or leaving."), action: "server-members" },
+    { id: "presence", state: "info", title: translate("Presence Intent"), detail: translate("Only for a bot that reads members' statuses (vanity or status roles): switch it on then. camel bots asks Discord for presences only for such a bot.") },
   ];
   if (servers !== undefined) {
     checks.push(
       servers > 0
-        ? { id: "servers", state: "ok", title: "In a server", detail: `${app.name} is in ${servers === 1 ? "1 server" : `${servers} servers`}.` }
-        : { id: "servers", state: "todo", title: "In a server", detail: `Add ${app.name} to a server you manage. It asks for the permissions its bot needs.`, action: "invite" },
+        ? { id: "servers", state: "ok", title: translate("In a server"), detail: servers === 1 ? translate("{name} is in 1 server.", { name: app.name }) : translate("{name} is in {count} servers.", { name: app.name, count: servers }) }
+        : { id: "servers", state: "todo", title: translate("In a server"), detail: translate("Add {name} to a server you manage. It asks for the permissions its bot needs.", { name: app.name }), action: "invite" },
     );
   }
   return checks;
@@ -71,19 +72,19 @@ export function setupErrorText(error: unknown): string {
   if (!(error instanceof ApiError)) return errorText(error);
   switch (error.code) {
     case "invalid_token":
-      return "Discord didn't accept that token. On the Bot page, click Reset Token, then Copy, and paste it right away: Discord shows it only once.";
+      return translate("Discord didn't accept that token. On the Bot page, click Reset Token, then Copy, and paste it right away: Discord shows it only once.");
     case "not_owner":
-      return "This app belongs to another Discord account. Sign in to camel bots with the account that made it, or add this account to the app's team (as an Admin or Developer) in the Developer Portal.";
+      return translate("This app belongs to another Discord account. Sign in to camel bots with the account that made it, or add this account to the app's team (as an Admin or Developer) in the Developer Portal.");
     case "taken":
-      return "Another camel bots account connected this app already. Sign in with that account, or make a new app for this one.";
+      return translate("Another camel bots account connected this app already. Sign in with that account, or make a new app for this one.");
     case "limit":
-      return `You've connected ${MAX_APPS} Discord apps, the most one account can have. Remove one you don't use (a bot's Settings, next to its Discord app), then paste the token again.`;
+      return translate("You've connected {count} Discord apps, the most one account can have. Remove one you don't use (a bot's Settings, next to its Discord app), then paste the token again.", { count: MAX_APPS });
     case "reserved":
-      return "That's the token of Camel's own app, not one of yours. Copy the token from your app's Bot page.";
+      return translate("That's the token of Camel's own app, not one of yours. Copy the token from your app's Bot page.");
     case "endpoint":
-      return `Discord didn't let camel bots set the app's Interactions Endpoint URL. On its General Information page, clear that field and Save Changes, then paste the token again. Discord said: ${error.message}`;
+      return translate("Discord didn't let camel bots set the app's Interactions Endpoint URL. On its General Information page, clear that field and Save Changes, then paste the token again. Discord said: {message}", { message: error.message });
     case "apps_unavailable":
-      return "Using your own Discord app isn't switched on here.";
+      return translate("Using your own Discord app isn't switched on here.");
     default:
       return errorText(error);
   }

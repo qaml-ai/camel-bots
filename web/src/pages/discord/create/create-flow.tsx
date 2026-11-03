@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { CircleHelp, Loader2, X } from "lucide-react";
@@ -47,6 +48,8 @@ import { DescribeStep } from "./describe-step";
 import { NameStep } from "./name-step";
 import { OwnNameStep, type TooSoon } from "./own-name-step";
 
+import { LanguagePicker, T, useI18n } from "@/i18n";
+
 /**
  * Making a bot in the Discord-style UI (docs/discord-ui.md): one stepped flow for brand-new users and for +, with
  * progress dots. 3 steps on Camel's app, 4 on your own app. The step is in the address (`/new?step=`), every choice is
@@ -56,10 +59,24 @@ import { OwnNameStep, type TooSoon } from "./own-name-step";
  * left it with in this tab, else the screen's own.
  */
 export function CreateFlow({ me }: { me: Me }) {
+  const { t } = useI18n();
   const search = useSearch({ from: "/new" });
   const navigate = useNavigate({ from: "/new" });
   const bots = useBots();
-  const screen = useMemo(() => startScreen(search.for), [search.for]);
+  const screen = useMemo(() => {
+    const source = startScreen(search.for);
+    return {
+      ...source,
+      title: t(source.title),
+      subtitle: t(source.subtitle),
+      prefill: t(source.prefill),
+      placeholder: t(source.placeholder),
+      ideasLabel: t(source.ideasLabel),
+      ideas: source.ideas.map(idea => ({ ...idea, label: t(idea.label), prompt: t(idea.prompt) })),
+      addOnsLabel: t(source.addOnsLabel),
+      addOnGroups: source.addOnGroups.map(group => ({ ...group, label: group.label ? t(group.label) : null, addOns: group.addOns.map(addOn => ({ ...addOn, label: t(addOn.label), sentence: t(addOn.sentence) })) })),
+    };
+  }, [search.for, t]);
   const [draft, setDraft] = useState<FlowDraft>(() => {
     const kept = search.step ? keptWords(sessionStore(), screen.slug) : null;
     return { words: kept ?? startWords(screen, search.add), described: false, app: "camel" };
@@ -103,7 +120,12 @@ export function CreateFlow({ me }: { me: Me }) {
   // The kind of bot the previews show, and the name and picture are suggested for: a start screen's own while the words
   // are still its own, else guessed from the words.
   const kindName = screenKind(screen, draft.words);
-  const kind = KINDS[kindName];
+  const kind = useMemo(() => {
+    const source = KINDS[kindName];
+    return { ...source, command: { ...source.command, description: t(source.command.description) },
+      reply: t(source.reply), button: source.button ? t(source.button) : undefined, earlier: t(source.earlier),
+      profile: { status: t(source.profile.status), about: t(source.profile.about) } };
+  }, [kindName, t]);
   const suggested = useMemo(() => suggestName(draft.words, yourNames, kindName), [draft.words, yourNames, kindName]);
   const name = draft.name ?? suggested;
   // Its picture: an emoji on a colour (picked together, else the suggestion), or on Camel's app one uploaded.
@@ -170,18 +192,18 @@ export function CreateFlow({ me }: { me: Me }) {
   };
   const router = useRouter();
   let primary: { label: ReactNode; disabled?: boolean; go: () => void };
-  if (step === "describe") primary = { label: "Continue", disabled: !draft.words.trim(), go: next };
-  else if (step === "app") primary = { label: "Continue", go: next };
-  else if (step === "connect") primary = { label: found?.codeGrant ? "Continue anyway" : "Continue", disabled: !found, go: next };
+  if (step === "describe") primary = { label: t("Continue"), disabled: !draft.words.trim(), go: next };
+  else if (step === "app") primary = { label: t("Continue"), go: next };
+  else if (step === "connect") primary = { label: found?.codeGrant ? t("Continue anyway") : t("Continue"), disabled: !found, go: next };
   else if (ownApp)
     primary = {
       label: create.isPending ? (
         <>
           <Loader2 className="animate-spin" />
-          <span className="truncate">Creating {ownName.trim()}…</span>
+          <span className="truncate">{t("Creating {name}…", { name: ownName.trim() })}</span>
         </>
       ) : (
-        <span className="truncate">Create {ownRefused ? "your bot" : ownName.trim() || ownApp.name}</span>
+        <span className="truncate">{t("Create {name}", { name: ownRefused ? t("your bot") : ownName.trim() || ownApp.name })}</span>
       ),
       disabled: !!ownProblem || create.isPending,
       go: () =>
@@ -198,10 +220,10 @@ export function CreateFlow({ me }: { me: Me }) {
       label: create.isPending ? (
         <>
           <Loader2 className="animate-spin" />
-          <span className="truncate">Creating {name}…</span>
+          <span className="truncate">{t("Creating {name}…", { name })}</span>
         </>
       ) : (
-        <span className="truncate">Create {(isKnownName(name) ? "" : name) || "your bot"}</span>
+        <span className="truncate">{t("Create {name}", { name: (isKnownName(name) ? "" : name) || t("your bot") })}</span>
       ),
       disabled: !!problem || create.isPending,
       go: () => create.mutate({ name, emoji, color, picture: draft.picture, words: draft.words.trim(), look: draft.discordLook ?? true, banner: draft.banner, about: draft.about }),
@@ -214,8 +236,7 @@ export function CreateFlow({ me }: { me: Me }) {
     <>
       {back ? (
         <Button variant="grey" className="h-[38px] px-[18px] text-[15px]" disabled={create.isPending} aria-disabled={settling || undefined} onClick={steady(back)}>
-          Back
-        </Button>
+           <T source={"Back"} /></Button>
       ) : (
         <span />
       )}
@@ -250,17 +271,18 @@ export function CreateFlow({ me }: { me: Me }) {
           {brandNew ? (
             <>
               <CamelMark className="size-7 text-white" />
-              <span className="sr-only">Camel</span>
+              <span className="sr-only"><T source={"Camel"} /></span>
             </>
           ) : null}
         </div>
         <Dots steps={steps} at={at} onPick={(to) => go(to)} />
         <div className="flex min-w-0 items-center justify-end gap-2">
+          <LanguagePicker className="[&_span]:sr-only [&_select]:max-w-28" />
           {/* Where the rail isn't beside the flow: before the first bot, and on phones (it steps aside there). */}
           <GetHelp className={brandNew ? undefined : "md:hidden"} />
           {brandNew ? null : (
             <Button asChild variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground">
-              <Link to="/" aria-label="Close" title="Close">
+              <Link to="/" aria-label={t("Close")} title={t("Close")}>
                 <X className="size-5" />
               </Link>
             </Button>
@@ -284,7 +306,11 @@ export function CreateFlow({ me }: { me: Me }) {
               onWords={(words) => patch({ words })}
               // A chip click is its own report, when it happens: the step above was told before anyone clicked, and a
               // chip's use would otherwise only be guessed from the text.
-              onIdea={(label) => { if (brandNew) api.createFlowStep("describe", screen.slug ?? undefined, label).catch(() => {}); }}
+              onIdea={(label) => {
+                const index = screen.ideas.findIndex(idea => idea.label === label);
+                const sourceLabel = startScreen(search.for).ideas[index]?.label ?? label;
+                if (brandNew) api.createFlowStep("describe", screen.slug ?? undefined, sourceLabel).catch(() => {});
+              }}
               onNext={primary.go}
             />
           ) : null}
@@ -379,16 +405,17 @@ export function CreateFlow({ me }: { me: Me }) {
 
 /** Get help, as quiet as Close beside it: a ? with its tooltip (on hover and keyboard focus, never after a tap). */
 function GetHelp({ className }: { className?: string }) {
+  const { t } = useI18n();
   const help = useGetHelp(null);
   return (
     <>
       <Tooltip disableHoverableContent>
         <TooltipTrigger asChild onFocus={keyboardOnly}>
-          <Button {...help.trigger} variant="ghost" size="icon-sm" aria-label="Get help" className={cn("text-muted-foreground hover:text-foreground", className)}>
+          <Button {...help.trigger} variant="ghost" size="icon-sm" aria-label={t("Get help")} className={cn("text-muted-foreground hover:text-foreground", className)}>
             <CircleHelp aria-hidden className="size-5" />
           </Button>
         </TooltipTrigger>
-        <TooltipContent side="bottom">Get help</TooltipContent>
+        <TooltipContent side="bottom"><T source={"Get help"} /></TooltipContent>
       </Tooltip>
       {help.dialog}
     </>
@@ -397,8 +424,9 @@ function GetHelp({ className }: { className?: string }) {
 
 /** Progress dots: a wide one for the current step, and done ones go back in one click. */
 function Dots({ steps, at, onPick }: { steps: FlowStep[]; at: number; onPick: (step: FlowStep) => void }) {
+  const { t } = useI18n();
   return (
-    <nav aria-label="Steps" className="flex items-center gap-3 max-md:justify-self-start">
+    <nav aria-label={t("Steps")} className="flex items-center gap-3 max-md:justify-self-start">
       <ol className="flex items-center gap-2">
         {steps.map((step, index) => (
           <li key={step} className="flex">
@@ -406,8 +434,8 @@ function Dots({ steps, at, onPick }: { steps: FlowStep[]; at: number; onPick: (s
               type="button"
               disabled={index >= at}
               aria-current={index === at ? "step" : undefined}
-              aria-label={`Step ${index + 1}: ${STEP_LABEL[step]}${index < at ? ", go back" : ""}`}
-              title={index < at ? `Back to: ${STEP_LABEL[step]}` : undefined}
+              aria-label={t(index < at ? "Step {number}: {label}, go back" : "Step {number}: {label}", { number: index + 1, label: t(STEP_LABEL[step]) })}
+              title={index < at ? t("Back to: {label}", { label: t(STEP_LABEL[step]) }) : undefined}
               onClick={() => onPick(step)}
               className={cn(
                 "relative h-2 w-2 animate-in rounded-full bg-[#3a3b42] transition-[width,background-color,box-shadow] duration-250 zoom-in before:absolute before:-inset-x-1 before:-inset-y-2 before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default",
@@ -419,7 +447,7 @@ function Dots({ steps, at, onPick }: { steps: FlowStep[]; at: number; onPick: (s
         ))}
       </ol>
       <span className="text-[13px] whitespace-nowrap text-muted-foreground tabular-nums max-[480px]:sr-only">
-        Step {at + 1} of {steps.length}
+         <T source={"Step"} /> {at + 1}  <T source={"of"} /> {steps.length}
       </span>
     </nav>
   );
@@ -565,9 +593,9 @@ function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp
           position: "top-right" as const,
         };
         if (lookFailed === "look") {
-          toast.error(`${bot.name}'s look didn't save`, { description: `${bot.name} is made, but replies as camelBot for now. Try again in Settings, in the Look in Discord section.`, ...notice });
+          toast.error(translateText("{value1}'s look didn't save", { value1: String(bot.name) }), { description: translateText("{value1} is made, but replies as camelBot for now. Try again in Settings, in the Look in Discord section.", { value1: String(bot.name) }), ...notice });
         } else {
-          toast.error(`${bot.name}'s banner didn't save`, { description: "The rest of its look did. Try again in Settings, in the Look in Discord section.", ...notice });
+          toast.error(translateText("{value1}'s banner didn't save", { value1: String(bot.name) }), { description: "The rest of its look did. Try again in Settings, in the Look in Discord section.", ...notice });
         }
       }
     },
@@ -587,7 +615,7 @@ function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp
       // Your bots changed since the flow read them (another tab, say): read them again.
       onRefused(name);
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
-      setRefused((last) => ({ name, text: error.code === "name_taken" ? `You already have a bot called ${name}.` : errorText(error), count: (last?.count ?? 0) + 1 }));
+      setRefused((last) => ({ name, text: error.code === "name_taken" ? translateText("You already have a bot called {value1}.", { value1: String(name) }) : errorText(error), count: (last?.count ?? 0) + 1 }));
     },
   });
   return Object.assign(mutation, { refused, tooSoon, clearTooSoon: () => setTooSoon(null) });

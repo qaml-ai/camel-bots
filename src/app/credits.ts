@@ -26,10 +26,12 @@
  * docs/operations/staged-rollouts.md), which nodes then leave off as they start (configure). camel-bots has no
  * budgets of its own to fall back on: while it is off only each turn's own limit and the tenant's monthly cap hold.
  */
+import { transaction, type Sql } from "../db.ts";
+import { creatorActiveSql, dailyAllowanceSql } from "./creator-sql.ts";
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import { AgentError, Agents, endUserCredit, type EndUser, type EndUserEntryInput, type EndUserLedgerEntry, type EndUsers } from "@camelai/run";
-import { CamelRun, type CamelRunConfig } from "./camelrun.ts";
+import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 import { HEAL_BUCKET, HEAL_LIMITS } from "../ops/heal-verdict.ts";
 import { CREDIT_MARKUP_BPS } from "./credit-skus.ts";
@@ -106,7 +108,12 @@ export interface CreditsOptions {
   triageDailyUsd: number;
   /** Paid credits are on (CREDIT_SKUS set): configure sends their markup and limits too. */
   paid?: boolean;
+  /** Leave creator overrides alone outside the rollout, including at startup. */
+  creatorCovered?: (owner: string) => boolean;
 }
+
+/** An entry of ours, with `description`: our words for it in the person's credit history (camelRun takes it; the SDK passes it on, untyped in 0.22.1). */
+export type EntryInput = EndUserEntryInput & { description?: string };
 
 /** A ledger entry posted: the first time, or its key's first entry again (`replayed`). */
 export interface Posted { entry: EndUserLedgerEntry; replayed: boolean }
@@ -137,7 +144,7 @@ export class EndUserCredits {
 
   /**
    * Metering on with the allowances (PUT /v1/end-user-settings), then each person the team gave their own bots' budget
-   * (users.ai_daily_usd) that allowance for every bot. With `paid`, paid credits' markup, daily limit and bucket limits
+   * (users.ai_daily_usd), plus creators whose allowances are on, their effective allowances. With `paid`, paid credits' markup, daily limit and bucket limits
    * too; without, those and the low balance are left as they are. Every node does it as it starts: the same settings
    * again change nothing. A tenant whose metering an operator turned off (off, and set before: the rollback) is left
    * off, its allowances still brought up to date, and says so (`paused`).
@@ -146,16 +153,38 @@ export class EndUserCredits {
     const settings = await this.endUsers.settings();
     const paused = !settings.enabled && settings.updatedAt !== null;
     await this.endUsers.configure({ ...(paused ? {} : { enabled: true }), allowances: this.allowances(), ...(paid ? this.paidSettings() : {}) });
-    const { rows } = await this.options.db.query("select id, ai_daily_usd from users where ai_daily_usd is not null order by id");
-    for (const row of rows) await this.setBotAllowance(row.id, Number(row.ai_daily_usd));
+    const { rows } = await this.options.db.query("select id, exists(select 1 from creators c where c.user_id=users.id) as creator from users where ai_daily_usd is not null or exists(select 1 from creators c where c.user_id=users.id and c.limits_on) order by id");
+    for (const row of rows) {
+      if (row.creator && this.options.creatorCovered?.(row.id) === false) continue;
+      await this.applyAllowances(row.id);
+    }
+    // The tenant's allowances may have changed: bots marked out of credit try again.
+    await creditResumed(this.options.db, "*");
     if (paused) console.error(JSON.stringify({ type: "end_user_credits_paused", reason: "the tenant's metering is off (PUT /v1/end-user-settings): no daily budgets hold" }));
     console.log(JSON.stringify({ type: "end_user_credits_configured", allowances: this.allowances(), own: rows.length, paused, ...(paid ? { paid: this.paidSettings() } : {}) }));
     return { paused };
   }
 
-  /** A person's own daily AI allowance for each of their bots (`scripts/ops.ts budget`); null: everyone's again. */
-  async setBotAllowance(owner: string, usd: number | null): Promise<void> {
-    await this.endUsers.update(owner, { allowances: { "bot:*": usd === null ? null : microUsd(usd) } });
+  /** Commit the retry mark first: camelRun may apply an update whose answer is lost. */
+  async applyAllowances(owner: string, now = new Date(), change?: (sql: Sql) => Promise<void>): Promise<void> {
+    await this.options.db.query("update creators set limits_dirty=true where user_id=$1", [owner]);
+    await transaction(this.options.db, async sql => {
+      await sql.query("select id from users where id=$1 for no key update", [owner]);
+      await sql.query("select user_id from creators where user_id=$1 for update", [owner]);
+      await change?.(sql);
+      const { builderDailyUsd, botDailyUsd } = this.options;
+      const { rows: [row] } = await sql.query(`select
+        ${dailyAllowanceSql("u", "$2", "builder", "$4")} as builder,
+        ${dailyAllowanceSql("u", "$3", "bot", "$4")} as bot,
+        ${creatorActiveSql("u.id", "$4")} as active from users u where u.id=$1`, [owner, builderDailyUsd, botDailyUsd, now]);
+      if (!row) return;
+      await this.endUsers.update(owner, { allowances: {
+        [BUILDER_BUCKET]: Number(row.builder) !== builderDailyUsd ? microUsd(Number(row.builder)) : null,
+        "bot:*": Number(row.bot) !== botDailyUsd ? microUsd(Number(row.bot)) : null,
+      } });
+      await sql.query("update creators set limits_on=$2, limits_dirty=false where user_id=$1", [owner, row.active]);
+    });
+    await creditResumed(this.options.db, owner);
   }
 
   /** A person's credit now, with today's spend of each of `buckets`. */
@@ -178,26 +207,61 @@ export class EndUserCredits {
     return this.endUsers.days(owner, options);
   }
 
-  /** Add credit (a purchase), once per key: the same key again posts nothing and answers its first entry. */
-  grant(owner: string, input: EndUserEntryInput): Promise<Posted> {
-    return this.endUsers.grant(owner, input);
+  /**
+   * Add credit (a purchase), once per key: the same key again posts nothing and answers its first entry. With
+   * `expiresAt` (epoch ms), a lot that expires then (a Plus month): spent before credit that never expires, and what is
+   * left of it then leaves the balance in camelRun (an `expiry` entry).
+   */
+  async grant(owner: string, input: EntryInput & { expiresAt?: number }): Promise<Posted> {
+    const posted = input.expiresAt === undefined ? await this.endUsers.grant(owner, input) : await this.camelRun.endUserEntry(owner, { kind: "grant", ...input });
+    await creditResumed(this.options.db, owner);
+    return posted;
+  }
+
+  /**
+   * Take credits for something camelBots sells other than AI (a month without "Made with camelAI"), once per key: a
+   * camelRun `spend`, at most the balance calls in flight don't hold. Short of that it takes nothing and answers what it
+   * may take now (`refundable`, as a refund's).
+   */
+  async spend(owner: string, input: EntryInput): Promise<Posted | { refundable: number }> {
+    try {
+      return await this.camelRun.endUserEntry(owner, { kind: "spend", ...input });
+    } catch (error) {
+      if (!(error instanceof CamelRunError) || error.status !== 409 || error.code !== "INSUFFICIENT_BALANCE") throw error;
+      if (error.available !== undefined) return { refundable: Math.max(0, error.available) };
+      const user = await this.endUsers.get(owner);
+      return { refundable: Math.max(0, user.balance - user.held) };
+    }
+  }
+
+  /** Mark part of a person's credit that never expires as a lot that expires (a Plus month granted before lots): no balance moves; once per key. */
+  markLot(owner: string, input: { key: string; amount: number; expiresAt: number }) {
+    return this.camelRun.markLot(owner, input);
   }
 
   /** Move a balance by a signed amount, once per key. camelRun checks no balance: a negative one can take it below zero. */
-  adjust(owner: string, input: EndUserEntryInput): Promise<Posted> {
-    return this.endUsers.adjust(owner, input);
+  async adjust(owner: string, input: EndUserEntryInput): Promise<Posted> {
+    const posted = await this.endUsers.adjust(owner, input);
+    if (input.amount > 0) await creditResumed(this.options.db, owner);
+    return posted;
   }
 
   /**
    * Take credit back, once per key: at most the balance calls in flight don't hold. Short of that camelRun takes nothing
    * (409 INSUFFICIENT_BALANCE) and this answers what it may take now (`refundable`). The SDK keeps no `refundable` from
    * that answer, so it is read again: the balance less what is held. A refund is silent for camelRun's low-balance
-   * webhooks (camel-bots has none).
+   * webhooks (camel-bots has none). `lot`: the grant whose lot it takes first (a refunded Plus month); without, camelRun
+   * takes credit that never expires first.
    */
-  async refund(owner: string, input: EndUserEntryInput): Promise<Posted | { refundable: number }> {
+  async refund(owner: string, input: EntryInput & { lot?: string }): Promise<Posted | { refundable: number }> {
     try {
-      return await this.endUsers.refund(owner, input);
+      return input.lot === undefined ? await this.endUsers.refund(owner, input) : await this.camelRun.endUserEntry(owner, { kind: "refund", ...input });
     } catch (error) {
+      if (error instanceof CamelRunError && error.status === 409 && error.code === "INSUFFICIENT_BALANCE") {
+        if (error.available !== undefined) return { refundable: Math.max(0, error.available) };
+        const user = await this.endUsers.get(owner);
+        return { refundable: Math.max(0, user.balance - user.held) };
+      }
       if (!(error instanceof AgentError) || error.status !== 409 || error.code !== "INSUFFICIENT_BALANCE") throw error;
       const given = (error as { refundable?: unknown }).refundable;
       if (typeof given === "number") return { refundable: Math.max(0, given) };
@@ -240,8 +304,57 @@ export function freeRunningLow(user: EndUser, bucket: string, underUsd: number):
 
 /** A bot's end user and bucket (its owner's, as app_bots has it). */
 export async function botCredit(db: pg.Pool, bot: string): Promise<Credit> {
-  const { rows } = await db.query("select owner from app_bots where bot = $1", [bot]);
-  return { subject: botSubject(bot, rows[0]?.owner), bucket: botBucket(bot) };
+  return (await botCreditNow(db, bot)).credit;
+}
+
+/**
+ * A bot's credit as a call starts: its end user and bucket, and whether it is out (bot_credit_out): camelRun refused it
+ * for credit today and its owner's credit hasn't changed since. `since` is when the call began, for `noteCreditRefusal`.
+ */
+export async function botCreditNow(db: pg.Pool, bot: string, now = Date.now()): Promise<{ credit: Credit; out: boolean; since: number }> {
+  const { rows: [row] } = await db.query(`
+    select (select owner from app_bots where bot = $1) as owner,
+      exists(select 1 from bot_credit_out where bot = $1 and day = $2::date) as out`, [bot, utcDay(now)]);
+  return { credit: { subject: botSubject(bot, row?.owner), bucket: botBucket(bot) }, out: row?.out === true, since: now };
+}
+
+const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
+
+/** How long before a call began a change of its owner's credit may still be unseen by camelRun's answer: the node's and the database's clocks drift. */
+const RESUME_SKEW_MS = 1_000;
+
+/**
+ * After camelRun refused a bot's call for credit (a 402 END_USER_CREDIT, or a run it stopped), mark the bot out for the
+ * UTC day the call began: until then, or until its owner's credit changes (`creditResumed`), its AI calls are refused
+ * here with the same words rather than each asking camelRun again (one bot retrying a refused image made thousands of
+ * refusals). Only when nothing at all is left of the bot's own bucket: "too little credit left" for one call may still
+ * leave room for a smaller one. Never when the owner's credit changed after the call began.
+ */
+export async function noteCreditRefusal(db: pg.Pool, bot: string, since: number, error: unknown): Promise<void> {
+  const refused = endUserCredit(error) as { bucket?: string; endUser?: string; reason?: string; message?: string } | undefined;
+  if (!refused || (refused.bucket !== undefined && refused.bucket !== botBucket(bot))) return;
+  if ((refused.reason ?? "balance") === "balance" && !/is out of credit/.test(refused.message ?? "")) return;
+  try {
+    const { rowCount } = await db.query(`
+      with payer as (select coalesce($2, (select owner from app_bots where bot = $1), 'bot:' || $1) as subject)
+      insert into bot_credit_out (bot, subject, day) select $1, payer.subject, $3::date from payer
+      where not exists (select 1 from credit_resumed r where r.subject in ('*', payer.subject) and r.at >= $4)
+      on conflict (bot) do update set subject = excluded.subject, day = excluded.day, at = now()`,
+    [bot, refused.endUser ?? null, utcDay(since), new Date(since - RESUME_SKEW_MS)]);
+    if (rowCount) console.log(JSON.stringify({ type: "bot_credit_out", bot, day: utcDay(since) }));
+  } catch (failure) {
+    console.error(JSON.stringify({ type: "bot_credit_out_failed", bot, error: (failure as Error).message }));
+  }
+}
+
+/**
+ * A person's credit changed (`subject`; `*`: everyone's, as the tenant's allowances may have): their bots marked out
+ * may spend again, and a refusal of a call begun before now marks none.
+ */
+export async function creditResumed(db: pg.Pool | Sql, subject: string): Promise<void> {
+  await db.query("insert into credit_resumed (subject, at) values ($1, now()) on conflict (subject) do update set at = now()", [subject]);
+  if (subject === "*") await db.query("delete from bot_credit_out");
+  else await db.query("delete from bot_credit_out where subject = $1", [subject]);
 }
 
 /** One of the tenant's agents as GET /v1/agents lists it (the fields read here). */

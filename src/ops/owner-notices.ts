@@ -1,3 +1,4 @@
+import { dailyAllowanceSql } from "../app/creator-sql.ts";
 import { REFERRAL_COPY } from "../shared/referral-copy.ts";
 import { notAddedChannel } from "../discord/manage.ts";
 import { escapeMarkdown } from "../discord/index.ts";
@@ -18,6 +19,7 @@ import type { FirstUserNotices, PlannedTip } from "./first-user-notices.ts";
 import { buyRow, premiumRefused, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { readChangelog, type ChangelogEntry } from "../templates/changelog.ts";
 import type { UpdateRow } from "../templates/update.ts";
+import { creditsPageUrl } from "../app/credit-ledger.ts";
 
 /**
  * Telling owners their own app's bot went offline (docs/operations/owner-notices.md). Every few minutes, on whichever
@@ -410,10 +412,12 @@ export function freeAiNotice(bot: { id: string; name: string }, store: string, p
   // In a DM only: /camel invite is Discord's. It goes before the line about stopping these messages.
   const invite = referrals ? `\n\n${REFERRAL_COPY.dayUsed}` : "";
   const stop = `To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
+  // Where they see their credits and what used them (the web app's Credits page).
+  const ledger = `Your credits and what used them: ${creditsPageUrl(publicUrl)}`;
   return {
     ...problemNotice(`@${bot.name} used today's free AI`, words, bot.name, store, "Buy credits", publicUrl),
-    dm: `${escapeMarkdown(words)}${invite}\n\n${stop}`,
-    plainDm: `${escapeMarkdown(words)}${invite}\n\nBuy credits: ${store}\n\n${stop}`,
+    dm: `${escapeMarkdown(words)}${invite}\n\n${ledger}\n\n${stop}`,
+    plainDm: `${escapeMarkdown(words)}${invite}\n\nBuy credits: ${store}\n${ledger}\n\n${stop}`,
   };
 }
 
@@ -1254,8 +1258,8 @@ export class OwnerNotices {
     const { rows } = await db.query(`
       select s.bot, b.owner, d.name as bot_name, to_char(s.day, 'YYYY-MM-DD') as day
       from bot_ai_spend s join app_bots b using (bot) join discord_bots d using (bot) join users u on u.id = b.owner
-      where s.day = (now() at time zone 'utc')::date and coalesce(u.ai_daily_usd, $1) > 0
-        and (s.usd - s.decide_usd >= coalesce(u.ai_daily_usd, $1) * $2 or (s.usd - s.decide_usd >= coalesce(u.ai_daily_usd, $1) * $4 and ${REFUSED_TODAY_SQL}))
+      where s.day = (now() at time zone 'utc')::date and ${dailyAllowanceSql("u", "$1")} > 0
+        and (s.usd - s.decide_usd >= ${dailyAllowanceSql("u", "$1")} * $2 or (s.usd - s.decide_usd >= ${dailyAllowanceSql("u", "$1")} * $4 and ${REFUSED_TODAY_SQL}))
         and not exists (select 1 from permission_notices n where n.bot = s.bot and n.kind = $3 and n.incident = to_char(s.day, 'YYYY-MM-DD'))
       order by s.bot`, [this.options.botDailyUsd ?? 1, FREE_AI_LIMITS.usedShare, FREE_AI_USED, FREE_AI_LIMITS.refusedShare]);
     const wallets = new Map<string, Promise<number | null>>();

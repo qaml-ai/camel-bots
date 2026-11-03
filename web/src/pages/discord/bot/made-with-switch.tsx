@@ -6,6 +6,8 @@ import { openPaywall } from "@/lib/paywall";
 import { Switch } from "@/components/ui/switch";
 import { madeWithNote, withoutStoreAddress } from "@/lib/made-with";
 
+import { T, useI18n } from "@/i18n";
+
 /**
  * "Show “Made with camelAI”" near a bot's About me, while paid credits are on (the bot's `madeWith`;
  * docs/paid-credits.md): off is free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first at
@@ -15,6 +17,7 @@ import { madeWithNote, withoutStoreAddress } from "@/lib/made-with";
  * server's words, with the store a click away.
  */
 export function MadeWithSwitch({ bot }: { bot: Bot }) {
+  const { locale } = useI18n();
   const client = useQueryClient();
   const switchId = useId();
   const noteId = useId();
@@ -33,8 +36,7 @@ export function MadeWithSwitch({ bot }: { bot: Bot }) {
     <div className="grid gap-1">
       <div className="flex items-center justify-between gap-3">
         <label htmlFor={switchId} className="text-[13px] text-dc-strong">
-          Show “Made with camelAI”
-        </label>
+           <T source={"Show “Made with camelAI”"} /></label>
         <Switch
           id={switchId}
           checked={madeWith.shown}
@@ -45,7 +47,7 @@ export function MadeWithSwitch({ bot }: { bot: Bot }) {
         />
       </div>
       <p id={noteId} className="text-xs text-muted-foreground">
-        {madeWithNote(madeWith)}
+        {madeWithNote(madeWith, undefined, locale)}
       </p>
       {change.isError ? (
         <p role="alert" className="text-[13px] text-dc-red-text">
@@ -54,8 +56,7 @@ export function MadeWithSwitch({ bot }: { bot: Bot }) {
             <>
               {" "}
               <button type="button" onClick={() => openPaywall("made_with")} className="text-dc-link hover:underline">
-                Get credits
-              </button>
+                 <T source={"Get credits"} /></button>
             </>
           ) : null}
         </p>

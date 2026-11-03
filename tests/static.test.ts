@@ -43,7 +43,7 @@ test("the web app: files, the SPA fallback, and never the server's own paths", a
 });
 
 test("invite previews escape names literally and keep the page's headers", async () => {
-  const referrals = { lookup: async () => ({ referrer: { id: "u1", name: "$& $' \"><script>alert(1)</script> & 'x'" } }), covered: () => true };
+  const referrals = { lookup: async () => ({ creator: false, referrer: { id: "u1", name: "$& $' \"><script>alert(1)</script> & 'x'" } }), covered: () => true };
   const serve = serveWeb(webDir, { preview: invitePreview({ referrals, publicUrl: "https://bots.example" }) });
   const plain = await serve(new Request("https://bots.example/"));
   const page = await serve(new Request("https://bots.example/r/ABC123"));
@@ -69,7 +69,7 @@ test("a failed invite lookup logs once and still serves the generic page", async
 test("invite previews past the client's limit serve the generic page without a lookup", async t => {
   t.mock.method(Date, "now", () => Date.UTC(2026, 9, 30, 12, 0, 5));
   let lookups = 0;
-  const referrals = { lookup: async () => { lookups++; return { referrer: { id: "u1", name: "Ada" } }; }, covered: () => true };
+  const referrals = { lookup: async () => { lookups++; return { creator: false, referrer: { id: "u1", name: "Ada" } }; }, covered: () => true };
   const serve = serveWeb(webDir, { preview: invitePreview({ referrals, publicUrl: "https://bots.example", limit: new ClientLimit(1) }) });
   const first = await serve(new Request("https://bots.example/r/ABC123"));
   assert.equal(first?.status, 200);
@@ -82,7 +82,7 @@ test("invite previews past the client's limit serve the generic page without a l
 
 test("HEAD and paths that aren't invite codes do no lookup or use the preview limit", async () => {
   let lookups = 0;
-  const referrals = { lookup: async () => { lookups++; return { referrer: { id: "u1", name: "Ada" } }; }, covered: () => true };
+  const referrals = { lookup: async () => { lookups++; return { creator: false, referrer: { id: "u1", name: "Ada" } }; }, covered: () => true };
   const serve = serveWeb(webDir, { preview: invitePreview({ referrals, publicUrl: "https://bots.example", limit: new ClientLimit(1) }) });
   const head = await serve(new Request("https://bots.example/r/ABC123", { method: "HEAD" }));
   assert.equal(head?.status, 200);

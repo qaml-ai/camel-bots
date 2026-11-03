@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { BUNDLE_BUDGET, bundleSize, checkBot } from "./template-harness.ts";
+import { BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -31,7 +31,7 @@ test("announce and events, alone and together, check clean within their budgets"
   const over: string[] = [];
   for (const ids of [["announce"], ["events"], ["announce", "events"]]) {
     const { files } = await assembleTemplate(ids);
-    const checked = await checkBot(files, { pool });
+    const checked = await checkBotClean(files, { pool });
     const own = checked.bundleBytes - core;
     console.log(JSON.stringify({ ids, own, budget: ids.length === 1 ? BUNDLE_BUDGET.module(ids[0]!) : undefined, commands: checked.commands?.characters, typecheckMs: checked.typecheckMs, problems: checked.problems, warnings: checked.warnings }));
     assert.deepEqual(checked.problems, [], `${ids}: problems`);

@@ -1,3 +1,4 @@
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useEffect, useId, useRef } from "react";
 import type { Me } from "@/api";
 import { useCamelBot } from "@/api/queries";
@@ -13,6 +14,8 @@ import { Callout, Mark, PeekMessage, SlashRow, Tag, UserFace } from "./discord-b
 import { LookFields } from "./look-fields";
 import { PreviewProfile } from "./preview-profile";
 import { FieldLabel, StepHead } from "./step-head";
+
+import {T, useI18n} from "@/i18n";
 
 /**
  * The last step on Camel's app, "Name your bot": the suggested name and picture, with live previews of where each
@@ -46,6 +49,8 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
   kind: KindInfo;
   onEnter: () => void;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const field = useRef<HTMLInputElement>(null);
   const problemId = useId();
   useEffect(() => field.current?.focus(), [refused?.count]);
@@ -53,12 +58,12 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
   const shown = problem ? (isKnownName(name) ? "" : fix || slugName(name) || name) : name;
   return (
     <>
-      <StepHead title="Name your bot">We suggested one. Change it if you like.</StepHead>
+      <StepHead title={t("Name your bot")}><T source={"We suggested one. Change it if you like."} /></StepHead>
       <p aria-live="assertive" className="sr-only">
         {refused?.text}
       </p>
       <label className="grid gap-1.5">
-        <FieldLabel>Name</FieldLabel>
+        <FieldLabel><T source={"Name"} /></FieldLabel>
         <Input
           ref={field}
           value={name}
@@ -96,16 +101,16 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
             <>
               {" "}
               <button type="button" onClick={() => onName(fix)} className="text-dc-link hover:underline">
-                Use “{fix}”
+                 <T source={"Use “"} />{fix}”
               </button>
             </>
           ) : null}
         </p>
       ) : null}
       <div className="grid gap-1.5">
-        <FieldLabel>Picture</FieldLabel>
+        <FieldLabel><T source={"Picture"} /></FieldLabel>
         <PicturePicker
-          label={`Picture for ${shown || "your bot"}`}
+          label={translateMessage("Picture for {value1}", { value1: shown || "your bot" })}
           value={picture ? null : { emoji, color }}
           onEmoji={onEmoji}
           upload={picture}
@@ -117,10 +122,9 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
         <label className="flex items-start gap-2.5 px-3 py-2.5">
           <input type="checkbox" checked={look} onChange={(event) => onLook(event.target.checked)} className="mt-0.5 size-4 accent-brand" />
           <span className="grid gap-0.5">
-            <span className="font-semibold text-dc-strong">Use this name and picture in Discord</span>
+            <span className="font-semibold text-dc-strong"><T source={"Use this name and picture in Discord"} /></span>
             <span className="text-[13px] text-muted-foreground">
-              In its servers, camelBot replies as {slugName(shown) || "your bot"}, with its picture.
-            </span>
+               <T source={"In its servers, camelBot replies as"} /> {slugName(shown) || translateMessage("your bot")}<T source={", with its picture."} /></span>
           </span>
         </label>
         {/* A banner and an About me are part of that look: without it, camelBot's own show. */}
@@ -142,7 +146,7 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
       <NamePreviews me={me} name={shown} emoji={emoji} color={color} picture={picture} kind={kind} look={look} banner={banner} about={about} />
       {/* A new bot is in no server yet: how servers share a look is explained where it applies (the comparison, Settings). */}
       {look ? null : (
-        <p className="-mt-1 mb-1 text-[13px] text-muted-foreground">Your picture shows in Camel. In Discord, {slugName(shown) || "your bot"}'s replies come from camelBot.</p>
+        <p className="-mt-1 mb-1 text-[13px] text-muted-foreground"><T source={"Your picture shows in Camel. In Discord,"} /> {slugName(shown) || translateMessage("your bot")}<T source={"'s replies come from camelBot."} /></p>
       )}
     </>
   );
@@ -168,6 +172,8 @@ function NamePreviews({ me, name, emoji, color, picture, kind, look, banner, abo
   banner: string | undefined;
   about: string;
 }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const camel = useCamelBot();
   const slug = slugName(name) || "…";
   const command = kind.command.name;
@@ -178,8 +184,8 @@ function NamePreviews({ me, name, emoji, color, picture, kind, look, banner, abo
   const shownAs = look ? slugName(name) || "your bot" : camel.name;
   return (
     <div className="mt-1.5 grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] gap-4 max-md:grid-cols-1">
-      <section aria-label="In Discord" className="grid content-start gap-2">
-        <FieldLabel>In Discord</FieldLabel>
+      <section aria-label={t("In Discord")} className="grid content-start gap-2">
+        <FieldLabel><T source={"In Discord"} /></FieldLabel>
         <div className="grid grid-cols-1 gap-1 rounded-xl border border-dc-window-border bg-dc-window px-3.5 pt-3 pb-3.5 text-[13.5px] select-none">
           <div className="mb-1.5 rounded-lg border border-[#2f3036] bg-[#222327] p-1.5">
             <SlashRow
@@ -212,7 +218,7 @@ function NamePreviews({ me, name, emoji, color, picture, kind, look, banner, abo
             {kind.reply}
           </PeekMessage>
           <PreviewProfile
-            label={look ? "its profile" : `${camel.name}'s profile`}
+            label={look ? translateMessage("its profile") : translateMessage("{value1}'s profile", { value1: camel.name })}
             face={face(48)}
             name={shownAs}
             username={camel.tag}
@@ -224,13 +230,13 @@ function NamePreviews({ me, name, emoji, color, picture, kind, look, banner, abo
           />
         </div>
       </section>
-      <section aria-label="In Camel" className="grid content-start gap-2">
-        <FieldLabel>In Camel</FieldLabel>
+      <section aria-label={t("In Camel")} className="grid content-start gap-2">
+        <FieldLabel><T source={"In Camel"} /></FieldLabel>
         <div className="flex items-center gap-3 rounded-xl border border-border bg-background p-3.5">
           <BotPicture picture={picture} emoji={emoji} color={color} className="size-12 rounded-2xl text-[48px]" />
           <span className="grid min-w-0 gap-0.5">
-            <strong className="truncate font-semibold text-dc-strong">{name || "your bot"}</strong>
-            <span className="text-[13px] text-muted-foreground">Your picture</span>
+            <strong className="truncate font-semibold text-dc-strong">{name || translateMessage("your bot")}</strong>
+            <span className="text-[13px] text-muted-foreground"><T source={"Your picture"} /></span>
           </span>
         </div>
       </section>

@@ -89,9 +89,14 @@ test("Add to Discord, always in the header, picks the server on Discord's own sc
   await page.getByRole("button", { name: "Authorize" }).click();
 
   // Back on its page, the last step: the server it went to with its picture (and a way to add it to another instead),
-  // and a channel picked already (Dice Goblins has no #general: its first), so one click adds it.
-  const pick = page.getByRole("dialog", { name: "Pick a channel for penny" });
+  // One channel or All channels, and One channel picked with a channel in it already (Dice Goblins has no #general:
+  // its first), so one click adds it.
+  const pick = page.getByRole("dialog", { name: "Where should penny work?" });
   await expect(pick.getByRole("status")).toContainText("Dice Goblins");
+  await expect(pick).toContainText("Last step. You can change this later.");
+  await expect(pick.getByRole("radiogroup", { name: "Channel" }).getByRole("radio")).toHaveCount(2);
+  await expect(pick.getByRole("radio", { name: /^One channel/ })).toBeChecked();
+  await expect(pick.getByRole("radio", { name: /^All channels/ })).not.toBeChecked();
   await expect(pick.getByRole("button", { name: "Wrong server? Add it to another" })).toBeVisible();
   await expect(pick.getByRole("combobox", { name: "Server" })).toHaveCount(0);
   await expect(pick.getByRole("combobox", { name: "Channel" })).toContainText("tavern");
@@ -669,7 +674,7 @@ test("an own app's client secret makes Add to Discord one Discord screen for its
   await expect(page).toHaveURL(/\/mock-discord\/install\?bot=bot_nimbus/);
   await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
   await page.getByRole("button", { name: "Authorize" }).click();
-  const pick = page.getByRole("dialog", { name: "Pick a channel for nimbus" });
+  const pick = page.getByRole("dialog", { name: "Where should nimbus work?" });
   await pick.getByRole("combobox", { name: "Channel" }).click();
   await page.getByRole("option", { name: /dice-tower/ }).click();
   await pick.getByRole("button", { name: "Add nimbus to #dice-tower" }).click();
@@ -705,7 +710,7 @@ test("the invite link: once its app joins a server, the page moves on to picking
   await expect(waiting.getByText(/^Waiting for \w+ to join a server/)).toBeVisible();
 
   await appJoins(page, "bot_nimbus", COZY);
-  const pick = page.getByRole("dialog", { name: "Pick a channel for nimbus" });
+  const pick = page.getByRole("dialog", { name: "Where should nimbus work?" });
   await expect(pick.getByRole("status")).toContainText("Cozy Corner", { timeout: 10_000 });
   await expect(pick.getByText(/^Waiting for/)).toHaveCount(0);
   // A channel is picked already, and adding it is what answers camel-builder's card too.
@@ -723,10 +728,10 @@ test("the invite link: a server its app was in already doesn't count, and one ad
   const asked = await appGuildsCalls(page);
   await expect.poll(() => appGuildsCalls(page), { timeout: 15_000 }).toBeGreaterThan(asked + 1);
   await expect(dialog.getByText(/^Waiting for \w+ to join a server/)).toBeVisible();
-  await expect(page.getByRole("dialog", { name: "Pick a channel for nimbus" })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Where should nimbus work?" })).toHaveCount(0);
 
   await appJoins(page, "bot_nimbus", STUDY);
-  await expect(page.getByRole("dialog", { name: "Pick a channel for nimbus" }).getByRole("status")).toContainText("Study Hall", { timeout: 10_000 });
+  await expect(page.getByRole("dialog", { name: "Where should nimbus work?" }).getByRole("status")).toContainText("Study Hall", { timeout: 10_000 });
 });
 
 test("the invite link: of two servers added, the page takes one, and the other can be picked instead", async ({ page, context }) => {
@@ -734,7 +739,7 @@ test("the invite link: of two servers added, the page takes one, and the other c
   await followInvite(page, context);
   await expect(page.getByRole("dialog").getByText(/^Waiting for \w+ to join a server/)).toBeVisible();
   await appJoins(page, "bot_nimbus", COZY, DICE);
-  const pick = page.getByRole("dialog", { name: "Pick a channel for nimbus" });
+  const pick = page.getByRole("dialog", { name: "Where should nimbus work?" });
   await expect(pick.getByRole("status")).toContainText("Cozy Corner", { timeout: 10_000 });
   await pick.getByRole("button", { name: "Wrong server? Pick another" }).click();
   const dialog = page.getByRole("dialog");
@@ -773,28 +778,54 @@ test("Add to Discord on an own app: a server added any way moves on, and Discord
   await page.clock.fastForward(4_000);
   await appJoins(page, "bot_nimbus", COZY);
   await page.clock.fastForward(4_000);
-  await expect(page.getByRole("dialog", { name: "Pick a channel for nimbus" }).getByRole("status")).toContainText("Cozy Corner");
+  await expect(page.getByRole("dialog", { name: "Where should nimbus work?" }).getByRole("status")).toContainText("Cozy Corner");
   // Moved on: no more asking.
   const moved = await appGuildsCalls(page);
   await page.clock.fastForward(60_000);
   expect(await appGuildsCalls(page)).toBe(moved);
 });
 
-test("All channels: picked in Add to a channel after a warning of what it reads and costs, then one row for the server", async ({ page }) => {
+test("All channels: one of two cards in Add to a channel, picked after a warning of what it reads and costs, then one row for the server", async ({ page }) => {
   const shots = process.env.ALL_CHANNELS_SHOTS;
   await page.goto("/bots/bot_mochi?mock=seeded&fast");
-  await page.getByRole("tab", { name: "Channels" }).click();
-  await page.getByRole("tabpanel").getByRole("button", { name: "Add to a channel" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add mochi to another channel" });
-  await dialog.getByRole("combobox", { name: "Server" }).click();
-  await page.getByRole("option", { name: /Cozy Corner/ }).click();
-  await dialog.getByRole("combobox", { name: "Channel" }).click();
-  await expect(page.getByRole("option", { name: /All channels/ })).toBeVisible();
-  if (shots) await page.waitForTimeout(400).then(() => page.screenshot({ path: `${shots}/1-picker.png` }));
-  await page.getByRole("option", { name: /All channels/ }).click();
-  await expect(page.getByRole("option")).toHaveCount(0);
+  const open = async () => {
+    await page.getByRole("tab", { name: "Channels" }).click();
+    await page.getByRole("tabpanel").getByRole("button", { name: "Add to a channel" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add mochi to another channel" });
+    await dialog.getByRole("combobox", { name: "Server" }).click();
+    await page.getByRole("option", { name: /Cozy Corner/ }).click();
+    return dialog;
+  };
+  const dialog = await open();
+  // Both cards show: One channel picked, with a channel suggested in its picker.
+  const one = dialog.getByRole("radiogroup", { name: "Channel" }).getByRole("radio", { name: /^One channel/ });
+  const every = dialog.getByRole("radiogroup", { name: "Channel" }).getByRole("radio", { name: /^All channels/ });
+  await expect(one).toBeChecked();
+  await expect(one).toContainText("It reads messages and answers there.");
+  await expect(every).not.toBeChecked();
+  await expect(every).toContainText("Every channel camel bots can see in Cozy Corner, new ones too.");
+  await expect(dialog.getByRole("combobox", { name: "Channel" })).toContainText("general");
+  await expect(dialog.getByRole("button", { name: "Add mochi to #general" })).toBeEnabled();
+  await expect(dialog.getByRole("note")).toHaveCount(0);
+  if (shots) await page.waitForTimeout(400).then(() => dialog.screenshot({ path: `${shots}/1-cards.png` }));
+
+  // All channels: the picker goes, the warning shows, and the button says so.
+  await every.click();
+  await expect(every).toBeChecked();
+  await expect(one).not.toBeChecked();
+  await expect(dialog.getByRole("combobox", { name: "Channel" })).toHaveCount(0);
   await expect(dialog.getByRole("note")).toContainText("mochi reads every message in every channel camel bots can view in Cozy Corner, channels made later too.");
   await expect(dialog.getByRole("note")).toContainText("counts toward its daily AI budget");
+  await expect(dialog.getByRole("note")).toContainText("It takes the place of the channels it's in there.");
+  await expect(dialog.getByText(/^Private channels camel bots can't view stay unheard/)).toBeVisible();
+  // Back to One channel by the arrow keys: the channel picked there is still picked; and over again.
+  await expect(every).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(one).toBeChecked();
+  await expect(one).toBeFocused();
+  await expect(dialog.getByRole("button", { name: "Add mochi to #general" })).toBeEnabled();
+  await page.keyboard.press("ArrowDown");
+  await expect(every).toBeChecked();
   if (shots) await dialog.screenshot({ path: `${shots}/2-warning.png` });
   await dialog.getByRole("button", { name: "Add mochi to all channels" }).click();
   const done = page.getByRole("dialog");
@@ -805,9 +836,41 @@ test("All channels: picked in Add to a channel after a warning of what it reads 
   const row = page.getByRole("list", { name: "Its channels" }).getByRole("listitem").filter({ hasText: "All channels" });
   await expect(row).toContainText("Cozy Corner: every channel it can view, new ones too");
   if (shots) await page.getByRole("tabpanel").screenshot({ path: `${shots}/4-channels.png` });
-  // In that server now, every channel is taken; removing All channels takes it out of the server.
+
+  // In that server now, All channels can't be picked again, and arrows stay on One channel.
+  const again = await open();
+  await expect(every).toBeDisabled();
+  await expect(every).toContainText("It's in every channel here already.");
+  await expect(every).not.toContainText("Every channel camel bots can see");
+  await expect(one).toBeChecked();
+  await one.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(one).toBeChecked();
+  await expect(again.getByRole("button", { name: /^Add mochi/ })).toBeDisabled();
+  await again.getByRole("button", { name: "Close" }).click();
+
+  // Every channel there is taken; removing All channels takes it out of the server.
   await row.getByRole("button", { name: "Remove from Cozy Corner" }).click();
   await expect(row).toHaveCount(0);
+});
+
+test("a voice bot that reads no channel starts on All channels in Add to a channel, which costs nothing; One channel suggests one", async ({ page }) => {
+  await page.goto("/bots/bot_penny?mock=voice&fast");
+  await page.getByRole("tab", { name: "Channels" }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: "Add to a channel" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add penny to Discord" });
+  await dialog.getByRole("combobox", { name: "Server" }).click();
+  await page.getByRole("option", { name: /Cozy Corner/ }).click();
+  const every = dialog.getByRole("radio", { name: /^All channels/ });
+  await expect(every).toBeChecked();
+  await expect(dialog.getByRole("note")).toContainText("penny reads no channel's messages, so this costs nothing");
+  await expect(dialog.getByRole("button", { name: "Add penny to all channels" })).toBeEnabled();
+  // One channel instead: a channel suggested in its picker, and All channels doesn't come back by itself.
+  await dialog.getByRole("radio", { name: /^One channel/ }).click();
+  await expect(dialog.getByRole("combobox", { name: "Channel" })).toContainText("general");
+  await expect(dialog.getByRole("button", { name: "Add penny to #general" })).toBeEnabled();
+  await expect(every).not.toBeChecked();
+  await expect(dialog.getByRole("note")).toHaveCount(0);
 });
 
 test("a voice bot that reads no channel: no channel to pick, every channel, and what to do next in a call", async ({ page }) => {
@@ -839,7 +902,7 @@ test("a voice bot in every channel by the install whose code reads messages now:
   const notice = page.getByRole("status").filter({ hasText: "penny went into Dice Goblins as a voice bot, reading no channel. It reads messages now, but gets none there until you pick its channels." });
   await expect(notice).toBeVisible();
   await notice.getByRole("button", { name: "Pick channels" }).click();
-  const pick = page.getByRole("dialog", { name: "Pick a channel for penny" });
+  const pick = page.getByRole("dialog", { name: "Where should penny work?" });
   await expect(pick).toContainText("penny went in as a voice bot, reading no channel.");
   // Every channel is free to pick (the install's All channels takes none), and one is picked already.
   await expect(pick.getByRole("combobox", { name: "Channel" })).toContainText("tavern");

@@ -1,3 +1,5 @@
+import type { MockState } from "./db";
+import { mockOpsCreators } from "./creators";
 import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import type { Api } from "../contract";
 import {
@@ -894,7 +896,7 @@ let data: OpsData | null = null;
 const rows = () => (data ??= build(Date.now()));
 let ledger: SpendLedger | null = null;
 
-export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
+export function mockOps(latency: () => Promise<unknown>, state?: MockState): Api["ops"] {
   const answer = async <T>(read: (from: OpsData) => T): Promise<T> => {
     await latency();
     if (opsMode === "slow") await new Promise((resolve) => setTimeout(resolve, 2_500));
@@ -904,6 +906,7 @@ export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
   };
   const since = (at: string, ms: number) => Date.parse(at) > Date.now() - ms;
   return {
+    creators: () => answer(() => state ? state.opsCreators ??= mockOpsCreators() : mockOpsCreators()),
     users: () => answer((from) => from.users),
     bots: () => answer((from) => from.bots),
     signupsDaily: (days) => answer((from) => from.signups.filter((row) => since(`${row.day}T23:59:59Z`, days * DAY))),

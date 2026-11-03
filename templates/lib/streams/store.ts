@@ -1,0 +1,132 @@
+// Stream alerts' table, and every query on it: one row per server and channel followed (Twitch login or YouTube channel
+// id), with its own destination and ping role, and its current or last stream and alert. A change to a row is made on
+// the row object, then saved whole with `saveRow` (one statement). ctx.kv keeps the rest (youtube.ts, members.ts).
+import type { Ctx } from "camel-bots";
+
+export const MIGRATIONS = [
+  `create table if not exists streams_channels (guild_id text not null, platform text not null, key text not null, ext_id text,
+    name text not null default '', url text not null default '', avatar text, source text not null default 'staff', member_id text,
+    post_channel text, ping_role text, message text, state text not null default 'on', added_by text, added_at integer not null default 0,
+    live integer not null default 0, stream_id text, started_at integer, ended_at integer, back_at integer, title text, game text,
+    checked_at integer, alert_id text, alert_channel text, alert_line text, last_ping_at integer, burst_at integer, burst_n integer not null default 0,
+    burst_message text, skipped text, shorts integer not null default 0, primary key (guild_id, platform, key))`,
+  "create index if not exists streams_channels_key on streams_channels (platform, key)",
+  "create index if not exists streams_channels_member on streams_channels (guild_id, member_id)",
+];
+
+export type Platform = "twitch" | "youtube";
+/**
+ * One channel a server follows. `source`: staff added it, a member linked it, or it is in FEATURED (config). `state`:
+ * on, gone (Twitch can't find it), or blocked (a member's channel staff removed: kept with its key and member, and
+ * `added_at` the time it was blocked). `skipped`: why a member's last stream was held back.
+ */
+export interface Channel {
+  guild_id: string; platform: Platform; key: string; ext_id: string | null; name: string; url: string; avatar: string | null;
+  source: "staff" | "member" | "config"; member_id: string | null; post_channel: string | null; ping_role: string | null; message: string | null;
+  state: "on" | "gone" | "blocked"; added_by: string | null; added_at: number;
+  live: number; stream_id: string | null; started_at: number | null; ended_at: number | null; back_at: number | null;
+  title: string | null; game: string | null; checked_at: number | null;
+  /** The live alert: its message, channel and first line (kept as posted, so edits never ping). */
+  alert_id: string | null; alert_channel: string | null; alert_line: string | null;
+  last_ping_at: number | null; burst_at: number | null; burst_n: number; burst_message: string | null;
+  skipped: "unsafe" | "topic" | "mature" | "role" | null; shorts: number;
+}
+
+/** A new row, before it is saved. */
+export function newRow(guild: string, platform: Platform, key: string, fields: Partial<Channel>): Channel {
+  return {
+    guild_id: guild, platform, key, ext_id: null, name: key, url: pageOf(platform, key), avatar: null, source: "staff", member_id: null,
+    post_channel: null, ping_role: null, message: null, state: "on", added_by: null, added_at: Date.now(),
+    live: 0, stream_id: null, started_at: null, ended_at: null, back_at: null, title: null, game: null, checked_at: null,
+    alert_id: null, alert_channel: null, alert_line: null, last_ping_at: null, burst_at: null, burst_n: 0, burst_message: null, skipped: null, shorts: 0,
+    ...fields,
+  };
+}
+
+export function pageOf(platform: Platform, key: string): string {
+  return platform === "twitch" ? `https://www.twitch.tv/${key}` : `https://www.youtube.com/channel/${key}`;
+}
+
+/** Write a row as it is now (new or changed). */
+export async function saveRow(ctx: Ctx, row: Channel): Promise<void> {
+  await ctx.sql.exec(
+    `insert into streams_channels (guild_id, platform, key, ext_id, name, url, avatar, source, member_id, post_channel, ping_role, message, state,
+      added_by, added_at, live, stream_id, started_at, ended_at, back_at, title, game, checked_at, alert_id, alert_channel, alert_line,
+      last_ping_at, burst_at, burst_n, burst_message, skipped, shorts) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     on conflict (guild_id, platform, key) do update set ext_id = excluded.ext_id, name = excluded.name, url = excluded.url, avatar = excluded.avatar,
+      source = excluded.source, member_id = excluded.member_id, post_channel = excluded.post_channel, ping_role = excluded.ping_role,
+      message = excluded.message, state = excluded.state, added_by = excluded.added_by, added_at = excluded.added_at, live = excluded.live,
+      stream_id = excluded.stream_id, started_at = excluded.started_at, ended_at = excluded.ended_at, back_at = excluded.back_at,
+      title = excluded.title, game = excluded.game, checked_at = excluded.checked_at, alert_id = excluded.alert_id,
+      alert_channel = excluded.alert_channel, alert_line = excluded.alert_line, last_ping_at = excluded.last_ping_at, burst_at = excluded.burst_at, burst_n = excluded.burst_n,
+      burst_message = excluded.burst_message, skipped = excluded.skipped, shorts = excluded.shorts`,
+    row.guild_id, row.platform, row.key, row.ext_id, row.name, row.url, row.avatar, row.source, row.member_id, row.post_channel, row.ping_role,
+    row.message, row.state, row.added_by, row.added_at, row.live, row.stream_id, row.started_at, row.ended_at, row.back_at, row.title, row.game,
+    row.checked_at, row.alert_id, row.alert_channel, row.alert_line, row.last_ping_at, row.burst_at, row.burst_n, row.burst_message, row.skipped, row.shorts,
+  );
+}
+
+export async function getRow(ctx: Ctx, guild: string, platform: Platform, key: string): Promise<Channel | null> {
+  const [row] = await ctx.sql.query<Channel>("select * from streams_channels where guild_id = ? and platform = ? and key = ?", guild, platform, key);
+  return row ?? null;
+}
+
+export async function deleteRow(ctx: Ctx, guild: string, platform: Platform, key: string): Promise<void> {
+  await ctx.sql.exec("delete from streams_channels where guild_id = ? and platform = ? and key = ?", guild, platform, key);
+}
+
+/** Every server's row for a channel (a Twitch one also by its Twitch id, which a rename keeps), blocked ones aside. */
+export async function rowsFor(ctx: Ctx, platform: Platform, key: string, extId?: string): Promise<Channel[]> {
+  return ctx.sql.query<Channel>(
+    "select * from streams_channels where platform = ? and (key = ? or ext_id = ?) and state <> 'blocked' order by guild_id",
+    platform, key, extId ?? key,
+  );
+}
+
+/** A server's rows: its own channels first, then members', each by name. */
+export async function serverRows(ctx: Ctx, guild: string): Promise<Channel[]> {
+  return ctx.sql.query<Channel>(
+    "select * from streams_channels where guild_id = ? order by source = 'member', state = 'blocked', platform desc, name collate nocase", guild);
+}
+
+/** Whether any server still follows a channel (so the bot keeps hearing it). */
+export async function anyFollow(ctx: Ctx, platform: Platform, key: string): Promise<boolean> {
+  const [row] = await ctx.sql.query<{ n: number }>("select count(*) as n from streams_channels where platform = ? and key = ? and state <> 'blocked'", platform, key);
+  return (row?.n ?? 0) > 0;
+}
+
+/** A server's own channels (staff's and FEATURED's) and its members' linked ones, against LIMITS. */
+export async function counts(ctx: Ctx, guild: string): Promise<{ server: number; members: number }> {
+  const [row] = await ctx.sql.query<{ server: number; members: number }>(
+    "select coalesce(sum(source <> 'member' and state <> 'blocked'), 0) as server, coalesce(sum(source = 'member' and state = 'on'), 0) as members from streams_channels where guild_id = ?", guild);
+  return row ?? { server: 0, members: 0 };
+}
+
+/** Whether any server following a YouTube channel posts its Shorts (so the bot watches its Shorts feed). */
+export async function anyShorts(ctx: Ctx, key: string): Promise<boolean> {
+  const [row] = await ctx.sql.query<{ n: number }>("select count(*) as n from streams_channels where platform = 'youtube' and key = ? and state = 'on' and shorts = 1", key);
+  return (row?.n ?? 0) > 0;
+}
+
+/** A member's linked channel here, or the blocked row of one staff removed. */
+export async function memberRow(ctx: Ctx, guild: string, user: string): Promise<Channel | null> {
+  const [row] = await ctx.sql.query<Channel>("select * from streams_channels where guild_id = ? and member_id = ? order by state = 'blocked' desc limit 1", guild, user);
+  return row ?? null;
+}
+
+/** The ping roles channels here have of their own. */
+export async function channelPingRoles(ctx: Ctx, guild: string): Promise<string[]> {
+  const rows = await ctx.sql.query<{ ping_role: string }>("select distinct ping_role from streams_channels where guild_id = ? and ping_role is not null", guild);
+  return rows.map(row => row.ping_role);
+}
+
+/** Live rows (every server) not read for a while: the hourly safety net's. */
+export async function staleLive(ctx: Ctx, before: number): Promise<Channel[]> {
+  return ctx.sql.query<Channel>("select * from streams_channels where live = 1 and platform = 'twitch' and coalesce(checked_at, 0) < ? order by checked_at limit 300", before);
+}
+
+/** The keys followed of a platform, every server (blocked ones aside). */
+export async function followedKeys(ctx: Ctx, platform: Platform): Promise<string[]> {
+  const rows = await ctx.sql.query<{ key: string }>("select distinct key from streams_channels where platform = ? and state <> 'blocked'", platform);
+  return rows.map(row => row.key);
+}

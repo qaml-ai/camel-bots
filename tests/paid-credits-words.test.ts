@@ -109,13 +109,14 @@ test("DM invites are appended only with referrals and paid credits on, keeping t
   const on = paid(async () => ({ credits: 0, plan: null }));
   type Said = { text: string; components?: unknown[] };
   const said = (dm: BuilderDm, words?: string) => (dm as unknown as { dayUsed(words?: string): Said }).dayUsed(words);
-  const dm = (referrals: boolean) => new BuilderDm({ builder: { limits: { dailyUsd: 1 } }, referrals, paidCredits: on } as never);
+  const dm = (referrals: boolean) => new BuilderDm({ builder: { limits: { dailyUsd: 1 } }, referrals, paidCredits: on, publicUrl: "https://bots.example" } as never);
+  const ledger = "Your credits and what used them: <https://bots.example/credits>";
   const told = said(dm(true));
-  assert.ok(told.text.endsWith(invite));
+  assert.ok(told.text.endsWith(`${invite}\n\n${ledger}`));
   assert.equal(told.components?.length, 1);
   // The usual way there: a refusal, with camel-builder's own words for it.
   const refused = said(dm(true), "camel-builder's free AI for today is used up.");
-  assert.equal(refused.text, `camel-builder's free AI for today is used up.\n\n${invite}`);
+  assert.equal(refused.text, `camel-builder's free AI for today is used up.\n\n${invite}\n\n${ledger}`);
   assert.equal(refused.components?.length, 1);
   assert.ok(!said(dm(false)).text.includes(invite));
   const off = new BuilderDm({ builder: { limits: { dailyUsd: 1 } }, referrals: true } as never);

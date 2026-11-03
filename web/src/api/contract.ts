@@ -5,7 +5,7 @@ import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
 import type { FrontDoorEvent, FrontDoorSource } from "@shared/front-door";
 import type {
-  AppErrorReport,
+  TemplateStart, TemplateStarted, StartTemplate, AppErrorReport,
   HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
   AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
@@ -46,14 +46,22 @@ export interface BuilderChat {
 /** Everything the web app asks of the server; `real.ts` calls it, `mock.ts` imitates it. */
 export interface Api {
   mode: "mock" | "real";
+  creatorMe(): Promise<import("./types").CreatorMe>;
+  checkCreatorCode(code: string): Promise<import("./types").CreatorCodeCheck>;
+  applyCreator(input: import("./types").ApplyCreator): Promise<import("./types").CreatorMe>;
+  addCreatorVideo(input: import("./types").AddCreatorVideo): Promise<import("./types").CreatorMe>;
+  withdrawCreator(): Promise<import("./types").CreatorMe>;
+  opsCreator(user: string, input: import("./types").OpsCreator): Promise<import("./types").CreatorMe>;
   redeemCode(code: string): Promise<import("./types").RedeemedCode>;
   rewards(): Promise<import("./types").Rewards>;
+  /** The person's credit ledger (GET /api/credits): `range` the spend's window, `before` the history's next page. */
+  credits(options?: { range?: import("./types").CreditRange; before?: number }): Promise<import("./types").CreditLedger>;
   referrals(): Promise<import("./types").Referrals>;
   referralInvite(code: string): Promise<import("./types").ReferralInvite>;
   /** null when signed out. Its `email` is /api/me's `email` and `emailSource` read as one (types.ts, meSchema). */
   me(): Promise<Me | null>;
   /** Change the account's settings: whether they're told when a bot has a problem (`notifyOffline`), and get tips for getting their bots used (`notifyTips`). */
-  updateMe(patch: { notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean }): Promise<Me>;
+  updateMe(patch: { preferredLocale?: import("@/i18n").Locale; notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean }): Promise<Me>;
   /**
    * Tell the server the create flow's step a user with no bots yet reached (where sign-ups stop), and the start screen
    * it opened on (`/new?for=<slug>`, a known one), for operations.
@@ -100,6 +108,8 @@ export interface Api {
   setSafetyLimits(id: string, limits: SafetyLimits): Promise<Bot>;
   deleteBot(id: string): Promise<void>;
   /** A new bot's idea, from a link (`/new?idea=<id>`). */
+  templateStart(id: string): Promise<TemplateStart>;
+  startTemplate(id: string, input: StartTemplate): Promise<TemplateStarted>;
   idea(id: string): Promise<Idea>;
   /** Make the idea's bot, once: again, the bot made the first time (`created: false`). */
   startIdea(id: string, input: StartIdea): Promise<IdeaStarted>;
@@ -231,6 +241,7 @@ export interface Api {
 
   /** The team's dashboard (`/ops`, GET /api/ops/:tool): 403 not_team for anyone off the team. */
   ops: {
+    creators(): Promise<import("./types").OpsCreators>;
     users(): Promise<OpsUser[]>;
     bots(): Promise<OpsBot[]>;
     signupsDaily(days: number): Promise<OpsSignup[]>;

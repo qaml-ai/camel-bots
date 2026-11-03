@@ -9,6 +9,13 @@ import type { Row } from "camel-bots";
 /** Someone, as events carry them. */
 export interface Person { id: string; name: string; avatar?: string }
 
+/** A Roblox account as roblox's api gives it (roblox.md 8; seams.md section 4). */
+export interface RobloxAccount { id: number; name: string; displayName: string; via: string; inGroup: boolean; rank: number | null; rankName: string | null; checkedAt: number }
+/** What roblox's `check` came to: `text` is for the member, `staffText` for staff. */
+export type RobloxCheck =
+  | { ok: true; account: RobloxAccount }
+  | { ok: false; why: "unlinked" | "young" | "group" | "banned" | "shared" | "busy"; text: string; staffText: string };
+
 /** A ticket as tickets tells others about it (tickets.md 5.9). */
 export interface TicketInfo {
   number: number; type: string; opener: string; channel: string; from: string | null; ref: string | null;
@@ -116,6 +123,16 @@ export interface Events {
   "sessions:started": { guild: string; n: number; host: string };
   "sessions:ended": { guild: string; n: number };
   "erlc:status": { guild: string };
+
+  // streams (streams.md 8): a live alert went up, a new video was posted, a live alert ended. `key`: the channel's
+  // login or id; `member`: the linked member for members' channels, else null.
+  "streams:live": {
+    guild: string; channel: string; message: string; platform: "twitch";
+    streamer: { key: string; name: string; url: string }; member: string | null; title: string | null; game: string | null;
+    list: "server" | "members";
+  };
+  "streams:video": { guild: string; channel: string; message: string; streamer: { key: string; name: string; url: string }; title: string; url: string; short: boolean };
+  "streams:ended": { guild: string; platform: "twitch"; streamer: { key: string; name: string; url: string }; member: string | null; ms: number };
 }
 
 /** What a listener may answer, for the events that ask (`emit` gives the answers back, in compose order). */
@@ -158,6 +175,22 @@ export interface Apis {
   verification: {
     /** The role that opens the server, or null before setup. */
     verifiedRole(guild: string): Promise<string | null>;
+  };
+  roblox: {
+    /** The Roblox account linked here, or null (not linked). `live`: check it with Roblox now. */
+    account(guild: string, user: string, options?: { live?: boolean }): Promise<RobloxAccount | null>;
+    /** Their Roblox username, for those linked, in one query. */
+    namesOf(guild: string, users: readonly string[]): Promise<Record<string, string>>;
+    /** Whether they may pass the gate: their link, and the server's Roblox rules. */
+    check(guild: string, user: string): Promise<RobloxCheck>;
+    /** The member linked to that Roblox account here, or null. */
+    discordOf(guild: string, robloxId: number): Promise<string | null>;
+    /** The roles it keeps in sync with group ranks. */
+    boundRoles(guild: string): Promise<string[]>;
+    /** The server's Roblox group, or null. */
+    group(guild: string): Promise<{ id: number; name: string; url: string } | null>;
+    /** True when ranks come from accepted applications and a key is saved. */
+    ranksFromDiscord(guild: string): Promise<boolean>;
   };
   welcome: {
     /** The rules list, in order (empty when none are written). */

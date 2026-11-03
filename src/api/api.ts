@@ -1,3 +1,7 @@
+import { creatorAction, type Creators } from "../app/creators.ts";
+import { CREATORS, CREATOR_DAILY_CREDITS } from "../shared/creators.ts";
+import { CREATOR_ANNOUNCEMENT } from "../shared/announcements.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 import type { Rewards } from "../app/rewards.ts";
 import { REWARDS } from "../shared/rewards.ts";
 import type { Referrals } from "../app/referrals.ts";
@@ -15,6 +19,8 @@ import { FINISH_SIGNIN_PATH, finishSigninPage } from "./finish-signin.ts";
 import { browserOf } from "../ops/browser.ts";
 import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
+import type { TemplateStarts } from "./template-starts.ts";
+import { TEMPLATE_STARTS } from "../shared/template-starts.ts";
 import { startPath } from "../shared/create-flow-steps.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
 import type { ContactEmails } from "./contact-email.ts";
@@ -27,6 +33,7 @@ import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
 import type { CopyChoice, CopySource, ServerCopies } from "../app/server-copy.ts";
 import { CREDIT_PRODUCTS, type CreditProduct } from "../shared/paywall.ts";
 import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
+import type { CreditLedger } from "../app/credit-ledger.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { connectionLost, retrying, type Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
@@ -44,6 +51,7 @@ export interface ApiConfig {
   auth: Auth;
   bots: Bots;
   ideas: Ideas;
+  templateStarts?: TemplateStarts;
   /** Absent when camelRun is not configured: the builder's routes answer 503. */
   builder?: Builder;
   /** The web app's dictation (CamelRunAi.dictate): absent when camelRun is not configured, its route answers 503. */
@@ -84,10 +92,13 @@ export interface ApiConfig {
    * the store's link (the account menu), and the MCP app says where credits are bought. Absent, /api/me has no credits.
    */
   paidCredits?: PaidCredits;
+  /** The Credits page (GET /api/credits, src/app/credit-ledger.ts): absent, 503 credits_unavailable. */
+  creditLedger?: CreditLedger;
   referrals?: Referrals;
   rewards?: Rewards;
   /** Test channels that copy a real server (docs/test-server-copy.md): absent, /api/bots/:id/preview/server answers 503. */
   serverCopies?: ServerCopies;
+  creators?: Creators;
 }
 
 /** How long /api/me waits for a person's wallet (camelRun's balance) before answering without it. */
@@ -215,6 +226,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   /** Public invite lookups, per client per minute. */
   const referralLookups = new ClientLimit(30);
   /** Code attempts, per signed-in user per minute. */
+  const creatorApplications = new ClientLimit(10);
+  const creatorCodeChecks = new ClientLimit(30);
+  const creatorVideos = new ClientLimit(10);
   const rewardRedemptions = new ClientLimit(10);
   /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
   const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT);
@@ -272,11 +286,24 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     for (const cookie of set) if (cookie) response.headers.append("set-cookie", cookie);
     return response;
   };
+  /**
+   * Record an eligible page's assignment once sign-in has finished. `lang`: the page's language (camelai.com's translated
+   * pages add it), kept on the start's address for the web app.
+   */
+  const templateLocation = async (owner: string, path: string, lang?: string | null): Promise<string> => {
+    const url = new URL(path, origin);
+    const starts = config.templateStarts;
+    const link = url.pathname === "/new" ? starts?.link(url.searchParams) : null;
+    const arm = starts?.arm(owner);
+    if (!starts || !link || !arm) return path;
+    const id = await starts.add(owner, link.slug, link.picks, arm);
+    return arm === "template" ? `/new?start=${id}${lang && /^[a-z]{2}(?:-[A-Z]{2})?$/.test(lang) ? `&lang=${lang}` : ""}` : path;
+  };
   /** A sign-in done (the callback's, or a held one finished): signed in, to the idea's new bot, its `next`, or home. */
   const signedInto = async (signed: SignedIn, status: 302 | 303, set: Array<string | null>) => {
     // Signed in from an idea's link (GET /new?prompt=): the web app makes its bot.
     const { user, idea } = signed;
-    const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : signed.next ?? "/";
+    const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : await templateLocation(user.id, signed.next ?? "/");
     auth.signinCompleted(user.id, signed.isNew, signed.ref, signed.path);
     return withCookies(new Response(null, { status, headers: { location, "set-cookie": signed.cookie } }), set);
   };
@@ -663,7 +690,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const prompt = cleanIdea(url.searchParams.get("prompt")), ref = cleanRef(url.searchParams.get("ref")), start = startPath(url.searchParams);
     console.log(JSON.stringify({ type: "idea_link", ref, prompt: prompt !== null, session: context.session ? "user" : "none", ...(start !== "/new" ? { start } : {}) }));
     if (!context.session) return signin(request, start, prompt || ref ? { prompt, ref } : undefined);
-    return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}` : start);
+    return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}` : await templateLocation(context.session.user.id, start, url.searchParams.get("lang")));
   });
   /**
    * A tip's email (src/ops/first-user-notices.ts): Stop these tips, by its signed link, with no sign-in. Its GET only
@@ -731,6 +758,33 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.IdeaStarted, { bot: await bots.get(user, started.botId), created: started.created }, started.created ? 201 : 200);
   });
 
+  route("GET", "/api/template-starts/:id", async (_request, params, context) => {
+    if (!config.templateStarts) throw notFound();
+    const start = await config.templateStarts.get(signedIn(context).user.id, params.id);
+    return ok(S.TemplateStart, { slug: start.slug, picks: start.picks, arm: start.arm, botId: start.bot });
+  });
+  route("POST", "/api/template-starts/:id/start", async (request, params, context) => {
+    if (!config.templateStarts) throw notFound();
+    const user = signedIn(context).user;
+    const input = await body(request, S.StartTemplate);
+    const started = await config.templateStarts.start(user.id, params.id, input.pickedMessage ?? null, async start => {
+      const entry = TEMPLATE_STARTS[start.slug];
+      if (!entry) throw notFound();
+      const bot = await bots.create(user.id, { ...input, name: await bots.freeName(user.id, input.name) });
+      const templated = config.builder ? await config.builder.startTemplate(bot, entry.templates) : false;
+      if (templated && entry.demo) {
+        try {
+          const demo = await bots.preview(user, bot.id, entry.demo, { actor: "builder" });
+          if (demo.outcome && !demo.outcome.ok) console.error(JSON.stringify({ type: "template_start_demo_failed", bot: bot.id }));
+        } catch (error) {
+          console.error(JSON.stringify({ type: "template_start_demo_failed", bot: bot.id, error: (error as Error).message }));
+        }
+      }
+      return { bot: bot.id, templated };
+    });
+    return ok(S.TemplateStarted, { bot: await bots.get(user.id, started.bot), created: started.created, templated: started.templated }, started.created ? 201 : 200);
+  });
+
   /**
    * The person's credits for /api/me (the account menu): balance, plan and the store's link; null while paid credits
    * are off (then /api/me has none). camelRun slow or down never holds /api/me up: past WALLET_WAIT_MS (or failing) the
@@ -758,14 +812,64 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   /** /api/me's answer: the account, and (paid credits on) their credits, read alongside. */
   const meOf = async (user: Session["user"], change?: z.infer<typeof S.UpdateMe>) => {
     const [account, credits] = await Promise.all([auth.account(user.id, change), creditsOf(user.id)]);
+    if (!config.creators?.covered(user.id)) {
+      delete account.creator;
+      account.announcements = account.announcements.filter(id => id !== CREATOR_ANNOUNCEMENT);
+    }
     return ok(S.Me, { ...user, ...account, ops: team.has(user.id), ...(config.rewards?.covered(user.id) ? { rewards: true } : {}), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
   };
 
   route("GET", "/api/referrals/invite/:code", async (request, params) => {
     if (!referralLookups.take(clientIp(request))) throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
-    const invite = await config.referrals?.lookup(params.code);
+    const invite = await config.referrals?.lookup(params.code, { count: true });
     if (!invite) throw new ApiError(404, "not_found", "This invite link doesn't work any more. You can still sign up, free.");
-    return ok(S.ReferralInvite, { referrer: { name: invite.referrer.name }, rewards: config.referrals!.covered(invite.referrer.id) });
+    return ok(S.ReferralInvite, { referrer: { name: invite.referrer.name }, rewards: config.referrals!.covered(invite.referrer.id), creator: invite.creator });
+  });
+  route("GET", "/api/creators/me", async (_request, _params, context) => {
+    const { user } = signedIn(context);
+    return ok(S.CreatorMe, config.creators ? await config.creators.status(user.id) : {
+      enabled: false, status: "locked", activeDays: 0, needDays: CREATORS.minActiveDays, live: false,
+      code: null, link: null, socialUrl: null, videoUrl: null, appliedAt: null, activeUntil: null, declineReason: null, suggestedCode: null,
+      profiles: [], videos: [],
+      stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: CREATOR_DAILY_CREDITS,
+    });
+  });
+  route("GET", "/api/creators/code", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!creatorCodeChecks.take(user.id)) {
+      limitHit("creator_code_checks", null, user.id, 30);
+      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    }
+    if (!config.creators) throw new ApiError(403, "not_eligible", "Creator applications are not available.");
+    return ok(S.CreatorCodeCheck, await config.creators.checkCode(user.id, new URL(request.url).searchParams.get("code") ?? ""));
+  });
+  route("POST", "/api/creators/apply", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!creatorApplications.take(user.id)) {
+      limitHit("creator_applications", null, user.id, 10);
+      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    }
+    if (!config.creators) throw new ApiError(403, "not_eligible", "Creator applications are not available.");
+    return ok(S.CreatorMe, await config.creators.apply(user.id, await body(request, S.ApplyCreator)));
+  });
+  route("DELETE", "/api/creators/apply", async (_request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!config.creators) throw new ApiError(409, "creator_state", "You have no pending creator application.");
+    return ok(S.CreatorMe, await config.creators.withdraw(user.id));
+  });
+  route("POST", "/api/creators/videos", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!creatorVideos.take(user.id)) {
+      limitHit("creator_videos", null, user.id, 10);
+      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    }
+    if (!config.creators) throw new ApiError(409, "creator_state", "You need an approved creator account to add videos.");
+    return ok(S.CreatorMe, await config.creators.addVideo(user.id, (await body(request, S.AddCreatorVideo)).url));
+  });
+  route("POST", "/api/ops/creators/:user", async (request, params, context) => {
+    teamMember(context);
+    if (!config.creators) throw new ApiError(503, "unavailable", "Creator accounts are not configured.");
+    return ok(S.CreatorMe, await creatorAction(config.creators, params.user, await body(request, S.OpsCreator), signedIn(context).user.name));
   });
   route("GET", "/api/rewards", async (_request, _params, context) => {
     const { user } = signedIn(context);
@@ -781,9 +885,20 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/rewards/redeem", async (request, _params, context) => {
     const { user } = signedIn(context);
     if (!rewardRedemptions.take(user.id)) throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
-    if (!config.rewards?.covered(user.id)) throw new ApiError(404, "not_found", "Rewards are not available.");
     const { code } = await body(request, S.RedeemCode);
+    if (await config.referrals?.isCreatorCode(code)) return ok(S.RedeemedCode, await config.referrals!.redeemCreatorCode(user.id, code));
+    if (!config.rewards?.covered(user.id)) throw new ApiError(404, "not_found", "Rewards are not available.");
     return ok(S.RedeemedCode, await config.rewards.redeem(user.id, code));
+  });
+  route("GET", "/api/credits", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!config.creditLedger) throw new ApiError(503, "credits_unavailable", "Credits can't be read here.");
+    const url = new URL(request.url);
+    const range = url.searchParams.get("range") ?? "day";
+    if (range !== "day" && range !== "week") throw new ApiError(400, "bad_request", "range is day or week");
+    const before = url.searchParams.get("before");
+    if (before !== null && !/^[1-9]\d{0,15}$/.test(before)) throw new ApiError(400, "bad_request", "before is an entry id from the previous page's next");
+    return ok(S.CreditLedger, await config.creditLedger.view(user.id, { range, ...(before ? { before: Number(before) } : {}) }));
   });
   route("GET", "/api/referrals", async (_request, _params, context) => {
     const { user } = signedIn(context);
@@ -1327,6 +1442,19 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       }
       // /bots/:id/add is a page's address, which this answers with a redirect (the app's other pages are the web's).
       // So are /add, and /new with an idea or a source (without, /new is the web's create flow).
+      // A page with no prompt/source normally belongs to the web app. Eligible template links start here;
+      // a control assignment lands on that same create page without a redirect loop or a second row.
+      if (request.method === "GET" && path === "/new" && !url.searchParams.has("prompt") && !url.searchParams.has("ref")) {
+        const starts = config.templateStarts, link = starts?.link(url.searchParams);
+        if (starts && link) {
+          const session = await auth.session(request);
+          if (!session) return signin(request, startPath(url.searchParams));
+          const arm = starts.arm(session.user.id);
+          if (arm === "template") return redirect(await templateLocation(session.user.id, startPath(url.searchParams), url.searchParams.get("lang")));
+          if (arm === "control") await starts.land(session.user.id, link.slug, link.picks);
+          return null;
+        }
+      }
       const isApi = path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
         || (path === "/new" && (url.searchParams.has("prompt") || url.searchParams.has("ref")));
       if (!isApi) return null;
@@ -1379,12 +1507,19 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
+  { method: "GET", path: "/api/creators/me", summary: "Creator eligibility, application, limits, growth and 10 newest videos", response: S.CreatorMe },
+  { method: "GET", path: "/api/creators/code", summary: "Check a creator code while typing; 30 a minute per user", query: { code: "The creator code to check; trimmed and upper-cased" }, response: S.CreatorCodeCheck },
+  { method: "POST", path: "/api/creators/apply", summary: "Apply for a creator account or edit a pending application; 10 attempts per user per minute", body: S.ApplyCreator, response: S.CreatorMe },
+  { method: "DELETE", path: "/api/creators/apply", summary: "Withdraw a pending creator application", response: S.CreatorMe },
+  { method: "POST", path: "/api/creators/videos", summary: "Add a new creator video for a week of higher limits; videos do not stack; 10 attempts per user per minute", body: S.AddCreatorVideo, response: S.CreatorMe },
+  { method: "POST", path: "/api/ops/creators/{user}", summary: "Team-only creator decision, extension or video rejection (reject_video with video id and optional reason)", body: S.OpsCreator, response: S.CreatorMe },
   { method: "POST", path: "/api/rewards/redeem", summary: "Redeem a free-credit code; 10 attempts per signed-in user per minute", body: S.RedeemCode, response: S.RedeemedCode },
   { method: "GET", path: "/api/rewards", summary: "The signed-in user’s paid and waiting earned credits, monthly counts and recent servers", response: S.Rewards },
+  { method: "GET", path: "/api/credits", summary: "The signed-in user's credit ledger, read from camelRun: paid balance and its lots, today's free pools, spend per pool and resource, the last 30 days, and the history of entries (newest first, paged)", query: { range: "day (default: per hour, the last 24 hours) or week (per day, the last 7)", before: "The previous page's history.next" }, response: S.CreditLedger },
   { method: "GET", path: "/api/referrals", summary: "The signed-in user's referral link, counts and display names", response: S.Referrals },
   { method: "GET", path: "/api/referrals/invite/{code}", summary: "Public invite lookup; 404 for an unknown, disabled or inactive link; 429 past 30 requests per client per minute", response: S.ReferralInvite },
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
-  { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals (each only when given)", body: S.UpdateMe, response: S.Me },
+  { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals and preferredLocale (each only when given)", body: S.UpdateMe, response: S.Me },
   {
     method: "POST", path: "/api/me/terms", body: S.AgreeToTerms, response: S.Me,
     summary: "Agree to the Terms of Service and Privacy Policy as they are now (version: their date, src/shared/legal.ts), from the web app's dialog: the user's termsAgreed is then true. Again changes nothing (the first agreement stays). 409 terms_changed for any other version",
@@ -1420,7 +1555,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
     query: {
       days: "signups_daily and daily: 1 to 365 (90 by default); dms and front_door_daily: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
       hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
@@ -1508,6 +1643,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/logs", summary: "Recent logs, newest first", query: { cursor: "From a page's nextCursor" }, response: S.LogPage },
   { method: "GET", path: "/api/bots/{id}/live", summary: "Server-sent events: `event` (a BotEvent) and `log` (a BotLog) as they are recorded", produces: "text/event-stream" },
   { method: "GET", path: "/api/bots/{id}/export", summary: "The bot's live SQLite database", produces: "application/vnd.sqlite3" },
+  { method: "GET", path: "/api/template-starts/{id}", summary: "The owner's page start: slug, picks, arm and bot. 404 for another owner or after 24 hours", response: S.TemplateStart },
+  { method: "POST", path: "/api/template-starts/{id}/start", summary: "Make and save the template bot once. 409 start_starting while claimed; 410 start_used after deletion. templated false falls back to a builder kickoff", body: S.StartTemplate, response: S.TemplateStarted, status: 201 },
   { method: "GET", path: "/api/ideas/{ideaId}", summary: "A new bot's idea the user opened a link with (GET /new?prompt=…&ref=…, which answers /new?idea={ideaId}): its prompt, and the bot made from it if one was. 404 when it is someone else's or a day old", response: S.Idea },
   { method: "POST", path: "/api/ideas/{ideaId}/start", summary: "Make the idea's bot on the camel app, once (named `name`, numbered when taken): 201 with created true; again, 200 with the bot made the first time; 409 idea_starting while the first call is still making it; 410 idea_used once that bot was deleted", body: S.StartIdea, response: S.IdeaStarted, status: 201 },
   {

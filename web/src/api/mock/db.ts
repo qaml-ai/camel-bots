@@ -1,10 +1,12 @@
+import { CREATOR_STATUSES, type CreatorStatus } from "@shared/creators";
+import type { CreatorMe, OpsCreators } from "../types";
 import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type NextSteps, type HelloAction, type HelloDraft, type TeamMessage, type TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 import { mockMadeWith } from "./made-with";
 import { usesInLastDay } from "@/lib/activity";
 import { DEFAULT_VOICE } from "@shared/voices";
 import { MAX_APPS } from "@/lib/app-setup";
-import { INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
+import { CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
 
@@ -62,7 +64,14 @@ export interface MockTurn {
   reply: string;
 }
 export interface MockState {
+  templateStarts?: Array<{ id: string; slug: string; picks: string[]; bot: string | null; picked: boolean; delivered?: boolean }>;
   signedIn: boolean;
+  creatorStatus?: CreatorStatus;
+  creator?: CreatorMe;
+  creatorVideos?: Array<CreatorMe["videos"][number] & { creator: string }>;
+  creatorReferred?: boolean;
+  opsCreators?: OpsCreators;
+  opsCreatorAccounts?: Record<string, CreatorMe>;
   referralsMode?: string;
   rewardsMode?: string;
   redeemedCodes?: string[];
@@ -140,7 +149,7 @@ export function kindOf(description: string): Kind {
 }
 
 /** The signed-in person, as /api/me answers (mock/help.ts puts their email in). */
-export const ME: MeResponse = { id: "200000000000000001", name: "Rowan", avatarUrl: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true };
+export const ME: MeResponse = { id: "200000000000000001", name: "Rowan", avatarUrl: null, preferredLocale: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true };
 /** A made-up server's picture, in the page itself (mock mode and its tests call nothing outside). */
 const serverPicture = (fill: string, art: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${art}</svg>`)}`;
@@ -608,6 +617,12 @@ export function load(): MockState {
     // Tests run with storage on.
   }
   const state = loadState(params);
+  const creator = params.get("mockCreator");
+  if (creator && CREATOR_STATUSES.includes(creator as CreatorStatus)) { state.creatorStatus = creator as CreatorStatus; delete state.creator; save(state); }
+  if (params.get("mockAnnouncement") === "creator") {
+    state.creatorStatus = "offer"; delete state.creator;
+    state.announcement = { id: CREATOR_ANNOUNCEMENT, actions: [] }; save(state);
+  }
   // `?mockTerms=ask`: an account that hasn't agreed to the Terms as they are now, as every account made before them
   // (the dialog asks); `fail` and `changed`, the same, and its first I agree fails (mock/index.ts says how). `again`:
   // one that agreed to an earlier version (the dialog asks, and says what changed).

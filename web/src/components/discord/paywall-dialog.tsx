@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Check, CircleCheck, ExternalLink, Gift, LoaderCircle } from "lucide-react";
@@ -7,14 +9,17 @@ import { keys, useMe, useReferrals } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { creditsLine, planLine } from "@/lib/credits";
+import { useCreatorCopy } from "@/lib/creators-copy";
 import { FREE_CREDITS_COPY } from "@/lib/free-credits-copy";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
 import { closePaywall, type Offer, PAYWALL_WORDS, paywallOffers, paywallReturnFocus, tellPaywall, usePaywall } from "@/lib/paywall";
 import { cn } from "@/lib/utils";
 import type { CreditProduct, PaywallTrigger } from "@shared/paywall";
-import { REFERRAL_COPY, referralDate } from "@shared/referral-copy";
+import { REFERRAL_COPY, REFERRAL_CREDITS } from "@shared/referral-copy";
 import { ModalClose, modalBody, modalContent } from "./get-help-dialog";
 import { InviteShare } from "./invite-share";
+
+import {T, useI18n} from "@/i18n";
 
 const copy = REFERRAL_COPY.invite;
 
@@ -56,6 +61,7 @@ export function PaywallDialog() {
 }
 
 function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
+  const { locale } = useI18n();
   const client = useQueryClient();
   const credits = me.credits;
   const referrals = useReferrals(me.referrals === true).data;
@@ -96,9 +102,9 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
   const giftFirst = trigger === "gift";
   const canInvite = !!invites?.eligible && !!invites.link;
   const buying = credits ? <Buying credits={credits} trigger={trigger} waiting={!!left} onBuy={buy} /> : null;
-  const inviting = invites ? <Inviting invites={invites} trigger={trigger} withHeading={!giftFirst} earning={me.rewards === true} /> : null;
+  const inviting = invites ? <Inviting invites={invites} trigger={trigger} withHeading={!giftFirst} earning={me.rewards === true} canApply={me.creator === "offer" || me.creator === "declined"} /> : null;
   const words = giftFirst || trigger === "referrals" ? null : PAYWALL_WORDS[trigger];
-  const held = credits ? [creditsLineWhenAny(credits), planLine(credits)].filter(Boolean).join(" ") : "";
+  const held = credits ? [creditsLineWhenAny(credits, locale), planLine(credits, locale)].filter(Boolean).join(" ") : "";
 
   return (
     <div className={modalBody}>
@@ -125,8 +131,8 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
 }
 
 /** What they hold, once there's anything to say: a zero says nothing the headline didn't. */
-function creditsLineWhenAny(credits: NonNullable<Me["credits"]>) {
-  return credits.balance ? `${creditsLine(credits)}.` : null;
+function creditsLineWhenAny(credits: NonNullable<Me["credits"]>, locale: string) {
+  return credits.balance ? `${creditsLine(credits, locale)}.` : null;
 }
 
 function Divider({ children }: { children: string }) {
@@ -140,15 +146,15 @@ function Divider({ children }: { children: string }) {
 }
 
 function Buying({ credits, trigger, waiting, onBuy }: { credits: NonNullable<Me["credits"]>; trigger: PaywallTrigger; waiting: boolean; onBuy: (product: CreditProduct) => void }) {
+  const { t } = useI18n();
   const { cards, more } = paywallOffers(trigger, !!credits.plan);
   const link = (product: CreditProduct) => credits.products?.[product] ?? credits.store;
   return (
-    <section aria-label="Buy credits" className="grid gap-2.5">
+    <section aria-label={t("Buy credits")} className="grid gap-2.5">
       {waiting ? (
         <p role="status" className="flex items-center gap-2 rounded-md bg-dc-embed px-3 py-2 text-[13px] text-dc-text">
           <LoaderCircle aria-hidden className="size-4 flex-none animate-spin text-muted-foreground" />
-          Finish in Discord's tab. Your credits show up here a few seconds after you pay.
-        </p>
+           <T source={"Finish in Discord's tab. Your credits show up here a few seconds after you pay."} /></p>
       ) : null}
       <div className="grid gap-2.5 sm:grid-cols-2">
         {cards.map((offer, index) => (
@@ -156,19 +162,18 @@ function Buying({ credits, trigger, waiting, onBuy }: { credits: NonNullable<Me[
         ))}
       </div>
       <p className="text-[13px] text-muted-foreground">
-        More packs.{" "}
+         <T source={"More packs."} />{" "}
         {more.map((offer, index) => (
           <span key={offer.product}>
             {index ? " · " : null}
             <a href={link(offer.product)} target="_blank" rel="noreferrer" onClick={() => onBuy(offer.product)} className="text-dc-link hover:underline">
-              {offer.name} for {offer.price}
+              {offer.name}  <T source={"for"} /> {offer.price}
             </a>
           </span>
         ))}
       </p>
       <p className="text-xs text-muted-foreground">
-        You'll pay in Discord's store, in a new tab. Discord shows your final price and any tax first.
-      </p>
+         <T source={"You'll pay in Discord's store, in a new tab. Discord shows your final price and any tax first."} /></p>
     </section>
   );
 }
@@ -202,11 +207,13 @@ function OfferCard({ offer, lead, href, onBuy }: { offer: Offer; lead: boolean; 
 }
 
 /** The free way: a friend's new account pays you both. Short. Before a first bot, what unlocks it; after the month's 10, what's left of it. */
-function Inviting({ invites, trigger, withHeading, earning }: { invites: Referrals; trigger: PaywallTrigger; withHeading: boolean; earning: boolean }) {
+function Inviting({ invites, trigger, withHeading, earning, canApply }: { invites: Referrals; trigger: PaywallTrigger; withHeading: boolean; earning: boolean; canApply: boolean }) {
+  const { t, number, date } = useI18n();
+  const creatorWords = useCreatorCopy();
   const canInvite = invites.eligible && !!invites.link;
   if (!canInvite && !withHeading) return null;
   return (
-    <section aria-label={copy.title} className="grid gap-2.5 rounded-lg border border-brand/30 bg-brand/10 p-3.5">
+    <section aria-label={t("Get {credits} free credits", { credits: number(REFERRAL_CREDITS) })} className="grid gap-2.5 rounded-lg border border-brand/30 bg-brand/10 p-3.5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         {withHeading ? (
           <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -214,8 +221,8 @@ function Inviting({ invites, trigger, withHeading, earning }: { invites: Referra
               <Gift className="size-5" />
             </span>
             <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-dc-strong">{canInvite ? copy.title : copy.lockedTitle}</h3>
-              <p className="text-[13px] leading-[18px] text-dc-text">{canInvite ? copy.line : copy.locked}</p>
+              <h3 className="text-sm font-semibold text-dc-strong">{canInvite ? t("Get {credits} free credits", { credits: number(REFERRAL_CREDITS) }) : t("Invite friends, get {credits} free credits", { credits: number(REFERRAL_CREDITS) })}</h3>
+              <p className="text-[13px] leading-[18px] text-dc-text">{canInvite ? t("Invite a friend who's new here. You each get {credits} when they sign up.", { credits: number(REFERRAL_CREDITS) }) : t("Publish your first bot to get your link. Then you and each friend you invite get {credits}.", { credits: number(REFERRAL_CREDITS) })}</p>
             </div>
           </div>
         ) : null}
@@ -225,22 +232,29 @@ function Inviting({ invites, trigger, withHeading, earning }: { invites: Referra
           </div>
         ) : null}
       </div>
-      {canInvite && invites.thisMonth >= invites.cap ? <p className="text-[13px] text-dc-text">{REFERRAL_COPY.cap(referralDate(invites.resetsOn))}</p> : null}
-      {/* The other ways to earn, one line: the page has the rest. */}
-      {earning ? (
+      {canInvite && invites.thisMonth >= invites.cap ? <p className="text-[13px] text-dc-text">{t("You've earned credits for 10 friends this month. Friends who sign up now still get their {credits} credits. Your count starts again on {date}.", { credits: number(REFERRAL_CREDITS), date: date(`${invites.resetsOn}T00:00:00Z`, { month: "long", day: "numeric", timeZone: "UTC" }) })}</p> : null}
+      {/* The other ways to earn, one line: the page has the rest. Someone who can apply to be a creator gets that line instead: they just ran out, which is when higher limits matter. */}
+      {canApply ? (
         <p className="border-t border-brand/20 pt-2.5 text-[13px] leading-[18px] text-dc-text">
-          {FREE_CREDITS_COPY.paywall.line}{" "}
+          {creatorWords.paywall.line}{" "}
+          <Link to="/creators" onClick={closePaywall} className="whitespace-nowrap text-dc-link hover:underline">
+            {creatorWords.paywall.all}
+          </Link>
+        </p>
+      ) : earning ? (
+        <p className="border-t border-brand/20 pt-2.5 text-[13px] leading-[18px] text-dc-text">
+          {translateText(FREE_CREDITS_COPY.paywall.line)}{" "}
           <Link to="/free-credits" onClick={closePaywall} className="whitespace-nowrap text-dc-link hover:underline">
-            {FREE_CREDITS_COPY.paywall.all}
+            {translateText(FREE_CREDITS_COPY.paywall.all)}
           </Link>
         </p>
       ) : null}
       {canInvite ? (
         <p className="text-xs text-muted-foreground">
-          {REFERRAL_COPY.month(invites.thisMonth)}
+          {t("Friends this month: {count} (up to {cap})", { count: number(invites.thisMonth), cap: number(invites.cap) })}
           {" · "}
           <a className="text-dc-link hover:underline" href={REFERRAL_TERMS_URL} target="_blank" rel="noreferrer">
-            {copy.terms}
+            {t(copy.terms)}
           </a>
         </p>
       ) : null}
@@ -250,13 +264,15 @@ function Inviting({ invites, trigger, withHeading, earning }: { invites: Referra
 
 /** The purchase landed: said at once, with the balance, and the way back to what they were doing. */
 function Arrived({ balance }: { balance: number }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { number } = useI18n();
   const { retry } = usePaywall();
   return (
     <div className={cn(modalBody, "justify-items-center py-10 text-center")}>
       <CircleCheck aria-hidden className="size-12 text-dc-green-text" />
       <div className="grid gap-1">
-        <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong">Your credits are here</DialogTitle>
-        <DialogDescription className="text-sm text-muted-foreground">You have {balance.toLocaleString("en-US")} credits now. Thanks for your support.</DialogDescription>
+        <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong"><T source={"Your credits are here"} /></DialogTitle>
+        <DialogDescription className="text-sm text-muted-foreground"><T source={"You have"} /> {number(balance)}  <T source={"credits now. Thanks for your support."} /></DialogDescription>
       </div>
       <Button
         type="button"
@@ -266,7 +282,7 @@ function Arrived({ balance }: { balance: number }) {
           retry?.();
         }}
       >
-        {retry ? "Send my message" : "Keep building"}
+        {retry ? translateMessage("Send my message") : translateMessage("Keep building")}
       </Button>
     </div>
   );

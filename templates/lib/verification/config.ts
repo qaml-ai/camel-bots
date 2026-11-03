@@ -1,0 +1,360 @@
+// What camel-builder changes for the bot as a whole: the switches that ask servers for more, the check's numbers, the
+// emoji, the AI's questions, and every text members and staff see. Staff change the rest per server in /settings
+// (settings.ts). Another language: translate TEXT. Each switch is one line, so a later flip is one line.
+
+const MINUTE = 60_000;
+export const DAY = 24 * 60 * MINUTE;
+
+/**
+ * Founder decision 7 (docs/templates/decisions.md): off. Servers are asked for Manage Roles only, and setup guides staff
+ * through hiding the server in Discord's own screens. On (true): the manifest adds `channels` and `manageChannels`, so
+ * servers are asked for Manage Channels, Manage Threads and Create Threads too, and setup gets Make #verify, Use this
+ * channel, Keep these open and Hide picked channels (all stored, with Undo).
+ */
+export const CHANNELS: boolean = false;
+/**
+ * Off: the bot never kicks, so servers aren't asked for moderation permissions. On (true): the manifest adds
+ * `moderation`, and /settings gets "Remove people who haven't verified after" and "Remove people after 6 misses".
+ */
+export const KICKS: boolean = false;
+/** A game account members link in the check: null, or "minecraft" (a name, only claimed). Roblox is the roblox module's. */
+export const GAME = null as "minecraft" | null;
+
+/** A check card's life: a tap on an older one says it expired. */
+export const ATTEMPT_MS = 15 * MINUTE;
+/** A second press of Verify within this gets "One moment"; Done on the Roblox card, within DONE_COOLDOWN_MS. */
+export const PRESS_COOLDOWN_MS = 3_000;
+export const DONE_COOLDOWN_MS = 5_000;
+/** A tap faster than this after the card was made moves them to the question (a careless script's sign). */
+export const FAST_TAP_MS = 700;
+/** Misses within MISS_WINDOW_MS before a break of MISS_BREAK_MS; misses in a day before staff look (or a day's break). */
+export const MISS_LIMIT = 3;
+export const MISS_WINDOW_MS = 10 * MINUTE;
+export const MISS_BREAK_MS = 10 * MINUTE;
+export const DAY_MISS_LIMIT = 6;
+/** How long "staff let you in" pings stay in #verify. */
+export const UNPING_MS = 5 * MINUTE;
+/** Give the Verified role to everyone already here: only below this many members. */
+export const GIVE_ALL_MAX = 1_500;
+/** The safety check: a server that grew by this much (joins, or Discord's member count) in this many days, with nobody
+ * pressing Verify, may have a #verify new people can't see. */
+export const SAFETY_DAYS = 2;
+export const SAFETY_GROWTH = 3;
+/** Role changes wait in the queue's moderation lane: 100 a minute (core's queue.ts, under camel's 120). */
+export const ROLE_CHANGES_PER_MINUTE = 100;
+/** camel stops a bot's kicks and bans for 30 minutes past 20 in 10 minutes: its own kicks stay under that line. */
+export const KICKS_PER_WINDOW = 20;
+export const KICK_WINDOW_MS = 10 * MINUTE;
+
+// Raid mode ("Raid mode at" and "Raid mode lasts" are settings): presses counted together, joins counted together
+// (with the Server Members intent), the age under which an account counts as new, the any-age multiple (old accounts
+// can be bought), and the age under which Stricter holds accounts for staff.
+export const RAID_WINDOW_MS = 2 * MINUTE;
+export const JOIN_WINDOW_MS = MINUTE;
+export const RAID_NEW_ACCOUNT_MS = 30 * DAY;
+export const RAID_ANY_AGE = 3;
+export const RAID_YOUNG_MS = 7 * DAY;
+
+// How answers are judged (ctx.decide): pass at PASS_AT, miss below MISS_AT, unsure between; `ad` and `hostile` miss at
+// BAD_AT. Unsure passes at UNSURE_PASS_AT when no staff look. A name above NAME_AT goes to staff.
+export const PASS_AT = 0.7;
+export const MISS_AT = 0.3;
+export const BAD_AT = 0.5;
+export const UNSURE_PASS_AT = 0.5;
+export const NAME_AT = 0.8;
+/** The AI's "no" to a request beyond the day's budget, in camel's words (the fallback on platforms without
+ * `error.limit`): only this skips the name check and lets the free checks judge an answer. A request camel refused (a
+ * provider's refusal, which is usually the answer itself) is not the budget: it is a miss. */
+export const BUDGET_OR_REFUSED = /AI budget|spending limit/i;
+
+/** What ctx.decide is asked about an answer (and a name). `fits` gets the server's "What counts as a good answer". */
+export const ANSWER_QUESTIONS = {
+  genuine: "A person wrote this as a sincere answer to the question (not random keys, filler or the question copied).",
+  fits: (good: string) => `The answer matches what the server counts as a good answer: ${good}`,
+  ad: "The answer advertises something, points elsewhere or is a scam.",
+  hostile: "The answer is hateful, harassing, sexual or threatening.",
+  name: "This display name advertises something, is a slur, or pretends to be staff, a moderator, the server or Discord.",
+};
+
+/** The emoji check's pool: five are shown, the target named in words. One plain word each. */
+export const EMOJI: ReadonlyArray<readonly [name: string, emoji: string]> = [
+  ["turtle", "🐢"], ["pizza", "🍕"], ["rocket", "🚀"], ["cactus", "🌵"], ["donut", "🍩"], ["octopus", "🐙"], ["balloon", "🎈"],
+  ["fox", "🦊"], ["watermelon", "🍉"], ["key", "🔑"], ["moon", "🌙"], ["bee", "🐝"], ["mushroom", "🍄"], ["guitar", "🎸"],
+  ["cheese", "🧀"], ["crab", "🦀"], ["bike", "🚲"], ["lemon", "🍋"], ["penguin", "🐧"], ["sunflower", "🌻"], ["present", "🎁"],
+  ["owl", "🦉"], ["cookie", "🍪"], ["snowman", "⛄"], ["frog", "🐸"], ["banana", "🍌"], ["butterfly", "🦋"], ["bell", "🔔"],
+  ["hat", "🎩"], ["whale", "🐋"],
+];
+
+/** Minecraft Java names (no body or 404 when there's none). Bedrock names are taken as typed. */
+export const MOJANG = "https://api.mojang.com/users/profiles/minecraft/";
+
+/** What Deny all and Deny everyone waiting tell people. */
+export const DENY_ALL_REASON = "Too many new accounts at once. Please try again later.";
+
+const quote = (text: string) => `“${text}”`;
+const they = (count: number) => (count === 1 ? "is" : "are");
+
+/**
+ * Every text members and staff see, by where it shows: the panel, the press, the check, Roblox and Minecraft, staff's
+ * review card, `pending`, `lookup`, the log (embeds, so nobody is pinged), raid mode, setup and /settings. `{…}` values
+ * come in written already (mentions, "in 25 minutes", "5 hours").
+ */
+export const TEXT = {
+  robloxLine: "This server links your Roblox account. It takes about a minute.",
+  minecraftLine: "This server links your Minecraft account. It takes about a minute.",
+  verify: "Verify", verifyRoblox: "Verify with Roblox", verifyMinecraft: "Verify with Minecraft", help: "I need help",
+
+  cooldown: "One moment. Press again in a few seconds.",
+  aiBusy: "The check is busy right now. Press Verify again in a minute.",
+  notSetUp: "Verification isn't set up here yet. Ask a staff member.",
+  paused: (until: string) => `Verification is paused for a little while because lots of new accounts arrived at once. Please try again ${until}.`,
+  already: "You're already verified. 👍",
+  alreadyRoblox: (name: string) => `Your Roblox account is **${name}**.`,
+  alreadyMinecraft: (name: string) => `Your Minecraft name is **${name}**.`,
+  updateRoles: "Update my roles", changeAccount: "Change account", linkOther: "Link a different account", linkMinecraft: "Link my Minecraft name",
+  waiting: "Staff haven't looked at your request yet. You'll see the server as soon as they let you in. You don't need to stay here.",
+  turnedAway: (reason: string | null) => `Staff couldn't let you in.${reason ? ` They said ${quote(reason)}.` : ""} If you think this is a mistake, ask a staff member.`,
+  onBreak: (until: string) => `Take a short break. You can try again ${until}.`,
+  welcomeBack: "Welcome back! You're in.",
+  beforeSetup: "You're in. Thanks for being here before verification started.",
+
+  quickTitle: "Quick check",
+  tap: (target: string) => `Tap the **${target}**.`,
+  tapToAgree: (target: string) => `Tap the **${target}** to agree to the rules and get in.`,
+  readThenTap: (target: string) => `Read the rules, then tap the **${target}** to agree and get in.`,
+  fullRules: (channel: string) => `Full rules are in ${channel}.`,
+  notQuite: (target: string) => `Not quite. Here's a new set. Tap the **${target}**.`,
+  threeMisses: "That's three misses. Take a short break and try again in 10 minutes.",
+  dayMisses: "That's a lot of misses today. Take a break and try again tomorrow.",
+  rulesTitle: "The rules", agree: "I agree", notNow: "Not now", maybeLater: "No problem. Press Verify when you're ready.",
+  questionTitle: "One more thing",
+  questionWhy: {
+    new: "Your account is new, so we ask one quick question.",
+    everyone: "We ask everyone one quick question.",
+    raid: "Lots of new accounts are arriving, so we're asking everyone one question.",
+    missed: "You missed once, so we ask one quick question.",
+  },
+  answer: "Answer",
+  answerMiss: "That doesn't seem to answer the question. Try again in your own words.",
+  passTitle: "You're in! 🎉",
+  sayHi: (channel: string) => `Say hi in ${channel}.`,
+  roleRefused: "You passed, but I couldn't give you your role. Staff have been told.",
+  roleQueued: "You passed. Your role is on its way. It can take a minute or two when many people join at once.",
+  robloxToo: "Link your Roblox account too? It gives you your group roles.",
+  staffTitle: "Thanks!",
+  staffWait: "A staff member will check and let you in soon. You'll see the server as soon as they do. You don't need to stay here.",
+  tooNew: (until: string, age: string) => `Your account is very new. Please come back ${until}, when it's ${age} old.`,
+  raidWait: (until: string) => `Lots of new accounts are arriving right now, so new accounts wait a little. Please come back ${until}.`,
+  expired: "This check expired. Press Verify again.",
+  notYours: "This check isn't yours. Press Verify to get your own.",
+  alreadyDone: "Already done.",
+
+  linkTitle: "Link your Roblox account",
+  linkText: "This server uses your Roblox account. Press **Link Roblox**, then **Link with Roblox** on camel's page. Come back and press **Done**.",
+  linkRoblox: "Link Roblox", done: "Done",
+  notLinkedYet: "Your Roblox account isn't linked yet.",
+  robloxBusy: "Roblox is busy right now. Try again in a minute.",
+  doneCooldown: "One moment. Press Done again in a few seconds.",
+  mcTitle: "Your Minecraft name",
+  mcText: "This server links Minecraft names. Press **Enter my Minecraft name** to add yours.",
+  mcEnter: "Enter my Minecraft name",
+  mcNotFound: (name: string) => `There's no Minecraft Java account called ${quote(name)}. Check the spelling and try again.`,
+  mcIsThisYou: (name: string) => `Is this you? **${name}** (Java).`,
+  yes: "Yes", tryAgain: "No, try again",
+  mcBusy: "Minecraft's name lookup didn't answer. Try again in a minute.",
+  mcShared: "That Minecraft account is already linked to another member here. If that's wrong, ask a staff member.",
+  mcLinked: (name: string) => `Your Minecraft name is now **${name}**.`,
+
+  reviewTitle: (name: string) => `${name} is waiting to get in`,
+  reviewWho: (mention: string, made: string, joined: string | null) => `${mention}. Their Discord account was made ${made} ago.${joined ? ` They joined ${joined} ago.` : ""}`,
+  reviewWhy: (reasons: string) => `Staff are checking because ${reasons}.`,
+  reviewAnswer: (question: string, answer: string) => `They were asked ${quote(question)} and answered ${quote(answer)}.`,
+  reviewRoblox: (name: string, rank: string | null) => `Their Roblox account is **${name}**${rank ? `, ${rank}` : ""}.`,
+  reviewLeft: "They left the server.",
+  reasons: {
+    young: (age: string) => `their account is under ${age} old`,
+    unsure: "the AI wasn't sure about their answer",
+    noAi: "the AI check was skipped, so nobody judged their answer",
+    name: "their name looks like it pretends to be staff",
+    raid: "raid mode is on",
+    everyone: "staff check everyone",
+    minecraft: (name: string) => `they say their Minecraft name is **${name}**. Names can't be proven, so please check`,
+    mcShared: (mention: string) => `this Minecraft account is already linked to ${mention}`,
+    missedTwice: "they missed the question twice",
+    manyMisses: "they missed 6 times today",
+  },
+  signals: {
+    misses: (count: number) => `${count} ${count === 1 ? "miss" : "misses"} before this`,
+    fast: "answered very fast",
+    batch: (count: number) => `made within a minute of ${count} other ${count === 1 ? "account" : "accounts"} that tried to verify today`,
+    noAvatar: "no profile picture",
+    deniedBefore: "turned away before",
+  },
+  approve: "Approve", deny: "Deny", more: "More",
+  onlyStaff: "Only staff can do that.",
+  letIn: (staff: string, when: string) => `✅ ${staff} let them in ${when}.`,
+  saidNo: (staff: string, when: string, reason: string | null) => `🛑 ${staff} said no ${when}.${reason ? ` They were told ${quote(reason)}.` : ""}`,
+  alreadyLetIn: (staff: string) => `${staff} already let them in.`,
+  alreadySaidNo: (staff: string) => `${staff} already said no.`,
+  leftServer: "They left the server. If they come back, they'll get in with one tap.",
+  pingLetIn: (user: string) => `${user}, staff let you in. Welcome!`,
+  pingLooked: (user: string) => `${user}, staff looked at your request. Press Verify to see what they said.`,
+  denyTitle: "Turn them away", denyReason: "Reason (they'll see it)", denyRemove: "Also remove them from the server",
+
+  pendingTitle: (count: number) => `Waiting for staff (${count})`,
+  pendingLine: (mention: string, waiting: string, age: string, reason: string) => `${mention}. Waiting ${waiting}. Account ${age} old. ${reason}.`,
+  pendingNone: "Nobody is waiting for staff.",
+  reviewSomeone: "Review someone",
+  denyAll: (count: number) => `Deny all ${count}`,
+  denyAllAsk: (count: number) => `Deny all ${count}? They'll be told ${quote(DENY_ALL_REASON)}`,
+  denyAllYes: "Deny all", cancel: "Cancel",
+  deniedAll: (count: number) => `Turned away ${count}.`,
+  cancelled: "Cancelled. Nothing changed.",
+
+  recordVerified: (ago: string, how: string) => `Verified ${ago} ago ${how}.`,
+  recordLetIn: (staff: string) => `Let in by ${staff}.`,
+  recordWaiting: (since: string) => `Waiting for staff since ${since}.`,
+  recordTurnedAway: (staff: string, reason: string | null) => `Turned away by ${staff}.${reason ? ` They said ${quote(reason)}.` : ""}`,
+  recordRemoved: "Their verification was removed. They verify again from the start.",
+  recordNone: "Hasn't verified.",
+  recordMisses: (count: number) => `Misses today: ${count}.`,
+  recordRules: (when: string) => `Agreed to the rules ${when}.`,
+  recordMinecraft: (name: string, edition: string) => `Minecraft name **${name}** (${edition}, claimed).`,
+  recordRoblox: (name: string, rank: string | null) => `Roblox account **${name}**${rank ? `, ${rank}` : ""}. More with /roblox whois.`,
+  how: {
+    emoji: "by tapping the emoji", button: "by pressing Verify", question: "with an answer", roblox: "with Roblox", minecraft: "with a Minecraft name",
+    application: "with an accepted application", "before-setup": "as a member from before verification", returning: "coming back",
+  } as Readonly<Record<string, string>>,
+  verifyNow: "Verify now", removeVerification: "Remove verification", reset: "Reset", unlinkMinecraft: "Unlink Minecraft",
+  verifiedNow: (mention: string) => `${mention} is verified now.`,
+  removedNow: (mention: string) => `${mention}'s roles are taken. They verify again from the start.`,
+  resetDone: (mention: string) => `${mention}'s misses, breaks and any denial are cleared.`,
+  unlinked: (mention: string) => `${mention}'s Minecraft name is unlinked.`,
+  notInServer: "They aren't in the server.",
+
+  log: {
+    emoji: (who: string, made: string) => `✅ ${who} verified by tapping the emoji. Account made ${made} ago.`,
+    button: (who: string, made: string) => `✅ ${who} verified by pressing Verify. Account made ${made} ago.`,
+    roblox: (who: string, name: string) => `✅ ${who} verified with Roblox **${name}**.`,
+    question: (who: string, answer: string) => `✅ ${who} verified with an answer. They wrote ${quote(answer)}.`,
+    minecraft: (who: string, name: string) => `✅ ${who} verified with Minecraft **${name}** (claimed).`,
+    returning: (who: string) => `↩️ ${who} came back and got in with one tap.`,
+    beforeSetup: (who: string) => `↩️ ${who} was here before verification and got in with one tap.`,
+    application: (who: string) => `✅ ${who} got in with an accepted application.`,
+    letIn: (staff: string, who: string) => `✅ ${staff} let in ${who}.`,
+    waiting: (who: string, reason: string) => `👀 ${who} is waiting for staff because ${reason}.`,
+    missedEmoji: (who: string, until: string) => `❌ ${who} missed the emoji 3 times. They can try again ${until}.`,
+    denied: (staff: string, who: string, reason: string | null) => `🛑 ${staff} turned away ${who}.${reason ? ` They said ${quote(reason)}.` : ""}`,
+    removed: (who: string, why: string) => `👢 ${who} was removed from the server. ${why}.`,
+    noAi: "⚠️ The AI check was skipped because the bot's AI budget ran out. Answers get a simpler check for now.",
+    raidMinute: (started: number, passed: number, waiting: number, missed: number) =>
+      `In the last minute, ${started} started, ${passed} got in, ${waiting} ${they(waiting)} waiting for staff and ${missed} missed.`,
+    raidOther: (who: string) => `Raid mode is on. ${who} started it. Verification is stricter until it ends.`,
+  },
+  auditPassed: "Verification: passed the check", auditSetup: "Verification: setup", auditTurnedAway: "Verification: turned away by staff",
+  kickNoVerify: (after: string) => `Verification: didn't verify within ${after}`,
+  kickMisses: "Verification: missed the check 6 times in a day",
+
+  raidTitle: "🚨 Raid mode is on",
+  raidWaiting: (count: number) => `${count} ${they(count)} waiting for staff.`,
+  raidChanges: {
+    stricter: "Until it ends, everyone answers the question, and accounts under 7 days old wait for staff.",
+    staff: "Until it ends, everyone waits for staff after the check.",
+    pause: "Until it ends, nobody new gets in. Members coming back still do.",
+  },
+  raidEnds: (when: string) => `It ends by itself ${when} if things calm down.`,
+  raidFalseAlarm: "If this was a rush of real people (a stream, a big post), turn it off and raise “Raid mode at” in /settings.",
+  raidInvites: "Discord can pause invites too. It's in Server Settings > Invites.",
+  endRaid: "End raid mode", keepRaid: "Keep it on for 2 hours", denyWaiting: "Deny everyone waiting",
+  raidFromPresses: (count: number) => `${count} new accounts started verifying in 2 minutes.`,
+  raidFromAnyAge: (count: number) => `${count} accounts started verifying in 2 minutes.`,
+  raidFromJoins: (count: number) => `${count} people joined in a minute.`,
+  raidByStaff: (name: string) => `${name} turned it on.`,
+  raidOff: (waiting: number) => `Raid mode is off. ${waiting} ${waiting === 1 ? "person is" : "people are"} waiting for staff.`,
+  raidOffQuiet: (minutes: number) => `Raid mode ended by itself after ${minutes} quiet minutes.`,
+  raidOnUntil: (until: string) => `Raid mode is on until ${until}.`,
+  raidIsOff: "Raid mode is off.",
+  raidBadLength: "Type how long, like 1h or 2h 30m (5 minutes to 24 hours).",
+  raidNowhere: "Raid mode is on, but there's no staff or log channel to say so.",
+
+  setupTitle: "Set up verification",
+  setupIntro: "New members will press Verify before they see the rest of the server. This takes about two minutes.\nRun this in the channel where the Verify button should go, like #verify.",
+  step1: "**1. The button.** A Verified role, and the Verify button in this channel.",
+  step1Channels: "**1. The button.** A Verified role, and a #verify channel with the Verify button.",
+  step1Done: (role: string, channel: string) => `**1. The button.** ${role}, and the Verify button in ${channel}.`,
+  setUpHere: "Set up here", makeVerify: "Make #verify", useThis: "Use this channel", postAgain: "Post it again",
+  rolePicker: "Or use a role you already have",
+  step2: "**2. Hide the rest.** People who haven't verified should see only this channel.",
+  showMe: "Show me how",
+  step3: "**3. Staff.** Where staff let people in and get raid alerts.",
+  staffPicker: "Pick the staff channel",
+  setupFoot: "Then press Verify yourself to see what new members see. More in /settings > Verification.",
+  seesJoins: "The bot sees people join.",
+  noJoins: "The bot can't see people join on this app right now. Verification works anyway, because people press Verify. Only a few extras need it (in /settings > Verification).",
+  noStaffRoles: "Staff roles (who may let people in) are set in /settings > General. Until then, only the server's owner can.",
+  writeRules: "Write your rules in /welcome setup.",
+  roleMade: (role: string) => `Made ${role}, with View Channels on.`,
+  roleExisting: (role: string) => `Members who already have ${role} count as verified.`,
+  roleTest: (role: string) => `Gave you ${role} as a test. It worked.`,
+  roleOrder: (role: string) => `My role is above ${role}, so I can give it.`,
+  testRefused: (role: string) => `I couldn't give you ${role}. In Server Settings > Roles, drag the bot's role above ${role}, and check it has Manage Roles.`,
+  panelPosted: "Posted the Verify button here.",
+  panelRefused: "I couldn't post the Verify button here. Add the bot to this channel, then press the button again.",
+  notYourSetup: "This setup card is someone else's. Run setup to get your own.",
+  needManageChannels: (setup: string) => `I need Manage Channels to make #verify. You can make it yourself and run /${setup} there.`,
+  verifyTopic: "Press Verify to get in.",
+
+  hideTitle: "Hide the rest of the server",
+  hideSteps: (verify: string) => [
+    "Do these in Discord, in this order. It takes about a minute.",
+    `1. In ${verify}, open Edit Channel > Permissions > @everyone. Turn on View Channel. Turn off Send Messages. Leave Send Messages in Threads on.`,
+    "2. Open Server Settings > Roles > @everyone. Turn off View Channels.",
+    "3. For channels everyone should still see, like #rules, open their permissions too. Turn on View Channel for @everyone.",
+    `To check, open Server Settings > Roles, pick @everyone, and use View Server As Role. You should see only ${verify} and the channels from step 3. If you skip step 2, people can see everything before they verify.`,
+  ].join("\n"),
+  hideNotes: (role: string) => [
+    `-# ${role} has View Channels on, so people who pass see the rest. Private channels like #staff stay private.`,
+    "-# A role that has View Channels opens the server too. Don't give one out on joining or from a role menu.",
+  ].join("\n"),
+  tellMembers: "-# Members already here with no other role will see only #verify until they press Verify once. Tell them first.",
+  doneIt: "I've done it", headsUp: "Copy a heads-up for members", headsUpShort: "Copy a heads-up",
+  headsUpText: "We've added verification to keep out spam accounts. If the server looks empty, open #verify and press Verify. If you were here before, it's one tap.",
+  giveAll: (role: string) => `Give ${role} to everyone already here first`,
+  giveAllWhy: "Do this before step 2, so nobody here loses sight of the server.",
+  giveProgress: (done: number, total: number, minutes: number) => `Given to ${done} of ${total}. About ${minutes} ${minutes === 1 ? "minute" : "minutes"} left.`,
+  everyoneSees: "@everyone still has View Channels on, so people who haven't verified can see the server. Turn it off in Server Settings > Roles > @everyone, unless you hid each channel yourself.",
+  roleCantView: (role: string) => `${role} can't see the server, so people who pass won't see it either. In Server Settings > Roles, turn on View Channels for ${role}.`,
+  verifyHidden: (verify: string) => `People who haven't verified can't see ${verify}, so the server looks empty to them. In ${verify}, open Edit Channel > Permissions > @everyone and turn on View Channel.`,
+  grew: (count: number, days: number, verify: string) => `The server grew by ${count} in ${days} days, but nobody pressed Verify. People who haven't verified may not be able to see ${verify}. Check it with View Server As Role on @everyone.`,
+
+  channelsReady: (verify: string) => [
+    `${verify} is ready. One step is left that only you can do.`,
+    "1. Open Server Settings > Roles > @everyone. Turn off View Channels.",
+    "Pick the channels everyone should still see, like #rules, and the bot opens them.",
+    "To check, use View Server As Role on @everyone in the same screen.",
+  ].join("\n"),
+  onboarding: "Discord's Onboarding needs a few channels open to everyone. Keep those open.",
+  keepOpen: "Keep these open to everyone", hideInstead: "Hide picked channels instead",
+  opening: (count: number) => `Opening ${count} ${count === 1 ? "channel" : "channels"} to everyone. It takes about a minute.`,
+  hidePickTitle: "Hide channels until people verify",
+  hidePickText: "Pick up to 25 channels or categories to hide from people who haven't verified.",
+  hidePreviewTitle: "Hide these until people verify?",
+  hidePreview: (count: number, list: string) => `These ${count} will be hidden from people who haven't verified: ${list}.`,
+  hidePrivate: (list: string) => `These are private already and stay as they are: ${list}.`,
+  hideCategories: "Channels inside a category that don't follow its permissions need picking too.",
+  hideThem: "Hide them", undo: "Undo",
+  hiding: (count: number) => `Hiding ${count} ${count === 1 ? "channel" : "channels"}. It takes about a minute.`,
+  undoing: (count: number) => `Putting back ${count} ${count === 1 ? "change" : "changes"}. It takes about a minute.`,
+  nothingToUndo: "There's nothing to undo.",
+
+  pageNotSetUp: (setup: string) => `Not set up yet. Run /${setup} in the channel where the Verify button should go.`,
+  pageWeek: (verified: number, waited: number, missed: number) => `This week: ${verified} verified, ${waited} waited for staff, ${missed} missed.`,
+  pageWaiting: (count: number) => `${count} waiting for staff now.`,
+  pageNeverVerified: (count: number) => `Joined in the last 7 days but never verified: ${count}.`,
+  noStaffChannel: (count: number) => `${count} ${count === 1 ? "person is" : "people are"} waiting for staff, and no staff channel is set.`,
+  panelGone: (setup: string) => `I couldn't change the Verify button's message. Run /${setup} and press Post it again.`,
+  roleProblem: (role: string) => `I couldn't give ${role}. In Server Settings > Roles, drag the bot's role above ${role}, and check it has Manage Roles.`,
+  roleTooStrong: (role: string) => `${role} can manage the server or ban people. People who pass would get that too. Choose a role that only opens the server.`,
+  roleManaged: (role: string) => `${role} is managed by an integration, so nobody can give it. Choose another role.`,
+  roleIsStaff: (role: string) => `${role} is a staff role here. Choose a role that only opens the server.`,
+};

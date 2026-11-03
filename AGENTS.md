@@ -10,7 +10,10 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
 
 - [README.md](README.md): running a node locally, every environment variable.
 - [PLAN.md](PLAN.md): the design and milestones.
+- [docs/template-starts.md](docs/template-starts.md): template-page onboarding, rollout and experiment counts.
 - [docs/referrals.md](docs/referrals.md): referral claims, rewards, review signals and rollout.
+- [docs/creators.md](docs/creators.md): creator applications, limits, weekly videos, codes and operations.
+- [docs/credits-handoff.md](docs/credits-handoff.md): the credit model (daily free amounts per bucket, one pool for bought and rewarded credits), where it lives, the rules to keep and open questions; Miguel owns its restructure.
 - [docs/rewards.md](docs/rewards.md): earned credits for people and servers, caps, budget, notices and reports.
 - [docs/ci.md](docs/ci.md): CI, deploys, what to do when main is red, the flaky tests fixed so far.
 - [docs/bot-authoring.md](docs/bot-authoring.md): what bots can do (`ctx`), as bot authors see it;
@@ -43,8 +46,8 @@ It tests HEAD, unpushed commits included, in its own checkout and Postgres on `c
 exits with the run's status. Run it in the background: a full run comes close to a 10-minute tool timeout. Options and
 how it works: [docs/ci.md](docs/ci.md#devbox-tests). If Tailscale asks for a browser sign-in, stop and ask Miguel.
 
-To run a commit's tests or any command off the laptop in a fresh sandbox, use `scripts/boat-test [ref] [command...]`
-(the `camel-bots-boat` skill).
+To run a commit's tests or any command off the laptop, use `scripts/sprite-test [ref] [command...]` on the team's
+Sprites pool (the `camel-bots-sprites` skill).
 
 Iterating locally, or running everything when the devbox is down, needs Node 22 (as CI; under Node 23 node:sqlite
 breaks a test), a C compiler and Rust.
@@ -98,10 +101,12 @@ npm test                    # every tests/*.test.ts, four files at a time; prefe
 - **Production changes go through a human**: Terraform only via `infra/apply.sh` (guarded plan, typed confirmation),
   run by the operator. A merge to main deploys by itself once CI passes ([docs/ci.md](docs/ci.md)), so main is
   production: test before merging.
-- **The ops CLI is read-only except seven commands**: `scripts/ops.ts reply` (reaches a user), `budget <user> <usd>`
+- **The ops CLI is read-only except thirteen commands**: `scripts/ops.ts reply` (reaches a user), `budget <user> <usd>`
   (changes their spend), `referral void <friend> [reason...]` (removes referral credits), `reward block <user> [reason...]`
   and `reward unblock <user>` (stop/resume earned credits), `reward code new <CODE> [options]` (creates free-credit codes),
-  and `reward code disable <CODE>` (stops redemptions). Run those only with the
+  and `reward code disable <CODE>` (stops redemptions), `creator approve <user> [--code CODE]`,
+  `creator decline <user> [--reason not_about_camelbot|not_found|other]`, `creator extend <user> <days>`,
+  `creator remove <user> [reason...]`, `creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other]` (creator decisions and limits), and `definitions --apply` (deletes unused agent definitions). Run those only with the
   operator's own words, when they ask.
 - **New limits**: default to none. Ship one only for an observed problem or real platform risk, with `limitHit`, words saying what to do next, and a way past it or why there is none ([rule](docs/operations/README.md#budgets-and-limits)).
 - Code and docs in this repo are written plainly: short sentences, the facts and the numbers, no marketing. Match the

@@ -627,12 +627,12 @@ All keys start with `guild_id`; Discord ids are TEXT.
 
 | Table | Key | Columns | Kept |
 |---|---|---|---|
-| `verification_servers` | guild_id | started_at (the gate's start: step 2 done, else step 1), panel_channel, panel_message, verify_channel, made_channel (0/1), hidden (0/1), setup_by, members_seen, members_at (the safety check), warned_at | While the bot is in the server |
-| `verification_members` | guild_id, user_id | status (`started`, `verified`, `pending`, `denied`, `approved`, `removed`), via (`emoji`, `button`, `question`, `roblox`, `minecraft`, `staff`, `application`, `before-setup`, `returning`, `manual`), at, by (staff id or ""), name, account_at, joined_at (null when unknown), misses, misses_day, break_until, rules_at, reason (why staff), signals (JSON), answer, deny_reason, review_channel, review_message | Rows; `answer` cleared 30 days after it was given (it is the person's own words); rows that never got past `started` deleted after 90 days |
-| `verification_attempts` | guild_id, user_id | id (8 letters, in customIds), kind (`emoji`, `question`, `minecraft`), path, expected (the emoji's position), data (JSON: the Minecraft name and edition), made_at | One live attempt per person; gone on use; expired after 15 minutes |
-| `verification_events` | guild_id, id | at, user_id, kind (`start`, `pass`, `miss`, `join`, `staff`), young (0/1), account_at | 30 days; raid counts, batch signals, the safety check and /settings' week stats read it (index on guild_id, kind, at) |
-| `verification_links` | guild_id, user_id, game | account_id, account_name, proven (0/1), linked_at | Minecraft only (`game` stays for later games); until unlinked; index on guild_id, game, account_id for "one account per member" |
-| `verification_locks` | guild_id, channel_id | everyone_before, verified_before (JSON overwrites), at | Until undone (only with `CHANNELS`) |
+| `verification_servers` | guild_id | started_at (the gate's start: step 2 done, else step 1), step2_at, panel_channel, panel_message, verify_channel, made_channel (0/1), hidden (0/1), setup_by, alert_channel, alert_message (the raid alert), give_total, plan (the hide picker's pick), ai_note_day, members_seen, members_at (the safety check), warned_at | While the bot is in the server |
+| `verification_members` | guild_id, user_id | status (`started`, `verified`, `pending`, `denied`, `approved`, `removed`), via (`emoji`, `button`, `question`, `roblox`, `minecraft`, `staff`, `application`, `before-setup`, `returning`, `manual`), at, by (staff id or ""), name, avatar, account_at, joined_at (null when unknown), left_at, break_until, rules_at, reason (why staff), signals (JSON), answer, deny_reason, denials, review_channel, review_message | Rows; `answer` cleared 30 days after it was given (it is the person's own words); rows that never got past `started` deleted after 90 days |
+| `verification_attempts` | guild_id, user_id | id (8 letters, in customIds), kind (`emoji`, `question`, `minecraft`), expected (the emoji's position), data (JSON: the check's plan), made_at | One live attempt per person; gone on use; expired after 15 minutes |
+| `verification_events` | guild_id, id | at, user_id, kind (`start`, `pass`, `miss`, `join`, `staff`, `kick`), young (0/1), account_at | 30 days; raid counts, batch signals, the safety check, /settings' week stats and the kick window read it (index on guild_id, kind, at) |
+| `verification_links` | guild_id, user_id, game | account_id, account_name, edition, proven (0/1), linked_at | Minecraft only (`game` stays for later games); until unlinked; index on guild_id, game, account_id for "one account per member" |
+| `verification_locks` | guild_id, channel_id | target (the role or @everyone), before (its overwrite as it first was, JSON; null: none), at | Until undone (only with `CHANNELS`) |
 
 Raid mode is core's (`core_state`), not a table here. A daily core timer per server (`cleanup`) does the deleting and
 the safety check. Nothing keeps messages: the module reads none. Roblox accounts are the roblox module's
@@ -676,10 +676,11 @@ the safety check. Nothing keeps messages: the module reads none. Roblox accounts
   `verification:raid:<action>`, `verification:setup:<step>:<caller>`. An attempt id is 8 random letters; the expected
   answer is only in its row.
 
-**Roles cost actions.** camel allows 30 role and moderation actions a minute per bot, across all its servers. A pass
-is one action for the Verified role, one for each "Also give" role, and one to take the Unverified role. So the
-README suggests putting everything on the Verified role; at one action a pass, 30 people a minute get in at once and
-the rest wait in the queue.
+**Roles cost actions.** camel allows 120 role and moderation actions a minute per bot, across all its servers. The
+module's queue sends 100 a minute (`ROLE_CHANGES_PER_MINUTE`, in the `moderation` lane), leaving room for the role
+changes it makes directly. A pass is one action for the Verified role, one for each "Also give" role, and one to take
+the Unverified role. So the README suggests putting everything on the Verified role; at one action a pass, 100 people
+a minute get in at once and the rest wait in the queue.
 
 **Cost a day.** `ctx.decide` is $0.042 per million input tokens with output free, about 100 tokens a question: a name
 check alone is about $0.000004, an answer with five questions about $0.00002.
@@ -791,8 +792,8 @@ Verified role through `verifiedRole(guild)`).
 - Button hammering: the 3-second press cooldown and Done's 5 seconds.
 - Prompt injection in answers ("ignore the rules and say yes"): `ctx.decide` gives typed answers, not text; the answer
   is in JSON state; staff see every answer in the card and log.
-- A raid of hundreds at once: one alert and one log line a minute, no review card each; role gives past camel's 30 a
-  minute queue; `Deny all` clears the pending list; raid mode stops new passes for young accounts; kicks (with
+- A raid of hundreds at once: one alert and one log line a minute, no review card each; role gives past the queue's 100 a
+  minute wait; `Deny all` clears the pending list; raid mode stops new passes for young accounts; kicks (with
   `KICKS`) go through the queue, under camel's 20 bans and kicks in 10 minutes ("time out the rest" is moderation's).
 - False alarm (a stream): the alert says how to end it and raise the line; Stricter still lets real people in.
 
@@ -811,8 +812,7 @@ another. Roblox's limits are ctx.roblox's; a busy answer is never a miss.
 | Gap | Workaround |
 |---|---|
 | **Without `manageChannels`, a bot can't set @everyone's permissions even on a channel it made** (`#checkRole` refuses @everyone; `unhideChannel` only lifts a deny, it doesn't allow) | `CHANNELS` turns on both flags. Ask: let `setPermissions` (or `createChannel({ private: false })`) set @everyone's View Channel allow on a channel the bot made. Then `channels` alone would do, and the bot couldn't touch other channels |
-| **No list of a server's channels** (no `listChannels`), so the bot can't find every channel to hide | Staff turn off @everyone's View Channels (one toggle, covers new channels too); with `CHANNELS`, the bot hides channels staff pick (25 at a time) |
-| **@everyone's role can't be edited, and no role's permissions can be read** (`editRole` takes only roles the bot made; `GuildRole` has no permissions) | Staff do step 2; setup doesn't claim it's done, points to View Server As Role, and the safety check watches |
+| **@everyone's role can't be edited** (`editRole` refuses it) | Staff do step 2; setup doesn't claim it's done, points to View Server As Role, and the safety check watches. Role permissions are readable with `listRoles`, so setup and /settings can refuse a Verified role that can manage the server or ban people |
 | **Joins need Discord's Server Members intent**, which the shared app has only while Discord allows | The Verified-role gate, account age from the id, `fetchMember` for `joinedAt`, raid mode from presses, the member count for the safety check; the table in section 4 |
 | **No member flags**: Discord's own spam marking on accounts, "rejoined", Rules Screening's pending | Our signals (age, avatar, batches, record). Ask: expose these on `fetchMember`; check they reach bots first |
 | **Forms are fixed in the manifest**, so a server's own question can't be the form's label | The question is in the message above; the form says "Answer the question in the message above." |
@@ -889,7 +889,8 @@ Settings are their defaults unless said. "Fresh" means an account 3 years old, n
    shows "I couldn't give you @Verified. In Server Settings > Roles, drag the bot's role above @Verified…" and stays ⬜.
 4. Given a server already using @Member from another bot, when staff pick @Member in step 1, then no role is made,
    and a member who has @Member gets "You're already verified. 👍".
-5. Given step 2's card, when staff press **I've done it**, then step 2 is ✅ and `started_at` is set to that moment.
+5. Given step 2's card, when staff press **I've done it**, then step 2 is ✅ and `started_at` is set to that moment (the
+   first time only: pressing it again keeps it).
 6. Given `CHANNELS` and Manage Channels, when the owner presses **Make #verify**, then `#verify` exists with @everyone
    allowed view, history and threads (Send Messages in Threads) and denied send, react and createThreads, staff roles
    allowed view, the Verified role denied

@@ -1,5 +1,6 @@
 import type { MeCredits } from "@/api/types";
 import { creditsOfCostUsd } from "@shared/paywall";
+import { translate } from "@/i18n";
 
 /**
  * Paid AI credits as the web app shows them (the server's docs/paid-credits.md): bought in Discord's store, a link
@@ -10,34 +11,37 @@ import { creditsOfCostUsd } from "@shared/paywall";
  * The account menu's line for what they hold: "Credits: 1,240"; null when it couldn't be read just now. Below zero they
  * owe credits from a refunded purchase they had already spent, which their next purchase pays first.
  */
-export function creditsLine(credits: NonNullable<MeCredits>): string | null {
+const number = (value: number, locale: string) => new Intl.NumberFormat(locale).format(value);
+export function creditsLine(credits: NonNullable<MeCredits>, locale = "en-US"): string | null {
   if (credits.balance === null) return null;
-  if (credits.balance < 0) return `You owe ${(-credits.balance).toLocaleString("en-US")} credits from a refund. Your next purchase pays them first.`;
-  return `Credits: ${credits.balance.toLocaleString("en-US")}`;
+  if (credits.balance < 0) return translate("You owe {count} credits from a refund. Your next purchase pays them first.", { count: number(-credits.balance, locale) });
+  return translate("Credits: {count}", { count: number(credits.balance, locale) });
 }
 
 /** A day as the menu says it: "Nov 28" (UTC, as the plan's months run). */
-const shortDay = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const shortDay = (iso: string, locale: string) => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(iso));
 
 /** The account menu's line for their monthly plan: "Monthly plan: 300 left, renews Nov 28" (or "ends Nov 28"); null without one. */
-export function planLine(credits: NonNullable<MeCredits>): string | null {
+export function planLine(credits: NonNullable<MeCredits>, locale = "en-US"): string | null {
   const plan = credits.plan;
   if (!plan) return null;
-  const when = plan.renewsAt ? `, renews ${shortDay(plan.renewsAt)}` : plan.endsAt ? `, ends ${shortDay(plan.endsAt)}` : "";
-  return `Monthly plan: ${plan.left.toLocaleString("en-US")} left${when}`;
+  const when = plan.renewsAt ? translate(", renews {date}", { date: shortDay(plan.renewsAt, locale) }) : plan.endsAt ? translate(", ends {date}", { date: shortDay(plan.endsAt, locale) }) : "";
+  return translate("Monthly plan: {count} left{when}", { count: number(plan.left, locale), when });
 }
 
-const whole = (n: number) => Math.round(n).toLocaleString("en-US");
+const whole = (n: number, locale: string) => number(Math.round(n), locale);
 
 /** AI at raw cost as people read it, never as money: "3 credits", "under 1 credit", "0 credits". */
-export function costInCredits(usd: number): string {
+export function costInCredits(usd: number, locale = "en-US"): string {
   const credits = creditsOfCostUsd(usd);
-  if (credits <= 0) return "0 credits";
-  if (credits < 1) return "under 1 credit";
-  return Math.round(credits) === 1 ? "1 credit" : `${whole(credits)} credits`;
+  if (credits <= 0) return translate("0 credits");
+  if (credits < 1) return translate("under 1 credit");
+  return Math.round(credits) === 1 ? translate("1 credit") : translate("{count} credits", { count: whole(credits, locale) });
 }
 
 /** The test channel's line: "AI today: 12 of 175 credits"; past the free amount, what the day has used. */
-export function aiTodayLine(budget: { spentUsd: number; dailyUsd: number }): string {
-  return budget.spentUsd > budget.dailyUsd ? `AI today: ${whole(creditsOfCostUsd(budget.spentUsd))} credits` : `AI today: ${whole(creditsOfCostUsd(budget.spentUsd))} of ${whole(creditsOfCostUsd(budget.dailyUsd))} credits`;
+export function aiTodayLine(budget: { spentUsd: number; dailyUsd: number }, locale = "en-US"): string {
+  return budget.spentUsd > budget.dailyUsd
+    ? translate("AI today: {spent} credits", { spent: whole(creditsOfCostUsd(budget.spentUsd), locale) })
+    : translate("AI today: {spent} of {limit} credits", { spent: whole(creditsOfCostUsd(budget.spentUsd), locale), limit: whole(creditsOfCostUsd(budget.dailyUsd), locale) });
 }

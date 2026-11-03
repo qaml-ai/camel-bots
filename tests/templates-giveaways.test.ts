@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { drawPeople, generator, pickFrom } from "../templates/lib/giveaways/draw.ts";
 import { csvCell } from "../templates/lib/giveaways/log.ts";
 
@@ -832,7 +832,7 @@ test("composition and limits: giveaways alone and with other modules check clean
   for (const ids of [["giveaways"], ["giveaways", "moderation", "tickets", "welcome", "leveling"]]) {
     const { files: made, problems } = await assembleTemplate(ids);
     assert.deepEqual(problems, []);
-    const checked = await checkBot(made, { pool });
+    const checked = await checkBotClean(made, { pool });
     assert.deepEqual(checked.problems, [], ids.join(" "));
     assert.deepEqual(checked.warnings, [], ids.join(" "));
     assert.ok(!checked.handlers!.includes("message") || ids.length > 1, "no message handler of its own");
@@ -997,7 +997,7 @@ test("the README's recipes as camel-builder would follow them: Manage Server onl
     .map(what => ["index.ts", `description: "Staff: ${what}", ephemeral: true,`, `description: "${what}", ephemeral: true, requires: ["manageServer"],`]);
   required.push(["index.ts", "    if (!(await core.isStaff(guild, event.user.id))) return ctx.reply(privately(TEXT.notStaff));\n", ""]);
   const made = await files([], required);
-  const checked = await checkBot(made, { pool });
+  const checked = await checkBotClean(made, { pool });
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
   const rig = await TemplateRig.start(made, pool);
   try {

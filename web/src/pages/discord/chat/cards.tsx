@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import type { ChatInput, InputAnswer, InputValue, ToolPart } from "@camelai/run/chat";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
@@ -22,6 +24,8 @@ import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { AppTag } from "../create/discord-bits";
 import { focusComposer, openServerPicker } from "./chat-store";
+
+import {T, useI18n} from "@/i18n";
 
 /**
  * Cards in camel-builder's messages, for the calls that wait on the person (camelRun inputs): which bot ("Which bot?"),
@@ -121,6 +125,7 @@ function useAnswer(chat: BuilderChat) {
 
 /** "Which bot?": camel-builder's question (ask_user), one button per answer. */
 function QuestionCard({ part, chat, bots, onMention }: CardProps) {
+  const { t: translateMessage } = useMessageTranslation();
   const input = part.state === "input_required" ? part.input : undefined;
   const questions = input?.detail.questions ?? (part.args?.questions as NonNullable<ChatInput["detail"]["questions"]> | undefined) ?? [];
   const question = questions[0];
@@ -165,8 +170,8 @@ function QuestionCard({ part, chat, bots, onMention }: CardProps) {
   }
   const closed = closedWords(outcome);
   if (closed) return <Resolved tone="muted">{closed}</Resolved>;
-  if (outcome === "declined") return <Resolved tone="muted">Not answered</Resolved>;
-  if (outcome === "failed") return <Resolved tone="warn">The question didn't go through</Resolved>;
+  if (outcome === "declined") return <Resolved tone="muted"><T source={"Not answered"} /></Resolved>;
+  if (outcome === "failed") return <Resolved tone="warn"><T source={"The question didn't go through"} /></Resolved>;
   // Answered (or on its way): what was picked.
   let label = picked;
   try {
@@ -180,7 +185,7 @@ function QuestionCard({ part, chat, bots, onMention }: CardProps) {
   const bot = findBot(bots, label);
   return (
     <Resolved>
-      You picked {bot ? <Mention bot={bot} onMention={onMention} /> : label === "All bots" ? "all bots" : label}
+       <T source={"You picked"} /> {bot ? <Mention bot={bot} onMention={onMention} /> : label === "All bots" ? translateMessage("all bots") : label}
     </Resolved>
   );
 }
@@ -189,7 +194,7 @@ function QuestionCard({ part, chat, bots, onMention }: CardProps) {
 function Arguments({ input, args }: { input?: ChatInput; args: Record<string, unknown> }) {
   const preview = input?.detail.argumentsPreview;
   const entries = Object.entries(args);
-  if (!entries.length && !preview) return <p className="text-[13px] text-muted-foreground">It takes nothing else.</p>;
+  if (!entries.length && !preview) return <p className="text-[13px] text-muted-foreground"><T source={"It takes nothing else."} /></p>;
   return (
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-[4px] border border-input bg-black/20 px-2.5 py-1.5 font-mono text-[12.5px]">
       {preview && !entries.length ? (
@@ -221,6 +226,7 @@ function NewPictures({ images, chat }: { images: NonNullable<ApprovalWords["imag
 }
 
 function NewPicture({ label, path, chat }: { label: "Picture" | "Banner"; path: string; chat: BuilderChat }) {
+  const { t: translateMessage } = useMessageTranslation();
   const link = useQuery({ queryKey: ["builder", "file-url", path], queryFn: () => chat.fileUrl(path), staleTime: 60_000, retry: false });
   const [broken, setBroken] = useState(false);
   const banner = label === "Banner";
@@ -229,14 +235,14 @@ function NewPicture({ label, path, chat }: { label: "Picture" | "Banner"; path: 
       {link.data && !broken ? (
         <img
           src={link.data}
-          alt={banner ? "Its new banner" : "Its new picture"}
+          alt={banner ? translateMessage("Its new banner") : translateMessage("Its new picture")}
           onError={() => setBroken(true)}
           className={cn("border border-input bg-black/20 object-cover", banner ? "h-12 w-[120px] rounded-md" : "size-12 rounded-full")}
         />
       ) : link.isPending && !broken ? (
         <span aria-hidden className={cn("bg-black/20", banner ? "h-12 w-[120px] rounded-md" : "size-12 rounded-full")} />
       ) : null}
-      <figcaption className="text-[12.5px] text-muted-foreground">{link.isError || broken ? `${label}: a new one` : `New ${label.toLowerCase()}`}</figcaption>
+      <figcaption className="text-[12.5px] text-muted-foreground">{link.isError || broken ? translateMessage("{value1}: a new one", { value1: label }) : translateMessage("New {value1}", { value1: label.toLowerCase() })}</figcaption>
     </figure>
   );
 }
@@ -290,23 +296,21 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
     return looked ? (
       // Nothing to approve: only a way to tell camel-builder no.
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Resolved tone="muted">camel-builder named a bot that isn't in your list, so it's looking again.</Resolved>
+        <Resolved tone="muted"><T source={"camel-builder named a bot that isn't in your list, so it's looking again."} /></Resolved>
         <Button variant="grey" size="sm" className="px-3.5" disabled={input?.answering} onClick={() => input && void answer(input, false)}>
-          Cancel
-        </Button>
+           <T source={"Cancel"} /></Button>
         <AnswerError input={input} local={problem} />
       </div>
     ) : (
       <p aria-busy="true" className="mt-1.5 flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground">
-        <Dots /> Looking for this bot…
-      </p>
+        <Dots />  <T source={"Looking for this bot…"} /></p>
     );
 
   // Declined for naming a bot they don't have (above): nothing was asked of them, so no card.
   if (outcome === "declined" && (part.result?.text ?? "").includes(UNKNOWN_BOT))
     return (
       <div className="mt-1.5">
-        <Resolved tone="muted">camel-builder named a bot that isn't in your list, so it looked again.</Resolved>
+        <Resolved tone="muted"><T source={"camel-builder named a bot that isn't in your list, so it looked again."} /></Resolved>
       </div>
     );
 
@@ -323,10 +327,10 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
       <>
         <Button variant={words.tone} size="sm" className="px-3.5" onClick={() => (setChoice(true), void answer(input, true))}>
           {words.tone === "green" ? <Rocket aria-hidden /> : words.tone === "danger" ? <Trash2 aria-hidden /> : toolName(tool) === "rollback_bot" ? <Undo2 aria-hidden /> : null}
-          {words.confirm}
+          {translateText(words.confirm)}
         </Button>
         <Button variant="grey" size="sm" className="px-3.5" onClick={() => (setChoice(false), void answer(input, false))}>
-          {words.cancel}
+          {translateText(words.cancel)}
         </Button>
       </>
     );
@@ -335,35 +339,35 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
       choice === false ? (
         <Button variant="grey" size="sm" aria-disabled className="px-3.5">
           <Dots />
-          <span className="sr-only">Answering</span>
+          <span className="sr-only"><T source={"Answering"} /></span>
         </Button>
       ) : (
         <Button variant={words.tone} size="sm" aria-disabled className="px-3.5">
-          <Dots /> {words.busy}
+          <Dots /> {translateText(words.busy)}
         </Button>
       );
   } else if (outcome === "done")
     footer = (
       <>
-        <Resolved>{words.done}</Resolved>
-        {words.note ? <p className="basis-full text-[13px] text-muted-foreground">{words.note}</p> : null}
+        <Resolved>{translateText(words.done)}</Resolved>
+        {words.note ? <p className="basis-full text-[13px] text-muted-foreground">{translateText(words.note)}</p> : null}
       </>
     );
-  else if (outcome === "declined") footer = <Resolved tone="muted">{words.declined}</Resolved>;
+  else if (outcome === "declined") footer = <Resolved tone="muted">{translateText(words.declined)}</Resolved>;
   else if (closed) footer = <Resolved tone="muted">{closed}</Resolved>;
-  else if (outcome === "failed") footer = <Resolved tone="warn">{`${words.failed}. ${part.result?.text ?? ""}`.trim()}</Resolved>;
+  else if (outcome === "failed") footer = <Resolved tone="warn">{`${translateText(words.failed)}. ${part.result?.text ?? ""}`.trim()}</Resolved>;
 
   return (
     <>
       <Embed accent={accent}>
-        <p className="font-semibold text-dc-strong">{words.title}</p>
+        <p className="font-semibold text-dc-strong">{translateText(words.title)}</p>
         {words.images ? <NewPictures images={words.images} chat={chat} /> : null}
-        <p className="text-sm">{words.detail}</p>
+        <p className="text-sm">{translateText(words.detail)}</p>
         {/* A call it has no words for: what it would run with, as it is. */}
         {words.generic ? <Arguments input={input} args={args} /> : null}
         {summary ? (
           <p className="text-[13px] text-muted-foreground">
-            camel-builder's note: <q className="italic">{summary}</q>
+             <T source={"camel-builder's note:"} /> <q className="italic">{summary}</q>
           </p>
         ) : null}
       </Embed>
@@ -379,6 +383,7 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
  * if that fails too, the card says so, with a way to try again.
  */
 function TokenCard({ part, chat, bots }: CardProps) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const input = part.state === "input_required" ? part.input : undefined;
   const id = tokenRequestId(input?.detail.url);
@@ -393,9 +398,9 @@ function TokenCard({ part, chat, bots }: CardProps) {
   const forBot = findBot(bots, request.data?.bot?.id) ?? findBot(bots, part.args?.bot);
   const title =
     request.data?.purpose === "replace"
-      ? `New token for ${request.data.app?.name ?? "your Discord app"}`
+      ? translateText("New token for {value1}", { value1: String(request.data.app?.name ?? "your Discord app") })
       : forBot
-        ? `Connect ${forBot.name}'s Discord app`
+        ? translateText("Connect {value1}'s Discord app", { value1: String(forBot.name) })
         : "Connect your Discord app";
 
   // The token went in on the request's own page (/connect/<id>, a DM's link) while this card still waits.
@@ -412,17 +417,15 @@ function TokenCard({ part, chat, bots }: CardProps) {
         <Embed accent={GREEN} className="grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3">
           <div className="grid gap-1.5">
             <p className="flex flex-wrap items-center gap-1.5 font-semibold text-dc-strong">
-              Connected: {app.name} <AppTag />
+               <T source={"Connected:"} /> {app.name} <AppTag />
             </p>
             <p className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
               <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
               <span>
-                Token saved privately. <span className="whitespace-nowrap">camel-builder</span> never saw it. Keep it private: don't reset it again or paste it
-                anywhere else, or Discord turns it off.
-              </span>
+                 <T source={"Token saved privately."} /> <span className="whitespace-nowrap"><T source={"camel-builder"} /></span>  <T source={"never saw it. Keep it private: don't reset it again or paste it anywhere else, or Discord turns it off."} /></span>
             </p>
           </div>
-          {picture ? <img src={picture} alt="" className="size-12 rounded-full" /> : null}
+          {picture ? <img src={picture} alt={t("")} className="size-12 rounded-full" /> : null}
         </Embed>
         {connected && request.data?.purpose !== "replace" ? <ConnectedChecks app={connected} codeGrant={codeGrant} /> : null}
         {unheard ? (
@@ -430,8 +433,7 @@ function TokenCard({ part, chat, bots }: CardProps) {
             <AnswerError input={input} local={problem} />
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <Button variant="blurple" size="sm" className="px-3.5" onClick={() => void answer(input!, true)}>
-                Tell camel-builder
-              </Button>
+                 <T source={"Tell camel-builder"} /></Button>
             </div>
           </>
         ) : null}
@@ -441,8 +443,8 @@ function TokenCard({ part, chat, bots }: CardProps) {
   if (!input) {
     const closed = closedWords(outcome);
     if (closed) return <Resolved tone="muted">{closed}</Resolved>;
-    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted">No token added</Resolved>;
-    if (outcome === "failed") return <Resolved tone="warn">The token request didn't go through</Resolved>;
+    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted"><T source={"No token added"} /></Resolved>;
+    if (outcome === "failed") return <Resolved tone="warn"><T source={"The token request didn't go through"} /></Resolved>;
     return null;
   }
   return (
@@ -479,8 +481,7 @@ function TokenCard({ part, chat, bots }: CardProps) {
       </Embed>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button variant="grey" size="sm" className="px-3.5" disabled={checking || input.answering} onClick={() => void answer(input, null)}>
-          Not now
-        </Button>
+           <T source={"Not now"} /></Button>
       </div>
       <AnswerError input={input} local={problem} />
     </>
@@ -502,6 +503,7 @@ function ConnectedChecks({ app, codeGrant }: { app: DiscordApp; codeGrant: boole
  * so this card settles by itself. Not now declines.
  */
 function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
+  const { t: translateMessage } = useMessageTranslation();
   const input = part.state === "input_required" ? part.input : undefined;
   const url = input?.detail.url;
   const bot = botById(bots, installRequestBot(url)) ?? findBot(bots, part.args?.bot);
@@ -513,28 +515,28 @@ function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
   const every = part.args?.allChannels === true;
   if (!input) {
     if (outcome === "done" && data?.done) {
-      const where = data.allChannels ? `every channel of ${data.guild?.name ?? "that server"}` : data.channel?.name ? `#${data.channel.name}${data.guild?.name ? ` on ${data.guild.name}` : ""}` : "Discord";
-      return <Resolved>{bot ? `@${bot.name} is in ${where}` : `Added to ${where}`}</Resolved>;
+      const where = data.allChannels ? translateText("every channel of {value1}", { value1: String(data.guild?.name ?? translateText("that server")) }) : data.channel?.name ? `#${data.channel.name}${data.guild?.name ? translateText(" on {value1}", { value1: String(data.guild.name) }) : ""}` : "Discord";
+      return <Resolved>{bot ? translateMessage("@{value1} is in {value2}", { value1: bot.name, value2: where }) : translateMessage("Added to {value1}", { value1: where })}</Resolved>;
     }
     const closed = closedWords(outcome);
     if (closed) return <Resolved tone="muted">{closed}</Resolved>;
-    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted">Not added for now</Resolved>;
-    if (outcome === "failed") return <Resolved tone="warn">{part.result?.text || "It wasn't added"}</Resolved>;
+    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted"><T source={"Not added for now"} /></Resolved>;
+    if (outcome === "failed") return <Resolved tone="warn">{part.result?.text || translateMessage("It wasn't added")}</Resolved>;
     return null;
   }
   return (
     <Embed accent={BLURPLE}>
       <p className="text-sm font-semibold text-dc-strong">
-        Add {bot ? <Mention bot={bot} onMention={onMention} /> : "it"} to {every ? "every channel of a server" : "Discord"}
+         <T source={"Add"} /> {bot ? <Mention bot={bot} onMention={onMention} /> : translateMessage("it")}  <T source={"to"} /> {every ? translateMessage("every channel of a server") : translateMessage("Discord")}
       </p>
       <p className="text-[13px] text-muted-foreground">
         {every
-          ? "Discord's own screen picks the server, in a new tab: it hears all of its channels. This updates once it's in."
-          : "Discord's own screen picks the server, in a new tab, then its page picks the channel. This updates once it's in."}
+          ? translateMessage("Discord's own screen picks the server, in a new tab: it hears all of its channels. This updates once it's in.")
+          : translateMessage("Discord's own screen picks the server, in a new tab, then its page picks the channel. This updates once it's in.")}
       </p>
       {every ? (
         <p role="note" className="text-[13px] text-dc-strong">
-          {allChannelsWarning(bot ? bot.name : "It", bot?.app?.name ?? "camel bots", "that server")}
+          {allChannelsWarning(bot ? bot.name : translateText("It"), bot?.app?.name ?? "camel bots", translateText("that server"))}
         </p>
       ) : null}
       <AnswerError input={input} local={problem} />
@@ -549,15 +551,12 @@ function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
             setOpened(true);
           }}
         >
-          Add to Discord
-        </Button>
+           <T source={"Add to Discord"} /></Button>
         <Button variant="grey" size="sm" className="px-3.5" disabled={input.answering} onClick={() => void answer(input, null)}>
-          Not now
-        </Button>
+           <T source={"Not now"} /></Button>
         {opened ? (
           <span aria-live="polite" className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
-            <Dots /> Waiting for Discord…
-          </span>
+            <Dots />  <T source={"Waiting for Discord…"} /></span>
         ) : null}
       </div>
     </Embed>
@@ -570,6 +569,7 @@ function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
  * answers the call once it's saved there.
  */
 function BotSecretCard({ part, chat, bots, onMention }: CardProps) {
+  const { t: translateMessage } = useMessageTranslation();
   const input = part.state === "input_required" ? part.input : undefined;
   const url = input?.detail.url;
   const asked = botSecretRequest(url);
@@ -580,19 +580,19 @@ function BotSecretCard({ part, chat, bots, onMention }: CardProps) {
   const outcome = inputOutcome(part);
   const data = part.result?.data as { done?: boolean } | undefined;
   if (!input) {
-    if (outcome === "done" && data?.done) return <Resolved>{name} is saved{bot ? ` for @${bot.name}` : ""}</Resolved>;
+    if (outcome === "done" && data?.done) return <Resolved>{name}  <T source={"is saved"} />{bot ? translateMessage(" for @{value1}", { value1: bot.name }) : ""}</Resolved>;
     const closed = closedWords(outcome);
     if (closed) return <Resolved tone="muted">{closed}</Resolved>;
-    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted">{name} not added for now</Resolved>;
-    if (outcome === "failed") return <Resolved tone="warn">{part.result?.text || `${name} wasn't added`}</Resolved>;
+    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted">{name}  <T source={"not added for now"} /></Resolved>;
+    if (outcome === "failed") return <Resolved tone="warn">{part.result?.text || translateMessage("{value1} wasn't added", { value1: name })}</Resolved>;
     return null;
   }
   return (
     <Embed accent={BLURPLE}>
       <p className="text-sm font-semibold text-dc-strong">
-        Add <code className="font-mono">{name}</code> for {bot ? <Mention bot={bot} onMention={onMention} /> : "your bot"}
+         <T source={"Add"} /> <code className="font-mono">{name}</code>  <T source={"for"} /> {bot ? <Mention bot={bot} onMention={onMention} /> : translateMessage("your bot")}
       </p>
-      <p className="text-[13px] text-muted-foreground">Paste it on its page, in a new tab: it's kept encrypted there and never goes into this chat. This updates once it's saved.</p>
+      <p className="text-[13px] text-muted-foreground"><T source={"Paste it on its page, in a new tab: it's kept encrypted there and never goes into this chat. This updates once it's saved."} /></p>
       <AnswerError input={input} local={problem} />
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <Button
@@ -606,15 +606,12 @@ function BotSecretCard({ part, chat, bots, onMention }: CardProps) {
           }}
         >
           <Lock aria-hidden />
-          Add it on its page
-        </Button>
+           <T source={"Add it on its page"} /></Button>
         <Button variant="grey" size="sm" className="px-3.5" disabled={input.answering} onClick={() => void answer(input, null)}>
-          Not now
-        </Button>
+           <T source={"Not now"} /></Button>
         {opened ? (
           <span aria-live="polite" className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
-            <Dots /> Waiting for it…
-          </span>
+            <Dots />  <T source={"Waiting for it…"} /></span>
         ) : null}
       </div>
     </Embed>
@@ -722,6 +719,7 @@ function AnswerOnPick({ bot, onPicked }: { bot: string; onPicked: () => void }) 
  * they said.
  */
 function HelloCard({ part, chat }: CardProps) {
+  const { t: translateMessage } = useMessageTranslation();
   const input = part.state === "input_required" ? part.input : undefined;
   const { problem, answer } = useAnswer(chat);
   const [choice, setChoice] = useState<"post" | "copy" | null>(null);
@@ -735,22 +733,21 @@ function HelloCard({ part, chat }: CardProps) {
         <div className="mt-1.5 grid max-w-[440px] gap-1.5">
           {said}
           <Resolved>
-            Posted in {data.channel ?? "its channel"}.{" "}
+             <T source={"Posted in"} /> {data.channel ?? translateMessage("its channel")}.{" "}
             {data.url ? (
               <a href={data.url} target="_blank" rel="noreferrer" className="font-medium text-dc-link hover:underline">
-                See it in Discord
-              </a>
+                 <T source={"See it in Discord"} /></a>
             ) : null}
           </Resolved>
         </div>
       );
     }
-    if (outcome === "done" && data?.copied) return <Resolved>Copied. You'll post it yourself.</Resolved>;
+    if (outcome === "done" && data?.copied) return <Resolved><T source={"Copied. You'll post it yourself."} /></Resolved>;
     if (outcome === "done" && data?.refused) return <Resolved tone="warn">{data.refused}</Resolved>;
     const closed = closedWords(outcome);
     if (closed) return <Resolved tone="muted">{closed}</Resolved>;
-    if (outcome === "declined" || (outcome === "done" && data?.posted === false)) return <Resolved tone="muted">Not now</Resolved>;
-    if (outcome === "failed") return <Resolved tone="warn">{part.result?.text || "It wasn't posted"}</Resolved>;
+    if (outcome === "declined" || (outcome === "done" && data?.posted === false)) return <Resolved tone="muted"><T source={"Not now"} /></Resolved>;
+    if (outcome === "failed") return <Resolved tone="warn">{part.result?.text || translateMessage("It wasn't posted")}</Resolved>;
     return null;
   }
   const { intro, text } = helloParts(input.message);
@@ -771,15 +768,13 @@ function HelloCard({ part, chat }: CardProps) {
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <Button variant="green" size="sm" className="px-3.5" disabled={busy} onClick={() => (setChoice("post"), void answer(input, { hello: "post" }))}>
           {busy && choice === "post" ? <Dots /> : null}
-          Post it
-        </Button>
+           <T source={"Post it"} /></Button>
         <Button variant="grey" size="sm" className="px-3.5" disabled={busy} onClick={copy}>
           {busy && choice === "copy" ? <Dots /> : null}
-          {copyFailed ? "Select it and copy" : "Copy it"}
+          {copyFailed ? translateMessage("Select it and copy") : translateMessage("Copy it")}
         </Button>
         <Button variant="grey" size="sm" className="px-3.5" disabled={busy} onClick={() => void answer(input, null)}>
-          Not now
-        </Button>
+           <T source={"Not now"} /></Button>
       </div>
     </Embed>
   );
@@ -791,6 +786,7 @@ function HelloCard({ part, chat }: CardProps) {
  * call: camel-builder never sees it.
  */
 function SecretRequestCard({ part }: CardProps) {
+  const { t: translateMessage } = useMessageTranslation();
   const client = useQueryClient();
   const input = part.state === "input_required" ? part.input : undefined;
   const id = secretRequestId(input?.detail.url);
@@ -803,12 +799,11 @@ function SecretRequestCard({ part }: CardProps) {
   if (saved || (outcome === "done" && data?.done)) {
     return (
       <Embed accent={GREEN}>
-        <p className="font-semibold text-dc-strong">Client secret saved{request.data ? ` for ${request.data.app.name}` : data?.app?.name ? ` for ${data.app.name}` : ""}</p>
+        <p className="font-semibold text-dc-strong"><T source={"Client secret saved"} />{request.data ? translateMessage(" for {value1}", { value1: request.data.app.name }) : data?.app?.name ? translateMessage(" for {value1}", { value1: data.app.name }) : ""}</p>
         <p className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
           <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
           <span>
-            Kept privately. <span className="whitespace-nowrap">camel-builder</span> never saw it.
-          </span>
+             <T source={"Kept privately."} /> <span className="whitespace-nowrap"><T source={"camel-builder"} /></span>  <T source={"never saw it."} /></span>
         </p>
       </Embed>
     );
@@ -816,15 +811,15 @@ function SecretRequestCard({ part }: CardProps) {
   if (!input) {
     const closed = closedWords(outcome);
     if (closed) return <Resolved tone="muted">{closed}</Resolved>;
-    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted">No client secret added</Resolved>;
-    if (outcome === "failed") return <Resolved tone="warn">The client secret request didn't go through</Resolved>;
+    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted"><T source={"No client secret added"} /></Resolved>;
+    if (outcome === "failed") return <Resolved tone="warn"><T source={"The client secret request didn't go through"} /></Resolved>;
     return null;
   }
   const asked = request.data;
   return (
     <Embed accent={BLURPLE}>
-      <p className="font-semibold text-dc-strong">{asked ? `${asked.app.name}'s client secret` : "Your app's client secret"}</p>
-      <p className="text-[13px] text-muted-foreground">With it, Add to Discord is Discord's own screen for its bot. It goes straight to camel bots, not into the chat.</p>
+      <p className="font-semibold text-dc-strong">{asked ? translateMessage("{value1}'s client secret", { value1: asked.app.name }) : translateMessage("Your app's client secret")}</p>
+      <p className="text-[13px] text-muted-foreground"><T source={"With it, Add to Discord is Discord's own screen for its bot. It goes straight to camel bots, not into the chat."} /></p>
       {request.isError ? <p role="alert" className="text-sm text-dc-red-text">{errorText(request.error)}</p> : null}
       {asked ? (
         <ClientSecretForm

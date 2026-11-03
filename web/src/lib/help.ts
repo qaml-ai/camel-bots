@@ -23,7 +23,7 @@ export const CAMELAI_INVITE = "https://discord.gg/7aMc7s9V3h";
 export const DESCRIPTION_MAX = 4_000;
 const COUNTER_FROM = 3_500;
 export const showCounter = (description: string) => description.length >= COUNTER_FROM;
-export const counterText = (description: string) => `${description.length.toLocaleString("en-US")} / ${DESCRIPTION_MAX.toLocaleString("en-US")}`;
+export const counterText = (description: string, locale = "en-US") => `${new Intl.NumberFormat(locale).format(description.length)} / ${new Intl.NumberFormat(locale).format(DESCRIPTION_MAX)}`;
 
 /** Where it was sent from, for the team: the page (the server keeps only this app's origin and path) and the window's size. */
 export function clientContext(where: Pick<Window, "innerWidth" | "innerHeight"> & { location: Pick<Location, "href"> } = window): Pick<HelpRequest, "page" | "screen"> {

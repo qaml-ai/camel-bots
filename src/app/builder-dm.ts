@@ -55,6 +55,7 @@ import { agreeToTerms, termsAgreed, termsChanged } from "../api/terms.ts";
 import { recordCreateRun } from "../discord/bio-test.ts";
 import { PRIVACY_URL, TERMS_CHANGES, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
 import { versionName } from "../shared/version-label.ts";
+import { creditsPageUrl } from "./credit-ledger.ts";
 
 export const BUILDER_DM_LIMITS = Object.freeze({
   /** How long a node holds a turn it follows before another may take it. */
@@ -529,7 +530,10 @@ export class BuilderDm {
   private dayUsed(words?: string): { text: string; components?: Component[] } {
     const { paidCredits, builder, referrals } = this.options;
     const text = words ?? builderDayUsed(paidCredits, builder.limits.dailyUsd);
-    return paidCredits ? { text: referrals ? `${text}\n\n${REFERRAL_COPY.dayUsed}` : text, components: [buyRow(paidCredits.skus)] } : { text };
+    if (!paidCredits) return { text };
+    // Where they see their credits and what used them (the web app's Credits page), under the referral line.
+    const ledger = `Your credits and what used them: <${creditsPageUrl(this.options.publicUrl)}>`;
+    return { text: `${text}${referrals ? `\n\n${REFERRAL_COPY.dayUsed}` : ""}\n\n${ledger}`, components: [buyRow(paidCredits.skus)] };
   }
 
   /**

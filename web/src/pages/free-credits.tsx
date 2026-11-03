@@ -1,17 +1,20 @@
 import { Link } from "@tanstack/react-router";
-import { Check, Copy, Gift, Server, Sparkles, Ticket, Users } from "lucide-react";
+import { Check, Copy, Gift, Server, Sparkles, Ticket, Users, Video } from "lucide-react";
 import { type ComponentType, type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { ApiError, type Referrals, type Rewards } from "@/api";
-import { useBots, useReferrals, useRedeemCode, useRewards } from "@/api/queries";
+import { useBots, useCreatorMe, useMe, useReferrals, useRedeemCode, useRewards } from "@/api/queries";
 import { InviteShare } from "@/components/discord/invite-share";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useCreatorCopy } from "@/lib/creators-copy";
 import { FREE_CREDITS_COPY as copy } from "@/lib/free-credits-copy";
 import { CAMELAI_INVITE } from "@/lib/help";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
 import { tellPaywall } from "@/lib/paywall";
 import { cn } from "@/lib/utils";
-import { REFERRAL_COPY, referralDate } from "@shared/referral-copy";
+import { REFERRAL_COPY, REFERRAL_CREDITS } from "@shared/referral-copy";
+import { REWARDS } from "@shared/rewards";
+import { useI18n } from "@/i18n";
 
 /**
  * Every way to earn credits free, on one page (docs/rewards.md). The invite comes first, as the only one someone can do
@@ -19,10 +22,11 @@ import { REFERRAL_COPY, referralDate } from "@shared/referral-copy";
  * nothing to press.
  */
 export function FreeCreditsPage() {
+  const { t } = useI18n();
   const rewards = useRewards();
   const referrals = useReferrals();
   useEffect(() => tellPaywall("shown", "referrals"), []);
-  if (rewards.isError || referrals.isError) return <p role="alert" className="p-6">{copy.loadFailed}</p>;
+  if (rewards.isError || referrals.isError) return <p role="alert" className="p-6">{t(copy.loadFailed)}</p>;
   // Either program can be off: only "still loading" holds the page back, not one that never asks.
   if (rewards.isPending && rewards.fetchStatus !== "idle") return <main className="min-h-dvh" aria-busy="true" />;
   if (referrals.isPending && referrals.fetchStatus !== "idle") return <main className="min-h-dvh" aria-busy="true" />;
@@ -30,41 +34,43 @@ export function FreeCreditsPage() {
 }
 
 export function FreeCreditsView({ rewards, referrals }: { rewards: Rewards | null; referrals: Referrals | null }) {
+  const { t, number } = useI18n();
   const earning = rewards?.enabled ? rewards : null;
   const invites = referrals?.enabled ? referrals : null;
-  if (!earning && !invites) return <main className="p-6">{copy.closed}</main>;
+  if (!earning && !invites) return <main className="p-6">{t(copy.closed)}</main>;
   const live = earning ? earning.live : !!invites?.eligible;
   const earned = (earning?.totalCredits ?? 0) + (invites?.totalCredits ?? 0);
   const draft = useBots(!live).data?.[0];
   return (
     <main className="mx-auto grid w-full max-w-[640px] content-start gap-3 px-6 py-10 max-md:px-4 max-md:py-6">
       <header className="grid gap-1 pb-1">
-        <h1 className="text-2xl leading-tight font-semibold text-dc-strong">{copy.title}</h1>
-        <p className="text-sm text-muted-foreground">{copy.lead}</p>
-        {earned ? <p className="text-sm text-dc-text">{copy.earned(earned)}</p> : null}
-        {earning?.waitingCredits ? <p className="text-sm text-dc-text">{copy.waiting(earning.waitingCredits)}</p> : null}
+        <h1 className="text-2xl leading-tight font-semibold text-dc-strong">{t(copy.title)}</h1>
+        <p className="text-sm text-muted-foreground">{t(copy.lead)}</p>
+        {earned ? <p className="text-sm text-dc-text">{t("You've earned {count} free credits so far.", { count: number(earned) })}</p> : null}
+        {earning?.waitingCredits ? <p className="text-sm text-dc-text">{t("{count} more are on the way. We'll add them next month.", { count: number(earning.waitingCredits) })}</p> : null}
       </header>
       {!live ? (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand/30 bg-brand/10 p-3.5">
-          <p className="min-w-0 flex-1 text-sm text-dc-text">{copy.firstBot}</p>
+          <p className="min-w-0 flex-1 text-sm text-dc-text">{t(copy.firstBot)}</p>
           {/* A draft only needs publishing: back to it, not to a second bot. */}
           <Button asChild variant="blurple">
-            {draft ? <Link to="/bots/$botId" params={{ botId: draft.id }}>{copy.publishBot}</Link> : <Link to="/new">{copy.makeBot}</Link>}
+            {draft ? <Link to="/bots/$botId" params={{ botId: draft.id }}>{t(copy.publishBot)}</Link> : <Link to="/new">{t(copy.makeBot)}</Link>}
           </Button>
         </section>
       ) : null}
       {invites ? <InviteWay invites={invites} /> : null}
+      <CreatorWay />
       {earning ? <Earning rewards={earning} live={live} /> : null}
-      {earning ? <RedeemCode /> : null}
+      {earning || invites ? <RedeemCode /> : null}
       <footer className="pt-1 text-xs text-muted-foreground">
-        {copy.footer}{" "}
-        <a className="text-dc-link hover:underline" href={REFERRAL_TERMS_URL} target="_blank" rel="noreferrer">{copy.terms}</a>
+        {t(copy.footer)}{" "}
+        <a className="text-dc-link hover:underline" href={REFERRAL_TERMS_URL} target="_blank" rel="noreferrer">{t(copy.terms)}</a>
       </footer>
     </main>
   );
 }
 
-function Way({ icon: Icon, title, tag, lead, children }: { icon: ComponentType<{ className?: string }>; title: string; tag?: string; lead?: boolean; children: ReactNode }) {
+export function Way({ icon: Icon, title, tag, lead, children }: { icon: ComponentType<{ className?: string }>; title: string; tag?: string; lead?: boolean; children: ReactNode }) {
   return (
     <section aria-label={title} className={cn("grid gap-2 rounded-lg border p-3.5", lead ? "border-brand/30 bg-brand/10" : "border-input bg-card")}>
       <div className="flex items-center gap-2.5">
@@ -82,25 +88,53 @@ function Way({ icon: Icon, title, tag, lead, children }: { icon: ComponentType<{
   );
 }
 
+/** The creator program (docs/creators.md), once someone can apply, and from then on their way back to it. */
+function CreatorWay() {
+  const { date } = useI18n();
+  const words = useCreatorCopy().card;
+  const status = useMe().data?.creator;
+  const creator = useCreatorMe(status === "approved").data;
+  if (!status || status === "removed") return null;
+  const go = (button: string) => <Button asChild variant="grey" className="justify-self-start"><Link to="/creators">{button}</Link></Button>;
+  if (status === "approved") {
+    return (
+      <Way icon={Video} title={words.approved.title} tag={words.approved.tag}>
+        {creator?.code && creator.activeUntil ? <p>{words.approved.line(creator.code, date(creator.activeUntil, { month: "long", day: "numeric", timeZone: "UTC" }))}</p> : null}
+        {go(words.approved.button)}
+      </Way>
+    );
+  }
+  const card = status === "offer" ? words.offer : words[status];
+  return (
+    <Way icon={Video} title={card.title} tag={status === "offer" ? words.offer.tag : undefined}>
+      <p>{card.line}</p>
+      {go(card.button)}
+    </Way>
+  );
+}
+
 function InviteWay({ invites }: { invites: Referrals }) {
+  const { t, number, date } = useI18n();
   const can = invites.eligible && !!invites.link;
   return (
-    <Way lead icon={Gift} title={copy.invite.title} tag={copy.invite.tag}>
-      <p>{copy.invite.line}</p>
+    <Way lead icon={Gift} title={t(copy.invite.title)} tag={t("+{count} each", { count: number(REFERRAL_CREDITS) })}>
+      <p>{t("You each get {credits} credits when they make a new camelBot account. You each get {more} more when they publish their first bot.", { credits: number(REFERRAL_CREDITS), more: number(REWARDS.friend_bot.credits) })}</p>
       {can ? (
         <>
           <InviteShare link={invites.link!} trigger="referrals" preview />
           <CopyLink link={invites.link!} />
-          <p className="text-muted-foreground">{REFERRAL_COPY.month(invites.thisMonth)}</p>
-          {invites.thisMonth >= invites.cap ? <p>{REFERRAL_COPY.cap(referralDate(invites.resetsOn))}</p> : null}
+          <p className="text-muted-foreground">{t("Friends this month: {count} (up to {cap})", { count: number(invites.thisMonth), cap: number(invites.cap) })}</p>
+          {invites.thisMonth >= invites.cap ? <p>{t("You've earned credits for 10 friends this month. Friends who sign up now still get their {credits} credits. Your count starts again on {date}.", { credits: number(REFERRAL_CREDITS), date: date(`${invites.resetsOn}T00:00:00Z`, { month: "long", day: "numeric", timeZone: "UTC" }) })}</p> : null}
           {invites.friends.length ? (
             <details>
-              <summary className="cursor-pointer text-dc-link hover:underline">{copy.invite.friends(invites.friends.length)}</summary>
+                  <summary className="cursor-pointer text-dc-link hover:underline">{t("See your friends ({count})", { count: number(invites.friends.length) })}</summary>
               <ul className="mt-1 divide-y divide-input">
                 {invites.friends.map((friend, index) => (
                   <li key={index} className="flex flex-wrap justify-between gap-2 py-2">
                     <span>{friend.name}</span>
-                    <span className="text-muted-foreground">{REFERRAL_COPY.statuses(friend.credits)[friend.status]}</span>
+                    <span className="text-muted-foreground">{friend.status === "pending" || friend.status === "granted"
+                      ? t("Earned you {credits} credits", { credits: number(friend.credits) })
+                      : friend.status === "waiting_budget" ? t("Earned (added next month)") : t("Past this month's 10")}</span>
                   </li>
                 ))}
               </ul>
@@ -113,6 +147,7 @@ function InviteWay({ invites }: { invites: Referrals }) {
 }
 
 function CopyLink({ link }: { link: string }) {
+  const { t } = useI18n();
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   return (
     <p className="text-muted-foreground">
@@ -129,34 +164,35 @@ function CopyLink({ link }: { link: string }) {
         }}
       >
         {state === "copied" ? <Check aria-hidden className="size-3.5" /> : <Copy aria-hidden className="size-3.5" />}
-        {state === "copied" ? REFERRAL_COPY.copied : copy.invite.justLink}
+        {state === "copied" ? t("Copied!") : t(copy.invite.justLink)}
       </button>
-      {state === "failed" ? <span role="alert" className="block wrap-anywhere text-dc-red-text">{REFERRAL_COPY.copyFailed} {link}</span> : null}
+      {state === "failed" ? <span role="alert" className="block wrap-anywhere text-dc-red-text">{t(REFERRAL_COPY.copyFailed)} {link}</span> : null}
     </p>
   );
 }
 
 function Earning({ rewards, live }: { rewards: Rewards; live: boolean }) {
+  const { t, number, date } = useI18n();
   const { people, servers, makers } = rewards;
-  const reset = referralDate(rewards.resetsOn);
+  const reset = date(`${rewards.resetsOn}T00:00:00Z`, { month: "long", day: "numeric", timeZone: "UTC" });
   const named = servers.recent.slice(0, 3).map((server) => server.name);
   const others = servers.recent.length - named.length;
   return (
     <>
-      <Way icon={Users} title={copy.people.title} tag={copy.people.tag}>
-        <p>{copy.people.line}</p>
-        {live ? <p className="text-muted-foreground">{copy.people.month(people.thisMonth, people.cap)}</p> : null}
-        {people.thisMonth >= people.cap ? <p>{copy.people.full(reset)}</p> : null}
+      <Way icon={Users} title={t(copy.people.title)} tag={t("+{count} a person", { count: number(REWARDS.person.credits) })}>
+        <p>{t("You get {credits} credits the first time someone else runs a command, presses a button or talks to one of your bots. Each person counts once. Try it with friends, or add your bot to another server.", { credits: number(REWARDS.person.credits) })}</p>
+        {live ? <p className="text-muted-foreground">{t("People this month: {count} (up to {cap})", { count: number(people.thisMonth), cap: number(people.cap) })}</p> : null}
+        {people.thisMonth >= people.cap ? <p>{t("That's the most for this month. Your count starts again on {date}.", { date: reset })}</p> : null}
       </Way>
-      <Way icon={Server} title={copy.servers.title} tag={copy.servers.tag}>
-        <p>{copy.servers.line}</p>
-        {live ? <p className="text-muted-foreground">{copy.servers.month(servers.thisMonth, servers.cap)}</p> : null}
-        {named.length ? <p className="wrap-anywhere text-muted-foreground">{copy.servers.so(named, others)}</p> : null}
-        {servers.thisMonth >= servers.cap ? <p>{copy.servers.full(reset)}</p> : null}
+      <Way icon={Server} title={t(copy.servers.title)} tag={t("+{count} a server", { count: number(REWARDS.server.credits) })}>
+        <p>{t("You get {credits} credits the first time someone else uses your bot in a server with {members} or more people. Each server counts once.", { credits: number(REWARDS.server.credits), members: number(REWARDS.server.minMembers) })}</p>
+        {live ? <p className="text-muted-foreground">{t("Servers this month: {count} (up to {cap})", { count: number(servers.thisMonth), cap: number(servers.cap) })}</p> : null}
+        {named.length ? <p className="wrap-anywhere text-muted-foreground">{t("So far: {names}{others}", { names: named.join(", "), others: others ? ` and ${number(others)} more` : "" })}</p> : null}
+        {servers.thisMonth >= servers.cap ? <p>{t("That's the most for this month. Your count starts again on {date}.", { date: reset })}</p> : null}
       </Way>
-      <Way icon={Sparkles} title={copy.makers.title} tag={copy.makers.tag}>
-        <p>{copy.makers.line}</p>
-        {live ? <p className="text-muted-foreground">{copy.makers.month(makers.thisMonth, makers.cap)}</p> : null}
+      <Way icon={Sparkles} title={t(copy.makers.title)} tag={t("+{count} a person", { count: number(REWARDS.maker.credits) })}>
+        <p>{t("You get {credits} credits when someone who used your bot publishes a bot of their own.", { credits: number(REWARDS.maker.credits) })}</p>
+        {live ? <p className="text-muted-foreground">{t("People this month: {count} (up to {cap})", { count: number(makers.thisMonth), cap: number(makers.cap) })}</p> : null}
       </Way>
     </>
   );
@@ -164,6 +200,7 @@ function Earning({ rewards, live }: { rewards: Rewards; live: boolean }) {
 
 /** A code from the camelAI server, or one in a link (`?code=`), which only fills the box: adding it is still their press. */
 function RedeemCode() {
+  const { t, number } = useI18n();
   const [code, setCode] = useState(() => new URLSearchParams(window.location.search).get("code") ?? "");
   const redeem = useRedeemCode();
   const submit = (event: FormEvent) => {
@@ -172,15 +209,15 @@ function RedeemCode() {
   };
   const refused = redeem.error instanceof ApiError ? copy.code.refused[redeem.error.code as keyof typeof copy.code.refused] : undefined;
   return (
-    <Way icon={Ticket} title={copy.code.title}>
+    <Way icon={Ticket} title={t(copy.code.title)}>
       <p>
-        {copy.code.line}{" "}
-        <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">{copy.code.server}</a>.
+        {t(copy.code.line)}{" "}
+        <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">{t(copy.code.server)}</a>.
       </p>
       <form onSubmit={submit} className="flex gap-2">
         <Input
-          aria-label={copy.code.label}
-          placeholder={copy.code.placeholder}
+          aria-label={t(copy.code.label)}
+          placeholder={t(copy.code.placeholder)}
           value={code}
           autoCapitalize="characters"
           autoComplete="off"
@@ -188,10 +225,10 @@ function RedeemCode() {
           onChange={(event) => { setCode(event.target.value); redeem.reset(); }}
           className="min-w-0 flex-1"
         />
-        <Button type="submit" variant="grey" disabled={!code.trim() || redeem.isPending}>{copy.code.button}</Button>
+        <Button type="submit" variant="grey" disabled={!code.trim() || redeem.isPending}>{t(copy.code.button)}</Button>
       </form>
-      {redeem.data ? <p role="status" className="text-dc-green-text">{redeem.data.waiting ? copy.code.soon(redeem.data.credits) : copy.code.added(redeem.data.credits)}</p> : null}
-      {redeem.error ? <p role="alert" className="text-dc-red-text">{refused ?? copy.code.failed}</p> : null}
+      {redeem.data ? <p role="status" className="text-dc-green-text">{redeem.data.waiting ? t("That worked. We'll add your {count} credits soon.", { count: number(redeem.data.credits) }) : t("{count} credits added to your balance.", { count: number(redeem.data.credits) })}</p> : null}
+      {redeem.error ? <p role="alert" className="text-dc-red-text">{t(refused ?? copy.code.failed)}</p> : null}
     </Way>
   );
 }

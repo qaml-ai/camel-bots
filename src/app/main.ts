@@ -1,3 +1,4 @@
+import { DEFAULT_CREATORS_MODE } from "../shared/creators.ts";
 // A camel-bots node from its environment (README, "Run locally"). SIGTERM or SIGINT drains it: no new work, running
 // events finish, every bot is snapshotted and released, then it leaves the cluster.
 import { readFileSync } from "node:fs";
@@ -11,6 +12,7 @@ import { bioTestFromEnv, breakerLimits, vaultFromEnv } from "../discord/index.ts
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
 import { DEFAULT_REWARDS } from "../shared/rewards.ts";
+import { templateStartsMode } from "../api/template-starts.ts";
 import { DEFAULT_REFERRALS } from "../ops/referrals-report.ts";
 import { promptCategoriesFromEnv } from "../ops/prompt-categories.ts";
 import { ownerNoticesFromEnv } from "../ops/owner-notices.ts";
@@ -132,10 +134,13 @@ const voice = env.VOICE === "on" ? { webhookSecret: required("CAMELRUN_WEBHOOK_S
 // hasn't granted closes the gateway (4014), so it stays off until then.
 if (env.SHARED_PRESENCE && env.SHARED_PRESENCE !== "on" && env.SHARED_PRESENCE !== "off") throw new Error(`SHARED_PRESENCE is "on", "off" or unset, not ${JSON.stringify(env.SHARED_PRESENCE)}`);
 // Earned credits launch on by default; all numbers live in the shared module.
+const creatorsMode = env.CREATORS ?? DEFAULT_CREATORS_MODE;
+if (creatorsMode !== "off" && creatorsMode !== "team" && creatorsMode !== "on") throw new Error('CREATORS must be "off", "team" or "on"');
 const rewardsMode = env.CREDIT_REWARDS ?? DEFAULT_REWARDS.mode;
 if (rewardsMode !== "off" && rewardsMode !== "team" && rewardsMode !== "on") throw new Error('CREDIT_REWARDS must be "off", "team" or "on"');
 const rewardsMonthlyCredits = Number(env.REWARDS_MONTHLY_CREDITS ?? DEFAULT_REWARDS.monthlyCredits);
 if (!Number.isSafeInteger(rewardsMonthlyCredits) || rewardsMonthlyCredits <= 0) throw new Error("REWARDS_MONTHLY_CREDITS must be a positive integer");
+const startsMode = templateStartsMode(env.TEMPLATE_STARTS);
 // Referrals stay attributed while off; grants are covered by the referrer's rollout group.
 const referralsMode = env.REFERRALS ?? "off";
 if (referralsMode !== "off" && referralsMode !== "team" && referralsMode !== "on") throw new Error('REFERRALS must be "off", "team" or "on"');
@@ -231,8 +236,10 @@ const node = await createNode({
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   ...(voice ? { voice } : {}),
+  templateStarts: startsMode,
   referrals: { mode: referralsMode, monthlyUsd: referralsMonthlyUsd },
   rewards: { mode: rewardsMode, monthlyCredits: rewardsMonthlyCredits },
+  creators: { mode: creatorsMode },
   ...(env.SHARED_PRESENCE === "on" ? { sharedPresence: true } : {}),
   ...("off" in twitch ? {} : { twitch }),
   heal,

@@ -1,3 +1,4 @@
+import { translate as translateText } from "@/i18n";
 import type { Bot } from "@/api/types";
 import { placeText } from "./binding";
 
@@ -29,9 +30,9 @@ export function statusLine(bot: Pick<Bot, "status" | "bindings" | "releasedVersi
   const unreached = bot.app && appServers ? bot.bindings.filter((binding) => !appServers.includes(binding.guildId)) : [];
   if (unreached.length) {
     const [first, ...rest] = unreached;
-    return { text: `Not answering in ${placeText(first)}${rest.length ? ` +${rest.length}` : ""}`, dot: "yellow", changes };
+    return { text: translateText("Not answering in {value1}{value2}", { value1: String(placeText(first)), value2: String((rest.length ? ` +${rest.length}` : "")) }), dot: "yellow", changes };
   }
   const [first, ...rest] = bot.bindings;
-  const text = first ? `Live in ${placeText(first)}${rest.length ? ` +${rest.length}` : ""}` : "Live";
+  const text = first ? translateText("Live in {value1}{value2}", { value1: String(placeText(first)), value2: String((rest.length ? ` +${rest.length}` : "")) }) : "Live";
   return { text, dot: "green", changes };
 }

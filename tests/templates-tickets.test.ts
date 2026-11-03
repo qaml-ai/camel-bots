@@ -9,7 +9,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { ChannelInfo, FetchedMessage, GuildMember } from "../src/types.ts";
-import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Person, type Run } from "./template-harness.ts";
+import { BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Person, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -126,7 +126,7 @@ const problems = (rig: TemplateRig, purpose: string) => rig.query<{ detail: stri
 test("tickets checks clean alone: no problems, no warnings; its sizes and command characters", { skip, timeout: 120_000 }, async () => {
   const { files, problems: assembled } = await assembleTemplate(["tickets"]);
   assert.deepEqual(assembled, []);
-  const checked = await checkBot(files, { pool });
+  const checked = await checkBotClean(files, { pool });
   assert.deepEqual(checked.problems, []);
   assert.deepEqual(checked.warnings, []);
   assert.ok(checked.commands!.characters <= 600, JSON.stringify(checked.commands));
@@ -889,7 +889,7 @@ test("60, 62-65: other modules open, update, ping and close tickets on the bus, 
 
 test("61, 71: with the help desk: its hand-off opens a ticket (or goes into the open one), its notes are the FAQ; the bot checks clean", { skip, timeout: 120_000 }, async () => {
   const files = await bot(config => config.replace('export const FAQ = "";', 'export const FAQ = "Refunds take 3 days.";'), { helpdesk: HELPDESK, probe: PROBE });
-  const checked = await checkBot(files, { pool });
+  const checked = await checkBotClean(files, { pool });
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
   const rig = await TemplateRig.start(files, pool);
   try {
@@ -983,7 +983,7 @@ test("68-70: the retention sweep; a message outside a ticket costs one query and
 
   // 70: with moderation, welcome and leveling.
   const { files } = await assembleTemplate(["moderation", "welcome", "leveling", "tickets"]);
-  const checked = await checkBot(files, { pool });
+  const checked = await checkBotClean(files, { pool });
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
   assert.ok(checked.commands!.characters < 8_000, JSON.stringify(checked.commands));
   const all = await TemplateRig.start(files, pool);

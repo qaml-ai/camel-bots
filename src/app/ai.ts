@@ -1,10 +1,11 @@
+import { dailyAllowanceSql } from "./creator-sql.ts";
 import type pg from "pg";
 import { AgentError, Agents } from "@camelai/run";
 import type { AiImage, AudioInput, BotHost, DecisionAnswer, DecisionRequest, DecisionResult, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 import { EVENT_LIMITS } from "../runtime/run.ts";
 import { opsEvent } from "../ops/events.ts";
-import { BUILDER_BUCKET, botCredit, decideBucket, creditRefused, creditStopped, type Credit } from "./credits.ts";
+import { BUILDER_BUCKET, botCreditNow, decideBucket, creditRefused, creditStopped, noteCreditRefusal, type Credit } from "./credits.ts";
 import { DATA_POLICY } from "./camelrun.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 
@@ -38,6 +39,10 @@ interface Wallet {
   /** Total cost, with the part paid by the separate decide allowance marked when requested. */
   record(usd: number, decide?: boolean): Promise<void>;
   used: string;
+  /** A bot camelRun refused for credit today, its owner's credit unchanged since (bot_credit_out): its calls are refused here. */
+  out?: boolean;
+  /** When the call began: a refusal marks the bot out only if its owner's credit hasn't changed since (noteCreditRefusal). */
+  since?: number;
 }
 
 /**
@@ -277,6 +282,9 @@ export const AI_RUN_RETENTION_S = 60;
  * `ctx.ai`: a stateless camelRun run (`agents.run`: no agent, nothing carried over, no js_exec), billed to the node's
  * key, naming its end user and bucket: camelRun's end-user credits hold the bot's day, and refuse or stop it at the line.
  */
+/** A call of a bot marked out of credit, never sent to camelRun (CamelRunAi.decision). */
+const OUT_OF_CREDIT = new Error("out of credit");
+
 export class CamelRunAi implements Ai {
   private readonly options: AiOptions;
   private readonly agents: Agents;
@@ -312,10 +320,12 @@ export class CamelRunAi implements Ai {
         used: previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd),
       };
     }
-    const [credit, daily] = await Promise.all([botCredit(db, bot), botDailyUsd(db, bot, dailyUsd)]);
+    const [{ credit, out, since }, daily] = await Promise.all([botCreditNow(db, bot), botDailyUsd(db, bot, dailyUsd)]);
     return {
       bot,
       credit,
+      out,
+      since,
       record: async (usd, decide = false) => {
         if (!(usd > 0)) return;
         spent?.(usd);
@@ -328,10 +338,23 @@ export class CamelRunAi implements Ai {
     };
   }
 
+  /** A bot marked out of credit today (wallet.out): refused here, as camelRun would refuse it, without asking it. */
+  private outOfCredit(wallet: Wallet): void {
+    if (!wallet.out) return;
+    limitHit("ai_budget", wallet.bot, null);
+    throw new HostError(wallet.used, "day");
+  }
+
+  /** camelRun refused a bot's call for credit: the bot may be out for the day (noteCreditRefusal). */
+  private async creditRefusal(wallet: Wallet, error: unknown): Promise<void> {
+    if (wallet.since !== undefined) await noteCreditRefusal(this.options.db, wallet.bot, wallet.since, error);
+  }
+
   /** `ctx.transcribe`: camelRun's transcription (`transcriptions.create`) of an attachment's URL, its cost on the bot's day. */
   async transcribe(payer: AiPayer, audio: AudioInput, options: TranscribeOptions = {}): Promise<Transcript> {
     const wallet = await this.wallet(payer);
     const { bot } = wallet;
+    this.outOfCredit(wallet);
     let result;
     try {
       result = await this.agents.transcriptions.create({
@@ -342,6 +365,7 @@ export class CamelRunAi implements Ai {
       const { status, code } = error as { status?: number; code?: string };
       console.error(JSON.stringify({ type: "transcribe_failed", bot, status, code, error: (error as Error).message }));
       if (creditRefused(error)) {
+        await this.creditRefusal(wallet, error);
         limitHit("ai_budget", bot, null);
         throw new HostError(wallet.used, "day");
       }
@@ -388,6 +412,7 @@ export class CamelRunAi implements Ai {
   private async makeImage(payer: AiPayer, request: ImageRequest): Promise<GeneratedImage> {
     const wallet = await this.wallet(payer);
     const { bot } = wallet;
+    this.outOfCredit(wallet);
     const options = {
       context: { bot }, ...wallet.credit, signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
       ...(request.size ? { size: request.size } : {}), ...(request.quality ? { quality: request.quality } : {}),
@@ -404,6 +429,7 @@ export class CamelRunAi implements Ai {
       // camelRun's words for a refusal name the categories, never the prompt.
       if (code === "IMAGE_REFUSED") throw new HostError(`The image was refused: ${message}`);
       if (creditRefused(error)) {
+        await this.creditRefusal(wallet, error);
         limitHit("ai_budget", bot, null);
         throw new HostError(wallet.used, "day");
       }
@@ -453,7 +479,8 @@ export class CamelRunAi implements Ai {
       const day = new Date(Date.now()).toISOString().slice(0, 10);
       if (day !== this.decideDay) { this.decideDay = day; this.decideSpent.clear(); }
       const plainBot = typeof payer === "string" || (!payer.preview && !payer.heal);
-      const ask = (credit: Wallet["credit"]) => this.decisions({ ...request, context: { bot }, ...credit, ...(left !== undefined ? { maxUsd: left } : {}) }, Math.min(DECIDE_TIMEOUT_MS, remaining()));
+      // The bot's own wallet, unless it is out of credit today: refused as camelRun would (below), without asking it.
+      const ask = (credit: Wallet["credit"]) => credit === wallet.credit && wallet.out ? Promise.reject(OUT_OF_CREDIT) : this.decisions({ ...request, context: { bot }, ...credit, ...(left !== undefined ? { maxUsd: left } : {}) }, Math.min(DECIDE_TIMEOUT_MS, remaining()));
       if (plainBot && wallet.credit.subject !== undefined && !this.decideSpent.has(bot)) {
         try {
           answered = await ask({ subject: wallet.credit.subject, bucket: decideBucket(bot) });
@@ -470,6 +497,7 @@ export class CamelRunAi implements Ai {
         }
       } else answered = await ask(wallet.credit);
     } catch (error) {
+      if (error === OUT_OF_CREDIT) this.outOfCredit(wallet);
       const { status, code } = error as AgentError;
       const message = (error as Error).message;
       console.error(JSON.stringify({ type: "decide_failed", bot, status, code, error: message }));
@@ -479,6 +507,7 @@ export class CamelRunAi implements Ai {
       }
       // The bot's (or the preview's camel-builder's) day, used: camelRun's end-user credit refused it.
       if (creditRefused(error)) {
+        await this.creditRefusal(wallet, error);
         limitHit("ai_budget", bot, null);
         throw new HostError(wallet.used, "day");
       }
@@ -547,6 +576,7 @@ export class CamelRunAi implements Ai {
     if (files.length && !asked.trim() && !request.audio?.length) throw new HostError("ctx.ai needs a prompt with its images, saying what to do with them (or messages or audio)");
     const wallet = await this.wallet(payer);
     const { bot } = wallet;
+    this.outOfCredit(wallet);
     const heard = [];
     for (const audio of request.audio ?? []) heard.push({ audio, transcript: await this.transcribe(payer, audio) });
     const input = heard.length ? withTranscripts(asked, heard) : asked;
@@ -622,6 +652,7 @@ export class CamelRunAi implements Ai {
       }
       // The bot's (or the preview's camel-builder's) day, used: camelRun's end-user credit refused the run.
       if (creditRefused(result.refused)) {
+        await this.creditRefusal(wallet, result.refused);
         limitHit("ai_budget", bot, null);
         throw new HostError(wallet.used, "day");
       }
@@ -638,6 +669,7 @@ export class CamelRunAi implements Ai {
     const { run } = result;
     if (creditStopped(run.error)) {
       console.error(JSON.stringify({ type: "ai_spend_limit", bot, limit: "end_user", cost: spent }));
+      await this.creditRefusal(wallet, run.error);
       limitHit("ai_budget", bot, null);
       throw new HostError(wallet.used, "day");
     }
@@ -658,11 +690,10 @@ export class CamelRunAi implements Ai {
 }
 
 /**
- * A bot's AI budget per UTC day: its owner's own when the team set one (users.ai_daily_usd, scripts/ops.ts budget),
- * else everyone's (`fallback`, AI_DAILY_USD).
+ * A bot's daily allowance: the greatest of the tenant default, its owner's budget and an active creator allowance.
  */
 export async function botDailyUsd(db: pg.Pool, bot: string, fallback: number): Promise<number> {
-  const { rows } = await db.query("select u.ai_daily_usd from app_bots b join users u on u.id = b.owner where b.bot = $1", [bot]);
+  const { rows } = await db.query(`select ${dailyAllowanceSql("u", "$2")} as ai_daily_usd from app_bots b join users u on u.id = b.owner where b.bot = $1`, [bot, fallback]);
   const own = rows[0]?.ai_daily_usd;
   return own === null || own === undefined ? fallback : Number(own);
 }

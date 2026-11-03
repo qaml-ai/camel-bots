@@ -1,3 +1,5 @@
+import { translate as translateText } from "@/i18n";
+import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Lock, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -9,6 +11,8 @@ import { secretName } from "@/lib/secrets";
 import { ago } from "@/lib/time";
 import { small } from "./problems";
 
+import {T, useI18n} from "@/i18n";
+
 const field = "h-8 w-full rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand disabled:text-muted-foreground";
 
 /**
@@ -17,6 +21,7 @@ const field = "h-8 w-full rounded-md border border-input bg-dc-field px-2.5 text
  * asked for (`?secret=NAME`, its request_bot_secret card), its form open and the value field focused.
  */
 export function SecretsRow({ bot, asked }: { bot: Bot; asked?: string | undefined }) {
+  const { t: translateMessage } = useMessageTranslation();
   const secrets = useBotSecrets(bot.id);
   const [editing, setEditing] = useState<{ name: string; fixed: boolean } | null>(asked ? { name: secretName(asked), fixed: true } : null);
   const row = useRef<HTMLDivElement>(null);
@@ -29,11 +34,9 @@ export function SecretsRow({ bot, asked }: { bot: Bot; asked?: string | undefine
   return (
     <div ref={row} className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
       <div className="grid gap-0.5 text-sm">
-        <b className="font-semibold text-dc-strong">Secrets</b>
+        <b className="font-semibold text-dc-strong"><T source={"Secrets"} /></b>
         <span className="text-[13px] text-muted-foreground">
-          API keys and tokens for services {bot.name} calls. Its code reads each as <code className="font-mono text-foreground">ctx.secrets.NAME</code> and can only send it to those
-          services.
-        </span>
+           <T source={"API keys and tokens for services"} /> {bot.name}  <T source={"calls. Its code reads each as"} /> <code className="font-mono text-foreground">ctx.secrets.NAME</code>  <T source={"and can only send it to those services."} /></span>
       </div>
       {secrets.isError ? (
         <p role="alert" className="text-[13px] text-dc-red-text">
@@ -51,29 +54,29 @@ export function SecretsRow({ bot, asked }: { bot: Bot; asked?: string | undefine
         <SecretForm key={editing.name} bot={bot} name={editing.name} fixed={editing.fixed} replacing={list.some((secret) => secret.name === editing.name)} onDone={() => setEditing(null)} />
       ) : (
         <div>
-          <Button variant="grey" className={small} disabled={!secrets.data || full} title={full ? `${bot.name} has ${secrets.data?.max} secrets, the most a bot can have` : undefined} onClick={() => setEditing({ name: "", fixed: false })}>
+          <Button variant="grey" className={small} disabled={!secrets.data || full} title={full ? translateMessage("{value1} has {value2} secrets, the most a bot can have", { value1: bot.name, value2: secrets.data?.max }) : undefined} onClick={() => setEditing({ name: "", fixed: false })}>
             <Plus aria-hidden />
-            Add a secret
-          </Button>
+             <T source={"Add a secret"} /></Button>
         </div>
       )}
       <p className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
         <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
         <span>
-          Kept encrypted. Nobody sees a value again: not you, not <span className="whitespace-nowrap">camel-builder</span>, not its code.
-        </span>
+           <T source={"Kept encrypted. Nobody sees a value again: not you, not"} /> <span className="whitespace-nowrap"><T source={"camel-builder"} /></span><T source={", not its code."} /></span>
       </p>
     </div>
   );
 }
 
 function SecretItem({ bot, name, updatedAt, onReplace }: { bot: Bot; name: string; updatedAt: string; onReplace: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { locale } = useI18n();
   const client = useQueryClient();
   const remove = useMutation({
     mutationFn: () => api.removeBotSecret(bot.id, name),
     onSuccess: () => {
       client.setQueryData<BotSecrets>(keys.secrets(bot.id), (old) => (old ? { ...old, secrets: old.secrets.filter((secret) => secret.name !== name) } : old));
-      toast.success(`${name} is removed`);
+      toast.success(translateText("{value1} is removed", { value1: String(name) }));
     },
     onError: (error) => toast.error(errorText(error)),
   });
@@ -81,12 +84,12 @@ function SecretItem({ bot, name, updatedAt, onReplace }: { bot: Bot; name: strin
     <li className="flex flex-wrap items-center gap-2 rounded-md bg-dc-field px-3 py-2">
       <KeyRound aria-hidden className="size-4 text-muted-foreground" />
       <code className="font-mono text-[13px] text-dc-strong">{name}</code>
-      <span className="text-xs text-muted-foreground">Set {ago(Date.parse(updatedAt))}</span>
+      <span className="text-xs text-muted-foreground"><T source={"Set"} /> {ago(Date.parse(updatedAt), Date.now(), locale)}</span>
       <div className="flex-1" />
       <Button variant="ghost" className={small} onClick={onReplace}>
-        Replace<span className="sr-only"> {name}</span>
+         <T source={"Replace"} /><span className="sr-only"> {name}</span>
       </Button>
-      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`Remove ${name}`} disabled={remove.isPending} onClick={() => remove.mutate()}>
+      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={translateMessage("Remove {value1}", { value1: name })} disabled={remove.isPending} onClick={() => remove.mutate()}>
         <Trash2 />
       </Button>
     </li>
@@ -94,6 +97,8 @@ function SecretItem({ bot, name, updatedAt, onReplace }: { bot: Bot; name: strin
 }
 
 function SecretForm({ bot, name: given, fixed, replacing, onDone }: { bot: Bot; name: string; fixed: boolean; replacing: boolean; onDone: () => void }) {
+  const { t: translateMessage } = useMessageTranslation();
+  const { t } = useI18n();
   const client = useQueryClient();
   const nameId = useId();
   const valueId = useId();
@@ -107,7 +112,7 @@ function SecretForm({ bot, name: given, fixed, replacing, onDone }: { bot: Bot; 
     onSuccess: (saved) => {
       void client.invalidateQueries({ queryKey: keys.secrets(bot.id) });
       setValue("");
-      toast.success(`${saved.name} is saved for ${bot.name}`);
+      toast.success(translateText("{value1} is saved for {value2}", { value1: String(saved.name), value2: String(bot.name) }));
       onDone();
     },
   });
@@ -122,8 +127,7 @@ function SecretForm({ bot, name: given, fixed, replacing, onDone }: { bot: Bot; 
     >
       <div className="grid gap-1">
         <label htmlFor={nameId} className="text-xs font-semibold text-muted-foreground uppercase">
-          Name
-        </label>
+           <T source={"Name"} /></label>
         <input
           ref={nameRef}
           id={nameId}
@@ -131,14 +135,14 @@ function SecretForm({ bot, name: given, fixed, replacing, onDone }: { bot: Bot; 
           value={name}
           readOnly={fixed}
           maxLength={40}
-          placeholder="STRIPE_KEY"
+          placeholder={t("STRIPE_KEY")}
           spellCheck={false}
           onChange={(event) => setName(secretName(event.target.value))}
         />
       </div>
       <div className="grid gap-1">
         <label htmlFor={valueId} className="text-xs font-semibold text-muted-foreground uppercase">
-          {replacing ? "New value" : "Value"}
+          {replacing ? translateMessage("New value") : translateMessage("Value")}
         </label>
         <input
           ref={valueRef}
@@ -149,7 +153,7 @@ function SecretForm({ bot, name: given, fixed, replacing, onDone }: { bot: Bot; 
           maxLength={2000}
           autoComplete="new-password"
           spellCheck={false}
-          placeholder="Paste the key or token"
+          placeholder={t("Paste the key or token")}
           onChange={(event) => setValue(event.target.value)}
         />
       </div>
@@ -160,11 +164,9 @@ function SecretForm({ bot, name: given, fixed, replacing, onDone }: { bot: Bot; 
       ) : null}
       <div className="flex items-center gap-2">
         <Button type="submit" variant="blurple" className={small} disabled={!name || !value.trim() || save.isPending}>
-          Save
-        </Button>
+           <T source={"Save"} /></Button>
         <Button type="button" variant="grey" className={small} onClick={onDone}>
-          Cancel
-        </Button>
+           <T source={"Cancel"} /></Button>
       </div>
     </form>
   );

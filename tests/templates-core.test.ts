@@ -9,7 +9,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { addModules, assembleTemplate, botTs, templatesCoreVersion } from "../src/templates/assemble.ts";
 import { planTemplate } from "../src/templates/draft.ts";
 import { TEMPLATE } from "../src/api/bots.ts";
-import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { isDayBudget } from "../templates/lib/core/guard.ts";
 
 test("daily budget checks prefer metadata and retain each template's legacy wording", () => {
@@ -136,7 +136,7 @@ export default defineModule({
 test("the bus: listeners in compose order, in the emitter's event; answers come back; one that throws is undone, logged and counted, and the rest go on", { skip, timeout: 120_000 }, async () => {
   const files = await withProbes([], { alpha: ALPHA, beta: BETA });
   // The typed API checks as camel-builder's check does.
-  const checked = await checkBot(files, { pool });
+  const checked = await checkBotClean(files, { pool });
   assert.deepEqual(checked.problems, []);
   assert.deepEqual(checked.warnings, []);
   const rig = await TemplateRig.start(files, pool);
@@ -363,7 +363,7 @@ test("agents: a module can take the bot's first agent (the voice persona); two c
     rig.refusals.set("agent.send", "the bot's AI budget for today is used up");
     assert.equal((await rig.command("early ask")).outcome.ok, false);
   } finally { rig.close(); }
-  const twice = await checkBot(await withProbes([], { one: AGENT("one", true), two: AGENT("two", true) }), { pool });
+  const twice = await checkBotClean(await withProbes([], { one: AGENT("one", true), two: AGENT("two", true) }), { pool });
   assert.match(twice.problems.join("\n"), /one and two both want the bot's first agent/);
 });
 
