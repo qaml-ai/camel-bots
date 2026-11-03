@@ -20,7 +20,7 @@ async function account(page: Page, initial: string | null) {
   });
   return { patches, language: () => preferredLocale };
 }
-const picker = (page: Page) => page.locator('select:has(option[value="hi"]):visible').first();
+const picker = (page: Page) => page.locator('main select:has(option[value="hi"])').last();
 
 test("saved account language wins over browser storage and changing it survives a fresh visit", async ({ page }) => {
   const saved = await account(page, "hi");
