@@ -275,5 +275,5 @@ test("a node's dispatcher previews its server copy and falls back when Discord l
   const fallback = await node.dispatcher.preview(request(goneBot, PREVIEW_GUILD));
   assert.deepEqual(new Set(summary(fallback).channels.map(channel => channel[1])), new Set(["try", "general", "Lounge", "Games"]));
   assert.ok(fallback.outcome.logs.some(log => log.level === "warn" && log.message === "camel: camelBot isn't in Gone Corner anymore, so this test used the made-up server."));
-  assert.deepEqual(await node.copies.source(OWNER.id, goneBot), { kind: "made-up", chosen: false, problem: "camelBot isn't in Gone Corner anymore" });
+  assert.deepEqual(await node.copies.source(OWNER.id, goneBot), { kind: "made-up", chosen: false, problem: "camelBot isn't in Gone Corner anymore", tried: { name: "Gone Corner", app: "camelBot", gone: true } });
 });

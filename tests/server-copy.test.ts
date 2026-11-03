@@ -218,7 +218,7 @@ test("a picked server whose app is gone fails open with its remembered name and 
   for (const status of [403, 404]) {
     failures.set(`/guilds/${GUILD}`, { status, body: { code: 50001, message: "private error text" } });
     assert.deepEqual(await copies.read(OWNER, BOT), {
-      source: { kind: "made-up", chosen: true, problem: "camelBot isn't in Cozy Corner anymore" }, copy: null,
+      source: { kind: "made-up", chosen: true, problem: "camelBot isn't in Cozy Corner anymore", tried: { name: "Cozy Corner", app: "camelBot", gone: true } }, copy: null,
     });
   }
   assert.equal(fake.find("GET", `/guilds/${GUILD}?with_counts=true`).length, 2, "failed copies are not cached");
@@ -234,9 +234,9 @@ test("an own app's failed copy uses its own app and server names; unnamed server
   await installed(GUILD, null, false, "Shared name");
   await installed(GUILD, OWN_APP, false, "Own server");
   failures.set(`/guilds/${GUILD}`, { status: 403, body: { code: 50001 } });
-  assert.deepEqual(await copies.source(OWNER, OWN_BOT), { kind: "made-up", chosen: true, problem: "My App isn't in Own server anymore" });
+  assert.deepEqual(await copies.source(OWNER, OWN_BOT), { kind: "made-up", chosen: true, problem: "My App isn't in Own server anymore", tried: { name: "Own server", app: "My App", gone: true } });
   await db.query("delete from app_guilds where app = $1", [OWN_APP]);
-  assert.deepEqual(await copies.source(OWNER, OWN_BOT), { kind: "made-up", chosen: true, problem: "My App isn't in that server anymore" });
+  assert.deepEqual(await copies.source(OWNER, OWN_BOT), { kind: "made-up", chosen: true, problem: "My App isn't in that server anymore", tried: { name: "that server", app: "My App", gone: true } });
 });
 
 test("other Discord failures and unusable own apps fail open without saying the app left", async t => {
@@ -245,17 +245,17 @@ test("other Discord failures and unusable own apps fail open without saying the 
   await installed(GUILD);
   failures.set(`/guilds/${GUILD}/roles`, { status: 500, body: {} });
   assert.deepEqual(await copies.read(OWNER, BOT), {
-    source: { kind: "made-up", chosen: false, problem: "Couldn't copy Cozy Corner just now" }, copy: null,
+    source: { kind: "made-up", chosen: false, problem: "Couldn't copy Cozy Corner just now", tried: { name: "Cozy Corner", app: "camelBot", gone: false } }, copy: null,
   });
   failures.clear();
   copied(await copies.source(OWNER, BOT));
   now += COPY_TTL_MS;
   failures.set(`/guilds/${GUILD}/members/${OWNER}`, { status: 403, body: { code: 50013 } });
-  assert.deepEqual(await copies.source(OWNER, BOT), { kind: "made-up", chosen: false, problem: "Couldn't copy Cozy Corner just now" });
+  assert.deepEqual(await copies.source(OWNER, BOT), { kind: "made-up", chosen: false, problem: "Couldn't copy Cozy Corner just now", tried: { name: "Cozy Corner", app: "camelBot", gone: false } });
   await bind(OWN_BOT, SECOND);
   await installed(SECOND, OWN_APP);
   unavailable = true;
-  assert.deepEqual(await copies.source(OWNER, OWN_BOT), { kind: "made-up", chosen: false, problem: "Couldn't copy Another Place just now" });
+  assert.deepEqual(await copies.source(OWNER, OWN_BOT), { kind: "made-up", chosen: false, problem: "Couldn't copy Another Place just now", tried: { name: "Another Place", app: "My App", gone: false } });
 });
 
 test("copies and members are cached for 30 seconds, concurrent reads share them, and the app user is remembered", async () => {
@@ -339,13 +339,13 @@ test("choose accepts bindings, installed rows and a live join; uncertain reads g
   copied(await copies.choose(OWNER, BOT, THIRD), THIRD, true);
   assert.equal(fake.find("GET", `/guilds/${THIRD}`).length, 1, "Discord confirms a join before the gateway has recorded it");
   failures.set(`/guilds/${UNKNOWN}`, { status: 500, body: {} });
-  assert.deepEqual(await copies.choose(OWNER, BOT, UNKNOWN), { kind: "made-up", chosen: true, problem: "Couldn't copy that server just now" });
+  assert.deepEqual(await copies.choose(OWNER, BOT, UNKNOWN), { kind: "made-up", chosen: true, problem: "Couldn't copy that server just now", tried: { name: "that server", app: "camelBot", gone: false } });
   assert.equal((await db.query("select guild from preview_copies where bot = $1", [BOT])).rows[0].guild, UNKNOWN);
   await installed(GUILD, OWN_APP);
   copied(await copies.choose(OWNER, OWN_BOT, GUILD), GUILD, true);
   assert.equal(ownFake.find("GET", `/guilds/${GUILD}`).length, 0);
   unavailable = true;
-  assert.deepEqual(await copies.choose(OWNER, OWN_BOT, UNKNOWN), { kind: "made-up", chosen: true, problem: "Couldn't copy that server just now" });
+  assert.deepEqual(await copies.choose(OWNER, OWN_BOT, UNKNOWN), { kind: "made-up", chosen: true, problem: "Couldn't copy that server just now", tried: { name: "that server", app: "My App", gone: false } });
 });
 
 test("choosing another effective server drops only the current generation; choosing the same keeps it", async () => {
