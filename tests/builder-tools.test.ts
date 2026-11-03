@@ -789,7 +789,7 @@ test("use_template when camelRun refuses a file: nothing is taken after it, bot.
   assert.equal(await text(made.value.bot.id, "bot.ts"), TEMPLATE);
 });
 
-test("use_template, and create_bot's templates, refuse modules that would bundle past the 1 MB limit before any file is written", async () => {
+test("use_template, and create_bot's templates, refuse modules that would bundle past the script limit before any file is written", async () => {
   const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
   const heavy = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "trivia", "voice"];
   const refusal = /With these modules the bot would bundle to [\d,]+ bytes, over the 1,048,576 a bot's script may be: check would fail after the files are written\. Nothing is written\. Drop modules that weigh at least [\d,]+ bytes between them\. They weigh about: trivia \(\d+ KB\), /;
