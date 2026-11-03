@@ -329,7 +329,7 @@ export interface NodeConfig {
 }
 
 export interface BotsNode {
-  /** Which server each bot's test channel copies (src/app/server-copy.ts); the Builder's and the API's config are given it at integration */
+  /** Which server each bot's test channel copies (src/app/server-copy.ts), for previews, camel-builder and the API. */
   readonly copies: ServerCopies;
   readonly node: string;
   readonly url: string;
@@ -777,7 +777,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     });
     builder = new Builder({
       get templateUpdates() { return templateUpdates; },
-      db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
+      db, bots, auth, serverCopies: copies, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
       ...(config.camelRun.builderVisionModel ? { visionModel: config.camelRun.builderVisionModel } : {}),
