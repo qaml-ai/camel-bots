@@ -151,7 +151,16 @@ export function ChatPage({ me }: { me: Me }) {
   // last opened for building, if there was one), else the first.
   const since = ui.focus?.since ? messages.findIndex((message) => message.id === ui.focus!.since) : -1;
   const newer = ui.focus ? (ui.focus.since === null ? messages : since >= 0 ? messages.slice(since + 1) : []) : messages;
-  const about = ui.focus ? (chatBot(newer, list, null) ?? ui.focus.id) : chatBot(messages, list, builder.data?.openBot ?? null);
+  // While a template start's opening card waits, the chat is about its bot (the card shows only then), whatever older
+  // messages name, however late the history arrives, and after a reload: until the person turns to another bot since
+  // it was made, by picking one or naming one in a message.
+  const pendingStart = builder.data?.templateStart;
+  const deliveredStart = pendingStart && messages.some(message => message.role === "user" && message.status === "sent" && splitPreviewNews(message.text).templateStart?.id === pendingStart.id);
+  const startBot = pendingStart && !deliveredStart && list.some((bot) => bot.id === pendingStart.bot) ? pendingStart.bot : null;
+  const madeAt = pendingStart?.madeAt ? Date.parse(pendingStart.madeAt) : NaN;
+  const namedSince = startBot && !Number.isNaN(madeAt) ? chatBot(messages.filter((message) => message.role === "user" && message.createdAt > madeAt), list, null) : null;
+  const turnedAway = !!startBot && ((!!ui.focus && ui.focus.id !== startBot) || (!!namedSince && namedSince !== startBot));
+  const about = startBot && !turnedAway ? startBot : ui.focus ? (chatBot(newer, list, null) ?? ui.focus.id) : chatBot(messages, list, builder.data?.openBot ?? null);
   // The newest card waiting for an answer, said to screen readers.
   const waiting = waitingCard(messages);
   const asking = waiting ? cardPrompt(waiting, list) : null;
@@ -209,8 +218,6 @@ export function ChatPage({ me }: { me: Me }) {
   const waitingTeam = (builder.data?.teamMessages ?? []).filter((message) => !delivered.has(message.id));
   // A message sent while some waited took them along: asked again once camel-builder has answered it.
   const refetchBuilder = builder.refetch;
-  const pendingStart = builder.data?.templateStart;
-  const deliveredStart = pendingStart && messages.some(message => message.role === "user" && message.status === "sent" && splitPreviewNews(message.text).templateStart?.id === pendingStart.id);
   const waitingStart = pendingStart && !deliveredStart && panel?.id === pendingStart.bot ? pendingStart : null;
   const [openedAt] = useState(Date.now);
   const hadTeam = waitingTeam.length > 0 || !!pendingStart;

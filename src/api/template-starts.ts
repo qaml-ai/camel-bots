@@ -87,10 +87,11 @@ export class TemplateStarts {
   }
 
   async pending(owner: string): Promise<PendingTemplateStart | null> {
-    const { rows: [row] } = await this.db.query(`select id, bot, slug, picks from template_starts
+    const { rows: [row] } = await this.db.query(`select id, bot, slug, picks, made_at from template_starts
       where owner = $1 and arm = 'template' and templated and made_at is not null and delivered_at is null and bot is not null
+        and made_at > now() - interval '24 hours'
       order by created_at desc, id desc limit 1`, [owner]);
-    return row ?? null;
+    return row ? { id: row.id, bot: row.bot, slug: row.slug, picks: row.picks, madeAt: new Date(row.made_at).toISOString() } : null;
   }
 
   /** Explicit @mentions take precedence over the open bot. Only one message can take this card. */

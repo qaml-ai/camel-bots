@@ -1150,7 +1150,7 @@ export type BuilderBudget = z.infer<typeof builderBudgetSchema>;
 /** A message from the camel team to the person, not yet given to camel-builder: the chat shows it as the team's. */
 export const teamMessageSchema = z.object({ id: z.string(), text: z.string(), report: z.object({ id: z.string(), summary: z.string() }).nullable(), at: z.string() });
 export type TeamMessage = z.infer<typeof teamMessageSchema>;
-export const pendingTemplateStartSchema = z.object({ id: z.string(), bot: z.string(), slug: z.string(), picks: z.array(z.string()) });
+export const pendingTemplateStartSchema = z.object({ id: z.string(), bot: z.string(), slug: z.string(), picks: z.array(z.string()), madeAt: z.string().optional() });
 export const builderStateSchema = z.object({ endpoint: z.string(), agentId: z.string().nullable(), openBot: z.string().nullable(), templateStart: pendingTemplateStartSchema.nullable().default(null), teamMessages: z.array(teamMessageSchema) });
 export type BuilderState = z.infer<typeof builderStateSchema>;
 
