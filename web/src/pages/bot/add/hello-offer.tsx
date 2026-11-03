@@ -1,4 +1,3 @@
-import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -42,7 +41,7 @@ function Offer({ bot, offer, onLeave }: { bot: Bot; offer: HelloDraft; onLeave: 
   const answered = () => client.setQueryData(keys.hello(bot.id), null);
   const post = useMutation({
     mutationFn: () => api.helloAction(bot.id, "post"),
-    onSuccess: (url) => setDone({ posted: url ?? translateText("https://discord.com/channels/{value1}/{value2}", { value1: String(offer.guild.id), value2: String(offer.channel.id) }) }),
+    onSuccess: (url) => setDone({ posted: url ?? `https://discord.com/channels/${offer.guild.id}/${offer.channel.id}` }),
   });
   const copy = () =>
     void navigator.clipboard.writeText(offer.text).then(

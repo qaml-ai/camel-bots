@@ -1,4 +1,3 @@
-import { translate as translateText } from "@/i18n";
 /**
  * The ops dashboard's "Use with your AI" card: /ops/mcp (src/ops/mcp.ts) at the page's own origin, so staging's card
  * names staging's server, and how each AI client adds it. Each client's flow as its own docs had it on 2026-10-16:
@@ -28,11 +27,11 @@ export const CLAUDE_CONNECTORS_URL = "https://claude.ai/customize/connectors";
 export const CLAUDE_ORG_CONNECTORS_URL = "https://claude.ai/admin-settings/connectors";
 
 /** Claude Code's command, added for every project (`--scope user`). */
-export const claudeCodeCommand = (origin: string) => translateText("claude mcp add --transport http --scope user {value1} {value2}", { value1: String(opsMcpName(origin)), value2: String(opsMcpUrl(origin)) });
+export const claudeCodeCommand = (origin: string) => `claude mcp add --transport http --scope user ${opsMcpName(origin)} ${opsMcpUrl(origin)}`;
 
 /** Cursor's one-click install: its mcp.json entry for a remote server, base64 JSON. */
 export const cursorInstallLink = (origin: string) =>
-  translateText("cursor://anysphere.cursor-deeplink/mcp/install?name={value1}&config={value2}", { value1: String(encodeURIComponent(opsMcpName(origin))), value2: String(encodeURIComponent(btoa(JSON.stringify({ url: opsMcpUrl(origin) })))) });
+  `cursor://anysphere.cursor-deeplink/mcp/install?name=${encodeURIComponent(opsMcpName(origin))}&config=${encodeURIComponent(btoa(JSON.stringify({ url: opsMcpUrl(origin) })))}`;
 
 /** VS Code's one-click install: the server's configuration, URL-encoded JSON. */
 export const vscodeInstallLink = (origin: string) =>
