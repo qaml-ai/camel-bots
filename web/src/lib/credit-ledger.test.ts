@@ -41,3 +41,12 @@ test("spend: a column per hour of the window (empty ones too), its resources in 
     { pool: "builder", total: 8.75, parts: [{ resource: "builder", credits: 8.75 }] },
   ]);
 });
+
+test("numbers and dates take the chosen locale; names stay as they are", async () => {
+  const { credits: amount, shortDate, lotLine, columnLabel, resourceName } = await import("./credit-ledger");
+  expect([amount(1240, "de"), amount(12.5, "de"), amount(1240, "hi")]).toEqual(["1.240", "12,5", "1,240"]);
+  expect(shortDate("2026-12-01T00:00:00.000Z", "ja")).toBe("12月1日");
+  expect(columnLabel("2026-11-03T14:00:00.000Z", "day", "fr")).toBe("14:00");
+  expect(lotLine({ credits: 940, expiresAt: "2026-12-01T00:00:00.000Z", plan: true }, "ja").name).toBe("camelBot Plus");
+  expect([resourceName("ai"), resourceName("builder")]).toEqual(["ctx.ai", "camel-builder"]);
+});

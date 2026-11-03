@@ -3,6 +3,19 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, test, vi } from "vitest";
 vi.mock("@/api", async () => ({ ...(await import("@/api/types")), api: {} }));
+// These isolated view tests use English; the provider and language handoff run in localization-mobile.spec.ts.
+vi.mock("@/i18n", async (original) => {
+  const actual = await original<typeof import("@/i18n")>();
+  return {
+    ...actual,
+    useI18n: () => ({
+      locale: "en", t: actual.formatMessage,
+      number: (value: number, options?: Intl.NumberFormatOptions) => new Intl.NumberFormat("en", options).format(value),
+      date: (value: Date | number | string, options?: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en", options).format(new Date(value)),
+    }),
+    T: ({ source }: { source: string }) => source,
+  };
+});
 import { CreditsView } from "./credits";
 import type { CreditLedger } from "@/api/types";
 
@@ -20,7 +33,7 @@ const ledger: CreditLedger = {
   ] },
   days: [],
   history: { rows: [
-    { id: "w1", at: "2026-11-02T23:59:59.000Z", kind: "writeoff", credits: 3.2, label: "AI past your credits, not charged" },
+    { id: "w1", at: "2026-11-02T23:59:59.000Z", kind: "writeoff", credits: 3.2, label: null },
     { id: "7", at: "2026-10-30T15:12:00.000Z", kind: "plan", credits: 1250, label: "camelBot Plus: 1250 credits for the month from 2026-10-30" },
     { id: "6", at: "2026-10-30T14:12:00.000Z", kind: "expiry", credits: -212, label: "Plan credits expired" },
     { id: "5", at: "2026-10-25T15:12:00.000Z", kind: "spend", credits: -100, label: "No \"Made with camelAI\" on radio for 30 days" },
@@ -36,7 +49,7 @@ test("the balance and its lots, what expires first, each free pool with its rese
     "1,588", "940 plan credits expire on Dec 1", "camelBot Plus", "expire Dec 1", "Bought and earned", "never expire", "Credits that expire are spent first.",
     "Back in 5 hours", "camel-builder", "96.3 of 175 left", "All 175 used · 42 from your credits", "Decisions (ctx.decide) have their own 43.8: 37.3 left",
     "Last 24 hours", "Voice 18", "camel-builder 6", "aren't counted here",
-    " · camelBot Plus: 1250 credits", "+1,250", "Expired<", " · Plan credits expired", "−212", "Spent<", " · No \"Made with camelAI\" on radio", "−100", "Not charged", "Show older",
+    " · camelBot Plus: 1250 credits", "+1,250", "Expired<", " · Plan credits expired", "−212", "Spent<", " · No \"Made with camelAI\" on radio", "−100", "AI past your credits, not charged", "Show older",
   ]) expect(html).toContain(text);
 });
 

@@ -3050,7 +3050,7 @@ export interface components {
                     /** @enum {string} */
                     kind: "purchase" | "plan" | "expiry" | "refund" | "reward" | "referral" | "spend" | "writeoff" | "adjustment" | "grant";
                     credits: number;
-                    label: string;
+                    label: string | null;
                 }[];
                 next: number | null;
             };

@@ -43,7 +43,7 @@ export interface Pool { id: string; kind: "builder" | "bot"; name: string; delet
 export interface TodayPool { pool: string; freeCredits: number; usedCredits: number; leftCredits: number; paidCredits: number; decide: { freeCredits: number; usedCredits: number; leftCredits: number } | null }
 export interface SpendRow { at: string; pool: string; resource: Resource; credits: number }
 export interface DayRow { day: string; pool: string; freeCredits: number; paidCredits: number }
-export interface HistoryRow { id: string; at: string; kind: HistoryKind; credits: number; label: string }
+export interface HistoryRow { id: string; at: string; kind: HistoryKind; credits: number; label: string | null }
 export interface CreditLedgerView {
   balance: number | null;
   lots: Lot[] | null;
@@ -76,16 +76,15 @@ export function historyKind(entry: Pick<EndUserLedgerEntry, "kind" | "key" | "me
   return kind === "adjustment" ? "adjustment" : "grant";
 }
 
-const LABELS: Record<HistoryKind, string> = {
-  purchase: "Credits bought", plan: "camelBot Plus credits", expiry: "Plan credits expired", refund: "Refunded", reward: "Credits earned",
-  referral: "Referral credits", spend: "Spent", writeoff: "AI past your credits, not charged", adjustment: "Adjusted by the camel team", grant: "Credits added",
-};
 
-/** The words an entry shows: its description (camelRun's, when posted with one), else the reference camel-bots wrote, else its kind's. */
-function labelOf(entry: EndUserLedgerEntry, kind: HistoryKind): string {
+/**
+ * An entry's own words, as data: camelRun's description when it was posted with one, else the reference camel-bots wrote.
+ * Null without either: the web app names it by its kind, in the person's language (docs/localization.md).
+ */
+function labelOf(entry: EndUserLedgerEntry): string | null {
   const described = (entry as { description?: unknown }).description;
   if (typeof described === "string" && described.trim()) return described;
-  return entry.reference?.trim() || LABELS[kind];
+  return entry.reference?.trim() || null;
 }
 
 /**
@@ -202,7 +201,7 @@ export class CreditLedger {
       }
       dayRows.push(...perPool.values());
       if (day.writtenOff > 0 && options.before === undefined) {
-        writeoffs.push({ id: `writeoff:${day.day}`, at: `${day.day}T23:59:59.000Z`, kind: "writeoff", credits: freeCredits(day.writtenOff), label: LABELS.writeoff });
+        writeoffs.push({ id: `writeoff:${day.day}`, at: `${day.day}T23:59:59.000Z`, kind: "writeoff", credits: freeCredits(day.writtenOff), label: null });
       }
     }
     for (const row of spend?.rows ?? []) named(row.pool);
@@ -226,7 +225,7 @@ export class CreditLedger {
     return {
       rows: page.entries.map(entry => {
         const kind = historyKind(entry);
-        return { id: String(entry.id), at: iso(entry.createdAt), kind, credits: Math.round(entry.amount / CREDIT_MICRO_USD * 100) / 100, label: labelOf(entry, kind) };
+        return { id: String(entry.id), at: iso(entry.createdAt), kind, credits: Math.round(entry.amount / CREDIT_MICRO_USD * 100) / 100, label: labelOf(entry) };
       }),
       next: page.next ?? null,
     };

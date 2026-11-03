@@ -1,55 +1,75 @@
 import type { CreditHistoryKind, CreditLedger, CreditRange, CreditResource } from "@/api/types";
+import { translate } from "@/i18n";
 
 /**
  * The Credits page's words and sums (pages/credits.tsx), from GET /api/credits. Everything is credits: paid as charged,
- * free at the same rate (the server's docs/paid-credits.md).
+ * free at the same rate (the server's docs/paid-credits.md). Words go through the catalogs (docs/localization.md);
+ * numbers and dates take the chosen locale; names of things (camel-builder, camelBot Plus, ctx.ai) stay as they are.
  */
 
 /** The resources, in the order their colors are given (fixed: a resource keeps its color whatever else is shown). */
 export const RESOURCES: readonly CreditResource[] = ["agent", "ai", "images", "voice", "decide", "builder", "other"];
-export const RESOURCE_NAMES: Record<CreditResource, string> = {
-  agent: "Agent turns", ai: "ctx.ai", images: "Images", voice: "Voice", decide: "Decisions", builder: "camel-builder", other: "Other",
-};
+
+/** A resource's name, in the chosen language (ctx.ai and camel-builder are names, the same in every language). */
+export function resourceName(resource: CreditResource): string {
+  switch (resource) {
+    case "agent": return translate("Agent turns");
+    case "ai": return "ctx.ai";
+    case "images": return translate("Images");
+    case "voice": return translate("Voice");
+    case "decide": return translate("Decisions");
+    case "builder": return "camel-builder";
+    default: return translate("Other");
+  }
+}
 
 /** "1,240", or "12.5" below 100 (a call's credits are often fractions); never "-0". */
-export function credits(value: number): string {
+export function credits(value: number, locale = "en"): string {
   const rounded = Math.abs(value) < 100 ? Math.round(value * 10) / 10 : Math.round(value);
-  return (Object.is(rounded, -0) ? 0 : rounded).toLocaleString("en-US", { maximumFractionDigits: 1 });
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(Object.is(rounded, -0) ? 0 : rounded);
 }
 
 /** A signed amount, as a history row says it: "+500", "−100". */
-export function signedCredits(value: number): string {
-  return value > 0 ? `+${credits(value)}` : value < 0 ? `−${credits(-value)}` : "0";
+export function signedCredits(value: number, locale = "en"): string {
+  return value > 0 ? `+${credits(value, locale)}` : value < 0 ? `−${credits(-value, locale)}` : credits(0, locale);
 }
 
-/** "Dec 1" (UTC: the plan's months and the free day run on UTC). */
-export function shortDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+/** "Dec 1" (UTC: the plan's months and the free day run on UTC), in the locale's way. */
+export function shortDate(iso: string, locale = "en"): string {
+  return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(iso));
 }
 
-/** "Nov 3, 14:00" (UTC), as a history row's or an hour's time. */
-export function dateTime(iso: string): string {
-  const at = new Date(iso);
-  return `${shortDate(iso)}, ${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")} UTC`;
+/** "14:00" (UTC), in the locale's way. */
+function hourOf(iso: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" }).format(new Date(iso));
+}
+
+/** "Nov 3, 14:12 UTC", as a history row's time. */
+export function dateTime(iso: string, locale = "en"): string {
+  return translate("{date}, {time} UTC", { date: shortDate(iso, locale), time: hourOf(iso, locale) });
 }
 
 /** When the free day comes back: "in 5 hours", "in 40 minutes". */
-export function resetsIn(resetsAt: string, now = Date.now()): string {
+export function resetsIn(resetsAt: string, now = Date.now(), locale = "en"): string {
   const minutes = Math.max(1, Math.round((Date.parse(resetsAt) - now) / 60_000));
-  if (minutes < 60) return `in ${minutes} minute${minutes === 1 ? "" : "s"}`;
+  if (minutes < 60) return minutes === 1 ? translate("in 1 minute") : translate("in {count} minutes", { count: credits(minutes, locale) });
   const hours = Math.round(minutes / 60);
-  return `in ${hours} hour${hours === 1 ? "" : "s"}`;
+  return hours === 1 ? translate("in 1 hour") : translate("in {count} hours", { count: credits(hours, locale) });
 }
 
 /** The balance's line under it: what expires first and when; null when nothing does. */
-export function expiringLine(ledger: Pick<CreditLedger, "expiring">): string | null {
+export function expiringLine(ledger: Pick<CreditLedger, "expiring">, locale = "en"): string | null {
   const soon = ledger.expiring;
-  return soon && soon.credits > 0 ? `${credits(soon.credits)} plan credits expire on ${shortDate(soon.at)}` : null;
+  return soon && soon.credits > 0 ? translate("{count} plan credits expire on {date}", { count: credits(soon.credits, locale), date: shortDate(soon.at, locale) }) : null;
 }
 
-/** A lot as a line: "camelBot Plus · 940 · expires Dec 1", "Credits · 648 · never expire". */
-export function lotLine(lot: NonNullable<CreditLedger["lots"]>[number]): { name: string; credits: string; when: string } {
-  return { name: lot.plan ? "camelBot Plus" : lot.expiresAt ? "Credits" : "Bought and earned", credits: credits(lot.credits), when: lot.expiresAt ? `expire ${shortDate(lot.expiresAt)}` : "never expire" };
+/** A lot as a line: "camelBot Plus · 940 · expire Dec 1", "Bought and earned · 648 · never expire". */
+export function lotLine(lot: NonNullable<CreditLedger["lots"]>[number], locale = "en"): { name: string; credits: string; when: string } {
+  return {
+    name: lot.plan ? "camelBot Plus" : lot.expiresAt ? translate("Credits") : translate("Bought and earned"),
+    credits: credits(lot.credits, locale),
+    when: lot.expiresAt ? translate("expire {date}", { date: shortDate(lot.expiresAt, locale) }) : translate("never expire"),
+  };
 }
 
 /** The spend chart's columns: each time step of the window, its total per resource, for one pool or all of them. */
@@ -83,16 +103,28 @@ export function spendTotals(spend: NonNullable<CreditLedger["spend"]>): Array<{ 
 }
 
 /** A column's label on the axis: "14:00" for an hour, "Nov 3" for a day. */
-export function columnLabel(at: string, range: CreditRange): string {
-  return range === "day" ? `${String(new Date(at).getUTCHours()).padStart(2, "0")}:00` : shortDate(at);
+export function columnLabel(at: string, range: CreditRange, locale = "en"): string {
+  return range === "day" ? hourOf(at, locale) : shortDate(at, locale);
 }
 
-export const HISTORY_NAMES: Record<CreditHistoryKind, string> = {
-  purchase: "Bought", plan: "camelBot Plus", expiry: "Expired", refund: "Refunded", reward: "Earned", referral: "Referral",
-  spend: "Spent", writeoff: "Not charged", adjustment: "Adjusted", grant: "Added",
-};
+/** A history entry's kind, in the chosen language (camelBot Plus is a name). */
+export function historyName(kind: CreditHistoryKind): string {
+  switch (kind) {
+    case "purchase": return translate("Bought");
+    case "plan": return "camelBot Plus";
+    case "expiry": return translate("Expired");
+    case "refund": return translate("Refunded");
+    case "reward": return translate("Earned");
+    case "referral": return translate("Referral");
+    case "spend": return translate("Spent");
+    case "writeoff": return translate("AI past your credits, not charged");
+    case "adjustment": return translate("Adjusted by the camel team");
+    default: return translate("Added");
+  }
+}
 
 /** A pool's name: its bot's, camel-builder, or (a bot since deleted) "A deleted bot". */
 export function poolName(ledger: Pick<CreditLedger, "pools">, pool: string): string {
-  return ledger.pools.find(entry => entry.id === pool)?.name ?? "A deleted bot";
+  const found = ledger.pools.find(entry => entry.id === pool);
+  return !found || found.deleted ? translate("A deleted bot") : found.name;
 }
