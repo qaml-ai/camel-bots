@@ -212,6 +212,15 @@ export function ChatPage({ me }: { me: Me }) {
   const pendingStart = builder.data?.templateStart;
   const deliveredStart = pendingStart && messages.some(message => message.role === "user" && message.status === "sent" && splitPreviewNews(message.text).templateStart?.id === pendingStart.id);
   const waitingStart = pendingStart && !deliveredStart && panel?.id === pendingStart.bot ? pendingStart : null;
+  // A template start's bot: the chat opens on it while camel-builder's opening card waits, even when older messages
+  // name another bot, and after a reload. Once per start each page load, so a bot picked in the panel afterwards stays.
+  const startsShown = useRef(new Set<string>());
+  useEffect(() => {
+    if (!snapshot.loaded || !pendingStart || deliveredStart || startsShown.current.has(pendingStart.id)) return;
+    if (!list.some((bot) => bot.id === pendingStart.bot)) return;
+    startsShown.current.add(pendingStart.id);
+    if (panel?.id !== pendingStart.bot) showBot(pendingStart.bot, newest);
+  }, [snapshot.loaded, pendingStart, deliveredStart, list, panel?.id, newest]);
   const [openedAt] = useState(Date.now);
   const hadTeam = waitingTeam.length > 0 || !!pendingStart;
   const wasWorking = useRef(false);
