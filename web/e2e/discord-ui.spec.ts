@@ -21,9 +21,16 @@ test("dark only, with Discord's colours, even over a choice from the old UI", as
     expect(await look(page)).toEqual({ classes: ["dark", "discord"], background: "rgb(0, 0, 0)" });
   }
   await page.getByRole("button", { name: "Rowan: your account" }).click();
-  // No theme or UI choice: the email, our Discord, Sign out, and the privacy policy and terms under it.
-  await expect(page.getByRole("menuitem")).toHaveText(["Email · rowan@example.com", "Get help in our Discord", "Sign out", "Privacy", "Terms"]);
-  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menuitem")).toHaveText(["Settings", "Sign out"]);
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
+  // Moving account controls to Settings must not bring back a theme or UI choice.
+  await expect(page.getByRole("navigation", { name: "Settings", exact: true }).getByRole("link")).toHaveText([
+    "My account", "Notifications", "Language", /^Get help in our Discord/, "Privacy", "Terms",
+  ]);
+  await expect(page.getByRole("switch")).toHaveCount(0);
+  expect((await look(page)).classes).toEqual(["dark", "discord"]);
+  await page.getByRole("button", { name: "Close settings" }).click();
   await page.getByRole("link", { name: /mochi/ }).first().click();
   await expect(page).toHaveURL(/\/bots\/bot_mochi/);
   expect((await look(page)).classes).toEqual(["dark", "discord"]);

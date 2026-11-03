@@ -95,11 +95,12 @@ for (const width of [1440, 390]) {
   });
 }
 
-/** Get help and the email (spec: get-help-ux-proposal.md), each state, at 1440 and 390. */
+/** Get help, the email and account settings, each state, at 1440 and 390. */
 for (const width of [1440, 390]) {
   test(`get help ${width}`, async ({ page }) => {
     test.setTimeout(120_000);
-    await page.setViewportSize({ width, height: width < 600 ? 844 : 900 });
+    const mobile = width < 768;
+    await page.setViewportSize({ width, height: mobile ? 844 : 900 });
     const rail = page.getByRole("navigation", { name: "camel-builder and your bots" });
     const dialog = page.getByRole("dialog");
     const shown = new Set<string>();
@@ -184,18 +185,58 @@ for (const width of [1440, 390]) {
     await shot(page, "get-help-sent-add-email", width);
     await page.keyboard.press("Escape");
 
-    // The account menu: Add email, then (with one) Email · address, and its dialog.
+    // The short account menu, then My account where the email now lives.
     await rail.getByRole("button", { name: "Rowan: your account" }).click();
-    await expect(page.getByRole("menuitem", { name: "Add email" })).toBeVisible();
+    await expect(page.getByRole("menuitem")).toHaveText(["Settings", "Sign out"]);
+    await expect(page.getByRole("menu")).toContainText("Signed in with Discord");
     await shot(page, "account-menu-no-email", width);
-    await page.keyboard.press("Escape");
+    await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+    const settings = page.getByRole("region", { name: "Settings", exact: true });
+    const settingsNav = settings.getByRole("navigation", { name: "Settings", exact: true });
+    if (mobile) {
+      await expect(settings.getByRole("heading", { level: 1, name: "Settings", exact: true })).toBeVisible();
+      await shot(page, "settings-list", width);
+      await settingsNav.getByRole("link", { name: "My account", exact: true }).click();
+    }
+    const addEmail = settings.getByRole("button", { name: mobile ? "Email Add email" : "Add email", exact: true });
+    await expect(addEmail).toBeVisible();
+    await shot(page, "settings-account-no-email", width);
+    await addEmail.click();
+    await expect(page.getByRole("dialog", { name: "Your email" })).toBeVisible();
+    await shot(page, "settings-add-email-dialog", width);
+
     await page.goto("/?mock=seeded&fast&mockEmail=discord");
     await rail.getByRole("button", { name: "Rowan: your account" }).click();
-    await expect(page.getByRole("menuitem", { name: /^Email · / })).toBeVisible();
+    await expect(page.getByRole("menu")).toContainText("rowan@example.com");
     await shot(page, "account-menu-email", width);
-    await page.getByRole("menuitem", { name: /^Email · / }).click();
+    await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+    if (mobile) await settingsNav.getByRole("link", { name: "My account", exact: true }).click();
+    const changeEmail = settings.getByRole("button", { name: mobile ? "Email rowan@example.com" : "Change", exact: true });
+    await expect(changeEmail).toBeVisible();
+    await shot(page, "settings-account-email", width);
+    await changeEmail.click();
     await expect(dialog.getByRole("heading", { name: "Your email" })).toBeVisible();
-    await shot(page, "account-menu-email-dialog", width);
+    await shot(page, "settings-email-dialog", width);
+
+    // All sections at both sizes, including Credits' embedded content and its paywall.
+    await page.goto("/settings?mock=seeded&fast&mockCredits=1240&mockReferrals=on");
+    await expect(settingsNav.getByRole("link", { name: /^Credits and usage/ })).toBeVisible();
+    if (mobile) await shot(page, "settings-list-credits", width);
+    for (const [section, name] of [["credits", "Credits and usage"], ["notifications", "Notifications"], ["language", "Language"]]) {
+      await settingsNav.getByRole("link", { name: new RegExp(`^${name}`) }).click();
+      await expect(settings.getByRole("heading", { level: 1, name, exact: true }).first()).toBeVisible();
+      if (section === "credits") await expect(settings.getByRole("button", { name: "Buy credits" })).toBeVisible();
+      if (section === "notifications") await expect(settings.getByRole("switch", { name: "Free credit updates" })).toBeVisible();
+      await shot(page, `settings-${section}`, width);
+      if (section === "credits") {
+        await settings.getByRole("button", { name: "Buy credits" }).click();
+        await expect(page.getByRole("dialog", { name: "Get more AI" })).toBeVisible();
+        await shot(page, "settings-buy-credits", width);
+        await dialog.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(dialog).toBeHidden();
+      }
+      if (mobile) await settings.getByRole("button", { name: "Back to settings" }).click();
+    }
 
     // Before the first bot, /new has no rail: Get help is its header's ?.
     await page.goto("/?mock=empty&fast&mockEmail=none");

@@ -14,6 +14,7 @@ const mochi = async (page: Page) => {
 test("Buy credits opens two cards with a link for each product", async ({ page }) => {
   await open(page, "");
   await page.getByRole("button", { name: "Rowan: your account" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Buy credits", "Credits and usage", "Settings", "Sign out"]);
   await page.getByRole("menuitem", { name: "Buy credits", exact: true }).click();
   await expect(dialog(page).getByRole("heading", { name: "Get more AI" })).toBeVisible();
   await expect(dialog(page).getByRole("article")).toHaveCount(2);
@@ -22,6 +23,9 @@ test("Buy credits opens two cards with a link for each product", async ({ page }
   for (const [name, sku] of [["Buy 500 credits", "501"], ["Get Plus", "504"], ["1,050 credits for $9.99", "502"], ["2,650 credits for $24.99", "503"]]) {
     await expect(dialog(page).getByRole("link", { name, exact: true })).toHaveAttribute("href", `${store}/1000000000000000${sku}`);
   }
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toBeHidden();
+  await expect(page.getByRole("button", { name: "Rowan: your account" })).toBeFocused();
 });
 
 test("a refused send opens it once; after that the failed message offers it", async ({ page }) => {

@@ -13,7 +13,7 @@ import { AccountMenu } from "./account-menu";
 import { BotPicture } from "./bot-picture";
 import { CamelMark } from "./camel-mark";
 import { useGetHelp } from "./use-get-help";
-import {LanguagePicker, useI18n} from "@/i18n";
+import { useI18n } from "@/i18n";
 
 // Its code loads when it first opens.
 const PaywallDialog = lazy(() => import("./paywall-dialog").then(module => ({ default: module.PaywallDialog })));
@@ -34,9 +34,6 @@ const icon =
 export function Rail({ me, className }: { me: Me; className?: string }) {
   const { t } = useI18n();
   const bots = useBots();
-  const { trigger } = usePaywall();
-  const [opened, setOpened] = useState(false);
-  if (trigger && !opened) setOpened(true);
   const match = useMatchRoute();
   const home = !!match({ to: "/", ...onPage });
   const making = !!match({ to: "/new", ...onPage });
@@ -77,7 +74,6 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
         </RailItem>
       </div>
       <div className="flex flex-none flex-col items-center gap-2 pt-2.5 pb-3.5">
-        <LanguagePicker className="[&_span]:sr-only [&_select]:w-[60px] [&_select]:px-1" />
         {me.referrals === true || me.rewards === true ? (
           <RailItem tip="Get free credits" sub="Invite friends, share your bots" active={!!match({ to: "/free-credits", ...onPage })}>
             <Link to="/free-credits" aria-label={t("Get free credits")} className={cn(icon, "text-brand group-hover/item:bg-brand group-hover/item:text-white")}>
@@ -88,9 +84,17 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
         <GetHelp botId={onBot ? onBot.botId : null} />
         <AccountMenu me={me} />
       </div>
-      {opened ? <Suspense fallback={null}><PaywallDialog /></Suspense> : null}
+      <PaywallHost />
     </nav>
   );
+}
+
+/** The paywall, wherever Buy credits can be pressed: beside the rail, and in Settings, which covers it. Its code loads when it first opens. */
+export function PaywallHost() {
+  const { trigger } = usePaywall();
+  const [opened, setOpened] = useState(false);
+  if (trigger && !opened) setOpened(true);
+  return opened ? <Suspense fallback={null}><PaywallDialog /></Suspense> : null;
 }
 
 /** Get help: a ? that turns blurple on hover, opening the modal about the bot whose page is open (if any). */

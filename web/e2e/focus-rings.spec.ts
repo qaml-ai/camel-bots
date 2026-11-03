@@ -199,3 +199,20 @@ test("the team dashboard's tab panel and choices ring for the keyboard", async (
   await tabTo(page, page.getByRole("tabpanel"));
   await expectRing(page.getByRole("tabpanel"));
 });
+
+test("Settings' close button and notification switches ring for the keyboard", async ({ page }) => {
+  await page.goto("/settings/notifications?mock=seeded&fast");
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const close = settings.getByRole("button", { name: "Close settings" });
+  await tabTo(page, close);
+  await expectRing(close);
+  const notices = settings.getByRole("switch", { name: "Tell me when a bot has a problem" });
+  await tabTo(page, notices);
+  await expectRing(notices);
+  // A mouse click must not leave a keyboard ring after the save.
+  await notices.blur();
+  await notices.click();
+  await expect(notices).not.toBeChecked();
+  await expect(notices).toBeEnabled();
+  await expect(notices).toHaveCSS("outline-style", "none");
+});

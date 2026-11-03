@@ -140,9 +140,11 @@ test("with no email: state B still sends, the reply comes in the camel-builder c
   await expect(modal.getByText("We'll reply to pat@example.com")).toBeVisible();
   await modal.getByRole("button", { name: "Done" }).click();
   await expect(modal).toBeHidden();
-  // The account menu has it now.
+  // The account label and My account share the address confirmed in Get help.
   await rail(page).getByRole("button", { name: "Rowan: your account" }).click();
-  await expect(page.getByRole("menuitem", { name: "Email · pat@example.com" })).toBeVisible();
+  await expect(page.getByRole("menu")).toContainText("pat@example.com");
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Your Discord account" })).toContainText("pat@example.com");
 });
 
 test("state C: add an email right in the modal, with a wrong code, then the code pasted, and the draft untouched", async ({ page }) => {
@@ -349,15 +351,15 @@ test("before the first bot there's no rail: /new has its own quiet Get help, whi
   await expect(helpButton(page)).toBeVisible();
 });
 
-test("the account menu's email: Add email or Email · address, opening Your email", async ({ page }) => {
-  await page.goto("/?mock=seeded&fast&mockEmail=none");
-  const avatar = rail(page).getByRole("button", { name: "Rowan: your account" });
-  await avatar.click();
-  const menu = page.getByRole("menu");
-  // Between who you are and the offline alert.
-  expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Add email", "Get help in our Discord", "Sign out", "Privacy", "Terms"]);
-  await expect(menu.getByRole("menuitemcheckbox", { name: /Tell me when a bot has a problem/ })).toContainText("A DM from camelBot");
-  await menu.getByRole("menuitem", { name: "Add email" }).click();
+test("My account's Add email opens Your email and updates the account and notification hint", async ({ page }) => {
+  await page.goto("/settings/account?mock=seeded&fast&mockEmail=none");
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const sidebar = settings.getByRole("navigation", { name: "Settings", exact: true });
+  await sidebar.getByRole("link", { name: "Notifications", exact: true }).click();
+  await expect(settings.getByRole("switch", { name: "Tell me when a bot has a problem" })).toHaveAccessibleDescription("A DM from camelBot.");
+  await sidebar.getByRole("link", { name: "My account", exact: true }).click();
+  await expect(settings.getByText("No email yet", { exact: true })).toBeVisible();
+  await settings.getByRole("button", { name: "Add email", exact: true }).click();
   const yours = page.getByRole("dialog", { name: "Your email" });
   await expect(yours).toContainText("Help replies and bot alerts go to this address.");
   await expect(yours.getByRole("textbox", { name: "Email address" })).toBeFocused();
@@ -369,21 +371,29 @@ test("the account menu's email: Add email or Email · address, opening Your emai
   await yours.getByRole("button", { name: "Done" }).click();
   await expect(yours).toBeHidden();
 
-  await avatar.click();
-  await expect(menu.getByRole("menuitem", { name: "Email · pat@example.com" })).toBeVisible();
-  await expect(menu.getByRole("menuitemcheckbox", { name: /Tell me when a bot has a problem/ })).toContainText("A DM from camelBot, and an email to pat@example.com");
+  await expect(settings.getByRole("button", { name: "Change", exact: true })).toBeFocused();
+  await expect(settings.getByRole("region", { name: "Your Discord account" })).toContainText("pat@example.com");
+  await sidebar.getByRole("link", { name: "Notifications", exact: true }).click();
+  await expect(settings.getByRole("switch", { name: "Tell me when a bot has a problem" })).toHaveAccessibleDescription("A DM from camelBot, and an email to pat@example.com.");
+});
 
+test("My account's Change opens the Discord email, and Escape returns focus to Change", async ({ page }) => {
   // Discord's: Change, from the dialog.
-  await page.goto("/?mock=seeded&fast&mockEmail=discord");
-  await avatar.click();
-  await menu.getByRole("menuitem", { name: "Email · rowan@example.com" }).click();
+  await page.goto("/settings/account?mock=seeded&fast&mockEmail=discord");
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const change = settings.getByRole("button", { name: "Change", exact: true });
+  await expect(settings.getByRole("region", { name: "Your Discord account" })).toContainText("rowan@example.com");
+  await change.click();
+  const yours = page.getByRole("dialog", { name: "Your email" });
   await expect(yours.getByText("We'll reply to rowan@example.com")).toBeVisible();
   await expect(yours.getByText("From your Discord account")).toBeVisible();
   await yours.getByRole("button", { name: "Change email" }).click();
   await expect(yours.getByRole("textbox", { name: "Email address" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(yours).toBeHidden();
-  await expect(avatar).toBeFocused();
+  // Escape belongs to the dialog: Settings stays open underneath it.
+  await expect(settings).toBeVisible();
+  await expect(change).toBeFocused();
 });
 
 test("a reply from the team about a help request says so in the chat", async ({ page }) => {

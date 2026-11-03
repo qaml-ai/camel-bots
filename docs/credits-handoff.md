@@ -80,7 +80,7 @@ creator limits.
 
 ## Credit log: the Credits page (built 2026-11-03)
 
-`/credits` in the web app (account menu, "Credits and usage"; `GET /api/credits`, `src/app/credit-ledger.ts`,
+Settings, Credits in the web app (`/settings/credits`, and `/credits` goes there; account menu, "Credits and usage"; `GET /api/credits`, `src/app/credit-ledger.ts`,
 `web/src/pages/credits.tsx`). Everything is read from camelRun each time; camel-bots keeps no second ledger:
 
 - **Balance and lots**: camelRun's `balance`, and its `lots` once camelRun has them (soonest-expiring first: "940 plan
