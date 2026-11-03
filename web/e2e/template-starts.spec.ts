@@ -19,6 +19,6 @@ for (const width of [1440, 390]) test.describe(`template start at ${width}px`, (
     await expect(title).toHaveCount(1);
     const message = page.getByRole("article").filter({ hasText: /@\w+ Cheer every natural 20/ });
     await expect(message.first()).toBeVisible();
-    await expect(page.getByRole("log")).not.toContainText("<template-start>");
+    await expect(page.getByRole("log", { name: "Messages with camel-builder" })).not.toContainText("<template-start>");
   });
 });
