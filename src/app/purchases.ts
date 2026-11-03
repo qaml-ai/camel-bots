@@ -33,6 +33,7 @@ import { clip, opsEvent } from "../ops/events.ts";
 import { TEAM_SQL } from "../ops/queries.ts";
 import type { EndUser } from "@camelai/run";
 import type { EndUserCredits } from "./credits.ts";
+import { CamelRunError } from "./camelrun.ts";
 import { CREDIT_MICRO_USD, CREDIT_PRODUCTS, PRODUCT_CREDITS, creditsOf, microOfCredits, signedCreditsOf, type CreditProduct, type CreditSkus, type PaidCredits, type Wallet } from "./credit-skus.ts";
 
 /** Discord's entitlement, the fields read here. Type 4 is an Application Test Mode purchase. */
@@ -618,18 +619,30 @@ export class Purchases implements PaidCredits {
 
   /**
    * Take `credits` from a person's balance, once per key (key as given; the same key again answers true and takes
-   * nothing more). It is a camelRun refund, the one entry camelRun refuses whole when the balance less what calls in
-   * flight hold is short (409 INSUFFICIENT_BALANCE): then false, nothing taken and nothing recorded, so the same key may
-   * be tried again later (once they have the credits). An adjustment checks no balance and could take it below zero.
+   * nothing more). It is a camelRun spend, refused whole when the balance less what calls in flight hold is short (409
+   * INSUFFICIENT_BALANCE): then false, nothing taken and nothing recorded, so the same key may be tried again later (once
+   * they have the credits). Spends before 2026-11-03 were posted as refunds (credit_spends.posted_as): such a key again
+   * is camelRun's IDEMPOTENCY_CONFLICT, and was taken already.
    */
   async spend(owner: string, credits: number, key: string, reference: string): Promise<boolean> {
     if (!Number.isInteger(credits) || credits <= 0) throw new Error(`A spend is a whole number of credits above 0, not ${credits}`);
-    const posted = await this.options.credits.refund(owner, { amount: microOfCredits(credits), key, reference, metadata: { spend: true } });
+    let posted: Awaited<ReturnType<EndUserCredits["spend"]>>;
+    try {
+      posted = await this.options.credits.spend(owner, { amount: microOfCredits(credits), key, reference, metadata: { spend: true } });
+    } catch (error) {
+      if (!(error instanceof CamelRunError) || error.status !== 409 || error.code !== "IDEMPOTENCY_CONFLICT") throw error;
+      // Posted as a refund before spends, with these credits: taken already. Any other conflict is the key used for
+      // another entry (other words), refused.
+      const { rows: [before] } = await this.options.db.query("select credits from credit_spends where key = $1 and owner = $2 and posted_as = 'refund'", [key, owner]);
+      if (!before || before.credits !== credits) throw error;
+      console.log(JSON.stringify({ type: "credit_spend_posted_as_refund", owner, credits, key }));
+      posted = { entry: null as never, replayed: true };
+    }
     if (!("entry" in posted)) {
       console.log(JSON.stringify({ type: "credit_spend_refused", owner, credits, key, available: creditsOf(posted.refundable) }));
       return false;
     }
-    await this.options.db.query("insert into credit_spends (key, owner, credits, reference) values ($1, $2, $3, $4) on conflict (key) do nothing", [key, owner, credits, reference]);
+    await this.options.db.query("insert into credit_spends (key, owner, credits, reference, posted_as) values ($1, $2, $3, $4, 'spend') on conflict (key) do nothing", [key, owner, credits, reference]);
     if (!posted.replayed) console.log(JSON.stringify({ type: "credit_spent", owner, credits, key }));
     return true;
   }

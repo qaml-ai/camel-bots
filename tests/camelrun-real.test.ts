@@ -21,6 +21,7 @@ import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { CamelRunAi } from "../src/app/ai.ts";
 import { EndUserCredits } from "../src/app/credits.ts";
+import { migrate } from "../src/db.ts";
 import { Agents } from "@camelai/run";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { runSmoke } from "../src/ops/smoke.ts";
@@ -229,3 +230,21 @@ test("a node runs a bot's agent turn, its tool and ctx.ai through camelRun's rea
     throw error;
   }
 });
+
+test("a spend against camelRun's real server: credits taken as a spend (not a refund), refused whole when short", { skip, timeout: 120_000 }, async () => {
+  const model = await fakeModel();
+  const camelRun = await camelRunServer(model.url, "http://127.0.0.1:9");
+  const { pool } = await testDatabase();
+  const db = pool();
+  after(async () => { await Promise.all([camelRun.close(), model.close()]); });
+  await migrate(db);
+  const credits = new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: TOKEN }, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 1, paid: true });
+  await credits.configure();
+  await credits.grant("ana", { amount: 5_000_000, key: "contract-pack" });
+  const spent = await credits.spend("ana", { amount: 1_000_000, key: "made-with:b1:2026-11", reference: "No Made with camelAI on b1 for 30 days" });
+  assert.ok("entry" in spent && (spent.entry.kind as string) === "spend" && spent.entry.amount === -1_000_000, JSON.stringify(spent));
+  assert.equal(((await credits.spend("ana", { amount: 1_000_000, key: "made-with:b1:2026-11", reference: "No Made with camelAI on b1 for 30 days" })) as { replayed: boolean }).replayed, true);
+  assert.deepEqual(await credits.spend("ana", { amount: 9_000_000, key: "made-with:b2:2026-11", reference: "x" }), { refundable: 4_000_000 });
+  assert.equal((await credits.get("ana")).balance, 4_000_000);
+});
+

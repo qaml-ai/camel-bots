@@ -31,7 +31,7 @@ import { creatorActiveSql, dailyAllowanceSql } from "./creator-sql.ts";
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import { AgentError, Agents, endUserCredit, type EndUser, type EndUserEntryInput, type EndUserLedgerEntry, type EndUsers } from "@camelai/run";
-import { CamelRun, type CamelRunConfig } from "./camelrun.ts";
+import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 import { HEAL_BUCKET, HEAL_LIMITS } from "../ops/heal-verdict.ts";
 import { CREDIT_MARKUP_BPS } from "./credit-skus.ts";
@@ -111,6 +111,9 @@ export interface CreditsOptions {
   /** Leave creator overrides alone outside the rollout, including at startup. */
   creatorCovered?: (owner: string) => boolean;
 }
+
+/** An entry of ours, with `description`: our words for it in the person's credit history (camelRun takes it; untyped in SDK 0.22.1). */
+export type EntryInput = EndUserEntryInput & { description?: string };
 
 /** A ledger entry posted: the first time, or its key's first entry again (`replayed`). */
 export interface Posted { entry: EndUserLedgerEntry; replayed: boolean }
@@ -216,6 +219,22 @@ export class EndUserCredits {
     const posted = await this.endUsers.adjust(owner, input);
     if (input.amount > 0) await creditResumed(this.options.db, owner);
     return posted;
+  }
+
+  /**
+   * Take credits for something camelBots sells other than AI (a month without "Made with camelAI"), once per key: a
+   * camelRun `spend`, at most the balance calls in flight don't hold. Short of that it takes nothing and answers what it
+   * may take now (`refundable`, as a refund's).
+   */
+  async spend(owner: string, input: EntryInput): Promise<Posted | { refundable: number }> {
+    try {
+      return await this.camelRun.endUserEntry(owner, { kind: "spend", ...input });
+    } catch (error) {
+      if (!(error instanceof CamelRunError) || error.status !== 409 || error.code !== "INSUFFICIENT_BALANCE") throw error;
+      if (error.available !== undefined) return { refundable: Math.max(0, error.available) };
+      const user = await this.endUsers.get(owner);
+      return { refundable: Math.max(0, user.balance - user.held) };
+    }
   }
 
   /**

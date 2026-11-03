@@ -301,6 +301,14 @@ test("a spend: taken once per key, refused whole when the balance is short, reco
   const { rows } = await db.query("select key, credits from credit_spends where owner = $1", [user]);
   assert.deepEqual(rows, [{ key: "made-with:bot1:2026-10-28", credits: 100 }]);
   await assert.rejects(purchases.spend(user, 0.5, "made-with:bot3:2026-10-28", "x"), /whole number/);
+  // camelRun's ledger says what it was: a spend, not a refund.
+  assert.deepEqual(ledger(user).filter(entry => entry.key === "made-with:bot1:2026-10-28").map(entry => [entry.kind, entry.amount]), [["spend", -1_000_000]]);
+  // A spend posted as a refund before spends: its key again (a renewal retried) is camelRun's conflict, and taken already.
+  await credits.refund(user, { amount: 1_000_000, key: "made-with:bot4:2026-10-01", reference: "No Made with camelAI on bot4 for 30 days", metadata: { spend: true } });
+  await db.query("insert into credit_spends (key, owner, credits, reference) values ('made-with:bot4:2026-10-01', $1, 100, 'No Made with camelAI on bot4 for 30 days')", [user]);
+  assert.equal(balance(user), 300);
+  assert.equal(await purchases.spend(user, 100, "made-with:bot4:2026-10-01", "No Made with camelAI on bot4 for 30 days"), true);
+  assert.equal(balance(user), 300, "not taken twice");
 });
 
 test("a plan month bought later in a day: what was spent that day before it (from packs, an earlier month) isn't taken from the new month", async () => {

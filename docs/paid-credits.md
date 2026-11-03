@@ -88,6 +88,9 @@ guild). Grants are idempotent by key in camelRun, so every path below may run an
   adjustment (key `discord-refund-debt:<entitlement>`; camelRun checks no balance for an adjustment), so the balance
   goes below zero and the person's next purchase repays it first. Until then nothing paid can be spent. Discord
   refunds packs never and the plan within 5 days of buying it.
+- **Spends** ("Made with camelAI" off, 100 credits a month): a camelRun `spend` entry (POST /v1/end-users/{id}/entries,
+  through camel-bots' camelRun client until the SDK has it). Before 2026-11-03 they were posted as refunds
+  (`credit_spends.posted_as`); such a key again is camelRun's IDEMPOTENCY_CONFLICT, and taken already.
 - **Missed events**: a reconciler on the purchases lease lists our SKUs' entitlements every 5 minutes
   (`GET /applications/{app}/entitlements?sku_ids=…&exclude_deleted=false&after=…`: packs from an id for 31 days ago,
   plans from `after=0`; always with `after`, which lists the oldest first, a page of 100 at a time: without it Discord

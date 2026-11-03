@@ -156,10 +156,12 @@ export function promptRefusal(body: any): { status: number; code: string; error:
 export interface FakeEndUser {
   id: string; balance: number; allowances: Record<string, number>; dailyLimit: number | null;
   spent: Record<string, number>; held: Record<string, number>; ledger: Array<Record<string, any>>;
+  /** Lots that expire (camelRun's end_user_lots): a grant with expiresAt, or one marked (POST .../lots); the rest of the balance never expires. */
+  lots: Array<{ key: string; amount: number; remaining: number; expiresAt: number; createdAt: number }>;
   /** By UTC day: what each bucket spent (free, raw; paid, charged) and what the tenant's entries moved. */
   days: Map<string, FakeEndUserDay>;
 }
-export interface FakeEndUserDay { buckets: Map<string, { freeRaw: number; paidCharged: number; writtenOff: number }>; granted: number; refunded: number; adjusted: number; entries: number }
+export interface FakeEndUserDay { buckets: Map<string, { freeRaw: number; paidCharged: number; writtenOff: number }>; granted: number; refunded: number; adjusted: number; spent?: number; expired?: number; entries: number }
 
 export type FakeCamelRun = Awaited<ReturnType<typeof fakeCamelRun>>;
 
@@ -218,8 +220,42 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
   const endUser = (id: string): FakeEndUser => {
     let user = credits.users.get(id);
-    if (!user) credits.users.set(id, user = { id, balance: 0, allowances: {}, dailyLimit: null, spent: {}, held: {}, ledger: [], days: new Map() });
+    if (!user) credits.users.set(id, user = { id, balance: 0, allowances: {}, dailyLimit: null, spent: {}, held: {}, ledger: [], days: new Map(), lots: [] });
+    expireLots(user);
     return user;
+  };
+  /**
+   * camelRun's lots (src/end-user-credits.ts moveLots, checked against the real server by tests/camelrun-real.test.ts):
+   * a credit with expiresAt is a lot of what it leaves above zero; a debit takes the named lot first, then a refund what
+   * never expires before the lots, any other debit the soonest expiring lot first; the rest is the balance's.
+   */
+  const moveLots = (user: FakeEndUser, kind: string, moved: number, before: number, options: { key?: string; expiresAt?: number; lot?: string } = {}) => {
+    if (moved > 0) {
+      if (options.expiresAt !== undefined) user.lots.push({ key: options.key!, amount: moved, remaining: Math.min(moved, Math.max(0, before + moved)), expiresAt: options.expiresAt, createdAt: Date.now() });
+      return;
+    }
+    const live = user.lots.filter(lot => lot.remaining > 0).sort((a, b) => a.expiresAt - b.expiresAt);
+    let owed = -moved;
+    const rest = Math.max(0, before - live.reduce((sum, lot) => sum + lot.remaining, 0));
+    const take = (lot: { remaining: number }) => { const taken = Math.min(owed, lot.remaining); lot.remaining -= taken; owed -= taken; };
+    const named = options.lot === undefined ? undefined : live.find(lot => lot.key === options.lot);
+    if (named) take(named);
+    if (kind === "refund") owed -= Math.min(owed, rest);
+    for (const lot of live) if (owed > 0) take(lot);
+  };
+  /** Lots past their time: their unspent part leaves the balance as an `expiry` entry (the fake holds no calls in flight). */
+  const expireLots = (user: FakeEndUser, now = Date.now()) => {
+    for (const lot of user.lots) {
+      if (lot.remaining <= 0 || lot.expiresAt > now) continue;
+      const lost = Math.min(lot.remaining, Math.max(0, user.balance));
+      lot.remaining = 0;
+      if (lost <= 0) continue;
+      user.balance -= lost;
+      user.ledger.unshift({ id: user.ledger.length + 1, kind: "expiry", amount: -lost, raw: 0, allowance: 0, writtenOff: 0, bucket: null, key: `expiry:${lot.key}`, reference: lot.key, description: null, metadata: { lot: lot.key, expiresAt: lot.expiresAt, amount: lot.amount }, balanceAfter: user.balance, createdAt: now });
+      const day = dayOf(user, now);
+      day.expired = (day.expired ?? 0) + lost;
+      day.entries++;
+    }
   };
   /** A person's UTC day (today unless `at` says otherwise), made when first touched. */
   const dayOf = (user: FakeEndUser, at = Date.now()) => {
@@ -241,8 +277,13 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const allowanceSpent = Math.min(allowance, user.spent[bucket] ?? 0);
     return { bucket, allowance, allowanceSpent, paidSpent: Math.max(0, (user.spent[bucket] ?? 0) - allowance), held: user.held[bucket] ?? 0, allowanceLeft: Math.max(0, allowance - (user.spent[bucket] ?? 0) - (user.held[bucket] ?? 0)) };
   };
+  const lotsView = (user: FakeEndUser) => {
+    const live = user.lots.filter(lot => lot.remaining > 0).sort((a, b) => a.expiresAt - b.expiresAt);
+    const rest = user.balance - live.reduce((sum, lot) => sum + lot.remaining, 0);
+    return [...live.map(lot => ({ ...lot })), ...rest > 0 ? [{ key: null, amount: rest, remaining: rest, expiresAt: null, createdAt: null }] : []];
+  };
   const endUserView = (user: FakeEndUser, buckets: string[]) => ({
-    id: user.id, enabled: credits.settings.enabled, balance: user.balance, held: 0, available: Math.max(0, user.balance), dailyLimit: user.dailyLimit ?? credits.settings.dailyLimit,
+    id: user.id, enabled: credits.settings.enabled, balance: user.balance, held: 0, available: Math.max(0, user.balance), dailyLimit: user.dailyLimit ?? credits.settings.dailyLimit, lots: lotsView(user),
     markupBps: credits.settings.markupBps, overrides: { allowances: user.allowances, dailyLimit: user.dailyLimit },
     today: { day: new Date().toISOString().slice(0, 10), paidSpent: [...(user.days.get(new Date().toISOString().slice(0, 10))?.buckets.values() ?? [])].reduce((sum, spent) => sum + spent.paidCharged, 0), buckets: buckets.map(bucket => bucketDay(user, bucket)) },
   });
@@ -265,6 +306,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const covered = Math.min(before, micro);
     // Paid spend at the tenant's markup.
     const paid = Math.round((micro - covered) * (10_000 + credits.settings.markupBps) / 10_000);
+    moveLots(user, "usage", -paid, user.balance);
     user.balance -= paid;
     const day = dayOf(user, at).buckets;
     const spentDay = day.get(bucket) ?? { freeRaw: 0, paidCharged: 0, writtenOff: 0 };
@@ -405,11 +447,12 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const entryPath = /^\/v1\/end-users\/([^/]+)\/entries$/.exec(path);
     if (entryPath && method === "POST") {
       const id = decodeURIComponent(entryPath[1]!);
-      const { kind, amount, key, reference, metadata } = body ?? {};
-      if (!["grant", "refund", "adjustment"].includes(kind)) refuse(400, "invalid_request", "kind must be one of grant, refund, adjustment");
+      const { kind, amount, key, reference, metadata, description, expiresAt, lot } = body ?? {};
+      if (!["grant", "refund", "adjustment", "spend"].includes(kind)) refuse(400, "invalid_request", "kind must be one of grant, refund, adjustment, spend");
+      if (expiresAt !== undefined && (kind !== "grant" || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now())) refuse(400, "invalid_request", "expiresAt is a grant's: epoch milliseconds, later than now");
       if (!Number.isSafeInteger(amount) || amount === 0 || (kind !== "adjustment" && amount < 1)) refuse(400, "invalid_request", "amount must be a whole number of micro-USD (above 0 but for an adjustment), not 0");
       if (typeof key !== "string" || !key.trim() || key.length > 255) refuse(400, "invalid_request", "key is the entry's idempotency key: a string of 1-255 characters");
-      const moved = kind === "refund" ? -amount : amount;
+      const moved = kind === "refund" || kind === "spend" ? -amount : amount;
       const existing = entries.get(key);
       if (existing) {
         if (existing.endUser !== id || existing.kind !== kind || existing.moved !== moved || existing.reference !== reference) refuse(409, "IDEMPOTENCY_CONFLICT", "This key was used for another entry");
@@ -418,17 +461,31 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       const user = endUser(id);
       // A refund returns credit the user has: at most their balance (the fake holds no paid credit for calls in flight).
       const refundable = Math.max(0, user.balance);
-      if (kind === "refund" && amount > refundable) return [409, { error: "A refund may return at most the balance not held by calls in flight", code: "INSUFFICIENT_BALANCE", refundable }];
+      if ((kind === "refund" || kind === "spend") && amount > refundable) return [409, { error: `A ${kind} may take at most the balance not held by calls in flight`, code: "INSUFFICIENT_BALANCE", refundable, available: refundable }];
+      moveLots(user, kind, moved, user.balance, { key, ...(expiresAt !== undefined ? { expiresAt } : {}), ...(typeof lot === "string" ? { lot } : {}) });
       user.balance += moved;
-      const entry = { id: user.ledger.length + 1, kind, amount: moved, raw: 0, allowance: 0, writtenOff: 0, bucket: null, key, reference: reference ?? null, metadata: metadata ?? {}, balanceAfter: user.balance, createdAt: Date.now() };
+      const entry = { id: user.ledger.length + 1, kind, amount: moved, raw: 0, allowance: 0, writtenOff: 0, bucket: null, key, reference: reference ?? null, description: description ?? null, metadata: metadata ?? {}, balanceAfter: user.balance, createdAt: Date.now() };
       user.ledger.unshift(entry);
       entries.set(key, { endUser: id, kind, moved, reference, entry });
       const day = dayOf(user);
       if (kind === "grant") day.granted += amount;
       else if (kind === "refund") day.refunded += amount;
+      else if (kind === "spend") day.spent = (day.spent ?? 0) + amount;
       else day.adjusted += amount;
       day.entries++;
       return [200, { entry, replayed: false }];
+    }
+    const lotPath = /^\/v1\/end-users\/([^/]+)\/lots$/.exec(path);
+    if (lotPath && method === "POST") {
+      const user = endUser(decodeURIComponent(lotPath[1]!));
+      const { key, amount, expiresAt } = body ?? {};
+      const existing = user.lots.find(entry => entry.key === key);
+      if (existing) return [200, { lot: { ...existing }, replayed: true }];
+      const free = Math.max(0, user.balance - user.lots.reduce((sum, entry) => sum + entry.remaining, 0));
+      if (amount > free) return [409, { error: "A lot may be at most the balance no lot holds", code: "INSUFFICIENT_BALANCE", available: free }];
+      const made = { key, amount, remaining: amount, expiresAt, createdAt: Date.now() };
+      user.lots.push(made);
+      return [201, { lot: { ...made }, replayed: false }];
     }
     const daysPath = /^\/v1\/end-users\/([^/]+)\/days$/.exec(path);
     if (daysPath && method === "GET") {
@@ -439,7 +496,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       const found = [...user.days.entries()].filter(([day]) => day >= from && day < to).sort(([a], [b]) => (a < b ? 1 : -1)).map(([day, record]) => {
         const buckets = [...record.buckets.entries()].filter(([, spent]) => spent.freeRaw || spent.paidCharged || spent.writtenOff).map(([bucket, spent]) => ({ bucket, ...spent }));
         const total = (field: "freeRaw" | "paidCharged" | "writtenOff") => buckets.reduce((sum, bucket) => sum + bucket[field], 0);
-        return { day, freeRaw: total("freeRaw"), paidCharged: total("paidCharged"), writtenOff: total("writtenOff"), granted: record.granted, refunded: record.refunded, adjusted: record.adjusted, entries: record.entries, buckets };
+        return { day, freeRaw: total("freeRaw"), paidCharged: total("paidCharged"), writtenOff: total("writtenOff"), granted: record.granted, refunded: record.refunded, adjusted: record.adjusted, spent: record.spent ?? 0, expired: record.expired ?? 0, entries: record.entries, buckets };
       });
       const page = found.slice(0, limit);
       return [200, { days: page, ...(found.length > limit ? { next: page.at(-1)!.day } : {}) }];
