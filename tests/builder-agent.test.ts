@@ -271,7 +271,9 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
 
   // Open one: its draft (made now, from its saved code) at /bot, the workspace kept.
   const opened = (await tool("open_bot", { bot: "@counter-bot" })).value;
-  assert.deepEqual(opened, { bot: { id: counter.id, name: "counter-bot" }, files: ["bot.ts"], notes: null, status: "draft", app: null });
+  // testServer: a bot in no server, so the made-up one (docs/test-server-copy.md).
+  assert.deepEqual(opened, { bot: { id: counter.id, name: "counter-bot" }, files: ["bot.ts"], notes: null, status: "draft", app: null,
+    testServer: { madeUp: true, next: "A bot for one server: pick_test_server once, before writing code." } });
   const hook = await call(ana, "POST", `/api/bots/${counter.id}/webhooks`, { name: "github" });
   assert.equal(hook.status, 200);
   assert.deepEqual((await tool("open_bot", { bot: counter.id })).value.webhooks, [hook.body]);
