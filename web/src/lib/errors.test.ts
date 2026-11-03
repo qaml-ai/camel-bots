@@ -22,6 +22,9 @@ it("turns every server code into words people can act on", () => {
   expect(errorText(new TypeError("Failed to fetch"))).toMatch(/couldn't reach/);
   // The platform's limit of agent setups: the server's words (ours, not the code's), not "something went wrong".
   expect(errorText(new ApiError(503, "agent_limit", "camel bots can't set up this bot's agents right now"))).toBe("camel bots can't set up this bot's agents right now");
+  // A server the test channel copies, picked before the bot's app is in it: its name stays, the rest is ours.
+  expect(errorText(new ApiError(409, "not_added", "The bot's Discord app isn't in Study Hall yet. Add it there first."))).toBe("The bot's Discord app isn't in Study Hall yet. Add it there first.");
+  expect(errorText(new ApiError(409, "not_added", "camelBot isn't in Study Hall yet"))).toBe("camelBot isn't in Study Hall yet");
   // Why a server's channels didn't load.
   expect(errorText(new ApiError(409, "app_not_installed", "camel bots is not in that server anymore: install it again"))).toMatch(/isn't in that server anymore/);
   expect(errorText(new ApiError(429, "rate_limited", "Discord is rate limiting this; try again in 5 s"))).toBe("Discord asked us to slow down. Try again in 5 s.");

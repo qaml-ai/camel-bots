@@ -16,7 +16,9 @@ import type { Roblox } from "./roblox.ts";
 import type { Erlc } from "./erlc.ts";
 import { robloxHost } from "./roblox-host.ts";
 import type { RobloxLinks } from "./roblox-links.ts";
-import { PREVIEW_ROLES, RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
+import { PREVIEW_ROLES, RecordingDiscordHost, copyNames, previewMessages, type PreviewAction } from "./preview.ts";
+import type { CopySource, ServerCopies, ServerCopy } from "./server-copy.ts";
+import { botPermissions, grantUrl } from "../discord/install.ts";
 import { PreviewServer } from "./preview-server.ts";
 import { previewLayout, previewSent } from "./preview-runs.ts";
 import { PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE } from "../api/bots.ts";
@@ -122,6 +124,7 @@ export function moderationWaitAllowed(waiting: number, background: number): numb
 class OwnerAway extends Error {}
 
 export interface DispatcherOptions {
+  copies?: ServerCopies;
   node: string;
   db: pg.Pool;
   store: BotStore;
@@ -232,6 +235,8 @@ export type Dispatched = { ran: false; reason: string; retry?: boolean; skipped?
  */
 export interface PreviewRequest {
   bot: string; owner?: string; store: string; script: string; manifest: BotManifest; event: BotEvent;
+  /** The copy already read for this event, also sent when another node runs it. */
+  copied?: { source: CopySource; copy: ServerCopy | null };
   /** Which test data and code, and who ran it: what a turn its agent.send starts carries (src/app/agents.ts). */
   preview?: { generation: number; code: "saved" | "draft"; actor: "person" | "builder" };
 }
@@ -923,16 +928,22 @@ export class Dispatcher {
     const { store, outbound, ai } = this.options;
     const { bot, event } = request;
     const database = await store.open(request.store);
-    const labels = { [PREVIEW_CHANNELS.try]: "#try", [PREVIEW_CHANNELS.general]: "#general", [PREVIEW_VOICE.lounge]: "voice channel Lounge", [PREVIEW_VOICE.games]: "voice channel Games", ...Object.fromEntries(Object.values(PREVIEW_PEOPLE).map(person => [person.id, person.name])) };
+    const copied = request.copied ?? (request.owner && this.options.copies ? await this.options.copies.read(request.owner, bot).catch(() => null) : null);
+    const copy = copied?.copy && (event.guild == null || event.guild === copied.copy.guild) ? copied.copy : null;
+    const copiedVoice = copy?.channels.filter(channel => channel.type === "voice" || channel.type === "stage") ?? [];
+    const labels = { [PREVIEW_CHANNELS.try]: "#try", ...(!copy || event.channel === PREVIEW_CHANNELS.general ? { [PREVIEW_CHANNELS.general]: "#general" } : {}), [PREVIEW_VOICE.lounge]: "voice channel Lounge", [PREVIEW_VOICE.games]: "voice channel Games", ...Object.fromEntries(copiedVoice.map(channel => [channel.id, `${channel.type} channel ${channel.name}`])), ...Object.fromEntries(Object.values(PREVIEW_PEOPLE).map(person => [person.id, person.name])) };
     const { directory } = this.options.discord;
     const previewLogs: EventOutcome["logs"] = [];
+    if (copied?.source.kind === "made-up" && copied.source.problem) {
+      previewLogs.push({ level: "warn", message: `camel: ${copied.source.problem}, so this test used the made-up server.`, at: Date.now() });
+    }
     // What earlier runs of its test data made of the test server (#225), and where this run's changes go.
     const generation = request.preview?.generation;
     const kept = new PreviewServer(this.options.db);
-    const server = generation !== undefined ? { state: await kept.read(bot, generation, PREVIEW_ROLES), writes: kept.writes(bot, generation) } : undefined;
-    // The test server's voice channels (Lounge, Games), and those the bot made; and the call it is in, as live: a
+    const server = generation !== undefined ? { state: await kept.read(bot, generation, copy ? copy.roles : PREVIEW_ROLES), writes: kept.writes(bot, generation) } : undefined;
+    // The copy's voice channels, Lounge, Games, and those the bot made; and the call it is in, as live: a
     // speech event's, else the one an earlier run since the last reset joined.
-    const voiceChannels = [...Object.values(PREVIEW_VOICE) as string[], ...(server?.state.channels ?? []).filter(made => made.type === "voice").map(made => made.id)];
+    const voiceChannels = [...Object.values(PREVIEW_VOICE) as string[], ...copiedVoice.map(channel => channel.id), ...(server?.state.channels ?? []).filter(made => made.type === "voice").map(made => made.id)];
     let inVoice: string | null = event.kind === "speech" ? event.channel : await this.previewCall(bot, voiceChannels);
     // Audio a preview "plays": described, and kept for ctx.voice.audio within the run.
     const previewTracks: Array<{ id: string; title: string | null }> = [];
@@ -949,6 +960,7 @@ export class Dispatcher {
     const discord = new RecordingDiscordHost(event, {
       ...(profile && !profile.app ? { dmLine: nameLine(profile, reads) } : {}), ...(profile?.app ? { ownApp: true } : {}),
       ...(server ? { server } : {}),
+      ...(copy ? { copy, grant: grantUrl(profile?.app ?? this.options.discord.applicationId, copy.guild, botPermissions(request.manifest)) } : {}),
       warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
       manifest: request.manifest, labels, people: Object.values(PREVIEW_PEOPLE), ...(request.owner ? { owner: request.owner } : {}), history: (channel, options) => this.previewHistory(bot, channel, options),
       // A bot that hears every channel of a server may use any of its channels: one of them, as far as the preview knows.
@@ -1002,9 +1014,10 @@ export class Dispatcher {
           // "Join me": in the test server everyone is in Lounge, where its speech events are.
           const channel = asked ?? PREVIEW_VOICE.lounge;
           if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
-          // As live: only a voice channel (the test server's are Lounge and Games).
+          // As live: only a voice channel.
           if (!voiceChannels.includes(channel)) {
             const label = (labels as Record<string, string>)[channel];
+            if (copy) throw new HostError(`channel ${channel}${label ? ` (${label})` : ""} isn't a voice channel in the test server: use a copied voice or stage channel, Lounge or Games`);
             throw new HostError(label ? `channel ${channel} (${label}) isn't a voice channel: ctx.voice.join takes a voice channel's id (the test server's are Lounge and Games)`
               : `channel ${channel} isn't a voice channel in the test server: its voice channels are Lounge (${PREVIEW_VOICE.lounge}) and Games (${PREVIEW_VOICE.games})`);
           }
@@ -1015,7 +1028,7 @@ export class Dispatcher {
           discord.voiceNote(talks
             ? `Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to talk${how ? ` (${how})` : ""}; live, a realtime voice model talks with the people there as the bot, asking its first agent for anything beyond talk, and camel posts in its chat that it is listening. Nothing is heard in a typed preview: start a live voice test to talk with it`
             : `Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to listen, muted${how ? ` (${how})` : ""}; live, camel posts in its chat that it is transcribing. Nothing is heard in a preview: try a speech event`, channel);
-          return { channel, guild: PREVIEW_GUILD };
+          return { channel, guild: copy?.guild ?? PREVIEW_GUILD };
         },
         channelOf: async () => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
@@ -1023,7 +1036,7 @@ export class Dispatcher {
         },
         list: async () => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
-          return inVoice ? [{ guild: PREVIEW_GUILD, channel: inVoice, speaks: request.manifest.speak === true, since: Date.now() }] : [];
+          return inVoice ? [{ guild: copy?.guild ?? PREVIEW_GUILD, channel: inVoice, speaks: request.manifest.speak === true, since: Date.now() }] : [];
         },
         leave: async () => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
@@ -1046,7 +1059,7 @@ export class Dispatcher {
           };
           let recording: { channel: string; tracks: "mixed" | "speakers"; maxMinutes: number; startedAt: number } | null = null;
           const made = (channel: string, startedAt: number): VoiceRecording => ({
-            id: PREVIEW_RECORDING, guild: PREVIEW_GUILD, channel, tracks: "mixed", seconds: 1, endedBy: "stopped", startedAt, expiresAt: startedAt + RECORDING.retentionDays * 86_400_000,
+            id: PREVIEW_RECORDING, guild: copy?.guild ?? PREVIEW_GUILD, channel, tracks: "mixed", seconds: 1, endedBy: "stopped", startedAt, expiresAt: startedAt + RECORDING.retentionDays * 86_400_000,
             files: [{ name: "recording.ogg", contentType: "audio/ogg", size: PREVIEW_RECORDING_FILE.byteLength, seconds: 1 }],
           });
           return {
@@ -1056,7 +1069,7 @@ export class Dispatcher {
               const { tracks, maxMinutes } = recordOptions(given);
               recording = { channel: inVoice, tracks, maxMinutes, startedAt: Date.now() };
               discord.voiceNote(`Started recording ${(labels as Record<string, string>)[inVoice] ?? `channel ${inVoice}`} (${tracks === "speakers" ? "a file each speaker" : "one file"}, up to ${maxMinutes} minutes); live, camel first posts in its chat that the bot is recording, and tells people who join. Nothing is recorded in a preview: stopping gives a second of silence`, inVoice);
-              return { id: PREVIEW_RECORDING, guild: PREVIEW_GUILD, channel: inVoice, tracks, maxMinutes };
+              return { id: PREVIEW_RECORDING, guild: copy?.guild ?? PREVIEW_GUILD, channel: inVoice, tracks, maxMinutes };
             },
             stop: async () => {
               records();
@@ -1127,7 +1140,7 @@ export class Dispatcher {
       const generation = request.preview.generation;
       await discord.keep(async file => (await previewFiles.put(bot, generation, file)).url);
     }
-    return { outcome, actions: discord.actions, costUsd };
+    return { outcome, actions: copy ? [...copyNames(copy, discord.actions), ...discord.actions] : discord.actions, costUsd };
   }
 
   /**

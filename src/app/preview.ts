@@ -18,6 +18,8 @@ import { checkEmojiOptions, checkStickerOptions, emojiId, serverEmoji, serverSti
 import { STATUS_CODES, checkScheduledEvent, scheduledEvent } from "../discord/scheduled-events.ts";
 import { AUTHORIZE_DATA_MAX } from "../discord/authorizations.ts";
 import type { PreviewServerState, PreviewServerWrites } from "./preview-server.ts";
+import { copyPermissions, type ServerCopy } from "./server-copy.ts";
+import { DOES, hierarchyRefusal } from "../discord/host.ts";
 import { COMMAND_PERMISSIONS } from "../types.ts";
 
 /**
@@ -47,6 +49,63 @@ export type PreviewAction =
    * what is sent there and what mentions it.
    */
   | { type: "discord"; id?: Snowflake; channel?: Snowflake; name?: string; note: string };
+
+/** Plain #channel names in what people read, without code, URLs, mentions or colours. */
+export function plainChannelMentions(text: string): string[] {
+  let ticks = 0;
+  const prose = text.split(/(`+)/).map(part => {
+    if (/^`+$/.test(part)) {
+      if (!ticks) ticks = part.length;
+      else if (part.length === ticks) ticks = 0;
+      return " ";
+    }
+    return ticks ? " " : part;
+  }).join("").replace(/(?:[a-z][a-z\d+.-]*:\/\/|www\.)[^\s<>]+|<(?:#|@|a?:)[^>]*>/giu, " ");
+  const names = new Map<string, string>();
+  for (const match of prose.matchAll(/(?<![\p{L}\p{N}_<&@/#])#([\p{L}\p{N}_-]+)/gu)) {
+    const name = match[1]!;
+    if (/^\p{N}+$/u.test(name) || /^(?:[a-f\d]{3}|[a-f\d]{4}|[a-f\d]{6}|[a-f\d]{8})$/i.test(name) && /\d/.test(name)) continue;
+    if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+  }
+  return [...names.values()];
+}
+
+/** Only the message's readable text, including text nested in a layout. */
+function messageText(message: PreviewMessage): string[] {
+  const text = [message.content ?? ""];
+  for (const embed of message.embeds ?? []) {
+    const author = (embed as typeof embed & { author?: { name?: string } }).author;
+    text.push(embed.title ?? "", embed.description ?? "", embed.footer?.text ?? "", author?.name ?? "");
+    for (const field of embed.fields ?? []) text.push(field.name, field.value);
+  }
+  const layout = (components: LayoutComponent[]) => {
+    for (const component of components) {
+      if (component.type === "text") text.push(component.content);
+      else if (component.type === "section") text.push(...[component.text].flat());
+      else if (component.type === "container") layout(component.components);
+    }
+  };
+  layout(message.layout ?? []);
+  return text;
+}
+
+/** Names for copied channels and roles used by this run, before its messages are shown. */
+export function copyNames(copy: ServerCopy, actions: readonly PreviewAction[]): PreviewAction[] {
+  const names = new Map([
+    ...copy.channels.map(channel => [channel.id, `#${channel.name}`] as const),
+    ...copy.roles.filter(role => role.id !== copy.guild).map(role => [role.id, `@${role.name}`] as const),
+  ]);
+  const used = new Set<Snowflake>();
+  for (const action of actions) {
+    if (["send", "edit", "delete", "react", "reply"].includes(action.type) && "channel" in action && action.channel && names.has(action.channel)) used.add(action.channel);
+    if ("message" in action) {
+      for (const match of JSON.stringify(action.message).matchAll(/<(?:#|@&)(\d+)>/g)) {
+        if (names.has(match[1]!)) used.add(match[1]!);
+      }
+    }
+  }
+  return [...used].map(id => ({ type: "discord", id, name: names.get(id)!, note: "" }));
+}
 
 /** The test channel's messages, read back for `fetchMessages` (src/app/dispatcher.ts reads them from its runs). */
 export type PreviewHistory = (channel: Snowflake, options: FetchOptions & { limit: number }) => Promise<FetchedMessage[]>;
@@ -92,6 +151,12 @@ export class RecordingDiscordHost implements DiscordHost {
   /** The files the bot attached, with their bytes, by the message they are on: kept after the event (keep). */
   private readonly attached: Array<{ message: PreviewMessage; files: Array<{ name: string; contentType: string; data: Uint8Array }> }> = [];
   private readonly event: BotEvent;
+  private readonly copy: ServerCopy | null;
+  private readonly grant: string | undefined;
+  private readonly copyChannels = new Map<Snowflake, ChannelInfo>();
+  private readonly copyIds = new Set<Snowflake>();
+  private readonly takenRoles = new Map<Snowflake, Set<Snowflake>>();
+  private readonly saidChannels = new Set<string>();
   private responded = false;
   private readonly manifest: PreviewManifest;
   /** The test server's people (the person, Alex and Sam): what listMembers gives. */
@@ -128,6 +193,8 @@ export class RecordingDiscordHost implements DiscordHost {
     manifest?: PreviewManifest; history?: PreviewHistory; labels?: Record<Snowflake, string>; people?: Array<{ id: Snowflake; name: string }>;
     /** The person whose preview it is: the test server's owner, in Alex's and Sam's events too. */
     owner?: Snowflake;
+    copy?: ServerCopy;
+    grant?: string;
     live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>; sent?: (messageId: Snowflake) => Promise<boolean>;
     warn?: (message: string) => void;
     /** A shared-app bot's name line (src/discord/dm-line.ts): its DMs keep room for it, as live. */
@@ -138,6 +205,8 @@ export class RecordingDiscordHost implements DiscordHost {
     server?: { state: PreviewServerState; writes: PreviewServerWrites };
   } = {}) {
     this.event = event;
+    this.copy = options.copy ?? null;
+    this.grant = options.grant;
     this.writes = options.server?.writes ?? null;
     this.warn = options.warn ?? (() => {});
     this.dmLine = options.dmLine ?? null;
@@ -148,6 +217,12 @@ export class RecordingDiscordHost implements DiscordHost {
     this.manifest = options.manifest ?? {};
     this.history = options.history ?? null;
     this.labels = new Map(Object.entries(options.labels ?? {}));
+    for (const channel of this.copy?.channels ?? []) {
+      this.copyChannels.set(channel.id, channel);
+      this.copyIds.add(channel.id);
+      this.labels.set(channel.id, channel.type === "category" ? `category ${channel.name}`
+        : channel.type === "voice" || channel.type === "stage" ? `voice channel ${channel.name}` : `#${channel.name}`);
+    }
     if (event.user) this.labels.set(event.user.id, event.user.name);
     const state = options.server?.state;
     for (const channel of state?.channels ?? []) {
@@ -162,6 +237,7 @@ export class RecordingDiscordHost implements DiscordHost {
       this.roles.push({ ...role, permissions: role.permissions ?? [] });
     }
     for (const [user, roles] of Object.entries(state?.members ?? {})) this.memberRoles.set(user, new Set(roles));
+    for (const [user, roles] of Object.entries(state?.taken ?? {})) this.takenRoles.set(user, new Set(roles));
     const people = options.people ?? [];
     this.people = event.user && event.user.name && !people.some(p => p.id === event.user!.id) ? [{ id: event.user.id, name: event.user.name }, ...people] : people;
     this.owner = options.owner ?? this.people[0]?.id ?? null;
@@ -187,6 +263,16 @@ export class RecordingDiscordHost implements DiscordHost {
     try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, edit, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})), ...(line ? { line } : {}), ...(this.ownApp ? { ownApp: true } : {}) }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
     const written = asWritten(payload);
+    if (this.copy) {
+      for (const text of messageText(written)) for (const name of plainChannelMentions(text)) {
+        const key = name.toLowerCase();
+        if (this.saidChannels.has(key)) continue;
+        this.saidChannels.add(key);
+        const channel = this.copy.channels.find(channel => ["text", "announcement", "forum", "media", "voice", "stage"].includes(channel.type) && channel.name.toLowerCase() === key);
+        this.warn(channel ? `Says #${channel.name} as plain text: write <#${channel.id}> so it links.`
+          : `Says #${name}, but ${this.copy.server.name} has no #${name} channel.`);
+      }
+    }
     if (payload.files?.length) this.attached.push({ message: written, files: payload.files });
     return written;
   }
@@ -211,9 +297,9 @@ export class RecordingDiscordHost implements DiscordHost {
    * isn't added to: live, the host refuses it (notAddedMessage), so the preview says so rather than pass it quietly.
    */
   private async warning(channel: Snowflake): Promise<{ warning?: string }> {
-    if (!this.live || channel === this.event.channel || this.labels.has(channel)) return {};
+    if (!this.live || (!this.copyIds.has(channel) && (channel === this.event.channel || this.labels.has(channel)))) return {};
     if (await this.live(channel).catch(() => true)) return {};
-    return { warning: `the live bot isn't added to channel ${channel} (nor is it the test channel's): if that is a real channel, this fails live until the bot is added there` };
+    return { warning: `the live bot isn't added to ${this.place(channel)} (nor is it the test channel's): if that is a real channel, this fails live until the bot is added there` };
   }
 
   /** Said once an event, as live. */
@@ -504,7 +590,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const who = checkTarget(target);
     const bits = checkPermissions(permissions);
     const checked = checkModeration(options);
-    const everyone = "role" in who && who.role === this.event.guild;
+    const everyone = "role" in who && who.role === (this.copy?.guild ?? this.event.guild);
     if (everyone && !this.manifest.manageChannels) throw new HostError("@everyone's permissions are the server's to set, not a bot's");
     const name = "user" in who ? this.person(who.user) : everyone ? "@everyone" : this.role(who.role);
     this.note(bits ? `Set ${name}'s permissions in ${this.place(where)}: ${allowed(bits.permissions) || "none"}${this.why(checked)}` : `Removed ${name}'s permissions in ${this.place(where)}${this.why(checked)}`, { channel: where });
@@ -520,6 +606,8 @@ export class RecordingDiscordHost implements DiscordHost {
 
   /** What kind of channel a test server's id is (its text and voice channels, and the ones made here), or null: none. */
   private channelType(id: Snowflake): ChannelInfo["type"] | null {
+    const copied = this.copyChannels.get(id);
+    if (copied) return copied.type;
     const made = this.types.get(id);
     if (made) return made;
     const label = this.labels.get(id);
@@ -534,6 +622,8 @@ export class RecordingDiscordHost implements DiscordHost {
   async getChannel(channel: Snowflake): Promise<ChannelInfo> {
     requireCapability(this.manifest, ["channels", "manageChannels"], "getChannel");
     const id = snowflake(channel, "channel");
+    const copied = this.copyChannels.get(id);
+    if (copied) return { ...copied };
     let type = this.channelType(id);
     if (!type) {
       if (!this.live || !(await this.live(id).catch(() => false))) {
@@ -551,7 +641,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const name = label.startsWith("#") ? label.slice(1) : label.startsWith("voice channel ") ? label.slice("voice channel ".length)
       : label.startsWith("thread “") ? label.slice("thread “".length, -1) : label || "channel";
     return {
-      id, guild: this.event.guild ?? "100000000000000000", name, type, topic: null, category: null,
+      id, guild: this.copy?.guild ?? this.event.guild ?? "100000000000000000", name, type, topic: null, category: null,
       slowmode: 0, nsfw: false, position, overwrites: [],
     };
   }
@@ -561,9 +651,14 @@ export class RecordingDiscordHost implements DiscordHost {
     if (guild !== undefined && guild !== null) snowflake(guild, "guild");
     const ids = [...new Set([...this.labels.keys(), ...this.types.keys()])];
     const listed = ids.flatMap(id => {
+      if (this.copyIds.has(id)) return [];
       const type = this.channelType(id);
       return type && type !== "thread" ? [{ id, type }] : [];
     });
+    if (this.copy) {
+      const start = Math.max(-1, ...this.copy.channels.map(channel => channel.position)) + 1;
+      return channelListing([...this.copy.channels, ...listed.map(({ id, type }, position) => this.channelInfo(id, type, start + position))]);
+    }
     return channelListing(listed.map(({ id, type }, position) => this.channelInfo(id, type, position)));
   }
 
@@ -611,21 +706,28 @@ export class RecordingDiscordHost implements DiscordHost {
   // Moderation and roles: checked as live (manage.ts), then described, never done. The test server is any server.
 
   private role(id: Snowflake) {
-    const known = PREVIEW_ROLES.find(role => role.id === id);
+    const known = (this.copy ? this.copy.roles : PREVIEW_ROLES).find(role => role.id === id);
     return this.labels.get(id) ?? (known ? `role ${known.name}` : `role ${id}`);
   }
   /** A test server role (PREVIEW_ROLES): not the bot's, so editRole and deleteRole refuse it as live, unless `manageRoles`. */
-  private ownRole(role: unknown, call: string) {
+  private ownRole(role: unknown, call: "editRole" | "deleteRole") {
     requireCapability(this.manifest, ["roles", "manageRoles"], call);
     const id = snowflake(role, "role");
     if (this.manifest.manageRoles) {
-      if (id === this.event.guild) throw new HostError("@everyone can't be edited or deleted by a bot: its permissions are the server's to set");
+      if (id === (this.copy?.guild ?? this.event.guild)) throw new HostError("@everyone can't be edited or deleted by a bot: its permissions are the server's to set");
+      this.copyRole(id, call);
       return id;
     }
-    if (PREVIEW_ROLES.some(known => known.id === id)) {
+    if ((this.copy ? this.copy.roles : PREVIEW_ROLES).some(known => known.id === id)) {
       throw new HostError(`ctx.discord.${call} takes a role the bot made (createRole); any role in its servers needs \`manageRoles: true\` in the bot's manifest (give and take roles with addRole and removeRole)`);
     }
     return id;
+  }
+  private copyRole(id: Snowflake, call: "addRole" | "removeRole" | "editRole" | "deleteRole") {
+    const role = this.copy?.roles.find(role => role.id === id);
+    if (role && (role.managed || role.position >= (this.copy?.botRole?.position ?? 0))) {
+      throw new HostError(hierarchyRefusal(DOES[call], "Manage Roles", this.grant));
+    }
   }
   private why(options: ModerationOptions) { return options.reason ? ` (reason: ${options.reason})` : ""; }
 
@@ -674,6 +776,8 @@ export class RecordingDiscordHost implements DiscordHost {
     const checked = checkModeration(options);
     if (role === guild) throw new HostError("everyone has @everyone: it can't be given or taken");
     const [who, what] = [snowflake(user, "user"), snowflake(role, "role")];
+    this.copyRole(what, "addRole");
+    this.takenRoles.get(who)?.delete(what);
     this.note(`Gave ${this.role(what)} to ${this.person(who)}${this.why(checked)}`);
     this.memberRoles.set(who, (this.memberRoles.get(who) ?? new Set()).add(what));
     await this.remember(writes => writes.member(who, what, true));
@@ -685,9 +789,13 @@ export class RecordingDiscordHost implements DiscordHost {
     const checked = checkModeration(options);
     if (role === guild) throw new HostError("everyone has @everyone: it can't be given or taken");
     const [who, what] = [snowflake(user, "user"), snowflake(role, "role")];
+    this.copyRole(what, "removeRole");
     this.note(`Took ${this.role(what)} from ${this.person(who)}${this.why(checked)}`);
     this.memberRoles.get(who)?.delete(what);
-    await this.remember(writes => writes.member(who, what, false));
+    if (this.copy && who === this.owner && this.copy.ownerRoles?.includes(what)) {
+      this.takenRoles.set(who, (this.takenRoles.get(who) ?? new Set()).add(what));
+      await this.remember(async writes => { await writes.taken?.(who, what, true); });
+    } else await this.remember(writes => writes.member(who, what, false));
   }
 
   async createRole(options: RoleOptions) {
@@ -696,7 +804,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const id = fakeId();
     this.labels.set(id, `role ${name}`);
     this.made.add(id);
-    const made: GuildRole = { id, name, color: body.color ?? 0, position: PREVIEW_ROLES.length + this.roles.length + 1, hoist: body.hoist === true, mentionable: body.mentionable === true, managed: false,
+    const made: GuildRole = { id, name, color: body.color ?? 0, position: this.copy ? Math.max((this.copy.botRole?.position ?? 0) - 1, 0) : PREVIEW_ROLES.length + this.roles.length + 1, hoist: body.hoist === true, mentionable: body.mentionable === true, managed: false,
       permissions: namedPermissions(BigInt(body.permissions ?? "0")) };
     this.roles.push(made);
     this.note(`Made role ${name}${options.permissions?.length ? ` (${options.permissions.join(", ")})` : ""}`, { id, name: `@${name}` });
@@ -715,9 +823,12 @@ export class RecordingDiscordHost implements DiscordHost {
       if (typeof body.hoist === "boolean") made.hoist = body.hoist;
       if (typeof body.mentionable === "boolean") made.mentionable = body.mentionable;
       if (typeof body.permissions === "string") made.permissions = namedPermissions(BigInt(body.permissions));
-      if (position !== undefined) this.moveRole(made, position);
+      if (position !== undefined) {
+        if (this.copy) made.position = Math.min(Math.max(position, 0), Math.max((this.copy.botRole?.position ?? 0) - 1, 0));
+        else this.moveRole(made, position);
+      }
       // A move shifts the roles it made between, so each is kept.
-      for (const role of position !== undefined ? this.roles : [made]) await this.remember(writes => writes.role(role));
+      for (const role of position !== undefined && !this.copy ? this.roles : [made]) await this.remember(writes => writes.role(role));
     }
   }
 
@@ -749,22 +860,22 @@ export class RecordingDiscordHost implements DiscordHost {
     requireCapability(this.manifest, ["roles", "moderation"], "listRoles");
     const id = snowflake(guild, "guild");
     const everyone: GuildRole = { id, name: "@everyone", color: 0, position: 0, hoist: false, mentionable: false, managed: false, permissions: [...PREVIEW_EVERYONE] };
-    return [...this.roles, ...PREVIEW_ROLES, everyone].sort((a, b) => b.position - a.position);
+    return [...this.roles, ...(this.copy ? this.copy.roles : [...PREVIEW_ROLES, everyone])].sort((a, b) => b.position - a.position);
   }
 
   /** The preview app's role sits above the sample roles. */
   async botRole(guild?: Snowflake) {
     requireCapability(this.manifest, ["roles", "moderation"], "botRole");
     if (guild) snowflake(guild, "guild");
-    return { id: "100000000000000010", name: "camel", position: 10 };
+    return this.copy ? this.copy.botRole : { id: "100000000000000010", name: "camel", position: 10 };
   }
 
   async getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null> {
-    const where = guild === undefined ? this.event.guild : snowflake(guild, "guild");
+    const where = guild === undefined ? this.copy?.guild ?? this.event.guild : snowflake(guild, "guild");
     if (!where) throw new HostError("ctx.discord.getRole: pass the server (this event has none)");
     const id = snowflake(role, "role");
     if (id === where) return { id, name: "@everyone", mentionable: false };
-    const found = [...this.roles, ...PREVIEW_ROLES].find(item => item.id === id);
+    const found = [...this.roles, ...(this.copy ? this.copy.roles : PREVIEW_ROLES)].find(item => item.id === id);
     return found ? { id: found.id, name: found.name, mentionable: found.mentionable } : null;
   }
 
@@ -786,6 +897,7 @@ export class RecordingDiscordHost implements DiscordHost {
     if (channel !== null && channel !== undefined && !this.channelType(snowflake(channel, "channel"))) {
       throw new HostError(`that channel doesn't exist: ${channel} isn't a channel of the test server (#try, #general, voice channels Lounge and Games, or one the bot made)`);
     }
+    if (this.copy) return copyPermissions({ ...this.copy, roles: [...this.copy.roles, ...this.roles] }, this.rolesOf(id), id);
     // The person owns the test server in Alex's and Sam's events too (`this.owner`): their event's user comes first among the people.
     const owner = this.owner;
     const roles = [...PREVIEW_ROLES, ...this.roles].filter(role => this.rolesOf(id).includes(role.id));
@@ -795,7 +907,10 @@ export class RecordingDiscordHost implements DiscordHost {
   }
 
   private rolesOf(user: Snowflake): Snowflake[] {
-    return [...this.memberRoles.get(user) ?? []];
+    const given = [...this.memberRoles.get(user) ?? []];
+    return this.copy && user === this.owner
+      ? [...new Set([...(this.copy.ownerRoles ?? []).filter(role => !this.takenRoles.get(user)?.has(role)), ...given])]
+      : given;
   }
 
   /**
@@ -803,8 +918,9 @@ export class RecordingDiscordHost implements DiscordHost {
    * its first test channel, in every event: a member event has no channel of its own (#308).
    */
   async getServer(guild: Snowflake | null): Promise<ServerInfo> {
-    const id = guild === undefined || guild === null ? (this.event.guild ?? "") : snowflake(guild, "guild");
+    const id = guild === undefined || guild === null ? (this.copy?.guild ?? this.event.guild ?? "") : snowflake(guild, "guild");
     if (!id) throw new HostError("ctx.discord.getServer: pass the server (this event has none)");
+    if (this.copy) return { ...this.copy.server };
     const systemChannel = [...this.labels.keys()].find(channel => this.testChannel(channel)) ?? this.event.channel ?? null;
     // Its owner counts as a member when the event is someone else's (their name isn't known here).
     const members = this.people.length + (this.owner && !this.people.some(p => p.id === this.owner) ? 1 : 0);

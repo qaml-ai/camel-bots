@@ -34,7 +34,48 @@ export function cardPrompt(part: ToolPart, bots: readonly Bot[]): string | null 
     return asking(bot ? translateText("Connect {value1}'s Discord app", { value1: String(bot.name) }) : "Connect your Discord app");
   }
   if (kind === "hello" && input) return asking(helloParts(input.message).intro);
+  if (kind === "pickServer" && input) return asking(pickServerText(input.kind === "form" ? helloParts(input.message).intro : input.message));
   return null;
+}
+
+/**
+ * The words pick_test_server's card comes with from the server, in English (src/api/builder.ts: PICK_SERVER_TITLE,
+ * PICK_SERVER_BODY, and the link's message): translated when a text is exactly one of them, else as it came.
+ */
+export function pickServerText(text: string): string {
+  switch (text) {
+    case "Which server is this bot for?":
+      return translateText("Which server is this bot for?");
+    case "Your test channel will copy its channels and roles, so you can try the bot the way your members will see it.":
+      return translateText("Your test channel will copy its channels and roles, so you can try the bot the way your members will see it.");
+    case "Pick the server your test channel should copy":
+      return translateText("Pick the server your test channel should copy");
+    default:
+      return text;
+  }
+}
+
+/** One of the card's buttons: the last two choices are ours (Another server, Lots of servers); a server shows by its name. */
+export function pickServerChoice(option: { value: string; title: string }): string {
+  if (option.value === "another" && option.title === "Another server") return translateText("Another server");
+  if (option.value === "many" && option.title === "Lots of servers") return translateText("Lots of servers");
+  return option.title;
+}
+
+/** A form's titled choices, as src/api/builder.ts choiceForm reads them. */
+export function choiceOptions(input: Pick<ChatInput, "kind" | "detail">): { field: string; options: Array<{ value: string; title: string }> } | null {
+  if (input.kind !== "form") return null;
+  const properties = (input.detail.requestedSchema as { properties?: Record<string, { oneOf?: unknown }> } | undefined)?.properties;
+  const fields = Object.entries(properties ?? {});
+  if (fields.length !== 1) return null;
+  const [field, spec] = fields[0]!;
+  if (!Array.isArray(spec?.oneOf) || !spec.oneOf.length) return null;
+  const options: Array<{ value: string; title: string }> = [];
+  for (const option of spec.oneOf as Array<{ const?: unknown; title?: unknown }>) {
+    if (typeof option?.const !== "string" || typeof option.title !== "string") return null;
+    options.push({ value: option.const, title: option.title });
+  }
+  return { field, options };
 }
 
 /**

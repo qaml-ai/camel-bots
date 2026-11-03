@@ -116,3 +116,178 @@ test("a preview's moveMember (moveMembers) is described: into the test server's 
   await assert.rejects(host.moveMember(GUILD, ALEX, GENERAL, {}), refused(/takes a voice or stage channel/));
   await assert.rejects(new RecordingDiscordHost(event, { labels }).moveMember(GUILD, ALEX, null, {}), refused(/moveMember needs `moveMembers: true`/));
 });
+
+const COPY_GUILD = "600000000000000000";
+const WELCOME = "600000000000000001";
+const COPY_CATEGORY = "600000000000000002";
+const COPY_VOICE = "600000000000000003";
+const HELPER = "600000000000000011";
+const HIGH = "600000000000000012";
+const MANAGED = "600000000000000013";
+const BOT_ROLE = "600000000000000014";
+const GAMES = "100000000000000004";
+const copy: import("../src/app/server-copy.ts").ServerCopy = {
+  guild: COPY_GUILD, readAt: 0,
+  server: { id: COPY_GUILD, name: "Cozy Corner", icon: "https://example.com/icon.png", owner: "300000000000000099", members: 42, online: 7, boosts: 3, level: 1, systemChannel: WELCOME, createdAt: 100 },
+  channels: [
+    { id: WELCOME, guild: COPY_GUILD, name: "welcome", type: "text", topic: "Say hello", category: null, slowmode: 5, nsfw: false, position: 2, overwrites: [{ role: COPY_GUILD, allow: ["view"], deny: [] }] },
+    { id: COPY_CATEGORY, guild: COPY_GUILD, name: "Hangouts", type: "category", topic: null, category: null, slowmode: 0, nsfw: false, position: 3, overwrites: [] },
+    { id: COPY_VOICE, guild: COPY_GUILD, name: "Music", type: "voice", topic: null, category: COPY_CATEGORY, slowmode: 0, nsfw: false, position: 4, overwrites: [] },
+  ],
+  roles: [
+    { id: HIGH, name: "Staff", color: 5, position: 12, hoist: true, mentionable: true, managed: false, permissions: ["administrator"] },
+    { id: BOT_ROLE, name: "camelBot", color: 0, position: 10, hoist: false, mentionable: false, managed: true, permissions: ["manageRoles"] },
+    { id: MANAGED, name: "Integration", color: 0, position: 5, hoist: false, mentionable: false, managed: true, permissions: [] },
+    { id: HELPER, name: "Helper", color: 12, position: 2, hoist: false, mentionable: true, managed: false, permissions: ["manageMessages"] },
+    { id: COPY_GUILD, name: "@everyone", color: 0, position: 0, hoist: false, mentionable: false, managed: false, permissions: ["view", "useCommands"] },
+  ],
+  botRole: { id: BOT_ROLE, name: "camelBot", position: 10 }, ownerRoles: [HELPER],
+};
+const copyLabels = { [TRY]: "#try", [LOUNGE]: "voice channel Lounge", [GAMES]: "voice channel Games", [ALEX]: "Alex" };
+
+const copyHost = (changed: Partial<typeof copy> = {}) => new RecordingDiscordHost({ ...event, guild: COPY_GUILD }, {
+  copy: { ...copy, ...changed }, manifest: { channels: true, roles: true, members: true }, labels: copyLabels, people, owner: ANA,
+});
+
+test("a copied server keeps real channel fields, roles and server details alongside the pretend channels", async () => {
+  const host = copyHost();
+  const made = await host.createChannel({ name: "tickets" });
+  await host.createThread(TRY, { name: "help" });
+  const channels = await host.listChannels(COPY_GUILD);
+  assert.deepEqual(channels.filter(channel => copy.channels.some(real => real.id === channel.id)), copy.channels);
+  assert.deepEqual(channels.map(channel => channel.name), ["welcome", "try", "tickets", "Lounge", "Games", "Hangouts", "Music"]);
+  assert.ok(channels.every(channel => channel.guild === COPY_GUILD));
+  assert.ok(channels.filter(channel => [TRY, LOUNGE, GAMES, made.id].includes(channel.id)).every(channel => channel.position > 4));
+  assert.deepEqual(await host.getChannel(WELCOME), copy.channels[0]);
+  assert.deepEqual(await host.getChannel(COPY_VOICE), copy.channels[2]);
+  await assert.rejects(new RecordingDiscordHost(event, { copy }).getChannel(WELCOME), refused(/getChannel needs/));
+  assert.deepEqual(await host.listRoles(COPY_GUILD), copy.roles);
+  assert.deepEqual(await host.getRole(COPY_GUILD, HELPER), { id: HELPER, name: "Helper", mentionable: true });
+  assert.equal(await host.getRole(COPY_GUILD, MODERATOR), null);
+  assert.deepEqual(await host.getRole(COPY_GUILD, COPY_GUILD), { id: COPY_GUILD, name: "@everyone", mentionable: false });
+  assert.deepEqual(await host.botRole(COPY_GUILD), copy.botRole);
+  assert.equal(await copyHost({ botRole: null }).botRole(COPY_GUILD), null);
+  assert.deepEqual(await host.getServer(COPY_GUILD), copy.server);
+  const timer: ScheduleEvent = { kind: "schedule", bot: "b1", guild: null, channel: null, user: null, name: "card", at: 0, scheduledAt: 0, firedAt: 0 };
+  assert.deepEqual(await new RecordingDiscordHost(timer, { copy }).getServer(null), copy.server);
+  const timed = new RecordingDiscordHost(timer, { copy, manifest: { manageRoles: true } });
+  assert.deepEqual(await timed.getRole(undefined, COPY_GUILD), { id: COPY_GUILD, name: "@everyone", mentionable: false });
+  await assert.rejects(timed.editRole(COPY_GUILD, { name: "Other" }), refused(/@everyone can't be edited/));
+  await assert.rejects(timed.deleteRole(COPY_GUILD), refused(/@everyone can't be edited/));
+});
+
+test("copied roles give people their real permissions without making the person an owner", async () => {
+  const host = copyHost();
+  assert.deepEqual((await host.fetchMember(COPY_GUILD, ANA)).roles, [HELPER]);
+  assert.deepEqual((await host.fetchMember(COPY_GUILD, ALEX)).roles, []);
+  assert.deepEqual(await host.memberPermissions(COPY_GUILD, ANA, WELCOME), ["view", "useCommands", "manageMessages"]);
+  assert.deepEqual(await host.memberPermissions(COPY_GUILD, ALEX, COPY_CATEGORY), ["view", "useCommands"]);
+  await host.addRole(COPY_GUILD, ALEX, HELPER, {});
+  const made = await host.createRole({ name: "Ban team", permissions: ["ban"] });
+  await host.addRole(COPY_GUILD, ALEX, made.id, {});
+  assert.deepEqual((await host.fetchMember(COPY_GUILD, ALEX)).roles, [HELPER, made.id]);
+  assert.ok((await host.memberPermissions(COPY_GUILD, ALEX, null)).includes("ban"));
+  assert.deepEqual(await copyHost({ ownerRoles: [HIGH] }).memberPermissions(COPY_GUILD, ANA, null), [...COMMAND_PERMISSIONS]);
+  assert.deepEqual(await copyHost({ server: { ...copy.server, owner: ANA } }).memberPermissions(COPY_GUILD, ANA, null), [...COMMAND_PERMISSIONS]);
+  assert.deepEqual(await copyHost({ ownerRoles: null }).memberPermissions(COPY_GUILD, ANA, null), ["view", "useCommands"]);
+  await assert.rejects(host.memberPermissions(COPY_GUILD, ANA, GENERAL), refused(/that channel doesn't exist/));
+});
+
+test("copy role hierarchy refuses managed and high roles, and keeps made roles below the bot", async () => {
+  const host = copyHost();
+  for (const role of [HIGH, MANAGED, BOT_ROLE]) {
+    await assert.rejects(host.addRole(COPY_GUILD, ANA, role, {}), refused(/highest role must be above/));
+    await assert.rejects(host.removeRole(COPY_GUILD, ANA, role, {}), refused(/highest role must be above/));
+  }
+  await assert.rejects(host.addRole(COPY_GUILD, ANA, COPY_GUILD, {}), refused(/everyone has @everyone/));
+  await assert.rejects(host.removeRole(COPY_GUILD, ANA, COPY_GUILD, {}), refused(/everyone has @everyone/));
+  await assert.rejects(host.editRole(HELPER, { name: "Other" }), refused(/takes a role the bot made/));
+  await assert.rejects(host.deleteRole(HELPER), refused(/takes a role the bot made/));
+  const manager = new RecordingDiscordHost({ ...event, guild: COPY_GUILD }, { copy, manifest: { manageRoles: true }, grant: "https://example.com/grant" });
+  for (const role of [HIGH, MANAGED, BOT_ROLE]) {
+    await assert.rejects(manager.editRole(role, { name: "Other" }), refused(/highest role must be above/));
+    await assert.rejects(manager.deleteRole(role), refused(/highest role must be above/));
+  }
+  await manager.editRole(HELPER, { name: "Other" });
+  await manager.deleteRole(HELPER);
+  await host.addRole(COPY_GUILD, ANA, HELPER, {});
+  await host.removeRole(COPY_GUILD, ANA, HELPER, {});
+  const first = await host.createRole({ name: "First" });
+  const second = await host.createRole({ name: "Second" });
+  const positions = async () => (await host.listRoles(COPY_GUILD)).filter(role => [first.id, second.id].includes(role.id)).map(role => role.position);
+  assert.deepEqual(await positions(), [9, 9]);
+  await host.editRole(first.id, { position: 99 });
+  assert.deepEqual(await positions(), [9, 9]);
+  await host.editRole(first.id, { position: 1 });
+  assert.deepEqual(await positions(), [9, 1]);
+  assert.ok((await host.listRoles(COPY_GUILD)).findIndex(role => role.id === first.id) < (await host.listRoles(COPY_GUILD)).findIndex(role => role.id === COPY_GUILD));
+  const tied = copyHost({ botRole: { ...copy.botRole!, position: 3 } });
+  const tiedRole = await tied.createRole({ name: "Tied" });
+  const order = (await tied.listRoles(COPY_GUILD)).map(role => role.id);
+  assert.ok(order.indexOf(tiedRole.id) < order.indexOf(HELPER));
+  const lowBot = copyHost({ botRole: null });
+  const lowRole = await lowBot.createRole({ name: "Low" });
+  await lowBot.editRole(lowRole.id, { position: 1 });
+  assert.equal((await lowBot.listRoles(COPY_GUILD)).find(role => role.id === lowRole.id)?.position, 0);
+  await host.addRole(COPY_GUILD, ANA, first.id, {});
+  await host.removeRole(COPY_GUILD, ANA, first.id, {});
+  await assert.rejects(copyHost({ botRole: null }).addRole(COPY_GUILD, ANA, HELPER, {}), refused(/highest role must be above/));
+});
+
+test("a copied member's taken roles and given roles survive later runs", async () => {
+  const state: import("../src/app/preview-server.ts").PreviewServerState = { roles: [], channels: [], members: {}, taken: {} };
+  const writes: import("../src/app/preview-server.ts").PreviewServerWrites = {
+    role: async role => { state.roles.push(role); }, roleGone: async () => {}, channel: async () => {}, channelGone: async () => {},
+    member: async (user, role, has) => {
+      state.members[user] = [...new Set([...(state.members[user] ?? []).filter(id => id !== role), ...(has ? [role] : [])])];
+      if (has) state.taken![user] = (state.taken![user] ?? []).filter(id => id !== role);
+    },
+    taken: async (user, role, taken) => {
+      state.taken![user] = taken ? [...new Set([...(state.taken![user] ?? []), role])] : (state.taken![user] ?? []).filter(id => id !== role);
+      state.members[user] = (state.members[user] ?? []).filter(id => id !== role);
+    },
+  };
+  const run = () => new RecordingDiscordHost({ ...event, guild: COPY_GUILD }, { copy, owner: ANA, manifest: { roles: true }, server: { state: structuredClone(state), writes } });
+  await run().removeRole(COPY_GUILD, ANA, HELPER, {});
+  assert.deepEqual(state.taken![ANA], [HELPER]);
+  assert.deepEqual((await run().fetchMember(COPY_GUILD, ANA)).roles, []);
+  assert.deepEqual(await run().memberPermissions(COPY_GUILD, ANA, null), ["view", "useCommands"]);
+  await run().addRole(COPY_GUILD, ANA, HELPER, {});
+  assert.deepEqual(state.taken![ANA], []);
+  assert.deepEqual((await run().fetchMember(COPY_GUILD, ANA)).roles, [HELPER]);
+  await run().addRole(COPY_GUILD, ALEX, HELPER, {});
+  assert.deepEqual((await run().fetchMember(COPY_GUILD, ALEX)).roles, [HELPER]);
+  await run().removeRole(COPY_GUILD, ALEX, HELPER, {});
+  assert.deepEqual((await run().fetchMember(COPY_GUILD, ALEX)).roles, []);
+  assert.equal(state.taken![ALEX]?.length ?? 0, 0);
+  await run().removeRole(COPY_GUILD, ANA, HELPER, {});
+  assert.deepEqual(state.members[ANA], []);
+  assert.deepEqual((await run().fetchMember(COPY_GUILD, ANA)).roles, []);
+});
+
+test("PreviewServer reads taken member rows separately and writes them under the same member key", async () => {
+  const { PreviewServer, EMPTY_SERVER } = await import("../src/app/preview-server.ts");
+  const rows = [
+    { kind: "member", id: `${ANA}:${HELPER}`, value: { taken: true } },
+    { kind: "member", id: `${ALEX}:${HELPER}`, value: {} },
+    { kind: "member", id: `${ALEX}:${MANAGED}`, value: { taken: false } },
+    { kind: "member", id: `${ANA}:900000000000000099`, value: { taken: true } },
+    { kind: "member", id: `${ALEX}:900000000000000099`, value: {} },
+  ];
+  const queries: Array<{ sql: string; values: unknown[] }> = [];
+  const db = { query: async (sql: string, values: unknown[]) => { queries.push({ sql, values }); return { rows }; } };
+  const server = new PreviewServer(db as unknown as import("pg").Pool);
+  assert.deepEqual(await server.read("b1", 2, copy.roles), { roles: [], channels: [], members: { [ALEX]: [HELPER, MANAGED] }, taken: { [ANA]: [HELPER] } });
+  assert.deepEqual(EMPTY_SERVER.taken, {});
+  const writes = server.writes("b1", 2);
+  await writes.taken!(ANA, HELPER, true);
+  await writes.member(ANA, HELPER, true);
+  await writes.taken!(ANA, HELPER, false);
+  assert.deepEqual(queries.slice(1).map(query => query.values.slice(0, 5)), [
+    ["b1", 2, "member", `${ANA}:${HELPER}`, '{"taken":true}'],
+    ["b1", 2, "member", `${ANA}:${HELPER}`, '{}'],
+    ["b1", 2, "member", `${ANA}:${HELPER}`],
+  ]);
+  assert.match(queries[1]!.sql, /on conflict.*do update set value = excluded.value/);
+  assert.match(queries[3]!.sql, /delete from preview_server/);
+});

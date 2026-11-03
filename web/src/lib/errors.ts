@@ -13,6 +13,11 @@ const COPY: Record<string, (message: string) => string> = {
   not_a_manager: () => translate("You need Manage Server in that server. With Manage Channels, use /camel add in the channel instead."),
   app_not_installed: (message) => /bot's Discord app/.test(message) ? translate("Your bot's Discord app isn't in that server yet. Add it there first.")
     : /anymore/.test(message) ? translate("camel bots isn't in that server anymore. Install it there again.") : translate("camel bots isn't in that server yet. Install it there first."),
+  // A server the test channel could copy, picked while the bot's app isn't in it (the picker lists it again with Add).
+  not_added: (message) => {
+    const server = /^The bot's Discord app isn't in (.+) yet\. Add it there first\.$/.exec(message)?.[1];
+    return server ? translate("The bot's Discord app isn't in {server} yet. Add it there first.", { server }) : message;
+  },
   apps_unavailable: () => translate("Using your own Discord app isn't switched on here yet."),
   app_unavailable: () => translate("That Discord app needs a new bot token first."),
   builder_unavailable: () => translate("The builder is taking a short break. Try again in a minute."),

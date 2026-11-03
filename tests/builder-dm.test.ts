@@ -7,8 +7,8 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { CHAT_PATH, DISCORD_DM_REF, HELLO_FORM, MAX_MESSAGE, TURN_LIMIT_REPLY, userAgentKey } from "../src/api/builder.ts";
-import { BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, dmBlock, dmName, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
+import { CHAT_PATH, DISCORD_DM_REF, HELLO_FORM, MAX_MESSAGE, TURN_LIMIT_REPLY, choiceForm, pickServerForm, pickServerMessage, userAgentKey } from "../src/api/builder.ts";
+import { BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, choicesCard, dmBlock, dmName, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
 import { ownWords } from "../src/api/team-messages.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
@@ -70,6 +70,7 @@ const USERS = {
   // Paid credits'.
   pc: { id: "300000000000000038", username: "pc", global_name: "Pc", avatar: null },
   lo: { id: "300000000000000039", username: "lo", global_name: "Lo", avatar: null },
+  sp: { id: "300000000000000040", username: "sp", global_name: "Sp", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -80,10 +81,10 @@ const DMS: Record<Who, string> = {
   wx: "700000000000000023", ww: "700000000000000024", xa: "700000000000000025", xb: "700000000000000026", xy: "700000000000000027",
   yy: "700000000000000028", yz: "700000000000000029",
   za: "700000000000000030", zb: "700000000000000031", zc: "700000000000000032", zd: "700000000000000033", ze: "700000000000000034",
-  zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038", lo: "700000000000000039",
+  zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038", lo: "700000000000000039", sp: "700000000000000040",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo"];
+const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -345,6 +346,8 @@ test("status lines name what camel-builder is doing", () => {
   assert.equal(builderToolStatus("web_search", {}), "🔎 searching the web");
   assert.equal(builderToolStatus("bot__preview_transcript", { bot: "dice" }), "📋 reading the test channel");
   assert.equal(builderToolStatus("bot__preview_data", { bot: "dice" }), "🗃 looking at its test data");
+  assert.equal(builderToolStatus("bot__read_test_server", { bot: "dice" }), "🗺 reading the test server");
+  assert.equal(builderToolStatus("bot__pick_test_server", { bot: "dice" }), "🗺 asking which server it's for");
   assert.equal(builderToolStatus("bot__set_bot_profile", { bot: "b0123456789abcdef" }, "dice"), "🖼 changing @dice's look");
   assert.equal(builderToolStatus("bot__set_bot_profile", { bot: "b0123456789abcdef", clear: true }), "🖼 removing its look");
   assert.equal(builderToolStatus("generate_image", { prompt: "a pebble" }), "🎨 drawing an image");
@@ -809,6 +812,8 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   await carded(prompt.requestId, other.id);
   const card = posts("ed").find(request => request.body.content?.startsWith("**Add @dice to a server**"))!;
   assert.deepEqual(card.body.components[0].components[0], { type: 2, label: "Add to Discord", style: 5, url: `${publicUrl}/bots/b0000000000000001/add?request=r1` });
+  assert.equal(card.body.components.length, 1);
+  assert.equal(card.body.components[0].components.length, 1);
   const secretCard = posts("ed").find(request => request.body.content?.startsWith("**Add Tally's client secret**"))!;
   assert.deepEqual(secretCard.body.components[0].components[0], { type: 2, label: "Add the client secret", style: 5, url: `${publicUrl}/client-secret/s1` });
   const tokenCard = posts("ed").find(request => request.body.content?.startsWith("**Connect your Discord app for @dice"))!;
@@ -1397,6 +1402,75 @@ test("a bot's hello card (post_hello's form): Post it and Copy it answer it, Cop
   assert.deepEqual(yes.input.answer!.content, { hello: "post" });
   assert.ok(!agent().prompts.some(entry => entry.text === "yes, post it"));
   await finish(yes.prompt.requestId);
+});
+
+test("server choices show names in order, keep markdown out of labels, and wrap buttons after five", () => {
+  const form = choiceForm({ kind: "form", detail: { requestedSchema: pickServerForm([
+    { guild: "100000000000000001", name: "Cozy Corner" },
+    { guild: "100000000000000002", name: "[Dice](https://example.com)" },
+    { guild: "100000000000000003", name: "Games" },
+  ]) } })!;
+  const card = choicesCard("in_1", pickServerMessage(), form.options);
+  assert.equal(card.content, `**Which server is this bot for?**\n${pickServerMessage().split("\n\n")[1]}`);
+  const rows = card.components.map(row => row.components as Array<Record<string, unknown>>);
+  assert.deepEqual(rows.map(row => row.length), [5, 1]);
+  assert.deepEqual(rows.flat().map(button => [button.label, button.custom_id, button.style]), [
+    ["Cozy Corner", "cb:o:in_1:0", 2], ["[Dice](https://example.com)", "cb:o:in_1:1", 2], ["Games", "cb:o:in_1:2", 2],
+    ["Another server", "cb:o:in_1:3", 2], ["Lots of servers", "cb:o:in_1:4", 2], ["Not now", "cb:o:in_1:no", 2],
+  ]);
+});
+
+test("server choice clicks answer with values, escape server names, and let the person finish or decline the picker link", async () => {
+  const servers = [{ guild: "100000000000000001", name: "Cozy Corner" }, { guild: "100000000000000002", name: "[Dice](https://example.com)" }];
+  const agent = () => agentOf("sp")!;
+  const ask = async (text: string, kind: "form" | "url") => {
+    dm("sp", text);
+    const prompt = await prompted("sp", text);
+    const [input] = camelRun.suspend(agent().id, prompt.requestId, [{ kind,
+      message: kind === "form" ? pickServerMessage() : "Pick the server your test channel should copy",
+      detail: kind === "form" ? { requestedSchema: pickServerForm(servers) } : { url: `${publicUrl}/?copyServer=b0000000000000001` },
+    }]);
+    await carded(prompt.requestId, input.id);
+    const id = (await turnOf(prompt.requestId)).inputs[input.id].message as string;
+    return { prompt, input, card: posts("sp").find(request => idOf(request) === id)! };
+  };
+  const finish = async (requestId: string) => {
+    const resumed = camelRun.resumeOf(requestId);
+    await eventually(async () => (await turnOf(requestId)).request === resumed, 8000);
+    camelRun.end(agent().id, resumed, { reply: "Done." });
+    await eventually(async () => (await turnOf(requestId)).state === "ended", 8000);
+  };
+  for (const [index, value, shown] of [
+    ["0", servers[0].guild, "Cozy Corner"], ["1", servers[1].guild, "\\[Dice\\]\\(https\\://example.com\\)"],
+    ["2", "another", "Another server"], ["3", "many", "Lots of servers"], ["no", null, null],
+  ] as const) {
+    const { prompt, input, card } = await ask(`pick a server ${index}`, "form");
+    assert.deepEqual(card.body.components[0].components.map((button: any) => button.label), ["Cozy Corner", servers[1].name, "Another server", "Lots of servers", "Not now"]);
+    assert.equal((await turnOf(prompt.requestId)).inputs[input.id].tool, "pick_test_server");
+    for (const bad of ["-1", "1.5", "99", "bad"]) await interact("sp", `cb:o:${input.id}:${bad}`);
+    await interact("sp", `cb:u:${input.id}:done`);
+    await interact("sp", `cb:o:${input.id}:${index}`);
+    await until(() => input.state === (value ? "answered" : "declined"), 8000);
+    assert.equal(input.answer!.action, value ? "accept" : "decline");
+    assert.deepEqual(input.answer!.content, value ? { server: value } : undefined);
+    await until(() => contentOf("sp", card).content.endsWith(value ? `✅ ${shown}` : "-# Not now"), 8000);
+    await finish(prompt.requestId);
+  }
+  for (const choice of ["done", "no"]) {
+    const { prompt, input, card } = await ask(`another server ${choice}`, "url");
+    assert.deepEqual(card.body.components[0].components, [
+      { type: 2, label: "Pick the server", style: 5, url: `${publicUrl}/?copyServer=b0000000000000001` },
+      { type: 2, label: "I picked one", style: 2, custom_id: `cb:u:${input.id}:done` },
+      { type: 2, label: "Not now", style: 2, custom_id: `cb:u:${input.id}:no` },
+    ]);
+    await interact("sp", `cb:o:${input.id}:no`);
+    await interact("sp", `cb:u:${input.id}:${choice}`);
+    await until(() => input.state === (choice === "done" ? "answered" : "declined"), 8000);
+    assert.equal(input.answer!.action, choice === "done" ? "accept" : "decline");
+    assert.equal(input.answer!.content, undefined);
+    await until(() => contentOf("sp", card).content.endsWith(choice === "done" ? "✅ Picked" : "-# Not now"), 8000);
+    await finish(prompt.requestId);
+  }
 });
 
 test("a DM reply to camelBot's hello card reaches camel-builder with a note naming the bot and channel; other replies don't get one", async () => {

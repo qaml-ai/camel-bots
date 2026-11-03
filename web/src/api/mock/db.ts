@@ -124,6 +124,12 @@ export interface MockState {
    * time (not retried by itself), then the usual ones.
    */
   servers?: "none" | "later" | "fail";
+  /**
+   * The server each bot's test channel copies, as the person picked it (docs/test-server-copy.md): a server's id, or
+   * null for the made-up server. A bot not here has it worked out (mock/server-copy.ts). `?mockServerCopy=gone`: mochi's
+   * pick is Study Hall, which camelBot isn't in, so its copy fails.
+   */
+  copies?: Record<string, string | null>;
 }
 
 export type Kind = "dice" | "trivia" | "welcome" | "poll" | "general";
@@ -175,7 +181,7 @@ export const OTHER_BOTS: Record<string, Array<{ id: string; name: string; emoji:
 };
 
 /** Whether camel is in a server: from the start, or added since. */
-const camelIn = (state: MockState, guildId: string) => state.installed.includes(guildId) || [...GUILDS, BOOK_CLUB].some((guild) => guild.id === guildId && guild.botInstalled);
+export const camelIn = (state: MockState, guildId: string) => state.installed.includes(guildId) || [...GUILDS, BOOK_CLUB].some((guild) => guild.id === guildId && guild.botInstalled);
 /** A bot as the server sends it, with whether camel is in each of its channels' servers now, and its uses of the day. */
 /**
  * A request body the server takes: 1 MiB at most (src/discord/http.ts), above which it answers 413 with no JSON, which
@@ -646,6 +652,10 @@ export function load(): MockState {
   const servers = params.get("mockServers");
   if (servers === "none" || servers === "later" || servers === "fail") {
     state.servers = servers;
+    save(state);
+  }
+  if (params.get("mockServerCopy") === "gone") {
+    state.copies = { ...state.copies, bot_mochi: GUILDS[2].id };
     save(state);
   }
   return state;

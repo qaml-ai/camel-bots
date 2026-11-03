@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { api, ApiError, type Bot, type BuilderChat, type DiscordApp } from "@/api";
-import { errorText, keys, storeApp, useServerProfile } from "@/api/queries";
+import { errorText, keys, storeApp, usePreviewServer, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { LiveAppChecks, NewAppSteps } from "@/components/discord/own-app-setup";
 import { TokenField } from "@/components/discord/token-field";
@@ -14,16 +14,17 @@ import { allChannelsWarning } from "@/lib/binding";
 import { Button } from "@/components/ui/button";
 import { type ApprovalContext, approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
 import { otherLooks, otherLooksOnceSet, sharesAServer } from "@/lib/look-shown";
-import { appBot, botById, findBot, helloParts } from "@/lib/cards";
+import { appBot, botById, choiceOptions, findBot, helloParts, pickServerChoice, pickServerText } from "@/lib/cards";
 import { type CardKind, botSecretRequest, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
 import { inputOutcome } from "@/lib/inputs";
+import { pickKey } from "@/lib/server-copy";
 import { UNKNOWN_BOT, unknownBotReason } from "@shared/card-answers";
 import { toolName } from "@/lib/steps";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { AppTag } from "../create/discord-bits";
-import { focusComposer } from "./chat-store";
+import { focusComposer, openServerPicker } from "./chat-store";
 
 import {T, useI18n} from "@/i18n";
 
@@ -49,6 +50,7 @@ export const CARDS: Record<CardKind, (props: CardProps) => ReactNode> = {
   secret: SecretRequestCard,
   botSecret: BotSecretCard,
   hello: HelloCard,
+  pickServer: PickServerCard,
 };
 
 export const BLURPLE = "#5865f2";
@@ -615,6 +617,100 @@ function BotSecretCard({ part, chat, bots, onMention }: CardProps) {
       </div>
     </Embed>
   );
+}
+
+/** The test server's choices, then a link to the picker when they choose Another server. */
+function PickServerCard({ part, chat }: CardProps) {
+  const { t } = useI18n();
+  const input = part.state === "input_required" ? part.input : undefined;
+  const { problem, answer } = useAnswer(chat);
+  const [choice, setChoice] = useState<string | null>(null);
+  const outcome = inputOutcome(part);
+  const data = part.result?.data as { done?: boolean; testServer?: { copies?: string; madeUp?: boolean }; audience?: string } | undefined;
+  if (!input) {
+    if (outcome === "done" && data?.done) {
+      if (data.testServer?.copies) return <Resolved>{t("The test channel copies {server}.", { server: data.testServer.copies })}</Resolved>;
+      if (data.testServer?.madeUp) return <Resolved>{t("The test channel keeps the made-up server.")}</Resolved>;
+      if (data.audience === "many") return <Resolved>{t("For lots of servers. Each server's staff pick its channels and roles.")}</Resolved>;
+    }
+    const closed = closedWords(outcome);
+    if (closed) return <Resolved tone="muted">{closed}</Resolved>;
+    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted">{t("Not now")}</Resolved>;
+    if (outcome === "failed") return <Resolved tone="warn">{part.result?.text || t("The server wasn't picked")}</Resolved>;
+    return null;
+  }
+  const form = choiceOptions(input);
+  const { intro, text } = helloParts(input.message);
+  const busy = input.answering;
+  const url = input.detail.url;
+  // Another server, here on the web: its link is this app's test channel picker (`/?copyServer=<bot id>`), so it opens
+  // in place, and picking there answers the card.
+  const here = url ? pickerHere(url) : null;
+  return (
+    <Embed accent={BLURPLE}>
+      <p className="text-sm font-semibold text-dc-strong">{pickServerText(input.kind === "url" ? input.message : intro)}</p>
+      {input.kind === "form" && text ? <p className="text-[13px] text-muted-foreground">{pickServerText(text)}</p> : null}
+      <AnswerError input={input} local={problem} />
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        {form?.options.map((option) => (
+          <Button
+            key={option.value}
+            variant={option.value === "another" || option.value === "many" ? "grey" : "blurple"}
+            size="sm"
+            className="px-3.5"
+            disabled={busy}
+            onClick={() => (setChoice(option.value), void answer(input, { [form.field]: option.value }))}
+          >
+            {busy && choice === option.value ? <Dots /> : null}
+            {pickServerChoice(option)}
+          </Button>
+        ))}
+        {input.kind === "url" ? (
+          <>
+            <Button variant="blurple" size="sm" className="px-3.5" disabled={busy} onClick={() => (here ? openServerPicker(here, null) : url && window.open(url, "_blank", "noopener"))}>
+              {t("Pick the server")}
+            </Button>
+            <Button variant="grey" size="sm" className="px-3.5" disabled={busy} onClick={() => (setChoice("done"), void answer(input, true))}>
+              {busy && choice === "done" ? <Dots /> : null}
+              {t("Done")}
+            </Button>
+            {here ? <AnswerOnPick bot={here} onPicked={() => (setChoice("done"), void answer(input, true))} /> : null}
+          </>
+        ) : null}
+        <Button variant="grey" size="sm" className="px-3.5" disabled={busy} onClick={() => (setChoice("no"), void answer(input, null))}>
+          {busy && choice === "no" ? <Dots /> : null}
+          {t("Not now")}
+        </Button>
+      </div>
+    </Embed>
+  );
+}
+
+/** The bot whose server picker a link opens, when it's this app's own (`/?copyServer=<bot id>`); else null. */
+function pickerHere(url: string): string | null {
+  try {
+    const link = new URL(url, window.location.origin);
+    return link.origin === window.location.origin ? link.searchParams.get("copyServer") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Answers the card once the bot's test channel copies another server, or the made-up one by choice, than it did. */
+function AnswerOnPick({ bot, onPicked }: { bot: string; onPicked: () => void }) {
+  const server = usePreviewServer(bot);
+  const now = pickKey(server.data);
+  const first = useRef<string | undefined>(undefined);
+  const done = useRef(false);
+  useEffect(() => {
+    if (now === undefined || done.current) return;
+    if (first.current === undefined) first.current = now;
+    else if (now !== first.current) {
+      done.current = true;
+      onPicked();
+    }
+  }, [now, onPicked]);
+  return null;
 }
 
 /**

@@ -1,12 +1,12 @@
 import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Check, ChevronDown, Database, Hash, Headphones, Lock, LogIn, LogOut, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, Copy, Database, Hash, Headphones, Lock, LogIn, LogOut, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, type Bot, type CommandModal, type Me, type PreviewPlace } from "@/api";
-import { errorText, keys, useBuilderBudget, useCamelBot, useCheck, usePreviewSchedules, useServerProfile } from "@/api/queries";
+import { api, ApiError, type Bot, type CommandModal, type Me, type PreviewPlace } from "@/api";
+import { errorText, keys, useBuilderBudget, useCamelBot, useCheck, usePreviewSchedules, usePreviewServer, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { Button } from "@/components/ui/button";
@@ -14,11 +14,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { commandText } from "@/lib/commands";
 import { slugName } from "@/lib/naming";
+import { copyMenuLabel, failedCopyLine, lockText, welcomeCopyLine } from "@/lib/server-copy";
 import { commandPath, isFile } from "@/lib/slash";
 import { statusLine } from "@/lib/status";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { AddToDiscord } from "../../bot/add/add-to-discord";
+import { GuildIcon } from "../../bot/add/pickers";
 import { CAMEL_APP, type PreviewAuthor } from "../../bot/preview/author";
 import { aiTodayLine, costInCredits } from "@/lib/credits";
 import { DiscordMessage } from "../../bot/preview/discord-message";
@@ -34,6 +36,8 @@ import type { PreviewEntry } from "../../bot/preview/use-preview";
 import { plain } from "../../bot/preview/preview-entries";
 import { usePreview } from "../../bot/preview/use-preview";
 import { VoicePanel } from "../../bot/preview/voice-panel";
+import { tookServerPicker, useServerPickerAsk } from "./chat-store";
+import { ServerCopyDialog } from "./server-copy-dialog";
 
 import {T, useI18n} from "@/i18n";
 
@@ -185,6 +189,19 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   useEffect(() => {
     if (ended) void client.invalidateQueries({ queryKey: keys.previewSchedules(bot.id) });
   }, [ended, bot.id, client]);
+  // The server the channel copies (docs/test-server-copy.md), picked in ⋯; none of it where copies are off.
+  const server = usePreviewServer(bot.id);
+  const copies = !(server.error instanceof ApiError && server.error.code === "server_copies_unavailable");
+  const [pickingServer, setPickingServer] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  // Opened with its picker (`/?copyServer=<bot id>`): it opens as the channel shows.
+  const asked = useServerPickerAsk(bot.id);
+  useEffect(() => {
+    if (!asked) return;
+    tookServerPicker();
+    setPickingServer(true);
+  }, [asked]);
+  const failed = failedCopyLine(server.data);
 
   return (
     <section
@@ -241,11 +258,11 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         <strong className="truncate font-semibold text-dc-strong">{channel}</strong>
         <Tooltip>
           <TooltipTrigger asChild>
-            <span tabIndex={0} role="img" aria-label={t("Only you see this. Nothing goes to Discord.")} className="inline-flex rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            <span tabIndex={0} role="img" aria-label={lockText(server.data)} className="inline-flex rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
               <Lock aria-hidden className="size-3.5" />
             </span>
           </TooltipTrigger>
-          <TooltipContent><T source={"Only you see this. Nothing goes to Discord."} /></TooltipContent>
+          <TooltipContent className="max-w-[280px] text-pretty">{lockText(server.data)}</TooltipContent>
         </Tooltip>
         <span className="flex-1" />
         {budget.data ? (
@@ -271,10 +288,19 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         ) : null}
         <Timers schedules={schedules.data ?? []} manifest={check.data?.manifest?.schedules ?? []} onFire={(name) => void preview.fire(name)} />
         <DropdownMenu>
-          <DropdownMenuTrigger aria-label={translateMessage("More for #{value1}", { value1: channel })} className="grid size-8 place-items-center rounded-md hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+          <DropdownMenuTrigger ref={more} aria-label={translateMessage("More for #{value1}", { value1: channel })} className="grid size-8 place-items-center rounded-md hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
             <MoreHorizontal aria-hidden className="size-5" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className={menu}>
+          <DropdownMenuContent align="end" className={cn(menu, "max-w-[min(340px,calc(100vw-2rem))]")}>
+            {copies ? (
+              <>
+                <DropdownMenuItem onSelect={() => setPickingServer(true)} className="gap-2.5">
+                  {server.data?.copying ? <GuildIcon guild={server.data.copying} className="size-5 text-[8px]" /> : <Copy aria-hidden />}
+                  <span className="truncate">{copyMenuLabel(server.data)}</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
+              </>
+            ) : null}
             {hears.members ? (
               <>
                 <DropdownMenuLabel className="text-xs text-muted-foreground"><T source={"The server (pick who in the message box)"} /></DropdownMenuLabel>
@@ -302,7 +328,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
             <BotPicture {...faceOf(bot)} className="size-14 text-[56px]" />
             <h2 className="mt-2 mb-1 text-[22px] font-bold text-dc-strong"><T source={"Welcome to #"} />{channel}!</h2>
             <p className="max-w-[640px] text-muted-foreground">
-               <T source={"Only you see this."} />{" "}
+               <T source={"Only you see this."} />{welcomeCopyLine(server.data) ? ` ${welcomeCopyLine(server.data)}` : ""}{" "}
               {commands.length ? (
                 <>
                    <T source={"Try"} /> <code className="rounded-[4px] border border-input bg-dc-embed px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{commandText(bot, commandPath(commands[0]))}</code>  <T source={"or say “"} />{address}”.
@@ -311,6 +337,12 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
                 translateMessage("Say “{value1}”, or try a command once camel-builder makes one.", { value1: address })
               )}
               {bot.releasedVersion !== null ? translateMessage(" What it saves here is kept apart from the live bot's.") : ""}  <T source={"camel-builder sees what you try here, and what it tries shows here too."} /></p>
+            {failed ? (
+              <p role="status" className="mt-2 flex max-w-[640px] gap-2 text-[13px] text-dc-text">
+                <AlertTriangle aria-hidden className="mt-0.5 size-4 flex-none text-warning" />
+                {failed}
+              </p>
+            ) : null}
           </div>
           <PreviewNames.Provider value={names}>
             {preview.entries.map((entry) => (
@@ -360,6 +392,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         onFiles={staged.add}
       />
       <TestData botId={bot.id} botName={bot.name} open={looking} onOpenChange={setLooking} />
+      {copies ? <ServerCopyDialog bot={bot} open={pickingServer} onOpenChange={setPickingServer} returnFocus={more} /> : null}
       {editing?.messageId ? (
         <EditDialog
           who={editing.as ?? me.name}

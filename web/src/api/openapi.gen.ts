@@ -1007,6 +1007,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/preview/server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which server the test channel copies (its channels, roles and server details; never members or messages): copying null for the made-up server, with problem when a copy couldn't be made. choices: the servers the person manages, each ready when the bot's app is in it, else with addUrl. 503 server_copies_unavailable where copies are off */
+        get: operations["getApiBotsBy_idPreviewServer"];
+        /** Pick the server the test channel copies, or the made-up server (guild null). What earlier tests made of the old one goes; the test data stays. 403 not_a_manager for a server the person doesn't manage; 409 not_added (with addUrl) while the bot's app isn't in it */
+        put: operations["putApiBotsBy_idPreviewServer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/versions": {
         parameters: {
             query?: never;
@@ -1519,6 +1537,8 @@ export interface components {
                 problems?: components["schemas"]["Problem"][];
                 /** @description A 429: whole seconds until asking again works (also the Retry-After header) */
                 retryAfter?: number;
+                /** @description not_added: Discord's screen that adds the bot's app to that server */
+                addUrl?: string;
             };
         };
         Me: {
@@ -2412,6 +2432,48 @@ export interface components {
             runs: components["schemas"]["PreviewRun"][];
             /** @description Ask for runs after this next */
             rev: number;
+        };
+        CopyChoice: {
+            guild: string;
+            name: string;
+            iconUrl: string | null;
+            /** @description The bot's Discord app is in it, so it can be copied */
+            ready: boolean;
+            /** @description Not ready: Discord's screen that adds the bot's app there (the shared app's base permissions; no channel, no bot) */
+            addUrl?: string;
+        };
+        PreviewServer: {
+            /** @description The server the test channel copies; null: the made-up server */
+            copying: {
+                guild: string;
+                name: string;
+                iconUrl: string | null;
+                /** @description The person picked it; false: worked out (the one server the bot is in) */
+                chosen: boolean;
+            } | null;
+            /** @description A copy that couldn't be made, in words for the person: the test channel uses the made-up server meanwhile */
+            problem?: string;
+            /** @description With problem: the server it tried to copy, for words in the person's language */
+            tried?: {
+                name: string;
+                /** @description The app that reads it: camelBot, or the bot's own */
+                app: string;
+                /** @description The app isn't in the server anymore */
+                gone: boolean;
+                /**
+                 * @description The person no longer manages the server
+                 * @enum {boolean}
+                 */
+                notManager?: true;
+            };
+            /** @description The person picked the made-up server */
+            madeUpChosen: boolean;
+            /** @description The servers the person manages, as Discord says now */
+            choices: components["schemas"]["CopyChoice"][];
+        };
+        SetPreviewServer: {
+            /** @description null: the made-up server */
+            guild: string | null;
         };
         VoiceTestRequest: {
             voice?: string | {
@@ -5552,6 +5614,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreviewSchedule"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idPreviewServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewServer"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiBotsBy_idPreviewServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPreviewServer"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewServer"];
                 };
             };
             /** @description An error */

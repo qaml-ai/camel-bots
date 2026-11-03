@@ -125,13 +125,16 @@ let dice = "";
 let pebble = "";
 const pebbleApp = apps.add({ username: "Pebble", owner: USERS.ana.id });
 
+/** open_bot's and create_bot's testServer for a bot in no server (docs/test-server-copy.md). */
+const MADE_UP = { madeUp: true, next: "A bot for one server: pick_test_server once, before writing code." };
+
 test("create_bot: on the camel app by name, or under the person's own app; opened at once; once per call", async () => {
   // What calls kept is let go after two days.
   await db.query("insert into builder_calls (key, owner, tool, claim, result, created_at) values ('old:1', $1, 'create_bot', 'x', '{}', now() - interval '49 hours')", [USERS.ana.id]);
   const made = await tool("create_bot", { description: "Rolls dice", name: "Dice Roller", emoji: "🎲" }, { key: "call-1" });
   assert.equal(made.error, false, made.value);
   dice = made.value.bot.id;
-  assert.deepEqual({ ...made.value, bot: undefined }, { bot: undefined, created: true, emoji: "🎲", opened: true, files: ["bot.ts"], notes: null, status: "draft", app: null });
+  assert.deepEqual({ ...made.value, bot: undefined }, { bot: undefined, created: true, emoji: "🎲", opened: true, files: ["bot.ts"], notes: null, status: "draft", app: null, testServer: MADE_UP });
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal((await db.query("select count(*)::int as n from builder_calls where key = 'old:1'")).rows[0].n, 0);
   assert.equal(made.value.bot.name, "dice-roller");

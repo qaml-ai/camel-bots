@@ -21,7 +21,7 @@ import { splitPreviewNews } from "@/lib/preview-news";
 import { templateStartCard } from "@shared/template-starts";
 import { templateAnswers } from "@/lib/template-starts";
 import { ChatLog, TeamMessage, TemplateStartMessage } from "./chat-log";
-import { buildInChat, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
+import { buildInChat, openServerPicker, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
 import { BoxBar } from "./announcement-bar";
 import { Composer } from "./composer";
 import { TestPanel } from "./test-panel";
@@ -81,7 +81,12 @@ function Working({ on, onStop }: { on: boolean; onStop: () => void }) {
  * the middle, and the test channel of the bot it's about on the right. Phones show the chat, with **Try** opening the
  * test channel over it.
  */
-export function ChatPage({ me }: { me: Me }) {
+export function ChatPage({ me, copyServer, onCopyServer }: {
+  me: Me;
+  /** A bot whose test channel opens with its server picker (`/?copyServer=<bot id>`); `onCopyServer` once it's taken. */
+  copyServer?: string;
+  onCopyServer?: () => void;
+}) {
   const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
@@ -101,6 +106,17 @@ export function ChatPage({ me }: { me: Me }) {
     const kept = takeRequest(bots.data, newest);
     if (kept) toast(translateText("What you were writing about {value1} is kept. It comes back when you build {value2} again.", { value1: String(kept), value2: String(kept) }));
   }, [ui.request, bots.data, snapshot.loaded, newest]);
+
+  // `/?copyServer=<bot id>`: that bot's test channel, with its server picker open, once the chat is read (so the panel
+  // stays on it, whatever older messages name). Not one of theirs: the ask is just dropped.
+  const tookCopy = useRef<string | null>(null);
+  useEffect(() => {
+    if (!copyServer) tookCopy.current = null;
+    if (!copyServer || !bots.data || !snapshot.loaded || tookCopy.current === copyServer) return;
+    tookCopy.current = copyServer;
+    if (bots.data.some((bot) => bot.id === copyServer)) openServerPicker(copyServer, newest);
+    onCopyServer?.();
+  }, [copyServer, bots.data, snapshot.loaded, newest, onCopyServer]);
 
   // A bot just made: camel-builder starts on what was asked, "@mochi <what it should do>", once (lib/kickoff.ts). Each
   // bot is tried once per chat, as soon as the chat is up and the bot is in the list. One still on its way from before a
