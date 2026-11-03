@@ -69,9 +69,11 @@ Announcement channels: bots here can't publish, so staff press Publish (section 
    first preview picture and any late title. When the stream ends it becomes "was live", with how long it ran and the
    replay. A stream that drops and comes back within 10 minutes reuses its alert without a ping. A channel that goes
    live again within 2 hours gets its alert without the ping.
-3. **Pings that work, or say why not.** One button makes a pingable Stream pings role. Every alert carries 🔔 Notify
-   me, so people opt in right where they see it. Each streamer may have their own ping role. Test alert, and every
-   alert that pings, check that the role can be pinged and say what to change when it can't.
+3. **Pings that work, or say why not.** One button makes a pingable Stream pings role. Every alert pinging that role
+   carries 🔔 Notify me, so people opt in right where they see it. Each streamer may have their own ping role, and a
+   role staff pick themselves is pinged without the button: the bot hands out only the role it made (a staff role may
+   be a subscriber or moderator role). Test alert, and every alert that pings, check that the role can be pinged and
+   say what to change when it can't.
 4. **Members' channels are safe by default.** Off until staff turn them on. A member links only their own channel
    (proved), one each, posted in the members' channel, pinging nobody. A cheap AI check holds back streams whose
    title or channel name breaks the rules, 18+ streams stay out unless staff allow them, and a channel staff remove
@@ -95,7 +97,7 @@ reaches:
 
 There, the alert posts in the **Alerts channel** setting, else in the server's system channel (where Discord posts
 joins). With neither, nothing posts and /settings shows "Pick an Alerts channel on this page." Nobody is pinged and
-the alert has no 🔔 Notify me until there is a ping role. The alert is refreshed 5 minutes in and turns into "was
+the alert has no 🔔 Notify me until Make a ping role made one. The alert is refreshed 5 minutes in and turns into "was
 live" with the replay when the stream ends. With nothing in `FEATURED`, nothing happens until staff add a channel.
 `/help` lists `/stream setup`.
 
@@ -123,8 +125,9 @@ alerts go, presses Make a ping role and Test alert, and the next stream pings @S
 the alert itself.
 
 **Day one, a community with 10 streamers.** Staff paste the 10 Twitch links into one Add channels form and press Make
-a ping role. Two streamers with big fan bases are added again with their own role in Ping for these. Each alert's
-Notify me gives its own role, so Jo's fans get Jo's pings only, and each channel pings at most once in 2 hours. To
+a ping role. Two streamers with big fan bases are added again with their own role in Ping for these. Each alert pings
+its own role, so Jo's fans hear about Jo only (staff hand out @Jo fans; the alert has no Notify me for it), and each
+channel pings at most once in 2 hours. To
 let members add themselves, staff turn on Members link their own and post the panel in #self-promo. Members' streams
 post there and ping nobody.
 
@@ -156,7 +159,8 @@ container  accent 0x9146FF
   gallery  the stream's preview picture (1280x720), description "{name}'s stream"
   text     "-# Started <t:S:R>"
   row      link button "Watch on Twitch" → the channel's page
-           button "🔔 Notify me" (secondary, `streams:ping:<role id>`; only when the alert pings a role)
+           button "🔔 Notify me" (secondary, `streams:ping:<role id>`; only when the alert pings the role Make a
+           ping role made: any other role is pinged without it)
 ```
 
 - The first text is the only place a ping can be, so the ping always lands, and edits never ping.
@@ -181,7 +185,7 @@ container  accent 0x4F545C
   gallery  the replay's picture, when Twitch has one yet
   text     "-# Streamed <t:S:f> to <t:E:t>"
   row      link "Watch the replay" → the replay (else link "Visit the channel")
-           button "🔔 Notify me"
+           button "🔔 Notify me" (as the live alert: only for the role Make a ping role made)
 ```
 
   The replay is `ctx.twitch.videos(login, { type: "archive", limit: 1 })[0]` when it was made within 15 minutes of
@@ -197,7 +201,7 @@ A plain message (not a layout), so Discord shows its own player:
 ```
 content   "{the New video message, filled}\nhttps://www.youtube.com/watch?v={id}"
           e.g. "@Stream pings **Sam Plays** posted a new video!\nhttps://www.youtube.com/watch?v=abc"
-row       "🔔 Notify me" (only when it pings a role)
+row       "🔔 Notify me" (only when it pings the role Make a ping role made)
 ```
 
 - A Short (with Shorts on): "{ping} **{name}** posted a new Short!" and its `https://www.youtube.com/shorts/{id}` link.
@@ -209,12 +213,18 @@ row       "🔔 Notify me" (only when it pings a role)
 
 ### 5.3 🔔 Notify me (anyone; private answers)
 
-The button carries the role it gives. It gives only a role that is still the server's ping role or a channel's own
-ping role here (one query); anything else gets the "aren't set up" line.
+The button carries the role it gives, and it sits only on alerts pinging the role **Make a ping role** made here (its
+id is kept in `ctx.kv`, `streams:join:<guild>`). A role staff picked in Who gets pinged or Ping for these is still
+pinged, and carries no button: it may be a subscriber, member or moderator role, which the bot must not hand out.
 
 - Not holding the role: gives it. "🔔 You'll be pinged when they go live or post a video. Press again to stop."
 - Holding it: takes it. "🔕 You won't be pinged for these any more."
 - The role isn't a ping role here any more: "These pings aren't set up here any more."
+- The role isn't the one Make a ping role made (an old alert's button, say): "Staff picked this role themselves, so I
+  can't give it out. Ask them for it, or ask them to press **Make a ping role**."
+- The role carries permissions, or is a bot's or an integration's (staff edited the role the bot made): "@Moderator
+  carries permissions, so 🔔 Notify me can't give it out. Press **Make a ping role** for a role members can join." The
+  problem goes on the setup card and /settings (purpose `"notify-role"`).
 - Discord refuses the role (role order): "I can't give @Stream pings. Staff need to move my role above it in Server
   Settings → Roles." The problem also goes on /settings (purpose `"ping-role"`).
 - A 3-second cooldown per member (`core.cooldown`), silent. A "slow down" from Discord goes to
@@ -231,7 +241,7 @@ container
         "🟣 Twitch: Sam, Jo, Ann"
         "🔴 YouTube: Sam Plays"
         "🎥 Members' channels: 14"                        (with members' channels on)
-  row   "🔔 Notify me"                                     (with a server ping role)
+  row   "🔔 Notify me"                                     (with the role Make a ping role made)
 ```
 
 Names past 3,000 characters end with "…and 12 more". It reads only the module's table (no Twitch call). A 10-second
@@ -246,6 +256,8 @@ container  accent 0x9146FF
   text  "Alerts go to #streams. They ping @Stream pings."            (or "They ping nobody.")
         "Members can't link their own channels."                    (or "Members can link their own Twitch channel.
                                                                       Their alerts go to #self-promo.")
+        "Members can't add that role themselves: press **Make a ping role** to give them one they can."
+                                                                     (only with a ping role the bot didn't make)
         "⚠️ {problem}"                                               (each open problem, 3 at most)
   text  "**Channels** (3 of 25)"
         "🟣 **Sam** · twitch.tv/sam · 🔴 live"
@@ -254,7 +266,8 @@ container  accent 0x9146FF
         "⚠️ **Old Name** · Twitch can't find this channel. Did they change their name?"
         "🎥 14 members' channels"                                    (with any)
         or "No channels yet. Press **Add channels**."
-  row   "Add channels" (primary, opens form streams-add) · "Test alert" · "Make a ping role" (only with no ping role)
+  row   "Add channels" (primary, opens form streams-add) · "Test alert" · "Make a ping role" (only with no ping
+        role, or with one the bot didn't make)
   row   select "Remove a channel…" (only with some)
   row   channel select "Where alerts go" (text and announcement; starts on the current one)
   row   role select "Who gets pinged" (0-1; starts on the current one)
@@ -302,16 +315,21 @@ The answer is one private message with a line per link (and the card refreshed):
 - Twitch or YouTube busy or down: "Twitch didn't answer just now. Try again in a minute." (or "YouTube didn't …")
 - `ctx.twitch` says Twitch isn't available: "Twitch alerts aren't available right now. YouTube channels work."
 
-**Remove a channel…**: "Stopped following **Sam**." A live alert of it is left as it is. A member's channel removed by
-staff stays blocked for that member and channel (5.6): "Removed **sam**. That member can't link it again unless you
-add it back."
+**Remove a channel…**: "Stopped following **Sam**." A live alert of it is left as it is. Its Twitch follow (or its
+YouTube feed) goes too, unless another server follows it; a feed camel refuses to unwatch is tried again by the daily
+sweep (8.6). A member's channel removed by staff stays blocked for that member and channel (5.6): "Removed **sam**.
+That member can't link it again unless you add it back."
 
 **Where alerts go** / **Who gets pinged**: "Alerts go to #streams now." / "Alerts ping @Stream pings now." (+ the
 mentionable check: "⚠️ @Fans can't be pinged by bots. In Server Settings → Roles → Fans, turn on **Allow anyone to
 @mention this role**.") / "Alerts ping nobody now."
 
-**Make a ping role**: `createRole({ name: "Stream pings", mentionable: !PING_EVERYONE })`, then sets it. "Made @Stream
-pings. Members get it with 🔔 Notify me on each alert. Tip: add it to your server's Onboarding questions too."
+**Who gets pinged**: a role staff pick is pinged, whoever made it, and no alert carries Notify me on it: only a role
+the bot made may be handed out, so the card says to press Make a ping role for one members can join.
+
+**Make a ping role**: `createRole({ name: "Stream pings", mentionable: !PING_EVERYONE })`, keeps its id (`ctx.kv`'s
+`streams:join:<guild>`), then sets it. It is the one role 🔔 Notify me gives. "Made @Stream pings. Members get it with
+🔔 Notify me on each alert. Tip: add it to your server's Onboarding questions too."
 
 **Test alert**: posts in the alerts channel a live alert for the first Twitch channel (else "Your channel"), title
 "This is a test alert", game "Just Chatting", no preview picture, with `-# 🧪 A test from /stream setup. Nobody was
@@ -396,7 +414,7 @@ Members' channels are Twitch only in v1. Members' alerts ping nobody (a ping rol
 |---|---|---|
 | `/stream setup` | Manage Server | `requires: ["manageServer"]` (hidden from members) |
 | The setup card's buttons, selects and form | whoever ran it | private reply: only they can press; no second check |
-| `/stream list`, Notify me, the panel's button, the link form, Check | anyone | own data only; Notify me gives only a ping role of this server's; the link card checks `memberAdds`, the role and blocks |
+| `/stream list`, Notify me, the panel's button, the link form, Check | anyone | own data only; Notify me gives only the role Make a ping role made here, never one with permissions or a managed one; the link card checks `memberAdds`, the role and blocks |
 | Removing a member's channel | that member (Remove it), or staff (setup card) | Remove it acts on `member_id = event.user.id` only |
 
 The module sets `staff: false` (no staff-role checks) and no `timezone`.
@@ -465,7 +483,9 @@ One table, made by `migrations` (append-only).
 
 - `streams:yt:<UC id>`: the channel's feed state for the whole bot: `{ feed, shorts, fails, failingSince }` (`feed`:
   `uploads` or `all`; `shorts`: its Shorts feed is watched; `fails`: daily reads in a row that threw). camel keeps what
-  it has sent, so the module keeps no seen list.
+  it has sent, so the module keeps no seen list. A channel's entry goes only once camel watches none of its URLs, so
+  an unwatch that failed is tried again rather than forgotten.
+- `streams:join:<guild>`: the id of the role Make a ping role made: the only role 🔔 Notify me gives out.
 - `streams:proof:<guild>:<user>` `{ login, code, at }` (30 minutes) and `streams:proofs:<guild>` `{ hour, count }`.
 
 **What is kept**: public channel data (names, the latest stream's title and game, which each new stream overwrites)
@@ -542,7 +562,8 @@ to its own URLs.
 - **The channel feed**, `channel_id=UC<id>`, only as the fallback (below).
 
 The handler reads the channel and the kind from `event.feed.url` (those three shapes). A URL of another shape, or one
-no row follows, is another module's, and is left alone.
+no row follows, is another module's, and is left alone. The daily sweep is the one place a URL of one of those three
+shapes is taken for this module's: one nobody follows is unwatched (8.6), and kv feed state is not a watch.
 
 **One watch per channel for the whole bot.** The first server to add a channel calls `ctx.feeds.watch(url)`; the last
 to remove it calls `unwatch`. The Shorts feed is watched while any server following the channel has Shorts on (kept
@@ -622,11 +643,12 @@ questions: {
 - **`core.post`** for every alert (purposes `live`, `member-live`, `video`); edits are `ctx.discord.edit`, deletes
   `ctx.discord.delete`.
 - **Sweep** (hourly): the live safety net (8.3). **Daily**: one `ctx.feeds.read` per followed YouTube feed (failures
-  and the fallback, 8.4); `ctx.feeds.list()` against the rows, watching what rows lack and unwatching what no row
-  follows (never `FEATURED`'s); and one `ctx.twitch.following()`: rows whose login is `not_found` become `gone`, rows
-  it lacks are followed again (follows are idempotent), logins it follows with no rows are unfollowed (never
-  `FEATURED`'s). It also deletes `blocked` rows over 90 days old, kv proofs over a day old, and kv feed states no row
-  follows.
+  and the fallback, 8.4); `ctx.feeds.list()` against the rows, watching what rows lack and unwatching every URL of
+  ours no row wants any more (never `FEATURED`'s): a removal or feed switch whose unwatch failed, or an add that
+  rolled back after its watch, would otherwise hold one of camel's 20 feeds a bot for ever; and one
+  `ctx.twitch.following()`: rows whose login is `not_found` become `gone`, rows it lacks are followed again (follows
+  are idempotent), logins it follows with no rows are unfollowed (never `FEATURED`'s). It also deletes `blocked` rows
+  over 90 days old, kv proofs over a day old, and kv feed states no row follows.
 
 ### 8.7 Cost per day
 
@@ -672,6 +694,16 @@ Nothing runs per message. With the AI budget used up, members' alerts post witho
   doesn't show (the link still does); the README says so.
 - **Role order.** Notify me needs the bot's role above the ping role: a refusal answers the member (5.3) and goes on
   /settings.
+- **A ping role staff picked, or a dangerous one.** 🔔 Notify me gives only the role Make a ping role made (5.3): a
+  role staff picked in Who gets pinged or Ping for these is pinged and carries no button, so a subscriber, member or
+  moderator role is never handed out by a member's press. If the role the bot made is later given permissions, or is a
+  bot's or an integration's, Notify me refuses it and the setup card says why. The setup card offers Make a ping role
+  whenever the ping role isn't the bot's own.
+- **The bot removed from a server.** Nothing tells a bot it left: its next alert's post is refused, and then
+  `ctx.discord.getServer(guild)` answers "reads only servers the bot is added to". The server's rows are deleted and its
+  follows let go (`stopHearing`, `syncWatch`), so the server's channels stop counting against camel's caps (8.4, 8.6).
+  Any other answer (a channel it can't see, one deleted, Discord busy) leaves the rows: only that message says the bot
+  is gone, and no server's channels are deleted over a refusal that doesn't.
 - **A ping role that can't be pinged.** Not mentionable: the setup card, Test alert, the role select and each alert
   that pings say how to fix it. Under a persona (a server with two or more camel bots), role pings fail whatever the
   role. The module can't see that, so Test alert says it in general terms (section 11).
@@ -780,8 +812,10 @@ watches; `rig.feed(url, item)` sends a `feed` event; `rig.fetches.set(urlPart, {
     "Minecraft", a gallery, a Watch link to twitch.tv/sam and Notify me; each row is live with `alert_id`, a `refresh`
     timer is 5 minutes out, and `streams:live` was emitted twice.
 11. Given Jo's row has `ping_role` @Jo fans, when `jo` goes online, then the alert mentions @Jo fans, not the server's
-    role; when Cy presses its Notify me, Cy gets @Jo fans. A Notify me naming any other role changes nothing and
-    answers "These pings aren't set up here any more."
+    role, and has no Notify me (staff picked that role). After Make a ping role, a row with the role it made carries
+    Notify me, and Cy gets it from the alert. A Notify me naming any other role changes nothing and answers "These
+    pings aren't set up here any more." One naming a role staff picked answers "Staff picked this role themselves…";
+    one naming a role with permissions is refused, and the setup card says why.
 12. Given the online event has no title, then `ctx.twitch.stream("sam")` is read once (not per server) and its title
     used. Given type `rerun`, nothing posts. Given the same stream id twice, one alert.
 13. Given a live alert, when its `refresh` fires and the title is now "Speedruns 2", then the alert is edited with it
@@ -833,9 +867,16 @@ watches; `rig.feed(url, item)` sends a `feed` event; `rig.fetches.set(urlPart, {
 32. Given Shorts off and an uploads feed that answers 404 when the channel is added while the channel feed works, then
     the channel feed is watched (`feed = all`), and a later `/shorts/` item isn't posted.
 33. Given Shorts turned on in server A, then UC123's Shorts feed is watched once; turned off again, it is unwatched.
-    Given the last server removes UC123, then both are unwatched; a `FEATURED` channel's never are.
+    Given the last server removes UC123, then both are unwatched; a `FEATURED` channel's never are. Given the unwatch
+    throws on the removal, then the URL stays watched and its kv state stays; the next daily sweep unwatches it and
+    only then deletes the state.
+33b. Given a bot at camel's 20 feeds and 100 Twitch channels, then a YouTube channel's add and a Twitch channel's add
+    are refused for the caps; removing a channel (unwatch, unfollow) frees the slot and the same add works.
 34. Given the daily `ctx.feeds.read` of UC123's feed throwing on two days running, then both servers' /settings show
     "YouTube hasn't answered"; the next read that works clears them.
+34b. Given servers A and B follow `bob` and UC123, but only B follows UC123, when B's post is refused as the bot not
+    added and `getServer` of B throws, then B's rows are deleted, and `bob`'s follow and UC123's feed (only B wanted
+    them) are let go; A keeps its channels.
 
 **Live checks** (by hand, once, in the test server)
 
@@ -863,7 +904,7 @@ watches; `rig.feed(url, item)` sends a `feed` event; `rig.fetches.set(urlPart, {
    the 5-minute refresh, the end edit with the replay (or delete or keep), the hourly safety net.
 2. `/stream setup`: Add channels (10 a form, with a channel and ping role each), remove, where, who, Make a ping role,
    Test alert with its checks; `/stream list`.
-3. 🔔 Notify me, per ping role.
+3. 🔔 Notify me, on the role Make a ping role made (a role staff pick is pinged without the button).
 4. YouTube new videos from the uploads feed through `ctx.feeds` (one watch per channel per bot, camel's silent first
    poll): 2-day freshness, the 3-post cap, the fallback, the daily failure check; Shorts toggle; @names with
    `YOUTUBE_KEY`.
@@ -972,8 +1013,9 @@ Second author's pass, 2026-10-29.
   minute for 100 channels, with a hard cap of 20. A slow or failing read pauses YouTube for 5 minutes, so a 10-second
   `ctx.fetch` can't stall every event of a bot whose events run one at a time. The copy says "usually within 15
   minutes".
-- **Ten streamers.** Add channels takes 10 links and an optional ping role each, and Notify me gives that alert's own
-  role, so one streamer's fans aren't pinged for all ten.
+- **Ten streamers.** Add channels takes 10 links and an optional ping role each, so one streamer's fans aren't pinged
+  for all ten. Notify me gives only the role Make a ping role made: a per-channel ping role staff pick is pinged
+  without it, since it may carry permissions the bot must not hand out.
 - **Abuse.** The AI check covers the channel name and holds the whole alert back, and the member's card says why. A
   channel staff remove stays blocked. Members' channels are capped at 25 a server. The spec says plainly that a
   mentionable role can be pinged by anyone, with AutoMod or `PING_EVERYONE`'s bot-only role as the fix. A check at

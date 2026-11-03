@@ -185,6 +185,9 @@ try {
   tests use is tests/templates-roblox-rig.ts); unset, ctx.roblox throws as live where Roblox isn't set up.
   `rig.secrets` holds the bot's secret names (ctx.secrets), and `rig.fetches` lists every ctx.fetch the bot made: the
   rig answers 404 and never leaves the machine.
+- **Twitch and feeds**: `rig.twitchApi` answers ctx.twitch when a test sets one (the fakes the streams module's tests use
+  are tests/templates-streams-rig.ts); unset, ctx.twitch throws as live where Twitch isn't set up, and so does ctx.feeds
+  with `rig.feedsApi` unset.
 - **Size**: `bundleSize(ids, pool)` and `BUNDLE_BUDGET`; `checkBot(files, { pool })` is camel-builder's check, timed.
 
 ## What a composed bot costs
