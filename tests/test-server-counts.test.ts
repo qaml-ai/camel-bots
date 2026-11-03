@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Db } from "../src/db.ts";
-import { TestServerCounts } from "../src/app/test-server-counts.ts";
+import { TestServerCounts, forgetTestServerBot } from "../src/app/test-server-counts.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 test("test-server counts add by UTC day, kind, actor, owner and bot", async () => {
@@ -60,4 +60,21 @@ test("settled waits for every pending test-server count", async () => {
   await done;
   assert.equal(settled, true);
   await counts.settled();
+});
+
+test("a deleted bot's counts stay, with a random bot id and no owner, its rows for a day, kind and actor added together", async () => {
+  const db = (await testDatabase()).pool();
+  await db.query(`insert into test_server_counts (day, kind, actor, owner, bot, n) values
+    ('2026-11-01', 'run_copy_auto', 'person', 'ana', 'welcome', 3), ('2026-11-01', 'run_copy_auto', 'person', 'old-owner', 'welcome', 2),
+    ('2026-11-02', 'card_shown', '', 'ana', 'welcome', 1), ('2026-11-01', 'run_copy_auto', 'person', 'ana', 'roles', 4)`);
+  await forgetTestServerBot(db, "welcome");
+  const { rows } = await db.query(`select day::text as day, kind, actor, owner, bot, n::int as n from test_server_counts order by bot, day, kind`);
+  const gone = rows.filter(row => row.bot !== "roles");
+  assert.equal(new Set(gone.map(row => row.bot)).size, 1);
+  assert.match(gone[0].bot, /^gone_[0-9a-f]{16}$/);
+  assert.deepEqual(gone.map(({ bot: _bot, ...row }) => row), [
+    { day: "2026-11-01", kind: "run_copy_auto", actor: "person", owner: "", n: 5 },
+    { day: "2026-11-02", kind: "card_shown", actor: "", owner: "", n: 1 },
+  ]);
+  assert.deepEqual(rows.filter(row => row.bot === "roles"), [{ day: "2026-11-01", kind: "run_copy_auto", actor: "person", owner: "ana", bot: "roles", n: 4 }]);
 });

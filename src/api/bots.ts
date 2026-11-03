@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { forgetTestServerBot } from "../app/test-server-counts.ts";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { diffFiles, healDiffReason } from "../ops/heal-verdict.ts";
@@ -1048,6 +1049,8 @@ export class Bots {
     await this.deps.db.query("delete from heal_attempts where bot = $1", [bot]);
     // Its logs (what its code logged, message text included) and its events' rows (who, where, an error's text).
     await this.deps.db.query("delete from bot_logs where bot = $1", [bot]);
+    // Its test channel's counts stay for the dashboard, with nothing left saying whose (src/app/test-server-counts.ts).
+    await forgetTestServerBot(this.deps.db, bot);
     // Its days in use (those no rollup has read yet too) and its life, marked deleted, before the events and versions
     // they come from go: a failure here fails the delete, which can be asked again. The next rollup anonymizes them.
     await keepDeletedBot(this.deps.db, bot);

@@ -9,6 +9,7 @@
  * A kind is a name here, not in the table, so a new one needs no migration. Counting never fails or holds up a preview
  * or a request: each is one upsert, not waited for; one that fails is logged and lost.
  */
+import { randomBytes } from "node:crypto";
 import type { Db } from "../db.ts";
 
 /** Each kind, and what it counts (scripts/ops.ts test-servers and the ops connector's test_servers say these). */
@@ -54,6 +55,19 @@ export interface TestServerCounter {
 const UPSERT = `
   insert into test_server_counts (day, kind, actor, owner, bot, n) values ((now() at time zone 'utc')::date, $1, $2, $3, $4, 1)
   on conflict (day, kind, actor, owner, bot) do update set n = test_server_counts.n + 1`;
+
+/**
+ * A deleted bot's counts, kept for the dashboard but no longer saying whose (deleting a bot deletes its data, as
+ * bot_days has it: src/ops/activity.ts): one random id for the bot (`gone_` and 16 hex, nothing made from the bot's)
+ * and no owner, its rows for the same day, kind and actor added together.
+ */
+export async function forgetTestServerBot(db: Pick<Db, "query">, bot: string): Promise<void> {
+  await db.query(`
+    with gone as (delete from test_server_counts where bot = $1 returning day, kind, actor, n)
+    insert into test_server_counts (day, kind, actor, owner, bot, n)
+    select day, kind, actor, '', $2, sum(n) from gone group by day, kind, actor
+    on conflict (day, kind, actor, owner, bot) do update set n = test_server_counts.n + excluded.n`, [bot, `gone_${randomBytes(8).toString("hex")}`]);
+}
 
 export class TestServerCounts implements TestServerCounter {
   readonly #db: Pick<Db, "query">;
