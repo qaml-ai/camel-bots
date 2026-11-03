@@ -9,8 +9,8 @@
  * - Today: each free pool (camel-builder, each bot, each bot's decisions), what it has used and what is left, and when
  *   it comes back (00:00 UTC).
  * - Spend: per pool and resource (agent turns, ctx.ai, images, voice, decisions, camel-builder), per hour over the last
- *   day or per day over the last week, summed from camelRun's usage entries (a bounded read: `truncated` when the
- *   window had more than MAX_USAGE_PAGES pages of them), never one row per call. And per day for the last 30 days, per
+ *   day or per day over the last week, as camelRun sums its usage (GET /v1/end-users/{id}/usage), never one row per
+ *   call. And per day for the last 30 days, per
  *   pool, free and paid, from camelRun's day totals.
  * - History: the entries that moved credit one by one (purchases, the plan's months, expiries, refunds, rewards,
  *   referrals, spends, adjustments), newest first and paged, and each day's write-offs (AI past what was left, never
@@ -28,8 +28,6 @@ import { creditsOfCostUsd } from "../shared/paywall.ts";
 /** The web app's Credits page: where the Discord DMs that speak of credits send people. */
 export const creditsPageUrl = (publicUrl: string) => new URL("/credits", publicUrl).toString();
 
-/** How many pages (200 entries each) of usage one Spend read may take before it stops and says it is partial. */
-export const MAX_USAGE_PAGES = 15;
 /** Buckets camelRun reads in one GET /v1/end-users/{id}: camel-builder's, then each bot's and its decisions'. */
 const MAX_BUCKETS = 50;
 const HISTORY_KINDS = ["grant", "refund", "adjustment", "spend", "expiry"] as const;
@@ -104,8 +102,6 @@ export function resourceOf(entry: Pick<EndUserLedgerEntry, "bucket" | "metadata"
   return "other";
 }
 
-/** A usage entry's credits: its free part at the free rate, its paid part as charged. What was written off counts in neither. */
-const usageCredits = (entry: EndUserLedgerEntry) => freeCredits(entry.allowance) + paidCredits(Math.max(0, -entry.amount));
 
 /** The pool a bucket belongs to: camel-builder, a bot (its decisions too), or null for one that isn't the person's to see. */
 function poolOf(bucket: string | null | undefined, decides: ReadonlyMap<string, string>): string | null {
@@ -231,32 +227,28 @@ export class CreditLedger {
     };
   }
 
-  /** Spend per hour (the last day) or per day (the last week), per pool and resource, from camelRun's usage entries. */
+  /**
+   * Spend per hour (the last day) or per day (the last week), per pool and resource: camelRun's usage summed by step,
+   * bucket, call and agent (GET /v1/end-users/{id}/usage), whatever the number of calls.
+   */
   private async spend(owner: string, range: Range, now: number, agents: ReadonlySet<string>, decides: ReadonlyMap<string, string>): Promise<NonNullable<CreditLedgerView["spend"]>> {
     const step = range === "day" ? 3_600_000 : 86_400_000;
     const to = Math.ceil(now / step) * step;
     const from = to - (range === "day" ? 24 : 7) * step;
+    const usage = await this.credits.camelRun.endUserUsage(owner, { from, to, step: range === "day" ? "hour" : "day" });
     const sums = new Map<string, SpendRow>();
-    let before: number | undefined;
-    let truncated = false;
-    for (let page = 0; ; page++) {
-      if (page >= MAX_USAGE_PAGES) { truncated = true; break; }
-      const read = await this.credits.endUsers.ledger(owner, { kind: ["usage"], from, to: now, limit: 200, ...(before ? { before } : {}) });
-      for (const entry of read.entries) {
-        const pool = poolOf(entry.bucket, decides);
-        const credits = usageCredits(entry);
-        if (!pool || !(credits > 0)) continue;
-        const at = iso(Math.floor(entry.createdAt / step) * step);
-        const resource = resourceOf(entry, agents);
-        const key = `${at}\0${pool}\0${resource}`;
-        const row = sums.get(key) ?? { at, pool, resource, credits: 0 };
-        row.credits += credits;
-        sums.set(key, row);
-      }
-      if (!read.next) break;
-      before = read.next;
+    for (const sum of usage.rows) {
+      const pool = poolOf(sum.bucket, decides);
+      const credits = freeCredits(sum.allowance) + paidCredits(Math.max(0, sum.paid));
+      if (!pool || !(credits > 0)) continue;
+      const at = iso(sum.at);
+      const resource = resourceOf({ bucket: sum.bucket, metadata: { ...(sum.call ? { call: sum.call } : {}), ...(sum.agent ? { agent: sum.agent } : {}) } }, agents);
+      const key = `${at}\0${pool}\0${resource}`;
+      const row = sums.get(key) ?? { at, pool, resource, credits: 0 };
+      row.credits += credits;
+      sums.set(key, row);
     }
     const rows = [...sums.values()].map(row => ({ ...row, credits: Math.round(row.credits * 100) / 100 })).sort((a, b) => a.at.localeCompare(b.at) || a.pool.localeCompare(b.pool) || a.resource.localeCompare(b.resource));
-    return { range, from: iso(from), to: iso(to), truncated, rows };
+    return { range, from: iso(from), to: iso(to), truncated: false, rows };
   }
 }

@@ -479,6 +479,30 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       day.entries++;
       return [200, { entry, replayed: false }];
     }
+    // Usage summed by hour or UTC day, bucket, call and agent (camelRun's GET /v1/end-users/:id/usage), oldest first.
+    const usagePath = /^\/v1\/end-users\/([^/]+)\/usage$/.exec(path);
+    if (usagePath && method === "GET") {
+      const user = endUser(decodeURIComponent(usagePath[1]!));
+      const step = query.get("step") === "day" ? "day" : "hour";
+      const width = step === "hour" ? 3_600_000 : 86_400_000;
+      const to = Number(query.get("to") ?? Date.now());
+      const from = Number(query.get("from") ?? to - (step === "hour" ? 24 : 30) * width);
+      if (!(from < to) || to - from > (step === "hour" ? 7 : 366) * 86_400_000) refuse(400, "invalid_request", "a range of at most 7 days by hour, 366 by day");
+      const bucket = query.get("bucket");
+      const sums = new Map<string, { at: number; bucket: string | null; call: string | null; agent: string | null; calls: number; raw: number; allowance: number; paid: number; writtenOff: number }>();
+      for (const entry of user.ledger) {
+        if (entry.kind !== "usage" || entry.createdAt < from || entry.createdAt >= to) continue;
+        if (bucket && !(bucket.endsWith("*") ? String(entry.bucket ?? "").startsWith(bucket.slice(0, -1)) : entry.bucket === bucket)) continue;
+        const at = Math.floor(entry.createdAt / width) * width;
+        const call = entry.metadata?.call ?? null, agent = entry.metadata?.agent ?? null;
+        const key = `${at}\0${entry.bucket}\0${call}\0${agent}`;
+        const row = sums.get(key) ?? { at, bucket: entry.bucket ?? null, call, agent, calls: 0, raw: 0, allowance: 0, paid: 0, writtenOff: 0 };
+        row.calls++; row.raw += entry.raw ?? 0; row.allowance += entry.allowance ?? 0; row.paid += -(entry.amount ?? 0); row.writtenOff += entry.writtenOff ?? 0;
+        sums.set(key, row);
+      }
+      const rows = [...sums.values()].sort((a, b) => a.at - b.at || String(a.bucket).localeCompare(String(b.bucket)) || String(a.call).localeCompare(String(b.call)) || String(a.agent).localeCompare(String(b.agent)));
+      return [200, { step, from, to, rows }];
+    }
     const lotPath = /^\/v1\/end-users\/([^/]+)\/lots$/.exec(path);
     if (lotPath && method === "POST") {
       const user = endUser(decodeURIComponent(lotPath[1]!));
