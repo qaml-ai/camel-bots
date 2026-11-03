@@ -78,7 +78,7 @@ again if a later publish brings the old files back, and a check that stopped on 
 normal rollback and also refuses a dirty draft. It restores the old original hashes for future template versions.
 
 Checks share the normal release's bundle and typecheck. They also check all files against `BUNDLE_LIMITS`: 200 files,
-256 KB each, 2 MB of sources, and a 1 MB bundle. Lint warnings do not prevent a release. A per-bot advisory lock
+512 KB each, 4 MB of sources, and a 4 MB bundle. Lint warnings do not prevent a release. A per-bot advisory lock
 serializes updates and undo; the publisher also compares the live version before replacing it.
 
 Two existing APIs limit the guarantees. camelRun's restore has no expected-sequence condition, so an edit between
@@ -139,7 +139,7 @@ row. These need changes to the restore and publish APIs before atomicity across 
     late).
 15. **Size**: a module's own bundle (its bot's bundle less core alone's) aims for its tier in docs/templates/seams.md
     (90, 60 or 45 KB) and may reach 1.5 times it with only must-haves left; moderation, the flagship, has 190 KB. The
-    commonest all-in-one leaves 64 KB of the 1 MB limit for the bot's own code. `tests/templates.test.ts` checks it and
+    commonest all-in-one leaves 512 KB of the 4 MB limit for the bot's own code. `tests/templates.test.ts` checks it and
     prints each.
 16. **Tests** in `tests/templates-<id>.test.ts`, with `tests/template-harness.ts` (below). `tests/templates.test.ts`
     already checks every catalog entry (bundle, typecheck, draft-lint: no problems and no warnings; command limits;
