@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export const locales = ["en", "es", "pt-BR", "fr", "de", "ja", "hi"] as const;
 export type Locale = (typeof locales)[number];
@@ -63,41 +63,43 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
   const [catalog, setCatalog] = useState<Catalog>({});
   const [initialized, setInitialized] = useState(locale === "en");
-  const setLocale = (next: Locale) => {
+  const selection = useRef(0);
+  const loadCatalog = async (next: Locale): Promise<Catalog> => {
+    if (next === "en") return {};
+    try {
+      return await catalogLoaders[`./${next}.json`]?.() ?? {};
+    } catch {
+      // A failed catalog request falls back to the English source strings.
+      return {};
+    }
+  };
+  const applyLocale = (next: Locale, loaded: Catalog) => {
     activeLocale = next;
-    activeCatalog = {};
+    activeCatalog = loaded;
     setLocaleState(next);
-    try { window.localStorage.setItem(storageKey, next); } catch { /* Storage can be disabled. */ }
-    const url = new URL(window.location.href);
-    url.searchParams.set("lang", next);
-    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    setCatalog(loaded);
+    setInitialized(true);
+  };
+  const setLocale = (next: Locale) => {
+    const version = ++selection.current;
+    void loadCatalog(next).then(loaded => {
+      if (version !== selection.current) return;
+      // Keep the previous language visible until the next catalog is ready.
+      // Applying both together also keeps forms mounted and their drafts intact.
+      applyLocale(next, loaded);
+      try { window.localStorage.setItem(storageKey, next); } catch { /* Storage can be disabled. */ }
+      const url = new URL(window.location.href);
+      url.searchParams.set("lang", next);
+      window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    });
   };
   useEffect(() => {
-    const fromUrl = validLocale(new URLSearchParams(window.location.search).get("lang"));
-    if (fromUrl && fromUrl !== locale) {
-      activeLocale = fromUrl;
-      setLocaleState(fromUrl);
-    }
-  }, []);
-  useEffect(() => {
-    activeCatalog = {};
-    setCatalog({});
-    if (locale === "en") { setInitialized(true); return; }
-    let current = true;
-    const load = catalogLoaders[`./${locale}.json`];
-    if (!load) { setInitialized(true); return; }
-    void load().then((loaded) => {
-      if (!current) return;
-      activeCatalog = loaded;
-      setCatalog(loaded);
-      setInitialized(true);
-    }).catch(() => {
-      // A missing catalog falls back to the English source strings.
-      if (current) setInitialized(true);
+    const version = ++selection.current;
+    void loadCatalog(locale).then(loaded => {
+      if (version === selection.current) applyLocale(locale, loaded);
     });
-    return () => { current = false; };
-  }, [locale]);
-  useEffect(() => { activeCatalog = catalog; }, [catalog]);
+    return () => { selection.current++; };
+  }, []);
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   const value = useMemo<I18n>(() => {
     return {

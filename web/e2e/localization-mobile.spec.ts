@@ -18,7 +18,8 @@ for (const language of languages) {
     await expect(heading).toHaveText(messages["What should your ticket bot do?"]);
     await expect(page.locator("html")).toHaveAttribute("lang", language);
     const draft = page.locator("textarea").first();
-    await expect(draft).not.toBeEmpty();
+    await expect(draft).toHaveValue(messages["Let members open a support ticket with a button. Ask for the topic and details in a form, then open a private channel for them and our Staff role, with Claim and Close buttons. Have AI answer first from our FAQ, and post a summary in #ticket-logs when a ticket closes."]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const customDraft = "My own draft: keep {tokens}, /commands and 日本語 exactly.";
     await draft.fill(customDraft);
     const picker = page.locator('select:has(option[value="hi"]):visible');
@@ -32,3 +33,33 @@ for (const language of languages) {
     expect(errors).toEqual([]);
   });
 }
+
+test("a delayed language load keeps the current copy and cannot overwrite a newer choice", async ({ page }) => {
+  let release!: () => void;
+  let requested!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const requestSeen = new Promise<void>(resolve => { requested = resolve; });
+  await page.route("**/pt-BR-*.js", async route => {
+    requested();
+    await blocked;
+    await route.continue();
+  });
+  await page.goto("/new?mock=empty&fast&for=ticket&lang=es");
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toHaveText(catalog("es")["What should your ticket bot do?"]);
+  const picker = page.locator('select:has(option[value="hi"]):visible');
+  await picker.selectOption("pt-BR");
+  await requestSeen;
+  try {
+    await expect(page.locator("html")).toHaveAttribute("lang", "es");
+    await expect(heading).toHaveText(catalog("es")["What should your ticket bot do?"]);
+    await picker.selectOption("fr");
+    await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+    await expect(heading).toHaveText(catalog("fr")["What should your ticket bot do?"]);
+  } finally {
+    release();
+  }
+  await page.waitForLoadState("networkidle");
+  await expect(page).toHaveURL(/lang=fr/);
+  await expect(picker).toHaveValue("fr");
+});
