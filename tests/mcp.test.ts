@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { TURN_LIMIT_REPLY, userAgentKey } from "../src/api/builder.ts";
+import { TURN_LIMIT_REPLY, pickServerForm, pickServerMessage, userAgentKey } from "../src/api/builder.ts";
 import { OPENAI_APPS_CHALLENGE } from "../src/api/apps-challenge.ts";
 import { STARTERS } from "../src/api/mcp.ts";
 import { hashPassword } from "../src/api/passwords.ts";
@@ -246,6 +246,42 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   const answered = (await answering).structuredContent.builder;
   assert.deepEqual([answered.requestId, answered.status, answered.reply], [asked.requestId, "done", "Dice now come in an embed."]);
   assert.deepEqual(camelRun.agent(agentKey)!.inputs[0].answer?.content, { answers: { "Which style?": "Embed" } });
+
+  // Titled form choices relay server names, and replies map those names back to the form's values.
+  const serverSchema = pickServerForm([{ guild: "100000000000000001", name: "Cozy Corner" }, { guild: "100000000000000002", name: "Dice Goblins" }]);
+  for (const [reply, value] of [["  cOzY cOrNeR  ", "100000000000000001"], ["Another server", "another"], ["Lots of servers", "many"]]) {
+    const picking = call("message_builder", { message: `pick the server ${value}` });
+    await playTurn(new RegExp(`^pick the server ${value}$`), (agent, request) => camelRun.suspend(agent, request, [{ kind: "form", message: pickServerMessage(), detail: { requestedSchema: serverSchema } }]));
+    const pick = (await picking).structuredContent.builder;
+    assert.equal(pick.status, "needs_you");
+    assert.deepEqual(pick.asks, [{ kind: "question", message: pickServerMessage(), questions: [{ question: "Which server is this bot for?", options: ["Cozy Corner", "Dice Goblins", "Another server", "Lots of servers"], ownWords: false }], next: "Ask the person, then send their answer with message_builder." }]);
+    const input = camelRun.agent(agentKey)!.inputs.at(-1)!;
+    const choosing = call("message_builder", { message: reply });
+    const resumed = camelRun.resumeOf(pick.requestId);
+    for (let at = Date.now(); !camelRun.agent(agentKey)!.requests.has(resumed) && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20));
+    if (value === "another") {
+      camelRun.suspend(builderAgent, resumed, [{ kind: "url", message: "Pick the server your test channel should copy", detail: { url: `${publicUrl}/?copyServer=${bot.id}` } }]);
+      const link = (await choosing).structuredContent.builder;
+      assert.equal(link.status, "needs_you");
+      assert.deepEqual(link.asks, [{ kind: "link", message: "Pick the server your test channel should copy", url: `${publicUrl}/?copyServer=${bot.id}`, next: "Give the person this link; it opens in their browser." }]);
+    } else {
+      camelRun.end(builderAgent, resumed, { reply: "Picked." });
+      assert.equal((await choosing).structuredContent.builder.status, "done");
+    }
+    assert.deepEqual(input.answer?.content, { server: value });
+    assert.deepEqual(input.answer?.by, { via: "api", from: { id: REVIEWER.user, name: "camelBots reviewer" } });
+  }
+
+  // A reply that isn't a choice stays a message to camel-builder.
+  const askingAgain = call("message_builder", { message: "ask which server again" });
+  await playTurn(/^ask which server again$/, (agent, request) => camelRun.suspend(agent, request, [{ kind: "form", message: pickServerMessage(), detail: { requestedSchema: serverSchema } }]));
+  assert.equal((await askingAgain).structuredContent.builder.status, "needs_you");
+  const unmatched = camelRun.agent(agentKey)!.inputs.at(-1)!;
+  const explaining = call("message_builder", { message: "I'm still deciding" });
+  await playTurn(/^I'm still deciding$/, (agent, request) => camelRun.end(agent, request, { reply: "Take your time." }));
+  assert.equal((await explaining).structuredContent.builder.reply, "Take your time.");
+  assert.equal(unmatched.state, "superseded");
+  assert.equal(unmatched.answer?.action === "accept", false);
 
   // An approval it asks for points at publish_bot.
   const approving = call("message_builder", { bot: "dice-roller", message: "ship it" });

@@ -9,6 +9,16 @@ const tool = (name: string, args: Record<string, unknown> = {}, state: ToolPart[
 });
 const mochi = { command: (name: string) => `/mochi ${name}` };
 
+it("says when it reads the test server or waits for the person to pick one", () => {
+  expect(stepLabel(tool("bot__read_test_server", {}, "running"))).toBe("Looking at the test server");
+  expect(stepLabel(tool("bot__read_test_server"))).toBe("Looked at the test server");
+  expect(stepLabel(tool("bot__pick_test_server", {}, "input_required"))).toBe("Waiting for you to pick a server");
+  expect(stepLabel(tool("bot__pick_test_server", {}, "running"))).toBe("Picking the test server");
+  expect(stepLabel(tool("bot__pick_test_server"))).toBe("Picked a server");
+  expect(stepLabel(tool("bot__pick_test_server", {}, "error"))).toBe("Didn't pick a server");
+  expect(workLine([tool("bot__read_test_server"), tool("bot__draw_picture")]).lead).toBe("Drew an image");
+});
+
 /** camel-builder's own tools, as src/api/builder.ts defines them (`toolset()`): each `name: tool({` or `publishTool({`. */
 function builderTools(): string[] {
   const source = readFileSync(path.resolve(import.meta.dirname, "../../../src/api/builder.ts"), "utf8");
