@@ -19,6 +19,8 @@ import { FINISH_SIGNIN_PATH, finishSigninPage } from "./finish-signin.ts";
 import { browserOf } from "../ops/browser.ts";
 import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
+import type { TemplateStarts } from "./template-starts.ts";
+import { TEMPLATE_STARTS } from "../shared/template-starts.ts";
 import { startPath } from "../shared/create-flow-steps.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
 import type { ContactEmails } from "./contact-email.ts";
@@ -47,6 +49,7 @@ export interface ApiConfig {
   auth: Auth;
   bots: Bots;
   ideas: Ideas;
+  templateStarts?: TemplateStarts;
   /** Absent when camelRun is not configured: the builder's routes answer 503. */
   builder?: Builder;
   /** The web app's dictation (CamelRunAi.dictate): absent when camelRun is not configured, its route answers 503. */
@@ -265,11 +268,21 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     for (const cookie of set) if (cookie) response.headers.append("set-cookie", cookie);
     return response;
   };
+  /** Record an eligible page's assignment once sign-in has finished. */
+  const templateLocation = async (owner: string, path: string): Promise<string> => {
+    const url = new URL(path, origin);
+    const starts = config.templateStarts;
+    const link = url.pathname === "/new" ? starts?.link(url.searchParams) : null;
+    const arm = starts?.arm(owner);
+    if (!starts || !link || !arm) return path;
+    const id = await starts.add(owner, link.slug, link.picks, arm);
+    return arm === "template" ? `/new?start=${id}` : path;
+  };
   /** A sign-in done (the callback's, or a held one finished): signed in, to the idea's new bot, its `next`, or home. */
   const signedInto = async (signed: SignedIn, status: 302 | 303, set: Array<string | null>) => {
     // Signed in from an idea's link (GET /new?prompt=): the web app makes its bot.
     const { user, idea } = signed;
-    const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : signed.next ?? "/";
+    const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : await templateLocation(user.id, signed.next ?? "/");
     auth.signinCompleted(user.id, signed.isNew, signed.ref, signed.path);
     return withCookies(new Response(null, { status, headers: { location, "set-cookie": signed.cookie } }), set);
   };
@@ -656,7 +669,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const prompt = cleanIdea(url.searchParams.get("prompt")), ref = cleanRef(url.searchParams.get("ref")), start = startPath(url.searchParams);
     console.log(JSON.stringify({ type: "idea_link", ref, prompt: prompt !== null, session: context.session ? "user" : "none", ...(start !== "/new" ? { start } : {}) }));
     if (!context.session) return signin(request, start, prompt || ref ? { prompt, ref } : undefined);
-    return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}` : start);
+    return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}` : await templateLocation(context.session.user.id, start));
   });
   /**
    * A tip's email (src/ops/first-user-notices.ts): Stop these tips, by its signed link, with no sign-in. Its GET only
@@ -722,6 +735,33 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         ...(input.avatarEmoji ? { avatarEmoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatarColor: input.avatarColor } : {}),
       })).id);
     return ok(S.IdeaStarted, { bot: await bots.get(user, started.botId), created: started.created }, started.created ? 201 : 200);
+  });
+
+  route("GET", "/api/template-starts/:id", async (_request, params, context) => {
+    if (!config.templateStarts) throw notFound();
+    const start = await config.templateStarts.get(signedIn(context).user.id, params.id);
+    return ok(S.TemplateStart, { slug: start.slug, picks: start.picks, arm: start.arm, botId: start.bot });
+  });
+  route("POST", "/api/template-starts/:id/start", async (request, params, context) => {
+    if (!config.templateStarts) throw notFound();
+    const user = signedIn(context).user;
+    const input = await body(request, S.StartTemplate);
+    const started = await config.templateStarts.start(user.id, params.id, input.pickedMessage ?? null, async start => {
+      const entry = TEMPLATE_STARTS[start.slug];
+      if (!entry) throw notFound();
+      const bot = await bots.create(user.id, { ...input, name: await bots.freeName(user.id, input.name) });
+      const templated = config.builder ? await config.builder.startTemplate(bot, entry.templates) : false;
+      if (templated && entry.demo) {
+        try {
+          const demo = await bots.preview(user, bot.id, entry.demo, { actor: "builder" });
+          if (demo.outcome && !demo.outcome.ok) console.error(JSON.stringify({ type: "template_start_demo_failed", bot: bot.id }));
+        } catch (error) {
+          console.error(JSON.stringify({ type: "template_start_demo_failed", bot: bot.id, error: (error as Error).message }));
+        }
+      }
+      return { bot: bot.id, templated };
+    });
+    return ok(S.TemplateStarted, { bot: await bots.get(user.id, started.bot), created: started.created, templated: started.templated }, started.created ? 201 : 200);
   });
 
   /**
@@ -1349,6 +1389,19 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       }
       // /bots/:id/add is a page's address, which this answers with a redirect (the app's other pages are the web's).
       // So are /add, and /new with an idea or a source (without, /new is the web's create flow).
+      // A page with no prompt/source normally belongs to the web app. Eligible template links start here;
+      // a control assignment lands on that same create page without a redirect loop or a second row.
+      if (request.method === "GET" && path === "/new" && !url.searchParams.has("prompt") && !url.searchParams.has("ref")) {
+        const starts = config.templateStarts, link = starts?.link(url.searchParams);
+        if (starts && link) {
+          const session = await auth.session(request);
+          if (!session) return signin(request, startPath(url.searchParams));
+          const arm = starts.arm(session.user.id);
+          if (arm === "template") return redirect(await templateLocation(session.user.id, startPath(url.searchParams)));
+          if (arm === "control") await starts.land(session.user.id, link.slug, link.picks);
+          return null;
+        }
+      }
       const isApi = path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
         || (path === "/new" && (url.searchParams.has("prompt") || url.searchParams.has("ref")));
       if (!isApi) return null;
@@ -1534,6 +1587,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/logs", summary: "Recent logs, newest first", query: { cursor: "From a page's nextCursor" }, response: S.LogPage },
   { method: "GET", path: "/api/bots/{id}/live", summary: "Server-sent events: `event` (a BotEvent) and `log` (a BotLog) as they are recorded", produces: "text/event-stream" },
   { method: "GET", path: "/api/bots/{id}/export", summary: "The bot's live SQLite database", produces: "application/vnd.sqlite3" },
+  { method: "GET", path: "/api/template-starts/{id}", summary: "The owner's page start: slug, picks, arm and bot. 404 for another owner or after 24 hours", response: S.TemplateStart },
+  { method: "POST", path: "/api/template-starts/{id}/start", summary: "Make and save the template bot once. 409 start_starting while claimed; 410 start_used after deletion. templated false falls back to a builder kickoff", body: S.StartTemplate, response: S.TemplateStarted, status: 201 },
   { method: "GET", path: "/api/ideas/{ideaId}", summary: "A new bot's idea the user opened a link with (GET /new?prompt=…&ref=…, which answers /new?idea={ideaId}): its prompt, and the bot made from it if one was. 404 when it is someone else's or a day old", response: S.Idea },
   { method: "POST", path: "/api/ideas/{ideaId}/start", summary: "Make the idea's bot on the camel app, once (named `name`, numbered when taken): 201 with created true; again, 200 with the bot made the first time; 409 idea_starting while the first call is still making it; 410 idea_used once that bot was deleted", body: S.StartIdea, response: S.IdeaStarted, status: 201 },
   {

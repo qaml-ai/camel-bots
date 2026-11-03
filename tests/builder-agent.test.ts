@@ -100,7 +100,7 @@ test("one camel-builder per user, made when the chat first opens (not with a bot
   dice = await create(ana, "dice-bot");
   boBot = await create(bo, "bo-bot");
   assert.equal(camelRun.agents.size, 0, "a new bot makes no agent");
-  assert.deepEqual((await call(ana, "GET", "/api/builder")).body, { endpoint: CHAT_PATH, agentId: null, openBot: null, teamMessages: [] });
+  assert.deepEqual((await call(ana, "GET", "/api/builder")).body, { endpoint: CHAT_PATH, agentId: null, openBot: null, teamMessages: [], templateStart: null });
   assert.equal((await call(null, "GET", "/api/builder")).status, 401);
   assert.equal((await call(null, "POST", "/api/builder/session")).status, 401);
 
@@ -122,7 +122,7 @@ test("one camel-builder per user, made when the chat first opens (not with a bot
   assert.match(systemPrompt, /^# You are camel-builder/);
   assert.match(systemPrompt, /a table without a `PRIMARY KEY`/);
   assert.ok(systemPrompt.length <= 32_000);
-  assert.deepEqual((await call(ana, "GET", "/api/builder")).body, { endpoint: CHAT_PATH, agentId, openBot: null, teamMessages: [] });
+  assert.deepEqual((await call(ana, "GET", "/api/builder")).body, { endpoint: CHAT_PATH, agentId, openBot: null, teamMessages: [], templateStart: null });
 
   // Opened again with nothing changed, camelRun is asked only for a token.
   const before = camelRun.calls.length;

@@ -3734,6 +3734,92 @@
         }
       }
     },
+    "/api/template-starts/{id}": {
+      "get": {
+        "summary": "The owner's page start: slug, picks, arm and bot. 404 for another owner or after 24 hours",
+        "operationId": "getApiTemplatestartsBy_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateStart"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/template-starts/{id}/start": {
+      "post": {
+        "summary": "Make and save the template bot once. 409 start_starting while claimed; 410 start_used after deletion. templated false falls back to a builder kickoff",
+        "operationId": "postApiTemplatestartsBy_idStart",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartTemplate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateStarted"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ideas/{ideaId}": {
       "get": {
         "summary": "A new bot's idea the user opened a link with (GET /new?prompt=…&ref=…, which answers /new?idea={ideaId}): its prompt, and the bot made from it if one was. 404 when it is someone else's or a day old",
@@ -5840,6 +5926,118 @@
           "created"
         ]
       },
+      "TemplateStart": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "picks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "arm": {
+            "type": "string",
+            "enum": [
+              "template",
+              "control"
+            ]
+          },
+          "botId": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "picks",
+          "arm",
+          "botId"
+        ]
+      },
+      "StartTemplate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Its name: numbered (name-2, …) when the user has a bot by that name",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "avatarEmoji": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          },
+          "avatarColor": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "pickedMessage": {
+            "description": "The known picked add-ons' sentences, one per line, resolved by the web's start screen",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ]
+      },
+      "TemplateStarted": {
+        "type": "object",
+        "properties": {
+          "bot": {
+            "$ref": "#/components/schemas/Bot"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "This call made the bot (false: an earlier call did, and this is that bot)"
+          },
+          "templated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bot",
+          "created",
+          "templated"
+        ]
+      },
+      "PendingTemplateStart": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "bot": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "picks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "bot",
+          "slug",
+          "picks"
+        ]
+      },
       "UpdateBot": {
         "type": "object",
         "properties": {
@@ -7551,6 +7749,14 @@
       "BuilderState": {
         "type": "object",
         "properties": {
+          "templateStart": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PendingTemplateStart"
+              }
+            ]
+          },
           "endpoint": {
             "type": "string",
             "description": "The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"
@@ -7574,6 +7780,7 @@
           }
         },
         "required": [
+          "templateStart",
           "endpoint",
           "agentId",
           "openBot",

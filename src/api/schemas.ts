@@ -281,6 +281,14 @@ export const IdeaStarted = z.object({
   bot: Bot,
   created: z.boolean().describe("This call made the bot (false: an earlier call did, and this is that bot)"),
 }).meta({ id: "IdeaStarted" });
+export const TemplateStart = z.object({
+  slug: z.string(), picks: z.array(z.string()), arm: z.enum(["template", "control"]), botId: z.string().nullable(),
+}).meta({ id: "TemplateStart" });
+export const StartTemplate = StartIdea.extend({
+  pickedMessage: z.string().trim().min(1).max(4_000).optional().describe("The known picked add-ons' sentences, one per line, resolved by the web's start screen"),
+}).meta({ id: "StartTemplate" });
+export const TemplateStarted = IdeaStarted.extend({ templated: z.boolean() }).meta({ id: "TemplateStarted" });
+export const PendingTemplateStart = z.object({ id: z.string(), bot: z.string(), slug: z.string(), picks: z.array(z.string()) }).meta({ id: "PendingTemplateStart" });
 export const UpdateBot = z.object({
   name: botName.optional().describe("Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app)"), description: z.string().trim().min(1).max(100).optional(),
   avatarEmoji: z.string().min(1).max(16).optional(), paused: z.boolean().optional(),
@@ -507,6 +515,7 @@ export const TeamMessage = z.object({
 }).meta({ id: "TeamMessage" });
 
 export const BuilderState = z.object({
+  templateStart: PendingTemplateStart.nullable(),
   endpoint: z.string().describe("The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"),
   agentId: z.string().nullable().describe("The user's camel-builder agent; null until the chat first opens"),
   openBot: z.string().nullable().describe("The bot whose draft camel-builder has open, if any"),

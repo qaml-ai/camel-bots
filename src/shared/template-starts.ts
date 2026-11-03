@@ -24,6 +24,10 @@ export interface StartAnswer {
 export interface TemplateStart {
   /** Catalog ids (templates/catalog), each offered. */
   templates: string[];
+  /** A first test-channel reply. Command names are the manifest's, without the bot-name prefix. */
+  demo?: { kind: "command"; command: string; options?: Record<string, string | number | boolean> }
+    | { kind: "message"; content: string }
+    | { kind: "member"; action: "join"; as?: "alex" | "sam" };
   /** What the bot's suggested name, picture and short description are made from. */
   seed: string;
   /** camel-builder's opening message. */
@@ -89,6 +93,7 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   },
   // camelai.com/discord/trivia-bot
   trivia: {
+    demo: { kind: "command", command: "play" },
     templates: ["trivia"],
     seed: "Run trivia rounds with answer buttons and keep score",
     title: "Your trivia bot is ready",
@@ -103,6 +108,7 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   },
   // camelai.com/discord/ticket-bot
   ticket: {
+    demo: { kind: "command", command: "panel" },
     templates: ["tickets"],
     seed: "Let members open a support ticket with a button, so staff can answer and close it",
     title: "Your ticket bot is ready",
@@ -176,6 +182,7 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   },
   // camelai.com/discord/dnd-dice-bot
   dnd: {
+    demo: { kind: "command", command: "roll", options: { dice: "2d6+3" } },
     templates: ["dice"],
     seed: "Roll dice for our D&D group, with a button to roll again",
     title: "Your dice bot is ready",
@@ -205,6 +212,7 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   },
   // camelai.com/discord/giveaway-bot
   giveaway: {
+    demo: { kind: "command", command: "start", options: { prize: "A mystery prize", duration: "1h" } },
     templates: ["giveaways"],
     seed: "Run giveaways with a join button and draw winners on time",
     title: "Your giveaway bot is ready",
@@ -219,6 +227,7 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
   },
   // camelai.com/discord/economy-bot
   economy: {
+    demo: { kind: "command", command: "daily" },
     templates: ["economy"],
     seed: "Server coins with a daily reward, jobs and a role shop",
     title: "Your economy bot is ready",
@@ -246,3 +255,41 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
     ],
   },
 };
+
+/** A made bot whose opening card has not yet gone to camel-builder. */
+export interface PendingTemplateStart { id: string; bot: string; slug: string; picks: string[] }
+export interface TemplateStartCard {
+  id: string; bot: string; slug: string; name: string;
+  title: string; body: string; after?: string; question: string;
+}
+
+export function templateStartCard(start: Pick<PendingTemplateStart, "id" | "bot" | "slug">, name: string): TemplateStartCard {
+  const entry = TEMPLATE_STARTS[start.slug];
+  const words = (text: string) => text.replaceAll("{name}", name);
+  return { id: start.id, bot: start.bot, slug: start.slug, name, title: words(entry.title), body: words(entry.body),
+    ...(entry.after ? { after: words(entry.after) } : {}), question: words(entry.question) };
+}
+
+/** Plain lines, including the exact card, so history keeps it even if a page's copy changes later. */
+export function templateStartBlock(start: PendingTemplateStart, name: string, picked: boolean): string {
+  const entry = TEMPLATE_STARTS[start.slug], card = templateStartCard(start, name);
+  const page = start.slug === "dnd" ? "dnd-dice-bot" : `${start.slug}-bot`;
+  return ["<template-start>", `Id: ${start.id}`, `Bot id: ${start.bot}`, `Slug: ${start.slug}`,
+    `Page: camelai.com/discord/${page}`, `Templates: ${entry.templates.join(", ")}`, `Bot: ${name}`,
+    `Title: ${card.title}`, `Body: ${card.body}`, ...(card.after ? [`After: ${card.after}`] : []),
+    `Question: ${card.question}`, ...(picked ? [`Answer: ${PICKED_ANSWER.label}`] : []),
+    ...entry.answers.map(answer => `Answer: ${answer.label}`),
+    "This bot was just made from these templates and saved, not published. It works as it is. Build on it: change it to what they ask, never remake it.",
+    "</template-start>"].join("\n");
+}
+
+/** Read only the server's leading block; ownWords breaks this shape in anything the person typed. */
+export function readTemplateStartBlock(text: string): { card: TemplateStartCard; length: number } | null {
+  const match = /^<template-start>\n([\s\S]*?)\n<\/template-start>(?:\n\n|$)/.exec(text);
+  if (!match) return null;
+  const lines = match[1].split("\n");
+  const line = (key: string) => lines.find(line => line.startsWith(`${key}: `))?.slice(key.length + 2);
+  const id = line("Id"), bot = line("Bot id"), slug = line("Slug"), name = line("Bot"), title = line("Title"), body = line("Body"), question = line("Question"), after = line("After");
+  if (!id || !bot || !slug || !name || !title || !body || !question) return null;
+  return { card: { id, bot, slug, name, title, body, question, ...(after ? { after } : {}) }, length: match[0].length };
+}
