@@ -10,6 +10,7 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
 
 - [README.md](README.md): running a node locally, every environment variable.
 - [PLAN.md](PLAN.md): the design and milestones.
+- [docs/template-starts.md](docs/template-starts.md): template-page onboarding, rollout and experiment counts.
 - [docs/referrals.md](docs/referrals.md): referral claims, rewards, review signals and rollout.
 - [docs/creators.md](docs/creators.md): creator applications, limits, weekly videos, codes and operations.
 - [docs/credits-handoff.md](docs/credits-handoff.md): the credit model (daily free amounts per bucket, one pool for bought and rewarded credits), where it lives, the rules to keep and open questions; Miguel owns its restructure.

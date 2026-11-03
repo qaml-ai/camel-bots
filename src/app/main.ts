@@ -12,6 +12,7 @@ import { bioTestFromEnv, breakerLimits, vaultFromEnv } from "../discord/index.ts
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
 import { DEFAULT_REWARDS } from "../shared/rewards.ts";
+import { templateStartsMode } from "../api/template-starts.ts";
 import { DEFAULT_REFERRALS } from "../ops/referrals-report.ts";
 import { promptCategoriesFromEnv } from "../ops/prompt-categories.ts";
 import { ownerNoticesFromEnv } from "../ops/owner-notices.ts";
@@ -139,6 +140,7 @@ const rewardsMode = env.CREDIT_REWARDS ?? DEFAULT_REWARDS.mode;
 if (rewardsMode !== "off" && rewardsMode !== "team" && rewardsMode !== "on") throw new Error('CREDIT_REWARDS must be "off", "team" or "on"');
 const rewardsMonthlyCredits = Number(env.REWARDS_MONTHLY_CREDITS ?? DEFAULT_REWARDS.monthlyCredits);
 if (!Number.isSafeInteger(rewardsMonthlyCredits) || rewardsMonthlyCredits <= 0) throw new Error("REWARDS_MONTHLY_CREDITS must be a positive integer");
+const startsMode = templateStartsMode(env.TEMPLATE_STARTS);
 // Referrals stay attributed while off; grants are covered by the referrer's rollout group.
 const referralsMode = env.REFERRALS ?? "off";
 if (referralsMode !== "off" && referralsMode !== "team" && referralsMode !== "on") throw new Error('REFERRALS must be "off", "team" or "on"');
@@ -234,6 +236,7 @@ const node = await createNode({
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   ...(voice ? { voice } : {}),
+  templateStarts: startsMode,
   referrals: { mode: referralsMode, monthlyUsd: referralsMonthlyUsd },
   rewards: { mode: rewardsMode, monthlyCredits: rewardsMonthlyCredits },
   creators: { mode: creatorsMode },

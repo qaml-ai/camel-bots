@@ -1213,6 +1213,46 @@ export async function voice(db: Db, seconds: number) {
   };
 }
 
+/** Template-page assignments and their first seven days. Daily counters use the start's UTC day and six after. */
+export async function templateStarts(db: Db, team: string[], days = 30, includeTeam = false) {
+  const { rows } = await db.query(`
+    with starts as (
+      select s.*, (s.created_at at time zone 'utc')::date as day,
+        u.created_at >= s.created_at - interval '1 day' and u.created_at <= s.created_at as new_account,
+        case when s.arm = 'template' then s.bot else (
+          select b.bot from app_bots b where b.owner = s.owner
+            and b.created_at >= s.created_at and b.created_at < s.created_at + interval '1 day'
+          order by b.created_at, b.bot limit 1) end as made_bot
+      from template_starts s join users u on u.id = s.owner
+      where s.created_at >= now() - make_interval(days => $2) and ($3 or not ${TEAM_SQL("s.owner")})),
+    measured as (
+      select s.*,
+        exists (select 1 from bot_versions v where v.bot = s.made_bot) as published,
+        exists (select 1 from discord_bindings g where g.bot = s.made_bot) as in_server,
+        exists (select 1 from bot_events e where e.bot = s.made_bot and e.id between r.lo and r.hi
+          and e.at >= s.created_at and e.at < s.created_at + interval '7 days'
+          and e.user_id <> s.owner and ${USAGE_SQL("e")} = 'used') as others,
+        (select coalesce(sum(d.messages), 0) from builder_daily d
+          where d.owner = s.owner and d.day >= s.day and d.day < s.day + 7) as messages,
+        (select count(*) from user_days d where d.owner = s.owner and d.day >= s.day and d.day < s.day + 7) >= 2 as active
+      from starts s cross join lateral (select
+        (select id from bot_events where at >= s.created_at - interval '1 minute' order by at limit 1) as lo,
+        (select id from bot_events where at < s.created_at + interval '7 days 1 minute' order by at desc limit 1) as hi) r)
+    select a.arm, count(m.id)::int as starts, count(distinct m.owner)::int as people,
+      count(distinct m.owner) filter (where m.new_account)::int as new_accounts,
+      count(distinct m.made_bot)::int as bots_made,
+      count(distinct m.made_bot) filter (where m.published)::int as published,
+      count(distinct m.made_bot) filter (where m.in_server)::int as in_server,
+      count(distinct m.made_bot) filter (where m.others)::int as used_by_others_7d,
+      percentile_cont(0.5) within group (order by m.messages) as builder_messages_7d,
+      count(distinct m.owner) filter (where m.active)::int as active_2_days,
+      case when a.arm = 'template' then coalesce((select jsonb_object_agg(c.answer, c.n) from (
+        select answer, count(*)::int as n from starts where arm = 'template' and answer is not null group by answer) c), '{}'::jsonb) end as answers
+    from (values ('template'), ('control')) a(arm) left join measured m on m.arm = a.arm
+    group by a.arm order by a.arm desc`, [team, days, includeTeam]);
+  return rows;
+}
+
 /**
  * The first-real-users test (src/api/first-users.ts, migrations/118): per arm, its owners outside the team, their bots'
  * first go-lives, the hello offered (shown) and what came of it, and the deciding metric: bots used by someone other

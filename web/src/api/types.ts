@@ -1150,7 +1150,8 @@ export type BuilderBudget = z.infer<typeof builderBudgetSchema>;
 /** A message from the camel team to the person, not yet given to camel-builder: the chat shows it as the team's. */
 export const teamMessageSchema = z.object({ id: z.string(), text: z.string(), report: z.object({ id: z.string(), summary: z.string() }).nullable(), at: z.string() });
 export type TeamMessage = z.infer<typeof teamMessageSchema>;
-export const builderStateSchema = z.object({ endpoint: z.string(), agentId: z.string().nullable(), openBot: z.string().nullable(), teamMessages: z.array(teamMessageSchema) });
+export const pendingTemplateStartSchema = z.object({ id: z.string(), bot: z.string(), slug: z.string(), picks: z.array(z.string()) });
+export const builderStateSchema = z.object({ endpoint: z.string(), agentId: z.string().nullable(), openBot: z.string().nullable(), templateStart: pendingTemplateStartSchema.nullable().default(null), teamMessages: z.array(teamMessageSchema) });
 export type BuilderState = z.infer<typeof builderStateSchema>;
 
 /** A code on its way to an address the person wants to add: it works `expiresInSeconds` (900); another after `resendInSeconds` (60). */
@@ -1205,6 +1206,11 @@ export type Idea = z.output<typeof ideaSchema>;
 /** Its bot: made by this call (`created`), or by an earlier one. */
 export const ideaStartedSchema = z.object({ bot: botSchema, created: z.boolean() });
 export type IdeaStarted = z.output<typeof ideaStartedSchema>;
+export const templateStartSchema = z.object({ slug: z.string(), picks: z.array(z.string()), arm: z.enum(["template", "control"]), botId: z.string().nullable() });
+export type TemplateStart = z.output<typeof templateStartSchema>;
+export const templateStartedSchema = ideaStartedSchema.extend({ templated: z.boolean() });
+export type TemplateStarted = z.output<typeof templateStartedSchema>;
+export type StartTemplate = StartIdea & { pickedMessage?: string };
 export type StartIdea = { name: string; description: string; avatarEmoji?: string; avatarColor?: string };
 
 /** `picture`: an uploaded picture (a data: URI) on Camel's app, or null for its emoji again; `avatarColor` null: its emoji's own. */

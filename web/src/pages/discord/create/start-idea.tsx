@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type Bot } from "@/api";
 import { errorText, keys, useBots } from "@/api/queries";
 import { Button } from "@/components/ui/button";
+import { startTemplate } from "@/lib/template-starts";
 import { startIdea } from "@/lib/idea";
 import { startInChat } from "../chat/chat-store";
 
@@ -16,6 +17,10 @@ import { T } from "@/i18n";
  * create flow to start by hand.
  */
 export function StartFromIdea({ idea }: { idea: string }) {
+  return <StartFromLink id={idea} kind="idea" />;
+}
+
+export function StartFromLink({ id: idea, kind }: { id: string; kind: "idea" | "template" }) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const bots = useBots();
@@ -27,16 +32,17 @@ export function StartFromIdea({ idea }: { idea: string }) {
   useEffect(() => {
     if (!ready || started.current === idea) return;
     started.current = idea;
-    startIdea(api, idea, bots.data ?? [])
+    (kind === "template" ? startTemplate : startIdea)(api, idea, bots.data ?? [])
       .then(async ({ bot }) => {
         client.setQueryData(keys.bot(bot.id), bot);
         startInChat({ id: bot.id, name: bot.name });
+        if (kind === "template") await client.invalidateQueries({ queryKey: ["builder"], exact: true });
         await navigate({ to: "/", replace: true });
         client.setQueryData<Bot[]>(keys.bots, (list) => list && [bot, ...list.filter((other) => other.id !== bot.id)]);
         void client.invalidateQueries({ queryKey: keys.bots, exact: true });
       })
       .catch((error) => setFailed(errorText(error)));
-  }, [ready, idea, bots.data, client, navigate]);
+  }, [ready, idea, kind, bots.data, client, navigate]);
 
   if (failed)
     return (

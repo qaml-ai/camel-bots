@@ -60,9 +60,9 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
 
   it("says its agent and open bot as GET /api/builder does", () => {
     const state = seedState("seeded");
-    expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: null, openBot: null, teamMessages: [] });
+    expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: null, openBot: null, teamMessages: [], templateStart: null });
     mockUserBuilder(state, { release: vi.fn(), rollback: vi.fn(), remove: vi.fn(), look: vi.fn(), preview: vi.fn(), news: vi.fn(() => null), team: () => null });
-    expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: "agent_camel_builder", openBot: state.openBot, teamMessages: [] });
+    expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: "agent_camel_builder", openBot: state.openBot, teamMessages: [], templateStart: null });
     // A bot that's gone isn't open.
     state.openBot = "bot_gone";
     expect(mockBuilderState(state).openBot).toBeNull();
@@ -322,4 +322,18 @@ it("mockOutOfAi refuses a send as the chat client reports it: a failed message w
   const sent = await chat.send("hello");
   expect(chat.getSnapshot().messages.find((message) => message.id === sent!.id)).toMatchObject({ status: "failed", error: { code: "free_ai_used", status: 429 } });
   vi.unstubAllGlobals();
+});
+
+
+it("the mock shows only the newest undelivered template card whose bot still exists", () => {
+  const state = seedState("seeded");
+  const bot = state.bots[0].bot.id;
+  state.templateStarts = [
+    { id: "older", bot, slug: "dnd", picks: [], picked: false },
+    { id: "newer", bot, slug: "dnd", picks: ["crits"], picked: true },
+    { id: "deleted", bot: "gone", slug: "dnd", picks: [], picked: false },
+  ];
+  expect(mockBuilderState(state).templateStart).toEqual({ id: "newer", bot, slug: "dnd", picks: ["crits"] });
+  state.templateStarts[1].delivered = true;
+  expect(mockBuilderState(state).templateStart?.id).toBe("older");
 });

@@ -2613,5 +2613,6 @@
   "One channel": "One channel",
   "It reads messages and answers there.": "It reads messages and answers there.",
   "It's in every channel here already.": "It's in every channel here already.",
-  "Every channel {value1} can see in {value2}, new ones too.": "Every channel {value1} can see in {value2}, new ones too."
+  "Every channel {value1} can see in {value2}, new ones too.": "Every channel {value1} can see in {value2}, new ones too.",
+  "Add it as it is": "Add it as it is"
 }

@@ -64,6 +64,7 @@ export interface MockTurn {
   reply: string;
 }
 export interface MockState {
+  templateStarts?: Array<{ id: string; slug: string; picks: string[]; bot: string | null; picked: boolean; delivered?: boolean }>;
   signedIn: boolean;
   creatorStatus?: CreatorStatus;
   creator?: CreatorMe;

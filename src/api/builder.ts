@@ -2,7 +2,7 @@ import { CREATOR_DAILY_CREDITS } from "../shared/creators.ts";
 import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
 import { REWARDS } from "../shared/rewards.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type DefinitionInput, type EndUser, type Mount, type Tool, type ToolContext } from "@camelai/run";
+import { Agents, InputRequired, publishTool, schema, tool, type ProjectFile, type ProjectVersion, type Project, type AgentInput, type DefinitionInput, type EndUser, type Mount, type Tool, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -32,6 +32,7 @@ import { planTemplate, templateAnswer, templateIds, templateToolDescription } fr
 import { DraftProject, DraftWriteError, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
+import { TemplateStarts } from "./template-starts.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
 import { TEMPLATE, type Bots, type DeletedBot } from "./bots.ts";
 import type { Auth } from "./auth.ts";
@@ -585,9 +586,9 @@ export class Builder {
     // client): the agent's history never holds them.
     const masked = maskSecrets(text, { discordTokens: false });
     if (masked.hidden.length) console.error(JSON.stringify({ type: "builder_secret_hidden", owner: auth.userId, via: "web", kinds: masked.hidden }));
-    const lead = await this.lead(auth.userId, masked.text);
-    const own = ownWords(masked.text);
     const viewing = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
+    const lead = await this.lead(auth.userId, masked.text, typeof viewing === "string" ? viewing : undefined);
+    const own = ownWords(masked.text);
     const theirs = typeof viewing === "string" && !!(await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount;
     // Files the person attached (uploaded first: POST /api/builder/files) follow their words, as a block naming them.
     const attached = data && typeof data === "object" ? await this.attachedFiles(auth.userId, await this.ensureAgent(auth.userId), (data as { files?: unknown }).files) : "";
@@ -596,8 +597,9 @@ export class Builder {
   }
 
   /**
-   * What leads the person's next message to camel-builder (from the web, a DM or the ChatGPT app): the camel team's
-   * messages waiting for them (each taken once: claimTeamMessages), then what is new in the bot SDK since its
+   * What leads the person's next message to camel-builder (from the web, a DM or the ChatGPT app): the opening
+   * template card first (when this message is about its bot), then team messages (claimTeamMessages), then what is new
+   * in the bot SDK since its
    * conversation last read it (sdkNews, once a version), then bots they deleted on their pages (deletedNews),
    * then problems with their bots they may not know about (appNews), then what they tried in their bots' test channels
    * (previewNews). `team` is what was taken, for
@@ -605,12 +607,16 @@ export class Builder {
    * waiting). The web chat shows the person's message from camelRun's history and hides blocks at its front by their
    * shape (src/shared/lead-block.ts); a new block's tag goes in ownWords, so the person's words can't pass as it.
    */
-  async lead(owner: string, text = ""): Promise<{ text: string | null; team: TeamMessage[] }> {
+  async lead(owner: string, text = "", viewing?: string): Promise<{ text: string | null; team: TeamMessage[] }> {
     let team: TeamMessage[] = [];
     try { team = await claimTeamMessages(this.config.db, owner); }
     catch (error) { console.error(JSON.stringify({ type: "team_messages_failed", owner, error: (error as Error).message })); }
     const [deleted, news, apps, unpublished, noServer, sdk] = await Promise.all([this.deletedNews(owner), this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner), this.sdkNews(owner)]);
-    const blocks = [...team.map(teamMessageBlock), ...(sdk ? [sdk] : []), ...(deleted ? [deleted] : []), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : []), ...(noServer ? [noServer] : [])];
+    const template = await new TemplateStarts(this.config.db).lead(owner, text, viewing).catch(error => {
+      console.error(JSON.stringify({ type: "template_start_lead_failed", owner, error: (error as Error).message }));
+      return null;
+    });
+    const blocks = [...(template ? [template] : []), ...team.map(teamMessageBlock), ...(sdk ? [sdk] : []), ...(deleted ? [deleted] : []), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : []), ...(noServer ? [noServer] : [])];
     if (team.length) console.log(JSON.stringify({ type: "team_messages_delivered", owner, messages: team.map(message => message.id) }));
     return { text: blocks.length ? blocks.join("\n\n") : null, team };
   }
@@ -1227,12 +1233,13 @@ export class Builder {
    * it) and the bot open in it.
    */
   async state(owner: string) {
-    const [{ rows }, teamMessages] = await Promise.all([
+    const [{ rows }, teamMessages, templateStart] = await Promise.all([
       this.config.db.query("select agent, open_bot from builder_agents where owner = $1", [owner]),
       // Shown in the chat from now on, as the camel team's: they go to camel-builder with the next message.
       pendingTeamMessages(this.config.db, owner),
+      new TemplateStarts(this.config.db).pending(owner),
     ]);
-    return { endpoint: CHAT_PATH, agentId: (rows[0]?.agent as string | undefined) ?? null, openBot: (rows[0]?.open_bot as string | null | undefined) ?? null, teamMessages };
+    return { endpoint: CHAT_PATH, agentId: (rows[0]?.agent as string | undefined) ?? null, openBot: (rows[0]?.open_bot as string | null | undefined) ?? null, teamMessages, templateStart };
   }
 
   /**
@@ -2501,6 +2508,39 @@ export class Builder {
     return warnings.length ? { ...checked, warnings } : checked;
   }
 
+  /** The same snapshot check and store for the save tool and a template start. */
+  saveOptions() {
+    const bots = this.config.bots;
+    const validate = async (files: ProjectFile[]) => {
+      const draft = draftOf(files);
+      const { problems, handlers, warnings, manifest } = this.linted(await bots.checkDraft(draft), draft);
+      const shown = problems.slice(0, MAX_PROBLEMS).map(({ file, line, message }: { file?: string; line?: number; message: string }) => ({ ...(file ? { path: file } : {}), ...(line ? { line } : {}), message }));
+      return { problems: problems.length > MAX_PROBLEMS ? [...shown, { message: `…and ${problems.length - MAX_PROBLEMS} more` }] : shown, data: { draft, handlers, warnings, manifest } };
+    };
+    const store = async (_files: ProjectFile[], version: ProjectVersion, { project, checked }: { project: Project; checked?: Awaited<ReturnType<typeof validate>>["data"] }) => {
+      const { bot: found } = project as DraftProject;
+      const { draft, handlers, manifest } = checked!;
+      const warnings = [...(checked!.warnings ?? []), ...await bots.botWarnings(found.id, { handlers, manifest }, draft.files)];
+      const saved = await bots.saveDraft(found.id, draft.files, version);
+      return { bot: found, ...saved, live: liveOf(await bots.live(found.id)), servers: serverSetup(manifest, draft.files), handlers, ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
+    };
+    return { validate, store };
+  }
+
+  /** Copy and save a new bot, without a model turn or a release. Failed copies keep the saved starter. */
+  async startTemplate(bot: { id: string; name: string }, ids: readonly string[]): Promise<boolean> {
+    try {
+      const copied = await this.useTemplate(bot, ids);
+      if (copied.conflicts) throw new Error("The template draft changed while it was being copied");
+      const result = await new DraftProject(await this.drafts.volume(bot.id), bot).publish(this.saveOptions());
+      if (!result.ok) throw new Error(result.problems.map(problem => problem.message).join("; "));
+      return true;
+    } catch (error) {
+      console.error(JSON.stringify({ type: "template_start_failed", bot: bot.id, error: (error as Error).message }));
+      return false;
+    }
+  }
+
   toolset() {
     const { bots, db } = this.config;
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
@@ -2671,20 +2711,7 @@ export class Builder {
       save: publishTool({
         description: "Save the open bot's draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the call fails with the problems (file:line: message). Saving releases nothing: `live` says what runs live, read at the save; `servers`, what its servers must give it (say this, not your own list).",
         project: identity => this.openDraft(identity),
-        // The check's handlers and the files it read go on to store: nothing is worked out twice.
-        validate: async files => {
-          const draft = draftOf(files);
-          const { problems, handlers, warnings, manifest } = this.linted(await bots.checkDraft(draft), draft);
-          const shown = problems.slice(0, MAX_PROBLEMS).map(({ file, line, message }: { file?: string; line?: number; message: string }) => ({ ...(file ? { path: file } : {}), ...(line ? { line } : {}), message }));
-          return { problems: problems.length > MAX_PROBLEMS ? [...shown, { message: `…and ${problems.length - MAX_PROBLEMS} more` }] : shown, data: { draft, handlers, warnings, manifest } };
-        },
-        store: async (_files, version, { project, checked }) => {
-          const { bot: found } = project as DraftProject;
-          const { draft, handlers, manifest } = checked!;
-          const warnings = [...(checked!.warnings ?? []), ...await bots.botWarnings(found.id, { handlers, manifest }, draft.files)];
-          const saved = await bots.saveDraft(found.id, draft.files, version);
-          return { bot: found, ...saved, live: liveOf(await bots.live(found.id)), servers: serverSetup(manifest, draft.files), handlers, ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
-        },
+        ...this.saveOptions(),
         published: ({ stored }) => stored,
       }),
       preview: tool({

@@ -2613,5 +2613,6 @@
   "One channel": "एक चैनल",
   "It reads messages and answers there.": "यह वहाँ संदेश पढ़ता है और जवाब देता है।",
   "It's in every channel here already.": "यह यहाँ पहले से हर चैनल में है।",
-  "Every channel {value1} can see in {value2}, new ones too.": "{value2} में हर वह चैनल जिसे {value1} देख सकता है, नए चैनल भी।"
+  "Every channel {value1} can see in {value2}, new ones too.": "{value2} में हर वह चैनल जिसे {value1} देख सकता है, नए चैनल भी।",
+  "Add it as it is": "जैसा है वैसा जोड़ें"
 }

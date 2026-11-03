@@ -1279,6 +1279,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/template-starts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The owner's page start: slug, picks, arm and bot. 404 for another owner or after 24 hours */
+        get: operations["getApiTemplatestartsBy_id"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/template-starts/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make and save the template bot once. 409 start_starting while claimed; 410 start_used after deletion. templated false falls back to a builder kickoff */
+        post: operations["postApiTemplatestartsBy_idStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ideas/{ideaId}": {
         parameters: {
             query?: never;
@@ -2003,6 +2037,34 @@ export interface components {
             /** @description This call made the bot (false: an earlier call did, and this is that bot) */
             created: boolean;
         };
+        TemplateStart: {
+            slug: string;
+            picks: string[];
+            /** @enum {string} */
+            arm: "template" | "control";
+            botId: string | null;
+        };
+        StartTemplate: {
+            /** @description Its name: numbered (name-2, …) when the user has a bot by that name */
+            name: string;
+            description: string;
+            avatarEmoji?: string;
+            avatarColor?: string;
+            /** @description The known picked add-ons' sentences, one per line, resolved by the web's start screen */
+            pickedMessage?: string;
+        };
+        TemplateStarted: {
+            bot: components["schemas"]["Bot"];
+            /** @description This call made the bot (false: an earlier call did, and this is that bot) */
+            created: boolean;
+            templated: boolean;
+        };
+        PendingTemplateStart: {
+            id: string;
+            bot: string;
+            slug: string;
+            picks: string[];
+        };
         UpdateBot: {
             /** @description Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app) */
             name?: string;
@@ -2519,6 +2581,7 @@ export interface components {
             at: string;
         };
         BuilderState: {
+            templateStart: components["schemas"]["PendingTemplateStart"] | null;
             /** @description The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint }) */
             endpoint: string;
             /** @description The user's camel-builder agent; null until the chat first opens */
@@ -5926,6 +5989,72 @@ export interface operations {
                 };
                 content: {
                     "application/vnd.sqlite3": string;
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiTemplatestartsBy_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateStart"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiTemplatestartsBy_idStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartTemplate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateStarted"];
                 };
             };
             /** @description An error */
