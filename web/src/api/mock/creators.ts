@@ -85,9 +85,8 @@ export function mockCreatorMe(state: MockState): CreatorMe {
 }
 export function mockApplyCreator(state: MockState, input: ApplyCreator): CreatorMe {
   const current = mockCreatorMe(state);
-  if (current.status === "locked") throw new ApiError(403, "not_eligible", "Use camelBot on a few more days to apply.");
   if (current.status === "removed") throw new ApiError(403, "creator_removed", "Your creator account was removed.");
-  if (!["offer", "pending", "declined"].includes(current.status)) throw new ApiError(409, "already_applied", "You already applied.");
+  if (!["locked", "offer", "pending", "declined"].includes(current.status)) throw new ApiError(409, "already_applied", "You already applied.");
   const profiles: CreatorProfile[] = [];
   const rows = input.profiles ?? (input.socialUrl !== undefined ? [{ platform: "other" as const, handle: validateUrl(input.socialUrl, "social") }] : []);
   for (const [index, row] of rows.entries()) {

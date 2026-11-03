@@ -2508,7 +2508,6 @@
   "Anyone with this link can add {name} to their own Discord account and use its commands in any server or DM.": "このリンクを知っている人は自分のDiscordアカウントに{name}を追加し、どのサーバーやDMでもコマンドを使えます。",
   "Friends this month: {count} (up to {cap})": "今月の友達：{count}人（最大{cap}人）",
   "Creator accounts aren't open yet.": "クリエイターアカウントはまだ利用できません。",
-  "Creator accounts open up after you've used camelBot for a few days and published a bot.": "camelBotを数日使い、ボットを公開するとクリエイターアカウントを利用できます。",
   "Your creator account has ended": "クリエイターアカウントの有効期限が切れました",
   "Use Get help if that looks wrong.": "問題がある場合は「ヘルプ」からお問い合わせください。",
   "Post videos, get 5× the free AI": "動画を投稿して無料AIを5倍に",
