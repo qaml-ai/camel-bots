@@ -42,6 +42,7 @@ export interface MockActions {
   news: () => string | null;
   /** The camel team's messages waiting for the person, taken (once) to lead their message, as blocks; or null. */
   team: () => string | null;
+  template?: (text: string, viewing?: string) => string | null;
 }
 
 /** Answers that fail before reaching the agent, to try a card's error (`?mockAnswer=fail`, or tests). */
@@ -126,6 +127,10 @@ function lastBot(turns: MockTurn[]): string | null {
 export function mockBuilderState(state: MockState): BuilderState {
   return {
     endpoint: "/api/builder/chat", agentId: state.chat ? AGENT : null, openBot: state.openBot && state.bots.some((entry) => entry.bot.id === state.openBot) ? state.openBot : null,
+    templateStart: (() => {
+      const start = state.templateStarts?.findLast(start => start.bot && !start.delivered && state.bots.some(entry => entry.bot.id === start.bot));
+      return start?.bot ? { id: start.id, bot: start.bot, slug: start.slug, picks: start.picks } : null;
+    })(),
     teamMessages: (state.teamMessages ?? []).filter((message) => !message.delivered).map(({ delivered: _, ...message }) => message),
   };
 }
@@ -214,7 +219,7 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
     stopped = false;
     // As the server sends it: led by the camel team's messages waiting, and what the person tried in test channels since;
     // the files attached after the person's words.
-    const lead = [actions.team(), actions.news()].filter(Boolean).join("\n\n");
+    const lead = [actions.template?.(text, viewing), actions.team(), actions.news()].filter(Boolean).join("\n\n");
     const sent = [lead, text, attached].filter(Boolean).join("\n\n");
     set({ status: "submitted", messages: snapshot.messages.map((message) => (message.id === id ? userMessage(id, sent, at, viewing) : message)) });
     await wait(400 * speed());

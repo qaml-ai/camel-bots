@@ -1,6 +1,7 @@
 /**
  * Start screens: the create flow's first step, "What should your bot do?", made for the page a link came from.
  * camelai.com has a page per bot job (camelai.com/discord/voice-bot, say), and its buttons open `/new?for=<slug>`.
+ * A slug in TEMPLATE_STARTS opens a template start instead when the setting gives the person the template arm.
  *
  * To add one, add one entry to START_SCREENS under its slug (lowercase letters, digits and dashes). It sets only what
  * it changes; the rest is DEFAULT_START_SCREEN's. The fields:

@@ -14,6 +14,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { DiscordLayout } from "@/components/discord/shell";
 import { RequireMe } from "@/pages/require-me";
 import { CreateFlow } from "@/pages/discord/create/create-flow";
+import { StartFromTemplate } from "@/pages/discord/create/start-template";
 import { StartFromIdea } from "@/pages/discord/create/start-idea";
 import { chatUi } from "@/pages/discord/chat/chat-store";
 import { BotsFailed } from "@/pages/discord/bots-failed";
@@ -134,14 +135,15 @@ const create = createRoute({
   validateSearch: z.object({
     step: z.enum(["describe", "app", "connect", "name"]).optional().catch(undefined),
     idea: z.string().optional(),
+    start: z.string().optional(),
     for: z.string().max(64).optional().catch(undefined),
     add: z.string().max(MAX_START_ADD_LENGTH).optional().catch(undefined),
   }),
   component: function Create() {
-    const { idea } = create.useSearch();
+    const { idea, start } = create.useSearch();
     return (
-      <RequireMe termsNext={idea ? "start making your bot" : undefined}>
-        {(me) => (!idea ? <CreateFlow me={me} /> : me.termsAgreed ? <StartFromIdea idea={idea} /> : <main className="min-h-dvh" />)}
+      <RequireMe termsNext={idea || start ? "start making your bot" : undefined}>
+        {(me) => (!(idea || start) ? <CreateFlow me={me} /> : !me.termsAgreed ? <main className="min-h-dvh" /> : start ? <StartFromTemplate start={start} /> : <StartFromIdea idea={idea!} />)}
       </RequireMe>
     );
   },

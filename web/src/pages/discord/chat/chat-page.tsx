@@ -18,7 +18,9 @@ import { faceOf } from "@/lib/rail";
 import { outOfFreeAi, setPaywallRetry } from "@/lib/paywall";
 import { cn } from "@/lib/utils";
 import { splitPreviewNews } from "@/lib/preview-news";
-import { ChatLog, TeamMessage } from "./chat-log";
+import { templateStartCard } from "@shared/template-starts";
+import { templateAnswers } from "@/lib/template-starts";
+import { ChatLog, TeamMessage, TemplateStartMessage } from "./chat-log";
 import { buildInChat, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
 import { BoxBar } from "./announcement-bar";
 import { Composer } from "./composer";
@@ -207,7 +209,11 @@ export function ChatPage({ me }: { me: Me }) {
   const waitingTeam = (builder.data?.teamMessages ?? []).filter((message) => !delivered.has(message.id));
   // A message sent while some waited took them along: asked again once camel-builder has answered it.
   const refetchBuilder = builder.refetch;
-  const hadTeam = waitingTeam.length > 0;
+  const pendingStart = builder.data?.templateStart;
+  const deliveredStart = pendingStart && messages.some(message => message.role === "user" && message.status === "sent" && splitPreviewNews(message.text).templateStart?.id === pendingStart.id);
+  const waitingStart = pendingStart && !deliveredStart && panel?.id === pendingStart.bot ? pendingStart : null;
+  const [openedAt] = useState(Date.now);
+  const hadTeam = waitingTeam.length > 0 || !!pendingStart;
   const wasWorking = useRef(false);
   useEffect(() => {
     if (wasWorking.current && !working) {
@@ -277,6 +283,10 @@ export function ChatPage({ me }: { me: Me }) {
             {snapshot.loaded
               ? waitingTeam.map((message) => <TeamMessage key={message.id} note={message} at={Date.parse(message.at)} />)
               : null}
+            {snapshot.loaded && waitingStart && panel ? <TemplateStartMessage
+              key={waitingStart.id} card={templateStartCard(waitingStart, panel.name)} at={openedAt}
+              actions={{ answers: templateAnswers(waitingStart.slug, waitingStart.picks), busy: working || !chat, send }}
+            /> : null}
           </div>
         </div>
         <div className="flex-none px-4">

@@ -5,7 +5,7 @@ import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
 import type { FrontDoorEvent, FrontDoorSource } from "@shared/front-door";
 import type {
-  AppErrorReport,
+  TemplateStart, TemplateStarted, StartTemplate, AppErrorReport,
   HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
   AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
@@ -106,6 +106,8 @@ export interface Api {
   setSafetyLimits(id: string, limits: SafetyLimits): Promise<Bot>;
   deleteBot(id: string): Promise<void>;
   /** A new bot's idea, from a link (`/new?idea=<id>`). */
+  templateStart(id: string): Promise<TemplateStart>;
+  startTemplate(id: string, input: StartTemplate): Promise<TemplateStarted>;
   idea(id: string): Promise<Idea>;
   /** Make the idea's bot, once: again, the bot made the first time (`created: false`). */
   startIdea(id: string, input: StartIdea): Promise<IdeaStarted>;

@@ -1,5 +1,7 @@
 import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
+import { TemplateStartCardBody } from "./template-start-card";
+import type { StartAnswer, TemplateStartCard } from "@shared/template-starts";
 import type { FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { Check, ChevronRight, FlaskConical, LoaderCircle, Megaphone, Paperclip, RotateCw, Square, Users, Wrench, X } from "lucide-react";
 import { watchAgent, type Watcher } from "@camelai/run/watch";
@@ -92,6 +94,13 @@ function Message({ who, avatar, at, grouped, children, label }: { who: string; a
       </div>
     </article>
   );
+}
+
+/** Template starts use camel-builder's own message row, both pending and in history. */
+export function TemplateStartMessage({ card, at, actions }: { card: TemplateStartCard; at: number; actions?: { answers: StartAnswer[]; busy: boolean; send: (text: string) => Promise<void> } }) {
+  return <Message who="camel-builder" label="camel-builder" at={at} grouped={false} avatar={<CamelAvatar className="size-10" />}>
+    <TemplateStartCardBody card={card} actions={actions} />
+  </Message>;
 }
 
 /** How long each run of steps this page watched took (by its row's key): from its start to when it stopped being live. */
@@ -432,13 +441,14 @@ export function ChatLog({ messages, chat, bots, me, onMention }: { messages: Par
     if (row.kind === "notice") return <NoticeRow key={row.key} row={row} />;
     if (row.kind === "user") {
       // The camel team's messages that went to camel-builder with it: shown as theirs, just before it.
-      const { team } = splitUserMessage(row.message);
+      const { team, templateStart } = splitUserMessage(row.message);
       return (
         <Fragment key={row.key}>
+          {templateStart ? <TemplateStartMessage card={templateStart} at={row.at} /> : null}
           {team.map((note) => (
             <TeamMessage key={note.id} note={note} at={row.at} />
           ))}
-          <Message who={me.name} label={me.name} at={row.at} grouped={row.grouped && !team.length} avatar={<UserAvatar me={me} className="size-10 text-[40px]" initialClassName={initial} />}>
+          <Message who={me.name} label={me.name} at={row.at} grouped={row.grouped && !team.length && !templateStart} avatar={<UserAvatar me={me} className="size-10 text-[40px]" initialClassName={initial} />}>
             <UserText message={row.message} mentions={mentions} onRetry={() => void chat.retry(row.message.id)} />
           </Message>
         </Fragment>
