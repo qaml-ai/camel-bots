@@ -481,11 +481,11 @@ test("dryRun and the ops route page three bots two at a time without writes or l
   assert.ok(w.camel.calls.slice(calls).every(call => call.method === "GET"));
 });
 
-test("the real 1 MB bundled-script limit fails before a snapshot, version, or publish", options, async t => {
+test("a bot's files past their total, or its bundle past the script limit, fail before a snapshot, version, or publish", options, async t => {
   const { files } = await assembleTemplate([]);
-  // Each file is legal and the sources fit 2 MB, but the live bundle exceeds 1 MB.
+  // Each file is legal, and the sources are past the 2 MB they may add up to: no bundle of a bot that big is possible.
   const parts: Record<string, string> = {};
-  for (let n = 0; n < 5; n++) parts[`lib/core/large${n}.ts`] = `export const large${n} = '${"x".repeat(220_000)}';\n`;
+  for (let n = 0; n < 9; n++) parts[`lib/core/large${n}.ts`] = `export const large${n} = '${"x".repeat(250_000)}';\n`;
   const imports = Object.keys(parts).map((_, n) => `import { large${n} } from './large${n}.ts';`).join("\n");
   parts[PANEL] = `${imports}\n${files[PANEL]}\nconsole.log(${Object.keys(parts).filter(path => path !== PANEL).map((_, n) => `large${n}`).join(", ")});\n`;
   assert.ok(Object.values(parts).every(text => Buffer.byteLength(text) < BUNDLE_LIMITS.fileBytes));
@@ -493,7 +493,7 @@ test("the real 1 MB bundled-script limit fails before a snapshot, version, or pu
   const calls = w.camel.calls.length;
   const result = await w.service.apply(BOT, { mode: "auto" });
   assert.equal(result.status, "failed");
-  assert.match(result.reason, /1048576|1024|script|large/i);
+  assert.match(result.reason, /2,097,152|2097152|add up to|large/i);
   assert.equal(await w.live(), 1);
   assert.equal((await w.counts()).versions, "1");
   assert.ok(w.camel.calls.slice(calls).every(call => call.method === "GET"));

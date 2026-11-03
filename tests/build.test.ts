@@ -116,10 +116,10 @@ test("a bot's files add up to at most BUNDLE_LIMITS.totalBytes, checked before a
   const file = "//".padEnd(BUNDLE_LIMITS.fileBytes - 1024, "x");
   const sources = Object.fromEntries(Array.from({ length: Math.ceil(BUNDLE_LIMITS.totalBytes / file.length) + 1 }, (_, index) => [`f${index}.ts`, file]));
   sources["bot.ts"] = "export default {};";
-  assert.equal(BUNDLE_LIMITS.totalBytes, 4 * 1024 * 1024);
+  assert.equal(BUNDLE_LIMITS.totalBytes, 2 * 1024 * 1024);
   // With no workers, a typecheck that got past the limits would wait forever.
-  await assert.rejects(builds.typecheck(sources), /^BundleError: Too large:\nA bot's files add up to at most 4194304 bytes$/m);
-  await assert.rejects(builds.bundle(sources, "bot.ts"), /A bot's files add up to at most 4194304 bytes/);
+  await assert.rejects(builds.typecheck(sources), /^BundleError: Too large:\nA bot's files add up to at most 2097152 bytes$/m);
+  await assert.rejects(builds.bundle(sources, "bot.ts"), /A bot's files add up to at most 2097152 bytes/);
   await assert.rejects(builds.bundle({ "bot.ts": "x".repeat(BUNDLE_LIMITS.fileBytes + 1) }, "bot.ts"), /A file is too large:\nbot.ts: at most/);
 });
 
