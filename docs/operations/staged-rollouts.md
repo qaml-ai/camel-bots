@@ -78,7 +78,7 @@ silently do nothing. What there is instead:
   camelRun then meters nobody, and refuses nothing for credit. It stays off: a node starting sees an operator's off
   (off, and set before) and leaves it so, bringing only the allowances up to date (`end_user_credits_paused` in its
   logs). While it is off **no daily budget holds**: a bot's agent turn is still bounded by its own limit (a quarter of
-  the bot's day, or its `maxUsd`), but `ctx.ai`, transcription, images, previews and camel-builder only by the
+  the bot's day but at least $1, or its `maxUsd`), but `ctx.ai`, transcription, images, previews and camel-builder only by the
   tenant's monthly cap (`CAMELRUN_MONTHLY_CAP_USD`, whose 50% and 80% findings the watcher sends). Keep it short.
   Turn it back on with `{"enabled": true}` (a node's start never will).
 - **The old code**: reverting this change's PR brings back camel-bots' own budgets and `END_USER_CREDITS=off`, which

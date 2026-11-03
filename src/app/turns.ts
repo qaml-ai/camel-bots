@@ -404,6 +404,8 @@ export class Turns {
     if (!ended) return;
     console.log(JSON.stringify({
       type: "agent_turn_ended", bot: row.bot, turn: row.id, phase: end.phase, stopped: end.stopped ?? null, error: end.error?.code ?? null, cost: costUsd,
+      // Which budget stopped it: the turn's own (its maxUsd or the default) or the day's, so hits of either can be counted.
+      limit: end.stoppedBy ?? end.error?.limit ?? null,
       ...logged,
     }));
     if (end.error?.code === "budget" || end.stopped === "budget") limitHit(row.preview ? "builder_budget" : "ai_budget", row.bot, null);

@@ -28,8 +28,14 @@ export const TURN_LIMITS = Object.freeze({
   /** And its previews (one per generation, name and key). */
   previewAgentsPerBot: 50,
   defaultMaxSeconds: 600,
-  /** A turn's default budget: this share of the bot's daily one. */
+  /** A turn's default budget: this share of the bot's daily one (a preview's: of camel-builder's), but a live bot's never under defaultBudgetUsd. */
   defaultBudgetShare: 0.25,
+  /**
+   * A live bot's turn may spend at least this much by default, whatever its free day: an owner's credits pay past the
+   * free amount, so the free amount mustn't cap a turn. Over 3 weeks to 2026-11-03 the dearest of 67,509 turns cost
+   * $0.60 and 99.9% cost under $0.16. Its day (camelRun's) still bounds a bot with no credits.
+   */
+  defaultBudgetUsd: 1,
   /** How long a node holds a turn it watches before another may take it. */
   leaseMs: 60_000,
   /**
@@ -674,7 +680,7 @@ export class BotAgents {
       limitHit("ai_budget", bot, null);
       throw new HostError(dailyLimit(dailyUsd), "day");
     }
-    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? dailyUsd * TURN_LIMITS.defaultBudgetShare, config.limits?.maxUsd ?? Infinity);
+    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? Math.max(TURN_LIMITS.defaultBudgetUsd, dailyUsd * TURN_LIMITS.defaultBudgetShare), config.limits?.maxUsd ?? Infinity);
     const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: options.user ?? event.user ?? null };
     const { target, interaction } = await this.streamTarget(event, options, request.stream);
     await this.followModel(bot, manifest);
