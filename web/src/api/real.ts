@@ -1,3 +1,4 @@
+import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
@@ -98,7 +99,7 @@ export const realApi: Api = {
 
   bots: () => json(bots, "GET", "/api/bots"),
   bot: (id) => json(botSchema, "GET", `/api/bots/${enc(id)}`),
-  createBot: (input) => json(botSchema, "POST", "/api/bots", input),
+  createBot: async (input) => { await waitForLanguageSave(); return json(botSchema, "POST", "/api/bots", input); },
   webhooks: id => json(z.array(z.object({ name: z.string(), url: z.string() })), "GET", `/api/bots/${enc(id)}/webhooks`),
   rotateWebhook: (id, name) => json(z.object({ name: z.string(), url: z.string() }), "POST", `/api/bots/${enc(id)}/webhooks/${enc(name)}/rotate`),
   updateBot: (id, patch) => json(botSchema, "PATCH", `/api/bots/${enc(id)}`, patch),
@@ -107,7 +108,7 @@ export const realApi: Api = {
     await request("DELETE", `/api/bots/${enc(id)}`);
   },
   idea: (id) => json(ideaSchema, "GET", `/api/ideas/${enc(id)}`),
-  startIdea: (id, input) => json(ideaStartedSchema, "POST", `/api/ideas/${enc(id)}/start`, input),
+  startIdea: async (id, input) => { await waitForLanguageSave(); return json(ideaStartedSchema, "POST", `/api/ideas/${enc(id)}/start`, input); },
 
   files: (id) => json(botFileSchema.array(), "GET", `/api/bots/${enc(id)}/files`),
   async file(id, path) {

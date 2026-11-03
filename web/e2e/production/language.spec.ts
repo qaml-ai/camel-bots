@@ -20,7 +20,7 @@ async function account(page: Page, initial: string | null) {
   });
   return { patches, language: () => preferredLocale };
 }
-const picker = (page: Page) => page.locator('select:has(option[value="hi"]):visible');
+const picker = (page: Page) => page.locator('select:has(option[value="hi"]):visible').first();
 
 test("saved account language wins over browser storage and changing it survives a fresh visit", async ({ page }) => {
   const saved = await account(page, "hi");
@@ -65,4 +65,29 @@ test("quick picker changes save in order", async ({ page }) => {
   await expect.poll(saved.language).toBe("en");
   await expect.poll(() => saved.patches).toEqual(["hi", "en"]);
   await expect(picker(page)).toHaveValue("en");
+});
+
+test("the first builder form waits for a landing-page language to be saved", async ({ page }) => {
+  const saved = await account(page, "en");
+  let release!: () => void;
+  let requested!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const saving = new Promise<void>(resolve => { requested = resolve; });
+  await page.route("**/api/me", async route => {
+    if (route.request().method() === "PATCH") {
+      requested();
+      await blocked;
+    }
+    await route.fallback();
+  });
+  await page.goto("/new?for=ticket&lang=hi");
+  await saving;
+  try {
+    await expect(page.locator("textarea")).toHaveCount(0);
+    expect(saved.language()).toBe("en");
+  } finally {
+    release();
+  }
+  await expect(picker(page)).toHaveValue("hi");
+  expect(saved.language()).toBe("hi");
 });
