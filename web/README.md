@@ -20,6 +20,7 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
   sends it again as a new request); what's sent is in `window.mockHelp`. `?mockTeam=help` is a team reply to one.
   `?mockCredits=<n>` gives the account n credits and product links; `?mockCredits=plan` adds camelBot Plus; `?mockBuyArrives` has a click on a product give its credits, as a purchase would.
   `?mockBudget=<fraction>` uses that fraction of a $1 builder day; `?mockOutOfAi` refuses chat sends with `free_ai_used`.
+  `?mockTimers=more` gives mochi's test channel a reminder due in 4 minutes, beside its daily roll.
   In every seeded state, Dice Goblins also has another person's camel bot (goblin-gm) with a look of its own, so a
   bot's Settings show a shared server's identity (Look in Discord).
   "Use your own Discord app" offers a sample

@@ -16,7 +16,7 @@ const more = async (page: Page, bot: string) => {
 test("the ⋯ menu names the server copied, and the picker copies another, adds camelBot to one, or goes back to the made-up server", async ({ page, context }) => {
   await page.goto("/?mock=seeded&fast");
   await message(page).fill("@penny ");
-  await expect(await more(page, "penny")).toHaveText("Copy your server");
+  await expect(await more(page, "penny")).toHaveText("Copy your serverTest with its real channels and roles.");
   await page.keyboard.press("Escape");
 
   await message(page).fill("@mochi ");
@@ -24,7 +24,7 @@ test("the ⋯ menu names the server copied, and the picker copies another, adds 
   await expect(channel).toContainText("Its channels and roles come from Dice Goblins.");
   await expect(channel.getByRole("img", { name: "Only you see this. Its channels and roles come from Dice Goblins. Nothing goes to Discord." })).toBeVisible();
   const item = await more(page, "mochi");
-  await expect(item).toHaveText(/Copying Dice Goblins$/);
+  await expect(item).toHaveText("Test copy of Dice GoblinsYour real server isn't changed.");
   await item.click();
   const dialog = page.getByRole("dialog", { name: "Which server should this test channel copy?" });
   const servers = dialog.getByRole("list", { name: "Servers" });
@@ -53,7 +53,7 @@ test("the ⋯ menu names the server copied, and the picker copies another, adds 
   await servers.getByRole("button", { name: /^A made-up server/ }).click();
   await expect(dialog).toBeHidden();
   await expect(channel).not.toContainText("Its channels and roles come from");
-  await expect(await more(page, "mochi")).toHaveText("Copy your server");
+  await expect(await more(page, "mochi")).toHaveText("Copy your serverTest with its real channels and roles.");
 });
 
 test("camel-builder's Another server link opens that bot's test channel with the picker, once", async ({ page }) => {

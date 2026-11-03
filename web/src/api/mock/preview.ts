@@ -78,7 +78,13 @@ export const mockRuns = {
   },
   file: (id: string) => files.get(id),
   schedules(bot: string, kind: string): PreviewSchedule[] {
-    if (!schedules.has(bot)) schedules.set(bot, kind === "dice" ? [{ name: "daily-roll", kind: "every", every: "0 9 * * *", nextAt: nineTomorrow(), code: "saved", actor: "person" }] : []);
+    if (!schedules.has(bot)) {
+      const daily: PreviewSchedule = { name: "daily-roll", kind: "every", every: "0 9 * * *", nextAt: nineTomorrow(), code: "saved", actor: "person" };
+      // `?mockTimers=more`: a reminder set for 4 minutes from now too, which goes off by itself.
+      const more = new URLSearchParams(window.location.search).get("mockTimers") === "more";
+      const reminder: PreviewSchedule = { name: "remind-rowan", kind: "at", nextAt: Date.now() + 4 * 60_000, code: "saved", actor: "person", auto: true };
+      schedules.set(bot, kind === "dice" ? (more ? [daily, reminder] : [daily]) : []);
+    }
     return structuredClone(schedules.get(bot)!);
   },
   /** One fired by hand: a schedule moves on (to the next day's, here). */

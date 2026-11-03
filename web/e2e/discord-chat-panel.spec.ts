@@ -127,16 +127,16 @@ test("AI in the test channel is real and costs: each answer says what, and the d
   await expect(channel.getByText("AI today: 75 of 8,750 credits")).toBeVisible();
 });
 
-test("the test channel's ⏰ lists what the bot scheduled, and runs one now", async ({ page }) => {
+test("the test channel's Simulate lists the bot's timers in words, and runs one now", async ({ page }) => {
   await open(page);
   await message(page).fill("@mochi ");
   const channel = panel(page, "mochi");
-  await channel.getByRole("button", { name: "Schedules and alarms (1)" }).click();
-  const list = page.getByRole("list", { name: "Schedules and alarms" });
-  await expect(list).toContainText("daily-roll");
-  await expect(list).toContainText("cron 0 9 * * *, next");
-  await list.getByRole("button", { name: "Run daily-roll now" }).click();
-  await expect(channel).toContainText("ran the ⏰ schedule “daily-roll”");
+  await channel.getByRole("button", { name: "Simulate" }).click();
+  // daily-roll, "0 9 * * *" in UTC: its time is the person's own.
+  const timer = page.getByRole("menuitem", { name: "Run Daily roll now" });
+  await expect(timer).toContainText(/Every day at \d{1,2}:00 [AP]M/);
+  await timer.click();
+  await expect(channel).toContainText("ran the ⏰ timer “Daily roll”");
   await expect(channel).toContainText("Daily roll: 🎲");
 });
 
@@ -185,7 +185,7 @@ test("in the test channel you can talk as someone else, in #general, reply to th
   await expect(channel).toContainText("filled in /mochi feedback's form as Alex in #general");
 });
 
-test("the test channel's ⋯ shows the test data: its tables, a table's rows, a SELECT", async ({ page }) => {
+test("the test channel's ⋯ shows what the bot saved: its tables, a table's rows, a SELECT", async ({ page }) => {
   await open(page);
   await message(page).fill("@mochi ");
   const channel = panel(page, "mochi");
@@ -194,10 +194,14 @@ test("the test channel's ⋯ shows the test data: its tables, a table's rows, a 
   await field.press("Enter");
   await expect(channel.getByRole("article", { name: "camel" })).toHaveCount(1);
   await channel.getByRole("button", { name: "More for #try-mochi" }).click();
-  await page.getByRole("menuitem", { name: "Look at test data" }).click();
-  const dialog = page.getByRole("dialog", { name: "mochi's test data" });
-  await dialog.getByRole("list", { name: "Tables" }).getByRole("button", { name: /kv/ }).click();
+  await page.getByRole("menuitem", { name: "See what mochi saved" }).click();
+  const dialog = page.getByRole("dialog", { name: "What mochi saved" });
+  // ctx.kv's table, by what it holds.
+  await dialog.getByRole("list", { name: "Tables" }).getByRole("button", { name: /Saved values/ }).click();
   await expect(dialog.getByRole("table", { name: "Rows" })).toContainText("rolls");
+  // The SQL box is for those who ask for it.
+  await expect(dialog.getByLabel("A SELECT to run on the test data")).toBeHidden();
+  await dialog.getByRole("button", { name: "Search with SQL" }).click();
   await dialog.getByLabel("A SELECT to run on the test data").fill("delete from kv");
   await dialog.getByRole("button", { name: "Run" }).click();
   await expect(dialog.getByRole("alert")).toContainText("Only one SELECT");
@@ -231,11 +235,13 @@ test("the test channel tries joins, reactions and edits on the saved code, as wh
   const channel = panel(page, "mochi");
   const field = channel.getByRole("combobox", { name: "Message #try-mochi" });
 
-  // Someone joins: as Alex, picked in the box.
+  // Someone joins: Alex, a made-up member, from Simulate.
+  await channel.getByRole("button", { name: "Simulate" }).click();
+  await page.getByRole("menuitem", { name: "Someone joins the server" }).click();
+  await page.getByRole("menuitem", { name: "Alex" }).click();
+  // What follows is as Alex, picked in the box.
   await channel.getByRole("button", { name: /^Talking as/ }).click();
   await page.getByRole("menuitemradio", { name: "Alex" }).click();
-  await channel.getByRole("button", { name: "More for #try-mochi" }).click();
-  await page.getByRole("menuitem", { name: "Alex joins the server" }).click();
   await expect(channel).toContainText("Welcome to the server, Alex!");
   await expect(channel).toContainText("joined the server as Alex");
 

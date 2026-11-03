@@ -23,6 +23,8 @@ export function TestData({ botId, botName, open, onOpenChange }: { botId: string
   const tables = useQuery({ queryKey: testDataKey(botId), queryFn: () => api.previewData(botId), enabled: open });
   const [sql, setSql] = useState("");
   const [asked, setAsked] = useState<string | null>(null);
+  // The SQL box is for those who ask for it: a table's rows show without it.
+  const [writing, setWriting] = useState(false);
   const result = useQuery({ queryKey: testDataQueryKey(botId, asked), queryFn: () => api.queryPreviewData(botId, asked!), enabled: open && !!asked, retry: false });
   // Each Run reads again, even the same statement: a preview may have changed the data since (#214).
   const ask = (statement: string) => {
@@ -34,23 +36,25 @@ export function TestData({ botId, botName, open, onOpenChange }: { botId: string
     ask(statement);
   };
   const running = !!asked && result.isFetching;
+  // The SDK's own key-value table (ctx.kv) by what it holds; the bot's own tables by their names.
+  const tableName = (name: string) => (name === "kv" ? translateMessage("Saved values") : name);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[760px]">
         <DialogHeader>
-          <DialogTitle>{botName}<T source={"'s test data"} /></DialogTitle>
-          <DialogDescription><T source={"What it saved while you (and camel-builder) tried it, apart from the live bot's. Reading it changes nothing."} /></DialogDescription>
+          <DialogTitle>{translateMessage("What {bot} saved", { bot: botName })}</DialogTitle>
+          <DialogDescription>{translateMessage("What {bot} stored while you and camel-builder tested it, like scores or settings. It's kept apart from the live bot's. Looking changes nothing.", { bot: botName })}</DialogDescription>
         </DialogHeader>
         {tables.isPending ? <p className="text-sm text-muted-foreground"><T source={"Loading…"} /></p> : null}
         {tables.error ? <p className="text-sm text-destructive">{errorText(tables.error)}</p> : null}
-        {tables.data && !tables.data.tables.length ? <p className="text-sm text-muted-foreground"><T source={"Nothing saved yet."} /></p> : null}
+        {tables.data && !tables.data.tables.length ? <p className="text-sm text-muted-foreground">{translateMessage("Nothing saved yet. When {bot} saves something, it shows here.", { bot: botName })}</p> : null}
         {tables.data?.tables.length ? (
           <ul aria-label={t("Tables")} className="flex flex-wrap gap-2">
             {tables.data.tables.map((table) => (
               <li key={table.name}>
                 <Button variant="grey" size="sm" onClick={() => show(`select * from "${table.name.replace(/"/g, '""')}" limit 50`)} title={table.columns.map((column) => `${column.name} ${column.type}`.trim()).join(", ")}>
                   <Database aria-hidden />
-                  {table.name}
+                  {tableName(table.name)}
                   <span className="text-xs text-muted-foreground tabular-nums">{table.rows}</span>
                 </Button>
               </li>
@@ -58,7 +62,7 @@ export function TestData({ botId, botName, open, onOpenChange }: { botId: string
           </ul>
         ) : null}
         <form
-          className="flex flex-col gap-2"
+          className={cn("flex flex-col gap-2", !writing && "hidden")}
           onSubmit={(event) => {
             event.preventDefault();
             ask(sql);
@@ -85,6 +89,11 @@ export function TestData({ botId, botName, open, onOpenChange }: { botId: string
             {!result.data.rows.length ? <p className="px-2 py-2 text-xs text-muted-foreground"><T source={"No rows."} /></p> : null}
             {result.data.more ? <p className="px-2 py-2 text-xs text-muted-foreground"><T source={"And"} /> {result.data.more}  <T source={"more rows."} /></p> : null}
           </div>
+        ) : null}
+        {!writing ? (
+          <button type="button" onClick={() => setWriting(true)} className="w-fit justify-self-end rounded-sm text-xs text-muted-foreground underline-offset-2 hover:text-dc-text hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            <T source={"Search with SQL"} />
+          </button>
         ) : null}
       </DialogContent>
     </Dialog>

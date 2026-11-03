@@ -1,7 +1,7 @@
 import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, ArrowLeft, Check, ChevronDown, Copy, Database, Hash, Headphones, Lock, LogIn, LogOut, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, Hash, Headphones, Lock, MoreHorizontal, Pencil, Pin, Plug } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -10,24 +10,24 @@ import { errorText, keys, useBuilderBudget, useCamelBot, useCheck, usePreviewSch
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { commandText } from "@/lib/commands";
 import { slugName } from "@/lib/naming";
-import { copyMenuLabel, failedCopyLine, lockText, welcomeCopyLine } from "@/lib/server-copy";
+import { failedCopyLine, lockText, welcomeCopyLine } from "@/lib/server-copy";
 import { commandPath, isFile } from "@/lib/slash";
 import { statusLine } from "@/lib/status";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { AddToDiscord } from "../../bot/add/add-to-discord";
-import { GuildIcon } from "../../bot/add/pickers";
 import { CAMEL_APP, type PreviewAuthor } from "../../bot/preview/author";
 import { aiTodayLine, costInCredits } from "@/lib/credits";
 import { DiscordMessage } from "../../bot/preview/discord-message";
 import { PreviewNames } from "../../bot/preview/discord-text";
 import { EditDialog } from "../../bot/preview/edit-dialog";
 import { SlashInput } from "../../bot/preview/slash-input";
-import { Timers } from "../../bot/preview/timers";
+import { timerRows } from "@/lib/timer-words";
+import { SavedItems, ServerItem, SimulateMenu } from "../../bot/preview/test-tools";
 import { AttachButton, StagedFiles, VoiceButton, useStaged } from "../../bot/preview/attachments";
 import { FormDialog } from "../../bot/preview/form-dialog";
 import { PlacePicker, ReplyingTo } from "../../bot/preview/place";
@@ -118,7 +118,6 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
     ...(entry.as === "Alex" ? { as: "alex" as const } : entry.as === "Sam" ? { as: "sam" as const } : {}),
     ...(entry.channel === "general" ? { channel: "general" as const } : {}),
   });
-  const who = place.as === "alex" ? "Alex" : place.as === "sam" ? "Sam" : place.as === "pip" ? "Pip" : "You";
   // Pip (a camel bot) only sends messages: anything else is done as you.
   const acting: PreviewPlace = place.as === "pip" ? (place.channel ? { channel: place.channel } : {}) : place;
   const names = new Map(preview.names).set(me.id, me.name);
@@ -189,6 +188,8 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   useEffect(() => {
     if (ended) void client.invalidateQueries({ queryKey: keys.previewSchedules(bot.id) });
   }, [ended, bot.id, client]);
+  const timers = timerRows(schedules.data ?? [], check.data?.manifest?.schedules ?? [], locale);
+  const live = bot.releasedVersion !== null;
   // The server the channel copies (docs/test-server-copy.md), picked in ⋯; none of it where copies are off.
   const server = usePreviewServer(bot.id);
   const copies = !(server.error instanceof ApiError && server.error.code === "server_copies_unavailable");
@@ -255,7 +256,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
       </div>
       <div className="flex h-10 flex-none items-center gap-2 border-b px-3 text-muted-foreground">
         <Hash aria-hidden className="size-5" />
-        <strong className="truncate font-semibold text-dc-strong">{channel}</strong>
+        <strong className="max-w-[55%] flex-none truncate font-semibold text-dc-strong">{channel}</strong>
         <Tooltip>
           <TooltipTrigger asChild>
             <span tabIndex={0} role="img" aria-label={lockText(server.data)} className="inline-flex rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
@@ -268,7 +269,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         {budget.data ? (
           <Tooltip>
             <TooltipTrigger asChild>
-              <span tabIndex={0} className="rounded-sm text-xs whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+              <span tabIndex={0} className="min-w-0 truncate rounded-sm text-xs whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                 {aiTodayLine(budget.data, locale)}
               </span>
             </TooltipTrigger>
@@ -286,7 +287,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
             <TooltipContent><T source={"Try it in a voice call"} /></TooltipContent>
           </Tooltip>
         ) : null}
-        <Timers schedules={schedules.data ?? []} manifest={check.data?.manifest?.schedules ?? []} onFire={(name) => void preview.fire(name)} />
+        <SimulateMenu botName={bot.name} me={me.name} members={hears.members} rows={timers} live={live} onMember={(action, as) => void preview.member(action, as)} onFire={(name) => void preview.fire(name)} />
         <DropdownMenu>
           <DropdownMenuTrigger ref={more} aria-label={translateMessage("More for #{value1}", { value1: channel })} className="grid size-8 place-items-center rounded-md hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
             <MoreHorizontal aria-hidden className="size-5" />
@@ -294,31 +295,11 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
           <DropdownMenuContent align="end" className={cn(menu, "max-w-[min(340px,calc(100vw-2rem))]")}>
             {copies ? (
               <>
-                <DropdownMenuItem onSelect={() => setPickingServer(true)} className="gap-2.5">
-                  {server.data?.copying ? <GuildIcon guild={server.data.copying} className="size-5 text-[8px]" /> : <Copy aria-hidden />}
-                  <span className="truncate">{copyMenuLabel(server.data)}</span>
-                </DropdownMenuItem>
+                <ServerItem server={server.data} onPick={() => setPickingServer(true)} />
                 <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
               </>
             ) : null}
-            {hears.members ? (
-              <>
-                <DropdownMenuLabel className="text-xs text-muted-foreground"><T source={"The server (pick who in the message box)"} /></DropdownMenuLabel>
-                <DropdownMenuItem onSelect={() => void preview.member("join", acting)} className="gap-2.5">
-                  <LogIn aria-hidden />
-                  {who === "You" ? translateMessage("You join") : translateMessage("{value1} joins", { value1: who })}  <T source={"the server"} /></DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void preview.member("leave", acting)} className="gap-2.5">
-                  <LogOut aria-hidden />
-                  {who === "You" ? translateMessage("You leave") : translateMessage("{value1} leaves", { value1: who })}  <T source={"the server"} /></DropdownMenuItem>
-                <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
-              </>
-            ) : null}
-            <DropdownMenuItem onSelect={() => setLooking(true)} className="gap-2.5">
-              <Database aria-hidden />
-               <T source={"Look at test data"} /></DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void preview.reset()} title={translateMessage("Clear what {value1} saved while you tried it", { value1: bot.name })} className="gap-2.5">
-              <RotateCcw aria-hidden />
-               <T source={"Reset test data"} /></DropdownMenuItem>
+            <SavedItems botName={bot.name} onLook={() => setLooking(true)} onReset={() => void preview.reset()} />
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

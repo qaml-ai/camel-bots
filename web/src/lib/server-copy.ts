@@ -10,7 +10,11 @@ import type { Bot, CopyChoice, PreviewServer } from "@/api";
 
 /** The ⋯ menu's first item. */
 export const copyMenuLabel = (server: PreviewServer | undefined) =>
-  server?.copying ? translate("Copying {server}", { server: server.copying.name }) : translate("Copy your server");
+  server?.copying ? translate("Test copy of {server}", { server: server.copying.name }) : translate("Copy your server");
+
+/** Under it: what the copy means. */
+export const copyMenuNote = (server: PreviewServer | undefined) =>
+  server?.copying ? translate("Your real server isn't changed.") : translate("Test with its real channels and roles.");
 
 /** The lock's tooltip by the channel's name. */
 export const lockText = (server: PreviewServer | undefined) =>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { previewServerSchema, type PreviewServer } from "@/api/types";
-import { appName, copyMenuLabel, failedCopyLine, lockText, madeUpInUse, pickKey, pickerRows, welcomeCopyLine } from "./server-copy";
+import { appName, copyMenuLabel, copyMenuNote, failedCopyLine, lockText, madeUpInUse, pickKey, pickerRows, welcomeCopyLine } from "./server-copy";
 
 const COZY = { guild: "900000000000000001", name: "Cozy Corner", iconUrl: null };
 const STUDY = { guild: "900000000000000003", name: "Study Hall", iconUrl: null, ready: false, addUrl: "https://discord.com/oauth2/authorize?guild_id=900000000000000003" };
@@ -9,7 +9,8 @@ const madeUp: PreviewServer = { copying: null, madeUpChosen: false, choices: [{ 
 
 describe("a test channel that copies a server", () => {
   it("names the server it copies in the menu, the lock and the welcome", () => {
-    expect(copyMenuLabel(copying)).toBe("Copying Cozy Corner");
+    expect(copyMenuLabel(copying)).toBe("Test copy of Cozy Corner");
+    expect(copyMenuNote(copying)).toBe("Your real server isn't changed.");
     expect(lockText(copying)).toBe("Only you see this. Its channels and roles come from Cozy Corner. Nothing goes to Discord.");
     expect(welcomeCopyLine(copying)).toBe("Its channels and roles come from Cozy Corner.");
     expect(welcomeCopyLine({ ...copying, copying: { ...COZY, name: "Dice Goblins", chosen: true } })).toBe("Its channels and roles come from Dice Goblins.");
@@ -17,6 +18,7 @@ describe("a test channel that copies a server", () => {
   it("reads as before on the made-up server, and while it isn't known", () => {
     for (const server of [madeUp, undefined]) {
       expect(copyMenuLabel(server)).toBe("Copy your server");
+      expect(copyMenuNote(server)).toBe("Test with its real channels and roles.");
       expect(lockText(server)).toBe("Only you see this. Nothing goes to Discord.");
       expect(welcomeCopyLine(server)).toBeNull();
     }
