@@ -63,10 +63,13 @@ test("phone: full screen, the code pasted, sent without an email, and the succes
   await expect(modal).toBeHidden();
 });
 
-test("phone: the confirmed email, and the account menu's Email item with its dialog", async ({ page }) => {
+test("phone: My account's email row confirms an address and its dialog fits", async ({ page }) => {
   await page.goto("/?mock=seeded&fast&mockEmail=none");
   await rail(page).getByRole("button", { name: "Rowan: your account" }).tap();
-  await page.getByRole("menuitem", { name: "Add email" }).tap();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).tap();
+  await page.getByRole("navigation", { name: "Settings", exact: true }).getByRole("link", { name: "My account" }).tap();
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await settings.getByRole("button", { name: "Email Add email" }).tap();
   const yours = page.getByRole("dialog", { name: "Your email" });
   await yours.getByRole("textbox", { name: "Email address" }).fill("pat@example.com");
   await yours.getByRole("button", { name: "Send code" }).tap();
@@ -80,11 +83,14 @@ test("phone: the confirmed email, and the account menu's Email item with its dia
   expect(await fitsAcross(page)).toEqual([]);
   await yours.getByRole("button", { name: "Done" }).tap();
 
-  await rail(page).getByRole("button", { name: "Rowan: your account" }).tap();
-  const item = page.getByRole("menuitem", { name: "Email · pat@example.com" });
-  await expect(item).toBeVisible();
-  const menu = (await page.getByRole("menu").boundingBox())!;
-  expect(menu.x + menu.width).toBeLessThanOrEqual(390);
+  const email = settings.getByRole("button", { name: "Email pat@example.com" });
+  await expect(email).toBeVisible();
+  await expect(email).toBeFocused();
+  const row = (await email.boundingBox())!;
+  expect(row.x + row.width).toBeLessThanOrEqual(390);
+  await email.tap();
+  await expect(yours.getByText("We'll reply to pat@example.com")).toBeVisible();
+  await noSideScroll(page);
 });
 
 test("phone: before the first bot, /new's Get help opens full screen and sends without an email", async ({ page }) => {

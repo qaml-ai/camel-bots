@@ -1,4 +1,4 @@
-import { Bot, ChartColumn, Coins, Hammer, History } from "lucide-react";
+import { Bot, ChartColumn, ChevronDown, Coins, Hammer, History } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import type { CreditLedger, CreditRange } from "@/api";
 import { useCredits } from "@/api/queries";
@@ -18,30 +18,37 @@ import { cn } from "@/lib/utils";
  * every entry that moved their credits, one by one. Its words are in the person's language (docs/localization.md); an
  * entry's own words (camelRun's description, our reference) are data and shown as they are.
  */
-export function CreditsPage() {
+export function CreditsPage({ embedded = false }: { embedded?: boolean }) {
   const { t } = useI18n();
   const [range, setRange] = useState<CreditRange>("day");
   const [pages, setPages] = useState<number[]>([]);
   const ledger = useCredits(range);
-  if (ledger.isError) return <p role="alert" className="p-6">{t("Your credits couldn't be read just now. Try again in a minute.")}</p>;
-  if (!ledger.data) return <main className="min-h-dvh" aria-busy="true" />;
-  return <CreditsView ledger={ledger.data} range={range} onRange={setRange} older={pages} onOlder={next => setPages(list => [...list, next])} />;
+  if (ledger.isError) return <p role="alert" className={embedded ? undefined : "p-6"}>{t("Your credits couldn't be read just now. Try again in a minute.")}</p>;
+  if (!ledger.data) return embedded ? <div className="min-h-60" aria-busy="true" /> : <main className="min-h-dvh" aria-busy="true" />;
+  return <CreditsView ledger={ledger.data} range={range} onRange={setRange} older={pages} onOlder={next => setPages(list => [...list, next])} embedded={embedded} />;
 }
 
-export function CreditsView({ ledger, range, onRange, older, onOlder, now = Date.now() }: {
-  ledger: CreditLedger; range: CreditRange; onRange(range: CreditRange): void; older: number[]; onOlder(next: number): void; now?: number;
+/** `embedded`: inside Settings (pages/settings), whose own heading names it: the sections only. */
+export function CreditsView({ ledger, range, onRange, older, onOlder, now = Date.now(), embedded = false }: {
+  ledger: CreditLedger; range: CreditRange; onRange(range: CreditRange): void; older: number[]; onOlder(next: number): void; now?: number; embedded?: boolean;
 }) {
   const { t } = useI18n();
+  const sections = (
+    <>
+      <Balance ledger={ledger} />
+      <Today ledger={ledger} now={now} />
+      <Spend ledger={ledger} range={range} onRange={onRange} />
+      <HistoryList ledger={ledger} older={older} onOlder={onOlder} />
+    </>
+  );
+  if (embedded) return <div className="grid content-start gap-3">{sections}</div>;
   return (
     <main className="mx-auto grid w-full max-w-[720px] content-start gap-3 px-6 py-10 max-md:px-4 max-md:py-6">
       <header className="grid gap-1 pb-1">
         <h1 className="text-2xl leading-tight font-semibold text-dc-strong">{t("Credits")}</h1>
         <p className="text-sm text-muted-foreground">{t("What you hold, what your free AI has left today, and what used it.")}</p>
       </header>
-      <Balance ledger={ledger} />
-      <Today ledger={ledger} now={now} />
-      <Spend ledger={ledger} range={range} onRange={onRange} />
-      <HistoryList ledger={ledger} older={older} onOlder={onOlder} />
+      {sections}
     </main>
   );
 }
@@ -148,10 +155,14 @@ function Spend({ ledger, range, onRange }: { ledger: CreditLedger; range: Credit
     <Way icon={ChartColumn} title={t("What used them")} tag={range === "day" ? t("Last 24 hours") : t("Last 7 days")}>
       <div className="flex flex-wrap items-center gap-2">
         <Segmented value={range} onChange={onRange} options={[["day", t("Day")], ["week", t("Week")]]} label={t("Window")} />
-        <select aria-label={t("Which bot")} value={pool ?? ""} onChange={event => setPool(event.target.value || null)} className="h-8 min-w-0 max-w-full rounded-md border border-input bg-dc-field px-2 text-[13px] text-dc-text">
-          <option value="">{t("All bots and camel-builder")}</option>
-          {ledger.pools.map(entry => <option key={entry.id} value={entry.id}>{poolName(ledger, entry.id)}</option>)}
-        </select>
+        {/* The browser's own list (best on phones), with Discord's chevron instead of the browser's arrow. */}
+        <span className="relative inline-flex min-w-0 max-w-full">
+          <select aria-label={t("Which bot")} value={pool ?? ""} onChange={event => setPool(event.target.value || null)} className="h-8 min-w-0 max-w-full appearance-none rounded-md border border-input bg-dc-field pr-8 pl-2.5 text-[13px] text-dc-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            <option value="">{t("All bots and camel-builder")}</option>
+            {ledger.pools.map(entry => <option key={entry.id} value={entry.id}>{poolName(ledger, entry.id)}</option>)}
+          </select>
+          <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+        </span>
       </div>
       {!spend ? <p>{t("Your spend couldn't be read just now.")}</p> : !columns.some(column => column.total > 0) ? <p className="text-muted-foreground">{t("Nothing used AI in this window.")}</p> : (
         <div className="viz-root grid gap-2">

@@ -4,18 +4,32 @@ test("free credits menu, page and notification switch are gated", async ({ page 
   await page.goto("/?mock=seeded&mockReferrals=off&mockRewards=off&fast");
   await page.getByRole("button", { name: "Rowan: your account" }).click();
   await expect(page.getByRole("menuitem", { name: "Get free credits" })).toHaveCount(0);
-  await expect(page.getByRole("menuitemcheckbox", { name: /Free credit updates/ })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings", exact: true }).getByRole("link", { name: "Notifications" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Notifications" })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Free credit updates" })).toHaveCount(0);
   await page.goto("/free-credits?mock=seeded&mockReferrals=off&mockRewards=off&fast");
   await expect(page.getByRole("main")).toHaveText("Free credits aren't open yet.");
   await page.goto("/?mock=seeded&mockReferrals=on&mockRewards=on&fast");
   await page.getByRole("button", { name: "Rowan: your account" }).click();
-  const toggle = page.getByRole("menuitemcheckbox", { name: /Free credit updates/ });
-  await expect(toggle).toBeChecked(); await toggle.click(); await expect(toggle).not.toBeChecked();
+  await expect(page.getByRole("menuitem")).toHaveText(["Get free credits", "Settings", "Sign out"]);
   await page.getByRole("menuitem", { name: "Get free credits" }).click();
   await expect(page).toHaveURL(/\/free-credits/);
   await expect(page.getByRole("heading", { name: "Get free credits" })).toBeVisible();
   await expect(page.getByText("Friends this month: 0 (up to 10)")).toBeVisible();
   await expect(page.getByText("People this month: 37 (up to 50)")).toBeVisible();
+});
+
+test("free credit updates have their own switch in Notifications", async ({ page }) => {
+  await page.goto("/settings/notifications?mock=seeded&mockReferrals=on&fast");
+  const toggle = page.getByRole("switch", { name: "Free credit updates" });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: "Tell me when a bot has a problem" })).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Tips for getting my bots used" })).toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
 });
 
 test("the old address goes to the free credits page", async ({ page }) => {

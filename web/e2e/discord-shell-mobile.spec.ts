@@ -32,7 +32,9 @@ test("phone: the rail works by tap, leaves no tooltip behind, and steps aside wh
   const avatar = rail(page).getByRole("button", { name: "Rowan: your account" });
   await avatar.tap();
   const menu = page.getByRole("menu");
-  await expect(menu.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+  await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "Sign out"]);
+  await expect(menu).toContainText("rowan@example.com");
+  await expect(rail(page).getByRole("combobox")).toHaveCount(0);
   const box = (await menu.boundingBox())!;
   expect(box.x + box.width).toBeLessThanOrEqual(375);
   await page.keyboard.press("Escape");

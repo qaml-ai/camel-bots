@@ -15,6 +15,8 @@ test("the rail lists your bots, with a dot only when it means something", async 
   await page.goto("/?mock=seeded&fast");
   await expect(icon(page, /^penny,/)).toBeVisible();
   expect(await names(page)).toEqual(["camel-builder, make and change your bots", "mochi, Live in #dice-tower", "quizzy, Paused", "penny, Draft", "Make a new bot"]);
+  // Language now lives in Settings; the rail only holds the pages and account controls.
+  await expect(rail(page).getByRole("combobox")).toHaveCount(0);
   await expect(dot(page, /^mochi,/)).toHaveAttribute("data-dot", "green");
   await expect(dot(page, /^quizzy,/)).toHaveCount(0);
   await expect(dot(page, /^penny,/)).toHaveCount(0);
@@ -87,34 +89,9 @@ test("the account menu: who you are, closes on Escape, and signs out", { tag: "@
   await avatar.click();
   const menu = page.getByRole("menu");
   await expect(menu).toContainText("Rowan");
-  await expect(menu).toContainText("Signed in with Discord");
-  expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Email · rowan@example.com", "Get help in our Discord", "Sign out", "Privacy", "Terms"]);
-  // The privacy policy and terms, under Sign out, each in a new tab.
-  await expect(menu.getByRole("menuitem", { name: "Privacy" })).toHaveAttribute("href", "https://camelai.com/bot/privacy");
-  await expect(menu.getByRole("menuitem", { name: "Terms" })).toHaveAttribute("href", "https://camelai.com/bot/terms");
-  await expect(menu.getByRole("menuitem", { name: "Privacy" })).toHaveAttribute("target", "_blank");
-  // The camelAI Discord, in a new tab.
-  const discord = menu.getByRole("menuitem", { name: "Get help in our Discord" });
-  await expect(discord).toHaveAttribute("href", "https://discord.gg/7aMc7s9V3h");
-  await expect(discord).toHaveAttribute("target", "_blank");
-  // Offline notices: on, and turned off and on again right here (the menu stays open).
-  const notices = menu.getByRole("menuitemcheckbox", { name: /Tell me when a bot has a problem/ });
-  await expect(notices).toContainText("A DM from camelBot, and an email to rowan@example.com");
-  await expect(notices).toHaveAttribute("aria-checked", "true");
-  await notices.click();
-  await expect(notices).toHaveAttribute("aria-checked", "false");
-  await notices.click();
-  await expect(notices).toHaveAttribute("aria-checked", "true");
-  // Tips for getting bots used: their own switch, under it.
-  const tips = menu.getByRole("menuitemcheckbox", { name: /Tips for getting my bots used/ });
-  await expect(tips).toContainText("When a bot gets its first user, or nobody has used it yet");
-  await expect(tips).toHaveAttribute("aria-checked", "true");
-  await tips.click();
-  await expect(tips).toHaveAttribute("aria-checked", "false");
-  await expect(notices).toHaveAttribute("aria-checked", "true");
-  await tips.click();
-  await expect(tips).toHaveAttribute("aria-checked", "true");
-  if (process.env.HELLO_SHOTS) await page.screenshot({ path: `${process.env.HELLO_SHOTS}/tips-switch.png` });
+  await expect(menu).toContainText("rowan@example.com");
+  await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "Sign out"]);
+  await expect(menu.getByRole("menuitemcheckbox")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(avatar).toBeFocused();
@@ -122,15 +99,9 @@ test("the account menu: who you are, closes on Escape, and signs out", { tag: "@
   // By keyboard: focus lands on the sign-in page's button, not lost on <body> as the menu and the rail go.
   await page.keyboard.press("Enter");
   await expect(menu).toBeVisible();
-  // Opened by keyboard, its first item has the focus (the email); Sign out is four down. Each move lands a moment
+  // Opened by keyboard, its first item has the focus (Settings); Sign out is next. Each move lands a moment
   // after its key (Radix moves the focus in a timeout), so each is waited for.
-  await expect(menu.getByRole("menuitem", { name: "Email · rowan@example.com" })).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(notices).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(tips).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("menuitem", { name: "Get help in our Discord" })).toBeFocused();
+  await expect(menu.getByRole("menuitem", { name: "Settings", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeFocused();
   await page.keyboard.press("Enter");
@@ -143,6 +114,13 @@ test("the account menu: who you are, closes on Escape, and signs out", { tag: "@
 
   await signIn.click();
   await expect(icon(page, /^mochi,/)).toBeVisible();
+});
+
+test("the account menu says Signed in with Discord when there is no email", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast&mockEmail=none");
+  await rail(page).getByRole("button", { name: "Rowan: your account" }).click();
+  await expect(page.getByRole("menu")).toContainText("Signed in with Discord");
+  await expect(page.getByRole("menuitem")).toHaveText(["Settings", "Sign out"]);
 });
 
 test("the shell doesn't remount the page as it appears: a notice from the address shows once", async ({ page }) => {

@@ -2,7 +2,7 @@ import { translate as translateText } from "@/i18n";
 import { toast } from "sonner";
 import { CreatorsPage } from "@/pages/creators";
 import { FreeCreditsPage } from "@/pages/free-credits";
-import { CreditsPage } from "@/pages/credits";
+import { SettingsPage, SETTINGS_SECTIONS, type SettingsSection } from "@/pages/settings/settings-page";
 import { ReferralLanding } from "@/pages/referrals";
 import { useReferrals } from "@/api/queries";
 import { referralNotice } from "@/lib/referral-notice";
@@ -354,9 +354,24 @@ const freeCredits = createRoute({
   getParentRoute: () => root, path: "/free-credits", staticData: { shell: true },
   component: () => <RequireMe>{() => <FreeCreditsPage />}</RequireMe>,
 });
+// Settings, full screen over the rail (docs/discord-ui.md): /settings is My account on a wide screen, the list on a phone.
+// One route for all of it, so changing section keeps the page (and its focus) rather than opening it again.
+const settings = createRoute({
+  getParentRoute: () => root, path: "/settings/{-$section}",
+  beforeLoad: ({ params }) => {
+    if (params.section !== undefined && !(SETTINGS_SECTIONS as readonly string[]).includes(params.section)) {
+      throw redirect({ to: "/settings/{-$section}", params: { section: undefined }, search: true, replace: true });
+    }
+  },
+  component: function Settings() {
+    const section = settings.useParams().section as SettingsSection | undefined;
+    return <RequireMe>{(me) => <SettingsPage me={me} section={section} />}</RequireMe>;
+  },
+});
+// Its old address: camelRun's and our own messages link here.
 const creditsPage = createRoute({
-  getParentRoute: () => root, path: "/credits", staticData: { shell: true },
-  component: () => <RequireMe>{() => <CreditsPage />}</RequireMe>,
+  getParentRoute: () => root, path: "/credits",
+  beforeLoad: () => { throw redirect({ to: "/settings/{-$section}", params: { section: "credits" }, search: true, replace: true }); },
 });
 const creators = createRoute({
   getParentRoute: () => root, path: "/creators", staticData: { shell: true },
@@ -373,7 +388,7 @@ const referralLanding = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

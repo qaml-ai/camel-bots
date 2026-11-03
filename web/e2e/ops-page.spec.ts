@@ -764,6 +764,7 @@ test("the team reaches it from the account menu; nobody else sees it there", asy
   const icons = () => page.locator('link[rel="icon"]').evaluateAll((links) => links.map((link) => link.getAttribute("href")));
   const appIcons = await icons();
   await page.getByRole("button", { name: "Rowan: your account" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Settings", "Team dashboard", "Sign out"]);
   await page.getByRole("menuitem", { name: "Team dashboard" }).click();
   await expect(page).toHaveURL(/\/ops$/);
   await expect(page.getByRole("heading", { level: 1, name: "camelBots ops" })).toBeVisible();
@@ -780,7 +781,7 @@ test("the team reaches it from the account menu; nobody else sees it there", asy
 
   await page.goto("/?mock=seeded&fast");
   await page.getByRole("button", { name: "Rowan: your account" }).click();
-  await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+  await expect(page.getByRole("menuitem")).toHaveText(["Settings", "Sign out"]);
   await expect(page.getByRole("menuitem", { name: "Team dashboard" })).toHaveCount(0);
 });
 

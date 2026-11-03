@@ -2,7 +2,7 @@
 
 The customer-facing web app supports English, Spanish, Brazilian Portuguese,
 French, German, Japanese and Hindi. The language picker is on the sign-in screen
-and in the signed-in navigation. The first visit uses `?lang=`, then the saved
+and the create flow, and signed in it is Settings, Language. The first visit uses `?lang=`, then the saved
 browser preference, then the first supported browser language. Changing language
 keeps the current page and saves the choice in localStorage. Hindi is `hi`;
 Portuguese variants use `pt-BR`.

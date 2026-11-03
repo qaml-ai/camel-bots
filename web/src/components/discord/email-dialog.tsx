@@ -8,8 +8,8 @@ import { ModalClose, modalContent, modalFooter } from "./get-help-dialog";
 import { T } from "@/i18n";
 
 /**
- * "Your email", from the account menu: the one address help replies and bot alerts go to, and changing it (or
- * adding one) with a code, as Get help does. There's no settings page (docs/discord-ui.md).
+ * "Your email", from Settings' My account: the one address help replies and bot alerts go to, and changing it (or
+ * adding one) with a code, as Get help does (docs/discord-ui.md).
  */
 export function EmailDialog({ open, onOpenChange, returnFocus }: {
   open: boolean;
