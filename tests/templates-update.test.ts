@@ -370,13 +370,12 @@ test("a mixed bot moves its old core and newer module together", options, async 
   const files = await v1(["dice"]);
   Object.assign(files, templateFiles("dice"));
   const w = await rig(t, { files });
-  // The pending list is the changelog's entries that touch a file this bot has and has not moved past: asserting it equals
-  // "every entry that names a lib/core path" duplicated the product's arithmetic, and a new module's entry (one that adds a
-  // core event for its own bus, as streams does) need not be pending for a bot that has neither. What the test is for is
-  // that the old core and the newer dice module move together.
+  // What the test is for: the old core and the newer module move in one go. Which changelog entries are pending is the
+  // product's arithmetic, and a new module's entry (one that adds a core event for its own bus, as streams does) need not
+  // be pending for a bot that has neither the module nor an older copy of that file.
   const plan = await w.service.plan(BOT);
-  assert.ok(plan.pending.some(fix => fix.version === 19) === plan.pending.some(fix => fix.files.some(path => path.startsWith("lib/core/") && path === "lib/core/events.ts")), "pending follows what touches the bot's files");
-  assert.ok(plan.pending.length > 0, "something is pending");
+  assert.ok(plan.files.some(file => file.path.startsWith("lib/core/")), "the core moves");
+  assert.ok(!plan.files.some(file => file.path.startsWith("lib/dice/")), "the dice files are current already");
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
   assert.deepEqual(await w.liveFiles(), (await assembleTemplate(["dice"])).files);
 });
