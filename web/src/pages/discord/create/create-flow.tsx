@@ -306,7 +306,11 @@ export function CreateFlow({ me }: { me: Me }) {
               onWords={(words) => patch({ words })}
               // A chip click is its own report, when it happens: the step above was told before anyone clicked, and a
               // chip's use would otherwise only be guessed from the text.
-              onIdea={(label) => { if (brandNew) api.createFlowStep("describe", screen.slug ?? undefined, label).catch(() => {}); }}
+              onIdea={(label) => {
+                const index = screen.ideas.findIndex(idea => idea.label === label);
+                const sourceLabel = startScreen(search.for).ideas[index]?.label ?? label;
+                if (brandNew) api.createFlowStep("describe", screen.slug ?? undefined, sourceLabel).catch(() => {});
+              }}
               onNext={primary.go}
             />
           ) : null}

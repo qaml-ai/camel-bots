@@ -6,31 +6,34 @@ import { Way } from "@/pages/free-credits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { CREATOR_WORDS as copy } from "@/lib/creators-copy";
+import { useCreatorCopy } from "@/lib/creators-copy";
+import { useI18n } from "@/i18n";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
 import { CREATORS, CREATOR_PLATFORMS, CREATOR_PLATFORM_NAMES, DECLINE_WORDS, creatorProfile, type CreatorPlatform, type DeclineReason } from "@shared/creators";
-import { referralDate } from "@shared/referral-copy";
 
 /**
  * The creator program (docs/creators.md): what it is and the form, for someone who can apply; then their application, or
  * their code, numbers and date. Everything else about it is one line somewhere else that leads here.
  */
 export function CreatorsPage() {
+  const words = useCreatorCopy();
   const creator = useCreatorMe();
-  if (creator.isError) return <p role="alert" className="p-6">{copy.loadFailed}</p>;
+  if (creator.isError) return <p role="alert" className="p-6">{words.loadFailed}</p>;
   if (creator.isPending) return <main className="min-h-dvh" aria-busy="true" />;
   return <CreatorsView creator={creator.data} />;
 }
 
 export function CreatorsView({ creator }: { creator: CreatorMe }) {
-  if (!creator.enabled) return <main className="p-6">{copy.closed}</main>;
+  const words = useCreatorCopy();
+  const { t, date } = useI18n();
+  if (!creator.enabled) return <main className="p-6">{words.closed}</main>;
   const { status } = creator;
-  if (status === "locked") return <main className="p-6">{copy.locked}</main>;
-  if (status === "removed") return <Page title={copy.removed.title} lead={copy.removed.line} />;
+  if (status === "locked") return <main className="p-6">{words.locked}</main>;
+  if (status === "removed") return <Page title={words.removed.title} lead={words.removed.line} />;
   if (status === "pending") return <Pending creator={creator} />;
   if (status === "approved" || status === "ended") {
     return (
-      <Page title={copy[status].title} lead={status === "approved" ? copy.approved.lead(referralDate(creator.activeUntil!.slice(0, 10))) : copy.ended.lead}>
+      <Page title={words[status].title} lead={status === "approved" ? words.approved.lead(date(creator.activeUntil!, { month: "long", day: "numeric", timeZone: "UTC" })) : words.ended.lead}>
         {status === "approved" ? <Tiles /> : null}
         <Videos creator={creator} />
         <YourCode code={creator.code!} link={creator.link!} />
@@ -40,24 +43,25 @@ export function CreatorsView({ creator }: { creator: CreatorMe }) {
     );
   }
   return (
-    <Page title={copy.offer.title} lead={copy.offer.lead}>
+    <Page title={words.offer.title} lead={words.offer.lead}>
       {status === "declined" ? (
         <section className="rounded-lg border border-input bg-card p-3.5 text-[13px] leading-[18px] text-dc-text">
-          <h2 className="text-sm font-semibold text-dc-strong">{copy.declined.title}</h2>
-          <p className="mt-0.5">{creator.declineReason ? `${DECLINE_WORDS[creator.declineReason as DeclineReason]} ` : ""}{copy.declined.again}</p>
+          <h2 className="text-sm font-semibold text-dc-strong">{words.declined.title}</h2>
+          <p className="mt-0.5">{creator.declineReason ? `${t(DECLINE_WORDS[creator.declineReason as DeclineReason])} ` : ""}{words.declined.again}</p>
         </section>
       ) : null}
       <Tiles />
-      <Way icon={TrendingUp} title={copy.how.title}>
-        <ol className="grid list-outside list-decimal gap-1 pl-4">{copy.how.steps.map((step) => <li key={step}>{step}</li>)}</ol>
+      <Way icon={TrendingUp} title={words.how.title}>
+        <ol className="grid list-outside list-decimal gap-1 pl-4">{words.how.steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
       </Way>
-      <Ideas code={creator.suggestedCode ?? copy.form.codeHint} />
+      <Ideas code={creator.suggestedCode ?? words.form.codeHint} />
       <Apply creator={creator} />
     </Page>
   );
 }
 
 function Page({ title, lead, children }: { title: string; lead: string; children?: ReactNode }) {
+  const copy = useCreatorCopy();
   return (
     <main className="mx-auto grid w-full max-w-[640px] content-start gap-3 px-6 py-10 max-md:px-4 max-md:py-6">
       <header className="grid gap-1 pb-1">
@@ -75,11 +79,13 @@ function Page({ title, lead, children }: { title: string; lead: string; children
 
 /** What the limits are, side by side: the whole offer in two numbers. */
 function Tiles() {
+  const { t, number } = useI18n();
+  const copy = useCreatorCopy();
   return (
     <section className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
       {copy.tiles.map((tile) => (
         <div key={tile.what} className="grid gap-0.5 rounded-lg border border-brand/30 bg-brand/10 p-3.5">
-          <p className="text-[13px] leading-[18px] text-dc-text"><span className="text-2xl leading-7 font-semibold text-dc-strong tabular-nums">{tile.credits}</span> credits</p>
+          <p className="text-[13px] leading-[18px] text-dc-text">{t("{credits} credits", { credits: number(tile.credits) })}</p>
           <p className="text-[13px] leading-[18px] text-dc-text">{tile.what}</p>
           <p className="text-xs text-muted-foreground">{tile.note}</p>
         </div>
@@ -93,6 +99,7 @@ const linkOf = (code: string) => `${window.location.host}/r/${code}`;
 
 /** Most people who see the offer haven't posted yet, and these are what gets them started: never folded away. */
 function Ideas({ code }: { code: string }) {
+  const copy = useCreatorCopy();
   return (
     <Way icon={Lightbulb} title={copy.ideas.title}>
       <ul className="grid list-outside list-disc gap-1 pl-4">
@@ -123,6 +130,7 @@ function useSettled(value: string, ms = 400) {
 
 /** Whether the code is free, under its box while they type; a taken one offers the nearest free one in a press. */
 function CodeCheck({ code, onUse }: { code: string; onUse: (code: string) => void }) {
+  const copy = useCreatorCopy();
   const settled = useSettled(code);
   const answer = useCreatorCodeCheck(settled).data;
   // An answer for a code they've since changed would mislead.
@@ -137,7 +145,7 @@ function CodeCheck({ code, onUse }: { code: string; onUse: (code: string) => voi
 }
 /** The server names the profile or the video's account in these, which no fixed words could. */
 const NAMED = ["profile_taken", "video_not_yours"];
-const refusedWords = (error: unknown, words: Record<string, string> = copy.form.refused, failed = copy.form.failed) =>
+const refusedWords = (error: unknown, words: Record<string, string>, failed: string) =>
   error instanceof ApiError ? words[error.code] ?? (NAMED.includes(error.code) ? error.message : failed) : failed;
 
 type ProfileRow = { platform: CreatorPlatform; handle: string };
@@ -147,6 +155,8 @@ const SELECT = "h-9 flex-none rounded-md border border-input bg-transparent px-2
 
 /** Where they post: an app and an @name for each, up to three. A pasted link sets the app itself once they leave the box. */
 function Profiles({ rows, onChange }: { rows: ProfileRow[]; onChange: (rows: ProfileRow[]) => void }) {
+  const copy = useCreatorCopy();
+  const { t } = useI18n();
   const set = (index: number, change: Partial<ProfileRow>) => onChange(rows.map((row, at) => (at === index ? { ...row, ...change } : row)));
   const settle = (index: number) => {
     const row = rows[index], parsed = row.handle.trim() ? creatorProfile(row.platform, row.handle) : null;
@@ -159,7 +169,7 @@ function Profiles({ rows, onChange }: { rows: ProfileRow[]; onChange: (rows: Pro
       {rows.map((row, index) => (
         <div key={index} className="flex gap-2">
           <select aria-label={copy.form.platformLabel(index + 1)} className={SELECT} value={row.platform} onChange={(event) => set(index, { platform: event.target.value as CreatorPlatform })}>
-            {CREATOR_PLATFORMS.map((platform) => <option key={platform} value={platform}>{CREATOR_PLATFORM_NAMES[platform]}</option>)}
+            {CREATOR_PLATFORMS.map((platform) => <option key={platform} value={platform}>{platform === "other" ? t(CREATOR_PLATFORM_NAMES[platform]) : CREATOR_PLATFORM_NAMES[platform]}</option>)}
           </select>
           <Input
             {...HANDLE}
@@ -190,6 +200,7 @@ const profileRows = (creator: CreatorMe): ProfileRow[] =>
 
 /** The form, to apply or, with onDone, to change an application still waiting: the same request either way. */
 function Apply({ creator, onDone }: { creator: CreatorMe; onDone?: () => void }) {
+  const copy = useCreatorCopy();
   const apply = useApplyCreator();
   const editing = !!onDone;
   const [profiles, setProfiles] = useState(() => profileRows(creator));
@@ -230,7 +241,7 @@ function Apply({ creator, onDone }: { creator: CreatorMe; onDone?: () => void })
           <input type="checkbox" className="mt-0.5 size-4 flex-none accent-brand" checked={disclosure} onChange={(event) => setDisclosure(event.target.checked)} />
           <span>{copy.form.sponsored}</span>
         </label>
-        {apply.error ? <p role="alert" className="text-dc-red-text">{refusedWords(apply.error)}</p> : null}
+        {apply.error ? <p role="alert" className="text-dc-red-text">{refusedWords(apply.error, copy.form.refused, copy.form.failed)}</p> : null}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" variant="blurple" disabled={!ready || apply.isPending}>{apply.isPending ? copy.form.sending : editing ? copy.pending.save : copy.form.send}</Button>
           {editing ? <Button type="button" variant="grey" onClick={onDone}>{copy.pending.cancel}</Button> : null}
@@ -251,6 +262,8 @@ function SentLink({ label, url }: { label: string; url: string }) {
 
 /** An application waiting for the team: what they sent, which they can change or take back until someone decides. */
 function Pending({ creator }: { creator: CreatorMe }) {
+  const copy = useCreatorCopy();
+  const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const withdraw = useWithdrawCreator();
   if (editing) return <Page title={copy.pending.editTitle} lead={copy.pending.lead}><Apply creator={creator} onDone={() => setEditing(false)} /></Page>;
@@ -263,7 +276,7 @@ function Pending({ creator }: { creator: CreatorMe }) {
             <span className="text-muted-foreground">{copy.pending.profiles}</span>
             {creator.profiles.map((profile) => (
               <a key={profile.url} href={profile.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 wrap-anywhere text-dc-link hover:underline">
-                {CREATOR_PLATFORM_NAMES[profile.platform]} {profile.platform === "other" ? profile.url : `@${profile.handle}`}
+                {profile.platform === "other" ? t(CREATOR_PLATFORM_NAMES[profile.platform]) : CREATOR_PLATFORM_NAMES[profile.platform]} {profile.platform === "other" ? profile.url : `@${profile.handle}`}
                 <ExternalLink aria-hidden className="size-3 flex-none" />
               </a>
             ))}
@@ -282,6 +295,8 @@ function Pending({ creator }: { creator: CreatorMe }) {
 
 /** The weekly part: add this week's video, and see which ones counted. */
 function Videos({ creator }: { creator: CreatorMe }) {
+  const copy = useCreatorCopy();
+  const { t, date } = useI18n();
   const add = useAddCreatorVideo();
   const [url, setUrl] = useState("");
   const words = copy.videos;
@@ -312,8 +327,8 @@ function Videos({ creator }: { creator: CreatorMe }) {
             <li key={video.id} className="grid gap-0.5 py-2">
               <a href={video.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 wrap-anywhere text-dc-link hover:underline">{video.url}<ExternalLink aria-hidden className="size-3 flex-none" /></a>
               <span className="text-muted-foreground">
-                {referralDate(video.addedAt.slice(0, 10))}
-                {video.rejected ? ` · ${words.notCounted} ${DECLINE_WORDS[video.reason ?? "other"]}` : ""}
+                {date(video.addedAt, { month: "long", day: "numeric", timeZone: "UTC" })}
+                {video.rejected ? ` · ${words.notCounted} ${t(DECLINE_WORDS[video.reason ?? "other"])}` : ""}
               </span>
             </li>
           ))}
@@ -324,6 +339,7 @@ function Videos({ creator }: { creator: CreatorMe }) {
 }
 
 function CopyButton({ value, label }: { value: string; label: string }) {
+  const copy = useCreatorCopy();
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   return (
     <>
@@ -348,6 +364,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
 }
 
 function YourCode({ code, link }: { code: string; link: string }) {
+  const copy = useCreatorCopy();
   return (
     <Way icon={Ticket} title={copy.code.title}>
       <p className="text-2xl leading-8 font-semibold tracking-wide wrap-anywhere text-dc-strong">{code}</p>
@@ -362,6 +379,8 @@ function YourCode({ code, link }: { code: string; link: string }) {
 }
 
 function Numbers({ creator }: { creator: CreatorMe }) {
+  const copy = useCreatorCopy();
+  const { number } = useI18n();
   const figures = [
     { label: copy.numbers.views, value: creator.stats.views },
     { label: copy.numbers.signups, value: creator.stats.signups },
@@ -372,7 +391,7 @@ function Numbers({ creator }: { creator: CreatorMe }) {
       <dl className="grid grid-cols-3 gap-2">
         {figures.map((figure) => (
           <div key={figure.label} className="grid content-start gap-0.5 rounded-md bg-dc-field px-3 py-2">
-            <dd className="text-xl leading-6 font-semibold text-dc-strong tabular-nums">{figure.value.toLocaleString("en-US")}</dd>
+            <dd className="text-xl leading-6 font-semibold text-dc-strong tabular-nums">{number(figure.value)}</dd>
             <dt className="text-xs text-muted-foreground">{figure.label}</dt>
           </div>
         ))}

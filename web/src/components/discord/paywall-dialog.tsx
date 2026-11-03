@@ -9,13 +9,13 @@ import { keys, useMe, useReferrals } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { creditsLine, planLine } from "@/lib/credits";
-import { CREATOR_WORDS } from "@/lib/creators-copy";
+import { useCreatorCopy } from "@/lib/creators-copy";
 import { FREE_CREDITS_COPY } from "@/lib/free-credits-copy";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
 import { closePaywall, type Offer, PAYWALL_WORDS, paywallOffers, paywallReturnFocus, tellPaywall, usePaywall } from "@/lib/paywall";
 import { cn } from "@/lib/utils";
 import type { CreditProduct, PaywallTrigger } from "@shared/paywall";
-import { REFERRAL_COPY, referralDate } from "@shared/referral-copy";
+import { REFERRAL_COPY, REFERRAL_CREDITS } from "@shared/referral-copy";
 import { ModalClose, modalBody, modalContent } from "./get-help-dialog";
 import { InviteShare } from "./invite-share";
 
@@ -208,10 +208,12 @@ function OfferCard({ offer, lead, href, onBuy }: { offer: Offer; lead: boolean; 
 
 /** The free way: a friend's new account pays you both. Short. Before a first bot, what unlocks it; after the month's 10, what's left of it. */
 function Inviting({ invites, trigger, withHeading, earning, canApply }: { invites: Referrals; trigger: PaywallTrigger; withHeading: boolean; earning: boolean; canApply: boolean }) {
+  const { t, number, date } = useI18n();
+  const creatorWords = useCreatorCopy();
   const canInvite = invites.eligible && !!invites.link;
   if (!canInvite && !withHeading) return null;
   return (
-    <section aria-label={copy.title} className="grid gap-2.5 rounded-lg border border-brand/30 bg-brand/10 p-3.5">
+    <section aria-label={t("Get {credits} free credits", { credits: number(REFERRAL_CREDITS) })} className="grid gap-2.5 rounded-lg border border-brand/30 bg-brand/10 p-3.5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         {withHeading ? (
           <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -219,8 +221,8 @@ function Inviting({ invites, trigger, withHeading, earning, canApply }: { invite
               <Gift className="size-5" />
             </span>
             <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-dc-strong">{canInvite ? copy.title : copy.lockedTitle}</h3>
-              <p className="text-[13px] leading-[18px] text-dc-text">{canInvite ? copy.line : copy.locked}</p>
+              <h3 className="text-sm font-semibold text-dc-strong">{canInvite ? t("Get {credits} free credits", { credits: number(REFERRAL_CREDITS) }) : t("Invite friends, get {credits} free credits", { credits: number(REFERRAL_CREDITS) })}</h3>
+              <p className="text-[13px] leading-[18px] text-dc-text">{canInvite ? t("Invite a friend who's new here. You each get {credits} when they sign up.", { credits: number(REFERRAL_CREDITS) }) : t("Publish your first bot to get your link. Then you and each friend you invite get {credits}.", { credits: number(REFERRAL_CREDITS) })}</p>
             </div>
           </div>
         ) : null}
@@ -230,13 +232,13 @@ function Inviting({ invites, trigger, withHeading, earning, canApply }: { invite
           </div>
         ) : null}
       </div>
-      {canInvite && invites.thisMonth >= invites.cap ? <p className="text-[13px] text-dc-text">{REFERRAL_COPY.cap(referralDate(invites.resetsOn))}</p> : null}
+      {canInvite && invites.thisMonth >= invites.cap ? <p className="text-[13px] text-dc-text">{t("You've earned credits for 10 friends this month. Friends who sign up now still get their {credits} credits. Your count starts again on {date}.", { credits: number(REFERRAL_CREDITS), date: date(`${invites.resetsOn}T00:00:00Z`, { month: "long", day: "numeric", timeZone: "UTC" }) })}</p> : null}
       {/* The other ways to earn, one line: the page has the rest. Someone who can apply to be a creator gets that line instead: they just ran out, which is when higher limits matter. */}
       {canApply ? (
         <p className="border-t border-brand/20 pt-2.5 text-[13px] leading-[18px] text-dc-text">
-          {CREATOR_WORDS.paywall.line}{" "}
+          {creatorWords.paywall.line}{" "}
           <Link to="/creators" onClick={closePaywall} className="whitespace-nowrap text-dc-link hover:underline">
-            {CREATOR_WORDS.paywall.all}
+            {creatorWords.paywall.all}
           </Link>
         </p>
       ) : earning ? (
@@ -249,10 +251,10 @@ function Inviting({ invites, trigger, withHeading, earning, canApply }: { invite
       ) : null}
       {canInvite ? (
         <p className="text-xs text-muted-foreground">
-          {REFERRAL_COPY.month(invites.thisMonth)}
+          {t("Friends this month: {count} (up to {cap})", { count: number(invites.thisMonth), cap: number(invites.cap) })}
           {" · "}
           <a className="text-dc-link hover:underline" href={REFERRAL_TERMS_URL} target="_blank" rel="noreferrer">
-            {copy.terms}
+            {t(copy.terms)}
           </a>
         </p>
       ) : null}

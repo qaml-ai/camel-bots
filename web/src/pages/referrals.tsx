@@ -20,7 +20,7 @@ export function ReferralLandingView({ code, signedIn, invite }: { code: string; 
   const { t, number } = useI18n();
   return <main className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center gap-5 p-6 text-center">
     {signedIn ? <><p>{t(copy.existing)}</p><Button asChild><a href="/">{t(copy.open)}</a></Button></> : <>
-      {invite?.rewards ? <><h1 className="text-2xl font-semibold">{invite.creator ? t(copy.creatorHeading(invite.referrer.name)) : t("{name} invited you to camelBot", { name: invite.referrer.name })}</h1><p>{t("Describe a Discord bot and camel-builder makes it. Sign in with Discord and get {credits} free credits for camel-builder and your bots.", { credits: number(REFERRAL_CREDITS) })}</p></> : invite ? null : <p>{t(copy.invalid)}</p>}
+      {invite?.rewards ? <><h1 className="text-2xl font-semibold">{invite.creator ? t("Get {credits} free credits from {name}", { credits: number(REFERRAL_CREDITS), name: invite.referrer.name }) : t("{name} invited you to camelBot", { name: invite.referrer.name })}</h1><p>{t("Describe a Discord bot and camel-builder makes it. Sign in with Discord and get {credits} free credits for camel-builder and your bots.", { credits: number(REFERRAL_CREDITS) })}</p></> : invite ? null : <p>{t(copy.invalid)}</p>}
       <DiscordSignIn onClick={() => api.signIn({ agree: TERMS_VERSION, ...(invite ? { referral: code } : {}) })} />
       {invite?.rewards ? <a className="text-sm underline" href={REFERRAL_TERMS_URL} target="_blank" rel="noreferrer">{t(copy.terms)}</a> : null}
     </>}

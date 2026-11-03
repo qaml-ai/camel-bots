@@ -13,7 +13,14 @@ export const localeNames: Record<Locale, string> = {
 };
 const storageKey = "camel-bots:locale";
 type Catalog = Record<string, string>;
-const catalogLoaders = import.meta.glob<Catalog>(["./*.json", "!./en.json"], { import: "default" });
+const catalogLoaders: Record<Exclude<Locale, "en">, () => Promise<Catalog>> = {
+  es: () => import("./es.json").then(module => module.default),
+  "pt-BR": () => import("./pt-BR.json").then(module => module.default),
+  fr: () => import("./fr.json").then(module => module.default),
+  de: () => import("./de.json").then(module => module.default),
+  ja: () => import("./ja.json").then(module => module.default),
+  hi: () => import("./hi.json").then(module => module.default),
+};
 let activeLocale: Locale = "en";
 let activeCatalog: Catalog = {};
 
@@ -67,7 +74,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const loadCatalog = async (next: Locale): Promise<Catalog> => {
     if (next === "en") return {};
     try {
-      return await catalogLoaders[`./${next}.json`]?.() ?? {};
+      return await catalogLoaders[next]() ?? {};
     } catch {
       // A failed catalog request falls back to the English source strings.
       return {};

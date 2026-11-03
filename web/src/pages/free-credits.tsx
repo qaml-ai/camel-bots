@@ -6,7 +6,7 @@ import { useBots, useCreatorMe, useMe, useReferrals, useRedeemCode, useRewards }
 import { InviteShare } from "@/components/discord/invite-share";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { CREATOR_WORDS as creatorCopy } from "@/lib/creators-copy";
+import { useCreatorCopy } from "@/lib/creators-copy";
 import { FREE_CREDITS_COPY as copy } from "@/lib/free-credits-copy";
 import { CAMELAI_INVITE } from "@/lib/help";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
@@ -90,15 +90,16 @@ export function Way({ icon: Icon, title, tag, lead, children }: { icon: Componen
 
 /** The creator program (docs/creators.md), once someone can apply, and from then on their way back to it. */
 function CreatorWay() {
+  const { date } = useI18n();
+  const words = useCreatorCopy().card;
   const status = useMe().data?.creator;
   const creator = useCreatorMe(status === "approved").data;
   if (!status || status === "removed") return null;
-  const words = creatorCopy.card;
   const go = (button: string) => <Button asChild variant="grey" className="justify-self-start"><Link to="/creators">{button}</Link></Button>;
   if (status === "approved") {
     return (
       <Way icon={Video} title={words.approved.title} tag={words.approved.tag}>
-        {creator?.code && creator.activeUntil ? <p>{words.approved.line(creator.code, referralDate(creator.activeUntil.slice(0, 10)))}</p> : null}
+        {creator?.code && creator.activeUntil ? <p>{words.approved.line(creator.code, date(creator.activeUntil, { month: "long", day: "numeric", timeZone: "UTC" }))}</p> : null}
         {go(words.approved.button)}
       </Way>
     );
