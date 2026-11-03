@@ -8,6 +8,7 @@ import { ModalClose, modalBody, modalContent } from "@/components/discord/get-he
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useI18n } from "@/i18n";
 import { appName, failedCopyLine, pickerRows } from "@/lib/server-copy";
 import { cn } from "@/lib/utils";
 import { GuildIcon } from "../../bot/add/pickers";
@@ -51,6 +52,7 @@ export function ServerCopyDialog({ bot, open, onOpenChange, returnFocus }: {
   /** Where the focus goes back to once it closes (the ⋯ menu that opened it is gone by then). */
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
+  const { t } = useI18n();
   const server = usePreviewServer(bot.id);
   const client = useQueryClient();
   // Which row is being picked (a server's id, or null for the made-up one), while it is.
@@ -102,9 +104,9 @@ export function ServerCopyDialog({ bot, open, onOpenChange, returnFocus }: {
         className={cn(modalContent(true), "outline-none")}
       >
         <div className="px-6 pt-[22px] pr-[52px] max-sm:px-4 max-sm:pt-5 max-sm:pr-12">
-          <DialogTitle className="text-xl leading-tight font-semibold text-balance text-dc-strong">Which server should this test channel copy?</DialogTitle>
+          <DialogTitle className="text-xl leading-tight font-semibold text-balance text-dc-strong">{t("Which server should this test channel copy?")}</DialogTitle>
           <DialogDescription className="mt-1.5 text-sm text-muted-foreground">
-            It copies the server's channels and roles, so you can try {bot.name} the way your members will see it. Nothing goes to Discord.
+            {t("It copies the server's channels and roles, so you can try {bot} the way your members will see it. Nothing goes to Discord.", { bot: bot.name })}
           </DialogDescription>
         </div>
         <div className={cn(modalBody, "gap-3")}>
@@ -115,11 +117,11 @@ export function ServerCopyDialog({ bot, open, onOpenChange, returnFocus }: {
               <p>{errorText(server.error)}</p>
               <Button variant="grey" size="sm" className="mt-2 gap-1.5" onClick={() => void server.refetch()} disabled={server.isFetching}>
                 {server.isFetching ? <Loader2 className="animate-spin" /> : <RotateCw />}
-                Try again
+                {t("Try again")}
               </Button>
             </div>
           ) : (
-            <div aria-busy="true" aria-label="Loading your servers" className="grid gap-1">
+            <div aria-busy="true" aria-label={t("Loading your servers")} className="grid gap-1">
               {[0, 1, 2].map((index) => (
                 <div key={index} className={rowBox}>
                   <Skeleton className="size-10 rounded-full" />
@@ -128,7 +130,7 @@ export function ServerCopyDialog({ bot, open, onOpenChange, returnFocus }: {
               ))}
             </div>
           )}
-          <p className="text-xs text-muted-foreground">It copies channel and role names. Never members or messages.</p>
+          <p className="text-xs text-muted-foreground">{t("It copies channel and role names. Never members or messages.")}</p>
         </div>
         <ModalClose />
       </DialogContent>
@@ -143,22 +145,23 @@ function Servers({ bot, server, picking, busy, onPick }: {
   busy: boolean;
   onPick: (guild: string | null) => void;
 }) {
+  const { t } = useI18n();
   const rows = pickerRows(server);
   const app = appName(bot);
   const failed = failedCopyLine(server);
-  const spinner = <Loader2 aria-label="Copying it" className="size-4 flex-none animate-spin text-muted-foreground" />;
+  const spinner = <Loader2 aria-label={t("Copying it")} className="size-4 flex-none animate-spin text-muted-foreground" />;
   return (
     <>
       {failed ? <p role="status" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">{failed}</p> : null}
-      {!rows.length ? <p className="text-sm">You don't manage a Discord server yet.</p> : null}
-      <ul aria-label="Servers" className="-mx-2.5 grid gap-1">
+      {!rows.length ? <p className="text-sm">{t("You don't manage a Discord server yet.")}</p> : null}
+      <ul aria-label={t("Servers")} className="-mx-2.5 grid gap-1">
         {rows.map((row) => {
           const icon = <GuildIcon guild={row} className="size-10 text-sm" />;
           return (
             <li key={row.guild}>
               {row.copying ? (
                 <div aria-current="true" className={rowBox}>
-                  <Row icon={icon} name={row.name} end={<InUse>Copying</InUse>} />
+                  <Row icon={icon} name={row.name} end={<InUse>{t("Copying")}</InUse>} />
                 </div>
               ) : row.ready ? (
                 <button type="button" disabled={busy} onClick={() => onPick(row.guild)} className={cn(rowBox, pickable)}>
@@ -170,13 +173,13 @@ function Servers({ bot, server, picking, busy, onPick }: {
                     under
                     icon={icon}
                     name={row.name}
-                    note={`${app} stays quiet there until you publish a bot.`}
+                    note={t("{app} stays quiet there until you publish a bot.", { app })}
                     end={
                       row.addUrl ? (
                         <Button asChild variant="blurple" size="sm" className="flex-none px-2.5 max-sm:ml-[52px]">
                           <a href={row.addUrl} target="_blank" rel="noopener noreferrer">
                             <ExternalLink aria-hidden />
-                            Add {app}
+                            {t("Add {app}", { app })}
                           </a>
                         </Button>
                       ) : null
@@ -194,7 +197,7 @@ function Servers({ bot, server, picking, busy, onPick }: {
             </button>
           ) : (
             <div aria-current="true" className={rowBox}>
-              <MadeUp end={<InUse>In use</InUse>} />
+              <MadeUp end={<InUse>{t("In use")}</InUse>} />
             </div>
           )}
         </li>
@@ -204,6 +207,7 @@ function Servers({ bot, server, picking, busy, onPick }: {
 }
 
 function MadeUp({ end }: { end: ReactNode }) {
+  const { t } = useI18n();
   return (
     <Row
       icon={
@@ -211,8 +215,8 @@ function MadeUp({ end }: { end: ReactNode }) {
           <Shapes className="size-5" />
         </span>
       }
-      name="A made-up server"
-      note="Alex, Sam, #general and two roles."
+      name={t("A made-up server")}
+      note={t("Alex, Sam, #general and two roles.")}
       end={end}
     />
   );

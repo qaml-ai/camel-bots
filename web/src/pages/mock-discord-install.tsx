@@ -77,19 +77,21 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
  * the test channel's server picker. The tab that opened it hears it (announceMockAdd), as the server would know.
  */
 export function MockDiscordCamelInstall({ guildId }: { guildId: string }) {
+  const { t } = useI18n();
   const [added, setAdded] = useState(false);
   const guild = GUILDS.find((candidate) => candidate.id === guildId);
+  const server = guild?.name ?? t("your server");
   return (
     <div className="grid min-h-dvh place-items-center bg-[#313338] p-4 text-[#dbdee1]">
       <div className="w-full max-w-sm rounded-lg bg-[#2b2d31] p-6 shadow-2xl">
         <div className="flex items-center gap-2 text-xs text-[#949ba4]">
-          <DiscordIcon className="size-4" /> Discord (pretend, mock mode)
+          <DiscordIcon className="size-4" /> <T source={"Discord (pretend, mock mode)"} />
         </div>
         {added ? (
-          <h1 className="mt-4 text-lg font-semibold text-white">camelBot was added to {guild?.name}. You can close this tab.</h1>
+          <h1 className="mt-4 text-lg font-semibold text-white">{t("camelBot was added to {server}. You can close this tab.", { server })}</h1>
         ) : (
           <>
-            <h1 className="mt-4 text-lg font-semibold text-white">Add camelBot to {guild?.name ?? "your server"}?</h1>
+            <h1 className="mt-4 text-lg font-semibold text-white">{t("Add camelBot to {server}?", { server })}</h1>
             <div className="mt-6 flex justify-end gap-2">
               <Button
                 className="bg-[#5865f2] text-white hover:bg-[#4752c4]"
@@ -101,7 +103,7 @@ export function MockDiscordCamelInstall({ guildId }: { guildId: string }) {
                   window.close();
                 }}
               >
-                Authorize
+                <T source={"Authorize"} />
               </Button>
             </div>
           </>

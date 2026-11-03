@@ -3,10 +3,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 vi.mock("@/api", async () => ({ ...(await import("@/api/types")), api: {} }));
+// This isolated view test uses English; the provider and language handoff run in localization-mobile.spec.ts.
+vi.mock("@/i18n", async (original) => {
+  const actual = await original<typeof import("@/i18n")>();
+  return { ...actual, useI18n: () => ({ locale: "en", t: actual.formatMessage }), T: ({ source }: { source: string }) => source };
+});
 import type { Bot, BuilderChat } from "@/api";
 import { CARDS } from "@/pages/discord/chat/cards";
 import { EXPIRED, SUPERSEDED, declinedAnswer } from "./inputs";
-import { cardPrompt, choiceOptions, helloParts, typedApprovalOf } from "./cards";
+import { cardPrompt, choiceOptions, helloParts, pickServerChoice, pickServerText, typedApprovalOf } from "./cards";
 
 const bot = (id: string, name: string) => ({ id, name, status: "live", bindings: [], releasedVersion: 1 }) as unknown as Bot;
 const bots = [bot("b0000000000000001", "mochi"), bot("b0000000000000002", "b0000000000000009")];
@@ -57,6 +62,16 @@ it("reads titled server choices and asks only the title; the picker link asks it
   expect(typedApprovalOf("yes", part, bots, 5_000)).toBeNull();
 });
 
+it("takes the server's own words for the card as they came, unless they are exactly its known texts", () => {
+  // In English a known text reads the same; its catalog entry is what the other languages show.
+  for (const text of ["Which server is this bot for?", "Pick the server your test channel should copy", "Which server is this bot for? (v2)", "Pick one", ""]) expect(pickServerText(text)).toBe(text);
+  expect(pickServerChoice({ value: "another", title: "Another server" })).toBe("Another server");
+  expect(pickServerChoice({ value: "many", title: "Lots of servers" })).toBe("Lots of servers");
+  // A server named like a choice keeps its name.
+  expect(pickServerChoice({ value: "1001", title: "Another server" })).toBe("Another server");
+  expect(pickServerChoice({ value: "1002", title: "Cozy Corner" })).toBe("Cozy Corner");
+});
+
 it("leaves other forms and malformed choices alone", () => {
   const input = hello("").input!;
   expect(choiceOptions(input)).toBeNull();
@@ -79,7 +94,7 @@ it("renders server buttons and resolved copies as text, with the picker link's o
   for (const [data, words] of [
     [{ done: true, testServer: { copies: "<b>Dice</b>" } }, "The test channel copies &lt;b&gt;Dice&lt;/b&gt;."],
     [{ done: true, testServer: { madeUp: true } }, "The test channel keeps the made-up server."],
-    [{ done: true, audience: "many" }, "For lots of servers: each server&#x27;s staff pick its channels and roles."],
+    [{ done: true, audience: "many" }, "For lots of servers. Each server&#x27;s staff pick its channels and roles."],
     [{ done: false }, "Not now"],
   ] as const) {
     expect(render({ ...part, state: "done", result: { data, text: "", content: [] } })).toContain(words);

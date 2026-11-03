@@ -10,9 +10,9 @@ const madeUp: PreviewServer = { copying: null, madeUpChosen: false, choices: [{ 
 describe("a test channel that copies a server", () => {
   it("names the server it copies in the menu, the lock and the welcome", () => {
     expect(copyMenuLabel(copying)).toBe("Copying Cozy Corner");
-    expect(lockText(copying)).toBe("Only you see this. It copies Cozy Corner's channels and roles. Nothing goes to Discord.");
-    expect(welcomeCopyLine(copying)).toBe("This channel copies Cozy Corner's channels and roles.");
-    expect(welcomeCopyLine({ ...copying, copying: { ...COZY, name: "Dice Goblins", chosen: true } })).toBe("This channel copies Dice Goblins' channels and roles.");
+    expect(lockText(copying)).toBe("Only you see this. Its channels and roles come from Cozy Corner. Nothing goes to Discord.");
+    expect(welcomeCopyLine(copying)).toBe("Its channels and roles come from Cozy Corner.");
+    expect(welcomeCopyLine({ ...copying, copying: { ...COZY, name: "Dice Goblins", chosen: true } })).toBe("Its channels and roles come from Dice Goblins.");
   });
   it("reads as before on the made-up server, and while it isn't known", () => {
     for (const server of [madeUp, undefined]) {

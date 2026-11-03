@@ -86,7 +86,7 @@ test("the rail, the account menu and the test channel's buttons ring for the key
     await tabTo(page, button);
     await expectRing(button);
   }
-  // "Only you see this. It copies Dice Goblins' channels and roles. Nothing goes to Discord.": mochi copies the one server it's in.
+  // "Only you see this. Its channels and roles come from Dice Goblins. Nothing goes to Discord.": mochi copies the one server it's in.
   const lock = panel(page).getByRole("img", { name: /^Only you see this\./ });
   await tabTo(page, lock);
   await expectRing(lock);

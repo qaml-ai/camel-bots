@@ -21,8 +21,8 @@ test("the ⋯ menu names the server copied, and the picker copies another, adds 
 
   await message(page).fill("@mochi ");
   const channel = panel(page, "mochi");
-  await expect(channel).toContainText("This channel copies Dice Goblins' channels and roles.");
-  await expect(channel.getByRole("img", { name: "Only you see this. It copies Dice Goblins' channels and roles. Nothing goes to Discord." })).toBeVisible();
+  await expect(channel).toContainText("Its channels and roles come from Dice Goblins.");
+  await expect(channel.getByRole("img", { name: "Only you see this. Its channels and roles come from Dice Goblins. Nothing goes to Discord." })).toBeVisible();
   const item = await more(page, "mochi");
   await expect(item).toHaveText(/Copying Dice Goblins$/);
   await item.click();
@@ -34,7 +34,7 @@ test("the ⋯ menu names the server copied, and the picker copies another, adds 
   // A ready one: copied, and the picker closes.
   await servers.getByRole("button", { name: "Cozy Corner" }).click();
   await expect(dialog).toBeHidden();
-  await expect(channel).toContainText("This channel copies Cozy Corner's channels and roles.");
+  await expect(channel).toContainText("Its channels and roles come from Cozy Corner.");
 
   // Study Hall: Discord's screen in a new tab; back here, it can be picked.
   await (await more(page, "mochi")).click();
@@ -46,13 +46,13 @@ test("the ⋯ menu names the server copied, and the picker copies another, adds 
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await servers.getByRole("button", { name: "Study Hall" }).click();
   await expect(dialog).toBeHidden();
-  await expect(channel).toContainText("This channel copies Study Hall's channels and roles.");
+  await expect(channel).toContainText("Its channels and roles come from Study Hall.");
 
   // The made-up server again: nothing copied.
   await (await more(page, "mochi")).click();
   await servers.getByRole("button", { name: /^A made-up server/ }).click();
   await expect(dialog).toBeHidden();
-  await expect(channel).not.toContainText("This channel copies");
+  await expect(channel).not.toContainText("Its channels and roles come from");
   await expect(await more(page, "mochi")).toHaveText("Copy your server");
 });
 
@@ -70,7 +70,7 @@ test("a copy that failed says so under the welcome and in the picker", async ({ 
   // mochi's pick is Study Hall, which camelBot isn't in.
   await page.goto("/?mock=seeded&fast&mockServerCopy=gone");
   await message(page).fill("@mochi ");
-  const line = "Couldn't copy your server just now, so this test used the made-up server. camelBot isn't in Study Hall anymore.";
+  const line = "camelBot isn't in Study Hall anymore, so this test used the made-up server.";
   await expect(panel(page, "mochi").getByRole("status")).toHaveText(line);
   await (await more(page, "mochi")).click();
   await expect(page.getByRole("dialog").getByRole("status")).toHaveText(line);
