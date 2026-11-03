@@ -445,7 +445,7 @@
   "Raise": "Aumentar",
   "Raise limits": "Aumentar límites",
   "React": "Reaccionar",
-  "reads no channel&apos;s messages, so this costs nothing: its commands, like the one that brings it into a voice call, work in every channel of": "no lee los mensajes de ningún canal, así que no cuesta nada: sus comandos, como el que lo hace entrar en una llamada de voz, funcionan en todos los canales de",
+  "reads no channel's messages, so this costs nothing: its commands, like the one that brings it into a voice call, work in every channel of": "no lee los mensajes de ningún canal, así que no cuesta nada: sus comandos, como el que lo hace entrar en una llamada de voz, funcionan en todos los canales de",
   "Ready now": "Listo ahora",
   "Ready to add once camel-builder gives it a command": "Listo para añadir cuando camel-builder le dé un comando",
   "Recommended": "Recomendado",
@@ -673,7 +673,7 @@
   "Your picture shows in Camel. In Discord,": "Tu imagen aparece en Camel. En Discord,",
   "Language": "Idioma",
   "Português (Brasil)": "Português (Brasil)",
-  "it reaches the bot&apos;s speech handler as a transcript, as live. Nothing is said back: to hear the bot, start a live call. Pick who is talking with the circle in the message box.": "llega al controlador de voz del bot como una transcripción en directo. No responde en voz alta: para oír al bot, inicia una llamada en directo. Elige quién habla con el círculo del cuadro de mensaje.",
+  "it reaches the bot's speech handler as a transcript, as live. Nothing is said back: to hear the bot, start a live call. Pick who is talking with the circle in the message box.": "llega al controlador de voz del bot como una transcripción en directo. No responde en voz alta: para oír al bot, inicia una llamada en directo. Elige quién habla con el círculo del cuadro de mensaje.",
   "Your bot gets its own @name, picture and About me everywhere in Discord, DMs too, and can chat in a server next to your other bots. About 5 minutes on Discord's developer site; we check each step.": "Tu bot tiene su propio @nombre, imagen y About me en todas partes de Discord, incluidos los DM, y puede chatear en un servidor junto a tus otros bots. Toma unos 5 minutos en el sitio para desarrolladores de Discord; comprobamos cada paso.",
   "What should your bot do?": "¿Qué debería hacer tu bot?",
   "Describe it in your own words. You can change anything later.": "Descríbelo con tus propias palabras. Puedes cambiar cualquier cosa después.",
@@ -2607,5 +2607,11 @@
   "Invite a friend who's new here. You each get {credits} when they sign up.": "Invita a un amigo nuevo. Ambos recibirán {credits} cuando se registre.",
   "Publish your first bot to get your link. Then you and each friend you invite get {credits}.": "Publica tu primer bot para obtener tu enlace. Después, tú y cada amigo que invites recibirán {credits}.",
   "Creators get {credits} credits a day for camel-builder and for each bot. No big following needed.": "Los creadores reciben {credits} créditos al día para camel-builder y cada bot. No hace falta tener muchos seguidores.",
-  "Get {credits} free credits from {name}": "Obtener {credits} créditos gratis de {name}"
+  "Get {credits} free credits from {name}": "Obtener {credits} créditos gratis de {name}",
+  "Where should {value1} work?": "¿Dónde debe funcionar {value1}?",
+  "Last step. You can change this later.": "Último paso. Puedes cambiarlo más tarde.",
+  "One channel": "Un canal",
+  "It reads messages and answers there.": "Lee los mensajes y responde allí.",
+  "It's in every channel here already.": "Ya está en todos los canales de aquí.",
+  "Every channel {value1} can see in {value2}, new ones too.": "Todos los canales que {value1} puede ver en {value2}, también los nuevos."
 }

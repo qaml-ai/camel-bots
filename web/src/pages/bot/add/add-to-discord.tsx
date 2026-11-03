@@ -9,12 +9,13 @@ import { BotAvatar } from "@/components/bot-avatar";
 import { DiscordIcon } from "@/components/discord-icon";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ALL_CHANNELS, allChannelsWarning } from "@/lib/binding";
 import { WAIT_MS } from "@/lib/bot-problem";
 import { lastPlace, rememberPlace, suggestChannel } from "@/lib/last-place";
 import { usePending } from "../use-publish";
 import { appJoined } from "./app-joined";
-import { ChannelPicker, GuildIcon, GuildPicker, NoServer } from "./pickers";
+import { ChannelChoice, ChannelPicker, GuildIcon, GuildPicker, NoServer } from "./pickers";
 import { Success } from "./success";
 
 import { T } from "@/i18n";
@@ -27,11 +28,12 @@ import { T } from "@/i18n";
 export type Returned = { added: { guildId: string; channelId: string } } | { guildId: string; suggest?: string; error?: string } | { error: string } | null;
 
 /**
- * Pick a server, pick a channel (or All channels: every one the app can view there, new ones too, after a warning of
- * what that reads and costs), confirm: releases the newest version and binds it in one go. Back from Discord's screen
- * (which picks only the server), the server shows with its picture and a way to add it to another, and a channel is
- * picked already (named after the bot, the last used, #general, the server's system channel, else the first): one click
- * adds it. A voice bot whose code reads no channel starts on All channels: it needs no text channel.
+ * Pick a server, then where it works there, one of two cards: One channel (and which) or All channels (every one the
+ * app can view there, new ones too, after a warning of what that reads and costs); confirm: releases the newest version
+ * and binds it in one go. Back from Discord's screen (which picks only the server), the server shows with its picture
+ * and a way to add it to another, and a channel is picked already (named after the bot, the last used, #general, the
+ * server's system channel, else the first): one click adds it. A voice bot whose code reads no channel starts on All
+ * channels: it needs no text channel.
  *
  * Under its own Discord app, Discord's screen opens beside this and comes back to nothing, so this watches for the app
  * to join a server it wasn't in when this opened (`appJoined`), on whichever link it was added with, and moves on to
@@ -48,12 +50,22 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
   const { t: translateMessage } = useMessageTranslation();
   const shared = useGuilds(open);
   const [picked, setGuild] = useState<Guild | null>(null);
+  // The channel picked under One channel; it stays while All channels is picked, to go back to.
   const [channel, setChannel] = useState<Channel | null>(null);
-  // All channels picked (with no channel).
   const [all, setAll] = useState(false);
+  // One channel or All channels picked by the person: the defaults (below) don't come back over it.
+  const [chose, setChose] = useState(false);
+  // Back to the defaults (another server, closed), or a default's own pick.
   const pick = (next: Channel | null, every = false) => {
     setChannel(next);
     setAll(every);
+    setChose(false);
+  };
+  // The person's pick: One channel (with the channel picked in its picker) or All channels.
+  const choose = (every: boolean, next?: Channel) => {
+    if (next) setChannel(next);
+    setAll(every);
+    setChose(true);
   };
   // Where it was added: a channel, or (null) every channel.
   const [done, setDone] = useState<{ guild: Guild; channel: Channel | null } | null>(null);
@@ -164,10 +176,11 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
     ...(allHere ? (channels.data ?? []).map((entry) => entry.id) : []),
   ]);
   // A channel to start with, once the server's channels are in: one named after the bot, the last one used, #general,
-  // its system channel; back from installing there, else the first. A voice bot that reads no channel: All channels.
+  // its system channel; back from installing there, else the first. A voice bot that reads no channel: All channels,
+  // and a channel suggested once the person picks One channel instead.
   const fresh = !!guild && (guild.id === installedIn || guild.id === joined);
-  const startAll = voiceOnly && !allHere && !autoHere && !channel && !all && !!channels.data;
-  const suggested = channels.data && !channel && !all && (!voiceOnly || autoHere) ? suggestChannel(channels.data, bot.name, taken, last, { system: fresh ? system : null, fallback: fresh }) : null;
+  const startAll = voiceOnly && !allHere && !autoHere && !chose && !channel && !all && !!channels.data;
+  const suggested = channels.data && !channel && !all && (!voiceOnly || autoHere || chose) ? suggestChannel(channels.data, bot.name, taken, last, { system: fresh ? system : null, fallback: fresh }) : null;
   useEffect(() => {
     if (suggested) setChannel(suggested);
   }, [suggested]);
@@ -208,7 +221,8 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
     },
   });
 
-  const ready = guild?.botInstalled && (channel || (all && !allHere));
+  // The channel picked under One channel stays while All channels is picked, so which card counts.
+  const ready = guild?.botInstalled && (all ? !allHere : channel);
   const problem = returned && "error" in returned ? returned.error : undefined;
 
   return (
@@ -232,10 +246,10 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                 <BotAvatar emoji={bot.avatarEmoji} imageUrl={bot.app?.avatarUrl} size="sm" />
                 <DiscordIcon className="size-5 text-[#5865f2]" />
               </div>
-              <DialogTitle>{fresh && !problem ? translateMessage("Pick a channel for {value1}", { value1: bot.name }) : bot.bindings.length ? translateMessage("Add {value1} to another channel", { value1: bot.name }) : translateMessage("Add {value1} to Discord", { value1: bot.name })}</DialogTitle>
+              <DialogTitle>{fresh && !problem ? translateMessage("Where should {value1} work?", { value1: bot.name }) : bot.bindings.length ? translateMessage("Add {value1} to another channel", { value1: bot.name }) : translateMessage("Add {value1} to Discord", { value1: bot.name })}</DialogTitle>
               <DialogDescription>
                 {fresh && !problem && autoHere ? translateMessage("{value1} went in as a voice bot, reading no channel. Pick where it reads messages and answers now. You can add more channels later.", { value1: bot.name })
-                  : fresh && !problem ? (voiceOnly ? translateMessage("Last step. It's a voice bot, so it needs no text channel: All channels is picked.") : translateMessage("Last step: where it reads messages and answers. You can add more channels later."))
+                  : fresh && !problem ? (voiceOnly ? translateMessage("Last step. It's a voice bot, so it needs no text channel: All channels is picked.") : translateMessage("Last step. You can change this later."))
                   : noServers ? translateMessage("You don't manage a Discord server yet.")
                   : translateMessage("Pick where it should live. You can add more channels later.")}
               </DialogDescription>
@@ -251,7 +265,7 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
               // Which server it went to, with its picture: two servers can have near-identical names.
               <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-success/30 bg-success/10 px-3 py-2.5 text-sm">
                 <GuildIcon guild={guild} className="size-9" />
-                <span className="grid min-w-0 flex-1">
+                <span className="grid min-w-32 flex-1">
                   <span className="text-xs text-muted-foreground">{appName}  <T source={"is in"} /></span>
                   <strong className="truncate text-dc-strong">{guild.name}</strong>
                 </span>
@@ -306,7 +320,7 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
               ) : null}
               {guild?.botInstalled ? (
                 <div className="space-y-1.5">
-                  <label htmlFor="pick-channel" className="text-sm font-medium"><T source={"Channel"} /></label>
+                  <p id="pick-channel-label" className="text-sm font-medium"><T source={"Channel"} /></p>
                   {channels.isError ? (
                     <ChannelsProblem text={gone ? translateMessage("{value1} isn't in {value2} anymore. Add it again to pick a channel.", { value1: appName, value2: guild.name }) : errorText(channels.error)} retrying={channels.isFetching} onRetry={() => void channels.refetch()} />
                   ) : channels.data && !channels.data.length ? (
@@ -315,21 +329,20 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                       retrying={channels.isFetching}
                       onRetry={() => void channels.refetch()}
                     />
+                  ) : channels.isPending ? (
+                    // The cards once its channels are in, picked as they start (a voice bot's All channels, say).
+                    <div className="grid gap-3 max-md:gap-2">
+                      <Skeleton className="h-[133px] w-full rounded-xl max-md:h-[129px]" />
+                      <Skeleton className="h-[97px] w-full rounded-xl max-md:h-[93px]" />
+                    </div>
                   ) : (
-                    <ChannelPicker
-                      channels={channels.data ?? []}
-                      loading={channels.isPending}
-                      value={channel}
-                      taken={taken}
-                      onChange={(next) => pick(next)}
-                      all={all}
-                      allTaken={allHere}
-                      onAll={() => pick(null, true)}
-                    />
+                    <ChannelChoice all={all} allTaken={allHere} appName={appName} guildName={guild.name} labelledBy="pick-channel-label" onChoose={(every) => choose(every)}>
+                      <ChannelPicker channels={channels.data ?? []} value={channel} taken={taken} onChange={(next) => choose(false, next)} />
+                    </ChannelChoice>
                   )}
                   {all && voiceOnly ? (
                     <p role="note" className="rounded-xl border bg-muted/50 px-3 py-2.5 text-sm">
-                      {bot.name}  <T source={"reads no channel&apos;s messages, so this costs nothing: its commands, like the one that brings it into a voice call, work in every channel of"} /> {guild.name}.
+                      {bot.name}  <T source={"reads no channel's messages, so this costs nothing: its commands, like the one that brings it into a voice call, work in every channel of"} /> {guild.name}.
                     </p>
                   ) : all ? (
                     <p role="note" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">

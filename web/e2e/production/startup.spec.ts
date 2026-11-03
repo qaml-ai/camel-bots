@@ -83,7 +83,7 @@ test("a signed-in install return opens the channel picker, and home still render
   });
   // The chat can render even when its stream is unavailable; no real bot or conversation is created.
   await page.goto(returned);
-  const dialog = page.getByRole("dialog", { name: "Pick a channel for penny" });
+  const dialog = page.getByRole("dialog", { name: "Where should penny work?" });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("status")).toContainText("camel bots is inTest Server");
   await expect(dialog.getByRole("button", { name: "Add penny to #general" })).toBeEnabled();
