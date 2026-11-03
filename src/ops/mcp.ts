@@ -60,7 +60,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "prompt_categories", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "purchases", "money", "creators", "rewards", "referrals", "blockers", "bio_test", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "prompt_categories", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "template_starts", "spend", "purchases", "money", "creators", "rewards", "referrals", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -419,6 +419,22 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       "A deleted bot's events go with it, so it counts as not used by others (deleted says how many).",
     input: z.object({}),
     async run() { return { rows: await Q.firstUsers(db, team) }; },
+  });
+
+  define({
+    name: "template_starts", title: "Template starts (A/B)",
+    description: "The camelai.com template-page test (docs/template-starts.md), assignments in the last days, outside the team unless team is true. One row per arm: " +
+      "starts (page assignments), people (distinct owners), new_accounts (of those people, accounts made within the day before a start), bots_made (distinct bots: the template start's bot, or the owner's first bot created within a day after a control start), " +
+      "published (of those bots, published a version), in_server (of those bots, currently bound to a server), " +
+      `used_by_others_7d (of those bots, a visible use, ${VISIBLE}, by someone other than the owner in the seven days after the start: the used_by_others rule), ` +
+      "builder_messages_7d (median messages per start, zeros included; null without starts), active_2_days (distinct people active on two or more UTC days), and answers (template only: counts by answer id, picked for the link's add-ons, typed for anything else; unanswered starts left out). " +
+      "Messages and activity use the start's UTC day and the next six. Recent starts are counted so far; wait seven days for their full window. Deleted bots lose their events and no longer count as made, published, installed or used. Use team true to check the team rollout.",
+    input: z.object({
+      days: z.number().int().min(1).max(30).default(30).describe("Days of starts to compare (1 to 30; 30 by default)"),
+      team: z.union([z.boolean(), z.enum(["true", "false"]).transform(value => value === "true")]).default(false)
+        .describe("Include the team's accounts (for the team rollout)"),
+    }),
+    async run(args) { return { rows: await Q.templateStarts(db, team, args.days, args.team) }; },
   });
 
   define({
