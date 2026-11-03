@@ -21,7 +21,7 @@ export const manifest = {
     support: {
       instructions: "You are Acme's support agent. Look orders up with lookup_order before answering about one.",
       thinking: "low",                          // optional: off | minimal | low | medium | high
-      builtins: ["web"],                        // optional: web (search + fetch), code (js_exec), files (file tools), images
+      builtins: ["web"],                        // optional: web (search + fetch), code (codemode), files (file tools), images
       tools: ["lookup_order"],                  // optional: which of the bot's tools; all of them by default
       limits: { maxSeconds: 300, maxUsd: 0.25, contextTokens: 30_000 }, // optional: per turn
     },
@@ -165,7 +165,7 @@ export const tools = {
 | `builtins` | camelRun | |
 | --- | --- | --- |
 | `web` | `web_search`, `web_fetch` | camelRun fetches the pages: the bot's outbound policy (`ctx.fetch`) does not apply to them |
-| `code` | `js_exec` (code mode) | the model's code can call the agent's other tools |
+| `code` | `codemode` (code mode) | the model's code can call the agent's other tools |
 | `files` | file tools over the agent's own `/workspace` | per agent, deleted with it; nothing shared between channels |
 | `images` | `generate_image` | an image the model presents (`present_file`) is attached to the turn's streamed answer when it ends (10 at most, 10 MiB each; PNG, JPEG, WebP, GIF), or is the answer alone; its cost (`usage.imageCostUsd`) counts with the turn's. A turn that does not stream shows no images |
 

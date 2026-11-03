@@ -135,7 +135,7 @@ export function toolStatus(name: string, args: unknown): string {
   if (name === "web_fetch") {
     try { return `🌐 reading ${new URL(String((args as { url?: unknown })?.url)).host}`; } catch { return "🌐 reading a page"; }
   }
-  if (name === "js_exec") return "⚙️ running code";
+  if (name === "codemode" || name === "js_exec") return "⚙️ running code";
   if (name === "generate_image") return "🎨 drawing an image";
   if (["read", "write", "edit", "ls", "glob", "grep", "present_file"].includes(name)) return "📄 working with files";
   return `🛠 ${name.replace(/^bot__/, "")}`;

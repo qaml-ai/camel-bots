@@ -26,7 +26,7 @@ function builderTools(): string[] {
   return [...body.matchAll(/^ {6}([a-z_]+): (?:tool|publishTool)\(\{/gm)].map((match) => match[1]!);
 }
 /** camelRun's tools the builder can get: its file tools, code mode, and builtins (src/api/builder.ts upsertDefinition). */
-const CAMELRUN = ["read", "write", "edit", "ls", "glob", "grep", "present_file", "js_exec", "tool_search", "ask_user", "web_search", "web_fetch", "generate_image", "schedule", "list_schedules", "cancel_schedule", "delegate"];
+const CAMELRUN = ["read", "write", "edit", "ls", "glob", "grep", "present_file", "codemode", "js_exec", "tool_search", "ask_user", "web_search", "web_fetch", "generate_image", "schedule", "list_schedules", "cancel_schedule", "delegate"];
 
 /** Words a person shouldn't see: a tool's name ("Js exec"), an id, a path, JSON. */
 const CODEY = /[_{}[\]<>]|\bjs\b|\bexec\b|\.ts\b|\/bot\b|\/workspace|\bjson\b|\bnull\b|undefined/i;
@@ -81,6 +81,8 @@ it("says what js_exec is for, from the tools its code calls", () => {
   expect(stepLabel(tool("js_exec", { code: "return tools.search('discord roles')" }, "running"))).toBe("Looking up how to do this");
   expect(stepLabel(tool("js_exec", { code: "return 1 + 1" }, "running"))).toBe("Working something out");
   expect(stepLabel(tool("js_exec", {}))).toBe("Worked something out");
+  expect(stepLabel(tool("codemode", { code: "return await tools.bot__check({ bot: 'mochi' })" }))).toBe("Tested your bot");
+  expect(stepLabel(tool("codemode", { code: "return await searchTools('discord roles')" }, "running"))).toBe("Looking up how to do this");
   expect(stepLabel(tool("tool_search", { query: "roles" }, "running"))).toBe("Looking up how to do this");
   expect(stepLabel(tool("web_search", { query: "discord embeds" }, "running"))).toBe("Searching the web");
 });

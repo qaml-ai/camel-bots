@@ -42,6 +42,15 @@ const toFix = (count: number) => translateText("Found {value1} {value2} to fix",
 /** What looks something up: camelRun's tool search, and the SDK's types. */
 const LOOKUP = same("Looking up how to do this", "Looked up how to do this");
 
+/** A code mode call, by the tools its code calls: finding tools (searchTools, or js_exec's tools.search), previews, checks. */
+function codeStep(args: Record<string, unknown>) {
+  const code = String(args.code ?? "");
+  if (/\b(searchTools|describeTool|describeNamespace)\b|\btools\s*\.\s*(search|describe|namespaces)\b/.test(code)) return LOOKUP;
+  if (/\bbot__preview\b/.test(code)) return same("Trying it in the test channel", "Tried it in the test channel");
+  if (/\bbot__(check|save)\b/.test(code)) return same("Testing your bot", "Tested your bot");
+  return same("Working something out", "Worked something out");
+}
+
 /**
  * Every tool camel-builder can call, with its words. camelRun's: its file tools on the draft (read, write, edit, ls,
  * glob, grep, present_file), js_exec (code mode, which calls the other tools as `tools.<name>`), its builtins
@@ -60,14 +69,9 @@ export const STEPS: Record<string, Step> = {
     const what = translateText(/\.(png|jpe?g|gif|webp)$/i.test(String(args.path ?? "")) ? "the image" : "a file");
     return same(translateText("Showing you {value1}", { value1: String(what) }), translateText("Showed you {value1}", { value1: String(what) }), translateText("Didn't show you {value1}", { value1: String(what) }));
   },
-  // Code mode: what it is for, from the tools its code calls.
-  js_exec: (args) => {
-    const code = String(args.code ?? "");
-    if (/\btools\s*\.\s*(search|describe|namespaces)\b/.test(code)) return LOOKUP;
-    if (/\bbot__preview\b/.test(code)) return same("Trying it in the test channel", "Tried it in the test channel");
-    if (/\bbot__(check|save)\b/.test(code)) return same("Testing your bot", "Tested your bot");
-    return same("Working something out", "Worked something out");
-  },
+  // Code mode: what it is for, from the tools its code calls. js_exec is its name in turns from before camelRun's codemode.
+  codemode: codeStep,
+  js_exec: codeStep,
   tool_search: LOOKUP,
   ask_user: asks("Asking you", "Asking you", "Asked you", "Didn't get an answer"),
   web_search: same("Searching the web", "Searched the web"),

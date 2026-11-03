@@ -211,7 +211,7 @@ test("how a turn reads: its end from the request's record, its text and status f
   assert.deepEqual([text.text, text.status], ["Found", ""]);
   text.snapshot({ messages: [{ role: "assistant", content: [{ type: "text", text: "Earlier" }] }], partial: { role: "assistant", content: [{ type: "text", text: "Now writ" }] } });
   assert.equal(text.text, "Now writ");
-  assert.deepEqual(["web_search", "js_exec", "grep", "bot__lookup_order"].map(name => toolStatus(name, {})), ["🔎 searching the web", "⚙️ running code", "📄 working with files", "🛠 lookup_order"]);
+  assert.deepEqual(["web_search", "codemode", "js_exec", "grep", "bot__lookup_order"].map(name => toolStatus(name, {})), ["🔎 searching the web", "⚙️ running code", "⚙️ running code", "📄 working with files", "🛠 lookup_order"]);
 });
 
 test("contextTokens reaches the definition only when set; an omitted cap keeps a live definition's body and revision", { skip, timeout: 120_000 }, async () => {
