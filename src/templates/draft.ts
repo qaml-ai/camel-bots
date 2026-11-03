@@ -43,20 +43,23 @@ async function bundledBytes(files: Readonly<Record<string, string>>, entry: stri
  * with core, so about). `probe`: the lines to add to a bot.ts the builder changed, so its code and the new modules are
  * bundled together. About 30 ms for a bot of eight modules; the per-module weights are made only when it refuses.
  */
-async function checkBundle(files: Readonly<Record<string, string>>, added: readonly string[], probe: { imports: string[]; names: string[] } | undefined, options: { dir: string; catalog: CatalogEntry[] }) {
+async function checkBundle(files: Readonly<Record<string, string>>, added: readonly string[], probe: { imports: string[]; names: string[] } | undefined, options: { dir: string; catalog: CatalogEntry[]; limit?: number }) {
   if (!added.length) return;
+  // The script limit is a parameter so a test can prove the refusal with a smaller one: real modules cannot reach 4 MB
+  // (the heaviest all-in-one is about 1.1 MB), and a check nobody can exercise is a check that will rot.
+  const limit = options.limit ?? BUNDLE_LIMITS.scriptBytes;
   const entry = probe ? PROBE : "bot.ts";
   const total = await bundledBytes(probe ? { ...files, [PROBE]: `import * as own from "./bot.ts";\n${probe.imports.join("\n")}\nexport default [own, ${probe.names.join(", ")}];\n` } : files, entry);
-  if (total === null || total <= BUNDLE_LIMITS.scriptBytes) return;
+  if (total === null || total <= limit) return;
   const alone = async (ids: string[]) => await bundledBytes((await assembleTemplate(ids, options)).files, "bot.ts") ?? 0;
   const core = await alone([]);
   const weights = (await Promise.all(added.map(async id => [id, Math.max(0, await alone([id]) - core)] as const))).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const rest = total - weights.reduce((sum, [, bytes]) => sum + bytes, 0);
   throw new Error([
-    `With these modules the bot would bundle to ${withCommas(total)} bytes, over the ${withCommas(BUNDLE_LIMITS.scriptBytes)} a bot's script may be: check would fail after the files are written. Nothing is written.`,
-    `Drop modules that weigh at least ${withCommas(total - BUNDLE_LIMITS.scriptBytes)} bytes between them.`,
+    `With these modules the bot would bundle to ${withCommas(total)} bytes, over the ${withCommas(limit)} a bot's script may be: check would fail after the files are written. Nothing is written.`,
+    `Drop modules that weigh at least ${withCommas(total - limit)} bytes between them.`,
     `They weigh about: ${weights.map(([id, bytes]) => `${id} (${Math.round(bytes / 1024)} KB)`).join(", ")}.`,
-    ...rest > BUNDLE_LIMITS.scriptBytes ? [`Without all of them the bot is still about ${withCommas(rest)} bytes: its own code needs to be shorter.`] : [],
+    ...rest > limit ? [`Without all of them the bot is still about ${withCommas(rest)} bytes: its own code needs to be shorter.`] : [],
   ].join(" "));
 }
 
@@ -70,8 +73,9 @@ export const isStarter = (files: Readonly<Record<string, string>>, starter: stri
 export const templateIds = (ids: readonly string[]) => [...new Set(ids.map(id => id.trim().toLowerCase()).filter(Boolean))];
 
 /** What writing `ids` into a bot with these files takes. Throws, saying why, for an unknown or unoffered id or a bot past its limits. */
-export async function planTemplate(files: Readonly<Record<string, string>>, ids: readonly string[], options: { starter: string; dir?: string; catalog?: CatalogEntry[] }): Promise<TemplatePlan> {
+export async function planTemplate(files: Readonly<Record<string, string>>, ids: readonly string[], options: { starter: string; dir?: string; catalog?: CatalogEntry[]; limit?: number }): Promise<TemplatePlan> {
   const dir = options.dir ?? TEMPLATES;
+  const limit = options.limit;
   const catalog = options.catalog ?? readCatalog(dir);
   const wanted = templateIds(ids);
   // An entry marked "offered": false is not in the catalog as far as the asker can tell.
@@ -98,7 +102,7 @@ export async function planTemplate(files: Readonly<Record<string, string>>, ids:
     // A starter that had a lib/core already keeps its version (1 before versions).
     const version = Object.hasOwn(files, "lib/core/index.ts") ? coreVersion(files["lib/core/version.ts"]) ?? 1 : undefined;
     put("NOTES.md", mergeNotes(files["NOTES.md"], await modulesSection(entries(made.modules), dir, version)));
-    await checkBundle({ ...files, ...writes }, made.modules, undefined, { dir, catalog });
+    await checkBundle({ ...files, ...writes }, made.modules, undefined, { dir, catalog, ...(limit !== undefined ? { limit } : {}) });
     return { mode: "new", writes, conflicts, added: made.modules, already: [], modules: made.modules, botTs: { rewritten: true, imports: made.modules.map(importLine), compose: made.modules.map(importName), composes: true } };
   }
 
@@ -108,7 +112,7 @@ export async function planTemplate(files: Readonly<Record<string, string>>, ids:
   Object.assign(writes, adding.files);
   const modules = resolveModules([...present, ...adding.added], catalog).modules.map(entry => entry.id);
   if (adding.added.length) put("NOTES.md", mergeNotes(files["NOTES.md"], await modulesSection(entries(modules), dir, adding.core.bot ?? adding.core.templates)));
-  await checkBundle({ ...files, ...writes }, adding.added, adding.botTs.rewritten ? undefined : { imports: adding.botTs.imports, names: adding.botTs.compose }, { dir, catalog });
+  await checkBundle({ ...files, ...writes }, adding.added, adding.botTs.rewritten ? undefined : { imports: adding.botTs.imports, names: adding.botTs.compose }, { dir, catalog, ...(limit !== undefined ? { limit } : {}) });
   return {
     mode: "add", writes, conflicts: adding.conflicts, added: adding.added,
     already: resolved.modules.map(entry => entry.id).filter(id => present.includes(id)), modules,

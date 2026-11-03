@@ -16,7 +16,7 @@ import { Builds, BundleError, bundleBot, runEvent, V8Exec, type CodeExecutor } f
 import { BUNDLE_LIMITS } from "../src/runtime/build.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
-import type { AgentSendOptions, BotEvent, BotHost, BotManifest, BotVersion, CommandPermission, DecisionItem, EventOutcome, FetchedMessage, FetchOptions, HandlerName, Json, RobloxHost, SqlRow, SqlValue } from "../src/types.ts";
+import type { AgentSendOptions, BotEvent, BotHost, BotManifest, BotVersion, CommandPermission, DecisionItem, EventOutcome, Feeds, FetchedMessage, FetchOptions, HandlerName, Json, RobloxHost, SqlRow, SqlValue, TwitchHost } from "../src/types.ts";
 
 export const BOT = "btemplatetest0001";
 /** Snowflake-shaped ids: two servers, their channels, three people. */
@@ -34,28 +34,31 @@ const NAMES: Record<string, string> = { [IDS.ada]: "Ada", [IDS.bo]: "Bo", [IDS.c
 const permissionBits = (permissions: CommandPermission[]) => permissions.reduce((all, permission) => all | COMMAND_PERMISSION_BITS[permission], 0n);
 
 /**
- * What a bot's bundled script may weigh (src/runtime/build.ts's 1 MB, unminified), and the share core and each module
- * may take of it. Core whole (every helper kept) is 102 KB at most. A module's own code (measured with every core
- * helper kept on both sides) aims for its tier in docs/templates/seams.md, which follows how common its kind is (tier 1
- * 90 KB, tier 2 60 KB, tier 3 45 KB): `target`. Every must-have is built, so its ceiling is 135 KB for any module and
- * 210 KB for moderation, the flagship, and 160 KB for roblox, 13% of bots (`module`); trivia's question bank is data on top. What binds is the commonest
- * all-in-one (ALL_IN_ONE), which must leave 64 KB for the bot's own code (`ownCode`). Parsing is cheap (about 1.5 ms of
- * CPU per 100 KB): size is the limit, not time.
+ * What a bot's bundled script may weigh (src/runtime/build.ts's 4 MB, unminified), and each module's share. A bundle is
+ * compiled once per version and reused by every event, so a bigger script costs memory while the version runs and a few
+ * tens of milliseconds at publish, not per event: these budgets are about the bot being readable, not about a runtime wall.
+ *
+ * Core whole (every helper kept) is 200 KB at most. A module's own code (measured with every core helper kept on both
+ * sides) aims for its tier in docs/templates/seams.md, which follows how common its kind is (tier 1 200 KB, tier 2
+ * 160 KB, tier 3 120 KB): `target`. Every must-have is built, so a module's ceiling is 300 KB, and moderation, the
+ * flagship, has 400 KB (`module`); trivia's question bank is data on top. What binds is the commonest all-in-one
+ * (ALL_IN_ONE), which must leave 512 KB of the limit for the bot's own code (`ownCode`).
  */
 const KB = 1024;
-const TIER = { 1: 90 * KB, 2: 60 * KB, 3: 45 * KB } as const;
+const TIER = { 1: 200 * KB, 2: 160 * KB, 3: 120 * KB } as const;
 const TIERS: Record<string, keyof typeof TIER> = {
-  moderation: 1, welcome: 1, leveling: 1, tickets: 1, character: 1, roblox: 1, helpdesk: 1,
+  moderation: 1, welcome: 1, leveling: 1, tickets: 1, character: 1, roblox: 1, helpdesk: 1, applications: 1,
   verification: 2, economy: 2, trivia: 2, voice: 2, announce: 2, events: 2,
 };
 /** Data a module ships beside its code (trivia's question bank), allowed on top of its ceiling. */
-const DATA: Record<string, number> = { trivia: 90 * KB };
+const DATA: Record<string, number> = { trivia: 200 * KB };
 /** The flagship: moderation, a quarter of all published bots, built to the fullest spec (2026-10-29). */
-const FLAGSHIP: Record<string, number> = { moderation: 210 * KB, roblox: 160 * KB };
+// Moderation keeps the extra room its fullest spec needs; the others are at the default, which now covers them.
+const FLAGSHIP: Record<string, number> = { moderation: 400 * KB };
 export const BUNDLE_BUDGET = {
-  limit: BUNDLE_LIMITS.scriptBytes, core: 102 * KB, ownCode: 64 * KB,
+  limit: BUNDLE_LIMITS.scriptBytes, core: 200 * KB, ownCode: 512 * KB,
   /** The most a module's own code may weigh: every must-have is built. */
-  module: (id: string) => (FLAGSHIP[id] ?? 135 * KB) + (DATA[id] ?? 0),
+  module: (id: string) => (FLAGSHIP[id] ?? 300 * KB) + (DATA[id] ?? 0),
   /** What it aims for: its tier, which critics hold it to when they look for code that's overbuilt. */
   target: (id: string) => FLAGSHIP[id] ?? TIER[TIERS[id] ?? 3],
 } as const;
@@ -214,10 +217,13 @@ export class TemplateRig {
   /** What fetchMessages reads back from a channel or thread, oldest first (a ticket's messages, say). */
   readonly history = new Map<string, FetchedMessage[]>();
   /**
-   * ctx.roblox, when a test answers Roblox itself (tests/templates-roblox-rig.ts makes one): every ctx.roblox call goes
-   * to it, never to roblox.com. Undefined: this server has no Roblox, and ctx.roblox throws as live where it isn't set up.
+   * Roblox, Twitch and feeds: a test sets one, and every call goes to it instead of the platform (the fakes are
+   * tests/templates-roblox-rig.ts and tests/templates-streams-rig.ts). Unset, the module's ctx call throws, as live does
+   * where that platform isn't set up for the bot.
    */
   roblox?: RobloxHost;
+  twitchApi?: TwitchHost;
+  feedsApi?: Feeds;
   /** The bot's secrets by name (ctx.secrets holds a stand-in for each): empty, so a module that reads one sees none. */
   readonly secrets = new Set<string>();
   /** Every ctx.fetch the bot made, in order: what it asked, so a test can see it never reached the network. */
@@ -322,7 +328,7 @@ export class TemplateRig {
   }
 
   /** A click or form submit: Ada has every permission, Bo/Cy none; explicit `permissions: undefined` omits the field. */
-  click(customId: string, options: { messageId?: string; values?: string[]; modal?: string; fields?: Record<string, string>; guild?: string; channel?: string; user?: Person; permissions?: CommandPermission[] } = {}): Promise<Run> {
+  click(customId: string, options: { messageId?: string; values?: string[]; modal?: string; fields?: Record<string, string>; selected?: Record<string, string[]>; guild?: string; channel?: string; user?: Person; permissions?: CommandPermission[] } = {}): Promise<Run> {
     const user = options.user ?? { id: IDS.ada, name: "Ada" };
     const permissions = Object.hasOwn(options, "permissions") ? options.permissions
       : interactionPermissions(String(permissionBits(user.id === OWNER ? ["administrator"] : [])));
@@ -331,6 +337,7 @@ export class TemplateRig {
       ...(permissions !== undefined ? { permissions } : {}),
       customId, interaction: { id: this.id(), token: "rig" }, ...(options.messageId ? { message: { id: options.messageId } } : {}),
       ...(options.values ? { values: options.values } : {}), ...(options.modal ? { modal: options.modal } : {}), ...(options.fields ? { fields: options.fields } : {}),
+      ...(options.selected ? { selected: options.selected } : {}),
     } as BotEvent);
   }
 
@@ -394,21 +401,24 @@ export class TemplateRig {
     } as BotEvent);
   }
 
-  /** A Twitch channel the bot hears going live (with a made-up stream) or offline (its `twitch` handler). */
-  twitch(action: "online" | "offline", login: string, stream: { title?: string; game?: string; type?: string } = {}): Promise<Run> {
+  /**
+   * A Twitch channel the bot hears going live or offline (its `twitch` handler): the stream's `id` and `startedAt` as
+   * Twitch gives them (the same id twice is one stream), its title, game and type when Twitch had them.
+   */
+  twitch(action: "online" | "offline", login: string, stream: { id?: string; startedAt?: number; name?: string; title?: string; game?: string; type?: string; avatar?: string } = {}): Promise<Run> {
     const now = Date.now();
     return this.run({
       kind: "twitch", bot: BOT, at: now, guild: null, channel: null, user: null, action,
-      streamer: { id: `tw-${login}`, login, name: login, url: `https://www.twitch.tv/${login}` },
-      ...(action === "online" ? { stream: { id: `st-${login}-${now}`, type: stream.type ?? "live", startedAt: now, thumbnail: `https://static-cdn.jtvnw.net/previews-ttv/live_user_${login}-1280x720.jpg`, ...(stream.title ? { title: stream.title } : {}), ...(stream.game ? { game: stream.game } : {}) } } : {}),
+      streamer: { id: `tw-${login}`, login, name: stream.name ?? login, url: `https://www.twitch.tv/${login}`, ...(stream.avatar ? { avatar: stream.avatar } : {}) },
+      ...(action === "online" ? { stream: { id: stream.id ?? `st-${login}-${now}`, type: stream.type ?? "live", startedAt: stream.startedAt ?? now, thumbnail: `https://static-cdn.jtvnw.net/previews-ttv/live_user_${login}-1280x720.jpg`, ...(stream.title ? { title: stream.title } : {}), ...(stream.game ? { game: stream.game } : {}) } } : {}),
     } as BotEvent);
   }
 
-  /** A new item in a feed the bot watches (its `feed` handler). */
-  feed(url: string, item: { title: string; link: string; id?: string; summary?: string; image?: string }, name?: string): Promise<Run> {
+  /** A new item in a feed the bot watches (its `feed` handler): `published` as the feed gave it (ISO-8601), an author's name. */
+  feed(url: string, item: { title: string; link: string; id?: string; summary?: string; image?: string; published?: string; author?: string | null }, name?: string): Promise<Run> {
     return this.run({
       kind: "feed", bot: BOT, at: Date.now(), guild: null, channel: null, user: null, feed: { url, ...(name ? { name } : {}) },
-      item: { id: item.id ?? item.link, title: item.title, link: item.link, published: new Date().toISOString(), author: null, summary: item.summary ?? "", ...(item.image ? { image: item.image } : {}) },
+      item: { id: item.id ?? item.link, title: item.title, link: item.link, published: item.published ?? new Date().toISOString(), author: item.author ?? null, summary: item.summary ?? "", ...(item.image ? { image: item.image } : {}) },
     } as BotEvent);
   }
 
@@ -537,6 +547,8 @@ export class TemplateRig {
       // Nothing here reaches the network: a fetch answers 404, and is kept for a test to read (`fetches`).
       fetch: async (url, init) => { this.fetches.push({ url, method: init?.method ?? "GET" }); return { status: 404, headers: {}, body: "" }; },
       ...(this.roblox ? { roblox: this.roblox } : {}),
+      ...(this.twitchApi ? { twitch: this.twitchApi } : {}),
+      ...(this.feedsApi ? { feeds: this.feedsApi } : {}),
       secrets: {
         names: async () => [...this.secrets],
         values: async names => Object.fromEntries(names.filter(name => this.secrets.has(name)).map(name => [name, `value of ${name}`])),

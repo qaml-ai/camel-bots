@@ -155,6 +155,8 @@ export class EndUserCredits {
       if (row.creator && this.options.creatorCovered?.(row.id) === false) continue;
       await this.applyAllowances(row.id);
     }
+    // The tenant's allowances may have changed: bots marked out of credit try again.
+    await creditResumed(this.options.db, "*");
     if (paused) console.error(JSON.stringify({ type: "end_user_credits_paused", reason: "the tenant's metering is off (PUT /v1/end-user-settings): no daily budgets hold" }));
     console.log(JSON.stringify({ type: "end_user_credits_configured", allowances: this.allowances(), own: rows.length, paused, ...(paid ? { paid: this.paidSettings() } : {}) }));
     return { paused };
@@ -179,6 +181,7 @@ export class EndUserCredits {
       } });
       await sql.query("update creators set limits_on=$2, limits_dirty=false where user_id=$1", [owner, row.active]);
     });
+    await creditResumed(this.options.db, owner);
   }
 
   /** A person's credit now, with today's spend of each of `buckets`. */
@@ -202,13 +205,17 @@ export class EndUserCredits {
   }
 
   /** Add credit (a purchase), once per key: the same key again posts nothing and answers its first entry. */
-  grant(owner: string, input: EndUserEntryInput): Promise<Posted> {
-    return this.endUsers.grant(owner, input);
+  async grant(owner: string, input: EndUserEntryInput): Promise<Posted> {
+    const posted = await this.endUsers.grant(owner, input);
+    await creditResumed(this.options.db, owner);
+    return posted;
   }
 
   /** Move a balance by a signed amount, once per key. camelRun checks no balance: a negative one can take it below zero. */
-  adjust(owner: string, input: EndUserEntryInput): Promise<Posted> {
-    return this.endUsers.adjust(owner, input);
+  async adjust(owner: string, input: EndUserEntryInput): Promise<Posted> {
+    const posted = await this.endUsers.adjust(owner, input);
+    if (input.amount > 0) await creditResumed(this.options.db, owner);
+    return posted;
   }
 
   /**
@@ -263,8 +270,57 @@ export function freeRunningLow(user: EndUser, bucket: string, underUsd: number):
 
 /** A bot's end user and bucket (its owner's, as app_bots has it). */
 export async function botCredit(db: pg.Pool, bot: string): Promise<Credit> {
-  const { rows } = await db.query("select owner from app_bots where bot = $1", [bot]);
-  return { subject: botSubject(bot, rows[0]?.owner), bucket: botBucket(bot) };
+  return (await botCreditNow(db, bot)).credit;
+}
+
+/**
+ * A bot's credit as a call starts: its end user and bucket, and whether it is out (bot_credit_out): camelRun refused it
+ * for credit today and its owner's credit hasn't changed since. `since` is when the call began, for `noteCreditRefusal`.
+ */
+export async function botCreditNow(db: pg.Pool, bot: string, now = Date.now()): Promise<{ credit: Credit; out: boolean; since: number }> {
+  const { rows: [row] } = await db.query(`
+    select (select owner from app_bots where bot = $1) as owner,
+      exists(select 1 from bot_credit_out where bot = $1 and day = $2::date) as out`, [bot, utcDay(now)]);
+  return { credit: { subject: botSubject(bot, row?.owner), bucket: botBucket(bot) }, out: row?.out === true, since: now };
+}
+
+const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
+
+/** How long before a call began a change of its owner's credit may still be unseen by camelRun's answer: the node's and the database's clocks drift. */
+const RESUME_SKEW_MS = 1_000;
+
+/**
+ * After camelRun refused a bot's call for credit (a 402 END_USER_CREDIT, or a run it stopped), mark the bot out for the
+ * UTC day the call began: until then, or until its owner's credit changes (`creditResumed`), its AI calls are refused
+ * here with the same words rather than each asking camelRun again (one bot retrying a refused image made thousands of
+ * refusals). Only when nothing at all is left of the bot's own bucket: "too little credit left" for one call may still
+ * leave room for a smaller one. Never when the owner's credit changed after the call began.
+ */
+export async function noteCreditRefusal(db: pg.Pool, bot: string, since: number, error: unknown): Promise<void> {
+  const refused = endUserCredit(error) as { bucket?: string; endUser?: string; reason?: string; message?: string } | undefined;
+  if (!refused || (refused.bucket !== undefined && refused.bucket !== botBucket(bot))) return;
+  if ((refused.reason ?? "balance") === "balance" && !/is out of credit/.test(refused.message ?? "")) return;
+  try {
+    const { rowCount } = await db.query(`
+      with payer as (select coalesce($2, (select owner from app_bots where bot = $1), 'bot:' || $1) as subject)
+      insert into bot_credit_out (bot, subject, day) select $1, payer.subject, $3::date from payer
+      where not exists (select 1 from credit_resumed r where r.subject in ('*', payer.subject) and r.at >= $4)
+      on conflict (bot) do update set subject = excluded.subject, day = excluded.day, at = now()`,
+    [bot, refused.endUser ?? null, utcDay(since), new Date(since - RESUME_SKEW_MS)]);
+    if (rowCount) console.log(JSON.stringify({ type: "bot_credit_out", bot, day: utcDay(since) }));
+  } catch (failure) {
+    console.error(JSON.stringify({ type: "bot_credit_out_failed", bot, error: (failure as Error).message }));
+  }
+}
+
+/**
+ * A person's credit changed (`subject`; `*`: everyone's, as the tenant's allowances may have): their bots marked out
+ * may spend again, and a refusal of a call begun before now marks none.
+ */
+export async function creditResumed(db: pg.Pool | Sql, subject: string): Promise<void> {
+  await db.query("insert into credit_resumed (subject, at) values ($1, now()) on conflict (subject) do update set at = now()", [subject]);
+  if (subject === "*") await db.query("delete from bot_credit_out");
+  else await db.query("delete from bot_credit_out where subject = $1", [subject]);
 }
 
 /** One of the tenant's agents as GET /v1/agents lists it (the fields read here). */

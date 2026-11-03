@@ -52,7 +52,10 @@ import {
 import { channelPermissions, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { gatewayNodes, registerGateway } from "./gateway-nodes.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type CamelRunRecording, type VoiceSessionInput, type VoiceTrack } from "./camelrun.ts";
-import { BUILDER_BUCKET, botCredit, creditRefused } from "./credits.ts";
+import { BUILDER_BUCKET, botCreditNow, creditRefused, noteCreditRefusal } from "./credits.ts";
+
+/** A voice call camelRun refused for its end user's credit: the bot's free day used, and no credits behind it. */
+const LISTEN_CREDIT_USED = "This bot has used today's free AI budget, and its owner has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits.";
 import type { VoiceAgent } from "./agents.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
 import { addressNames, names, recordOptions, RECORDING, transcriptionPrompt, type VoiceJoinOptions } from "./voice-options.ts";
@@ -143,7 +146,7 @@ interface Pending { channel: Snowflake; sessionId?: string; server?: { endpoint:
 
 /** What /internal/voice takes. */
 export type VoiceRequest =
-  | { op: "join"; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string; speak?: boolean; records?: boolean; options?: VoiceJoinOptions; prompt?: string; realtime?: RealtimeJoin }
+  | { op: "join"; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string; since?: number; speak?: boolean; records?: boolean; options?: VoiceJoinOptions; prompt?: string; realtime?: RealtimeJoin }
   | { op: "leave"; bot: string; app: Snowflake; guild: Snowflake }
   | { op: "refresh"; app: Snowflake; guild: Snowflake; session: string }
   | { op: "ended"; app: Snowflake; guild: Snowflake; session: string; voiceFailure?: boolean; dropped?: boolean };
@@ -291,7 +294,12 @@ export class VoiceCalls {
       throw new HostError(`${shared ? "camel's app" : "The bot's Discord app"} lacks ${listed(lacking)} in ${where}, so it can't join. ` +
         `Someone who manages the server can grant ${lacking.length > 1 ? "them" : "it"}: ${grantUrl(app, raw.guild_id, permissions | (speak ? Permissions.SPEAK : 0n))}`);
     }
-    const credit = await botCredit(this.#options.db, bot);
+    const { credit, out, since } = await botCreditNow(this.#options.db, bot);
+    // Refused for credit today, its owner's credit unchanged since (bot_credit_out): refused as camelRun would, before joining.
+    if (out) {
+      limitHit("ai_budget", bot, null);
+      throw new HostError(LISTEN_CREDIT_USED);
+    }
     const realtime = speak ? await this.#realtime(bot, raw.guild_id, profile.name, options.style, wakeWords) : undefined;
     if (realtime) {
       const { rows: [released] } = await this.#options.db.query<{ manifest: BotManifest }>(
@@ -299,7 +307,7 @@ export class VoiceCalls {
       realtime.voiceCharacter = released?.manifest.voiceCharacter;
     }
     const joined = await this.#toGateway(app, raw.guild_id, {
-      op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, bucket: credit.bucket, ...(speak ? { speak } : {}), ...(records ? { records } : {}),
+      op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, bucket: credit.bucket, since, ...(speak ? { speak } : {}), ...(records ? { records } : {}),
       // Its names and the words it expects help the transcription hear them.
       options, prompt: transcriptionPrompt(profile.name, wakeWords, options.vocabulary), ...(realtime ? { realtime } : {}),
     }) as { channel: Snowflake; guild: Snowflake };
@@ -901,11 +909,14 @@ export class VoiceCalls {
         const { status, code } = error as CamelRunError;
         console.error(JSON.stringify({ type: "voice_session_refused", bot, app, guild, status: status ?? null, code: code ?? null, error: (error as Error).message.slice(0, 200) }));
         void opsEvent(this.#options.db, "voice_session_refused", bot, { status: status ?? null, code: code ?? null }, this.#options.node);
-        if (creditRefused(error)) limitHit("ai_budget", bot, null);
+        if (creditRefused(error)) {
+          if (request.since !== undefined) await noteCreditRefusal(this.#options.db, bot, request.since, error);
+          limitHit("ai_budget", bot, null);
+        }
         else if (status === 429 && code === "VOICE_SESSION_LIMIT") limitHit("voice_sessions", bot, null);
         return fail(status === 409 ? "Another voice session is open for this app in this server; try again in a minute"
           : status === 429 && code === "VOICE_SESSION_LIMIT" ? "camel's voice calls are all in use right now (it holds a few at once across all bots); try again in a few minutes"
-          : status === 402 ? creditRefused(error) ? "This bot has used today's free AI budget, and its owner has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits." : "The AI service has reached its limit; try again later"
+          : status === 402 ? creditRefused(error) ? LISTEN_CREDIT_USED : "The AI service has reached its limit; try again later"
           : status === 400 && (code === "TRANSCRIPTION_UNAVAILABLE" || code === "REALTIME_UNAVAILABLE") || status === 404 ? "Voice isn't available right now"
           : "camel couldn't start the voice call; try again");
       }

@@ -19,6 +19,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { realtimeVoiceRefusal } from "./camelrun.ts";
 import { FakeGateway, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { creditResumed } from "../src/app/credits.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 
@@ -364,6 +365,17 @@ test("a bot joins voice with a realtime brain, gets transcripts, follows Discord
   assert.match(await w.join("listener", VOICE, "vsess-4"), /^no: Another voice session is open/);
   await lastVoiceOp(w, { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
   assert.deepEqual(await w.calls(), []);
+
+  // camelRun refuses it for credit (the bot's free day used, and no credits): the bot hears why. From then, its joins are
+  // refused at once in the same words, without joining Discord or asking camelRun, until its owner's credit changes.
+  camelRun.state.refuse = { status: 402, code: "END_USER_CREDIT", error: "This end user is out of credit: the free $1.00 for \"bot:listener\" today is used up, and their balance is $0.00" };
+  const creditUsed = "no: This bot has used today's free AI budget, and its owner has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits.";
+  assert.equal(await w.join("listener", VOICE, "vsess-5"), creditUsed);
+  await lastVoiceOp(w, { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
+  const [creates, ops] = [camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").length, w.voiceOps().length];
+  assert.equal(await w.join("listener", VOICE, "vsess-6"), creditUsed);
+  assert.deepEqual([camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").length, w.voiceOps().length], [creates, ops]);
+  await creditResumed(a.db, "bot:listener");
 
   // Its app lacks Connect there: said at once with the link that grants it (every camel bot's permissions there), and no OP 4.
   const opsBefore = w.voiceOps().length;

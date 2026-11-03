@@ -27,7 +27,7 @@
 // - end-user credits (camelai-run src/end-user-credits.ts), once turned on: work with a subject spends from its bucket
 //   (the call's, the prompt's, else the agent's, else "default"), its allowance (the bucket's key, else the longest
 //   "prefix*", else "*", the person's own over the tenant's) first, then their balance. A call is refused (402
-//   END_USER_CREDIT) when nothing is left to hold; a stateless run holds what is left, up to its cost, for `runMs`, and
+//   END_USER_CREDIT, in camelRun's words) when nothing is left to hold; a stateless run holds what is left, up to its cost, for `runMs`, and
 //   one that costs more is cut there (code end_user_credit), charged what it held: concurrent runs never both see it.
 //   Paid spend (past the allowance) is charged with the tenant's markupBps. The tenant's own entries
 //   (POST /v1/end-users/:id/entries: grant, refund, adjustment) are idempotent by key (the same entry again is
@@ -256,7 +256,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     return bucketDay(user, bucket).allowanceLeft + (limit === 0 ? 0 : Math.max(0, user.balance));
   };
   const creditRefusal = (subject: string, bucket: string): [number, unknown] =>
-    [402, { error: `This end user has used today's allowance for ${bucket}, and their balance is $0.00`, code: "END_USER_CREDIT", endUser: subject, bucket, reason: "balance" }];
+    [402, { error: `This end user is out of credit: the free allowance for "${bucket}" today is used up, and their balance is $0.00`, code: "END_USER_CREDIT", endUser: subject, bucket, reason: "balance" }];
   /** Charge `micro` to the subject's bucket, recorded as a usage entry. */
   const charge = (subject: string, bucket: string, micro: number, kind: string, at = Date.now()) => {
     const user = endUser(subject);
@@ -516,7 +516,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         user.held[bucket]! -= held;
         charge(body.subject, bucket, held, "response");
         if (held < cost) {
-          return [200, { id: `run_${runs.length}`, status: "failed", text: "", output: null, error: { code: "end_user_credit", message: `This end user has used today's allowance for ${bucket}`, stopped: "spend_limit", limit: "end_user", reason: "balance" }, usage: { costUsd: held / 1e6 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null }];
+          return [200, { id: `run_${runs.length}`, status: "failed", text: "", output: null, error: { code: "end_user_credit", message: `This end user is out of credit: the free allowance for "${bucket}" today is used up, and their balance is $0.00`, stopped: "spend_limit", limit: "end_user", reason: "balance" }, usage: { costUsd: held / 1e6 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null }];
         }
       }
       return [200, { id: `run_${runs.length}`, status: "completed", text: `answered: ${body.input}`, output: null, error: null, usage: { costUsd: settings.runCostUsd }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null, ...settings.runReply?.(body) }];

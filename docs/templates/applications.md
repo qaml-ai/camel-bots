@@ -212,7 +212,8 @@ Buttons have no `requires`, so each handler checks:
 | `Ping me for new ones` (on review cards) | reviewers of any position | `canReview`; others get `Only reviewers can do that. Nothing was changed.` |
 | Builder (`apply positions`) | whoever ran it | it is a private reply to a Manage Server command, so only they see and press it |
 | Setup card | whoever ran `apply post-panel` | private reply, as above |
-| `apply records` and its buttons | reviewers of any position | `canReview`; others get `Only reviewers can see records.` |
+| `apply records` (what's waiting and the numbers) | reviewers of any position | `canReview`; others get `Only reviewers can see records.` |
+| A member's page in records, and `Open one` | reviewers of that application's position | `canReview(guild, user, position)`, position by position: other positions' applications are left out of the page, and `Open one` gets `Only reviewers can do that. Nothing was changed.` |
 
 `canReview(guild, user, position)` (in `reviewers.ts`) is true for the server's owner, or a member holding one of the
 position's reviewer roles. When the position has none, the module's **Reviewer roles** setting; when that is empty,
@@ -573,6 +574,8 @@ button takes the new version. camel-builder's README note says the same, so it t
 - Text: `## {name}'s applications`
 - One line each, newest first, 10 a page: `{emoji} {position} · #{n} · {outcome} by {reviewer} {date}{ · "{reason}"}{
   · can apply again {date}}`; waiting ones link their card.
+- Only applications for positions they review: each position's reviewer roles are checked one by one, so an Event
+  team's reviewer doesn't see Admin applications, their answers or their notes.
 - Small text: `Answers are kept {keepAnswers} after a decision. Outcomes are kept a year.`
 - Row: select `Open one` (shows that application's Full answers, votes, notes and AI notes), pager.
 - Row: `Delete {name}'s records` (danger, asks first: `Delete everything about {name}? Their applications, answers,
@@ -699,10 +702,11 @@ and records, `(guild_id, status)` for the queue; `applications_answers (guild_id
 - **Retention**, by one daily core timer per server (`sweep`). `keepAnswers` (90 days) after the decision: answers,
   files, AI notes, votes, notes and the thread (deleted through the queue, lane `moderation`) go, and the review card
   is edited (lane `send`) to keep only its header and decision line, plus `Answers deleted {date}.` A year after the
-  decision: the row (outcome, who decided, the reason the applicant was told). Cancelled, withdrawn and expired
-  applications lose their answers at once and their thread through the queue about a minute later; a withdrawn
-  card is cut down at once. A `keepAnswers` change applies to everything from the next sweep. The sweep also
-  re-renders stale panels.
+  decision: the row (outcome, who decided, the reason the applicant was told). When `keepAnswers` is that same year,
+  the row would go before the answers step: its answers, votes, notes, thread and review card go with it in the same
+  sweep. Cancelled, withdrawn and expired applications lose their answers at once and their thread through the queue
+  about a minute later; a withdrawn card is cut down at once. A `keepAnswers` change applies to everything from the
+  next sweep. The sweep also re-renders stale panels.
 - **Delete a member's records** (records page) removes their rows, answers, votes and notes on their applications,
   and, through the queue, their threads and review cards, at once.
 - Nothing about members who never applied is kept. Reviewers' ids are kept in decisions for the cards and records.
@@ -850,8 +854,9 @@ edited answers), `send.ts`, `views.ts` (cards), `votes.ts`, `pings.ts` (the ping
 - **Members can't type in threads** (Send Messages in Threads denied on the panel's channel): warned at `apply
   post-panel` for @everyone. A deny on another role can't be checked ahead. Those members can't answer, and their
   draft expires. The README tells staff to allow it.
-- **Role order.** Discord refuses roles above the bot's: the card shows `⚠️ I couldn't give {role}…` with Give role,
-  /settings shows it (`roles`), the decision stands. Managed roles and @everyone are refused when picked.
+- **Role order.** Discord refuses roles at or above the bot's: the card shows `⚠️ I couldn't give {role}…` with Give
+  role, /settings shows it (`roles`), the decision stands. Managed roles, @everyone and roles at or above the bot's own
+  (`ctx.discord.botRole`, read when the role is picked in the builder) are refused when picked.
 - **Deleted things.** A deleted role: as a refusal. A deleted review channel: as refused. A deleted panel message:
   dropped from the panels list. A deleted thread: its draft can't continue and expires; a decided one just has no
   thread to post in (the card says `I couldn't tell {user}. Their thread is gone.`). A removed position: off the
@@ -1058,7 +1063,8 @@ Staff's role unless said otherwise. `rig.decide` and `rig.ai` answer as each sce
     later.
 32. **Retention.** Given an application decided 91 days ago, when the daily sweep runs, then its answers, AI notes,
     votes and notes are deleted, its thread delete is queued, and its card is cut down to its header, decision and
-    `Answers deleted …`; Full answers says they were deleted. Given one decided 366 days ago, its row is gone.
+    `Answers deleted …`; Full answers says they were deleted. Given one decided 366 days ago, its row is gone, and
+    with `keepAnswers` at its maximum (365 days) its answers, votes, notes, thread and card are gone too.
 
 **Builder and records**
 33. **Builder: open and close.** When Ada opens `apply positions`, picks Staff and presses Close applications, then
