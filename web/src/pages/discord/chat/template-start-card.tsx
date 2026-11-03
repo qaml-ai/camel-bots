@@ -5,6 +5,7 @@ import type { StartAnswer, TemplateStartCard } from "@shared/template-starts";
 import { api } from "@/api";
 import { errorText } from "@/api/queries";
 import { Button } from "@/components/ui/button";
+import { translate as translateText } from "@/i18n";
 import { picksHere } from "@/lib/errors";
 import { templateAnswerMessage } from "@/lib/template-starts";
 
@@ -52,7 +53,7 @@ export function TemplateStartActions({ card, answers, busy, send }: { card: Temp
         ))}
       </div>
       <div className="mt-1 flex flex-wrap gap-2">
-        <Button variant="grey" size="sm" className="px-3.5" disabled={disabled} onClick={() => install.mutate()}>Add it as it is</Button>
+        <Button variant="grey" size="sm" className="px-3.5" disabled={disabled} onClick={() => install.mutate()}>{translateText("Add it as it is")}</Button>
       </div>
       {problem || (install.isError && !picksHere(install.error)) ? <p role="alert" className="text-sm text-dc-red-text">{problem ?? errorText(install.error)}</p> : null}
     </>

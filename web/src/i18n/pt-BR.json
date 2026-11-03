@@ -2613,5 +2613,6 @@
   "One channel": "Um canal",
   "It reads messages and answers there.": "Ele lê as mensagens e responde lá.",
   "It's in every channel here already.": "Ele já está em todos os canais daqui.",
-  "Every channel {value1} can see in {value2}, new ones too.": "Todos os canais que {value1} consegue ver em {value2}, incluindo os novos."
+  "Every channel {value1} can see in {value2}, new ones too.": "Todos os canais que {value1} consegue ver em {value2}, incluindo os novos.",
+  "Add it as it is": "Adicionar como está"
 }

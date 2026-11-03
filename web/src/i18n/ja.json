@@ -2613,5 +2613,6 @@
   "One channel": "1つのチャンネル",
   "It reads messages and answers there.": "そのチャンネルでメッセージを読み取り、返信します。",
   "It's in every channel here already.": "このサーバーのすべてのチャンネルに追加済みです。",
-  "Every channel {value1} can see in {value2}, new ones too.": "{value2}で{value1}が見られるすべてのチャンネル（新しいチャンネルも含む）。"
+  "Every channel {value1} can see in {value2}, new ones too.": "{value2}で{value1}が見られるすべてのチャンネル（新しいチャンネルも含む）。",
+  "Add it as it is": "このまま追加"
 }
