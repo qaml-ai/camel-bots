@@ -2607,5 +2607,11 @@
   "Invite a friend who's new here. You each get {credits} when they sign up.": "ऐसे दोस्त को आमंत्रित करें जो अभी यहां नया है। उसके साइन अप करने पर आप दोनों को {credits} मिलेंगे।",
   "Publish your first bot to get your link. Then you and each friend you invite get {credits}.": "अपना पहला बॉट प्रकाशित करें और लिंक पाएं। फिर आपको और आपके हर आमंत्रित दोस्त को {credits} मिलेंगे।",
   "Creators get {credits} credits a day for camel-builder and for each bot. No big following needed.": "क्रिएटर को camel-builder और हर बॉट के लिए प्रतिदिन {credits} क्रेडिट मिलते हैं। बहुत सारे फ़ॉलोअर ज़रूरी नहीं।",
-  "Get {credits} free credits from {name}": "{name} से {credits} मुफ़्त क्रेडिट पाएं"
+  "Get {credits} free credits from {name}": "{name} से {credits} मुफ़्त क्रेडिट पाएं",
+  "Where should {value1} work?": "{value1} कहाँ काम करे?",
+  "Last step. You can change this later.": "आखिरी चरण। आप इसे बाद में बदल सकते हैं।",
+  "One channel": "एक चैनल",
+  "It reads messages and answers there.": "यह वहाँ संदेश पढ़ता है और जवाब देता है।",
+  "It's in every channel here already.": "यह यहाँ पहले से हर चैनल में है।",
+  "Every channel {value1} can see in {value2}, new ones too.": "{value2} में हर वह चैनल जिसे {value1} देख सकता है, नए चैनल भी।"
 }

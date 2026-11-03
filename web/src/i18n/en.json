@@ -2607,5 +2607,11 @@
   "Invite a friend who's new here. You each get {credits} when they sign up.": "Invite a friend who's new here. You each get {credits} when they sign up.",
   "Publish your first bot to get your link. Then you and each friend you invite get {credits}.": "Publish your first bot to get your link. Then you and each friend you invite get {credits}.",
   "Creators get {credits} credits a day for camel-builder and for each bot. No big following needed.": "Creators get {credits} credits a day for camel-builder and for each bot. No big following needed.",
-  "Get {credits} free credits from {name}": "Get {credits} free credits from {name}"
+  "Get {credits} free credits from {name}": "Get {credits} free credits from {name}",
+  "Where should {value1} work?": "Where should {value1} work?",
+  "Last step. You can change this later.": "Last step. You can change this later.",
+  "One channel": "One channel",
+  "It reads messages and answers there.": "It reads messages and answers there.",
+  "It's in every channel here already.": "It's in every channel here already.",
+  "Every channel {value1} can see in {value2}, new ones too.": "Every channel {value1} can see in {value2}, new ones too."
 }

@@ -18,7 +18,7 @@ async function goLive(page: Page) {
   await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
   await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
   await page.getByRole("button", { name: "Authorize" }).click();
-  await page.getByRole("dialog", { name: "Pick a channel for penny" }).getByRole("button", { name: "Add penny to #tavern" }).click();
+  await page.getByRole("dialog", { name: "Where should penny work?" }).getByRole("button", { name: "Add penny to #tavern" }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { name: /penny is live in #tavern/ })).toBeVisible();
 }
 

@@ -1,6 +1,6 @@
 import { useI18n as useMessageTranslation } from "@/i18n";
-import { Check, ChevronsUpDown, Hash, Layers, Loader2, Lock, RotateCw } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, ChevronsUpDown, Hash, Loader2, Lock, RotateCw } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { chatsInDms, noServerHelp } from "@shared/no-server";
 import type { Bot, Channel, Guild } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -149,16 +149,89 @@ export function GuildPicker({ guilds, loading, value, onChange }: { guilds: Guil
 }
 
 /**
- * A server's channels to pick one of, and first (with `onAll`) All channels: every channel the app can view there, new
- * ones too (`all`: picked; `allTaken`: it hears every channel there already).
+ * Where a bot works in a server, as two radio cards (the create flow's app cards: discord/create/app-step.tsx): One
+ * channel, which holds the channel picker (`children`) while it's picked, or All channels (`all`), every channel the app
+ * can see there, new ones too. `allTaken`: it hears every channel there already, so All channels can't be picked.
  */
-export function ChannelPicker({ channels, loading, value, taken, onChange, all = false, allTaken = false, onAll }: {
-  channels: Channel[]; loading: boolean; value: Channel | null; taken: Set<string>; onChange: (channel: Channel) => void;
-  all?: boolean; allTaken?: boolean; onAll?: () => void;
+export function ChannelChoice({ all, allTaken, appName, guildName, labelledBy, onChoose, children }: {
+  all: boolean;
+  allTaken: boolean;
+  appName: string;
+  guildName: string;
+  /** The id of the group's visible label. */
+  labelledBy: string;
+  onChoose: (all: boolean) => void;
+  children: ReactNode;
 }) {
   const { t } = useI18n();
+  const group = useRef<HTMLDivElement>(null);
+  const options = [
+    { all: false, title: t("One channel"), line: t("It reads messages and answers there."), disabled: false },
+    { all: true, title: t("All channels"), line: allTaken ? t("It's in every channel here already.") : t("Every channel {value1} can see in {value2}, new ones too.", { value1: appName, value2: guildName }), disabled: allTaken },
+  ];
+  // One Tab stop, the picked card; arrows pick the next card that can be picked, as a radio group's do.
+  const arrows = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const delta = ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 } as Record<string, number>)[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    let at = index;
+    do at = (at + delta + options.length) % options.length;
+    while (options[at].disabled && at !== index);
+    if (at === index) return;
+    onChoose(options[at].all);
+    group.current?.querySelectorAll<HTMLElement>('[role="radio"]')[at]?.focus();
+  };
+  return (
+    <div ref={group} role="radiogroup" aria-labelledby={labelledBy} className="grid gap-3 max-md:gap-2">
+      {options.map((option, index) => {
+        const on = all === option.all;
+        return (
+          <div
+            key={String(option.all)}
+            className={cn(
+              "relative rounded-xl border border-input bg-card px-4 py-3.5 transition-[border-color,box-shadow] duration-150 has-[[role=radio]:focus-visible]:outline-2 has-[[role=radio]:focus-visible]:outline-offset-3 has-[[role=radio]:focus-visible]:outline-ring max-md:px-3.5 max-md:py-3",
+              option.disabled ? "opacity-55" : "hover:border-[#4a4b53]",
+              on && "border-brand shadow-[0_0_0_1px_var(--brand)] hover:border-brand",
+            )}
+          >
+            {/* Its ::after covers the card, so a click anywhere on it picks it; the picker sits above that. */}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={on}
+              aria-disabled={option.disabled || undefined}
+              tabIndex={on ? 0 : -1}
+              onClick={() => !option.disabled && onChoose(option.all)}
+              onKeyDown={(event) => arrows(event, index)}
+              className={cn("flex w-full items-start gap-3 text-left outline-none after:absolute after:inset-0 after:rounded-xl after:content-['']", option.disabled ? "cursor-default" : "cursor-pointer")}
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  "relative mt-px size-5 flex-none rounded-full border-2 border-[#5c5e66] transition-colors after:absolute after:inset-[3px] after:scale-0 after:rounded-full after:bg-brand after:transition-transform after:content-['']",
+                  on && "border-brand after:scale-100",
+                )}
+              />
+              <span className="grid min-w-0 gap-1">
+                <strong className="text-[15px] font-semibold text-dc-strong">{option.title}</strong>
+                <span className="text-[13.5px] text-muted-foreground">{option.line}</span>
+              </span>
+            </button>
+            {on && !option.all ? <div className="relative mt-3 ml-8">{children}</div> : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * A server's channels to pick one of, by category: the One channel card's picker in Add to Discord. `taken`: channels
+ * it's in already, which can't be picked.
+ */
+export function ChannelPicker({ channels, value, taken, onChange }: { channels: Channel[]; value: Channel | null; taken: Set<string>; onChange: (channel: Channel) => void }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  if (loading) return <Skeleton className="h-11 w-full rounded-lg" />;
   const groups = new Map<string, Channel[]>();
   for (const channel of channels) {
     const key = channel.category ?? "Channels";
@@ -167,10 +240,8 @@ export function ChannelPicker({ channels, loading, value, taken, onChange, all =
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button id="pick-channel" variant="outline" role="combobox" aria-expanded={open} className="h-11 w-full justify-between px-3 font-normal">
-          {all ? (
-            <span className="flex items-center gap-1.5"><Layers className="size-4 text-muted-foreground" /><T source={"All channels"} /></span>
-          ) : value ? (
+        <Button id="pick-channel" variant="outline" role="combobox" aria-label={t("Channel")} aria-expanded={open} className="h-11 w-full justify-between px-3 font-normal">
+          {value ? (
             <span className="flex items-center gap-1.5"><Hash className="size-4 text-muted-foreground" />{value.name}</span>
           ) : (
             <span className="text-muted-foreground"><T source={"Choose a channel"} /></span>
@@ -183,23 +254,6 @@ export function ChannelPicker({ channels, loading, value, taken, onChange, all =
           <CommandInput placeholder={t("Search channels")} />
           <CommandList>
             <CommandEmpty><T source={"No channels match."} /></CommandEmpty>
-            {onAll ? (
-              <CommandGroup heading="Every channel">
-                <CommandItem
-                  value="All channels every"
-                  disabled={allTaken}
-                  onSelect={() => {
-                    onAll();
-                    setOpen(false);
-                  }}
-                >
-                  <Layers className="text-muted-foreground" />
-                  <span className="flex-1"><T source={"All channels"} /></span>
-                  {allTaken ? <span className="text-xs text-muted-foreground"><T source={"Already here"} /></span> : <span className="text-xs text-muted-foreground"><T source={"New ones too"} /></span>}
-                  {all ? <Check className="size-4" /> : null}
-                </CommandItem>
-              </CommandGroup>
-            ) : null}
             {[...groups].map(([group, items]) => (
               <CommandGroup key={group} heading={group}>
                 {items.map((channel) => (

@@ -48,7 +48,7 @@ test("a save offers Publish vN with what changed; publishing a bot in no channel
   await discord.getByRole("button", { name: "Authorize" }).click();
   await expect(page.getByText("Waiting for Discord…")).toBeVisible();
   // That tab comes back to penny's page, which picks the channel.
-  await discord.getByRole("dialog", { name: "Pick a channel for penny" }).getByRole("button", { name: "Add penny to #tavern" }).click();
+  await discord.getByRole("dialog", { name: "Where should penny work?" }).getByRole("button", { name: "Add penny to #tavern" }).click();
   await expect(offer).toHaveCount(0, { timeout: 10_000 });
 });
 

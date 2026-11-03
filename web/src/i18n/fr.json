@@ -2607,5 +2607,11 @@
   "Invite a friend who's new here. You each get {credits} when they sign up.": "Invitez un ami qui n’a pas encore de compte. Vous recevez chacun {credits} crédits lorsqu’il s’inscrit.",
   "Publish your first bot to get your link. Then you and each friend you invite get {credits}.": "Publiez votre premier bot pour obtenir votre lien. Ensuite, vous et chaque ami invité recevez {credits} crédits.",
   "Creators get {credits} credits a day for camel-builder and for each bot. No big following needed.": "Les créateurs reçoivent {credits} crédits par jour pour camel-builder et pour chaque bot. Pas besoin d’avoir beaucoup d’abonnés.",
-  "Get {credits} free credits from {name}": "Obtenir {credits} crédits gratuits de la part de {name}"
+  "Get {credits} free credits from {name}": "Obtenir {credits} crédits gratuits de la part de {name}",
+  "Where should {value1} work?": "Où {value1} doit-il fonctionner ?",
+  "Last step. You can change this later.": "Dernière étape. Vous pourrez modifier ce choix plus tard.",
+  "One channel": "Un salon",
+  "It reads messages and answers there.": "Il lit les messages et y répond.",
+  "It's in every channel here already.": "Il est déjà dans tous les salons ici.",
+  "Every channel {value1} can see in {value2}, new ones too.": "Tous les salons que {value1} peut voir sur {value2}, y compris les nouveaux."
 }

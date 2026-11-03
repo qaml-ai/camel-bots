@@ -2607,5 +2607,11 @@
   "Invite a friend who's new here. You each get {credits} when they sign up.": "まだ登録していない友達を招待してください。登録すると、あなたと友達の両方に{credits}が付与されます。",
   "Publish your first bot to get your link. Then you and each friend you invite get {credits}.": "最初のボットを公開すると招待リンクを取得できます。その後、あなたと招待した友達それぞれに{credits}が付与されます。",
   "Creators get {credits} credits a day for camel-builder and for each bot. No big following needed.": "クリエイターはcamel-builderと各ボット用に1日{credits}クレジットを獲得できます。フォロワー数は問いません。",
-  "Get {credits} free credits from {name}": "{name}から{credits}無料クレジットを獲得"
+  "Get {credits} free credits from {name}": "{name}から{credits}無料クレジットを獲得",
+  "Where should {value1} work?": "{value1}をどこで動かしますか？",
+  "Last step. You can change this later.": "最後の手順です。後から変更できます。",
+  "One channel": "1つのチャンネル",
+  "It reads messages and answers there.": "そのチャンネルでメッセージを読み取り、返信します。",
+  "It's in every channel here already.": "このサーバーのすべてのチャンネルに追加済みです。",
+  "Every channel {value1} can see in {value2}, new ones too.": "{value2}で{value1}が見られるすべてのチャンネル（新しいチャンネルも含む）。"
 }
