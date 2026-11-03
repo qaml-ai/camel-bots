@@ -1,0 +1,279 @@
+import { after, test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { Agents } from "@camelai/run";
+import { Bots, PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, type BotsDeps, type PreviewInput } from "../src/api/bots.ts";
+import { Drafts } from "../src/api/drafts.ts";
+import { ApiError } from "../src/api/http.ts";
+import { createNode } from "../src/app/index.ts";
+import type { PreviewRequest, PreviewResult } from "../src/app/dispatcher.ts";
+import type { ServerCopies, ServerCopy } from "../src/app/server-copy.ts";
+import { Versions } from "../src/app/versions.ts";
+import { Permissions } from "../src/discord/api.ts";
+import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { builds } from "../src/runtime/build.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import type { ChannelInfo, GuildRole } from "../src/types.ts";
+import { fakeCamelRun } from "./camelrun.ts";
+import { ed25519, FakeRest } from "./discord/fakes.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built";
+const pool = new V8Exec({ prespawn: 0 });
+after(async () => { pool.close(); await builds.close(); });
+const options = { skip, timeout: 120_000 };
+const OWNER = { id: "300000000000000555", name: "Ana" };
+const BOT = "preview-copy";
+const APP = "500000000000000555", APP_USER = "500000000000000556";
+const GUILD = "100000000000000555", GONE_GUILD = "100000000000000556";
+const WELCOME = "200000000000000555", ROLES = "200000000000000556", VOICE = "200000000000000557";
+const CATEGORY = "200000000000000558", PRIVATE = "200000000000000559";
+const MEMBERS = "400000000000000555", ADMIN = "400000000000000556", APP_ROLE = "400000000000000557", MANAGED = "400000000000000558";
+
+const role = (id: string, name: string, position: number, permissions: GuildRole["permissions"], managed = false): GuildRole => ({
+  id, name, position, permissions, color: 0, hoist: false, mentionable: false, managed,
+});
+const copy: ServerCopy = {
+  guild: GUILD, readAt: 0, ownerRoles: [MEMBERS], botRole: { id: APP_ROLE, name: "camel", position: 3 },
+  server: { id: GUILD, name: "Cozy Corner", icon: null, owner: OWNER.id, members: 42, online: 7, boosts: 0, level: 0, systemChannel: WELCOME, createdAt: 0 },
+  channels: ([
+    [WELCOME, "welcome", "text"], [ROLES, "roles", "text"], [VOICE, "Music", "voice"],
+  ] as const).map(([id, name, type], position): ChannelInfo => ({
+    id, name, type, position, guild: GUILD, topic: null, category: null, slowmode: 0, nsfw: false, overwrites: [],
+  })),
+  roles: [
+    role(ADMIN, "Admin", 4, ["administrator"]), role(APP_ROLE, "camel", 3, ["manageRoles"], true),
+    role(MEMBERS, "Members", 1, ["kick"]), role(GUILD, "@everyone", 0, ["view", "send", "useCommands"]),
+  ],
+};
+
+test("Bots.preview uses copied event guilds, picks and permissions, and keeps the made-up fallback", options, async t => {
+  const db = (await testDatabase()).pool();
+  const camel = await fakeCamelRun();
+  t.after(() => camel.close());
+  const drafts = new Drafts(db, new Agents({ apiKey: camel.apiKey, url: camel.url, fetch: camel.fetch }).runtime, bot => `bot-${bot}`);
+  const requests: PreviewRequest[] = [];
+  const deps: BotsDeps = {
+    db, drafts, versions: new Versions(db), pool,
+    admin: { directory: { bot: async () => ({ id: BOT, name: "copybot" }) } } as unknown as BotsDeps["admin"],
+    rest: {} as BotsDeps["rest"], release: async () => {},
+    dispatcher: { preview: async (request: PreviewRequest): Promise<PreviewResult> => {
+      requests.push(request);
+      return { outcome: { ok: true, wallMs: 1, logs: [] }, actions: [], costUsd: 0 };
+    } } as BotsDeps["dispatcher"],
+  };
+  const copies = { read: async (owner: string, bot: string) => {
+    assert.equal(owner, OWNER.id);
+    assert.equal(bot, BOT);
+    return { source: { kind: "copy", guild: GUILD, name: copy.server.name, iconUrl: null, chosen: false }, copy };
+  } } as ServerCopies;
+  const bots = new Bots({ ...deps, copies });
+  await db.query("insert into users (id, name) values ($1, $2)", [OWNER.id, OWNER.name]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'copybot')", [BOT]);
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [BOT, OWNER.id]);
+  const files = { "bot.ts": `
+    export const manifest = {
+      members: true, voice: true, listen: true,
+      commands: [
+        { name: "pick", description: "Pick a channel and role", options: [
+          { name: "channel", description: "Channel", type: "channel" },
+          { name: "role", description: "Role", type: "role" },
+        ] },
+        { name: "kick", description: "Needs kick permission", requires: ["kick"] },
+        { name: "send", description: "Needs send permission", requires: ["send"] },
+      ],
+    };
+    export default { message() {}, command() {}, interaction() {}, member() {}, voice() {}, speech() {} };
+  ` };
+  const volume = await drafts.volume(BOT);
+  const snapshot = camel.snapshot(volume.id, files);
+  const seq = await drafts.restore(BOT, snapshot);
+  await bots.saveDraft(BOT, files, { id: snapshot, seq });
+
+  const inputs: PreviewInput[] = [
+    { kind: "message", content: "copybot hi" }, { kind: "member", action: "join" },
+    { kind: "voice", action: "join" }, { kind: "speech", content: "copybot hello" },
+    { kind: "command", command: "pick", options: { channel: "welcome", role: "Members" } },
+  ];
+  for (const input of inputs) {
+    const before = requests.length;
+    const run = await bots.preview(OWNER, BOT, input);
+    assert.equal(run.outcome?.ok, true, JSON.stringify(run));
+    assert.equal(requests.length, before + 1, input.kind);
+    assert.equal(requests.at(-1)!.event.kind, input.kind);
+    assert.equal(requests.at(-1)!.event.guild, GUILD, input.kind);
+  }
+  const command = requests.at(-1)!.event;
+  assert.equal(command.kind, "command");
+  if (command.kind !== "command") assert.fail("expected a command");
+  assert.deepEqual(command.options, { channel: WELCOME, role: MEMBERS });
+  assert.deepEqual(command.resolved, {
+    channels: { [WELCOME]: { id: WELCOME, name: "welcome" } }, roles: { [MEMBERS]: { id: MEMBERS, name: "Members" } },
+  });
+  const beforeRefusals = requests.length;
+  await assert.rejects(bots.preview(OWNER, BOT, { kind: "command", command: "pick", options: { channel: "general" } }), error =>
+    error instanceof ApiError && error.message === `channel: "general" isn't one of Cozy Corner's (welcome, roles, Music, try, lounge or games): give one of those, or a Discord id`);
+
+  const refused = await bots.preview(OWNER, BOT, { kind: "command", command: "kick", as: "alex" });
+  assert.equal(refused.outcome?.reason, "refused");
+  const refusalEnd = ". Refused before the bot's code ran, as Discord refuses it live: the preview checked the command's permission, and it works; the bot didn't run. To run the handler, preview it without as (you are the server's owner)";
+  assert.equal(refused.outcome?.error, `Discord refuses /kick for Alex: it needs Kick Members, and Alex has only what @everyone has in Cozy Corner${refusalEnd}`);
+  assert.equal(requests.length, beforeRefusals, "refused input never reaches the dispatcher");
+  // The owner can run it, but the UI must still say which permissions Alex and Sam lack.
+  const ownerRun = await bots.preview(OWNER, BOT, { kind: "command", command: "kick" });
+  assert.equal(ownerRun.outcome?.ok, true);
+  assert.deepEqual(ownerRun.requires, ["Kick Members"]);
+  const allowed = await bots.preview(OWNER, BOT, { kind: "command", command: "send", as: "alex" });
+  assert.equal(allowed.outcome?.ok, true, JSON.stringify(allowed));
+  assert.equal(allowed.requires, undefined);
+  const clicked = await bots.preview(OWNER, BOT, { kind: "interaction", customId: "hello", as: "alex" });
+  assert.equal(clicked.outcome?.ok, true);
+  const interaction = requests.at(-1)!.event;
+  if (interaction.kind !== "interaction") assert.fail("expected an interaction");
+  assert.equal(interaction.guild, GUILD);
+  assert.equal(interaction.user.id, PREVIEW_PEOPLE.alex.id);
+  assert.deepEqual(interaction.permissions, ["view", "send", "useCommands"]);
+
+  for (const fallback of [new Bots(deps), new Bots({ ...deps, copies: { ...copies,
+    read: async () => ({ source: { kind: "made-up", chosen: false }, copy: null }),
+  } })]) {
+    for (const input of inputs) {
+      const madeUp = input.kind === "command" ? { ...input, options: { channel: "general", role: "Member" } } : input;
+      const run = await fallback.preview(OWNER, BOT, madeUp);
+      assert.equal(run.outcome?.ok, true, JSON.stringify(run));
+      assert.equal(requests.at(-1)!.event.guild, PREVIEW_GUILD, input.kind);
+    }
+    const run = await fallback.preview(OWNER, BOT, { kind: "command", command: "kick", as: "alex" });
+    assert.equal(run.outcome?.reason, "refused");
+    assert.equal(run.outcome?.error, `Discord refuses /kick for Alex: it needs Kick Members, and Alex has no permissions in the test server${refusalEnd}`);
+    await assert.rejects(fallback.preview(OWNER, BOT, { kind: "command", command: "pick", options: { channel: "welcome" } }),
+      /"welcome" isn't one of the test server's \(try, general, lounge or games\)/);
+  }
+});
+
+test("a node's dispatcher previews its server copy and falls back when Discord loses the server", options, async t => {
+  const rest = await new FakeRest().start();
+  t.after(() => rest.stop());
+  rest.handler = request => {
+    if (request.method !== "GET") return undefined;
+    const path = request.path.split("?")[0];
+    if (path === "/users/@me") return { body: { id: APP_USER, username: "camel", bot: true } };
+    if (path === `/guilds/${GONE_GUILD}` || path?.startsWith(`/guilds/${GONE_GUILD}/`)) return { status: 404, body: { code: 10004, message: "Unknown Guild" } };
+    if (path === `/guilds/${GUILD}`) return { body: {
+      id: GUILD, name: "Cozy Corner", owner_id: OWNER.id, icon: null, system_channel_id: WELCOME,
+      approximate_member_count: 42, approximate_presence_count: 7, premium_subscription_count: 0, premium_tier: 0,
+    } };
+    if (path === `/guilds/${GUILD}/channels`) return { body: [
+      { id: CATEGORY, name: "Community", type: 4, position: 0 },
+      { id: WELCOME, name: "welcome", type: 0, parent_id: CATEGORY, position: 0 },
+      { id: ROLES, name: "roles", type: 0, parent_id: CATEGORY, position: 1 },
+      { id: VOICE, name: "Music", type: 2, parent_id: CATEGORY, position: 2 },
+      { id: PRIVATE, name: "private", type: 0, position: 3, permission_overwrites: [
+        { id: GUILD, type: 0, allow: "0", deny: String(Permissions.VIEW_CHANNEL) },
+      ] },
+    ] };
+    if (path === `/guilds/${GUILD}/roles`) return { body: [
+      { id: GUILD, name: "@everyone", position: 0, permissions: String(Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.USE_APPLICATION_COMMANDS) },
+      { id: MEMBERS, name: "Members", position: 1, permissions: String(Permissions.KICK_MEMBERS) },
+      { id: MANAGED, name: "Managed", position: 2, managed: true, permissions: "0" },
+      { id: APP_ROLE, name: "camel", position: 3, managed: true, permissions: String(Permissions.MANAGE_ROLES) },
+      { id: ADMIN, name: "Admin", position: 4, permissions: String(Permissions.ADMINISTRATOR) },
+    ] };
+    if (path === `/guilds/${GUILD}/members/${APP_USER}`) return { body: { roles: [APP_ROLE] } };
+    if (path === `/guilds/${GUILD}/members/${OWNER.id}`) return { body: { roles: [MEMBERS] } };
+    return undefined;
+  };
+  const camel = await fakeCamelRun();
+  t.after(() => camel.close());
+  const { pool: makePool } = await testDatabase();
+  const node = await createNode({
+    node: "preview-copy-node", database: makePool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0,
+    internalSecret: "preview-copy-test", pool,
+    discord: { token: "fake-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
+    camelRun: { url: camel.url, apiKey: camel.apiKey, fetch: camel.fetch, configureCredits: false },
+  });
+  t.after(() => node.crash());
+  await node.db.query("insert into users (id, name) values ($1, $2)", [OWNER.id, OWNER.name]);
+  const add = async (bot: string, guild: string) => {
+    await node.directory.upsertBot({ id: bot, name: bot });
+    await node.db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, OWNER.id]);
+    await node.directory.bind(bot, guild, [ROLES]);
+  };
+  await add(BOT, GUILD);
+  const { script, manifest } = await bundleBot({ "bot.ts": `
+    export const manifest = { channels: true, roles: true };
+    export default {
+      async message(event, ctx) {
+        const channels = await ctx.discord.listChannels();
+        const server = await ctx.discord.getServer();
+        const guild = server.id;
+        const roles = await ctx.discord.listRoles(guild);
+        const member = await ctx.discord.fetchMember(guild, event.user.id);
+        const botRole = await ctx.discord.botRole();
+        let refusal = "";
+        try { await ctx.discord.addRole(guild, event.user.id, "${ADMIN}"); }
+        catch (error) { refusal = error.message; }
+        await ctx.discord.send("${WELCOME}", "Use <#${ROLES}>, #roles and #nonexistent.");
+        await ctx.reply(JSON.stringify({
+          channels: channels.map(c => [c.id, c.name, c.type]), roles: roles.map(r => [r.id, r.name]),
+          server: { name: server.name, systemChannel: server.systemChannel }, member: member.roles, botRole, refusal,
+        }));
+      },
+    };
+  ` }, "bot.ts", { pool });
+  const request = (bot: string, guild: string): PreviewRequest => ({
+    bot, owner: OWNER.id, store: `${bot}--preview-1`, script, manifest,
+    event: { kind: "message", bot, guild, channel: PREVIEW_CHANNELS.try, user: OWNER, at: Date.now(), message: { id: "600000000000000555", content: "hello", mentionsBot: true } },
+    preview: { generation: 1, code: "saved", actor: "person" },
+  });
+  const summary = (run: PreviewResult) => {
+    assert.equal(run.outcome.ok, true, JSON.stringify(run));
+    const reply = run.actions.find(action => action.type === "reply");
+    assert.ok(reply?.type === "reply" && reply.message.content, JSON.stringify(run));
+    return JSON.parse(reply.message.content) as {
+      channels: Array<[string, string, string]>; roles: Array<[string, string]>;
+      server: { name: string; systemChannel: string }; member: string[]; botRole: ServerCopy["botRole"]; refusal: string;
+    };
+  };
+  const run = await node.dispatcher.preview(request(BOT, GUILD));
+  const seen = summary(run);
+  assert.deepEqual(new Set(seen.channels.map(channel => channel[1])), new Set(["Community", "welcome", "roles", "Music", "try", "Lounge", "Games"]));
+  assert.ok(seen.channels.some(([id, name, type]) => id === WELCOME && name === "welcome" && type === "text"));
+  assert.ok(!seen.channels.some(([id]) => id === PRIVATE || id === PREVIEW_CHANNELS.general));
+  assert.deepEqual(seen.roles, [[ADMIN, "Admin"], [APP_ROLE, "camel"], [MANAGED, "Managed"], [MEMBERS, "Members"], [GUILD, "@everyone"]]);
+  assert.deepEqual(seen.server, { name: "Cozy Corner", systemChannel: WELCOME });
+  assert.deepEqual(seen.member, [MEMBERS]);
+  assert.deepEqual(seen.botRole, { id: APP_ROLE, name: "camel", position: 3 });
+  assert.ok(seen.refusal.startsWith("Discord won't let the bot give that role to that member: its app needs the Manage Roles permission in this server, and its app's highest role must be above the member's (and above any role it gives, takes or edits; Server Settings > Roles, drag the app's role up). Nobody can do this to the server's owner."), seen.refusal);
+  const sentAt = run.actions.findIndex(action => action.type === "send" && action.channel === WELCOME);
+  assert.ok(sentAt >= 0);
+  const sent = run.actions[sentAt];
+  assert.ok(sent.type === "send");
+  assert.equal(sent.message.content, `Use <#${ROLES}>, #roles and #nonexistent.`);
+  assert.match(sent.warning ?? "", /the live bot isn't added to #welcome/);
+  for (const [id, name] of [[WELCOME, "#welcome"], [ROLES, "#roles"]]) {
+    assert.ok(run.actions.slice(0, sentAt).some(action => action.type === "discord" && action.id === id && action.name === name && action.note === ""), name);
+  }
+  assert.deepEqual(run.outcome.logs.filter(log => log.message.includes("Says ")).map(log => [log.level, log.message]), [
+    ["warn", `camel: Says #roles as plain text: write <#${ROLES}> so it links.`],
+    ["warn", "camel: Says #nonexistent, but Cozy Corner has no #nonexistent channel."],
+  ], "the channel mention itself adds no warning");
+  assert.deepEqual(await node.copies.source(OWNER.id, BOT), { kind: "copy", guild: GUILD, name: "Cozy Corner", iconUrl: null, chosen: false });
+
+  // Older callers can omit guild entirely; they still get the copy, as a null guild does.
+  for (const guild of [null, undefined]) {
+    const noGuild = request(BOT, GUILD);
+    if (guild === null) noGuild.event.guild = null;
+    else delete (noGuild.event as { guild?: string | null }).guild;
+    assert.deepEqual(summary(await node.dispatcher.preview(noGuild)), seen);
+  }
+
+  // A different guild avoids the first server's 30-second cache, without timing-dependent sleeps.
+  const goneBot = "preview-copy-gone";
+  await add(goneBot, GONE_GUILD);
+  await node.db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Gone Corner', false)", [GONE_GUILD]);
+  const fallback = await node.dispatcher.preview(request(goneBot, PREVIEW_GUILD));
+  assert.deepEqual(new Set(summary(fallback).channels.map(channel => channel[1])), new Set(["try", "general", "Lounge", "Games"]));
+  assert.ok(fallback.outcome.logs.some(log => log.level === "warn" && log.message === "camel: camelBot isn't in Gone Corner anymore, so this test used the made-up server."));
+  assert.deepEqual(await node.copies.source(OWNER.id, goneBot), { kind: "made-up", chosen: false, problem: "camelBot isn't in Gone Corner anymore" });
+});

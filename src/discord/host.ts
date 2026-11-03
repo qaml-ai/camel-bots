@@ -226,10 +226,10 @@ export const pingLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.everyone
 const EVERYONE = /@(everyone|here)\b/;
 
 /** A role in Discord's REST API, as far as this reads it. */
-interface RawRole { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean; permissions?: string }
+export interface RawRole { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean; permissions?: string }
 
 /** What a moderation call does, said for the audit log's refusals and the bot's logs. */
-const DOES = {
+export const DOES = {
   kick: "kick that member", ban: "ban that user", timeout: "time out that member", addRole: "give that role to that member",
   removeRole: "take that role from that member", editRole: "edit that role", deleteRole: "delete that role", setPermissions: "change that channel's permissions",
   createChannel: "make that channel with those permissions", cloneChannel: "copy that channel with its permissions",
@@ -240,10 +240,47 @@ const DOES = {
 const OVERWRITES: ReadonlySet<string> = new Set([DOES.setPermissions, DOES.createChannel, DOES.cloneChannel]);
 
 /** A channel in Discord's REST API, as far as this reads it (and cloneChannel copies). */
-interface RawChannel {
+export interface RawChannel {
   id: Snowflake; type: number; guild_id?: Snowflake; parent_id?: Snowflake | null; name?: string; topic?: string | null; nsfw?: boolean; position?: number;
   rate_limit_per_user?: number; bitrate?: number; user_limit?: number; rtc_region?: string | null; default_auto_archive_duration?: number;
   permission_overwrites?: Array<{ id: Snowflake; type: number | string; allow: string; deny: string }>;
+}
+
+export function hierarchyRefusal(does: string, needs: string, grant?: string): string {
+  return `Discord won't let the bot ${does}: its app needs the ${needs} permission in this server, and its app's highest role must be ` +
+    `above the member's (and above any role it gives, takes or edits; Server Settings > Roles, drag the app's role up). Nobody can do this to the server's owner.` +
+    (grant === undefined ? "" : ` Someone who manages the server can grant the permission: ${grant}`);
+}
+
+export function highestAppRole(guild: Snowflake, roles: RawRole[], memberRoles: readonly Snowflake[] | undefined): { id: Snowflake; name: string; position: number } | null {
+  const highest = roles.filter(role => role.id !== guild && memberRoles?.includes(role.id)).sort((a, b) => (b.position ?? 0) - (a.position ?? 0))[0];
+  return highest ? { id: highest.id, name: highest.name, position: highest.position ?? 0 } : null;
+}
+
+/** If the app's roles can't be read, hide every channel that denies anyone View Channel. */
+export async function unviewableChannels(guild: Snowflake, channels: RawChannel[], appAccess: () => Promise<{ me: Snowflake; roles: RawRole[]; memberRoles: Snowflake[] }>): Promise<Set<Snowflake>> {
+  const hidden = new Set(channels.filter((c) => isObfuscated(c)).map((c) => c.id));
+  const closed = channels.filter((c) => !hidden.has(c.id) && (c.permission_overwrites ?? []).some((o) => BigInt(o.deny) & Permissions.VIEW_CHANNEL));
+  if (!closed.length) return hidden;
+  try {
+    const { me, roles, memberRoles } = await appAccess();
+    const all = roles.map((r) => ({ id: r.id, permissions: r.permissions ?? "0" }));
+    for (const c of closed) {
+      const overwrites = (c.permission_overwrites ?? []).map((o) => ({ id: o.id, type: Number(o.type), allow: o.allow, deny: o.deny }));
+      if (!(channelPermissions(guild, all, { id: me, roles: memberRoles }, overwrites) & Permissions.VIEW_CHANNEL)) hidden.add(c.id);
+    }
+  } catch {
+    for (const c of closed) hidden.add(c.id);
+  }
+  return hidden;
+}
+
+export function visibleChannels(guild: Snowflake, channels: RawChannel[], hidden: ReadonlySet<Snowflake>): ChannelInfo[] {
+  return channelListing(channels.filter((c) => !hidden.has(c.id)).map((c) => channelInfo({ ...c, guild_id: guild })));
+}
+
+export function sortedRoles(raw: RawRole[]): GuildRole[] {
+  return raw.map(guildRole).sort((a, b) => b.position - a.position);
 }
 
 /** What the app keeps for itself in a channel it locks or hides for @everyone, whose deny would shut it out too. */
@@ -1091,9 +1128,7 @@ export class DiscordBotHost implements DiscordHost {
         }
         // On a member or a role, Discord's hierarchy refuses the same way as a missing permission: say both.
         if (does) {
-          throw new HostError(`Discord won't let the bot ${does}: its app needs the ${needs} permission in this server, and its app's highest role must be ` +
-            `above the member's (and above any role it gives, takes or edits; Server Settings > Roles, drag the app's role up). Nobody can do this to the server's owner. ` +
-            `Someone who manages the server can grant the permission: ${grant}`);
+          throw new HostError(hierarchyRefusal(does, needs, grant));
         }
         throw new HostError(`the bot's Discord app lacks the ${needs} permission here (in this server, or this channel's permissions deny it). ` +
           `Someone who manages the server can grant it: ${grant}`);
@@ -1860,7 +1895,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#take();
     const roles = await this.#call("View Channel", where, () => this.#rest.get<RawRole[]>(`/guilds/${where}/roles`));
     // Highest first, as Discord's settings list them; @everyone (the guild's id) last.
-    return roles.map(guildRole).sort((a, b) => b.position - a.position);
+    return sortedRoles(roles);
   }
 
   async botRole(guild?: Snowflake): Promise<{ id: Snowflake; name: string; position: number } | null> {
@@ -1870,8 +1905,7 @@ export class DiscordBotHost implements DiscordHost {
     const me = await this.#me();
     const member = await this.#call("View Channel", where, () => this.#rest.get<{ roles?: Snowflake[] }>(`/guilds/${where}/members/${me}`));
     const roles = await this.#call("View Channel", where, () => this.#rest.get<RawRole[]>(`/guilds/${where}/roles`));
-    const highest = roles.filter(role => role.id !== where && member.roles?.includes(role.id)).sort((a, b) => (b.position ?? 0) - (a.position ?? 0))[0];
-    return highest ? { id: highest.id, name: highest.name, position: highest.position ?? 0 } : null;
+    return highestAppRole(where, roles, member.roles);
   }
 
   /** A role's public details, without the roles or moderation capability. */
@@ -1941,7 +1975,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#take();
     const raw = await this.#call("View Channel", where, () => this.#rest.get<RawChannel[]>(`/guilds/${where}/channels`));
     const hidden = await this.#unviewable(where, raw);
-    return channelListing(raw.filter((c) => !hidden.has(c.id)).map((c) => channelInfo({ ...c, guild_id: where })));
+    return visibleChannels(where, raw, hidden);
   }
 
   /**
@@ -1950,24 +1984,14 @@ export class DiscordBotHost implements DiscordHost {
    * every channel that denies anyone View Channel counts as hidden.
    */
   async #unviewable(guild: Snowflake, channels: RawChannel[]): Promise<Set<Snowflake>> {
-    const hidden = new Set(channels.filter((c) => isObfuscated(c)).map((c) => c.id));
-    const closed = channels.filter((c) => !hidden.has(c.id) && (c.permission_overwrites ?? []).some((o) => BigInt(o.deny) & Permissions.VIEW_CHANNEL));
-    if (!closed.length) return hidden;
-    try {
+    return unviewableChannels(guild, channels, async () => {
       const me = await this.#me();
       const [roles, member] = await Promise.all([
         this.#rest.get<RawRole[]>(`/guilds/${guild}/roles`),
         this.#rest.get<{ roles?: Snowflake[] }>(`/guilds/${guild}/members/${me}`),
       ]);
-      const all = roles.map((r) => ({ id: r.id, permissions: r.permissions ?? "0" }));
-      for (const c of closed) {
-        const overwrites = (c.permission_overwrites ?? []).map((o) => ({ id: o.id, type: Number(o.type), allow: o.allow, deny: o.deny }));
-        if (!(channelPermissions(guild, all, { id: me, roles: member.roles ?? [] }, overwrites) & Permissions.VIEW_CHANNEL)) hidden.add(c.id);
-      }
-    } catch {
-      for (const c of closed) hidden.add(c.id);
-    }
-    return hidden;
+      return { me, roles, memberRoles: member.roles ?? [] };
+    });
   }
 
   /** One of the bot's servers, for a read: the event's when none is given (or the bot's only one). */
