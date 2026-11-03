@@ -7,7 +7,7 @@ import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifes
 import { HostError, sendDepth } from "../discord/index.ts";
 import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
-import { BUILDER_BUCKET, botBucket, botSubject, creditRefused } from "./credits.ts";
+import { BUILDER_BUCKET, botBucket, botCreditNow, botSubject, creditRefused, noteCreditRefusal } from "./credits.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import { EVENT_LIMITS } from "../runtime/index.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
@@ -514,7 +514,7 @@ export class BotAgents {
     data: Record<string, string>; target?: StreamTarget; interaction?: { token: string; applicationId: Snowflake }; budget: number; text: string;
     files: ReturnType<typeof aiFiles>; preview?: PreviewTurn; onRefused?: (status: number | undefined) => Promise<void>;
     /** The end user's bucket the turn spends from (src/app/credits.ts), and what to say when camelRun refuses it for that credit. */
-    credit: { bucket: string; used: string };
+    credit: { bucket: string; used: string; since?: number };
     /** The chain depth of its messages, when a bot's message started it (src/discord/hear-bots.ts). */
     chain?: number;
   }): Promise<string> {
@@ -558,6 +558,7 @@ export class BotAgents {
       if (busyAgentLimit(error)) await opsEvent(db, "busy_agent_limit", bot, { where: preview ? "preview" : "bot" }, this.options.node).catch(() => undefined);
       await turn.onRefused?.(status);
       if (creditRefused(error)) {
+        if (turn.credit.since !== undefined) await noteCreditRefusal(db, bot, turn.credit.since, error);
         limitHit(turn.credit.bucket === BUILDER_BUCKET ? "builder_budget" : "ai_budget", bot, null);
         throw new HostError(turn.credit.used, "day");
       }
@@ -667,7 +668,12 @@ export class BotAgents {
     const files = this.checkSend(request);
     const { name, config, manifest } = await this.declared(bot, request.name);
     // camelRun keeps the day (src/app/credits.ts): the turn is refused at its start, or stopped, at the line.
-    const dailyUsd = await botDailyUsd(db, bot, this.options.dailyUsd);
+    const [dailyUsd, { out, since }] = await Promise.all([botDailyUsd(db, bot, this.options.dailyUsd), botCreditNow(db, bot)]);
+    // Refused for credit today, its owner's credit unchanged since (bot_credit_out): refused here as camelRun would.
+    if (out) {
+      limitHit("ai_budget", bot, null);
+      throw new HostError(dailyLimit(dailyUsd), "day");
+    }
     const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? dailyUsd * TURN_LIMITS.defaultBudgetShare, config.limits?.maxUsd ?? Infinity);
     const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: options.user ?? event.user ?? null };
     const { target, interaction } = await this.streamTarget(event, options, request.stream);
@@ -676,7 +682,7 @@ export class BotAgents {
     const text = await this.heard(bot, request.text, options.audio ?? []);
     const turn = await this.start({
       bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
-      credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd) }, chain: sendDepth(event),
+      credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd), since }, chain: sendDepth(event),
       onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
     });
     return { turn };

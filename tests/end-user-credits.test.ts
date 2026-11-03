@@ -8,7 +8,7 @@ import type { EndUser } from "@camelai/run";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { AiCallStats, CamelRunAi, DECIDE_TOO_SLOW, DECIDE_UNAVAILABLE, HEAL_BUDGET_USED } from "../src/app/ai.ts";
-import { EndUserCredits, decideBucket, bucketOfAgent, bucketSpent, refusedAtStart, creditRefused, creditStopped } from "../src/app/credits.ts";
+import { EndUserCredits, creditResumed, decideBucket, bucketOfAgent, bucketSpent, refusedAtStart, creditRefused, creditStopped } from "../src/app/credits.ts";
 import { BotAgents, dailyLimit } from "../src/app/agents.ts";
 import { startCredits } from "../src/app/node.ts";
 import { turnEnd } from "../src/app/turns.ts";
@@ -103,6 +103,8 @@ test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refu
   assert.equal(await spent("on-bot"), 6);
 
   // Used up: the next is refused before it runs (402 END_USER_CREDIT), with the same words, and not tried on another model.
+  // (Asked of camelRun: the bot's mark from the refusal above taken off, as a change of Ana's credit would.)
+  await creditResumed(db, "ana");
   const fallback = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, fallbackModel: "other/model" });
   const asked = camelRun.runs.length;
   await assert.rejects(quiet(() => fallback.run("on-bot", { prompt: "more" })), /This bot has used today's AI budget/);
