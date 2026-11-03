@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "vitest";
-import { buildInChat, chatUi, resetChatUi, setDraftText, setPinned, showBot, startInChat, takeRequest } from "./chat-store";
+import { buildInChat, chatUi, openServerPicker, resetChatUi, setDraftText, setPinned, showBot, startInChat, takeRequest, tookServerPicker } from "./chat-store";
 
 const bots = [
   { id: "m", name: "mochi" },
@@ -56,4 +56,15 @@ it("leaves a draft about no bot in the box when a bot just made opens", () => {
   startInChat({ id: "n", name: "nova" });
   expect(takeRequest([...bots, { id: "n", name: "nova" }], null)).toBeNull();
   expect(chatUi().draft.text).toBe("make it louder");
+});
+
+it("opens a bot's test channel with its server picker (/?copyServer), over the chat on phones, once", () => {
+  openServerPicker("q", "m3");
+  expect(chatUi()).toMatchObject({ focus: { id: "q", since: "m3" }, pinned: null, trying: true, serverPicker: "q" });
+  tookServerPicker();
+  expect(chatUi().serverPicker).toBeNull();
+  // A pinned panel moves its pin there, as the picker does.
+  setPinned("m");
+  openServerPicker("q", "m4");
+  expect(chatUi()).toMatchObject({ pinned: "q", focus: { id: "q", since: "m3" }, serverPicker: "q" });
 });

@@ -28,6 +28,7 @@ export const keys = {
   appGuilds: (id: string) => ["apps", id, "guilds"] as const,
   builderBudget: ["builder", "budget"] as const,
   previewSchedules: (id: string) => ["bots", id, "preview", "schedules"] as const,
+  previewServer: (id: string) => ["bots", id, "preview", "server"] as const,
 };
 
 export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.me(), staleTime: 5 * 60_000 });
@@ -68,6 +69,19 @@ export function useBot(id: string) {
 export const useBuilderBudget = (enabled = true) => useQuery({ queryKey: keys.builderBudget, queryFn: () => api.builderBudget(), retry: false, enabled, refetchOnWindowFocus: true });
 /** The schedules and alarms a bot set in its test channel. */
 export const usePreviewSchedules = (id: string) => useQuery({ queryKey: keys.previewSchedules(id), queryFn: () => api.previewSchedules(id) });
+/**
+ * Which server a bot's test channel copies, and the servers the person could pick: read again when the tab comes back,
+ * so a server camelBot was just added to (in Discord's tab) turns ready. Where copies are off (503
+ * server_copies_unavailable), not asked again: the test channel then shows none of it.
+ */
+export const usePreviewServer = (id: string) =>
+  useQuery({
+    queryKey: keys.previewServer(id),
+    queryFn: () => api.previewServer(id),
+    refetchOnWindowFocus: true,
+    retry: (count, error) =>
+      !(error instanceof ApiError && error.code === "server_copies_unavailable") && count < 2 && (!(error instanceof ApiError) || error.status >= 500 || (error.status === 429 && (error.retryAfter ?? 1) <= 10)),
+  });
 /** The draft's commands (for the preview's autocomplete) and any problems. */
 export const useCheck = (id: string, enabled = true) => useQuery({ queryKey: keys.check(id), queryFn: () => api.check(id), enabled });
 /** Where messages can't reach a bot under its own app, as Discord says now (not retried: the notice just doesn't show). */

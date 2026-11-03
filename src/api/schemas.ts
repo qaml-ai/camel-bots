@@ -22,6 +22,7 @@ export const ApiErrorBody = z.object({
   error: z.object({
     code: z.string(), message: z.string(), problems: z.array(Problem).optional().describe("draft_invalid: what check found"),
     retryAfter: z.number().int().optional().describe("A 429: whole seconds until asking again works (also the Retry-After header)"),
+    addUrl: z.string().optional().describe("not_added: Discord's screen that adds the bot's app to that server"),
   }),
 }).meta({ id: "Error" });
 
@@ -410,6 +411,22 @@ export const PreviewSchedule = z.object({
   auto: z.boolean().optional().describe("at: it goes off by itself when due (it was set to go off within 15 minutes)"),
 }).meta({ id: "PreviewSchedule" });
 export const PreviewRuns = z.object({ runs: z.array(PreviewRun), rev: z.number().int().describe("Ask for runs after this next") }).meta({ id: "PreviewRuns" });
+/** A server the test channel could copy (docs/test-server-copy.md, src/app/server-copy.ts CopyChoice). */
+export const CopyChoice = z.object({
+  guild: snowflake, name: z.string(), iconUrl: z.string().nullable(),
+  ready: z.boolean().describe("The bot's Discord app is in it, so it can be copied"),
+  addUrl: z.string().optional().describe("Not ready: Discord's screen that adds the bot's app there (the shared app's base permissions; no channel, no bot)"),
+}).meta({ id: "CopyChoice" });
+export const PreviewServer = z.object({
+  copying: z.object({
+    guild: snowflake, name: z.string(), iconUrl: z.string().nullable(),
+    chosen: z.boolean().describe("The person picked it; false: worked out (the one server the bot is in)"),
+  }).nullable().describe("The server the test channel copies; null: the made-up server"),
+  problem: z.string().optional().describe("A copy that couldn't be made, in words for the person: the test channel uses the made-up server meanwhile"),
+  madeUpChosen: z.boolean().describe("The person picked the made-up server"),
+  choices: z.array(CopyChoice).describe("The servers the person manages, as Discord says now"),
+}).meta({ id: "PreviewServer" });
+export const SetPreviewServer = z.object({ guild: snowflake.nullable().describe("null: the made-up server") }).meta({ id: "SetPreviewServer" });
 export const VoiceTestRequest = z.object({
   voice: z.union([z.string().max(32), VoiceCharacterSchema]).optional(), style: z.string().max(1000).optional(), bargeIn: z.boolean().optional(),
   pauseMs: z.number().int().min(200).max(5000).optional(), language: z.string().max(16).optional(), vocabulary: z.array(z.string().max(100)).max(50).optional(),
