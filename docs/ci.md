@@ -226,6 +226,12 @@ returned. It now ends the turn while the preview waits, and takes under a second
   second DM reaches the real limiter, and checks the recorded wait on the same clock. Its REST client is separate
   so fake-time rate timestamps cannot leak into later tests. Three stalled trials and the full 31-test file pass.
 
+- web/e2e/ops-page.spec.ts, Growth (nightly run 41787060205, 2026-11-04): one test toured four independent
+  dashboard flows under a single 30-second deadline. The failing trace reached a final click with only 174 ms
+  left. With eight CPU busy loops and four browser workers it timed out in five of eight runs. Split the flows
+  into independent tests, retaining every assertion and the existing timeout. All sixteen repetitions passed
+  under the same load after the split, and all sixteen passed without added load.
+
 - web/src/api/mock/ops.test.ts and tests/discord-apps.test.ts (main runs 40047518351 and 40035225558,
   2026-10-23/24): the web mock records bot activity from four UTC days ago, but groups go-live dates by Monday.
   On Saturday and Sunday every cohort can start before recording, so requiring a non-minimum row was wrong.

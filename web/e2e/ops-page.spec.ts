@@ -8,7 +8,8 @@ import { expect, test, type Page } from "@playwright/test";
 const TEAM = "/ops?mock=seeded&fast&mockOps=team";
 const card = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 
-test("Growth: the week's figures, the days' trends, who is active and who is lost, Bot activity, the funnel, the median time to a live bot, who comes back and which bots stay in use", async ({ page }) => {
+// Separate dashboard flows have independent pages and deadlines; all assertions from the original long tour stay.
+test("Growth: headline figures and their definitions", async ({ page }) => {
   await page.goto(TEAM);
   await expect(page.getByRole("heading", { level: 1, name: "camelBots ops" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Growth" })).toHaveAttribute("aria-selected", "true");
@@ -27,6 +28,10 @@ test("Growth: the week's figures, the days' trends, who is active and who is los
   await expect(figures.getByText("Can't compare with the 7 days before yet")).toHaveCount(2);
   await expect(page.getByText(/^This week's usage leaves out [\d,]+ older events/)).toBeVisible();
 
+});
+
+test("Growth: daily trends, sources and countries", async ({ page }) => {
+  await page.goto(TEAM);
   // Day by day: 30 days, or 7 or 90, for every trend; sign-ups by source in plain words; a tooltip; a table view.
   const signups = card(page, "Sign-ups, by where they came from");
   await expect(signups.getByRole("img", { name: /in 30 days$/ })).toBeVisible();
@@ -96,6 +101,11 @@ test("Growth: the week's figures, the days' trends, who is active and who is los
   await sources.getByRole("group", { name: "Sources window" }).getByRole("button", { name: "7 days" }).click();
   await expect(sources.getByRole("table", { name: "Sign-ups of the last 7 days by source" })).toBeVisible();
 
+});
+
+test("Growth: active builders and bots, turnover and chart notes", async ({ page }) => {
+  await page.goto(TEAM);
+  await page.getByRole("group", { name: "Days shown" }).getByRole("button", { name: "90 days" }).click();
   // Who is active: that day as columns, the last 7 days and the last 30 as lines over them, how sticky as the figure;
   // beside each, the 7 days' new, back after a gap and returning, and the lost below zero.
   for (const [active, turnover, who] of [["Daily Active Builders", "New, returning and lost builders", "builders"], ["Daily Active Bots", "New, returning and lost bots", "bots"]]) {
@@ -151,6 +161,10 @@ test("Growth: the week's figures, the days' trends, who is active and who is los
   await expect(created.getByText("New bots each day, drafts included.")).toBeVisible();
   await expect(created.getByRole("button", { name: /^(More|Less)$/ })).toHaveCount(0);
 
+});
+
+test("Growth: bot activity, the funnel and retention", async ({ page }) => {
+  await page.goto(TEAM);
   // Bot activity, as before: 7 days of hourly columns of times used, quiet work and AI work their own layers; what bots
   // saw but didn't act on, on a switch; days past a week.
   const activity = card(page, "Bot activity");
