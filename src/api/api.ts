@@ -1,4 +1,5 @@
 import type { Teams } from "../app/teams.ts";
+import { withBotOwnerLock } from "../app/bot-owner-lock.ts";
 import { registerTeamRoutes, TEAM_API_ROUTES, type TeamCreditRoutes } from "./teams.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
 import { CREATORS, CREATOR_DAILY_CREDITS } from "../shared/creators.ts";
@@ -1300,7 +1301,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const channelId = "channelId" in input ? input.channelId : ALL_CHANNELS;
     // Every channel too: only someone who manages the server (as for any channel here).
     await managedGuild(session, guildId);
-    const added = await bots.bind(bot, guildId, channelId);
+    const added = await bots.bind(bot, guildId, channelId, { actor: session.user.id });
     // camel-builder's request_install sends a bot Discord's one screen can't take here: its card settles with this.
     const resumed = await config.builder?.pickedHere(session.user.id, bot, guildId, channelId).catch(error => {
       console.error(JSON.stringify({ type: "install_failed", stage: "request_answer", bot, error: (error as Error).message }));
@@ -1496,6 +1497,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         const found = match(request.method, path);
         if (!found) throw notFound();
         if ("allowed" in found) return json({ error: { code: "method_not_allowed", message: `Use ${found.allowed.join(" or ")}` } }, 405, { allow: found.allowed.join(", ") });
+        const invoke = async () => {
         if (config.teams && /^\/api\/bots\/[^/]+(?:\/|$)/.test(path) && found.params.id) {
           const user = signedIn(context).user.id;
           const suffix = path.replace(/^\/api\/bots\/[^/]+/, "");
@@ -1512,6 +1514,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
             `${request.method.toLowerCase()}:${found.route.path}`, {});
         }
         return response;
+        };
+        const suffix = path.replace(/^\/api\/bots\/[^/]+/, "");
+        // Queue commands and policy changes take this lock themselves. Other mutations keep their permission
+        // check and side effects in one admission window, so a revocation cannot overtake an admitted write.
+        const ownsAdmission = /^\/(ownership|visibility|check|release)$/.test(suffix)
+          || /^\/versions\/[^/]+\/rollback$/.test(suffix)
+          || (request.method === "DELETE" && suffix === "/preview");
+        return config.teams && found.params.id && path.startsWith("/api/bots/") && mutation(request.method) && !ownsAdmission
+          ? withBotOwnerLock(config.teams.db, found.params.id, invoke) : invoke();
       };
       // A read is asked again when the database connection failed (a failover, a restart): the API's GETs change
       // nothing. /auth/ and the add pages' GETs are not reads (an OAuth code works once).
