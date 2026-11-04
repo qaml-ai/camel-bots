@@ -48,6 +48,15 @@ async function tabTo(page: Page, target: Locator) {
   await page.keyboard.press("Tab");
 }
 
+/**
+ * A click beside an open menu. Radix starts listening for one in a zero-delay timer once the menu opens (so the click
+ * that opened it doesn't close it), and a script's next click can come before that timer: wait for it, as a person would.
+ */
+async function clickOutside(page: Page) {
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 0)));
+  await page.mouse.click(700, 500);
+}
+
 test("the rail, the account menu and the test channel's buttons ring for the keyboard, not after a click", async ({ page }) => {
   await page.goto("/?mock=seeded&fast");
   await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
@@ -59,7 +68,7 @@ test("the rail, the account menu and the test channel's buttons ring for the key
 
   // A click on the avatar, and one outside its menu: the menu puts the focus back from code, with no ring.
   await avatar(page).click();
-  await page.mouse.click(700, 500);
+  await clickOutside(page);
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expectNoRing(avatar(page));
   await page.keyboard.press("Shift+Tab");
@@ -78,7 +87,7 @@ test("the rail, the account menu and the test channel's buttons ring for the key
   // A click from the message box (a text box counts as keyboard focus), and one outside: no ring.
   await page.getByRole("combobox", { name: "Message camel-builder" }).click();
   await more.click();
-  await page.mouse.click(700, 500);
+  await clickOutside(page);
   await expectNoRing(more);
 
   for (const name of [/^Testing mochi/, /^Simulate$/, /^Talking as/]) {

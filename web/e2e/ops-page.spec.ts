@@ -562,9 +562,9 @@ test("Support in a busy week: the 10 most serious first, then Show all; what the
   await expect(people.getByRole("row")).not.toHaveCount(11);
 });
 
-test("Support's tab is in the address and the history, between Money and Health", async ({ page }) => {
+test("Support's tab is in the address and the history, between Creators and Health", async ({ page }) => {
   await page.goto(TEAM);
-  await expect(page.getByRole("tab")).toHaveText(["Growth", "Usage", "Money", "Support", "Health", "Triage"]);
+  await expect(page.getByRole("tab")).toHaveText(["Growth", "Usage", "Money", "Creators", "Support", "Health", "Triage"]);
   await page.getByRole("tab", { name: "Usage" }).click();
   await page.getByRole("tab", { name: "Support" }).click();
   await expect(page).toHaveURL(/tab=support/);
