@@ -87,6 +87,8 @@ export const STEPS: Record<string, Step> = {
   list_bots: same("Looking at your bots", "Looked at your bots"),
   open_bot: (args) => same(translateText("Opening {value1}", { value1: String(botOf(args) ?? translateText("the bot")) }), translateText("Opened {value1}", { value1: String(botOf(args) ?? translateText("the bot")) })),
   apply_owner_command: same("Updating your bot", "Updated your bot"),
+  pending_bot_inputs: same("Checking what your bot needs", "Checked what your bot needs"),
+  answer_bot_input: asks("Waiting for your answer", "Sending your answer", "Sent your answer", "Did not send an answer"),
   sender_context: same("Looking at the request", "Looked at the request"),
   implement_bot: same("Handing off part of the work", "Handed off part of the work"),
   deliver_result: same("Sharing the result", "Shared the result"),

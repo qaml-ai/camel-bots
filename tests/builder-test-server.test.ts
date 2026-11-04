@@ -187,8 +187,8 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
       [source, { copies: "Cozy Corner", guild: GUILD, chosen: false }],
       [{ kind: "made-up", chosen: false }, { madeUp: true }],
       [{ kind: "made-up", chosen: false, problem: "Discord couldn't read Cozy Corner" }, { madeUp: true, problem: "Discord couldn't read Cozy Corner" }],
-      [{ kind: "made-up", chosen: true, problem: "You don't manage Cozy Corner anymore" }, { madeUp: true, problem: "You don't manage Cozy Corner anymore" }],
-      [{ kind: "made-up", chosen: true }, { madeUp: true }],
+      [{ kind: "made-up", chosen: true, problem: "You don't manage Cozy Corner anymore" }, { madeUp: true, chosen: true, problem: "You don't manage Cozy Corner anymore" }],
+      [{ kind: "made-up", chosen: true }, { madeUp: true, chosen: true }],
     ];
     for (const [from, expected] of cases) {
       copies.sources.set(bot, from);
@@ -391,7 +391,7 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
     for (const name of ["read_test_server", "pick_test_server"]) {
       const refused = await call(name, { bot }, { as: asBo });
       assert.equal(refused.error, true);
-      assert.match(refused.value, /No bot/);
+      assert.match(refused.value, /No (?:such )?bot/i);
     }
     assert.equal(copies.calls.length, before);
     assert.equal(counts.length, beforeCounts);
@@ -406,7 +406,7 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
     assert.deepEqual(counts.slice(beforeCounts), [["read_test_server", { owner: USERS.ana.id, bot, actor: "" }]]);
     const other = await call("read_test_server", { bot: "plain" }, { as: worker });
     assert.equal(other.error, true);
-    assert.match(other.value, /You work on your own bot only/);
+    assert.match(other.value, /(?:You work on|This agent can work on) (?:your|its) own bot only/);
     const listed = (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, worker))).json()).result.tools as Array<{ name: string; description: string }>;
     assert.ok(listed.some(entry => entry.name === "read_test_server"));
     assert.ok(!listed.some(entry => entry.name === "pick_test_server"));

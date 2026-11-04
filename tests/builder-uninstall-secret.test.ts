@@ -2,6 +2,7 @@
 // for an own app's client secret, like request_bot_token's), and adding a bot under its own app to channels: request_install
 // on Discord's one screen once the app's OAuth2 page has our redirect, else on the bot's page; or list_channels and add_channel. A real node on Postgres, Discord faked at its HTTP
 // boundary, camelRun at its API (tests/camelrun.ts).
+import { ownerToolRouter } from "./owner-tools.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -59,6 +60,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     return undefined;
   };
   const { pool } = await testDatabase();
+  const db = pool();
   node = await createNode({
     node: "uninstall-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
@@ -79,6 +81,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   };
 
   const tools = `${publicUrl}/builder/mcp`;
+  const routed = ownerToolRouter(db, camelRun, base, tools);
   const mcp = camelRun.recorded(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
   const call = async (name: string, args: Record<string, unknown>, options: { key?: string; approvedBy?: Record<string, unknown>; answer?: { action: "accept" | "decline" } } = {}) => {
@@ -86,15 +89,16 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
       jsonrpc: "2.0", id: 1, method: "tools/call",
       params: { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}), ...(options.answer ? { inputResponses: { input_1: options.answer } } : {}) },
     };
+    const caller = await routed(name, args, identity);
     const request = options.approvedBy
       ? new Request(tools, {
         method: "POST", body: JSON.stringify(message),
         headers: {
           "content-type": "application/json", accept: "application/json, text/event-stream",
-          authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } })}`,
+          authorization: `Bearer ${await camelRun.runtime.token(caller, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } })}`,
         },
       })
-      : await camelRun.runtime.request(tools, message, identity);
+      : await camelRun.runtime.request(tools, message, caller);
     const result = (await (await mcp(request)).json()).result;
     if (result.resultType === "input_required") return { asked: (result.inputRequests.input_1?.params ?? Object.values(result.inputRequests)[0]) as { mode?: string; url?: string; message: string }, value: null as any };
     const text = (result.content[0] as { text: string }).text;
@@ -249,7 +253,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   own.redirects = [];
   own.guilds = [{ id: GUILD, name: "Test server" }];
   const card = (await call("request_install", { bot: tally }, { key: "inst-3" })).asked!;
-  const waiting = camelRun.ask(identity.agent, { kind: "url", message: card.message, detail: { url: card.url!, origin: publicUrl }, audience: [USERS.ana.id] });
+  const waiting = camelRun.ask((await routed("request_install", { bot: tally }, identity)).agent, { kind: "url", message: card.message, detail: { url: card.url!, origin: publicUrl }, audience: [USERS.ana.id] });
   assert.equal((await api(ana, "POST", `/api/bots/${tally}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
   assert.equal(waiting.state, "answered");
   assert.deepEqual(waiting.answer?.by, { via: "api", from: { id: USERS.ana.id } });

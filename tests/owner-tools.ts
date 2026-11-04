@@ -13,13 +13,13 @@ export function ownerToolRouter(db: Db, camelRun: FakeCamelRun, base: string, to
     if (front.context.builder !== "user" || ![...OWNER_TOOLS, "request_bot_token", "remove_app"].includes(name as never)) return front;
     if (name === "request_bot_token" && !args.bot && !args.app) return front;
     const ref = typeof args.bot === "string" ? args.bot.replace(/^@/, "") : "";
-    const { rows: [bot] } = await db.query(`select b.bot,w.agent,w.owner from app_bots b join discord_bots d using(bot) join bot_workers w using(bot)
+    const { rows: [bot] } = await db.query(`select b.bot,b.owner as personal_owner,w.agent,w.owner from app_bots b join discord_bots d using(bot) join bot_workers w using(bot)
       where b.bot=$1 or d.name=lower($1) or ($1='' and $3::text is not null and d.app=$3)
       or ($1='' and $3::text is null and b.bot=(select open_bot from builder_agents where owner=$2))
       order by (b.bot=$1) desc limit 1`, [ref, front.subject, args.app ?? null]);
     if (!bot) return front;
     const owner: ToolIdentity = { subject: bot.owner, agent: bot.agent, context: { builder: "worker", bot: bot.bot }, actor: front.subject, rootAgentId: front.agent, parentAgentId: front.agent };
-    if (!WORKER_TOOLS.includes(name as never)) return owner;
+    if (!WORKER_TOOLS.includes(name as never) || (bot.personal_owner && bot.personal_owner !== front.subject)) return owner;
     const key = `${bot.bot}:${front.agent}`;
     const prior = children.get(key);
     if (prior && camelRun.agent(prior.agent)) return prior;
