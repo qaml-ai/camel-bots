@@ -67,6 +67,7 @@ test("ChatGPT app installs: the return page picks the channel, add_to_channel, a
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test", mcpTurnWaitMs: 1500 },
   });
   const base = node.url;
+  camelRun.serveTools(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 
   // Ana signs in with Discord and connects the app, as ChatGPT does.
   const cookie = await signIn(base, "ana");
@@ -156,6 +157,7 @@ test("ChatGPT app installs: the return page picks the channel, add_to_channel, a
   assert.equal(typeof logged("install_link", { bot: greeter.id })[0]!.linkAgeMs, "number");
   const picked = await fetch(`${base}/auth/install/channel`, { method: "POST", headers: { origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ t: token, channel: GENERAL }) });
   const done = await picked.text();
+  assert.equal(picked.status, 200, done);
   assert.match(done, /@greeter is live in #general/);
   assert.match(done, /Go back to ChatGPT: it&#39;s added, and the bot&#39;s card shows it\./);
   assert.deepEqual((({ via, owner, where, channel }) => ({ via, owner, where, channel }))(logged("install_completed", { bot: greeter.id })[0]!), { via: "mcp", owner: ANA.id, where: "page", channel: GENERAL });
