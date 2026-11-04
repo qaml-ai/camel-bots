@@ -620,3 +620,10 @@ export default {
 - `ctx.sql.query(sql, ...params)` → rows.
 - `ctx.sql.transaction(async sql => ...)`: a throw rolls it back.
 - `ctx.kv.get/set/delete/list(prefix)`: JSON values; `list` 1000 at most.
+
+## Configuration
+
+`manifest.config` maps keys to `{ type, label, default }`: boolean, text (`multiline`), number (`min`, `max`) or select (`choices: [{ label, value }]`); optional `group` and `showIf: { key, equals }` control display.
+Owners edit bot-wide values in Settings; `ctx.config` is fixed per event, and previews use separate values.
+`configChanged` receives `oldValues`, `newValues`, `changedKeys`, `revision` and `user`; failures do not undo settings, and incompatible values use defaults.
+Use `ctx.secrets` for credentials and bot storage for documents (text: 8,000 characters; schema/values: 32 KiB each).

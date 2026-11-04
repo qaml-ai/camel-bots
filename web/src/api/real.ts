@@ -1,3 +1,4 @@
+import { BotConfigViewSchema } from "@shared/bot-config";
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, creditsTodaySchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
@@ -273,6 +274,8 @@ export const realApi: Api = {
     await request("DELETE", `/api/apps/${enc(appId)}`);
   },
   serverProfile: (id) => json(serverProfileSchema, "GET", `/api/bots/${enc(id)}/profile`),
+  botConfig: (id, preview = false) => json(BotConfigViewSchema, "GET", `/api/bots/${enc(id)}/config?preview=${preview}`),
+  setBotConfig: (id, patch, preview = false) => json(BotConfigViewSchema, "PATCH", `/api/bots/${enc(id)}/config?preview=${preview}`, patch),
   botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
   setBotSecret: (id, name, value) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value }),
   async removeBotSecret(id, name) {

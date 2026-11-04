@@ -721,6 +721,8 @@ export const serverIdentitySchema = z.object({
 });
 export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
 /** A bot's secret (ctx.secrets): its name and when it was set; its value never comes back. */
+export { BotConfigViewSchema as botConfigSchema } from "@shared/bot-config";
+export type { BotConfigView, ConfigPatch } from "@shared/bot-config";
 export const botSecretSchema = z.object({ name: z.string(), updatedAt: z.string() });
 export type BotSecret = z.infer<typeof botSecretSchema>;
 export const botSecretsSchema = z.object({ secrets: z.array(botSecretSchema), max: z.number(), available: z.boolean() });
@@ -794,7 +796,7 @@ export const checkSchema = z.object({
   ok: z.boolean(),
   manifest: manifestSchema.optional(),
   /** When it bundles: which handlers it has. A `message` handler may read ordinary messages (Message Content). */
-  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"])).optional(),
+  handlers: z.array(z.enum(["configChanged", "message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"])).optional(),
   problems: z.array(z.object({ file: z.string().optional(), line: z.number().optional(), message: z.string() })),
 });
 export type CheckResult = z.output<typeof checkSchema>;

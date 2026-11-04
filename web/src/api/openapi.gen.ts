@@ -816,6 +816,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Owner settings from the live manifest, or current draft with preview=true; values are independent of releases */
+        get: operations["getApiBotsBy_idConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set owner settings without a release; null resets a value. 409 config_conflict means reload settings. preview=true changes isolated preview values */
+        patch: operations["patchApiBotsBy_idConfig"];
+        trace?: never;
+    };
     "/api/bots/{id}/secrets": {
         parameters: {
             query?: never;
@@ -2177,6 +2195,60 @@ export interface components {
             content: string;
         };
         Manifest: {
+            config?: {
+                [key: string]: {
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "boolean";
+                    default: boolean;
+                } | {
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "text";
+                    default: string;
+                    multiline?: boolean;
+                } | {
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "number";
+                    default: number;
+                    min?: number;
+                    max?: number;
+                } | {
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "select";
+                    default: string;
+                    choices: {
+                        label: string;
+                        value: string;
+                    }[];
+                };
+            };
             commands?: {
                 [key: string]: unknown;
             }[];
@@ -2198,7 +2270,7 @@ export interface components {
             ok: boolean;
             manifest?: components["schemas"]["Manifest"];
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
-            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "recording" | "twitch" | "webhook" | "erlc" | "feed")[];
+            handlers?: ("configChanged" | "message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "recording" | "twitch" | "webhook" | "erlc" | "feed")[];
             problems: components["schemas"]["Problem"][];
             /** @description What it accepts but ignores (a model the bot names: camel chooses the model), a message handler that would answer what is said to another camel bot in its channel, and userInstall or dms on the camel app (own apps only). Never fails it */
             warnings?: string[];
@@ -2848,6 +2920,76 @@ export interface components {
                 /** @description Discord's screen that grants them, for someone who manages the server */
                 grantUrl: string;
             }[];
+        };
+        BotConfig: {
+            schema: {
+                [key: string]: {
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "boolean";
+                    default: boolean;
+                } | {
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "text";
+                    default: string;
+                    multiline?: boolean;
+                } | {
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "number";
+                    default: number;
+                    min?: number;
+                    max?: number;
+                } | {
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "select";
+                    default: string;
+                    choices: {
+                        label: string;
+                        value: string;
+                    }[];
+                };
+            };
+            values: {
+                [key: string]: string | number | boolean;
+            };
+            resetKeys: string[];
+            revision: number;
+            schemaVersion: string;
+        };
+        SetBotConfig: {
+            resetAll?: boolean;
+            values: {
+                [key: string]: (string | number | boolean) | null;
+            };
+            revision: number;
+            schemaVersion: string;
         };
         BotSecret: {
             /** @description As the bot's code reads it: ctx.secrets.NAME */
@@ -5201,6 +5343,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileEntry"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idConfig: {
+        parameters: {
+            query?: {
+                /** @description true: use the current draft and isolated preview values */
+                preview?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotConfig"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    patchApiBotsBy_idConfig: {
+        parameters: {
+            query?: {
+                /** @description true: use the current draft and isolated preview values */
+                preview?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetBotConfig"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotConfig"];
                 };
             };
             /** @description An error */

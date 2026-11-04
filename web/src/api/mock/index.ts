@@ -1,3 +1,4 @@
+import { resolveConfig, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
 import { TEMPLATE_STARTS, templateStartBlock } from "@shared/template-starts";
 import { startAddOnIds } from "@shared/create-flow-steps";
 import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
@@ -27,6 +28,14 @@ import { teamMessageBlock } from "@/lib/preview-news";
 import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
 import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits";
+
+const configViews = new Map<string, BotConfigView>();
+const exampleConfig: ConfigSchema = {
+  enabled: { type: "boolean", label: "Enabled", default: true },
+  greeting: { type: "text", label: "Greeting", default: "Hello!", multiline: true, group: "Messages", showIf: { key: "enabled", equals: true } },
+  tone: { type: "select", label: "Tone", default: "friendly", group: "Messages", choices: [{ label: "Friendly", value: "friendly" }, { label: "Formal", value: "formal" }] },
+  cooldown: { type: "number", label: "Cooldown (seconds)", default: 30, min: 0, max: 3600 },
+};
 
 /** Half a second of a soft tone at `hz`, as a WAV (24 kHz mono 16-bit, as camelRun's previews are). */
 function chime(hz: number): Blob {
@@ -834,6 +843,24 @@ export const mockApi: Api = {
     // Adding it to a channel answers that channel's unheard messages, as the server's join does.
     const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
     return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };
+  },
+  async botConfig(id, preview = false) {
+    find(id);
+    const key = `${id}:${preview}`;
+    if (!configViews.has(key)) {
+      const schema = id === "bot_mochi" ? exampleConfig : {};
+      configViews.set(key, { schema, ...resolveConfig(schema), revision: 0, schemaVersion: preview ? "preview" : "1" });
+    }
+    return structuredClone(configViews.get(key)!);
+  },
+  async setBotConfig(id, patch, preview = false) {
+    const old = await this.botConfig(id, preview);
+    if (patch.revision !== old.revision || patch.schemaVersion !== old.schemaVersion) throw new ApiError(409, "config_conflict", "Configuration changed. Reload settings.");
+    const values = patch.resetAll ? resolveConfig(old.schema).values : { ...old.values };
+    for (const [name, value] of Object.entries(patch.values)) values[name] = value ?? old.schema[name]!.default;
+    const next = { ...old, values, revision: old.revision + 1 };
+    configViews.set(`${id}:${preview}`, next);
+    return structuredClone(next);
   },
   async botSecrets(id) {
     await latency();

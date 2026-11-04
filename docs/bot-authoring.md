@@ -1,5 +1,7 @@
 # Writing a bot
 
+Declare editable settings in `manifest.config` and read `ctx.config`; owners change them in Settings (defaults, scope and `configChanged`: `read_guide` storage).
+
 ## The API
 
 Every bot has its own SQLite database (`ctx.sql`) and JSON key-value store (`ctx.kv`): `read_guide` storage.
