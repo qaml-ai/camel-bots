@@ -24,14 +24,14 @@ test("create a team, transfer credits and create a one-use invitation", async ({
   await page.getByRole("button", { name: "Accept invitation", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Writers", level: 1, exact: true })).toBeVisible();
   await page.goto(address);
-  await expect(page.getByRole("alert")).toContainText("no longer available");
+  await expect(page.getByRole("alert")).toContainText("That isn't here anymore");
 });
 
 test("move a personal bot into a team, restrict visibility and inspect who changed it", async ({ page }) => {
   await createTeam(page);
   await page.goto("/bots/bot_mochi?tab=settings&fast");
   await expect(page.getByRole("heading", { name: "Sharing", exact: true })).toBeVisible();
-  await page.getByLabel("Move ownership", { exact: true }).selectOption({ label: "Writers" });
+  await page.getByRole("combobox", { name: "Move ownership", exact: true }).selectOption({ label: "Writers" });
   await page.getByRole("button", { name: "Move bot", exact: true }).click();
   await expect(page.getByText("Owned by", { exact: false }).filter({ has: page.getByRole("link", { name: "Writers", exact: true }) })).toBeVisible();
   await page.getByLabel("Selected members", { exact: true }).check();

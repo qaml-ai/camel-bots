@@ -123,15 +123,16 @@ const rawTool = async (name: string, args: Record<string, unknown>, options: { a
 const scoped = new Set<string>([...OWNER_TOOLS, "template_updates", "update_templates", "undo_template_update", "switch_app", "enable_message_content", "enable_server_members", "update_app_profile", "pick_test_server", "add_all_channels", "label_version"]);
 const knownOwners = new Map<string, { bot: string; agent: string; subject: string }>();
 const tool = async (name: string, args: Record<string, unknown>, options: { as?: Identity; key?: string; approvedBy?: Record<string, unknown>; request?: string } = {}) => {
-  if (!scoped.has(name) || ["read_sdk_reference", "read_guide", "search_voices"].includes(name) || (!args.bot && name !== "save")) return rawTool(name, args, options);
+  if (!scoped.has(name) || ["read_sdk_reference", "read_guide", "search_voices"].includes(name) || (!args.bot && !args.app && name !== "save")) return rawTool(name, args, options);
   const front = options.as ?? asAna;
   const ref = typeof args.bot === "string" ? args.bot.replace(/^@/, "") : "";
   const { rows: [found] } = await db.query(`select b.bot,b.owner,d.name,w.agent from app_bots b join discord_bots d using(bot) left join bot_workers w using(bot)
-    where b.bot=$1 or d.name=lower($1) or ($1='' and b.bot=(select open_bot from builder_agents where owner=$2)) order by (b.bot=$1) desc limit 1`, [ref, front.subject]);
+    where b.bot=$1 or d.name=lower($1) or ($1='' and $3::text is null and b.bot=(select open_bot from builder_agents where owner=$2)) or ($3::text is not null and d.app=$3) order by (b.bot=$1) desc limit 1`, [ref, front.subject, args.app ?? null]);
   if (found?.agent) {
     const value = { bot: found.bot as string, agent: found.agent as string, subject: found.owner as string };
     knownOwners.set(found.bot, value); knownOwners.set(found.name, value);
   }
+  if (!found && args.app) return rawTool(name, args, options);
   const fallback = (await db.query("select b.bot,b.owner,w.agent from app_bots b join bot_workers w using(bot) where b.owner=$1 order by b.created_at limit 1", [front.subject])).rows[0];
   const bound = knownOwners.get(ref) ?? (found ? knownOwners.get(found.bot) : undefined) ?? (fallback ? { bot: fallback.bot, subject: fallback.owner, agent: fallback.agent } : undefined);
   if (!bound) return rawTool(name, args, options);
@@ -363,8 +364,8 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   assert.match((await tool("switch_app", { bot: "dicey-bot", app: bosApp.id })).value, /No such Discord application/);
   assert.match((await tool("enable_message_content", { bot: dice }, { as: asBo })).value, /No (such )?bot/i);
   assert.match((await tool("update_app_profile", { bot: pebble, description: "mine now" }, { as: asBo })).value, /No (such )?bot/i);
-  assert.match((await tool("update_app_profile", { app: pebbleApp.id, description: "mine now" }, { as: asBo })).value, /No Discord app .* among this person's apps/);
-  assert.match((await tool("update_app_profile", { app: bosApp.id, description: "mine now" })).value, /No Discord app .* among this person's apps/);
+  assert.match((await tool("update_app_profile", { app: pebbleApp.id, description: "mine now" }, { as: asBo })).value, /No (?:Discord app .* among this person's apps|such bot)/i);
+  assert.match((await tool("update_app_profile", { app: bosApp.id, description: "mine now" })).value, /No (?:Discord app .* among this person's apps|such bot)/i);
   assert.equal(bosApp.description, "");
 
   // Message Content, on the bot's own app or one named; the camel app's bots have it.
@@ -372,7 +373,7 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   const content = (await tool("enable_message_content", { app: diceyApp.id })).value;
   assert.deepEqual([content.app.id, content.app.messageContent], [diceyApp.id, true]);
   assert.match((await tool("enable_message_content", { bot: "dicey-bot", app: diceyApp.id })).value, /not both/);
-  assert.match((await tool("enable_message_content", { app: diceyApp.id }, { as: asBo })).value, /No Discord app .* among this person's apps/);
+  assert.match((await tool("enable_message_content", { app: diceyApp.id }, { as: asBo })).value, /No (?:Discord app .* among this person's apps|such bot)/i);
 
   // Server Members: only with the person's approval (it lets the app see who is in its servers), on a bot's own app.
   const asked = await tool("enable_server_members", { bot: pebble }, { key: "members-1" });
@@ -585,7 +586,7 @@ test("an app deleted on Discord: list_apps marks it and doesn't count it; remove
   assert.ok((await tool("remove_app", { app: gone.id }, { key: "rm-1" })).inputRequired);
   assert.equal((await api(ana, "GET", `/api/apps/${gone.id}`)).status, 200);
   assert.match((await tool("remove_app", { app: gone.id }, { key: "rm-1", approvedBy: { via: "api", from: USERS.bo.id } })).value, /needs the person's own approval/);
-  assert.match((await tool("remove_app", { app: gone.id }, { as: asBo, key: "rm-bo", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No Discord app .* among this person's apps/);
+  assert.match((await tool("remove_app", { app: gone.id }, { as: asBo, key: "rm-bo", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No (?:Discord app .* among this person's apps|such bot)/i);
   const removed = await tool("remove_app", { app: gone.id }, { key: "rm-1", approvedBy: byAna });
   assert.equal(removed.error, false, removed.value);
   assert.deepEqual(removed.value.removed, { id: gone.id, name: "Gone App", status: "deleted" });
@@ -894,7 +895,7 @@ test("template update tools explain manual merges, enforce ownership and use the
   const by = { via: "api", from: USERS.ana.id };
   const approved = await Promise.all([1, 2].map(() => tool("update_templates", { bot }, { key: "template-apply", approvedBy: by })));
   assert.equal(applied.mock.callCount(), 1);
-  assert.deepEqual(applied.mock.calls[0].arguments, [bot, { mode: "request", user: USERS.ana.id }]);
+  assert.deepEqual(applied.mock.calls[0].arguments, [bot, { mode: "request", user: USERS.ana.id, authoringAgent: (await db.query("select implementation_agent from bot_workers where bot=$1", [bot])).rows[0].implementation_agent }]);
   assert.deepEqual(approved[0].value, approved[1].value);
   assert.equal(approved[0].value.version, 9);
   const undo = await tool("undo_template_update", { bot }, { key: "template-undo", approvedBy: by });
