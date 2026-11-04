@@ -2025,3 +2025,51 @@ test("bot configuration: owner controls, durable notification failure, live snap
   await node.release(bot, version.version);
   assert.equal((await call(ana, "GET", path)).body.values.greeting, "live value", "returning to a compatible schema restores the override");
 });
+
+test("preview configuration rejects a draft changed while its save waits for the bot lock", { skip, timeout: 30_000 }, async t => {
+  const { call, create, ana, db, sourceRuntime } = await appsNode(t);
+  const bot = await create(ana, "config-race");
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const volume = await drafts.volume(bot);
+  const source = (maximum: number) => `export const manifest = { config: {
+    count: { type: "number", label: "Count", default: 1, min: 0, max: ${maximum} }
+  } }; export default {};`;
+  await volume.write("bot.ts", source(10));
+  const path = `/api/bots/${bot}/config?preview=true`;
+  const initial = await call(ana, "GET", path);
+  assert.equal(initial.status, 200, JSON.stringify(initial.body));
+
+  const lock = await db.connect();
+  let saving: ReturnType<typeof call> | undefined;
+  try {
+    await lock.query("begin");
+    await lock.query("select bot from app_bots where bot = $1 for update", [bot]);
+    const { rows: [{ pid }] } = await lock.query("select pg_backend_pid() as pid");
+    saving = call(ana, "PATCH", path, { revision: 0, schemaVersion: initial.body.schemaVersion, values: { count: 8 } });
+    // Wait for this PATCH's actual database lock, not an arbitrary delay or another test's query.
+    const deadline = Date.now() + 10_000;
+    let waiting = false;
+    while (!waiting && Date.now() < deadline) {
+      waiting = (await db.query(`select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))
+        and query = 'select bot from app_bots where bot = $1 and owner = $2 for update'`, [pid])).rowCount === 1;
+      if (!waiting) await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.ok(waiting, "the save must have bundled the old draft and reached the bot lock");
+    await volume.write("bot.ts", source(5));
+  } finally {
+    await lock.query("rollback");
+    lock.release();
+  }
+  const refused = await saving!;
+  assert.deepEqual(code(refused), [409, "config_conflict"]);
+  assert.match(refused.body.error.message, /draft changed/i);
+  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot = $1", [bot])).rows[0].n, 0);
+  const fresh = await call(ana, "GET", path);
+  assert.equal(fresh.body.revision, 0);
+  assert.equal(fresh.body.values.count, 1);
+  assert.notEqual(fresh.body.schemaVersion, initial.body.schemaVersion);
+  const saved = await call(ana, "PATCH", path, { revision: 0, schemaVersion: fresh.body.schemaVersion, values: { count: 4 } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.values.count, 4);
+});

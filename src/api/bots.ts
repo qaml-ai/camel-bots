@@ -850,6 +850,12 @@ export class Bots {
         if (!draft) return liveConfigDeclaration(sql, bot);
         const { rows: [current] } = await sql.query("select preview_generation from app_bots where bot = $1", [bot]);
         if (current.preview_generation !== previewGeneration) throw new ApiError(409, "config_conflict", "Preview data was reset. Reload settings.");
+        // Bundling stays outside the transaction. The draft can change while this write waits for the bot lock,
+        // though: mounted-volume writes do not take that lock, so recheck the source after acquiring it.
+        const latest = await this.deps.drafts.read(bot);
+        if (latest.problems.length || sourceHash(codeOf(latest.files)) !== draft.version) {
+          throw new ApiError(409, "config_conflict", "The draft changed. Reload the settings and try again.");
+        }
         return draft;
       },
     });
