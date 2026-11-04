@@ -268,7 +268,7 @@ export class Drafts {
   }
 
   /** A snapshot's files that are the bot's, as text by path: a save's snapshot is the whole draft, scratch files too. */
-  private async snapshotFiles(volume: string, snapshot: string): Promise<Record<string, string>> {
+  async snapshotFiles(volume: string, snapshot: string): Promise<Record<string, string>> {
     return draftOf((await reach(() => this.runtime.volume(volume).readAll({ snapshot }))).files).files;
   }
 

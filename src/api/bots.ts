@@ -2245,14 +2245,24 @@ export class Bots {
    * Release saved code once it checks clean, or an existing version, with `label` when given (checked first: a bad or
    * taken one releases nothing). A heal also checks its scope and live base.
    */
-  async release(bot: string, version?: number, user?: string, healBase?: number, label?: string) {
+  async release(bot: string, version?: number, user?: string, healBase?: number, label?: string, approvedSource?: { hash: string | null; snapshot: string | null }) {
     if (user) await requireBotAccess(this.deps.db, user, bot, "deploy");
     let number = version;
     let warnings: string[];
     if (label !== undefined) await this.checkLabel(bot, label, version);
     if (number === undefined) {
       // A release needs a clean check, type errors included (a preview only needs the draft to run).
-      const saved = await this.deps.drafts.saved(bot);
+      let saved: { files: Record<string, string>; snapshot: string | null };
+      if (approvedSource) {
+        const row = (await this.deps.db.query("select draft_volume,saved_hash,saved_snapshot from app_bots where bot=$1", [bot])).rows[0];
+        if (!row || row.saved_hash !== approvedSource.hash || row.saved_snapshot !== approvedSource.snapshot) {
+          throw new ApiError(409, "saved_changed", "The saved code changed after release was requested; review it and release again");
+        }
+        saved = {
+          files: approvedSource.snapshot === null ? { "bot.ts": TEMPLATE } : await this.deps.drafts.snapshotFiles(row.draft_volume, approvedSource.snapshot),
+          snapshot: approvedSource.snapshot,
+        };
+      } else saved = await this.deps.drafts.saved(bot);
       if (healBase !== undefined) {
         const reason = await this.checkHealPublish(bot, healBase, saved.files);
         if (reason) throw new Error(reason);
