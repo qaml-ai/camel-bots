@@ -2204,7 +2204,16 @@ export class Builder {
     const principal = await botPrincipal(this.config.db, bot.id);
     const work = await this.ownerWork(bot.id, owner);
     const team=principal.teamId ? (await this.config.db.query("select id,name from teams where id=$1",[principal.teamId])).rows[0] : null;
-    return { bot, ownerAgent: true, teamId: principal.teamId, team, work, next: "Use work_on_bot for every request about this bot; its owner agent owns the draft." };
+    const [[listed],testServer]=await Promise.all([
+      this.config.bots.list(owner,bot.id),
+      this.config.serverCopies?.source(owner,bot.id).then(openedTestServer).catch((error:unknown)=>{
+        console.error(JSON.stringify({type:"builder_test_server_failed",bot:bot.id,error:(error as Error).message}));
+      }),
+    ]);
+    return { bot, ownerAgent: true, teamId: principal.teamId, team, work,
+      ...(testServer ? {testServer} : {}),status:listed.status,...notAddedOf(listed),
+      app:listed.app && {id:listed.app.id,name:listed.app.name,status:listed.app.status,messages:listed.app.messages,...(listed.app.problem?{problem:listed.app.problem}:{})},
+      next: "Use work_on_bot for every request about this bot; its owner agent owns the draft." };
   }
 
   /** Provision and migrate without ever mounting a bot in a personal builder. */
