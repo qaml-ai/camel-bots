@@ -7,7 +7,7 @@ async function createTeam(page: Page, name = "Writers") {
   await expect(page.getByRole("heading", { name, exact: true, level: 1 })).toBeVisible();
 }
 
-test("create a team, transfer credits and create a one-use invitation", async ({ page }) => {
+test("create a team, transfer credits and create a one-use invitation", { tag: "@smoke" }, async ({ page }) => {
   await createTeam(page);
   await expect(page.getByText("Your personal account and builder chat stay yours.")).toHaveCount(0);
   await expect(page.getByText("Members share each bot’s project discussion and draft.", { exact: false })).toBeVisible();
@@ -27,7 +27,7 @@ test("create a team, transfer credits and create a one-use invitation", async ({
   await expect(page.getByRole("alert")).toContainText("That isn't here anymore");
 });
 
-test("move a personal bot into a team, restrict visibility and inspect who changed it", async ({ page }) => {
+test("move a personal bot into a team, restrict visibility and inspect who changed it", { tag: "@smoke" }, async ({ page }) => {
   await createTeam(page);
   await page.goto("/bots/bot_mochi?tab=settings&fast");
   await expect(page.getByRole("heading", { name: "Sharing", exact: true })).toBeVisible();
