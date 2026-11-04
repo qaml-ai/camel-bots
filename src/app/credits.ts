@@ -35,6 +35,7 @@ import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 import { HEAL_BUCKET, HEAL_LIMITS } from "../ops/heal-verdict.ts";
 import { CREDIT_MARKUP_BPS } from "./credit-skus.ts";
+import { BotFreePools } from "./bot-free-pools.ts";
 
 export const BUILDER_BUCKET = "builder";
 export const botBucket = (bot: string) => `bot:${bot}`;
@@ -122,10 +123,20 @@ export class EndUserCredits {
   readonly options: CreditsOptions;
   readonly camelRun: CamelRun;
   readonly endUsers: EndUsers;
+  readonly botFreePools: BotFreePools;
   constructor(options: CreditsOptions) {
     this.options = options;
     this.camelRun = new CamelRun(options.camelRun);
     this.endUsers = new Agents(options.camelRun).endUsers;
+    this.botFreePools = new BotFreePools({
+      db: options.db, endUsers: this.endUsers,
+      buckets: bot => ({ botBucket: botBucket(bot), decideBucket: decideBucket(bot) }),
+      resumed: subject => creditResumed(options.db, subject),
+      allowances: async subject => {
+        const result = await options.db.query(`select ${dailyAllowanceSql("u", "$2")} as bot from users u where id=$1`, [subject, options.botDailyUsd]);
+        return { bot: microUsd(Number(result.rows[0]?.bot ?? options.botDailyUsd)), decide: microUsd(options.decideDailyUsd ?? 0.25) };
+      },
+    });
   }
 
   /** The tenant's allowances, by bucket: today's free amounts, and none for any other bucket. */
@@ -158,6 +169,9 @@ export class EndUserCredits {
       if (row.creator && this.options.creatorCovered?.(row.id) === false) continue;
       await this.applyAllowances(row.id);
     }
+    const teams = await this.options.db.query("select billing_subject from teams");
+    for (const team of teams.rows) await this.applyTeamAllowances(team.billing_subject);
+    await this.botFreePools.refresh();
     // The tenant's allowances may have changed: bots marked out of credit try again.
     await creditResumed(this.options.db, "*");
     if (paused) console.error(JSON.stringify({ type: "end_user_credits_paused", reason: "the tenant's metering is off (PUT /v1/end-user-settings): no daily budgets hold" }));
@@ -185,6 +199,13 @@ export class EndUserCredits {
       await sql.query("update creators set limits_on=$2, limits_dirty=false where user_id=$1", [owner, row.active]);
     });
     await creditResumed(this.options.db, owner);
+  }
+
+  /** A team has no free builder pool. Each bot keeps the tenant's per-bot allowance. */
+  async applyTeamAllowances(subject: string): Promise<void> {
+    if (!subject.startsWith("team:")) throw new Error("Expected a team billing subject");
+    await this.endUsers.update(subject, { allowances: { [BUILDER_BUCKET]: 0, "bot:*": null } });
+    await creditResumed(this.options.db, subject);
   }
 
   /** A person's credit now, with today's spend of each of `buckets`. */
@@ -313,8 +334,9 @@ export async function botCredit(db: pg.Pool, bot: string): Promise<Credit> {
  */
 export async function botCreditNow(db: pg.Pool, bot: string, now = Date.now()): Promise<{ credit: Credit; out: boolean; since: number }> {
   const { rows: [row] } = await db.query(`
-    select (select owner from app_bots where bot = $1) as owner,
-      exists(select 1 from bot_credit_out where bot = $1 and day = $2::date) as out`, [bot, utcDay(now)]);
+    with payer as (select coalesce((select coalesce(t.billing_subject, a.owner) from app_bots a left join teams t on t.id=a.team_id where a.bot = $1), 'bot:' || $1) as subject)
+    select payer.subject as owner,
+      exists(select 1 from bot_credit_out where bot = $1 and subject = payer.subject and day = $2::date) as out from payer`, [bot, utcDay(now)]);
   return { credit: { subject: botSubject(bot, row?.owner), bucket: botBucket(bot) }, out: row?.out === true, since: now };
 }
 
@@ -342,7 +364,7 @@ export async function noteCreditRefusal(db: pg.Pool, bot: string, since: number,
   }
   try {
     const { rowCount } = await db.query(`
-      with payer as (select coalesce($2, (select owner from app_bots where bot = $1), 'bot:' || $1) as subject)
+      with payer as (select coalesce($2, (select coalesce(t.billing_subject,a.owner) from app_bots a left join teams t on t.id=a.team_id where a.bot = $1), 'bot:' || $1) as subject)
       insert into bot_credit_out (bot, subject, day) select $1, payer.subject, $3::date from payer
       where not exists (select 1 from credit_resumed r where r.subject in ('*', payer.subject) and r.at >= $4)
       on conflict (bot) do update set subject = excluded.subject, day = excluded.day, at = now()`,

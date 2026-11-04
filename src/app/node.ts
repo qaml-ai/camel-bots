@@ -1,3 +1,5 @@
+import { Teams } from "./teams.ts";
+import { TeamCredits } from "./team-credits.ts";
 import { PgServerCopies, type ServerCopies } from "./server-copy.ts";
 import { PreviewServer } from "./preview-server.ts";
 import { TestServerCounts } from "./test-server-counts.ts";
@@ -515,6 +517,15 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     },
   });
   const creditsSetup = config.camelRun.configureCredits !== false ? startCredits(credits, config.web?.publicUrl, db, config.node) : undefined;
+  let refreshingFreePools = false;
+  const freePoolRefresh = setInterval(() => {
+    if (refreshingFreePools) return;
+    refreshingFreePools = true;
+    void credits.botFreePools.refresh()
+      .catch(error => console.error(JSON.stringify({ type: "bot_free_pools_refresh_failed", error: (error as Error).message })))
+      .finally(() => { refreshingFreePools = false; });
+  }, 60_000);
+  freePoolRefresh.unref();
   // Paid credits (CREDIT_SKUS): purchases into credit, on whichever node holds their lease (src/app/purchases.ts).
   // `paidCredits` is what other parts are given: absent, nothing offers, grants or charges credits.
   const purchases = config.paid ? new Purchases({
@@ -776,14 +787,30 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       recordSent: (bot, channel, message) => directory.recordSent(bot, channel, message),
     });
     firstUsers = hellos;
+    const teams = new Teams(db, {
+      beforeMove: async ({ bot, from, to }) => {
+        await builder?.drainBotOwner(bot);
+        // Live and preview agents have immutable subjects, too. Remove their old bindings before changing payer.
+        await agents.removeBot(bot);
+        if (to.isTeam) await credits.applyTeamAllowances(to.subject);
+        await credits.botFreePools.move(bot, from.subject, to.subject);
+      },
+      afterMove: async ({ bot }) => { await credits.botFreePools.reconcile(bot); await builder?.ensureBotOwner(bot); },
+      beforePolicyChange: async ({ bots }) => { for (const bot of bots) await builder?.drainBotOwner(bot); },
+    });
+    const teamCredits = new TeamCredits(teams, credits);
     const bots: Bots = new Bots({
       copies,
       voiceLibrary: new CamelRun(camelRun),
       db, journey, webhooks, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
       sharedAppId: config.discord.applicationId,
       onPreviewReset: (bot, generation) => agents.removePreview(bot, generation),
-      // A new bot needs no agent of its own: its owner's camel-builder opens it (and the draft is made then). Not
-      // mounted from here, where its owner's agent may be in a turn.
+      onCreate: async bot => { await builder?.ensureBotOwner(bot); },
+      onInstallRelease: async (user, bot) => {
+        if (!builder) throw new Error("The bot owner is not ready to release");
+        await builder.ownerCommand(user, bot, "release");
+      },
+      // New bots get their persistent owner before their creator can begin authoring.
       onDelete: async bot => {
         const results = await Promise.allSettled([builder?.remove(bot), agents.removeBot(bot)]);
         const failed = results.find(result => result.status === "rejected");
@@ -817,7 +844,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       drafts, reports, firstUsers: hellos,
       ...(paidCredits ? { paidCredits } : {}),
     });
+    void builder.migrateBotOwners().catch(error => console.error(JSON.stringify({ type: "bot_owner_migration_failed", error: (error as Error).message })));
     templateUpdates = templateUpdatesOrOff({ db, bots, drafts, versions, workers: builder.workers,
+      runAuto: bot => builder!.ownerAutoTemplates(bot),
       enabled: () => config.templateUpdates?.enabled ?? autoUpdatesFromEnv(process.env) });
     if (templateUpdates) {
       templateUpdatesSweep = new TemplateUpdatesSweep({ updates: templateUpdates, ownership,
@@ -913,7 +942,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}) },
       ...(config.roblox?.oauth ? { oauth: { ...config.roblox.oauth, ...(config.roblox.oauthBase ? { base: config.roblox.oauthBase } : {}) } } : {}),
     });
-    api = createApi({ ...(robloxLink ? { robloxLink } : {}), auth, bots, serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger: new CreditLedger({ db, credits }) });
+    api = createApi({ teams, teamCredits, ...(robloxLink ? { robloxLink } : {}), auth, bots, serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger: new CreditLedger({ db, credits }) });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -1363,6 +1392,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   });
   const stopTaking = () => {
     creditsSetup?.stop();
+    clearInterval(freePoolRefresh);
     snapshotGc.stop();
     watcher.stop();
     profiler?.stop();

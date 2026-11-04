@@ -7,6 +7,7 @@ import { highestAppRole, sortedRoles, unviewableChannels, visibleChannels, type 
 import { BOT_PERMISSIONS, SHARED_APP_PERMISSIONS, grantUrl } from "../discord/install.ts";
 import { serverInfo, type RawGuild } from "../discord/manage.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
+import { requireBotAccess } from "./teams.ts";
 import type { PreviewServer } from "./preview-server.ts";
 
 /**
@@ -91,7 +92,7 @@ export interface ServerCopiesOptions {
 type GuildCopy = Omit<ServerCopy, "ownerRoles">;
 type Client = { rest: DiscordRest; botUserId?: Snowflake };
 type Cached<T> = { until: number; pending: Promise<T> };
-type OwnedBot = { app: Snowflake | null; generation: number };
+type OwnedBot = { app: Snowflake | null; generation: number; team: boolean };
 const absent = (error: unknown) => error instanceof DiscordApiError && (error.status === 403 || error.status === 404);
 
 // A member read or an unusable app must not be mistaken for an app that left the server.
@@ -178,7 +179,10 @@ export class PgServerCopies implements ServerCopies {
       throw new NotAddedError(`${names.app} isn't in ${names.guild} yet`, this.#addUrl(owned.app, guild));
     }
     const before = await this.#resolve(owner, bot, owned.app);
-    await this.#options.db.query(`
+    if (owned.team) await this.#options.db.query(`
+      insert into team_preview_copies (bot, owner, guild) values ($1, $2, $3)
+      on conflict (bot, owner) do update set guild = excluded.guild, chosen_at = now()`, [bot, owner, guild]);
+    else await this.#options.db.query(`
       insert into preview_copies (bot, guild) values ($1, $2)
       on conflict (bot) do update set guild = excluded.guild, chosen_at = now()`, [bot, guild]);
     const after = await this.#resolve(owner, bot, owned.app);
@@ -220,14 +224,22 @@ export class PgServerCopies implements ServerCopies {
   }
 
   async #owned(owner: string, bot: string): Promise<OwnedBot | null> {
-    const { rows } = await this.#options.db.query<{ preview_generation: number }>(
-      "select preview_generation from app_bots where bot = $1 and owner = $2", [bot, owner]);
-    if (!rows[0]) return null;
-    return { app: (await this.#options.directory.bot(bot))?.app ?? null, generation: rows[0].preview_generation };
+    const principal = await requireBotAccess(this.#options.db, owner, bot, "read").catch(error => {
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return null;
+      throw error;
+    });
+    if (!principal) return null;
+    const { rows } = principal.isTeam
+      ? await this.#options.db.query("insert into team_previews(bot,owner) values($1,$2) on conflict(bot,owner) do update set owner=excluded.owner returning generation", [bot,owner])
+      : await this.#options.db.query("select preview_generation as generation from app_bots where bot=$1", [bot]);
+    return { app: (await this.#options.directory.bot(bot))?.app ?? null, generation: rows[0].generation, team: principal.isTeam };
   }
 
   async #resolve(owner: string, bot: string, app: Snowflake | null): Promise<{ guild: Snowflake | null; chosen: boolean }> {
-    const { rows } = await this.#options.db.query<{ guild: string | null }>("select guild from preview_copies where bot = $1", [bot]);
+    const { rows } = await this.#options.db.query<{ guild: string | null }>(`
+      select c.guild from preview_copies c join app_bots a on a.bot=c.bot where c.bot=$1 and a.team_id is null
+      union all
+      select c.guild from team_preview_copies c join app_bots a on a.bot=c.bot where c.bot=$1 and c.owner=$2 and a.team_id is not null`, [bot,owner]);
     if (rows[0]) return { guild: rows[0].guild, chosen: true };
     const bound = await this.#options.directory.botGuilds(bot);
     if (bound.length) return { guild: bound.length === 1 ? bound[0]! : null, chosen: false };

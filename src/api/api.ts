@@ -1,3 +1,6 @@
+import type { Teams } from "../app/teams.ts";
+import { withBotOwnerLock } from "../app/bot-owner-lock.ts";
+import { registerTeamRoutes, TEAM_API_ROUTES, type TeamCreditRoutes } from "./teams.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
 import { CREATORS, CREATOR_DAILY_CREDITS } from "../shared/creators.ts";
 import { CREATOR_ANNOUNCEMENT } from "../shared/announcements.ts";
@@ -48,6 +51,8 @@ import * as S from "./schemas.ts";
 import { TIPS_STOP_PATH, helloChannelOf, tipsUserOf, type FirstUsers } from "./first-users.ts";
 
 export interface ApiConfig {
+  teams?: Teams;
+  teamCredits?: TeamCreditRoutes;
   journey?: import("../journey/journey.ts").BotJourney;
   auth: Auth;
   bots: Bots;
@@ -254,6 +259,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   const routes: Route<Context>[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, path, handler });
+  if (config.teams) registerTeamRoutes(route, signedIn, config.teams, config.teamCredits);
+  route("GET", "/api/bots/:id/authoring", async (_r, p, c) => {
+    const { session } = await owned(c, p);
+    return json(await builder().ownerWork(p.id, session.user.id));
+  });
 
   /**
    * A sign-in with Discord starting: to Discord's page, with the cookie that marks this browser as the one it started
@@ -544,9 +554,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const discord = config.discord.apiBase ? { apiBase: config.discord.apiBase } : {};
     // The bot's own app: the code is its app's, exchanged with its client secret.
     const app = claim.a;
+    // A sealed link is not lasting authority: membership and the selected app
+    // may have changed while the person was on Discord's screen.
+    const withInstallAccess = <T,>(work: () => Promise<T>) => bots.withBotAccess(claim!.u,bot,"deploy",async()=>{
+      if((await bots.get(claim!.u,bot)).app?.id !== app) throw new ApiError(409,"app_changed","The bot's Discord app changed; start its install again");
+      return work();
+    });
     let installed: Awaited<ReturnType<typeof completeInstall>>;
     try {
-      const clientSecret = app ? await appsOn().clientSecret(app) : config.discord.clientSecret;
+      const clientSecret = await withInstallAccess(async()=>app ? await appsOn().clientSecret(app) : config.discord.clientSecret);
       if (!clientSecret) {
         failed("client_secret_missing");
         return fail("The app's client secret was removed. Add it again in the bot's Settings, or pick the channel in camel bots.");
@@ -557,7 +573,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         failed("exchange", { discordStatus: error.status, code: error.code, redirectUri: installRedirect });
         // Reset in the portal since: forget it, so the bot's page picks channels itself again.
         if (app && (error.status === 401 || error.code === "invalid_client")) {
-          await appsOn().dropClientSecret(app);
+          await withInstallAccess(()=>bots.withAppAccess(claim!.u,app,"settings",()=>appsOn().dropClientSecret(app)));
           return fail("Discord stopped accepting the app's client secret (was it reset?). Add the new one in the bot's Settings, or pick the channel in camel bots.");
         }
       } else failed("exchange", { error: (error as Error).message });
@@ -569,13 +585,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return fail("This link is for someone else's bot. Open it signed in to Discord as the bot's owner.");
     }
     const { guildId, guild, legacyWebhook } = installed;
-    await bots.recordInstall(claim.u, bot, guildId, app ?? null, claim.v ?? null).catch(error => failed("record", { guild: guildId, error: (error as Error).message }));
-    if (!app) {
-      await directory.guildInstalled(guildId, installed.guildName ?? "").catch(error => failed("guild_installed", { guild: guildId, error: (error as Error).message }));
-    }
+    const steps = await withInstallAccess(async () => {
+      await bots.recordInstall(claim!.u, bot, guildId, app ?? null, claim!.v ?? null).catch(error => failed("record", { guild: guildId, error: (error as Error).message }));
+      if (!app) {
+        await directory.guildInstalled(guildId, installed.guildName ?? "").catch(error => failed("guild_installed", { guild: guildId, error: (error as Error).message }));
+      }
+      return bots.nextSteps(bot).catch(() => ({ needsChannel: true, voice: null }));
+    });
     // A link made before webhook.incoming was dropped: its webhook goes, and the channel picked on Discord's screen counts.
     if (legacyWebhook) void deleteInstallWebhook(legacyWebhook.webhook, discord).catch(error => failed("webhook_delete", { guild: guildId, channel: legacyWebhook.channelId, error: (error as Error).message }));
-    const steps = await bots.nextSteps(bot).catch(() => ({ needsChannel: true, voice: null }));
     const server = guild.name ?? "your server";
     const botPage = `/bots/${encodeURIComponent(bot)}`;
     const elsewhere = { label: "Wrong server? Add it to another", href: `${botPage}/add` };
@@ -1088,18 +1106,18 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const user = signedIn(context).user.id;
     return app(await setupStep("connect", user, async () => bots.connectApp(user, (await body(request, S.AppToken)).token)));
   });
-  route("GET", "/api/apps/:app", async (_request, params, context) => app(await appsOn().owned(signedIn(context).user.id, params.app)));
+  route("GET", "/api/apps/:app", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "read", owner => appsOn().owned(owner, params.app))));
   route("PATCH", "/api/apps/:app", async (request, params, context) => app(await bots.updateApp(signedIn(context).user.id, params.app, await body(request, S.UpdateApp))));
   route("PUT", "/api/apps/:app/token", async (request, params, context) =>
     app(await bots.replaceAppToken(signedIn(context).user.id, params.app, (await body(request, S.AppToken)).token)));
   // Its OAuth2 client secret, for Add to Discord in one Discord screen (checked with Discord; sealed; never sent back).
   route("PUT", "/api/apps/:app/client-secret", async (request, params, context) =>
-    app(await appsOn().setClientSecret(signedIn(context).user.id, params.app, (await body(request, S.AppClientSecret)).secret)));
-  route("DELETE", "/api/apps/:app/client-secret", async (_request, params, context) => app(await appsOn().setClientSecret(signedIn(context).user.id, params.app, null)));
+    app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", async owner => appsOn().setClientSecret(owner, params.app, (await body(request, S.AppClientSecret)).secret))));
+  route("DELETE", "/api/apps/:app/client-secret", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", owner => appsOn().setClientSecret(owner, params.app, null))));
   route("POST", "/api/apps/:app/refresh", async (_request, params, context) => app(await bots.refreshApp(signedIn(context).user.id, params.app)));
-  route("POST", "/api/apps/:app/message-content", async (_request, params, context) => app(await appsOn().enableMessageContent(signedIn(context).user.id, params.app)));
-  route("POST", "/api/apps/:app/server-members", async (_request, params, context) => app(await appsOn().enableServerMembers(signedIn(context).user.id, params.app)));
-  route("GET", "/api/apps/:app/guilds", async (_request, params, context) => json(await appsOn().botGuilds(signedIn(context).user.id, params.app)));
+  route("POST", "/api/apps/:app/message-content", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", owner => appsOn().enableMessageContent(owner, params.app))));
+  route("POST", "/api/apps/:app/server-members", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", owner => appsOn().enableServerMembers(owner, params.app))));
+  route("GET", "/api/apps/:app/guilds", async (_request, params, context) => json(await bots.withAppAccess(signedIn(context).user.id, params.app, "read", owner => appsOn().botGuilds(owner, params.app))));
   route("DELETE", "/api/apps/:app", async (_request, params, context) => {
     await bots.removeApp(signedIn(context).user.id, params.app);
     return new Response(null, { status: 204 });
@@ -1174,7 +1192,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/files", async (_request, params, context) => json(await bots.files((await owned(context, params)).bot)));
   route("GET", "/api/bots/:id/files/*path", async (_request, params, context) => ok(S.FileContent, await bots.readFile((await owned(context, params)).bot, params.path)));
 
-  route("POST", "/api/bots/:id/check", async (_request, params, context) => ok(S.CheckResult, await bots.check((await owned(context, params)).bot)));
+  route("POST", "/api/bots/:id/check", async (_request, params, context) => ok(S.CheckResult, await builder().ownerCommand(signedIn(context).user.id, (await owned(context, params)).bot, "check")));
   route("POST", "/api/bots/:id/preview", async (request, params, context) => {
     const { session, bot } = await owned(context, params);
     const { clientId, ...input } = await body(request, S.PreviewRequest);
@@ -1216,7 +1234,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     ok(S.PreviewQueryResult, await bots.previewData(signedIn(context).user.id, params.id, (await body(request, S.PreviewQuery)).sql)));
   route("GET", "/api/bots/:id/preview/schedules", async (_request, params, context) => ok(S.PreviewSchedule.array(), await bots.previewSchedules(signedIn(context).user.id, params.id)));
   route("DELETE", "/api/bots/:id/preview", async (_request, params, context) => {
-    await bots.resetPreview(signedIn(context).user.id, params.id);
+    await builder().ownerCommand(signedIn(context).user.id, params.id, "reset-preview");
     return new Response(null, { status: 204 });
   });
   // Which server the test channel copies (docs/test-server-copy.md), and the servers the person could pick: those they
@@ -1258,7 +1276,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/bots/:id/release", async (request, params, context) => {
     const { session, bot } = await owned(context, params);
     const { version, label } = await body(request, S.Release);
-    return ok(S.Version, await bots.release(bot, version, session.user.id, undefined, label));
+    return ok(S.Version, await builder().ownerCommand(session.user.id, bot, "release", { version, label }));
   });
   route("PATCH", "/api/bots/:id/versions/:version", async (request, params, context) =>
     ok(S.Version, await bots.labelVersion((await owned(context, params)).bot, versionOf(params), (await body(request, S.VersionLabel)).label)));
@@ -1272,7 +1290,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   route("POST", "/api/bots/:id/versions/:version/rollback", async (_request, params, context) => {
     const { session, bot } = await owned(context, params);
-    return ok(S.Version, await bots.rollback(bot, versionOf(params), session.user.id));
+    return ok(S.Version, await builder().ownerCommand(session.user.id, bot, "rollback", { version: versionOf(params) }));
   });
 
   route("GET", "/api/bots/:id/install", async (request, params, context) => {
@@ -1291,7 +1309,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const channelId = "channelId" in input ? input.channelId : ALL_CHANNELS;
     // Every channel too: only someone who manages the server (as for any channel here).
     await managedGuild(session, guildId);
-    const added = await bots.bind(bot, guildId, channelId);
+    const added = await bots.bind(bot, guildId, channelId, { actor: session.user.id });
     // camel-builder's request_install sends a bot Discord's one screen can't take here: its card settles with this.
     const resumed = await config.builder?.pickedHere(session.user.id, bot, guildId, channelId).catch(error => {
       console.error(JSON.stringify({ type: "install_failed", stage: "request_answer", bot, error: (error as Error).message }));
@@ -1487,7 +1505,32 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         const found = match(request.method, path);
         if (!found) throw notFound();
         if ("allowed" in found) return json({ error: { code: "method_not_allowed", message: `Use ${found.allowed.join(" or ")}` } }, 405, { allow: found.allowed.join(", ") });
-        return await found.route.handler(request, found.params, context);
+        const invoke = async () => {
+        if (config.teams && /^\/api\/bots\/[^/]+(?:\/|$)/.test(path) && found.params.id) {
+          const user = signedIn(context).user.id;
+          const suffix = path.replace(/^\/api\/bots\/[^/]+/, "");
+          const action = !mutation(request.method) ? (suffix.startsWith("/secrets") ? "settings" : "read")
+            : request.method === "DELETE" && !suffix ? "delete"
+            : /(?:^\/(release|rollback|bindings|install|hello)|\/rollback$)/.test(suffix) ? "deploy"
+            : /^\/(preview|check|versions)/.test(suffix) ? "edit" : "settings";
+          await config.teams.requireBot(user, found.params.id, action);
+        }
+        const response = await found.route.handler(request, found.params, context);
+        if (config.teams && mutation(request.method) && response.ok && found.params.id && path.startsWith("/api/bots/")) {
+          const principal = await config.teams.principal(found.params.id).catch(() => null);
+          await config.teams.record(config.teams.db, principal?.teamId ?? null, found.params.id, signedIn(context).user.id,
+            `${request.method.toLowerCase()}:${found.route.path}`, {});
+        }
+        return response;
+        };
+        const suffix = path.replace(/^\/api\/bots\/[^/]+/, "");
+        // Queue commands and policy changes take this lock themselves. Other mutations keep their permission
+        // check and side effects in one admission window, so a revocation cannot overtake an admitted write.
+        const ownsAdmission = /^\/(ownership|visibility|check|release)$/.test(suffix)
+          || /^\/versions\/[^/]+\/rollback$/.test(suffix)
+          || (request.method === "DELETE" && suffix === "/preview");
+        return config.teams && found.params.id && path.startsWith("/api/bots/") && mutation(request.method) && !ownsAdmission
+          ? withBotOwnerLock(config.teams.db, found.params.id, invoke) : invoke();
       };
       // A read is asked again when the database connection failed (a failover, a restart): the API's GETs change
       // nothing. /auth/ and the add pages' GETs are not reads (an OAuth code works once).
@@ -1523,6 +1566,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
+  ...TEAM_API_ROUTES,
+  { method: "GET", path: "/api/bots/{id}/authoring", summary: "The current shared bot requester, without private builder history" },
   { method: "GET", path: "/api/creators/me", summary: "Creator eligibility, application, limits, growth and 10 newest videos", response: S.CreatorMe },
   { method: "GET", path: "/api/creators/code", summary: "Check a creator code while typing; 30 a minute per user", query: { code: "The creator code to check; trimmed and upper-cased" }, response: S.CreatorCodeCheck },
   { method: "POST", path: "/api/creators/apply", summary: "Apply for a creator account or edit a pending application; 10 attempts per user per minute", body: S.ApplyCreator, response: S.CreatorMe },

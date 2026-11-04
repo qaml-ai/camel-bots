@@ -275,8 +275,15 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   /** A bucket's day as camelRun says it: its allowance and what it spent (raw), and what the balance paid (charged, with the markup). */
   const bucketDay = (user: FakeEndUser, bucket: string) => {
     const allowance = allowanceOf(user, bucket);
-    const allowanceSpent = Math.min(allowance, user.spent[bucket] ?? 0);
-    return { bucket, allowance, allowanceSpent, paidSpent: Math.round(Math.max(0, (user.spent[bucket] ?? 0) - allowance) * (10_000 + credits.settings.markupBps) / 10_000), held: user.held[bucket] ?? 0, allowanceLeft: Math.max(0, allowance - (user.spent[bucket] ?? 0) - (user.held[bucket] ?? 0)) };
+    const today = new Date().toISOString().slice(0, 10);
+    const recorded = user.days.get(today)?.buckets.get(bucket);
+    const raw = user.ledger.filter(entry => entry.kind === "usage" && entry.bucket === bucket && new Date(entry.createdAt).toISOString().startsWith(today)).reduce((sum, entry) => sum + entry.raw, 0);
+    // A few older fixtures set `spent` directly. Real charges retain their free
+    // and paid split when an allowance changes, as end_user_days does.
+    const injected = (user.spent[bucket] ?? 0) !== raw;
+    const allowanceSpent = injected ? Math.min(allowance, user.spent[bucket] ?? 0) : recorded?.freeRaw ?? 0;
+    const paidSpent = injected ? Math.round(Math.max(0, (user.spent[bucket] ?? 0) - allowance) * (10_000 + credits.settings.markupBps) / 10_000) : recorded?.paidCharged ?? 0;
+    return { bucket, allowance, allowanceSpent, paidSpent, held: user.held[bucket] ?? 0, allowanceLeft: Math.max(0, allowance - allowanceSpent - (user.held[bucket] ?? 0)) };
   };
   const lotsView = (user: FakeEndUser) => {
     const live = user.lots.filter(lot => lot.remaining > 0).sort((a, b) => a.expiresAt - b.expiresAt);
@@ -337,6 +344,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   let answerDelayOf: (method: string, path: string, body: any) => number = () => 0;
   /** Requests held before they take effect until a test lets them go (`hold`). */
   const holds: Array<{ method: string; path: RegExp; arrived: () => void; released: Promise<void> }> = [];
+  let servedTools: ((request: Request) => Promise<Response>) | undefined;
+  const executions = new Map<string, Promise<unknown>>();
   const agentById = (id: string) => [...agents.values()].find(agent => agent.id === id);
   /** Long polls waiting on an agent's events or a request's end. */
   const waiters = new Set<() => void>();
@@ -438,7 +447,9 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       return { ...found, contentType: signed[2]!.endsWith(".png") ? "image/png" : "application/octet-stream" };
     }
     // Every call camel-bots makes is an operator's, with the API key.
-    if (req.headers.authorization !== `Bearer ${apiKey}`) refuse(401, "unauthorized", "an operator's call needs the API key");
+    const clientId=/^\/clients\/([^/]+)(?:\/|$)/.exec(path)?.[1];
+    const ownClient=clientId && agentById(clientId) && req.headers.authorization===`Bearer agent-token-${clientId}`;
+    if (req.headers.authorization !== `Bearer ${apiKey}` && !ownClient) refuse(401, "unauthorized", "an operator's call needs the API key");
     const fault = faults.findIndex(entry => entry.method === method && entry.path.test(path));
     if (fault >= 0) { const { status, code } = faults.splice(fault, 1)[0]!; refuse(status, code ?? "injected", `fake camelRun refuses ${method} ${path}`); }
     if (path === "/v1/me") return [200, { tenant: TENANT, via: "key", defaultModel: "anthropic/claude-sonnet-5" }];
@@ -693,7 +704,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       agents.set(key, agent);
       return [201, { id: agent.id, token: `agent-token-${agent.id}`, expiresAt: null }];
     }
-    const agentPath = /^\/v1\/agents\/([^/]+)(?:\/(.+))?$/.exec(path);
+    const agentPath = /^\/(?:v1\/agents|clients)\/([^/]+)(?:\/(.+))?$/.exec(path);
     if (agentPath) {
       const ref = decodeURIComponent(agentPath[1]);
       const rest = agentPath[2];
@@ -743,6 +754,24 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         await waitFor(Math.min(Number(query.get("wait") ?? 0), 2) * 1000, () => pending().length > 0);
         const list = pending();
         return [200, { cursor: String(list.at(-1)?.id ?? after), events: list }];
+      }
+      if (rest === "requests" && method === "POST" && body?.method === "execute") {
+        const known=agent.requests.get(body.id);
+        if(known?.outcome) return [200,known];
+        if(!servedTools) return refuse(503,"tools_unavailable","Register fakeCamelRun.serveTools before testing owner commands");
+        const command=/^return await tools\.bot__apply_owner_command\(\{command:("[^"]+")\}\)$/.exec(body.params?.code ?? "");
+        if(!command) return refuse(400,"unsupported_execute","The fake executes only the application owner command");
+        const execute=async()=>{
+          const result=await runtime.callTool(servedTools!,new URL("/builder/mcp",agent.body?.mcpServers?.[0]?.url ?? [...definitions.values()].find(d=>d.id===agent.body.definition)?.fields.mcpServers?.[0]?.url ?? "https://bots.example").toString(),"apply_owner_command",{command:JSON.parse(command[1])},{agent:agent.id,subject:agent.body.subject,context:agent.body.context,actor:body.params.actor,requestId:body.id});
+          const value=String((result.content[0] as {text?:string})?.text ?? "");
+          const outcome=result.isError ? {error:value} : {result:{output:[value]}};
+          const record={id:body.id,state:"completed" as const,status:result.isError?"failed" as const:"completed" as const,outcome};
+          agent.requests.set(body.id,record);
+          return record;
+        };
+        const pending=(executions.get(agent.id) ?? Promise.resolve()).then(execute);
+        executions.set(agent.id,pending.catch(()=>{}));
+        return [200,await pending];
       }
       const requestPath = rest && /^requests\/([^/]+)$/.exec(rest);
       if (requestPath && method === "GET") {
@@ -1000,13 +1029,22 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     toolCalls.push({ request: sent, headers: { ...headersOf(request.headers), ...headersOf(response.headers) }, response: await response.clone().text() });
     return response;
   };
-  const runtime: typeof signer = {
+  type Identity = Parameters<typeof signer.token>[0] & { requestId?: string; approval?: Record<string,unknown> };
+  const signedRequest=async(serverUrl:string,message:unknown,identity?:Identity|null)=>{
+    const request=await signer.request(serverUrl,message,identity);
+    if(identity?.requestId || identity?.approval) request.headers.set("authorization",`Bearer ${await signer.token(identity,serverUrl,{claims:{...(identity.requestId?{req:identity.requestId}:{}),...(identity.approval?{approval:identity.approval}:{})}})}`);
+    return request;
+  };
+  const runtime = {
     ...signer,
-    callTool: (handler, serverUrl, name, args, identity) => signer.callTool(recorded(handler), serverUrl, name, args, identity),
-    // A request made here is recorded as it is made; send it through `recorded` to record its answer too.
-    request: async (serverUrl, message, identity) => {
-      const request = await signer.request(serverUrl, message, identity);
-      toolCalls.push({ request: await request.clone().text(), headers: headersOf(request.headers), response: "" });
+    callTool: async (handler:(request:Request)=>Promise<Response>,serverUrl:string,name:string,args:Record<string,unknown>,identity:Identity,options?:{idempotencyKey?:string}) => {
+      const response=await recorded(handler)(await signedRequest(serverUrl,{jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args,...(options?.idempotencyKey?{_meta:{"agent-runtime/idempotencyKey":options.idempotencyKey}}:{})}},identity));
+      const body=await response.json() as {result:{content:Array<Record<string,unknown>>;isError?:boolean;structuredContent?:Record<string,unknown>}};
+      return body.result;
+    },
+    request: async (serverUrl:string,message:unknown,identity?:Identity|null) => {
+      const request=await signedRequest(serverUrl,message,identity);
+      toolCalls.push({request:await request.clone().text(),headers:headersOf(request.headers),response:""});
       return request;
     },
   };
@@ -1030,6 +1068,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     },
     /** The fetch camel-bots is given: camelRun's API here, its signing keys from `runtime`. */
     fetch: fetchVia,
+    /** Attach this test's app endpoint for deterministic queued owner-command execution. */
+    serveTools: (handler: (request: Request) => Promise<Response>) => { servedTools=handler; },
     /** A tool server's handler, recording what goes through it as `runtime.callTool` does. */
     recorded,
     /** An agent by its id or the key it was made with (for tests; camelRun's own routes take ids). */

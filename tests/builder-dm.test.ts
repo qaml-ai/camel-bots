@@ -135,6 +135,7 @@ const start = async (name: string, withGateway: boolean, gather = { ms: 0 }) => 
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
     turnsTickMs: 100, builderDmGather: gather,
   });
+  camelRun.serveTools(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   nodes.push(node);
   return node;
 };

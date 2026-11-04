@@ -1,6 +1,7 @@
 // A bot's per-server profile on the camel app through the web API and camel-builder's set_bot_profile (behind the
 // person's approval): owners only, image checks, the public picture, whose look a server shows and why, and what Discord
 // is sent. A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its API (tests/camelrun.ts).
+import { ownerToolRouter } from "./owner-tools.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -72,6 +73,7 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
     serverProfilesTickMs: 3600_000,
   });
   const base = node.url;
+  camelRun.serveTools(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const signIn = (user: keyof typeof USERS) => signInAt(base, user);
   const [ana, bo] = [await signIn("ana"), await signIn("bo")];
   const api = async (cookie: string, method: string, path: string, json?: unknown) => {
@@ -169,18 +171,20 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   // camel-builder: set_bot_profile waits for the owner's approval, takes a picture file from its files, and says
   // what each server shows. Opened, the bot's draft is at /bot.
   const tools = `${publicUrl}/builder/mcp`;
+  const routed = ownerToolRouter(db, camelRun, base, tools);
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
   const call = async (name: string, args: Record<string, unknown>, options: { key?: string; approvedBy?: Record<string, unknown> } = {}) => {
     const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}) } };
+    const caller = await routed(name, args, identity);
     const request = options.approvedBy
       ? new Request(tools, {
         method: "POST", body: JSON.stringify(message),
         headers: {
           "content-type": "application/json", accept: "application/json, text/event-stream",
-          authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } })}`,
+          authorization: `Bearer ${await camelRun.runtime.token(caller, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } })}`,
         },
       })
-      : await camelRun.runtime.request(tools, message, identity);
+      : await camelRun.runtime.request(tools, message, caller);
     const result = (await (await fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
     if (result.resultType === "input_required") return { asked: true, value: null as any };
     const text = (result.content[0] as { text: string }).text;

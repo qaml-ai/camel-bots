@@ -224,6 +224,7 @@ export const NewWebhook = z.object({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,
 
 export const Bot = z.object({
   id: z.string(),
+  teamId: z.string().nullable().optional(),
   name: z.string().describe("Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there)"),
   description: z.string(), avatarEmoji: z.string(),
   avatarColor: z.string().nullable().describe("The colour behind its emoji (#rrggbb); null: its emoji's own"),

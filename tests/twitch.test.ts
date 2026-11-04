@@ -8,6 +8,7 @@ import { Twitch, TwitchApi, manifestTwitch, previewTwitchEvent, twitchFromEnv, t
 import type { BotManifest, TwitchEvent } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
 import { CALLBACK, FakeTwitch, SECRET, signed } from "./twitch-fake.ts";
+import { Teams } from "../src/app/teams.ts";
 
 async function world(limits: ConstructorParameters<typeof Twitch>[0]["limits"] = {}) {
   const { pool } = await testDatabase();
@@ -148,7 +149,7 @@ test("ctx.twitch.follow and unfollow: the manifest's events, real channels only,
   await assert.rejects(twitch.follow("ping", manifest, "d"), /a bot hears 3 Twitch channels at most, and this one would hear 4/);
   await release("ping2", { twitch: {} });
   assert.deepEqual(await twitch.follow("ping2", { twitch: {} }, "d"), { followed: true });
-  await assert.rejects(twitch.follow("ping2", { twitch: {} }, "e"), /one person's bots hear 4 Twitch channels at most together/);
+  await assert.rejects(twitch.follow("ping2", { twitch: {} }, "e"), /one account's bots hear 4 Twitch channels at most together/);
   // Another owner's bot isn't counted with ana's.
   await release("bos", { twitch: { channels: ["e"] } }, "bo");
   // A followed channel takes the manifest's events, and a release keeps it (with the new manifest's).
@@ -160,6 +161,17 @@ test("ctx.twitch.follow and unfollow: the manifest's events, real channels only,
   assert.deepEqual(await twitch.unfollow("ping", "b"), { unfollowed: false });
   // A release whose manifest would put the bot past its limit is refused, saying why.
   await assert.rejects(release("ping", { twitch: { channels: ["a", "b", "d"] } }), /a bot hears 3 Twitch channels at most, and this one would hear 4 \(its manifest has 3\)/);
+});
+
+test("moving bots into a team preserves the account-wide Twitch channel limit", async () => {
+  const { db, twitch, fake, release } = await world({ channelsPerBot: 3, channelsPerOwner: 3 });
+  for (const [index, name] of ["a", "b", "c", "d"].entries()) fake.user(name, String(index + 1));
+  await release("shared1", { twitch: { channels: ["a", "b"] } });
+  await release("shared2", { twitch: { channels: ["c"] } });
+  const teams = new Teams(db), team = await teams.create("ana", "Stream team");
+  await teams.moveBot("ana", "shared1", team.id);
+  await teams.moveBot("ana", "shared2", team.id);
+  await assert.rejects(twitch.follow("shared2", { twitch: {} }, "d"), /one account's bots hear 3 Twitch channels/);
 });
 
 test("reads: Twitch's answers shaped for bots, cached, at most readsPerMinute calls a bot, and none while Twitch's budget is low", async () => {

@@ -120,12 +120,12 @@ function runOf(row: Record<string, unknown>): PreviewRun {
  * Whether a message of a bot's test channel runs is a layout: sent as one, or edited into one (for good, as on
  * Discord), so a preview refuses a content edit of it as Discord would.
  */
-export async function previewLayout(db: Db, bot: string, messageId: string): Promise<boolean> {
+export async function previewLayout(db: Db, bot: string, messageId: string, owner?: string): Promise<boolean> {
   const { rows } = await db.query(`
     select 1 from preview_runs r cross join lateral jsonb_array_elements(case jsonb_typeof(r.actions) when 'array' then r.actions else '[]'::jsonb end) a
-    where r.bot = $1 and r.kind = 'run' and a->'message' ? 'layout'
+    where r.bot = $1 and ($3::text is null or r.owner = $3) and r.kind = 'run' and a->'message' ? 'layout'
       and ((a->>'type' in ('reply', 'send') and a->>'id' = $2) or (a->>'type' = 'edit' and a->>'messageId' = $2))
-    limit 1`, [bot, messageId]);
+    limit 1`, [bot, messageId, owner ?? null]);
   return rows.length > 0;
 }
 
@@ -133,11 +133,11 @@ export async function previewLayout(db: Db, bot: string, messageId: string): Pro
  * Whether a bot's test channel runs posted a message (a reply or a send, its agent turns' too): the preview's ledger
  * of its own messages, so a preview refuses an edit or delete of anyone else's as the live host does.
  */
-export async function previewSent(db: Db, bot: string, messageId: string): Promise<boolean> {
+export async function previewSent(db: Db, bot: string, messageId: string, owner?: string): Promise<boolean> {
   const { rows } = await db.query(`
     select 1 from preview_runs r cross join lateral jsonb_array_elements(case jsonb_typeof(r.actions) when 'array' then r.actions else '[]'::jsonb end) a
-    where r.bot = $1 and r.kind = 'run' and a->>'type' in ('reply', 'send') and a->>'id' = $2
-    limit 1`, [bot, messageId]);
+    where r.bot = $1 and ($3::text is null or r.owner = $3) and r.kind = 'run' and a->>'type' in ('reply', 'send') and a->>'id' = $2
+    limit 1`, [bot, messageId, owner ?? null]);
   return rows.length > 0;
 }
 
@@ -146,15 +146,15 @@ export async function previewSent(db: Db, bot: string, messageId: string): Promi
  * else the test channel its run was in (`home`). Null for a message the runs don't have. A click or reaction on it
  * happens there, as on Discord.
  */
-export async function previewMessageChannel(db: Db, bot: string, messageId: string): Promise<{ sent?: string; home: "try" | "general" } | null> {
+export async function previewMessageChannel(db: Db, bot: string, messageId: string, owner?: string): Promise<{ sent?: string; home: "try" | "general" } | null> {
   const { rows } = await db.query<{ sent: string | null; home: string | null }>(`
     select a->>'channel' as sent, r.request->>'channel' as home
     from preview_runs r cross join lateral jsonb_array_elements(case jsonb_typeof(r.actions) when 'array' then r.actions else '[]'::jsonb end) a
-    where r.bot = $1 and r.kind = 'run' and a->>'type' in ('reply', 'send') and a->>'id' = $2
+    where r.bot = $1 and ($3::text is null or r.owner = $3) and r.kind = 'run' and a->>'type' in ('reply', 'send') and a->>'id' = $2
     union all
     select null, r.request->>'channel' from preview_runs r
-    where r.bot = $1 and r.kind = 'run' and r.request->>'kind' = 'message' and r.request->>'messageId' = $2
-    limit 1`, [bot, messageId]);
+    where r.bot = $1 and ($3::text is null or r.owner = $3) and r.kind = 'run' and r.request->>'kind' = 'message' and r.request->>'messageId' = $2
+    limit 1`, [bot, messageId, owner ?? null]);
   if (!rows[0]) return null;
   return { ...(rows[0].sent ? { sent: rows[0].sent } : {}), home: rows[0].home === "general" ? "general" : "try" };
 }
@@ -209,10 +209,10 @@ export class PreviewRuns {
    * The bot's runs written after `after` (a rev; 0 for all kept), in the order they were written, and the rev to ask
    * after next. With `waitMs`, waits that long for one when there are none yet (until `signal` aborts).
    */
-  async since(bot: string, after: number, options: { waitMs?: number; signal?: AbortSignal } = {}): Promise<{ runs: PreviewRun[]; rev: number }> {
+  async since(bot: string, after: number, options: { waitMs?: number; signal?: AbortSignal; owner?: string } = {}): Promise<{ runs: PreviewRun[]; rev: number }> {
     const deadline = Date.now() + (options.waitMs ?? 0);
     for (;;) {
-      const { rows } = await this.db.query(`select ${COLUMNS} from preview_runs where bot = $1 and rev > $2 order by rev limit $3`, [bot, after, PREVIEW_KEEP]);
+      const { rows } = await this.db.query(`select ${COLUMNS} from preview_runs where bot = $1 and rev > $2 and ($4::text is null or owner=$4) order by rev limit $3`, [bot, after, PREVIEW_KEEP, options.owner ?? null]);
       if (rows.length || Date.now() >= deadline || options.signal?.aborted) {
         const runs = rows.map(runOf);
         return { runs, rev: runs.length ? Math.max(after, ...runs.map(run => run.rev)) : after };
@@ -240,9 +240,9 @@ export class PreviewRuns {
   }
 
   /** The bot's newest runs, oldest first. */
-  async recent(bot: string, limit: number, before?: number): Promise<PreviewRun[]> {
+  async recent(bot: string, limit: number, before?: number, owner?: string): Promise<PreviewRun[]> {
     const { rows } = await this.db.query(
-      `select ${COLUMNS} from preview_runs where bot = $1 and ($3::bigint is null or seq < $3) order by seq desc limit $2`, [bot, limit, before ?? null]);
+      `select ${COLUMNS} from preview_runs where bot = $1 and ($3::bigint is null or seq < $3) and ($4::text is null or owner = $4) order by seq desc limit $2`, [bot, limit, before ?? null, owner ?? null]);
     return rows.map(runOf).reverse();
   }
 
@@ -278,8 +278,8 @@ export class PreviewRuns {
   }
 
   /** The bot's transcript as text, for camel-builder: its newest runs, oldest first. */
-  async transcript(bot: string, limit: number, before?: number): Promise<{ lines: string[]; more: boolean }> {
-    const runs = await this.recent(bot, limit + 1, before);
+  async transcript(bot: string, limit: number, before?: number, owner?: string): Promise<{ lines: string[]; more: boolean }> {
+    const runs = await this.recent(bot, limit + 1, before, owner);
     const more = runs.length > limit;
     return { lines: (more ? runs.slice(1) : runs).map(run => runLine(run, "builder")), more };
   }

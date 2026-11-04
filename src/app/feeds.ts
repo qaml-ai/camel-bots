@@ -47,7 +47,7 @@ export class Feeds {
   }
 
   private async owner(sql: Sql, bot: string): Promise<string> {
-    const { rows } = await sql.query("select owner from app_bots where bot = $1", [bot]);
+    const { rows } = await sql.query("select coalesce(t.billing_subject,b.owner) as owner from app_bots b left join teams t on t.id=b.team_id where b.bot = $1", [bot]);
     if (!rows.length) throw new HostError("Feed access needs a bot owner");
     return rows[0].owner;
   }
@@ -77,7 +77,7 @@ export class Feeds {
     await this.admit(sql, url);
     const owner = await this.owner(sql, bot);
     const counts = await sql.query(`select (select count(*) from bot_feeds where bot = $1 and url <> $2)::int bot,
-      (select count(*) from bot_feeds f join app_bots b using (bot) where b.owner = $3 and not (f.bot = $1 and f.url = $2))::int owner`, [bot, url, owner]);
+      (select count(*) from bot_feeds f join app_bots b using (bot) left join teams t on t.id=b.team_id where coalesce(t.billing_subject,b.owner) = $3 and not (f.bot = $1 and f.url = $2))::int owner`, [bot, url, owner]);
     if (counts.rows[0].bot >= FEED_LIMITS.perBot || counts.rows[0].owner >= FEED_LIMITS.perOwner) {
       limitHit("feeds", bot, owner, counts.rows[0].bot >= FEED_LIMITS.perBot ? FEED_LIMITS.perBot : FEED_LIMITS.perOwner);
       throw new HostError(`Feed limit: ${FEED_LIMITS.perBot} per bot and ${FEED_LIMITS.perOwner} per owner`);

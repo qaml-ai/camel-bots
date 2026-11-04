@@ -313,14 +313,15 @@ export class Twitch {
   async #withinLimits(sql: pg.Pool | pg.PoolClient, bot: string, why: () => string) {
     const { rows: [counts] } = await sql.query(`
       select (select count(*) from twitch_follows where bot = $1)::int as bot,
-        (select count(*) from twitch_follows f join app_bots b using (bot) where b.owner = (select owner from app_bots where bot = $1))::int as owner`, [bot]);
+        (select count(*) from twitch_follows f join app_bots b using (bot) left join teams t on t.id=b.team_id
+          where coalesce(t.billing_subject,b.owner) = (select coalesce(t2.billing_subject,b2.owner) from app_bots b2 left join teams t2 on t2.id=b2.team_id where b2.bot=$1))::int as owner`, [bot]);
     if (counts.bot > this.limits.channelsPerBot) {
       limitHit("twitch_channels", bot, null, this.limits.channelsPerBot);
       throw new HostError(`a bot hears ${this.limits.channelsPerBot} Twitch channels at most, and this one would hear ${counts.bot} (${why()}): unfollow some (ctx.twitch.unfollow)`);
     }
     if (counts.owner > this.limits.channelsPerOwner) {
       limitHit("twitch_channels_owner", bot, null, this.limits.channelsPerOwner);
-      throw new HostError(`one person's bots hear ${this.limits.channelsPerOwner} Twitch channels at most together, and theirs would hear ${counts.owner}: unfollow some`);
+      throw new HostError(`one account's bots hear ${this.limits.channelsPerOwner} Twitch channels at most together, and theirs would hear ${counts.owner}: unfollow some`);
     }
   }
 

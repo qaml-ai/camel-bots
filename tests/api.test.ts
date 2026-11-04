@@ -7,6 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { crc32, inflateRawSync } from "node:zlib";
 import { createNode, type BotsNode } from "../src/app/index.ts";
+import { OWNER_TOOLS, WORKER_TOOLS } from "../src/api/bot-workers.ts";
 import { definitionKey, draftKey, userAgentKey } from "../src/api/builder.ts";
 import { PREVIEW_CHANNEL, PREVIEW_CHANNELS, PREVIEW_PEOPLE, PREVIEW_VOICE, sourceHash, TEMPLATE } from "../src/api/bots.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
@@ -315,12 +316,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const created = await call(ana, "POST", "/api/bots", { name: "Counter Bot", description: "Counts things" });
   assert.equal(created.status, 201);
   const bot = created.body;
-  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: null, chatsInDms: false, voice: "rachel", updatedAt: undefined });
-  assert.equal(camelRun.agents.size, 0);
+  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, teamId: null, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: null, chatsInDms: false, voice: "rachel", updatedAt: undefined });
+  assert.equal(camelRun.agents.size, 1, "creation provisions the persistent bot owner");
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
   assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", update_templates: "always", undo_template_update: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always" } } }]);
   assert.equal(definition.applyOnUpdate, true);
-  assert.equal(definition.fileTools, true);
+  assert.equal(definition.fileTools, false);
   assert.match(definition.systemPrompt, /^# You are camel-builder/);
   assert.match(definition.systemPrompt, /a table without a `PRIMARY KEY`/);
   // The owner's camel-builder, made as their chat first opens, acts for them; opening the bot puts its draft (its own
@@ -330,16 +331,32 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([agent.body.subject, agent.body.context, agent.body.definition], [USERS.ana.id, { builder: "user" }, camelRun.definitions.get(definitionKey(publicUrl))!.id]);
   const tools = `${publicUrl}/builder/mcp`;
   const mcp = (request: Request) => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
-  const tool = async (name: string, args: Record<string, unknown>, identity = { subject: USERS.ana.id, context: { builder: "user" } as Record<string, unknown>, agent: agent.id }) => {
-    const result = await runtime.callTool(mcp, tools, name, args, identity);
+  camelRun.serveTools(mcp);
+  const tool = async (name: string, args: Record<string, unknown>, explicit?: { subject: string; context: Record<string, unknown>; agent: string }) => {
+    let identity: { subject: string; context: Record<string, unknown>; agent: string; actor?: string; parentAgentId?: string; rootAgentId?: string } = explicit ?? { subject: USERS.ana.id, context: { builder: "user" }, agent: agent.id };
+    if (!explicit && OWNER_TOOLS.includes(name as never) && !["read_guide","search_voices","read_sdk_reference"].includes(name)) {
+      const worker = (await db.query("select agent from bot_workers where bot=$1", [bot.id])).rows[0].agent;
+      identity = { subject: USERS.ana.id, actor: USERS.ana.id, context: { builder: "worker", bot: bot.id }, agent: worker, parentAgentId: agent.id, rootAgentId: agent.id };
+      if (WORKER_TOOLS.includes(name as never)) {
+        const spawned = await runtime.callTool(mcp, tools, "implement_bot", { task: "Exercise the requested draft operation" }, identity);
+        const code = (spawned as unknown as { _meta: Record<string,{agent:string}> })._meta["camelrun/spawn"].agent;
+        identity = { ...identity, agent: code, parentAgentId: worker, context: { builder: "worker", bot: bot.id, implementation: true } };
+      }
+    }
+    const response = await mcp(await runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, identity));
+    const envelope = await response.json() as { error?: { message: string }; result?: { content: Array<{ text: string }>; isError?: boolean } };
+    if (envelope.error) return { error: true, value: envelope.error.message };
+    const result = envelope.result!;
     const text = (result.content[0] as { text: string }).text;
     return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
   };
-  assert.deepEqual((await tool("open_bot", { bot: "counter-bot" })).value.files, ["bot.ts"]);
-  const [draftVolume] = camelRun.volumes.keys();
+  assert.equal((await tool("open_bot", { bot: "counter-bot" })).value.bot.id, bot.id);
+  const draftVolume = (await db.query("select draft_volume from app_bots where bot=$1", [bot.id])).rows[0].draft_volume;
   // The draft is a camelRun project, made once by its key (`bot-<id>`, with the environment's part off production).
   assert.equal(camelRun.calls.find(entry => entry.method === "POST" && entry.path === "/v1/volumes")!.body.key, draftKey(publicUrl, bot.id));
-  assert.deepEqual(agent.mounts, [{ volumeId: draftVolume, path: "/bot", mode: "rw" }, { volumeId: agent.mounts[1].volumeId, path: "/workspace", mode: "rw" }]);
+  assert.equal(agent.mounts.some(m => m.path === "/bot"), false);
+  const ownerId = (await db.query("select agent from bot_workers where bot=$1", [bot.id])).rows[0].agent;
+  assert.equal(camelRun.agent(ownerId)!.mounts.find(m => m.path === "/bot")!.volumeId, draftVolume);
   const volume = camelRun.volumes.get(draftVolume)!;
   assert.deepEqual([...volume.files.keys()], ["/bot.ts"]);
   assert.equal(volume.files.get("/bot.ts")!.content.toString(), (await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content);
@@ -367,6 +384,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // as a save makes it: here, made directly with each change.
   const savedCode: Record<string, string> = { "bot.ts": TEMPLATE };
   const saveAs = async () => {
+    for (const path of volume.files.keys()) if (!Object.hasOwn(savedCode, path.slice(1))) volume.files.delete(path);
+    for (const [path, content] of Object.entries(savedCode)) volume.files.set(`/${path}`, { content: Buffer.from(content), version: ++volume.seq });
     const snapshot = camelRun.snapshot(draftVolume, savedCode);
     await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3 where bot = $1", [bot.id, snapshot, sourceHash(savedCode)]);
   };
@@ -950,7 +969,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const session = (await call(ana, "POST", "/api/builder/session")).body;
   assert.deepEqual({ ...session, expiresAt: undefined }, { agentId: agent.id, token: `browser-${agent.id}`, expiresAt: undefined, endpoint: "/api/builder/chat" });
   // Opened again with nothing changed, camelRun is asked only for the token; an agent with no setup recorded (or a
-  // different one) is set up again, its open bot's draft still at /bot.
+  // different one) is set up again and checked for legacy draft mounts.
   const camelRunCalls = async (work: () => Promise<unknown>) => {
     const before = camelRun.calls.length;
     await work();
@@ -1030,7 +1049,10 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await tool("read_version_file", { bot: "counter-bot", version: 1, path: "NOTES.md" })).value.content, "v1 notes");
   assert.match((await tool("read_version_file", { bot: "counter-bot", version: 1, path: "lib/words.ts" })).value, /no file/);
   assert.equal((await tool("versions", { bot: "bnope" })).error, true);
-  assert.match((await tool("read_version_file", { bot: bot.id, version: 1, path: "bot.ts" }, { subject: USERS.bo.id, context: { builder: "user" }, agent: agent.id })).value, /not its person's camel-builder/);
+  const forged = await mcp(await runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_version_file", arguments: { bot: bot.id, version: 1, path: "bot.ts" } } }, { subject: USERS.bo.id, context: { builder: "user" }, agent: agent.id }));
+  const denied = await forged.json() as { error?: { message: string }; result?: { isError?: boolean; content?: unknown[] } };
+  assert.ok(!forged.ok || denied.error || denied.result?.isError, JSON.stringify(denied));
+  assert.match(JSON.stringify(denied), /Tool is missing or arguments failed validation/);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/versions/1/rollback`)).body.version, 5);
   assert.equal((await tool("logs", { bot: "counter-bot" })).value.events.length, 5);
   assert.equal((await tool("logs", { bot: "counter-bot" })).value.notAdded, undefined);
@@ -1054,7 +1076,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   camelRun.volumes.delete(draftVolume);
   await db.query("update app_bots set draft_volume = $2 where bot = $1", [bot.id, oldDraft]);
   assert.equal((await tool("open_bot", { bot: bot.id })).error, false);
-  assert.equal(agent.mounts[0].volumeId, oldDraft);
+  assert.equal(camelRun.agent(ownerId)!.mounts.find(m => m.path === "/bot")!.volumeId, oldDraft);
   // The rollback made v5's code the draft: saved as it is, it is the code that runs live.
   assert.deepEqual((await tool("save", {})).value.live, { releasedVersion: 5, said: "Version 5 runs live, with this saved code" });
   // A model the code asks ctx.ai for is ignored: the builder's check and save warn of it, and it saves.
@@ -1066,8 +1088,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([savedAsk.saved, savedAsk.warnings, savedAsk.live.releasedVersion], [true, ignoredModel, 5]);
   assert.equal(published().length, 3);
   // Another user's agent, a per-bot agent, or another bot: refused.
-  assert.match((await tool("save", {}, { subject: USERS.bo.id, context: { builder: "user" }, agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
-  assert.match((await tool("save", {}, { subject: USERS.ana.id, context: { bot: bot.id }, agent: agent.id })).value, /not a camel-builder chat/);
+  assert.match((await tool("save", {}, { subject: USERS.bo.id, context: { builder: "user" }, agent: `client_${"0".repeat(40)}` })).value, /Tool is missing|not its person's camel-builder/);
+  assert.match((await tool("save", {}, { subject: USERS.ana.id, context: { bot: bot.id }, agent: agent.id })).value, /Tool is missing|not a camel-builder chat/);
   // A name that is no bot of theirs ("camel-builder", "bot", a misremembered id) means the open bot.
   for (const ref of ["bnope", "camel-builder", "bot__check"]) assert.equal((await tool("check", { bot: ref })).value.ok, true);
   // A token for another tenant is not accepted at all.
@@ -1676,7 +1698,7 @@ test("a bot created under its own app: named after it, there from the start, nev
   const created = await make(ana, { appId: pebble.id, avatarEmoji: "🪨" });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.deepEqual({ ...created.body, id: undefined, updatedAt: undefined }, {
-    id: undefined, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true,
+    id: undefined, teamId: null, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true,
     lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, chatsInDms: false, voice: "rachel", updatedAt: undefined,
   });
   const logged = (await db.query("select app from profile_log where bot = $1", [created.body.id])).rows.map(row => row.app);

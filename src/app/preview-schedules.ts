@@ -109,13 +109,16 @@ export class PreviewSchedules {
    */
   async due(limit = 20): Promise<Array<PreviewSchedule & { bot: string; generation: number; owner: string }>> {
     const { rows } = await this.db.query(`
-      delete from preview_schedules s using app_bots b
-      where b.bot = s.bot and (s.bot, s.generation, s.name) in (
-        select p.bot, p.generation, p.name from preview_schedules p join app_bots a on a.bot = p.bot
+      with due as (
+        select p.bot, p.generation, p.name, coalesce(t.owner, a.owner) as owner
+        from preview_schedules p join app_bots a on a.bot = p.bot
+        left join team_previews t on t.bot = p.bot and t.generation = p.generation
         where p.source = 'alarm' and p.next_at <= now() and p.next_at - p.created_at <= $1 * interval '1 millisecond'
-          and p.generation = a.preview_generation
+          and ((a.team_id is null and p.generation = a.preview_generation) or (a.team_id is not null and t.owner is not null))
         order by p.next_at limit $2 for update of p skip locked)
-      returning s.bot, s.generation, b.owner, ${COLUMNS.split(", ").map(column => `s.${column}`).join(", ")}`, [AUTO_ALARM_MS, limit]);
+      delete from preview_schedules s using due
+      where s.bot = due.bot and s.generation = due.generation and s.name = due.name
+      returning s.bot, s.generation, due.owner, ${COLUMNS.split(", ").map(column => `s.${column}`).join(", ")}`, [AUTO_ALARM_MS, limit]);
     return rows.map(row => ({ ...scheduleOf(row), bot: row.bot, generation: row.generation, owner: row.owner }));
   }
 

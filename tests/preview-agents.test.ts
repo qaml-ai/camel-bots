@@ -7,6 +7,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { avatarUrl } from "../src/discord/api.ts";
 import { PREVIEW_EVERYONE } from "../src/app/preview.ts";
+import { OWNER_TOOLS, WORKER_TOOLS } from "../src/api/bot-workers.ts";
 import { COMMAND_PERMISSIONS } from "../src/types.ts";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
@@ -46,6 +47,7 @@ after(async () => {
   await Promise.all([discord.stop(), camelRun.close()]);
 });
 
+camelRun.serveTools(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 const ana = await signIn(node.url, "ana");
 const call = async (method: string, path: string, json?: unknown) => {
   const response = await fetch(`${node.url}${path}`, {
@@ -59,10 +61,25 @@ const until = async (check: () => Promise<boolean>, ms: number) => {
   for (const deadline = Date.now() + ms; Date.now() < deadline; await new Promise(resolve => setTimeout(resolve, 25))) if (await check()) return;
   throw new Error(`not within ${ms} ms: ${check}`);
 };
-type Identity = { subject: string; context: Record<string, unknown>; agent: string };
+type Identity = { subject: string; context: Record<string, unknown>; agent: string; actor?: string; parentAgentId?: string; rootAgentId?: string };
 const via = (path: string) => (request: Request) => fetch(`${node.url}${path}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
 const callTool = async (url: string, name: string, args: Record<string, unknown>, as: Identity) => {
-  const result = await camelRun.runtime.callTool(via(new URL(url).pathname), url, name, args, as);
+  const endpoint = via(new URL(url).pathname);
+  if (new URL(url).pathname === "/builder/mcp" && as.context.builder === "user" && OWNER_TOOLS.includes(name as never)) {
+    const ref = String(args.bot ?? "").replace(/^@/, "");
+    const { rows: [owner] } = await db.query(`select b.bot,w.agent,w.owner from app_bots b join discord_bots d using(bot) join bot_workers w using(bot)
+      where (b.bot=$1 or d.name=$1) and b.owner=$2 limit 1`, [ref, as.subject]);
+    assert.ok(owner, `No owner for preview of ${ref}`);
+    const coordinator: Identity = { subject: owner.owner, agent: owner.agent, context: { builder: "worker", bot: owner.bot }, actor: as.subject, rootAgentId: as.agent, parentAgentId: as.agent };
+    if (!WORKER_TOOLS.includes(name as never)) as = coordinator;
+    else {
+    const work = await camelRun.runtime.callTool(endpoint, url, "implement_bot", { task: "Exercise this bot's preview" }, coordinator);
+    assert.notEqual(work.isError, true, JSON.stringify(work));
+    const agent = (work as unknown as { _meta: Record<string, {agent:string}> })._meta["camelrun/spawn"].agent;
+    as = { ...coordinator, agent, parentAgentId: coordinator.agent, context: { builder: "worker", bot: owner.bot, implementation: true } };
+    }
+  }
+  const result = await camelRun.runtime.callTool(endpoint, url, name, args, as);
   return { error: result.isError === true, text: (result.content[0] as { text: string }).text, structured: (result as { structuredContent?: unknown }).structuredContent };
 };
 
@@ -107,8 +124,8 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   // The builder says something that addresses the bot: its handler sends it to the agent, which starts a turn. The
   // preview waits for the turn's answer (below).
   const asking = tool("preview", { bot: "helper", kind: "message", content: "helper, where is order a-1?" });
-  await until(async () => [...camelRun.agents.values()].some(entry => entry.body?.context?.bot === bot.id && entry.prompts.length > 0), 10_000);
-  const agent = [...camelRun.agents.values()].find(entry => entry.body?.context?.bot === bot.id)!;
+  await until(async () => [...camelRun.agents.values()].some(entry => entry.body?.context?.bot === bot.id && entry.body.context.preview === 1 && entry.prompts.length > 0), 10_000);
+  const agent = [...camelRun.agents.values()].find(entry => entry.body?.context?.bot === bot.id && entry.body.context.preview === 1)!;
   assert.deepEqual(agent.body.context, { bot: bot.id, agent: "helper", key: PREVIEW_CHANNEL, preview: 1, code: "draft" });
   assert.equal(agent.body.subject, ANA.id);
   // Its configuration is its own, the draft's: no definition (a tenant's are few, #311).
@@ -430,8 +447,8 @@ test("pictures in previews: an agent sees the test channel's images and bytes (a
   // The preview's own agent gets the picture by its link in the test channel, and the bytes inline. The preview waits
   // for the turn's answer, so the turn ends while it waits.
   const sending = tool("preview", { bot: "eyes", kind: "message", content: "eyes, what is this?", attachments: [{ path: "/bot/cat.png" }] });
-  await until(async () => [...camelRun.agents.values()].some(entry => entry.body?.context?.bot === bot.id && entry.prompts.length > 0), 10_000);
-  const agent = [...camelRun.agents.values()].find(entry => entry.body?.context?.bot === bot.id)!;
+  await until(async () => [...camelRun.agents.values()].some(entry => entry.body?.context?.bot === bot.id && entry.body.context.preview === 1 && entry.prompts.length > 0), 10_000);
+  const agent = [...camelRun.agents.values()].find(entry => entry.body?.context?.bot === bot.id && entry.body.context.preview === 1)!;
   const [prompt] = agent.prompts;
   camelRun.end(agent.id, prompt!.requestId, { reply: "A cat.", usage: { costUsd: 0.01 } });
   const sent = await sending;

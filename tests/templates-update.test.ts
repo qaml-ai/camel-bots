@@ -15,6 +15,7 @@ import { readChangelog, templatesVersion, type Changelog } from "../src/template
 import { latestOf, readReleased, type Released } from "../src/templates/released.ts";
 import { fileHash, readCopies, recordCopies } from "../src/templates/record.ts";
 import { TemplateUpdates, type TemplateUpdatesOptions } from "../src/templates/update.ts";
+import { Teams } from "../src/app/teams.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -577,11 +578,25 @@ test("a later template target is eligible after an undo", options, async t => {
 
 test("requests and undo enforce ownership", options, async t => {
   const w = await rig(t);
-  await assert.rejects(w.service.apply(BOT, { mode: "request", user: "another owner" }), /No bot/);
+  await assert.rejects(w.service.apply(BOT, { mode: "request", user: "another owner" }), /No (such )?bot/);
   assert.equal((await w.rows()).length, 0);
   await w.service.apply(BOT, { mode: "auto" });
-  await assert.rejects(w.service.undo(BOT, "another owner"), /No bot/);
+  await assert.rejects(w.service.undo(BOT, "another owner"), /No (such )?bot/);
   assert.equal(await w.live(), 2);
+});
+
+test("team template updates and undo enforce deployment roles", options, async t => {
+  const w = await rig(t);
+  const teams = new Teams(w.db), team = await teams.create(OWNER, "Template team");
+  await teams.moveBot(OWNER, BOT, team.id);
+  await w.db.query("insert into users(id,name) values('admin','Admin'),('member','Member')");
+  await w.db.query("insert into team_members(team_id,user_id,role) values($1,'admin','admin'),($1,'member','member')", [team.id]);
+  await assert.rejects(w.service.apply(BOT, { mode: "request", user: "member" }), /owner or admin/);
+  assert.equal(await w.live(), 1);
+  assert.equal((await w.service.apply(BOT, { mode: "request", user: "admin" })).status, "applied");
+  await assert.rejects(w.service.undo(BOT, "member"), /owner or admin/);
+  await w.service.undo(BOT, "admin");
+  assert.equal(await w.live(), 3);
 });
 
 test("an automatic update preserves all live snapshot files, including scratch, binary and large files", options, async t => {

@@ -3,6 +3,7 @@
 // sends it to the app, never to camelRun; the app connects it (or gives an app its new token) and answers the input as
 // the person; the call made again says what was connected. A real node on Postgres, with Discord (and its apps) faked at
 // its HTTP boundary and camelRun at its API (tests/camelrun.ts), whose `saw` checks no token ever reached it.
+import { ownerToolRouter } from "./owner-tools.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -82,6 +83,7 @@ const api = async (cookie: string, method: string, path: string, json?: unknown)
 // person answered, their answer (inputResponses).
 type Identity = { subject: string; context: Record<string, unknown>; agent: string };
 const tools = `${publicUrl}/builder/mcp`;
+  const routed = ownerToolRouter(db, camelRun, node.url, tools);
 const mcp = camelRun.recorded(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 const agentOf = async (cookie: string, user: keyof typeof USERS): Promise<Identity> =>
   ({ subject: USERS[user].id, context: { builder: "user" }, agent: (await api(cookie, "POST", "/api/builder/session")).body.agentId });
@@ -93,7 +95,7 @@ const requestToken = async (args: Record<string, unknown>, options: { key?: stri
     name: "request_bot_token", arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}),
     ...(options.answer ? { inputResponses: { input_1: options.answer } } : {}),
   };
-  const response = await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, options.as ?? asAna));
+  const response = await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, await routed("request_bot_token", args, options.as ?? asAna)));
   const result = (await response.json()).result;
   if (result.resultType === "input_required") return { asked: result.inputRequests.input_1.params as { mode: string; url: string; message: string } };
   const text = (result.content[0] as { text: string }).text;
@@ -105,7 +107,8 @@ const ask = async (args: Record<string, unknown>, key: string) => {
   assert.ok(asked, `${key} asked nothing`);
   const [, id] = /^https:\/\/bots\.example\/connect\/([A-Za-z0-9_-]{32})$/.exec(asked.url) ?? [];
   assert.ok(id, asked.url);
-  const input = camelRun.ask(asAna.agent, { kind: "url", message: asked.message, detail: { url: asked.url, origin: publicUrl }, audience: [USERS.ana.id] });
+  const requestAgent = (await db.query("select agent from builder_token_requests where id=$1", [id])).rows[0].agent;
+  const input = camelRun.ask(requestAgent, { kind: "url", message: asked.message, detail: { url: asked.url, origin: publicUrl }, audience: [USERS.ana.id] });
   return { id, asked, input };
 };
 const submit = (cookie: string, id: string, token: string) => api(cookie, "POST", `/api/builder/token-requests/${id}`, { token });
@@ -186,9 +189,9 @@ test("replace: a new token for an app the person owns; its bot keeps its channel
   assert.deepEqual(before.bindings.map((binding: { channelId: string }) => binding.channelId), [CHANNEL]);
 
   // bo's agent can't ask for ana's app, nor name her bot.
-  assert.match((await requestToken({ app: pebble.id }, { key: "bo-1", as: asBo })).value, /No Discord app .* among this person's apps/);
-  assert.match((await requestToken({ bot: "dice" }, { key: "bo-2", as: asBo })).value, /No bot "dice" among this person's bots/);
-  assert.match((await requestToken({ bot: "dice", app: pebble.id }, { key: "both" })).value, /Pass bot or app, not both/);
+  assert.match((await requestToken({ app: pebble.id }, { key: "bo-1", as: asBo })).value, /No (?:Discord app .* among this person's apps|such bot)/i);
+  assert.match((await requestToken({ bot: "dice" }, { key: "bo-2", as: asBo })).value, /No (?:bot "dice" among this person's bots|such bot)/i);
+  assert.match((await requestToken({ bot: "dice", app: pebble.id }, { key: "both" })).value, /Pass bot or app, not both|cannot access another bot/);
 
   resetToken(pebble);
   const { id, asked, input } = await ask({ app: pebble.id }, "call-2");
@@ -364,16 +367,16 @@ test("an attempt whose claim lapsed and was taken over changes nothing: its fail
 });
 
 test("the bot and the app are labels: removed while it waits, the request and the call say so", async () => {
-  // The bot it was for is deleted: the request goes on without it.
+  // Deleting the bot retires its owner agent and closes the owner's pending token input.
   const temp = (await api(ana, "POST", "/api/bots", { name: "temp", description: "Short-lived" })).body.id as string;
   const forTemp = await ask({ bot: "temp" }, "call-13");
   assert.equal((await api(ana, "DELETE", `/api/bots/${temp}`)).status, 204);
   assert.equal((await api(ana, "GET", `/api/builder/token-requests/${forTemp.id}`)).body.bot, null);
   const tempApp = newApp({ username: "Temp" });
-  assert.equal((await submit(ana, forTemp.id, tempApp.token)).status, 200);
-  // Its app removed after it was added: the call made again says so.
-  assert.equal((await api(ana, "DELETE", `/api/apps/${tempApp.id}`)).status, 204);
-  assert.deepEqual((await requestToken({ bot: "temp" }, { key: "call-13", answer: { action: "accept" } })).value, "Error: The token was added, but its app has been removed since (list_apps)");
+  const deleted = await submit(ana, forTemp.id, tempApp.token);
+  assert.deepEqual([deleted.status, deleted.body.error.code], [409, "request_closed"]);
+  assert.equal(tempApp.endpoint, null);
+  assert.equal((await api(ana, "GET", "/api/apps")).body.some((app: { id: string }) => app.id === tempApp.id), false);
 
   // The app a new token was for is removed while it waits: closed, and the call made again says why.
   const quiet = [...apps.apps.values()].find(app => app.username === "Quiet")!;

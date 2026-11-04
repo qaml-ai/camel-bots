@@ -1,3 +1,6 @@
+import { requireBotAccess, botPrincipal, botVisibleSql, type BotAction } from "../app/teams.ts";
+import { withBotOwnerLock } from "../app/bot-owner-lock.ts";
+import { withDiscordAppLock } from "../app/discord-app-lock.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { forgetTestServerBot } from "../app/test-server-counts.ts";
 import { posix } from "node:path";
@@ -181,6 +184,8 @@ export interface BotsDeps {
   pool?: CodeExecutor;
   /** Called after a bot is created, and before it is deleted (its draft leaves camel-builder, and its volume goes). */
   onCreate?(bot: string, owner: string): Promise<void>;
+  /** Installing unpublished code goes through the persistent owner queue. */
+  onInstallRelease?(user: string, bot: string): Promise<void>;
   onDelete?(bot: string): Promise<void>;
   /** After a reset of a bot's test data: its old generation's preview agents go (BotAgents.removePreview). */
   onPreviewReset?(bot: string, generation: number): Promise<void>;
@@ -686,9 +691,11 @@ export class Bots {
   }
 
   /** The bot, when `user` owns it; else not found (whether or not it exists). */
-  async owned(user: string, bot: string): Promise<{ bot: string; previewGeneration: number }> {
-    const { rows } = await this.deps.db.query("select bot, preview_generation from app_bots where bot = $1 and owner = $2", [bot, user]);
-    if (!rows[0]) throw notFound("No such bot");
+  async owned(user: string, bot: string, action: BotAction = "read"): Promise<{ bot: string; previewGeneration: number }> {
+    const access = await requireBotAccess(this.deps.db, user, bot, action);
+    const { rows } = access.isTeam
+      ? await this.deps.db.query("insert into team_previews(bot,owner) values($1,$2) on conflict(bot,owner) do update set owner=excluded.owner returning generation as preview_generation", [bot, user])
+      : await this.deps.db.query("select preview_generation from app_bots where bot=$1", [bot]);
     return { bot, previewGeneration: rows[0].preview_generation };
   }
 
@@ -696,7 +703,7 @@ export class Bots {
     const { rows } = await this.deps.db.query(`
       -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
       with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
-      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.voice, r.version, b.updated_at,
+      select b.bot, b.team_id, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.voice, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         -- When it was last used, and how often in the last 24 hours (LAST_USED_SQL): not what it ignored, nor most failures.
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
@@ -712,7 +719,7 @@ export class Bots {
         sl.limits as safety_limits, sl.set_by as safety_set_by, sl.set_at as safety_set_at
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot) left join bot_safety_limits sl using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
-      where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
+      where ${botVisibleSql("b", "$1")} and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
     const { rows: bindings } = await this.deps.db.query(`
       select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels, g.all_auto, g.all_joined
@@ -723,7 +730,7 @@ export class Bots {
     const notAdded = await this.notAdded(ids);
     const { rows: schedulePauses } = await this.deps.db.query("select bot, name, reason, failures, paused_at from bot_schedule_pauses where bot = any($1) and resumed_at is null order by paused_at, name", [ids]);
     return rows.map(row => ({
-      id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
+      id: row.bot, teamId: row.team_id, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
       // Its uploaded picture, on Camel's app (under its own app, the app's picture is its).
       picture: row.app_id ? null : pictureUrl(row.bot, row.picture_hash),
       status: row.paused ? "paused" : row.version === null ? "draft" : row.last_ok === false ? "error" : "live",
@@ -812,7 +819,7 @@ export class Bots {
    * nothing charged.
    */
   async setMadeWith(user: string, bot: string, shown: boolean, expect?: MadeWithPrice) {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "spend");
     if (!this.deps.madeWith) throw new ApiError(503, "credits_unavailable", "Taking off “Made with camelAI” isn't offered on this server yet.");
     try { await this.deps.madeWith.set(user, bot, shown, expect); }
     catch (error) {
@@ -833,7 +840,7 @@ export class Bots {
 
   /** Add a secret, or give one a new value; what's wrong with it is a 400 (or a 409 past the count). */
   async setSecret(user: string, bot: string, name: string, value: string): Promise<SecretListing> {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "settings");
     try { return await this.secretsOn().set(bot, name, value); }
     catch (error) {
       if (error instanceof SecretError) throw new ApiError(error.code === "too_many" ? 409 : 400, error.code, error.message);
@@ -842,7 +849,7 @@ export class Bots {
   }
 
   async removeSecret(user: string, bot: string, name: string): Promise<void> {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "settings");
     if (!(await this.secretsOn().remove(bot, name))) throw notFound(`${bot} has no secret ${name}`);
   }
 
@@ -867,6 +874,13 @@ export class Bots {
    * never on Camel's app: its profile is made under the app, so no server's names constrain it.
    */
   async create(user: string, input: { name?: string; description: string; avatarEmoji?: string; avatarColor?: string; picture?: string; appId?: string }) {
+    const create = () => this.createRecord(user, input);
+    const bot = input.appId ? await withDiscordAppLock(this.deps.db, input.appId, create) : await create();
+    await this.deps.onCreate?.(bot, user);
+    return this.get(user, bot);
+  }
+
+  private async createRecord(user: string, input: { name?: string; description: string; avatarEmoji?: string; avatarColor?: string; picture?: string; appId?: string }) {
     if (containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
     // An uploaded picture is a bot on Camel's app's: under its own app, the app's picture is its picture.
     if (input.picture !== undefined && input.appId) throw new ApiError(409, "own_app", "Under its own Discord app, a bot's picture is the app's: change it with PATCH /api/apps/{id}.");
@@ -904,8 +918,7 @@ export class Bots {
       throw this.refused(error, bot);
     }
     if (input.appId) await this.madeWith(input.appId);
-    await this.deps.onCreate?.(bot, user);
-    return this.get(user, bot);
+    return bot;
   }
 
   /**
@@ -914,7 +927,7 @@ export class Bots {
    * choice, the latest: an emoji or a colour picked without a picture replaces an uploaded one.
    */
   async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; resumeSchedule?: string; voice?: string }) {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "settings");
     const voice = input.voice === undefined ? undefined : botVoice(input.voice)?.id;
     if (input.voice !== undefined && !voice) throw badRequest(`voice: one of ${VOICE_LIST}`);
     if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
@@ -956,7 +969,7 @@ export class Bots {
    * defaults, the bot is back on them. The host reads them at its next event's first moderation action.
    */
   async setSafetyLimits(user: string, bot: string, input: SafetyLimits) {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "settings");
     const problem = safetyLimitsProblem(input, Boolean((await this.deps.admin.directory.bot(bot))?.app));
     if (problem) throw badRequest(problem);
     const limits = safetyLimitsChanged(input) ? { moderationPerMinute: input.moderationPerMinute, queue: input.queue, breaker: { ...input.breaker } } : null;
@@ -992,7 +1005,7 @@ export class Bots {
 
   /** Change its profile (only on Camel's app: under its own app, the app's profile is its own everywhere). */
   async saveServerProfile(user: string, bot: string, input: ProfileInput | null) {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "settings");
     if ((await this.deps.admin.directory.bot(bot))?.app) {
       throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
     }
@@ -1013,7 +1026,7 @@ export class Bots {
    * deleted_bots, with `via` (its page, or camel-builder's delete_bot), for its owner's camel-builder (`deleted`).
    */
   async remove(user: string, bot: string, via: DeletedBot["via"]) {
-    const { previewGeneration } = await this.owned(user, bot);
+    const { previewGeneration } = await this.owned(user, bot, "delete");
     // Noted first, before the bot leaves camel-builder's /bot and its list: a turn under way that looks for it then hears
     // who deleted it, not "No bot". A note can't fail the delete. A delete that fails while the bot's profile is still
     // there (camel-builder still finds it) takes its note back; asked again, it notes it again.
@@ -1032,7 +1045,8 @@ export class Bots {
 
   /** Everything of a bot's, in the order a failure can be asked again (remove). */
   private async erase(bot: string, previewGeneration: number) {
-    await this.deps.onDelete?.(bot).catch(error => console.error(JSON.stringify({ type: "builder_delete_failed", bot, error: (error as Error).message })));
+    // The owner and its children must stop before their source and runtime data disappear.
+    await this.deps.onDelete?.(bot);
     await removeBot(this.deps.admin, bot);
     // Its live and preview databases, before its row: a failure leaves the bot to delete again (destroy is idempotent).
     await this.deps.dispatcher.destroy(bot);
@@ -1091,7 +1105,13 @@ export class Bots {
    * app (null), where it keeps the name it has.
    */
   async move(user: string, bot: string, app: string | null) {
-    await this.owned(user, bot);
+    return this.withBotAccess(user, bot, "settings", () => app
+      ? withDiscordAppLock(this.deps.db, app, () => this.moveApp(user, bot, app))
+      : this.moveApp(user, bot, app));
+  }
+
+  private async moveApp(user: string, bot: string, app: string | null) {
+    await this.owned(user, bot, "settings");
     const left = (await this.deps.admin.directory.bot(bot))?.app ?? null;
     if (app) {
       const record = await this.apps().owned(user, app).catch(error => { throw this.conflict(error); });
@@ -1166,8 +1186,8 @@ export class Bots {
    * of the owner's bots still has the base (once that one is free, the bot takes it). Nothing changes unless the bot is
    * still under that app: a move may have come in between. Returns its old name when it changed.
    */
-  private async nameAfterApp(user: string, bot: string, app: string, { keep }: { keep: boolean }): Promise<string | null> {
-    const [current, record] = await Promise.all([this.deps.admin.directory.bot(bot), this.apps().get(user, app)]);
+  private async nameAfterApp(user: string, bot: string, app: string, { keep, appOwner = user }: { keep: boolean; appOwner?: string }): Promise<string | null> {
+    const [current, record] = await Promise.all([this.deps.admin.directory.bot(bot), this.apps().get(appOwner, app)]);
     if (!current || current.app !== app || !record) return null;
     const base = nameFromApp(record.name);
     const others = await this.otherNames(user, bot);
@@ -1186,6 +1206,23 @@ export class Bots {
     return this.deps.admin.apps;
   }
 
+  /** An attached app follows its bot's permissions; its stored credentials never leave the server. */
+  async withAppAccess<T>(user: string, app: string, action: "read" | "settings" | "delete", work: (credentialOwner: string) => Promise<T>): Promise<T> {
+    const attached = async () => (await this.deps.db.query<{ bot: string; owner: string }>("select b.bot,a.owner from discord_bots b join discord_apps a on a.application_id=b.app where b.app=$1", [app])).rows[0];
+    const current = await attached();
+    if (!current) return withDiscordAppLock(this.deps.db, app, async () => {
+      if (await attached()) throw new ApiError(409, "app_changed", "The app's bot changed; reload and try again");
+      return work(user);
+    });
+    const bot = current.bot;
+    return withBotOwnerLock(this.deps.db, bot, () => withDiscordAppLock(this.deps.db, app, async () => {
+      const binding = await attached();
+      if (binding?.bot !== bot) throw new ApiError(409, "app_changed", "The app's bot changed; reload and try again");
+      await requireBotAccess(this.deps.db, user, bot, action);
+      return work(binding.owner);
+    }));
+  }
+
   /**
    * A camel bot now runs under the app: its About me on Discord gets the made-with line (src/shared/made-with.ts). A
    * failure doesn't undo anything: it's logged, and the next save of the app's profile adds the line.
@@ -1197,7 +1234,7 @@ export class Bots {
 
   /** After its name may have changed on Discord: the bot the app runs, if any, follows it. */
   private async appNamed(user: string, record: AppRecord): Promise<AppRecord> {
-    if (record.bot) await this.nameAfterApp(user, record.bot, record.applicationId, { keep: true });
+    if (record.bot) await this.nameAfterApp(user, record.bot, record.applicationId, { keep: true, appOwner: record.owner });
     return record;
   }
 
@@ -1212,16 +1249,20 @@ export class Bots {
 
   /** Connect an app with its bot token (or connect it again, reading its name from Discord). */
   async connectApp(user: string, token: string) {
-    const record = await this.apps().connect(user, token);
-    await this.installLink(record);
-    return this.appNamed(user, record);
+    const inspected = await this.apps().inspect(user, token);
+    return this.withAppAccess(user, inspected.applicationId, "settings", async appOwner => {
+      const record = await this.apps().connect(appOwner, token);
+      await this.installLink(record);
+      return this.appNamed(user, record);
+    });
   }
 
   /** Give a connected app a new token: commands released meanwhile reach it now. */
   async replaceAppToken(user: string, app: string, token: string) {
+    return this.withAppAccess(user, app, "settings", async appOwner => {
     const apps = this.apps();
-    await apps.owned(user, app);
-    const record = await apps.connect(user, token, app);
+    await apps.owned(appOwner, app);
+    const record = await apps.connect(appOwner, token, app);
     // Its commands and install link (syncApp) with the bot's.
     if (record.bot) await this.resyncCommands(record.bot);
     else {
@@ -1230,22 +1271,25 @@ export class Bots {
       await apps.removeMadeWith(app);
     }
     return this.appNamed(user, record);
+    });
   }
 
   /** Change what Discord shows for the app: its name, avatar, banner, description or presence. */
   async updateApp(user: string, app: string, input: AppProfileInput) {
+    return this.withAppAccess(user, app, "settings", async appOwner => {
     const apps = this.apps();
     let record: AppRecord;
-    try { record = await apps.updateProfile(user, app, input); }
+    try { record = await apps.updateProfile(appOwner, app, input); }
     catch (error) {
       // A later part (its description) can fail after Discord took the new name: the bot follows the name all the same.
       if (input.name !== undefined) {
-        await apps.get(user, app).then(now => now && this.appNamed(user, now))
+        await apps.get(appOwner, app).then(now => now && this.appNamed(user, now))
           .catch(rename => console.error(JSON.stringify({ type: "bot_rename_failed", app, error: (rename as Error).message })));
       }
       throw error;
     }
     return this.appNamed(user, record);
+    });
   }
 
   /**
@@ -1255,8 +1299,9 @@ export class Bots {
    * place among the owner's apps. Its gateway closes at the next reconcile. Returns the bot that left it, if any.
    */
   async removeApp(user: string, app: string): Promise<{ bot: { id: string; name: string; renamedFrom?: string; renamed?: string } | null; madeWith: MadeWithRemoval }> {
+    return this.withAppAccess(user, app, "delete", async appOwner => {
     const apps = this.apps();
-    const record = await apps.owned(user, app);
+    const record = await apps.owned(appOwner, app);
     let bot: { id: string; name: string; renamedFrom?: string; renamed?: string } | null = null;
     if (record.bot) {
       const profile = await this.deps.admin.directory.bot(record.bot);
@@ -1278,14 +1323,15 @@ export class Bots {
         }
       }
     }
-    const { madeWith } = await apps.remove(user, app);
+    const { madeWith } = await apps.remove(appOwner, app);
     console.log(JSON.stringify({ type: "app_removed", app, status: record.status, bot: bot?.id ?? null, madeWith }));
     return { bot, madeWith };
+    });
   }
 
   /** Read the app's profile and intents from Discord again. */
   async refreshApp(user: string, app: string) {
-    return this.appNamed(user, await this.apps().refresh(user, app));
+    return this.withAppAccess(user, app, "settings", async appOwner => this.appNamed(user, await this.apps().refresh(appOwner, app)));
   }
 
   private conflict(error: unknown) { return conflictError(error); }
@@ -1456,14 +1502,14 @@ export class Bots {
    * transcript for its speech handler); `options` are ctx.voice.join's (voice, style, pauseMs…).
    */
   async startVoiceTest(user: { id: string; name: string }, bot: string, given: unknown = {}) {
-    await this.owned(user.id, bot);
+    await this.owned(user.id, bot, "spend");
     if (!this.deps.voice) throw new ApiError(404, "voice_off", "Voice isn't on here");
     const bundled = await this.bundle(bot);
     if (!bundled.ok) throw badRequest(`The saved code does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
     if (!bundled.manifest.listen) throw badRequest("The bot isn't in voice channels: its manifest needs `listen: true`");
     const options = (() => { try { return joinOptions(given); } catch (error) { throw badRequest((error as Error).message); } })();
     const name = (await this.deps.admin.directory.bot(bot))?.name ?? bot;
-    const { previewGeneration } = await this.owned(user.id, bot);
+    const { previewGeneration } = await this.owned(user.id, bot, "spend");
     try {
       return await this.deps.voice.startTest({ bot, owner: user.id, name, options, wakeWords: bundled.manifest.wakeWords ?? [], manifest: bundled.manifest, preview: { generation: previewGeneration, code: "saved" } });
     } catch (error) {
@@ -1493,7 +1539,7 @@ export class Bots {
    * and streamed back as WAV, kept nowhere. VOICE_PREVIEW_LIMITS.perHour a user, counted when asked (failed ones too).
    */
   async voicePreview(user: string, bot: string, input: { voice: string; text?: string }, signal?: AbortSignal) {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "spend");
     if (!this.deps.voice) throw new ApiError(404, "voice_off", "Voice isn't on here");
     if (!botVoice(input.voice)) throw badRequest(`voice: one of ${VOICE_LIST}`);
     const text = (input.text ?? "").trim();
@@ -1520,7 +1566,7 @@ export class Bots {
   }
 
   async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule } = {}): Promise<PreviewRun & { requires?: string[] }> {
-    const { previewGeneration } = await this.owned(user.id, bot);
+    const { previewGeneration } = await this.owned(user.id, bot, "spend");
     const copied = await this.deps.copies?.read(user.id, bot).catch(() => null);
     const copy = copied?.copy ?? null;
     const guild = copy?.guild ?? PREVIEW_GUILD;
@@ -1536,7 +1582,7 @@ export class Bots {
     if (input.userInstall && !(await this.deps.admin.directory.bot(bot))?.app) throw badRequest(USER_INSTALL_SHARED);
     // A click or reaction on a message happens where the message is, as on Discord: a thread the bot sent it to, say.
     const on = (input.kind === "interaction" || input.kind === "reaction") && input.messageId && /^\d{17,20}$/.test(input.messageId)
-      ? await previewMessageChannel(this.deps.db, bot, input.messageId) : null;
+      ? await previewMessageChannel(this.deps.db, bot, input.messageId, user.id) : null;
     const channel = on ? on.sent ?? PREVIEW_CHANNELS[on.home] : input.channel ? PREVIEW_CHANNELS[input.channel] : PREVIEW_CHANNEL;
     const who = pip ? { id: PREVIEW_BOT.id, name: PREVIEW_BOT.name } : person ?? { id: user.id, name: user.name };
     const everyoneBits = copy ? copyPermissions(copy, [], PREVIEW_PEOPLE.alex.id).reduce((bits, name) => bits | COMMAND_PERMISSION_BITS[name], 0n).toString() : "0";
@@ -1562,7 +1608,7 @@ export class Bots {
       const messageId = id();
       const replyTo = input.replyTo && /^\d{17,20}$/.test(input.replyTo) ? input.replyTo : undefined;
       // A reply addresses the bot when it is to one of the bot's messages (as Discord tells by its author).
-      const toBot = !!replyTo && !!(await this.deps.db.query("select 1 from preview_runs where bot = $1 and actions @> $2::jsonb limit 1", [bot, JSON.stringify([{ id: replyTo }])])).rowCount;
+      const toBot = !!replyTo && !!(await this.deps.db.query("select 1 from preview_runs where bot = $1 and owner = $3 and actions @> $2::jsonb limit 1", [bot, JSON.stringify([{ id: replyTo }]), user.id])).rowCount;
       const heard = await this.heard(bot, typed, toBot);
       const files = await this.attachments(bot, previewGeneration, input.attachments);
       if (!typed.trim() && !files.length) throw badRequest("A message needs some text or a file: content (its text), or attachments");
@@ -1646,7 +1692,7 @@ export class Bots {
       const now = Date.now();
       const set = taken;
       // None of that name: what the bot has set, and whether it went off already, so the next try can be the right one.
-      const unknown = set ? null : await this.unknownSchedule(bot, previewGeneration, name);
+      const unknown = set ? null : await this.unknownSchedule(bot, previewGeneration, name, user.id);
       request = { kind: "schedule", schedule: name, ...(set?.kind === "at" ? { once: true } : {}), ...(options.alarm ? { auto: true } : {}) };
       event = bundled => {
         if (!set && !bundled.manifest.schedules?.some(entry => entry.name === name)) throw badRequest(unknown!(bundled.manifest.schedules?.map(entry => entry.name) ?? []));
@@ -1830,7 +1876,7 @@ export class Bots {
       } else {
         // The component, from the message the preview showed it on: a member, role or channel select's values name the
         // test server's; a click on a Chat in DMs button (dm: true) is marked dmOpened, as live once the DM is open.
-        const component = input.messageId ? await this.component(bot, input.messageId, customId) : undefined;
+        const component = input.messageId ? await this.component(bot, input.messageId, customId, user.id) : undefined;
         // #477: a button or select with a form opens it, as live: the bot's code runs only on its submit, never on the click.
         if (component?.modal) {
           throw badRequest(`${customId} opens form ${JSON.stringify(component.modal)}: a click runs no code, as live. Submit the form: kind interaction, modal "${component.modal}", customId "${customId}", messageId "${messageId}", with its values (fields, selected, checked)${component.type === "button" ? "" : " and values (what was chosen)"}`);
@@ -1928,12 +1974,12 @@ export class Bots {
    * Why there is no schedule or alarm `name` to fire in a preview, given its manifest's: the ones the bot has set in its
    * test data, and when one of that name went off last (an alarm fires once, by itself when due within 15 minutes).
    */
-  private async unknownSchedule(bot: string, generation: number, name: string): Promise<(manifest: string[]) => string> {
+  private async unknownSchedule(bot: string, generation: number, name: string, owner: string): Promise<(manifest: string[]) => string> {
     const [pending, { rows: [fired] }] = await Promise.all([
       this.schedules.list(bot, generation),
       this.deps.db.query(
-        "select seq, (request->>'auto')::boolean as auto from preview_runs where bot = $1 and request->>'kind' = 'schedule' and request->>'schedule' = $2 order by seq desc limit 1",
-        [bot, name]),
+        "select seq, (request->>'auto')::boolean as auto from preview_runs where bot = $1 and owner = $3 and request->>'kind' = 'schedule' and request->>'schedule' = $2 order by seq desc limit 1",
+        [bot, name, owner]),
     ]);
     const names = (list: string[]) => list.length ? list.slice(0, 10).map(entry => `"${entry}"`).join(", ") + (list.length > 10 ? `, and ${list.length - 10} more` : "") : "none";
     return manifest => [
@@ -1951,7 +1997,8 @@ export class Bots {
    */
   async previewAgentEvent(event: AgentEvent, preview: PreviewTurn, costUsd: number): Promise<Dispatched> {
     const { bot } = event;
-    const { rows } = await this.deps.db.query("select preview_generation from app_bots where bot = $1 and owner = $2", [bot, preview.owner]);
+    const owned = await this.owned(preview.owner, bot).catch(() => null);
+    const rows = owned ? [{ preview_generation: owned.previewGeneration }] : [];
     const streamed = (await this.runs.get(bot, preview.run))?.actions ?? [];
     const end = (outcome: EventOutcome, actions: PreviewAction[] = [], cost = 0) => this.runs.finish(bot, preview.run, outcome, [...streamed, ...actions], costUsd + cost);
     const failed = async (reason: string, error: string): Promise<Dispatched> => {
@@ -1983,7 +2030,9 @@ export class Bots {
    */
   async previewTool(input: { bot: string; preview: Omit<PreviewTurn, "run">; name: string; args: Record<string, unknown>; call: ToolEvent["call"] }): Promise<PreviewRun> {
     const { bot, preview } = input;
-    const { rows } = await this.deps.db.query("select b.preview_generation, u.id, u.name from app_bots b join users u on u.id = b.owner where b.bot = $1 and b.owner = $2", [bot, preview.owner]);
+    const owned = await this.owned(preview.owner, bot, "spend");
+    const { rows: users } = await this.deps.db.query("select id,name from users where id=$1", [preview.owner]);
+    const rows = users.map(user => ({ ...user, preview_generation: owned.previewGeneration }));
     if (!rows[0]) throw notFound("No such bot");
     if (rows[0].preview_generation !== preview.generation) throw new ApiError(409, "preview_reset", "The test data was reset since this agent started");
     const draft = preview.code === "draft" ? await this.deps.drafts.read(bot) : undefined;
@@ -2002,7 +2051,7 @@ export class Bots {
       const { manifest } = bundled;
       const [set, { rows }] = await Promise.all([
         this.schedules.list(bot, previewGeneration),
-        this.deps.db.query<{ actions: PreviewAction[] }>("select actions from preview_runs where bot = $1 and kind = 'run' and actions is not null order by seq desc limit 20", [bot]),
+        this.deps.db.query<{ actions: PreviewAction[] }>("select actions from preview_runs where bot = $1 and owner = $2 and kind = 'run' and actions is not null order by seq desc limit 20", [bot, user]),
       ]);
       const components = rows.map(row => previewComponents(row.actions)).find(found => found.length) ?? [];
       return {
@@ -2073,16 +2122,18 @@ export class Bots {
     const id = /(pf_[0-9a-f]{32})(?:[?#].*)?$/.exec(ref)?.[1];
     const file = id ? await this.deps.previewFiles?.read(id) : null;
     if (!file) return null;
-    const { rowCount } = await this.deps.db.query("select 1 from app_bots where bot = $1 and owner = $2", [file.bot, owner]);
+    const preview = await this.owned(owner, file.bot).catch(() => null);
+    if (!preview) return null;
+    const { rowCount } = await this.deps.db.query("select 1 from preview_files where id = $1 and bot = $2 and generation = $3", [id, file.bot, preview.previewGeneration]);
     return rowCount ? file : null;
   }
 
   /** A message's attachments: files of the bot's test data (10 at most, as on Discord). */
 /** The component with this custom id on a message the preview showed (its latest version), as written: its type, a button's `dm`, and the form it opens (`modal`). */
-  private async component(bot: string, messageId: string, customId: string): Promise<{ type: string; dm?: boolean; modal?: string } | undefined> {
+  private async component(bot: string, messageId: string, customId: string, owner: string): Promise<{ type: string; dm?: boolean; modal?: string } | undefined> {
     const { rows } = await this.deps.db.query<{ actions: PreviewAction[] }>(
-      "select actions from preview_runs where bot = $1 and (actions @> $2::jsonb or actions @> $3::jsonb) order by seq desc limit 1",
-      [bot, JSON.stringify([{ id: messageId }]), JSON.stringify([{ messageId }])]);
+      "select actions from preview_runs where bot = $1 and owner = $4 and (actions @> $2::jsonb or actions @> $3::jsonb) order by seq desc limit 1",
+      [bot, JSON.stringify([{ id: messageId }]), JSON.stringify([{ messageId }]), owner]);
     const message = rows[0]?.actions.flatMap(action => ("message" in action && (("id" in action && action.id === messageId) || ("messageId" in action && action.messageId === messageId)) ? [action.message] : [])).at(-1);
     type Written = { type?: string; customId?: string; dm?: boolean; modal?: string; components?: unknown[]; accessory?: unknown };
     const walk = (components: unknown[]): { type: string; dm?: boolean; modal?: string } | undefined => {
@@ -2128,13 +2179,17 @@ export class Bots {
   /** The test channel's runs written after `after` (a rev), waiting up to `waitMs` for one. */
   async previewRuns(user: string, bot: string, after: number, options: { waitMs?: number; signal?: AbortSignal } = {}) {
     await this.owned(user, bot);
-    return this.runs.since(bot, after, options);
+    return this.runs.since(bot, after, { ...options, owner: user });
   }
 
   /** A fresh preview database: later previews start from an empty one. The reset shows in the test channel. */
   async resetPreview(user: string, bot: string, actor: PreviewActor = "person"): Promise<PreviewRun> {
-    await this.owned(user, bot);
-    const { rows: [{ previous }] } = await this.deps.db.query("update app_bots set preview_generation = preview_generation + 1 where bot = $1 returning preview_generation - 1 as previous", [bot]);
+    await this.owned(user, bot, "edit");
+    const { rows: [{ team_id }] } = await this.deps.db.query("select team_id from app_bots where bot=$1", [bot]);
+    const before = await this.owned(user, bot, "edit");
+    const previous = before.previewGeneration;
+    if (team_id) await this.deps.db.query("update team_previews set generation=nextval('team_preview_generation') where bot=$1 and owner=$2", [bot,user]);
+    else await this.deps.db.query("update app_bots set preview_generation=preview_generation+1 where bot=$1", [bot]);
     // The old generation is never opened again: delete its storage. Failing that, the reset still holds.
     await this.deps.dispatcher.destroy(previewStore(bot, previous)).catch(error => console.error(JSON.stringify({ type: "preview_destroy_failed", bot, generation: previous, error: (error as Error).message })));
     await this.deps.onPreviewReset?.(bot, previous).catch(error => console.error(JSON.stringify({ type: "preview_agents_reset_failed", bot, generation: previous, error: (error as Error).message })));
@@ -2190,13 +2245,24 @@ export class Bots {
    * Release saved code once it checks clean, or an existing version, with `label` when given (checked first: a bad or
    * taken one releases nothing). A heal also checks its scope and live base.
    */
-  async release(bot: string, version?: number, user?: string, healBase?: number, label?: string) {
+  async release(bot: string, version?: number, user?: string, healBase?: number, label?: string, approvedSource?: { hash: string | null; snapshot: string | null }) {
+    if (user) await requireBotAccess(this.deps.db, user, bot, "deploy");
     let number = version;
     let warnings: string[];
     if (label !== undefined) await this.checkLabel(bot, label, version);
     if (number === undefined) {
       // A release needs a clean check, type errors included (a preview only needs the draft to run).
-      const saved = await this.deps.drafts.saved(bot);
+      let saved: { files: Record<string, string>; snapshot: string | null };
+      if (approvedSource) {
+        const row = (await this.deps.db.query("select draft_volume,saved_hash,saved_snapshot from app_bots where bot=$1", [bot])).rows[0];
+        if (!row || row.saved_hash !== approvedSource.hash || row.saved_snapshot !== approvedSource.snapshot) {
+          throw new ApiError(409, "saved_changed", "The saved code changed after release was requested; review it and release again");
+        }
+        saved = {
+          files: approvedSource.snapshot === null ? { "bot.ts": TEMPLATE } : await this.deps.drafts.snapshotFiles(row.draft_volume, approvedSource.snapshot),
+          snapshot: approvedSource.snapshot,
+        };
+      } else saved = await this.deps.drafts.saved(bot);
       if (healBase !== undefined) {
         const reason = await this.checkHealPublish(bot, healBase, saved.files);
         if (reason) throw new Error(reason);
@@ -2430,7 +2496,15 @@ export class Bots {
    * channel picked into a server where it has one of those, or every channel its own app's joining gave it
    * (Binding.joined), takes its place; every channel picked by its owner stays.
    */
-  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean } = {}) {
+  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean; actor?: string } = {}) {
+    return withBotOwnerLock(this.deps.db,bot,()=>this.bindLocked(bot,guild,channel,options));
+  }
+
+  private async bindLocked(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean; actor?: string } = {}) {
+    const principal = await botPrincipal(this.deps.db, bot);
+    const owner = options.actor ?? principal.owner;
+    if (!owner) throw new ApiError(403, "actor_required", "Choose a team member to add this bot to Discord");
+    await requireBotAccess(this.deps.db, owner, bot, "deploy");
     const all = channel === ALL_CHANNELS;
     const wanted = all ? [] : [...new Set(typeof channel === "string" ? [channel] : channel)];
     if (!all && !wanted.length) throw badRequest("Name a channel to add the bot to");
@@ -2453,7 +2527,6 @@ export class Bots {
       insert into bot_channels (channel, guild, name) select * from unnest($1::text[], $2::text[], $3::text[])
       on conflict (channel) do update set name = excluded.name, updated_at = now()`,
       [named.map(info => info.id), named.map(() => guild), named.map(info => info.name)]);
-    const owner = (await this.deps.db.query("select owner from app_bots where bot = $1", [bot])).rows[0].owner as string;
     // The funnel's install step (src/ops).
     void opsEvent(this.deps.db, "bot_bound", bot, { owner, guild });
     // Its first go-live (src/api/first-users.ts), with where its hello would go: the channel picked, or in every channel,
@@ -2470,7 +2543,12 @@ export class Bots {
    * card offers that server again, and picks the channel for a bot added a moment ago. `via`: where its link was made.
    */
   async recordInstall(owner: string, bot: string, guild: string, app: string | null, via: string | null): Promise<void> {
-    await this.deps.db.query("insert into bot_installs (guild, owner, bot, app, via) values ($1, $2, $3, $4, $5)", [guild, owner, bot, app, via]);
+    await this.withBotAccess(owner,bot,"deploy",()=>this.deps.db.query("insert into bot_installs (guild, owner, bot, app, via) values ($1, $2, $3, $4, $5)", [guild, owner, bot, app, via]));
+  }
+
+  /** Keep authorization and its asynchronous side effects in one admission window. */
+  withBotAccess<T>(user:string,bot:string,action:BotAction,work:()=>Promise<T>):Promise<T> {
+    return withBotOwnerLock(this.deps.db,bot,async()=>{await requireBotAccess(this.deps.db,user,bot,action);return work();});
   }
 
   /**
@@ -2478,6 +2556,7 @@ export class Bots {
    * when it isn't in Discord and there are changes to publish (adding a channel to a live bot changes nothing else).
    */
   async add(user: string, bot: string, guild: string, channel: string | typeof ALL_CHANNELS, options: { auto?: boolean } = {}) {
+    await this.owned(user,bot,"deploy");
     const current = await this.get(user, bot);
     // Every channel by its app's joining (`joined`) isn't a place picked: a channel picked there replaces it.
     const there = current.bindings.find(binding => binding.guildId === guild && ((binding.allChannels && !binding.joined) || binding.channelId === channel));
@@ -2485,9 +2564,15 @@ export class Bots {
     if (options.auto && current.bindings.some(binding => binding.guildId === guild && !binding.auto && !binding.joined)) return current;
     if (!there) {
       const newer = current.releasedVersion !== null && (await this.deps.db.query("select 1 from bot_versions where bot = $1 and version > $2 limit 1", [bot, current.releasedVersion])).rows.length > 0;
-      if (current.releasedVersion === null || (!current.bindings.length && (current.draftChanged || newer))) await this.release(bot, undefined, user);
+      if (current.releasedVersion === null || (!current.bindings.length && (current.draftChanged || newer))) {
+        if(this.deps.onInstallRelease) await this.deps.onInstallRelease(user,bot);
+        else await this.release(bot, undefined, user);
+      }
     }
-    return this.bind(bot, guild, channel, options);
+    return this.withBotAccess(user,bot,"deploy",async()=>{
+      if((await this.get(user,bot)).app?.id !== current.app?.id) throw new ApiError(409,"app_changed","The bot's Discord app changed; start its install again");
+      return this.bind(bot, guild, channel, { ...options, actor: user });
+    });
   }
 
   /**

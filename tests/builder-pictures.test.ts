@@ -2,6 +2,7 @@
 // saved from a link with save_file (a test channel's file, a Discord attachment, any public https link) as the bytes they
 // are, and set as a bot's look from there. Its model here can't see pictures, so each is described by one that can, out
 // of the person's camel-builder budget. A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its API.
+import { ownerToolRouter, shareToolPictures } from "./owner-tools.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -120,14 +121,16 @@ test("pictures reach camel-builder as the bytes they are, described when its mod
 
   // save_file, as camel-builder calls it.
   const tools = `${publicUrl}/builder/mcp`;
+  const routed = ownerToolRouter(db, camelRun, base, tools);
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: agentId };
   let keys = 0;
   const call = async (name: string, args: Record<string, unknown>, approved = false) => {
+    if (["set_bot_profile", "set_app_pictures"].includes(name)) args = await shareToolPictures(db, camelRun, base, tools, identity, args);
     const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": `k-${++keys}` } } };
     const claims = { req: "run-1", ...(approved ? { approval: { input: "in_1", by: { via: "api", from: USERS.ana.id }, at: Date.now() } } : {}) };
     const response = await fetch(`${base}/builder/mcp`, {
       method: "POST", body: JSON.stringify(message),
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims })}` },
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(await routed(name, args, identity), tools, { claims })}` },
     });
     const result = (await response.json()).result;
     const text = (result.content[0] as { text: string }).text;
@@ -142,7 +145,11 @@ test("pictures reach camel-builder as the bytes they are, described when its mod
   assert.deepEqual([saved.contentType, saved.look, saved.shows], ["image/png", "Fits a look: pass this path to set_bot_profile or set_app_pictures", "A purple dice logo with the word ROLL."]);
   assert.deepEqual(workspace().get(saved.path.slice("/workspace".length))!.content, inTest);
   // Then it is the bot's picture, as it was sent.
+  workspace().set("/private-note.txt", { content: Buffer.from("This personal note must never reach the bot"), version: 1 });
   const set = await call("set_bot_profile", { bot: dice, avatar: saved.path }, true);
+  const child = (await db.query("select implementation_agent from bot_workers where bot=$1", [dice])).rows[0].implementation_agent;
+  assert.ok([...camelRun.workspace(child).volume.files.keys()].some(path => path.startsWith("/shared/") && path.endsWith("logo.png")));
+  assert.equal(camelRun.workspace(child).volume.files.has("/private-note.txt"), false);
   assert.equal(typeof set.profile?.avatarUrl, "string", JSON.stringify(set));
   assert.deepEqual(Buffer.from(await (await fetch(`${base}${set.profile.avatarUrl}`)).arrayBuffer()), inTest);
   // Someone else's test channel file is not theirs to save.

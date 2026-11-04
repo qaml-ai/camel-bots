@@ -620,3 +620,15 @@ export default {
 - `ctx.sql.query(sql, ...params)` → rows.
 - `ctx.sql.transaction(async sql => ...)`: a throw rolls it back.
 - `ctx.kv.get/set/delete/list(prefix)`: JSON values; `list` 1000 at most.
+
+## Shared bot work
+<!-- index: shared-work: team context, permissions and billing -->
+
+Personal builders send every bot request to `work_on_bot`, even a single bot or a small settings change.
+Only the task and explicitly selected attachments cross into the bot's shared thread; never include private conversation history.
+Pass only the selected attachment paths in `work_on_bot.files`; those files are copied into the implementation agent's workspace.
+The owner calls `sender_context` for the trusted human and payer, then `implement_bot` for code changes.
+The shared thread includes all members' project requests; NOTES.md records decisions, who asked and unresolved questions.
+Roles and spending are checked by code on every tool call, even if the prompt claims another member approved it.
+Each member's preview state is separate; the draft and saved versions belong to the bot owner.
+When the owner waits for input, call `pending_bot_inputs`, then `answer_bot_input` for its returned input id so the requester sees a private card.

@@ -54,6 +54,7 @@ const node = await createNode({
   // As production (VOICE=on) and the eval's node: without it a voice bot's join and speech fail in a preview, "VOICE isn't on".
   voice: { webhookSecret: "eval-voice" },
 });
+camelRun.serveTools(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 after(async () => {
   await node.crash().catch(() => {});
   v8.close();
@@ -140,6 +141,9 @@ async function save(bot: string, files: Record<string, string>) {
     await db.query("update app_bots set draft_volume = $2 where bot = $1", [bot, volume]);
   }
   const snapshot = camelRun.snapshot(volume, files);
+  const draft = camelRun.volumes.get(volume)!;
+  draft.files.clear();
+  for (const [path, content] of Object.entries(files)) draft.files.set(`/${path}`, { content: Buffer.from(content), version: ++draft.seq });
   await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now(), updated_at = now() where bot = $1", [bot, snapshot, sourceHash(files)]);
 }
 

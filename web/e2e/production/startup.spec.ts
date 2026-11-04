@@ -61,6 +61,7 @@ test("a signed-in install return opens the channel picker, and home still render
     const responses: Record<string, unknown> = {
       "/api/me": { id: "test-user", name: "Rowan", avatarUrl: null },
       "/api/bots": [bot],
+      "/api/teams": [],
       [`/api/bots/${botId}`]: bot,
       "/api/guilds": [{ id: guildId, name: "Test Server", iconUrl: null, canManage: true, botInstalled: true }],
       [`/api/guilds/${guildId}/channels`]: [{ id: channelId, name: "general", category: null }],
@@ -171,6 +172,7 @@ for (const [termsAgreed, phone] of [[true, false], [false, false], [true, true],
       }
       if (path === "/api/me") return route.fulfill({ json: { id: "new-user", name: "Nova", avatarUrl: null, termsAgreed } });
       if (path === "/api/bots") return route.fulfill({ json: [] });
+      if (path === "/api/teams") return route.fulfill({ json: [] });
       unexpected.push(`${request.method()} ${path}`);
       return route.fulfill({ status: 500, json: { error: "Unexpected test request" } });
     });

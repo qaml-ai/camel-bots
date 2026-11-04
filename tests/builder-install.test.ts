@@ -3,6 +3,7 @@
 // input as the person once the bot is in a channel, and the call made again says where. Also GET /bots/:id/add on its
 // own (one click from a DM: signed out, sign in and come back) and GET /api/bots/:id/changes. A real node on Postgres,
 // with Discord faked at its HTTP boundary and camelRun at its API (tests/camelrun.ts).
+import { ownerToolRouter } from "./owner-tools.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -67,6 +68,7 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   });
   const base = node.url;
+  camelRun.serveTools(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const go = async (path: string, cookie?: string) => (await fetch(`${base}${path}`, { redirect: "manual", headers: cookie ? { cookie } : {} })).headers.get("location")!;
   /** Sign in from `start` (a sign-in link), answering Discord as `user`: the session, and where it went after. */
   const signIn = async (user: keyof typeof USERS, start = "/auth/discord") => {
@@ -149,6 +151,7 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
 
   // The tools, as camelRun calls them.
   const tools = `${publicUrl}/builder/mcp`;
+  const routed = ownerToolRouter(db, camelRun, base, tools);
   const mcp = camelRun.recorded(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
   const call = async (name: string, args: Record<string, unknown>, options: { key?: string; answer?: { action: "accept" | "decline"; content?: unknown } } = {}) => {
@@ -156,7 +159,7 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
       name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}),
       ...(options.answer ? { inputResponses: { input_1: options.answer } } : {}),
     };
-    const result = (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, identity))).json()).result;
+    const result = (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, await routed(name, args, identity)))).json()).result;
     if (result.resultType === "input_required") return { asked: result.inputRequests.input_1.params as { mode: string; url: string; message: string; requestedSchema?: any } };
     const text = (result.content[0] as { text: string }).text;
     return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
@@ -170,7 +173,7 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   assert.equal(asked.message, "Add @dice to Discord: pick a server and a channel");
   const [, request] = new RegExp(`^${publicUrl}/bots/${bot}/add\\?request=([A-Za-z0-9_-]{32})$`).exec(asked.url) ?? [];
   assert.ok(request, asked.url);
-  const input = camelRun.ask(identity.agent, { kind: "url", message: asked.message, detail: { url: asked.url, origin: publicUrl }, audience: [USERS.ana.id] });
+  const input = camelRun.ask((await routed("request_install", { bot }, identity)).agent, { kind: "url", message: asked.message, detail: { url: asked.url, origin: publicUrl }, audience: [USERS.ana.id] });
   // Not someone else's to use.
   assert.equal((await fetch(`${base}/bots/${bot}/add?request=${request}`, { redirect: "manual", headers: { cookie: bo } })).status, 403);
 
@@ -246,7 +249,7 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   const everywhere = await call("request_install", { bot: "dice", guild: GUILD, allChannels: true }, { key: "call-4" });
   assert.equal(everywhere.asked?.message, "Add @dice to every channel of a server: pick the server");
   const [, allRequest] = new RegExp(`request=([A-Za-z0-9_-]{32})$`).exec(everywhere.asked!.url) ?? [];
-  const allInput = camelRun.ask(identity.agent, { kind: "url", message: everywhere.asked!.message, detail: { url: everywhere.asked!.url, origin: publicUrl }, audience: [USERS.ana.id] });
+  const allInput = camelRun.ask((await routed("request_install", { bot }, identity)).agent, { kind: "url", message: everywhere.asked!.message, detail: { url: everywhere.asked!.url, origin: publicUrl }, audience: [USERS.ana.id] });
   const allState = new URL(await go(`/bots/${bot}/add?request=${allRequest}`, ana)).searchParams.get("state")!;
   assert.equal(await go(`/auth/install/callback?code=install-2&state=${encodeURIComponent(allState)}&guild_id=${GUILD}`, ana), `/bots/${bot}?added=1&guildId=${GUILD}&allChannels=1`);
   assert.equal(allInput.state, "answered");

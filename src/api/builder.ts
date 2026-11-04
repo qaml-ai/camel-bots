@@ -6,7 +6,7 @@ import { Agents, InputRequired, publishTool, schema, tool, type ProjectFile, typ
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { ABOUT_ME_MAX, ALL_CHANNELS, BIO_TEST_LINE, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
+import { ABOUT_ME_MAX, ALL_CHANNELS, AppError, BIO_TEST_LINE, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { botPermissions, permissionNames } from "../discord/install.ts";
 import { SDK_PARTS, sdkReference } from "./sdk-reference.ts";
 import { SDK_LINE, SDK_STAMP, sdkNote } from "./sdk-version.ts";
@@ -19,7 +19,9 @@ import { CamelRun } from "../app/camelrun.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
-import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
+import { BotWorkers, HEAL_TOOLS, OWNER_TOOLS, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
+import { withBotOwnerLock } from "../app/bot-owner-lock.ts";
+import { botPrincipal, requireBotAccess, botVisibleSql, type BotAction } from "../app/teams.ts";
 import { failureGroups } from "../ops/heal.ts";
 import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/heal-builder.ts";
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
@@ -521,6 +523,7 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  * their approval in the identity token): what can't be undone.
  */
 const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "update_templates", "undo_template_update", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"] as const;
+const botToolAction = (name: string): BotAction => name === "delete_bot" ? "delete" : ["publish_bot","rollback_bot","request_install","add_channel","add_all_channels","uninstall","post_hello","update_templates","undo_template_update"].includes(name) ? "deploy" : ["update_bot","set_bot_profile","request_bot_secret","request_bot_token","request_client_secret","remove_app","switch_app","enable_message_content","enable_server_members","update_app_profile","set_app_pictures"].includes(name) ? "settings" : ["preview","implement_bot","draw_picture"].includes(name) ? "spend" : ["check","save","use_template","reset_test_data","label_version","pick_test_server"].includes(name) ? "edit" : "read";
 /**
  * draw_picture: what it draws (a JPEG: a picture at medium quality, about 200 KB and 1.3¢; a banner at low, as Discord
  * shows one at about 600×240, where medium comes within 50 KB of a look's 700 KB; low comes out smaller, and camelRun
@@ -631,7 +634,7 @@ export class Builder {
       },
       onSend: event => this.onSend(event),
       // children: the chat watches each worker's own stream with it (its line's steps, wherever the worker runs).
-      browserToken: { ttlSeconds: 900, redact: ["usage.cost"], scopes: ["events", "state", "history", "inputs", "children"] },
+      browserToken: { ttlSeconds: 900, redact: ["usage.cost"], scopes: ["events", "state", "history", "inputs"] },
       // Behind a proxy the request's own URL is not the app's: name the app's origin.
       allowedOrigins: [new URL(config.publicUrl).origin],
     });
@@ -661,7 +664,7 @@ export class Builder {
     const viewing = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
     const lead = await this.lead(auth.userId, masked.text, typeof viewing === "string" ? viewing : undefined);
     const own = ownWords(masked.text);
-    const theirs = typeof viewing === "string" && !!(await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount;
+    const theirs = typeof viewing === "string" && !!(await this.config.db.query(`select 1 from app_bots b where b.bot = $1 and ${botVisibleSql("b","$2")}`, [viewing, auth.userId])).rowCount;
     // Files the person attached (uploaded first: POST /api/builder/files) follow their words, as a block naming them.
     const attached = data && typeof data === "object" ? await this.attachedFiles(auth.userId, await this.ensureAgent(auth.userId), (data as { files?: unknown }).files) : "";
     const words = attached ? [own, attached].filter(Boolean).join("\n\n") : own;
@@ -761,7 +764,7 @@ export class Builder {
       const { rows } = await this.config.db.query(`
         select d.bot as id, d.name, r.version as "releasedVersion"
         from app_bots b join discord_bots d using (bot) join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
-        where b.owner = $1 and b.saved_hash is not null and v.source_hash is not null and b.saved_hash <> v.source_hash
+        where ${botVisibleSql("b","$1")} and b.saved_hash is not null and v.source_hash is not null and b.saved_hash <> v.source_hash
         order by b.updated_at desc, d.bot limit $2`, [owner, UNPUBLISHED_BOTS]);
       const pending = rows as Array<{ id: string; name: string; releasedVersion: number }>;
       if (!pending.length) return null;
@@ -772,9 +775,9 @@ export class Builder {
         "<unpublished>",
         "Saved code not live yet (only a published version runs in Discord; the test channel runs the saved code):",
         ...pending.map(bot => `- @${bot.name} (${bot.id}): version ${bot.releasedVersion} is live; the saved code has changes since.`),
-        asked === "publish" ? `The person asks to publish: call publish_bot ${target ? `for @${target.name} ` : "(ask which bot only if it isn't clear) "}now, before anything else; its card is their approval.`
-          : asked === "unchanged" ? `The person says something didn't change: if it's about ${target ? `@${target.name}` : "one of these"}, say the change is saved but not live, and call publish_bot for it (its card is their approval).`
-          : "If the person asks to publish, release or update one, or why a change doesn't show in Discord, call publish_bot for it (its card is their approval). Otherwise don't bring it up.",
+        asked === "publish" ? `The person asks to publish: call work_on_bot ${target ? `for @${target.name} ` : "(ask which bot only if it isn't clear) "}now with that request; its owner agent asks for their approval.`
+          : asked === "unchanged" ? `The person says something didn't change: if it's about ${target ? `@${target.name}` : "one of these"}, say the change is saved but not live, and call work_on_bot with their publish request.`
+          : "If the person asks to publish, release or update one, or why a change doesn't show in Discord, send that request through work_on_bot. Otherwise don't bring it up.",
         "</unpublished>",
       ].join("\n");
     } catch (error) {
@@ -866,14 +869,14 @@ export class Builder {
       // Paid credits on: what it says of free AI and credits follows (creditsNote), so it never promises free AI it can't give;
       // and a bot's made-with line can be taken off (withMadeWithSwitch).
       systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, this.config.twitch === true, templates), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true, this.config.creators === true)}\n`] : [])].join(""),
-      // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
-      fileTools: true,
+      // Personal conversations delegate every bot operation and cannot edit any mounted files.
+      fileTools: false,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
       // draws with draw_picture, its own tool, not camelRun's generate_image: a JPEG that fits a look, a few a run.
       // web_search and web_fetch look up outside APIs and facts; they only read, and what they read is data.
       builtins: web ? ["ask_user", "web_search", "web_fetch"] : ["ask_user"],
       // Limits alone (no delegate tool): the workers work_on_bot starts, MAX_WORKERS at once, which start none.
-      delegate: { maxParallel: MAX_WORKERS, maxDepth: 1 },
+      delegate: { maxParallel: MAX_WORKERS, maxDepth: 3 },
       humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },
       runLimits: { contextTokens: BUILDER_CONTEXT_TOKENS, maxSeconds: BUILDER_TURN_SECONDS },
       // Its OpenRouter hosts: none that may train on the conversation (DATA_POLICY).
@@ -923,7 +926,7 @@ export class Builder {
     const language = localeLanguage(user?.locale);
     // The setup names the credit bucket: an agent set up before credits were on is set up again. It names a language
     // only when there is one, so a person without one keeps the setup they had.
-    const setup = JSON.stringify([definition.id, definition.revision, owner, BUILDER_BUCKET, ...language ? [language] : []]);
+    const setup = JSON.stringify([definition.id, definition.revision, owner, BUILDER_BUCKET, "owner-agent-v1", ...language ? [language] : []]);
     if (rows[0]?.setup === setup) return rows[0].agent;
     const hadLanguage = (() => { try { return (JSON.parse(rows[0]?.setup ?? "[]") as unknown[]).length > 4; } catch { return false; } })();
     // Its runs (and its workers', which spend from their parent's run) spend from the person's "builder" bucket, set as
@@ -934,8 +937,11 @@ export class Builder {
     await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`,
       { bucket: BUILDER_BUCKET, spendLimit: null, ...language ? { language } : hadLanguage ? { language: null } : {} }, INPUTS_CALL_MS, "set the agent's credit bucket and language");
     await this.forOwner(owner, async sql => {
-      const open = (await sql.query("select b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1", [owner])).rows[0]?.draft_volume;
-      if (open) await mountDraft(this.lockedMounts, session.id, { id: open }, { replace: false });
+      const mounted = await mountedDraft(this.lockedMounts, session.id);
+      if (mounted) {
+        await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(session.id)}/abort`, { children: "keep" }, INPUTS_CALL_MS, "drain the old builder draft");
+        await unmountDraft(this.lockedMounts, session.id, mounted);
+      }
       await sql.query(`
         insert into builder_agents (owner, agent, setup) values ($1, $2, $3)
         on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now(),
@@ -989,28 +995,22 @@ export class Builder {
           exists (select 1 from builder_dm_turns where owner = $2 and state = 'running') as running
         from app_bots b join bot_releases r using (bot)
         join bot_versions v on v.bot = r.bot and v.version = r.version left join bot_workers w on w.bot = b.bot
-        where b.bot = $1 and b.owner = $2`, [bot, owner, version]);
+        where b.bot = $1 and (b.owner = $2 or exists (select 1 from team_members where team_id=b.team_id and user_id=$2 and role='owner'))`, [bot, owner, version]);
       return live && live.version === version && live.saved_is_live && !live.active && !live.attempted && !live.running;
     };
     if (!await idle(db)) return null;
-    const existing = (await db.query("select agent from builder_agents where owner = $1", [owner])).rows[0]?.agent;
-    if (existing && (await this.workers.busy(existing) || (await this.pendingInputs(existing)).length)) return null;
-    const { rows: workers } = await db.query(`select agent, started_at,
-      started_at > now() - make_interval(secs => $2) as starting from bot_workers
-      where owner = $1 and started_at is not null`, [owner, STARTING_SECONDS]);
-    for (const worker of workers) if (await this.workers.busy(worker.agent, worker.starting ? worker.started_at : undefined)) return null;
-    const { rows: drafts } = await db.query("select bot from app_bots where owner = $1", [owner]);
-    for (const draft of drafts) if (await this.drafts.unsaved(draft.bot)) return null;
-    const budget = await this.budget(owner);
-    if (budget.dailyUsd - budget.spentUsd < Math.max(0.5, budget.dailyUsd * 0.1)) return null;
-    const agent = await this.ensureAgent(owner);
-    if (await this.admit(owner, agent, "heal", false)) return null;
+    return withBotOwnerLock(db,bot,async()=>{
+    const agent = await this.ensureBotOwner(bot);
+    const implementation=(await db.query("select implementation_agent from bot_workers where bot=$1",[bot])).rows[0]?.implementation_agent;
+    if (await this.workers.busy(agent) || implementation && await this.workers.busy(implementation) || (await this.pendingInputs(agent)).length) return null;
+    if (await this.drafts.unsaved(bot)) return null;
     return this.forOwner(owner, async sql => {
       if (!await idle(sql)) return null;
       const { rows: [changed] } = await sql.query(`select exists
         (select 1 from builder_sends where owner = $1 and at > $2) as chatted`, [owner, idleCheckedAt]);
       if (changed.chatted) return null;
       return send(agent, sql, idleCheckedAt);
+    });
     });
   }
 
@@ -1110,11 +1110,20 @@ export class Builder {
     if (path === undefined) return undefined;
     if (path === "none") return null;
     let read: Uint8Array;
-    try { read = (await this.agentFile(agent, path, maxBytes)).data; }
+    let sourceAgent=agent;
+    try {
+      try { read = (await this.agentFile(sourceAgent,path,maxBytes)).data; }
+      catch(error) {
+        const child=path.startsWith("/workspace/") && (error as Error).message.includes("no such file")
+          ? (await this.config.db.query("select implementation_agent from bot_workers where agent=$1",[agent])).rows[0]?.implementation_agent : null;
+        if(!child) throw error;
+        sourceAgent=child;read=(await this.agentFile(sourceAgent,path,maxBytes)).data;
+      }
+    }
     catch (error) {
       if (!(error as { tooLarge?: boolean }).tooLarge) throw error;
       const limit = `${Math.floor(maxBytes / 1024)} KB`;
-      if (path.startsWith(`${WORKSPACE}/${DRAW_LIMITS.folder}/`)) throw new Error(`This drawing is over ${limit}: ${await this.drawnLow(agent, path) ? "draw a simpler one with draw_picture (fewer details come out smaller)" : "draw it again with draw_picture and quality \"low\", which comes out smaller"}`);
+      if (path.startsWith(`${WORKSPACE}/${DRAW_LIMITS.folder}/`)) throw new Error(`This drawing is over ${limit}: ${await this.drawnLow(sourceAgent, path) ? "draw a simpler one with draw_picture (fewer details come out smaller)" : "draw it again with draw_picture and quality \"low\", which comes out smaller"}`);
       const what = kind === "picture" ? "That picture" : "That banner";
       // Settings, which shrink it to fit: on Camel's app, Picture (the one place for its picture) or Look in Discord (its
       // banner); under its own app, Picture and banner.
@@ -1135,7 +1144,7 @@ export class Builder {
    * (resumed runs are the same turn). A drawing camelRun refused or failed (not billed) gives its slot back; one billed
    * keeps it, whatever happens after.
    */
-  private async drawPicture(caller: { owner: string; agent: string }, args: { prompt: string; kind: "picture" | "banner"; quality?: "low" | "medium" | undefined }, context: ToolContext) {
+  private async drawPicture(caller: { owner: string; agent: string; subject?:string }, args: { prompt: string; kind: "picture" | "banner"; quality?: "low" | "medium" | undefined }, context: ToolContext) {
     const prompt = args.prompt.trim().slice(0, DRAW_LIMITS.promptCharacters);
     if (!prompt) throw new Error("Say what to draw: a prompt");
     const quality = args.quality ?? DRAW_LIMITS.quality[args.kind];
@@ -1211,13 +1220,13 @@ export class Builder {
    * day's row and the call's, before anything else can fail); written into the workspace; kept for its call, as done or
    * as failed, so a retry gets the same answer.
    */
-  private async drawClaimed(caller: { owner: string; agent: string }, args: { prompt: string; kind: "picture" | "banner"; quality: "low" | "medium" }, key: string, claim: string, drawing: number, estimate: number) {
+  private async drawClaimed(caller: { owner: string; agent: string; subject?:string }, args: { prompt: string; kind: "picture" | "banner"; quality: "low" | "medium" }, key: string, claim: string, drawing: number, estimate: number) {
     const { db } = this.config;
     let made;
     try {
       made = await this.agents.images.generate(args.prompt, {
         format: DRAW_LIMITS.format, quality: args.quality, size: DRAW_SIZES[args.kind],
-        subject: caller.owner, context: { builder: "user", agent: caller.agent }, signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
+        subject: caller.subject ?? caller.owner, context: { builder: caller.subject?.startsWith("team:") ? "worker" : "user", agent: caller.agent, actor:caller.owner }, signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
         bucket: BUILDER_BUCKET,
       });
     } catch (error) {
@@ -1244,7 +1253,7 @@ export class Builder {
     for (let attempt = 1; ; attempt++) {
       try {
         await transaction(db, async sql => {
-          if (costUsd > 0) {
+          if (costUsd > 0 && (!caller.subject || caller.subject===caller.owner)) {
             await sql.query(`
               insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
               on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [caller.owner, costUsd]);
@@ -1465,6 +1474,69 @@ export class Builder {
     return await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(agent)}/inputs/${encodeURIComponent(input)}`, { ...answer, from }, INPUTS_CALL_MS, "answer the agent's question") as { input: AgentInput };
   }
 
+  /** Only the initiating human sees an owner's input; the shared stream and history stay private. */
+  private async pendingBotInputs(user: string, bot: string): Promise<AgentInput[]> {
+    await requireBotAccess(this.config.db,user,bot,"read");
+    const binding=(await this.config.db.query("select agent,implementation_agent from bot_workers where bot=$1",[bot])).rows[0];
+    if(!binding) return [];
+    const routes=(await this.config.db.query("select input_id,agent,request_id from bot_owner_input_routes where bot=$1 and requester=$2",[bot,user])).rows;
+    const implementations=(await this.config.db.query("select request_id from bot_implementation_requests where bot=$1 and requester=$2",[bot,user])).rows;
+    const answer:AgentInput[]=[];
+    for(const agent of [binding.agent,binding.implementation_agent].filter(Boolean)) for(const input of await this.pendingInputs(agent)) {
+      const audience=input.responders?.audience;
+      const mine=audience?.length ? audience.includes(user) : routes.some(route=>route.agent===agent && (route.input_id===input.id || resumeId(route.request_id)===input.requestId))
+        || implementations.some(row=>[row.request_id,`child_${row.request_id}`,resumeId(row.request_id),resumeId(`child_${row.request_id}`)].includes(input.requestId));
+      if(!mine) continue;
+      const action=botToolAction(String(input.detail.tool??"").replace(/^bot__/,""));
+      try { await requireBotAccess(this.config.db,user,bot,action); }
+      catch { await this.answerInput(agent,input.id,{action:"decline"},{id:user}).catch(()=>{});continue; }
+      const release=String(input.detail.tool??"").replace(/^bot__/,"")==="publish_bot" && input.detail.arguments?.version===undefined;
+      await this.config.db.query(`insert into bot_owner_input_routes(input_id,bot,requester,agent,request_id,release,saved_hash,saved_snapshot)
+        select $1,bot,$3,$4,$5,$6,saved_hash,saved_snapshot from app_bots where bot=$2 on conflict(input_id) do nothing`,[input.id,bot,user,agent,input.requestId,release]);
+      answer.push(input);
+    }
+    return answer;
+  }
+
+  private async answerBotInput(user:string,bot:string,id:string,context:ToolContext) {
+    const input=(await this.pendingBotInputs(user,bot)).find(item=>item.id===id);
+    if(!input) return {done:true,pending:false};
+    const release=String(input.detail.tool??"").replace(/^bot__/,"")==="publish_bot" && input.detail.arguments?.version===undefined;
+    const checkRelease=async()=>{
+      if(!release) return;
+      try { await this.releaseApproval(user,bot,input.agent,input.id); }
+      catch(error) {
+        await this.answerInput(input.agent,input.id,{action:"decline",content:{reason:"The saved code changed; review it and request release again."}},{id:user});
+        throw error;
+      }
+    };
+    await checkRelease();
+    let accepted=false, content:unknown;
+    if(input.kind==="approval") accepted=await context.confirm(`${input.message}\n\n${input.detail.tool??"Action"}: ${JSON.stringify(input.detail.arguments??input.detail.argumentsPreview??{})}`);
+    else if(input.kind==="url") accepted=await context.requireUrl(input.detail.url!,input.message);
+    else if(input.kind==="form") {content=await context.ask(input.message,input.detail.requestedSchema??{type:"object",properties:{}});accepted=content!==undefined;}
+    else {
+      const questions=input.detail.questions??[];
+      const values=await context.ask(input.message,{type:"object",properties:Object.fromEntries(questions.map(q=>[q.question,q.multiSelect ? {type:"array",items:{type:"string"}} : {type:"string"}])),required:questions.map(q=>q.question)});
+      accepted=values!==undefined;content=values===undefined?undefined:{answers:values};
+    }
+    // Approval may arrive days later. Recheck both the current principal and this input's current requester.
+    if(!(await this.pendingBotInputs(user,bot)).some(item=>item.id===id)) return {done:true,pending:false};
+    if(accepted) await checkRelease();
+    await this.answerInput(input.agent,id,{action:accepted?"accept":"decline",...(content!==undefined?{content}:{})},{id:user});
+    return {done:true,accepted};
+  }
+
+  /** A release approval authorizes exactly the saved sources shown when its private card was opened. */
+  private async releaseApproval(user:string,bot:string,agent:string,input:string|undefined) {
+    const row=(await this.config.db.query(`select r.saved_hash,r.saved_snapshot,b.saved_hash as current_hash
+      from bot_owner_input_routes r join app_bots b on b.bot=r.bot
+      where r.input_id=$1 and r.bot=$2 and r.requester=$3 and r.agent=$4 and r.release`,[input??"",bot,user,agent])).rows[0];
+    if(!row) throw new ApiError(409,"release_review_required","Open this release approval in your private builder before approving it.");
+    if(row.saved_hash!==row.current_hash) throw new ApiError(409,"saved_changed","The saved code changed after release was requested; review it and release again.");
+    return {hash:row.saved_hash as string|null,snapshot:row.saved_snapshot as string|null};
+  }
+
   /**
    * An approval camel-builder asked for about a bot the person doesn't have (an id it made up, or one deleted since):
    * declined at once, with why, so it looks the bot up (list_bots) and asks again, rather than the person facing a card
@@ -1476,7 +1548,7 @@ export class Builder {
     const bot = (input.detail.arguments as { bot?: unknown } | undefined)?.bot;
     const tool = String(input.detail.tool ?? "").replace(/^bot__/, "");
     if (typeof bot !== "string" || !(APPROVED_TOOLS as readonly string[]).includes(tool)) return false;
-    if ((await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [bot, owner])).rowCount) return false;
+    if ((await this.config.db.query(`select 1 from app_bots b where bot = $1 and ${botVisibleSql("b", "$2")}`, [bot, owner])).rowCount) return false;
     const [gone] = await this.deleted(owner, bot);
     try {
       await this.answerInput(input.agent, input.id, { action: "decline", content: { reason: unknownBotReason(bot, gone && deletedNote(gone)) } }, { id: owner });
@@ -1537,7 +1609,7 @@ export class Builder {
    * drawings are). Null when it can't be said (no such model, the day's budget used, the run failed, a picture over
    * 5 MB): the person is then told to describe it.
    */
-  async describePicture(owner: string, picture: { name: string; contentType: string } & ({ data: Uint8Array } | { url: string; size?: number })): Promise<string | null> {
+  async describePicture(owner: string, picture: { name: string; contentType: string } & ({ data: Uint8Array } | { url: string; size?: number }), subject = owner): Promise<string | null> {
     if (("data" in picture ? picture.data.byteLength : picture.size ?? 0) > PICTURE_LIMITS.bytes) return null;
     const model = await this.describer();
     if (!model) return null;
@@ -1547,11 +1619,11 @@ export class Builder {
       const run = await this.agents.run({
         input: DESCRIBE_PROMPT, files: [{ ...("data" in picture ? { data: picture.data } : { url: picture.url }), name: picture.name, contentType: picture.contentType }],
         model, codeMode: false, spendLimit: { usd: PICTURE_LIMITS.usd }, runLimits: { maxSeconds: PICTURE_LIMITS.seconds }, throwOnError: false, ...DATA_POLICY,
-        subject: owner, bucket: BUILDER_BUCKET,
+        subject, bucket: BUILDER_BUCKET,
         signal: AbortSignal.timeout((PICTURE_LIMITS.seconds + 10) * 1000),
       });
       const cost = Number(run.usage?.costUsd ?? 0);
-      if (cost > 0) {
+      if (cost > 0 && subject === owner) {
         await db.query(`
           insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
           on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [owner, cost]);
@@ -1575,6 +1647,12 @@ export class Builder {
     const inVolume = [...(mount.subpath ? [mount.subpath.replace(/^\/+|\/+$/g, "")] : []), folder, safe].join("/");
     await this.agents.runtime.volume(mount.volumeId).write(inVolume, data, { contentType });
     return `${WORKSPACE}/${folder}/${safe}`;
+  }
+
+  private async copyWorkspaceFile(from:string,to:string,path:string):Promise<string> {
+    if(!path.startsWith("/workspace/")) throw new Error("Only explicitly selected workspace files can be shared");
+    const file=await this.agentFile(from,path,PICTURE_LIMITS.fileBytes);
+    return this.intoWorkspace(to,"shared",path.split("/").at(-1)??"file",file.data,file.contentType);
   }
 
   /**
@@ -1622,7 +1700,7 @@ export class Builder {
    * fetched under the bots' outbound policy. What it is, and for a picture whether it fits a look, and, for a model that
    * can't see it, what it shows.
    */
-  private async saveFile(actor: { owner: string; agent: string }, args: { url: string; name?: string | undefined }) {
+  private async saveFile(actor: { owner: string; agent: string; subject?: string }, args: { url: string; name?: string | undefined }) {
     const url = args.url.trim();
     let file: { name: string; contentType: string; data: Uint8Array };
     const preview = await this.config.bots.previewFileOf(actor.owner, url);
@@ -1643,7 +1721,7 @@ export class Builder {
     const look = !picture ? {} : file.data.byteLength > PROFILE_LIMITS.imageBytes
       ? { look: `Too large for a look (over ${sizeText(PROFILE_LIMITS.imageBytes)}): the person uploads it in the bot's Settings, which shrink it to fit` }
       : contentType === "image/webp" ? { look: "A WebP: set_app_pictures takes it; set_bot_profile needs a PNG, JPEG or GIF" } : { look: "Fits a look: pass this path to set_bot_profile or set_app_pictures" };
-    const shows = picture && !await this.seesImages() ? await this.describePicture(actor.owner, { name, contentType, data: file.data }) : null;
+    const shows = picture && !await this.seesImages() ? await this.describePicture(actor.owner, { name, contentType, data: file.data }, actor.subject) : null;
     return { path, name, contentType, kb: Math.ceil(file.data.byteLength / 1024), ...look, ...(shows ? { shows } : picture && !await this.seesImages() ? { shows: "(couldn't be described: ask the person what it shows)" } : {}) };
   }
 
@@ -1658,7 +1736,7 @@ export class Builder {
    */
   async session(owner: string) {
     const agentId = await this.ensureAgent(owner);
-    const { token, expiresAt } = await this.agents.runtime.browserToken(agentId, { ttlSeconds: 900, redact: ["usage.cost"] });
+    const { token, expiresAt } = await this.agents.runtime.browserToken(agentId, { ttlSeconds: 900, redact: ["usage.cost"],scopes:["events","state","history","inputs"] });
     return { agentId, token, expiresAt, endpoint: CHAT_PATH };
   }
 
@@ -1816,7 +1894,7 @@ export class Builder {
   async submitSecret(owner: string, id: string, secret: string): Promise<{ app: AppRecord; answered: boolean }> {
     const request = await this.secretRequest(owner, id);
     if (request.state !== "pending") throw new ApiError(409, "request_closed", request.state === "done" ? "A client secret was added for this already." : "This request expired. Ask camel-builder again.");
-    const app = await this.appsOn().setClientSecret(owner, request.app.id, secret);
+    const app = await this.config.bots.withAppAccess(owner,request.app.id,"settings",appOwner=>this.appsOn().setClientSecret(appOwner,request.app.id,secret));
     const { rows: [row] } = await this.config.db.query(
       "update builder_secret_requests set fulfilled_at = now() where id = $1 and fulfilled_at is null returning agent", [id]);
     let answered = false;
@@ -1850,7 +1928,7 @@ export class Builder {
     const id = createHash("sha256").update(`secret:${caller.agent}:${context.idempotencyKey}`).digest("base64url").slice(0, 32);
     this.pruneCalls();
     if (!(await db.query("select 1 from builder_secret_requests where id = $1", [id])).rowCount) {
-      const app = await this.appsOn().get(caller.owner, args.app);
+      const app = await this.config.bots.withAppAccess(caller.owner,args.app,"settings",appOwner=>this.appsOn().get(appOwner,args.app));
       if (!app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
       await db.query(`
         insert into builder_secret_requests (id, owner, agent, app, expires_at) values ($1, $2, $3, $4, now() + make_interval(secs => $5))
@@ -1869,11 +1947,11 @@ export class Builder {
    */
   async secretAdded(owner: string, bot: string, name: string): Promise<boolean> {
     const { rows: [row] } = await this.config.db.query("select agent from builder_agents where owner = $1", [owner]);
-    if (!row) return false;
     const page = secretPageUrl(this.config.publicUrl, bot, name);
-    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && entry.detail?.url === page);
+    const pending = [...(row ? await this.pendingInputs(row.agent) : []), ...await this.pendingBotInputs(owner,bot)];
+    const input = pending.find(entry => entry.kind === "url" && entry.detail?.url === page);
     if (!input) return false;
-    await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
+    await this.answerInput(input.agent, input.id, { action: "accept" }, { id: owner });
     return true;
   }
 
@@ -1924,15 +2002,12 @@ export class Builder {
   async remove(bot: string) {
     const failures: unknown[] = [];
     await this.workers.remove(bot).catch(error => failures.push(error));
-    const { rows: [found] } = await this.config.db.query("select b.owner, b.draft_volume, a.agent from app_bots b left join builder_agents a on a.owner = b.owner where b.bot = $1", [bot]);
-    if (found?.agent && found.draft_volume) {
-      await this.forOwner(found.owner, async sql => {
-        const mounted = await unmountDraft(this.lockedMounts, found.agent, found.draft_volume) ? null : await mountedDraft(this.lockedMounts, found.agent);
-        await sql.query(`
-          update builder_agents set open_bot = (select bot from app_bots where draft_volume = $2 and owner = $1 and bot <> $3), updated_at = now()
-          where owner = $1`, [found.owner, mounted, bot]);
-      }).catch(error => failures.push(error));
-    }
+    const { rows: [found] } = await this.config.db.query("select draft_volume from app_bots where bot = $1", [bot]);
+    const { rows: fronts } = await this.config.db.query("select owner,agent from builder_agents where open_bot=$1", [bot]);
+    for (const front of fronts) await this.forOwner(front.owner, async sql => {
+      if (found?.draft_volume) await unmountDraft(this.lockedMounts,front.agent,found.draft_volume);
+      await sql.query("update builder_agents set open_bot=null,updated_at=now() where owner=$1 and open_bot=$2",[front.owner,bot]);
+    }).catch(error => failures.push(error));
     await this.drafts.remove(bot).catch(error => failures.push(error));
     if (failures.length) throw failures[0];
   }
@@ -1941,12 +2016,14 @@ export class Builder {
   toolServer(): Promise<(request: Request) => Promise<Response>> {
     return this.tools ??= (async () => {
       const tenant = await this.tenantId();
-      const tools = recordToolErrors(this.toolset(), this.config.db);
+      const tools = recordToolErrors(this.authorizeTools(this.toolset()), this.config.db);
       // A worker gets the tools about its draft only (WORKER_TOOLS).
       const workerTools = Object.fromEntries(WORKER_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
+      const ownerTools = Object.fromEntries(OWNER_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
+      const frontTools = Object.fromEntries(Object.entries(tools).filter(([name]) => !OWNER_TOOLS.includes(name as never) || ["search_voices", "read_sdk_reference", "read_guide","draw_picture","save_file","request_bot_token","request_client_secret","remove_app","enable_message_content","update_app_profile","set_app_pictures"].includes(name)));
       // A self-healing attempt's worker, the ones that read and check only (HEAL_TOOLS).
       const healTools = Object.fromEntries(HEAL_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
-      return serveTools(identity => identity.context?.builder === "worker" ? identity.context.heal === true ? healTools : workerTools : tools, {
+      return serveTools(identity => identity.context?.builder === "worker" ? identity.context.heal === true ? healTools : identity.context.implementation === true ? workerTools : ownerTools : frontTools, {
         runtime: this.config.camelRun.url, tenant,
         // The stable names current definitions use (camel-builder's and its workers'), and the URLs that agents on older
         // revisions still name.
@@ -1956,11 +2033,58 @@ export class Builder {
     })().catch(error => { this.tools = undefined; throw error; });
   }
 
+  /** Recheck current membership at every tool boundary, including after approval. */
+  private authorizeTools<T extends Record<string, { execute: (args: any, context: ToolContext) => unknown }>>(tools: T): T {
+    const actionFor = botToolAction;
+    return Object.fromEntries(Object.entries(tools).map(([name, definition]) => [name, { ...definition, execute: async (args: any, context: ToolContext) => {
+      if (name !== "apply_owner_command" && context.identity?.context?.builder === "worker" && context.identity.context.heal !== true) {
+        const caller = await this.actor(context.identity);
+        const access=await requireBotAccess(this.config.db,caller.owner,caller.bot!,actionFor(name));
+        if(context.identity.context.implementation) await this.config.db.query("update bot_workers set implementation_requester=$2 where bot=$1",[caller.bot,caller.owner]);
+        if (args?.app !== undefined && name !== "switch_app") {
+          const app=(await this.config.db.query("select app from discord_bots where bot=$1",[caller.bot])).rows[0]?.app;
+          if(args.app!==app) {
+            const replay=name==="remove_app" && (await this.config.db.query(`select 1 from builder_calls where key=$1 and owner=$2 and tool='remove_app' and result->'removed'->>'id'=$3`,[`${caller.agent}:${context.idempotencyKey}`,caller.owner,args.app])).rowCount;
+            if(!replay) throw new Error("This owner agent cannot access another bot's Discord app");
+          }
+        }
+        if (["list_installs","enable_message_content","update_app_profile","set_app_pictures"].includes(name)) args={...args,bot:caller.bot,app:undefined};
+        if (args?.bot) {
+          const found=await this.botFor(caller.owner,String(args.bot)).catch(error=>{
+            if(name==="check" && error instanceof Error && error.message.startsWith("No bot ")) return {id:caller.bot!};
+            throw error;
+          });
+          if(found.id!==caller.bot) throw new Error("This agent can work on its own bot only");
+          if(name==="check") args={...args,bot:caller.bot};
+        }
+        // The coordinator stays responsive. Even a malicious prompt cannot make it write beside its code child.
+        if (!context.identity.context.implementation && ["use_template","check","save","preview","rollback_bot","reset_test_data","update_templates","undo_template_update"].includes(name)) {
+          return this.queueOwnerTool(caller.bot!,caller.owner,name,args,context);
+        }
+        const before=(await this.config.db.query("select team_id,saved_snapshot,saved_hash from app_bots where bot=$1",[caller.bot])).rows[0];
+        const result=await definition.execute(args,context);
+        if (actionFor(name) !== "read" && before?.team_id) {
+          const after=(await this.config.db.query("select saved_snapshot,saved_hash from app_bots where bot=$1",[caller.bot])).rows[0];
+          await this.config.db.query(`insert into team_audit(id,team_id,bot,actor,action,detail) values($1,$2,$3,$4,$5,$6::jsonb)`,
+            [randomBytes(16).toString("hex"),before.team_id,caller.bot,caller.owner,`bot.${name}`,JSON.stringify({agent:caller.agent,request:context.identity.requestId,subject:context.identity.subject,permission:access.role,sourceSnapshot:after?.saved_snapshot??before.saved_snapshot,sourceHash:after?.saved_hash??before.saved_hash})]);
+        }
+        return result;
+      }
+      if (context.identity?.context?.builder === "user" && args?.bot && !["open_bot","work_on_bot","create_bot","report_issue","pending_bot_inputs","answer_bot_input"].includes(name)) throw new Error("Send bot work through work_on_bot; the personal builder has no bot mutation tools");
+      if (context.identity?.context?.builder === "user" && args?.app && ["enable_message_content","update_app_profile","set_app_pictures","remove_app","request_client_secret","request_bot_token"].includes(name)
+        && (await this.config.db.query("select 1 from discord_bots d join app_bots b using(bot) where d.app=$1",[args.app])).rowCount) {
+        throw new Error("This app runs a bot; send its changes through work_on_bot");
+      }
+      return definition.execute(args,context);
+    }}])) as T;
+  }
+
   /**
    * Who a call is for: a user's camel-builder (context `{ builder: "user" }`), and the one
    * recorded for its subject. Its user and agent.
    */
   private async caller(identity: RuntimeIdentity | undefined): Promise<{ owner: string; agent: string }> {
+    if (identity?.context?.builder === "worker" && identity.context.heal !== true) return this.actor(identity);
     if (identity?.context?.builder !== "user") throw new Error("This agent is not a camel-builder chat, so these tools don't answer it");
     const { rows } = await this.config.db.query("select agent from builder_agents where owner = $1", [identity.subject]);
     if (!rows[0] || rows[0].agent !== identity.agent) throw new Error("This agent is not its person's camel-builder, so these tools don't answer it");
@@ -1987,13 +2111,45 @@ export class Builder {
       return { owner: row.owner, agent: identity.agent, bot: bot as string, heal: { volume: row.volume } };
     }
     const { rows: [row] } = await this.config.db.query(`
-      select w.agent, a.agent as builder from bot_workers w join app_bots b on b.bot = w.bot and b.owner = w.owner
-        left join builder_agents a on a.owner = w.owner
-      where w.bot = $1 and w.owner = $2`, [typeof bot === "string" ? bot : "", identity.subject]);
-    if (!row || row.agent !== identity.agent) throw new Error("This agent is not the worker of one of its person's bots, so these tools don't answer it");
-    const root = identity.rootAgentId ?? identity.parentAgentId;
-    if (!root || root !== row.builder) throw new Error("A worker's tools answer only in a task its person's camel-builder gave it");
-    return { owner: identity.subject, agent: identity.agent, bot: bot as string };
+      select w.agent,w.implementation_agent,w.owner from bot_workers w where w.bot=$1`, [typeof bot === "string" ? bot : ""]);
+    if (!row || row.owner !== identity.subject) throw new Error("This is not the bot's current owner agent");
+    const principal = await botPrincipal(this.config.db, bot as string);
+    if (principal.subject !== identity.subject) throw new Error("The bot's owner changed");
+    const implementation = identity.context.implementation === true;
+    if (implementation ? row.implementation_agent !== identity.agent || identity.parentAgentId !== row.agent : row.agent !== identity.agent)
+      throw new Error("Only this bot's owner and its coordinated implementation agent can work on the draft");
+    const completion = !identity.actor && !implementation && identity.requestId?.startsWith("child_")
+      ? await this.implementationRequest(bot as string,identity.requestId) : undefined;
+    const requester = identity.actor ?? completion?.requester;
+    if (!requester) throw new Error("An authenticated human sender is required for bot work");
+    await requireBotAccess(this.config.db, requester, bot as string, "edit");
+    const root = identity.rootAgentId ?? identity.parentAgentId ?? completion?.front_agent;
+    const { rows: [front] } = await this.config.db.query("select agent from builder_agents where owner=$1", [requester]);
+    if (!front || root !== front.agent) {
+      const {rows:[heal]}=await this.config.db.query(`select 1 from heal_attempts where bot=$1 and agent=$2
+        and mode='on' and state in ('prompted','published') and finished_at is null
+        and (request_id=$3 or $4=$2)`,[bot,row.agent,identity.requestId??"",root??""]);
+      if(!heal) throw new Error("The task must originate in this sender's private builder");
+    }
+    return { owner: requester, agent: identity.agent, bot: bot as string };
+  }
+
+  /** A runtime completion, including a resumed input, belongs to the original implementation request. */
+  private async implementationRequest(bot:string,notification:string) {
+    const request=notification.startsWith("child_") ? notification.slice(6) : notification;
+    const direct=(await this.config.db.query("select * from bot_implementation_requests where bot=$1 and request_id=$2",[bot,request])).rows[0];
+    if(direct) return direct;
+    const requests=(await this.config.db.query("select * from bot_implementation_requests where bot=$1",[bot])).rows;
+    const routes=(await this.config.db.query("select agent,requester,request_id from bot_owner_input_routes where bot=$1",[bot])).rows;
+    return requests.find(row=>{
+      let current=row.request_id;
+      for(let step=0;step<=routes.length;step++) {
+        if(current===request) return true;
+        if(!routes.some(route=>route.agent===row.implementation_agent && route.requester===row.requester && route.request_id===current)) return false;
+        current=resumeId(current);
+      }
+      return false;
+    });
   }
 
   /** The bot `ref` names, for `actor`: one of its owner's, and a worker's own only. */
@@ -2009,7 +2165,7 @@ export class Builder {
    */
   private async notHeld(actor: { bot?: string }, bot: { id: string; name: string }) {
     if (actor.bot !== undefined) return;
-    if (await this.workers.holds(bot.id)) throw new Error(`A worker is working on ${bot.name} (work_on_bot): wait for its notification, or the person stops it, before working on it yourself`);
+    throw new Error(`Use work_on_bot for ${bot.name}; only its owner agent may work on its draft`);
   }
 
   /**
@@ -2019,7 +2175,7 @@ export class Builder {
   private async mounted(owner: string, agent: string): Promise<{ id: string; name: string; volume: string } | "none" | "other"> {
     const volume = await mountedDraft(this.agents.runtime, agent);
     if (!volume) return "none";
-    const { rows } = await this.config.db.query("select b.bot, d.name from app_bots b join discord_bots d using (bot) where b.draft_volume = $1 and b.owner = $2", [volume, owner]);
+    const { rows } = await this.config.db.query(`select b.bot, d.name from app_bots b join discord_bots d using (bot) where b.draft_volume = $1 and ${botVisibleSql("b", "$2")}`, [volume, owner]);
     return rows[0] ? { id: rows[0].bot, name: rows[0].name, volume } : "other";
   }
 
@@ -2031,11 +2187,13 @@ export class Builder {
     const wanted = ref.trim().replace(/^@/, "").slice(0, 100);
     const { rows } = await this.config.db.query(`
       select b.bot, d.name from app_bots b join discord_bots d using (bot)
-      where b.owner = $1 and (b.bot = $2 or d.name = lower($2)) order by b.bot`, [owner, wanted]);
+      where ${botVisibleSql("b", "$1")} and (b.bot = $2 or d.name = lower($2)) order by b.bot`, [owner, wanted]);
     if (!rows.length) {
       await this.notDeleted(owner, wanted);
       throw new Error(`No bot "${wanted}" among this person's bots (list_bots lists them)`);
     }
+    const exact=rows.find(row=>row.bot===wanted);
+    if(exact) return {id:exact.bot,name:exact.name};
     if (rows.length > 1) throw new Error(`"${wanted}" names ${rows.length} bots (${rows.map(row => row.bot).join(", ")}): pass the id`);
     return { id: rows[0].bot, name: rows[0].name };
   }
@@ -2085,21 +2243,183 @@ export class Builder {
    * lock (forOwner) for just that. What the agent sees of it: its files, the start of its notes, its status and app.
    */
   private async open(owner: string, agent: string, bot: { id: string; name: string }, signal?: AbortSignal) {
-    const volume = await this.drafts.volume(bot.id);
-    // Calls of one step run at once, and the last to mount must be the bot recorded.
+    await requireBotAccess(this.config.db, owner, bot.id, "read");
+    if (signal?.aborted) throw new Error("The call was cancelled before the bot was opened");
+    await this.ensureBotOwner(bot.id);
     await this.forOwner(owner, async sql => {
-      // Its turn came after camelRun gave up on the call: nothing is changed for it.
-      if (signal?.aborted) throw new Error("The call was cancelled before the bot was opened");
-      await mountDraft(this.lockedMounts, agent, volume);
-      await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, bot.id]);
+      const mounted = await mountedDraft(this.lockedMounts, agent);
+      if (mounted) await unmountDraft(this.lockedMounts, agent, mounted);
+      await sql.query("update builder_agents set open_bot=$2,updated_at=now() where owner=$1", [owner,bot.id]);
     });
-    const [glance, [listed], secrets, webhooks, testServer] = await Promise.all([
-      this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id), this.config.bots.secretNames([bot.id]), this.config.bots.webhooks.list(bot.id),
-      this.config.serverCopies?.source(owner, bot.id).then(openedTestServer).catch((error: unknown) => {
-        console.error(JSON.stringify({ type: "builder_test_server_failed", bot: bot.id, error: error instanceof Error ? error.message : String(error) }));
+    const principal = await botPrincipal(this.config.db, bot.id);
+    const work = await this.ownerWork(bot.id, owner);
+    const team=principal.teamId ? (await this.config.db.query("select id,name from teams where id=$1",[principal.teamId])).rows[0] : null;
+    const [[listed],testServer]=await Promise.all([
+      this.config.bots.list(owner,bot.id),
+      this.config.serverCopies?.source(owner,bot.id).then(openedTestServer).catch((error:unknown)=>{
+        console.error(JSON.stringify({type:"builder_test_server_failed",bot:bot.id,error:(error as Error).message}));
       }),
     ]);
-    return { bot, ...glance, ...(testServer ? { testServer } : {}), ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...notAddedOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) } };
+    return { bot, ownerAgent: true, teamId: principal.teamId, team, work,
+      ...(testServer ? {testServer} : {}),status:listed.status,...notAddedOf(listed),
+      app:listed.app && {id:listed.app.id,name:listed.app.name,status:listed.app.status,messages:listed.app.messages,...(listed.app.problem?{problem:listed.app.problem}:{})},
+      next: "Use work_on_bot for every request about this bot; its owner agent owns the draft." };
+  }
+
+  /** Provision and migrate without ever mounting a bot in a personal builder. */
+  async ensureBotOwner(bot: string): Promise<string> {
+    return withBotOwnerLock(this.config.db,bot,()=>this.ensureBotOwnerLocked(bot));
+  }
+
+  private async ensureBotOwnerLocked(bot: string): Promise<string> {
+    const principal = await botPrincipal(this.config.db, bot);
+    if (principal.isTeam) await this.config.credits?.applyTeamAllowances(principal.subject);
+    const draft = await this.drafts.volume(bot);
+    // A process may have died after mounting a legacy draft but before recording open_bot.
+    // Inspect each old front once, including those whose recorded focus is missing or stale.
+    const { rows: fronts } = await this.config.db.query("select owner,agent from builder_agents where open_bot=$1 or setup not like '%owner-agent-v1%'", [bot]);
+    for (const front of fronts) await this.forOwner(front.owner,async sql=>{
+      const mounted = await mountedDraft(this.lockedMounts, front.agent);
+      if (mounted) {
+        await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(front.agent)}/abort`, { children: "keep" }, INPUTS_CALL_MS, "drain the old builder draft");
+        await unmountDraft(this.lockedMounts, front.agent, mounted);
+      }
+      // This marker skips repeated migration scans while forcing ensureAgent to apply its current definition.
+      await sql.query("update builder_agents set setup='needs-owner-agent-v1' where owner=$1 and setup not like '%owner-agent-v1%'",[front.owner]);
+    });
+    return this.workers.ensure(principal.subject, bot, draft);
+  }
+
+  async migrateBotOwners(): Promise<void> {
+    const { rows } = await this.config.db.query("select bot from app_bots order by bot");
+    for (const row of rows) {
+      try { await this.ensureBotOwner(row.bot); }
+      catch (error) { console.error(JSON.stringify({type:"bot_owner_migration_failed",bot:row.bot,error:(error as Error).message})); }
+    }
+  }
+
+  /** Called while ownership moves are fenced by the bot row lock. */
+  async drainBotOwner(bot: string): Promise<void> { await this.workers.drain(bot); }
+  async changeBotOwner(bot: string): Promise<void> { await this.workers.drain(bot); await this.ensureBotOwner(bot); }
+
+  /** Queue an authenticated HTTP operation at the owner, then its single implementation child. */
+  async ownerCommand(user: string, bot: string, action: "check" | "rollback" | "reset-preview" | "release" | "auto-templates", payload: Record<string, unknown> = {}): Promise<any> {
+    await requireBotAccess(this.config.db,user,bot,action === "release" || action === "rollback" || action === "auto-templates" ? "deploy" : "edit");
+    const {agent,id}=await withBotOwnerLock(this.config.db,bot,async()=>{
+    const agent=await this.ensureBotOwnerLocked(bot);
+    const id=`owner_${randomBytes(16).toString("hex")}`;
+    const saved=(await this.config.db.query("select saved_hash,saved_snapshot from app_bots where bot=$1",[bot])).rows[0];
+    await this.config.db.query("insert into bot_owner_commands(id,bot,requester,agent,action,payload) values($1,$2,$3,$4,$5,$6::jsonb)",[id,bot,user,agent,action,JSON.stringify({...payload, expectedSavedHash:saved?.saved_hash??null,expectedSavedSnapshot:saved?.saved_snapshot??null})]);
+    return {agent,id};
+    });
+    // Never hold the admission lock while waiting on a turn that may itself delegate work.
+    await this.executeOwnerCommand(agent,id,user);
+    return this.ownerCommandResult(id);
+  }
+
+  /** Automatic safety updates are app-authenticated work on the same serialized owner queue. */
+  async ownerAutoTemplates(bot: string) {
+    const principal=await botPrincipal(this.config.db,bot);
+    const user=principal.owner ?? (await this.config.db.query("select user_id from team_members where team_id=$1 and role='owner' order by created_at,user_id limit 1",[principal.teamId])).rows[0]?.user_id;
+    if(!user) throw new Error("The bot has no owner to authorize automatic template updates");
+    return this.ownerCommand(user,bot,"auto-templates");
+  }
+
+  private async queueOwnerTool(bot: string,user: string,name: string,args: unknown,context: ToolContext) {
+    const identity=context.identity;
+    if(!identity) throw new Error("An authenticated owner tool request is required");
+    const {agent,id}=await withBotOwnerLock(this.config.db,bot,async()=>{
+      const owner=(await this.config.db.query("select agent from bot_workers where bot=$1",[bot])).rows[0]?.agent;
+      if(owner!==context.identity?.agent) throw new Error("The bot's owner agent changed");
+      const principal=await botPrincipal(this.config.db,bot);
+      const agent=await this.workers.implementer(bot,principal.subject,await this.drafts.volume(bot));
+      const id=`tool_${createHash("sha256").update(`${identity.agent}:${context.idempotencyKey}`).digest("hex")}`;
+      const front=(await this.config.db.query("select agent from builder_agents where owner=$1",[user])).rows[0]?.agent;
+      await this.config.db.query(`insert into bot_owner_commands(id,bot,requester,agent,implementation_agent,action,payload)
+        values($1,$2,$3,$4,$5,'tool',$6::jsonb) on conflict(id) do nothing`,[id,bot,user,owner,agent,JSON.stringify({name,args,identity,front,idempotencyKey:context.idempotencyKey})]);
+      return {agent,id};
+    });
+    await this.executeOwnerCommand(agent,id,user,true);
+    return this.ownerCommandResult(id);
+  }
+
+  private async ownerCommandResult(id: string) {
+    const result=(await this.config.db.query("select result from bot_owner_commands where id=$1",[id])).rows[0]?.result;
+    const error=result?.__camelBotsOwnerCommandError;
+    if(error) throw new ApiError(error.status,error.code,error.message,error.problems,error.retryAfter);
+    return result;
+  }
+
+  private async executeOwnerCommand(agent: string, id: string, user: string, implementation=false) {
+    const connected=await this.agents.get(agent,{attach:false});
+    const result=await connected.client.execute(`return await tools.bot__apply_owner_command({command:${JSON.stringify(id)}})`, {
+      actor:user,idempotencyKey:implementation ? `${id}_code` : id,timeoutMs:120_000,executionTimeoutMs:110_000,
+    });
+    return result;
+  }
+
+  private async applyOwnerCommand(context: ToolContext, id: string) {
+    const identity=context.identity;
+    const row=(await this.config.db.query("select * from bot_owner_commands where id=$1",[id])).rows[0];
+    if (!row || !identity || identity.actor!==row.requester || identity.context.bot!==row.bot ||
+      identity.requestId!==(identity.context.implementation ? `${id}_code` : id) ||
+      identity.agent!==(identity.context.implementation ? row.implementation_agent : row.agent)) throw new Error("This is not this request's authorized owner command");
+    try {
+    const principal=await requireBotAccess(this.config.db,row.requester,row.bot,["release","rollback","auto-templates"].includes(row.action)?"deploy":"edit");
+    if(principal.subject!==identity.subject) throw new Error("The bot's paying principal changed");
+    if(row.result!==null) return row.result;
+    if(!identity.context.implementation) {
+      const implementation=await withBotOwnerLock(this.config.db,row.bot,async()=>{
+        const current=(await this.config.db.query("select agent,owner from bot_workers where bot=$1",[row.bot])).rows[0];
+        const owner=await botPrincipal(this.config.db,row.bot);
+        if(current?.agent!==row.agent || current.owner!==principal.subject || owner.subject!==principal.subject) throw new Error("The bot's owner changed before this command started");
+        const agent=await this.workers.implementer(row.bot,principal.subject,await this.drafts.volume(row.bot));
+        await this.config.db.query("update bot_owner_commands set implementation_agent=$2 where id=$1",[id,agent]);
+        return agent;
+      });
+      await this.executeOwnerCommand(implementation,id,row.requester,true);
+      return (await this.config.db.query("select result from bot_owner_commands where id=$1",[id])).rows[0]?.result;
+    }
+    let result: unknown;
+    await this.config.db.query("update bot_workers set implementation_requester=$2 where bot=$1",[row.bot,row.requester]);
+    if(row.action==="tool") {
+      const payload=row.payload;
+      if(!["use_template","check","save","preview","rollback_bot","reset_test_data","update_templates","undo_template_update"].includes(payload.name)) throw new Error("Unknown owner tool command");
+      const original=payload.identity as RuntimeIdentity;
+      if(original.agent!==row.agent || original.actor && original.actor!==row.requester || original.subject!==identity.subject) throw new Error("The owner command's authorization changed");
+      const forwarded: ToolContext={...context,idempotencyKey:payload.idempotencyKey,identity:{...original,actor:row.requester,agent:identity.agent,parentAgentId:row.agent,rootAgentId:payload.front,context:{...original.context,implementation:true}}};
+      result=await (this.authorizeTools(this.toolset()) as Record<string,{execute:(args:unknown,context:ToolContext)=>unknown}>)[payload.name]!.execute(payload.args,forwarded);
+    }
+    else if(row.action==="check") result=await this.config.bots.check(row.bot,await this.drafts.read(row.bot));
+    else if(row.action==="reset-preview") { await this.config.bots.resetPreview(row.requester,row.bot,"person"); result={reset:true}; }
+    else if(row.action==="rollback") result=await this.config.bots.rollback(row.bot,Number(row.payload.version),row.requester);
+    else if(row.action==="auto-templates") {
+      if(!this.config.templateUpdates) throw new Error("Template updates are off on this node");
+      result=await this.config.templateUpdates.apply(row.bot,{mode:"auto",authoringAgent:identity.agent} as Parameters<TemplateUpdates["apply"]>[1]);
+    }
+    else {
+      const saved=(await this.config.db.query("select saved_hash from app_bots where bot=$1",[row.bot])).rows[0]?.saved_hash;
+      if(row.payload.version===undefined && saved!==row.payload.expectedSavedHash) throw new ApiError(409,"saved_changed","The saved code changed after release was requested; review it and release again");
+      result=await this.config.bots.release(row.bot,row.payload.version as number|undefined,row.requester,undefined,row.payload.label as string|undefined,row.payload.version===undefined?{hash:row.payload.expectedSavedHash,snapshot:row.payload.expectedSavedSnapshot}:undefined);
+    }
+    await this.config.db.query("update bot_owner_commands set result=$2::jsonb where id=$1",[id,JSON.stringify(result)]);
+    return result;
+    } catch(error) {
+      if(!(error instanceof ApiError) && !(error instanceof AppError)) throw error;
+      const result={__camelBotsOwnerCommandError:{status:error.status,code:error.code,message:error.message,
+        ...(error instanceof ApiError && error.problems ? {problems:error.problems} : {}),
+        ...(error instanceof ApiError && error.retryAfter!==undefined ? {retryAfter:error.retryAfter} : {})}};
+      await this.config.db.query("update bot_owner_commands set result=$2::jsonb where id=$1",[id,JSON.stringify(result)]);
+      return result;
+    }
+  }
+
+  async ownerWork(bot: string, user: string) {
+    await requireBotAccess(this.config.db,user,bot,"read");
+    const { rows: [row] } = await this.config.db.query(`select w.agent,w.implementation_agent,w.requester,w.implementation_requester,u.name,i.name as implementation_name from bot_workers w left join users u on u.id=w.requester left join users i on i.id=w.implementation_requester where w.bot=$1`,[bot]);
+    const implementing=!!row?.implementation_agent && await this.workers.busy(row.implementation_agent);
+    return { botId: bot, requesterId: (implementing ? row?.implementation_requester : row?.requester) ?? null, requesterName: (implementing ? row?.implementation_name : row?.name) ?? null,
+      state: row && (implementing || await this.workers.busy(row.agent)) ? "running" as const : "idle" as const };
   }
 
   /**
@@ -2135,32 +2455,26 @@ export class Builder {
    * leaves camel-builder's /bot, so only the worker edits its draft. Made again (the same call's key), the call is the
    * same task, not a second.
    */
-  private async workOnBot(caller: { owner: string; agent: string }, args: { bot: string; task: string }, context: ToolContext) {
+  private async workOnBot(caller: { owner: string; agent: string }, args: { bot: string; task: string;files?:string[] }, context: ToolContext) {
     const task = args.task.trim();
-    // A stand-in, not a task ("placeholder" was sent once, and held the bot for the worker's whole run).
-    if (!task || PLACEHOLDER_TASK.test(task)) throw new Error("task: what the worker should do, in full (what the person asked, and what you know it needs), not a placeholder");
+    if (!task || PLACEHOLDER_TASK.test(task)) throw new Error("task: give the person's complete request, not a placeholder");
     const found = await this.botFor(caller.owner, args.bot);
-    const draft = await this.drafts.volume(found.id);
-    const worker = await this.workers.ensure(caller.owner, found.id, draft);
-    const key = context.idempotencyKey === context.callId ? null : `${caller.agent}:${context.idempotencyKey}`;
-    await this.forOwner(caller.owner, async sql => {
-      if (context.signal?.aborted) throw new Error("The call was cancelled before the task was handed over");
-      const { rows } = await sql.query(`
-        select bot, agent, call_key, started_at, started_at > now() - make_interval(secs => $2) as starting from bot_workers
-        where owner = $1 and started_at > now() - interval '1 day'`, [caller.owner, STARTING_SECONDS]);
-      if (key && rows.some(row => row.bot === found.id && row.call_key === key)) return;
-      const live = await Promise.all(rows.map(async row => ({ bot: row.bot as string, live: await this.workers.busy(row.agent, row.starting ? row.started_at : undefined) })));
-      if (live.some(row => row.bot === found.id && row.live)) throw new Error(`A worker is working on ${found.name} already: wait for its notification, then hand it the next task`);
-      if (live.filter(row => row.live).length >= MAX_WORKERS) throw new Error(`${MAX_WORKERS} workers are busy on this person's bots, the most at once: wait for a notification, or do this one yourself`);
-      // Out of camel-builder's /bot, so only the worker edits the draft.
-      if (await unmountDraft(this.lockedMounts, caller.agent, draft.id)) await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [caller.owner, found.id]);
-      await sql.query(`
-        insert into bot_workers (bot, owner, agent, call_key, started_at) values ($1, $2, $3, $4, now())
-        on conflict (bot) do update set owner = excluded.owner, agent = excluded.agent, call_key = excluded.call_key, started_at = excluded.started_at`,
-        [found.id, caller.owner, worker, key]);
+    return withBotOwnerLock(this.config.db,found.id,async()=>{
+    const principal = await requireBotAccess(this.config.db,caller.owner,found.id,"spend");
+    const worker = await this.ensureBotOwnerLocked(found.id);
+    const key = `${caller.agent}:${context.idempotencyKey}`;
+    const previous=(await this.config.db.query("select files from bot_authoring_requests where id=$1 and bot=$2",[key,found.id])).rows[0];
+    const files:string[]=previous?.files ?? [];
+    if(!previous && args.files?.length) {
+      const implementation=await this.workers.implementer(found.id,principal.subject,await this.drafts.volume(found.id));
+      for(const file of args.files) files.push(await this.copyWorkspaceFile(caller.agent,implementation,file));
+    }
+    await this.config.db.query(`insert into bot_authoring_requests(id,bot,requester,parent_agent,billing_subject,task,files)
+      values($1,$2,$3,$4,$5,$6,$7::jsonb) on conflict(id) do nothing`,[key,found.id,caller.owner,caller.agent,principal.subject,task,JSON.stringify(files)]);
+    const busy = await this.workers.busy(worker);
+    await this.config.db.query("update bot_workers set requester=case when $4 then requester else $2 end,call_key=$3,started_at=now() where bot=$1",[found.id,caller.owner,key,busy]);
+    return spawnAgent({ agent: worker, task: `Your bot: ${found.name} (pass bot: "${found.id}").\n\n${task}${files.length?`\n\nSelected files in your implementation agent's workspace: ${JSON.stringify(files)}`:""}`, name: workerName(found.name), output: WORKER_OUTPUT });
     });
-    // The worker's tools take its bot by name, as camel-builder's do: the task says which it is.
-    return spawnAgent({ agent: worker, task: `Your bot: ${found.name} (pass bot: "${found.name}").\n\n${task}`, name: workerName(found.name), output: WORKER_OUTPUT });
   }
 
   /**
@@ -2231,14 +2545,14 @@ export class Builder {
     if (args.bot !== undefined && args.app !== undefined) throw new Error("Pass bot or app, not both");
     if (args.bot === undefined && args.app === undefined) throw new Error("Pass bot (one under its own Discord app) or app (list_apps)");
     if (args.app !== undefined) {
-      const app = await apps.get(owner, args.app);
+      const app = await this.config.bots.withAppAccess(owner,args.app,"settings",appOwner=>apps.get(appOwner,args.app!));
       if (!app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
       return { app };
     }
     const bot = await this.botFor(owner, args.bot!);
     const id = (await this.config.db.query("select app from discord_bots where bot = $1", [bot.id])).rows[0]?.app as string | null;
     if (!id) throw new Error(onCamel(bot.name));
-    return { app: await apps.owned(owner, id), bot };
+    return { app: await this.config.bots.withAppAccess(owner,id,"settings",appOwner=>apps.owned(appOwner,id)), bot };
   }
 
   /** An app as the tools show it. */
@@ -2301,7 +2615,7 @@ export class Builder {
     }
     if (!listed.app) return { channels };
     const app = listed.app.id;
-    const joined = await Promise.resolve().then(() => this.appsOn().botGuilds(owner, app)).then(guilds => new Set(guilds.map(guild => guild.id)), () => null);
+    const joined = await Promise.resolve().then(() => this.config.bots.withAppAccess(owner,app,"read",appOwner=>this.appsOn().botGuilds(appOwner,app))).then(guilds => new Set(guilds.map(guild => guild.id)), () => null);
     if (!joined || listed.bindings.some(binding => joined.has(binding.guildId))) return { channels };
     const servers = [...new Set(listed.bindings.map(binding => binding.guildName ?? binding.guildId))].join(", ");
     return { channels, nowhere: `Its app, ${listed.app.name}, isn't in ${servers}, where its channels are, so it answers nobody yet. Tell them in one line: Add to server on its page (${new URL(`/bots/${bot}`, this.config.publicUrl)}) invites the app in one click.` };
@@ -2337,7 +2651,7 @@ export class Builder {
   private async botById(owner: string, ref: string): Promise<{ id: string; name: string }> {
     if (!BOT_ID.test(ref)) throw new Error(`Pass the bot's id (list_bots), not "${ref.slice(0, 100)}"`);
     // By its id alone: never a name, even one shaped like an id.
-    const { rows } = await this.config.db.query("select b.bot, d.name from app_bots b join discord_bots d using (bot) where b.owner = $1 and b.bot = $2", [owner, ref]);
+    const { rows } = await this.config.db.query(`select b.bot, d.name from app_bots b join discord_bots d using (bot) where ${botVisibleSql("b", "$1")} and b.bot = $2`, [owner, ref]);
     if (!rows[0]) {
       await this.notDeleted(owner, ref);
       throw new Error(`No bot "${ref}" among this person's bots (list_bots lists them)`);
@@ -2378,7 +2692,7 @@ export class Builder {
     this.pruneCalls();
     if (!(await db.query("select 1 from builder_token_requests where id = $1", [id])).rowCount) {
       if (args.bot !== undefined && args.app !== undefined) throw new Error("Pass bot or app, not both");
-      const app = args.app === undefined ? null : await apps.get(caller.owner, args.app);
+      const app = args.app === undefined ? null : await this.config.bots.withAppAccess(caller.owner,args.app,"settings",appOwner=>apps.get(appOwner,args.app!));
       if (args.app !== undefined && !app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
       const bot = args.bot === undefined ? null : await this.botFor(caller.owner, args.bot);
       if (!app && (await apps.counted(caller.owner)) >= MAX_APPS_PER_OWNER) await apps.checkOwner(caller.owner);
@@ -2400,7 +2714,7 @@ export class Builder {
       row.purpose === "replace" ? `Add a new bot token for ${row.app_name}` : `Connect your Discord app${row.bot ? ` for @${row.bot_name}` : ""}: add its bot token`);
     // Answered (the call made again).
     if (row.fulfilled_at) {
-      const app = row.app ? await apps.get(caller.owner, row.app) : null;
+      const app = row.app ? await this.config.bots.withAppAccess(caller.owner,row.app,"read",appOwner=>apps.get(appOwner,row.app)) : null;
       if (!app) throw new Error("The token was added, but its app has been removed since (list_apps)");
       return {
         done: true, purpose: row.purpose, ...(row.bot ? { bot: { id: row.bot, name: row.bot_name } } : {}),
@@ -2565,7 +2879,7 @@ export class Builder {
     const own = new Map<string, Array<{ id: string; name: string }> | null>();
     for (const entry of listed) {
       if (!entry.app || own.has(entry.app.id)) continue;
-      own.set(entry.app.id, await this.appsOn().botGuilds(owner, entry.app.id).catch(() => null));
+      own.set(entry.app.id, await this.config.bots.withAppAccess(owner,entry.app.id,"read",appOwner=>this.appsOn().botGuilds(appOwner,entry.app!.id)).catch(() => null));
     }
     // On the camel app, each server shows one camel bot's profile (its identity, set_bot_profile): which, and whether
     // Discord took it.
@@ -2710,7 +3024,7 @@ export class Builder {
           const updates = this.config.templateUpdates;
           if (!updates) throw new Error("Template updates are off on this node.");
           return this.once(context, caller, "update_templates", async () => {
-            const result = await updates.apply(found.id, { mode: "request", user: caller.owner });
+            const result = await updates.apply(found.id, { mode: "request", user: caller.owner, authoringAgent: context.identity?.agent } as Parameters<TemplateUpdates["apply"]>[1]);
             return { bot: found, status: result.status, version: result.row?.to_version ?? null,
               ...(result.manifestChanges ? { manifestChanges: result.manifestChanges } : {}),
               whatHappened: result.status === "applied" ? `The bot is live at version ${result.row!.to_version}.`
@@ -2730,7 +3044,7 @@ export class Builder {
           const updates = this.config.templateUpdates;
           if (!updates) throw new Error("Template updates are off on this node.");
           return this.once(context, caller, "undo_template_update", async () => {
-            const result = await updates.undo(found.id, caller.owner);
+            const result = await updates.undo(found.id, caller.owner, context.identity?.agent);
             return { bot: found, version: result.version, restoredVersion: result.restoredVersion,
               whatHappened: `The bot went back to the code from version ${result.restoredVersion}, live at version ${result.version}.` };
           }, async kept => kept);
@@ -2748,6 +3062,56 @@ export class Builder {
       }),
     } : {};
     return {
+      pending_bot_inputs: tool({
+        description:"When a bot owner waits for input, list only this person's pending approval cards, questions and setup pages; never read the shared owner conversation.",
+        input:schema.Object({bot}),
+        execute:async(args,context)=>{const caller=await this.caller(context.identity);const found=await this.botFor(caller.owner,args.bot);return {bot:found,inputs:await this.pendingBotInputs(caller.owner,found.id)};},
+      }),
+      answer_bot_input: tool({
+        description:"Show this person's pending bot input as a private approval card, form or setup page, then forward their answer to the owner agent; call with an id from pending_bot_inputs.",
+        input:schema.Object({bot,input:schema.String()}),
+        execute:async(args,context)=>{const caller=await this.caller(context.identity);const found=await this.botFor(caller.owner,args.bot);return this.answerBotInput(caller.owner,found.id,args.input,context);},
+      }),
+      apply_owner_command: tool({ description:"Run this authenticated HTTP command; command ids and payloads come only from the application.",input:schema.Object({command:schema.String()}),timeoutMs:120_000,execute:async(args,context)=>this.applyOwnerCommand(context,args.command) }),
+      sender_context: tool({
+        description: "The server-verified sender, current permissions and paying principal for this bot request.", input: schema.Object({}),
+        execute: async (_args,context) => { const sender = await this.actor(context.identity); await db.query("update bot_workers set requester=$2 where bot=$1",[sender.bot,sender.owner]); const access = await requireBotAccess(db,sender.owner,sender.bot!,"read"); const {rows:[user]}=await db.query("select name from users where id=$1",[sender.owner]); const team=access.teamId ? (await db.query("select id,name from teams where id=$1",[access.teamId])).rows[0] : null; return { sender: {id:sender.owner,name:user?.name ?? sender.owner}, role:access.role,billingSubject:access.subject,teamId:access.teamId,team }; },
+      }),
+      implement_bot: tool({
+        description: "Delegate this bot's implementation, checks, previews and saving to its coordinated implementation agent; completion returns as a notification.",
+        input: schema.Object({ task: schema.String() }),
+        execute: async (args,context) => withBotOwnerLock(db,String(context.identity?.context.bot ?? ""),async()=>{
+          const caller = await this.actor(context.identity);
+          if(context.identity?.context.implementation) throw new Error("Implementation agents cannot delegate further");
+          const principal=await requireBotAccess(db,caller.owner,caller.bot!,"spend");
+          const agent=await this.workers.implementer(caller.bot!,principal.subject,await this.drafts.volume(caller.bot!));
+          if(!await this.workers.busy(agent)) await db.query("update bot_workers set implementation_requester=$2 where bot=$1",[caller.bot,caller.owner]);
+          const front=(await db.query("select agent from builder_agents where owner=$1",[caller.owner])).rows[0]?.agent ?? await this.ensureAgent(caller.owner);
+          const request=`spawn_${context.idempotencyKey}`;
+          await db.query("insert into bot_implementation_requests(request_id,bot,requester,front_agent,implementation_agent) values($1,$2,$3,$4,$5) on conflict(request_id) do nothing",[request,caller.bot,caller.owner,front,agent]);
+          // The coordinator yields after delegation; follow its completion turn, not the initial turn's exit.
+          await db.query("update heal_attempts set request_id=$3,request_cost_usd=0 where bot=$1 and agent=$2 and request_id=$4 and mode='on' and state='prompted' and finished_at is null",[caller.bot,caller.agent,`child_${request}`,context.identity?.requestId]);
+          return spawnAgent({agent,task:args.task,name:"implementation",output:WORKER_OUTPUT});
+        }),
+      }),
+      deliver_result: tool({
+        description: "Send this implementation completion to the private builder that requested it; never choose a recipient. Include the implementation's selected files so the person can present them privately.",
+        input: schema.Object({summary:schema.String(),checks:schema.Optional(schema.String()),saved:schema.Optional(schema.Boolean()),questions:schema.Optional(schema.Array(schema.String())),files:schema.Optional(schema.Array(schema.String()))}),
+        execute: async (args,context) => {
+          const caller=await this.actor(context.identity); const request=context.identity?.requestId;
+          if(context.identity?.context.implementation || !request?.startsWith("child_")) throw new Error("Only an implementation completion can be delivered");
+          const row=await this.implementationRequest(caller.bot!,request);
+          if(!row || row.requester!==caller.owner) throw new Error("No matching implementation request");
+          if(row.delivered_requests.includes(request)) return {delivered:true};
+          const delivery=`owner_result_${createHash("sha256").update(request).digest("hex").slice(0,40)}`;
+          const bot=(await this.botFor(caller.owner,caller.bot!));
+          const files:string[]=[];
+          for(const file of args.files??[]) files.push(await this.copyWorkspaceFile(row.implementation_agent,row.front_agent,file));
+          await new CamelRun(this.config.camelRun).prompt(row.front_agent,{requestId:delivery,from:{id:caller.owner,name:`@${bot.name} result`},text:`<bot-result bot="${bot.id}">\n${JSON.stringify({...args,files})}\n</bot-result>`});
+          await db.query("update bot_implementation_requests set delivered_at=now(),delivered_requests=array_append(delivered_requests,$2) where request_id=$1 and not ($2=any(delivered_requests))",[row.request_id,request]);
+          return {delivered:true};
+        },
+      }),
       search_voices: tool({
         description: "Find real voices by sound or character. Use returned IDs only; show 2–3 preview links or choose if asked. Save name, previewUrl and publicOwnerId.",
         input: schema.Object({
@@ -2766,7 +3130,8 @@ export class Builder {
         input: schema.Object({}),
         execute: async (_args, context) => {
           const { owner, agent } = await this.caller(context.identity);
-          const [listed, open, deleted] = await Promise.all([bots.list(owner), this.mounted(owner, agent), this.deleted(owner)]);
+          const [listed, focused, deleted] = await Promise.all([bots.list(owner), db.query("select open_bot from builder_agents where owner=$1",[owner]), this.deleted(owner)]);
+          const open=focused.rows[0]?.open_bot;
           const secrets = await bots.secretNames(listed.slice(0, MAX_BOTS).map(entry => entry.id));
           return {
             bots: listed.slice(0, MAX_BOTS).map(entry => ({
@@ -2775,7 +3140,7 @@ export class Builder {
               channels: entry.bindings.slice(0, MAX_CHANNELS).map(channelOf), ...(entry.bindings.length > MAX_CHANNELS ? { moreChannels: entry.bindings.length - MAX_CHANNELS } : {}),
               ...notAddedOf(entry),
               ...(secrets.has(entry.id) ? { secrets: secrets.get(entry.id) } : {}),
-              open: typeof open === "object" && entry.id === open.id,
+              open: entry.id === open,
             })),
             ...(listed.length > MAX_BOTS ? { moreBots: listed.length - MAX_BOTS } : {}),
             ...(deleted.length ? { deleted: deleted.slice(0, DELETED_NEWS).map(deletedNote) } : {}),
@@ -2783,18 +3148,17 @@ export class Builder {
         },
       }),
       open_bot: tool({
-        description: `Open a bot to work on it: its draft is mounted at /bot, in place of the bot open before (whose draft stays as it is). Returns its files (the first ${OPEN_LIMITS.files}), the start of its NOTES.md, its status, its own Discord app and its secrets' names. testServer says which real server its test channel copies, or madeUp. check, save and preview work on the open bot only.`,
+        description: "Focus a bot and show its owning team and active requester; its owner agent keeps the draft. Send every task through work_on_bot.",
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const { owner, agent } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
-          await this.notHeld({}, found);
           return this.open(owner, agent, found, context.signal);
         },
       }),
       work_on_bot: tool({
-        description: `Hand a task on one bot to that bot's worker, which works on it in the background while you go on: its draft, check, preview and save (never a release, settings, an install or a token). Returns at once with the worker's name; its answer comes later as a notification (summary, checks, saved, questions). One worker per bot at a time, ${MAX_WORKERS} at once. Give it the whole task: it sees only what you write here (and the bot's NOTES.md), not the conversation. Until its notification, the bot is the worker's: you can't open, check, save or preview it, and a bot open at /bot is closed (open_bot it again after). A notification with status aborted is a stop (the person's Stop, or yours), not a failure: don't report it.`,
-        input: schema.Object({ bot, task: schema.String({ description: "What to do, in full: what the person asked, and what you know that it needs" }) }),
+        description: "Send a complete bot request to its persistent owner agent. Its answer returns as a notification; requests from every member share the same owner and draft. Include only context needed for this task, never the private conversation. If it waits for input, use pending_bot_inputs and answer_bot_input to show this person's private card.",
+        input: schema.Object({ bot, task: schema.String({ description: "What to do, in full: what the person asked, and what you know that it needs" }),files:schema.Optional(schema.Array(schema.String({description:"Explicitly selected /workspace paths to share with this bot's implementation agent"}))) }),
         execute: async (args, context) => this.workOnBot(await this.caller(context.identity), args, context),
       }),
       // In parts: camelRun cuts a tool's result at 32,000 characters, and the whole .d.ts is twice that (src/api/sdk-reference.ts).
@@ -2842,7 +3206,7 @@ export class Builder {
         published: ({ stored }) => stored,
       }),
       preview: tool({
-        description: "Run one event: message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Read drafts guide for test-server names and more examples. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app).",
+        description: "Run one event: message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Read drafts guide for test-server names and more examples. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the bot owner's credits (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app).",
         input: schema.Object({
           bot,
           kind: schema.Optional(schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("webhook"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
@@ -2986,7 +3350,7 @@ export class Builder {
           const { owner } = actor;
           const found = await this.actorBot(actor, args.bot);
           const limit = Math.max(1, Math.min(TRANSCRIPT_LIMIT, Math.floor(args.limit ?? 20)));
-          const [{ lines, more }, schedules] = await Promise.all([bots.runs.transcript(found.id, limit, args.before), bots.previewSchedules(owner, found.id)]);
+          const [{ lines, more }, schedules] = await Promise.all([bots.runs.transcript(found.id, limit, args.before, owner), bots.previewSchedules(owner, found.id)]);
           return {
             bot: found, runs: lines.length ? lines.join("\n") : "(nothing run in its test channel yet)", ...(more ? { more: "older runs: pass before" } : {}),
             ...(schedules.length ? { schedules: schedules.map(entry => ({ name: entry.name, kind: entry.kind, ...(entry.every !== undefined ? { every: entry.every } : {}), next: new Date(entry.nextAt).toISOString(), ...(entry.auto ? { goesOffByItself: true } : {}) })) } : {}),
@@ -3119,15 +3483,7 @@ export class Builder {
             const how = read ? { read } : {};
             // Its templates go in before it is opened, so what opening shows (its files, NOTES.md) is the bot they make.
             // Made again (the same call's key), they are there already and nothing is written twice.
-            let made: { template?: Record<string, unknown> } = {};
-            if (asked.length) {
-              try { const { bot: _, ...template } = await this.useTemplate(kept.bot, asked); made = { template }; }
-              catch (error) {
-                // A write that stopped part way leaves some of the template's files: the answer says which.
-                const message = (error as Error).message;
-                made = { template: { error: error instanceof DraftWriteError ? `The bot is made. ${message}` : `${message.replace(/\.$/, "")}. The bot is made, from the starter: call use_template once that is fixed` } };
-              }
-            }
+            const made = asked.length ? { requestedTemplates: asked, next: "Ask work_on_bot to apply these templates and implement the person's request." } : {};
             try { return { created: true, ...kept, ...how, opened: true, ...await this.open(caller.owner, caller.agent, kept.bot, context.signal), ...made }; }
             catch (error) { return { created: true, ...kept, ...how, opened: false, openError: `${(error as Error).message}. It is made: open it with open_bot.`, ...made }; }
           });
@@ -3185,10 +3541,10 @@ export class Builder {
           name: schema.Optional(schema.String({ description: "A name for it (default: the link's)", maxLength: 100 })),
         }),
         timeoutMs: 90_000,
-        execute: async (args, context) => this.saveFile(await this.caller(context.identity), args),
+        execute: async (args, context) => this.saveFile({...await this.caller(context.identity),subject:context.identity?.subject}, args),
       }),
       draw_picture: tool({
-        description: `Draw a bot's picture (\`kind: "picture"\`, square) or banner (\`"banner"\`, wide: Discord shows about 5:2 of it, so keep what matters in the middle) from a \`prompt\`: a JPEG in your workspace, small enough for its look. Show it to the person with present_file, then set it by its \`path\` (set_bot_profile on the camel app, set_app_pictures under its own app). Each costs about 1¢ of the person's daily budget; ${DRAW_LIMITS.perTurn} at most in one turn. A banner is drawn at \`quality: "low"\`, a picture at "medium"; "low" draws a smaller file (for one too large to set). Never other bots' logos, real people, brands or Discord's marks.`,
+        description: `Draw a bot's picture (\`kind: "picture"\`, square) or banner (\`"banner"\`, wide: Discord shows about 5:2 of it, so keep what matters in the middle) from a \`prompt\`: a JPEG in your workspace, small enough for its look. Show it to the person with present_file, then set it by its \`path\` (set_bot_profile on the camel app, set_app_pictures under its own app). Each costs about 1¢ of the paying account's credits; ${DRAW_LIMITS.perTurn} at most in one turn. A banner is drawn at \`quality: "low"\`, a picture at "medium"; "low" draws a smaller file (for one too large to set). Never other bots' logos, real people, brands or Discord's marks.`,
         input: schema.Object({
           prompt: schema.String({ description: "What to draw, in words", maxLength: DRAW_LIMITS.promptCharacters }),
           kind: schema.Union([schema.Literal("picture"), schema.Literal("banner")]),
@@ -3197,7 +3553,7 @@ export class Builder {
         // camelRun honours a remote tool's own deadline (120 s at most): a picture takes about 10 s, a complex one longer
         // (past that, the drawing goes on here and is charged; camelRun's retry of the call answers it).
         timeoutMs: 120_000,
-        execute: async (args, context) => this.drawPicture(await this.caller(context.identity), args, context),
+        execute: async (args, context) => this.drawPicture({...await this.caller(context.identity),subject:context.identity?.subject}, args, context),
       }),
       set_bot_profile: tool({
         description: `Give a bot on the camel app its own look in its Discord servers: \`displayName\`, \`bio\` (it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me${this.config.bioTest ? ` (in 1 in 5 servers, a test, "${BIO_TEST_LINE}" instead)` : ""}${this.config.madeWithOff ? ", unless its owner took it off in the bot's Settings" : ""}: never write that line; too long, shorten it and show the person), and a picture (\`avatar\`) and \`banner\` from files: a PNG, JPEG or GIF under /workspace (the person's attachments, or one you drew with draw_picture) or /bot, 700 KB at most; "none" removes one; \`clear\` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); \`servers\` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, set_app_pictures, update_app_profile and update_bot change its look instead.`,
@@ -3288,7 +3644,7 @@ export class Builder {
           const found = await this.ownAppBot(owner, args.bot);
           const permissions = await this.config.bots.permissions(found.id, "own");
           const invite = appInstallUrl(found.app.id, undefined, permissions);
-          if (args.guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: await this.appsOn().botGuilds(owner, found.app.id) };
+          if (args.guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: await this.config.bots.withAppAccess(owner,found.app.id,"read",appOwner=>this.appsOn().botGuilds(appOwner,found.app!.id)) };
           if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels without it lists them)");
           const here = found.bindings.filter(binding => binding.guildId === args.guild);
           const all = here.some(binding => binding.allChannels);
@@ -3320,7 +3676,7 @@ export class Builder {
           if (!channels.length || channels.length > 50) throw new Error("channels: 1-50 channel ids of that server (list_channels)");
           if (!/^\d{15,21}$/.test(args.guild) || channels.some(channel => !/^\d{15,21}$/.test(channel))) throw new Error("guild and channels: Discord ids (list_channels)");
           let after: Awaited<ReturnType<Bots["bind"]>>;
-          try { after = await this.config.bots.bind(found.id, args.guild, channels, { voice: true }); }
+          try { after = await this.config.bots.bind(found.id, args.guild, channels, { voice: true, actor: owner }); }
           catch (error) {
             if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, await this.config.bots.permissions(found.id, "own"))} with the person to add it, then call this again`);
             throw error;
@@ -3342,7 +3698,7 @@ export class Builder {
             if (!found.released) throw new Error(`@${found.name} has no published version yet: publish_bot first (the person approves it), then add_all_channels`);
             if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels)");
             let after: Awaited<ReturnType<Bots["bind"]>>;
-            try { after = await this.config.bots.bind(found.id, args.guild, ALL_CHANNELS); }
+            try { after = await this.config.bots.bind(found.id, args.guild, ALL_CHANNELS, { actor: caller.owner }); }
             catch (error) {
               if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, await this.config.bots.permissions(found.id, "own"))} with the person to add it, then call this again`);
               throw error;
@@ -3419,7 +3775,7 @@ export class Builder {
           else if (appId) {
             const app = appId;
             const permissions = await bots.permissions(found.id, "own");
-            const joined = await this.appsOn().botGuilds(owner, app).then(guilds => new Set(guilds.map(guild => guild.id)), (error: Error) => { unchecked = error.message; return null; });
+            const joined = await this.config.bots.withAppAccess(owner,app,"read",appOwner=>this.appsOn().botGuilds(appOwner,app)).then(guilds => new Set(guilds.map(guild => guild.id)), (error: Error) => { unchecked = error.message; return null; });
             if (joined) needsAdding = servers.filter(([id]) => !joined.has(id)).map(([id, name]) => ({ guildId: id, guildName: name, installUrl: appInstallUrl(app, id, permissions) }));
           } else {
             const { rows } = await db.query("select guild from discord_guilds where guild = any($1) and installed", [servers.map(([id]) => id)]);
@@ -3440,7 +3796,7 @@ export class Builder {
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           const target = await this.appFor(owner, args, name => `${name} runs on Camel's app, which has Message Content already: nothing to switch on`);
-          const app = await this.appsOn().enableMessageContent(owner, target.app.applicationId);
+          const app = await this.config.bots.withAppAccess(owner,target.app.applicationId,"settings",appOwner=>this.appsOn().enableMessageContent(appOwner,target.app.applicationId));
           return { ...(target.bot ? { bot: target.bot } : {}), app: this.appBrief(app) };
         },
       }),
@@ -3453,7 +3809,7 @@ export class Builder {
           return this.once(context, caller, "enable_server_members", async () => {
             const found = await this.botById(caller.owner, args.bot);
             const target = await this.appFor(caller.owner, { bot: found.id }, name => `${name} runs on Camel's app, whose Server Members intent is Camel's to ask Discord for: move it to its own app (switch_app) to switch it on`);
-            const app = await this.appsOn().enableServerMembers(caller.owner, target.app.applicationId);
+            const app = await this.config.bots.withAppAccess(caller.owner,target.app.applicationId,"settings",appOwner=>this.appsOn().enableServerMembers(appOwner,target.app.applicationId));
             return { bot: found, app: this.appBrief(app) };
           }, async kept => kept);
         },
@@ -3557,7 +3913,8 @@ export class Builder {
               let released;
               try {
                 if (heal && (heal.state !== "prompted" || heal.chatted || args.version !== undefined)) throw new Error("The owner returned or the heal changed its publish target");
-                released = await bots.release(found.id, args.version, caller.owner, heal?.version, args.label);
+                const reviewed=args.version===undefined && !heal ? await this.releaseApproval(caller.owner,found.id,caller.agent,context.identity?.approval?.input) : undefined;
+                released = await bots.release(found.id, args.version, caller.owner, heal?.version, args.label, reviewed);
               } catch (error) {
                 if (heal) await failHealPublish(this.config.db, heal.id, found.id, clipError(error, 200));
                 throw error;
@@ -3615,7 +3972,7 @@ export class Builder {
           const caller = await this.approvedCaller(context.identity);
           // Once: a call made again after a lost connection hears it was removed, not that there is no such app.
           return this.once(context, caller, "remove_app", async () => {
-            const app = /^\d{15,21}$/.test(args.app) ? await this.appsOn().get(caller.owner, args.app) : null;
+            const app = /^\d{15,21}$/.test(args.app) ? await this.config.bots.withAppAccess(caller.owner,args.app,"delete",appOwner=>this.appsOn().get(appOwner,args.app)) : null;
             if (!app) throw new Error(`No Discord app ${args.app.slice(0, 40)} among this person's apps (list_apps lists them)`);
             const { bot, madeWith } = await bots.removeApp(caller.owner, app.applicationId);
             return {

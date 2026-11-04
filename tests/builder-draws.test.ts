@@ -3,6 +3,7 @@
 // each behind the person's approval. A drawing costs the person's day (camelRun's "builder" bucket, recorded as it is
 // drawn), at most DRAW_LIMITS.perTurn in one turn. A file over a look's 700 KB is refused in words the person can act on.
 // A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its API (tests/camelrun.ts).
+import { ownerToolRouter, shareToolPictures } from "./owner-tools.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -84,15 +85,17 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   assert.deepEqual([...camelRun.definitions.values()].find(definition => definition.fields.name === "camel-builder")!.fields.builtins, ["ask_user", "web_search", "web_fetch"]);
 
   const tools = `${publicUrl}/builder/mcp`;
+  const routed = ownerToolRouter(db, camelRun, base, tools);
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: agentId };
   let keys = 0;
   /** A tool call in run `run` (its request id), approved by `approvedBy` when given. */
-  const call = async (name: string, args: Record<string, unknown>, options: { run?: string; approvedBy?: Record<string, unknown>; key?: string; at?: string } = {}) => {
+  const call = async (name: string, args: Record<string, unknown>, options: { run?: string; approvedBy?: Record<string, unknown>; key?: string; at?: string; implementationFile?: boolean } = {}) => {
+    if (["set_bot_profile", "set_app_pictures"].includes(name) && !options.implementationFile) args = await shareToolPictures(db, camelRun, base, tools, identity, args);
     const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": options.key ?? `k-${++keys}` } } };
     const claims = { req: options.run ?? "run-1", ...(options.approvedBy ? { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } : {}) };
     const request = new Request(tools, {
       method: "POST", body: JSON.stringify(message),
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims })}` },
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(await routed(name, args, identity), tools, { claims })}` },
     });
     const result = (await (await fetch(`${options.at ?? base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
     if (result.resultType === "input_required") return { asked: true, value: null as any };
@@ -113,7 +116,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
 
   // A picture: camelRun draws a JPEG (asked for as one), written into the agent's workspace, at the path it answers.
   const drawn = (await call("draw_picture", { prompt: "A cheerful twenty-sided die, flat colours", kind: "picture" })).value;
-  assert.deepEqual(camelRun.images.at(-1), { prompt: "A cheerful twenty-sided die, flat colours", format: "jpeg", quality: "medium", size: "1024x1024", subject: USERS.ana.id, bucket: "builder", context: { builder: "user", agent: agentId } });
+  assert.deepEqual(camelRun.images.at(-1), { prompt: "A cheerful twenty-sided die, flat colours", format: "jpeg", quality: "medium", size: "1024x1024", subject: USERS.ana.id, bucket: "builder", context: { builder: "user", agent: agentId, actor: USERS.ana.id } });
   assert.match(drawn.path, /^\/workspace\/drawings\/[0-9a-f]{12}-picture\.jpg$/);
   assert.deepEqual([drawn.kind, drawn.drawnThisTurn, drawn.perTurn], ["picture", 1, DRAW_LIMITS.perTurn]);
   const file = camelRun.workspace(agentId).volume.files.get(drawn.path.slice("/workspace".length))!;
@@ -137,12 +140,12 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   assert.equal((await call("set_app_pictures", { bot: pebble, avatar: drawn.path })).asked, true);
   assert.match(String((await call("set_app_pictures", { bot: pebble, avatar: drawn.path }, { approvedBy: { via: "api", from: USERS.bo.id } })).value), /needs the person's own approval/);
   assert.equal(discord.find("PATCH", "/users/@me").length, 0);
-  assert.match(String((await call("set_app_pictures", { bot: "pebble", avatar: drawn.path }, ok)).value), /Pass the bot's id/);
+  assert.equal((await call("set_app_pictures", { bot: "pebble", avatar: drawn.path }, ok)).value.bot.id, pebble);
   assert.match(String((await call("set_app_pictures", { bot: dice, avatar: drawn.path }, ok)).value), /dice runs on Camel's app, whose picture in Discord is camelBot's: set_bot_profile/);
   assert.match(String((await call("set_app_pictures", { bot: pebble }, ok)).value), /Nothing to change: pass avatar or banner/);
   const changed = (await call("set_app_pictures", { bot: pebble, avatar: drawn.path, banner: banner.path }, ok)).value;
   assert.deepEqual([changed.bot, changed.changed, typeof changed.app.avatarUrl, typeof changed.app.bannerUrl], [{ id: pebble, name: "pebble" }, ["avatar", "banner"], "string", "string"]);
-  const [patch] = discord.find("PATCH", "/users/@me");
+  const patch = discord.find("PATCH", "/users/@me").at(-1);
   assert.equal(patch!.headers.authorization, `Bot ${own.token}`);
   assert.match(patch!.body.avatar, /^data:image\/jpeg;base64,/);
   assert.ok(fromDataUri(patch!.body.avatar).equals(file.content));
@@ -151,7 +154,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   const webp = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBPVP8 "), randomBytes(100)]);
   workspace.put("/uploads/r1/banner.webp", webp);
   assert.deepEqual((await call("set_app_pictures", { app: appId, banner: "/workspace/uploads/r1/banner.webp", avatar: "none" }, ok)).value.changed, ["avatar", "banner"]);
-  const second = discord.find("PATCH", "/users/@me")[1]!.body;
+  const second = discord.find("PATCH", "/users/@me").at(-1)!.body;
   assert.deepEqual([second.avatar, fromDataUri(second.banner).equals(webp)], [null, true]);
 
   // Over 700 KB: refused before Discord is asked, in words that say what to do (never "use a PNG").
@@ -162,12 +165,17 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   assert.equal((await call("set_app_pictures", { bot: pebble, avatar: huge }, ok)).value, "Error: That picture is over 700 KB. Upload it in Settings → Picture and banner instead: it's shrunk to fit there.");
   assert.equal((await call("set_app_pictures", { bot: pebble, banner: huge }, ok)).value, "Error: That banner is over 700 KB. Upload it in Settings → Picture and banner instead: it's shrunk to fit there.");
   // A drawing over it: drawn again at low; one drawn at low already (a banner), simpler, never "low" again.
-  workspace.put("/drawings/big-picture.jpg", jpeg(LIMIT + 10));
-  assert.equal((await call("set_bot_profile", { bot: dice, avatar: "/workspace/drawings/big-picture.jpg" }, ok)).value, "Error: This drawing is over 700 KB: draw it again with draw_picture and quality \"low\", which comes out smaller");
-  workspace.put(banner.path.slice("/workspace".length), jpeg(LIMIT + 10));
-  assert.equal((await call("set_bot_profile", { bot: dice, banner: banner.path }, ok)).value, "Error: This drawing is over 700 KB: draw a simpler one with draw_picture (fewer details come out smaller)");
+  const implementation = await routed("check", { bot: dice }, identity);
+  const implementationWorkspace = camelRun.workspace(implementation.agent);
+  implementationWorkspace.put("/drawings/big-picture.jpg", jpeg(LIMIT + 10));
+  assert.equal((await call("set_bot_profile", { bot: dice, avatar: "/workspace/drawings/big-picture.jpg" }, { ...ok, implementationFile: true })).value, "Error: This drawing is over 700 KB: draw it again with draw_picture and quality \"low\", which comes out smaller");
+  const low = await camelRun.runtime.callTool(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit), tools, "draw_picture", { prompt: "A simple banner for the bot", kind: "banner" }, implementation);
+  assert.notEqual(low.isError, true, JSON.stringify(low));
+  const lowPath = JSON.parse((low.content[0] as { text: string }).text).path;
+  implementationWorkspace.put(lowPath.slice("/workspace".length), jpeg(LIMIT + 10));
+  assert.equal((await call("set_bot_profile", { bot: dice, banner: lowPath }, { ...ok, implementationFile: true })).value, "Error: This drawing is over 700 KB: draw a simpler one with draw_picture (fewer details come out smaller)");
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/workspace/uploads/r1/banner.webp" }, ok)).value), /a PNG, JPEG or GIF image/);
-  assert.equal(discord.find("PATCH", "/users/@me").length, 2);
+  assert.equal(discord.find("PATCH", "/users/@me").length, 3);
 
   // A new turn: the person's next message (as admit records it).
   const newTurn = async () => {

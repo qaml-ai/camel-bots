@@ -566,6 +566,8 @@ export type MadeWith = z.output<typeof madeWithSchema>;
 
 export const botSchema = z.object({
   id: z.string(),
+  /** The owning team, or absent/null for a personal bot. */
+  teamId: z.string().nullable().optional(),
   /** Also its slash command in Discord (`/mochi`): lowercase letters, digits, - and _. */
   name: z.string(),
   description: z.string(),

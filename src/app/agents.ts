@@ -601,7 +601,7 @@ export class BotAgents {
         throw new HostError(`This bot has ${TURN_LIMITS.agentsPerBot} agents; reset some (agent.reset()) or reuse their keys`);
       }
     }
-    const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
+    const owner: string | undefined = (await db.query("select coalesce(t.billing_subject,a.owner) as owner from app_bots a left join teams t on t.id=a.team_id where a.bot = $1", [bot])).rows[0]?.owner;
     // Its camelRun key is not the one an agent made from the definition had: an agent's definition cannot change.
     const { session } = await this.runtime.upsertAgent(this.agentKey(bot, voice.name, `voice-inline:${guild}`), {
       ...configuration as Omit<CreateAgentOptions, "subject">, systemPrompt: `${configuration.systemPrompt}\n\n${VOICE_NOTE}`,
@@ -648,7 +648,7 @@ export class BotAgents {
       await this.apply(bot, prepared);
       definition = prepared.find(entry => entry.name === name)?.id;
     }
-    const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
+    const owner: string | undefined = (await db.query("select coalesce(t.billing_subject,a.owner) as owner from app_bots a left join teams t on t.id=a.team_id where a.bot = $1", [bot])).rows[0]?.owner;
     // Its bucket is set as it is made, not per message: runs camelRun starts itself (a queued run, a sub-agent's result,
     // an answered card) spend from the agent's bucket, and `default` has no allowance.
     const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, key), {
@@ -806,7 +806,7 @@ export class BotAgents {
         throw new HostError(`This bot's previews have ${TURN_LIMITS.previewAgentsPerBot} agents; reset the test data or reuse their keys`);
       }
     }
-    const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
+    const owner: string | undefined = (await db.query("select coalesce(t.billing_subject,a.owner) as owner from app_bots a left join teams t on t.id=a.team_id where a.bot = $1", [bot])).rows[0]?.owner;
     // A preview's runs spend from its owner's camel-builder day, set as it is made (as agentFor's). Its key is not the
     // one agents made from a preview definition had: an agent's definition cannot change.
     const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, `preview-inline:${generation}:${code}:${key}`), {

@@ -68,8 +68,9 @@ export class Webhooks {
     return rows.map(row => this.shown(bot, row));
   }
   private async lock(sql: pg.PoolClient, bot: string): Promise<string> {
-    const { rows } = await sql.query("select u.id from users u join app_bots b on b.owner = u.id where b.bot = $1 for update of u", [bot]);
+    const { rows } = await sql.query("select coalesce(t.billing_subject,b.owner) as id from app_bots b left join teams t on t.id=b.team_id where b.bot=$1", [bot]);
     if (!rows.length) throw refused(410, "Bot is no longer available");
+    await sql.query("select pg_advisory_xact_lock(hashtext('webhooks:' || current_schema()),hashtext($1))", [rows[0].id]);
     return rows[0].id;
   }
   async create(bot: string, name: string) {
@@ -85,7 +86,7 @@ export class Webhooks {
   }
   private async room(sql: pg.PoolClient, bot: string, owner: string) {
     const { rows: [row] } = await sql.query(`select count(*) filter (where h.bot = $1)::int as bot, count(*)::int as owner
-      from bot_webhooks h join app_bots b using(bot) where b.owner = $2`, [bot, owner]);
+      from bot_webhooks h join app_bots b using(bot) left join teams t on t.id=b.team_id where coalesce(t.billing_subject,b.owner) = $2`, [bot, owner]);
     if (row.bot >= WEBHOOK_LIMITS.perBot || row.owner >= WEBHOOK_LIMITS.perOwner) {
       limitHit("webhooks", bot, owner, row.bot >= WEBHOOK_LIMITS.perBot ? WEBHOOK_LIMITS.perBot : WEBHOOK_LIMITS.perOwner);
       throw refused(429, "Webhook limit: 10 per bot, 100 per owner");
@@ -131,8 +132,8 @@ export class Webhooks {
         throw refused(429, "Too many webhook requests from this address");
       }
       const [, bot, name, supplied] = match;
-      const { rows: [hook] } = await this.db.query(`select h.token, b.owner, b.paused, r.version from bot_webhooks h
-        join app_bots b using(bot) left join bot_releases r using(bot) where h.bot=$1 and h.name=$2`, [bot,name]);
+      const { rows: [hook] } = await this.db.query(`select h.token, coalesce(t.billing_subject,b.owner) as owner, b.paused, r.version from bot_webhooks h
+        join app_bots b using(bot) left join teams t on t.id=b.team_id left join bot_releases r using(bot) where h.bot=$1 and h.name=$2`, [bot,name]);
       if (!hook || !timingSafeEqual(Buffer.from(hook.token), Buffer.from(supplied!))) throw refused(404, "Webhook not found");
       if (!hook.version) throw refused(410, "Bot is not live");
       if (hook.paused) throw refused(503, "Bot is paused");
@@ -147,8 +148,8 @@ export class Webhooks {
         if (live.paused) throw refused(503, "Bot is paused");
         // Keys are webhook:<bot>:<uuid>; the partial index holds only undelivered ones.
         const { rows: [pending] } = await sql.query(`select count(*) filter (where split_part(i.key, ':', 2) = $1)::int as bot, count(*)::int as owner
-          from event_inbox i join app_bots b on b.bot = split_part(i.key, ':', 2)
-          where i.done_at is null and i.key like 'webhook:%' and b.owner = $2`, [bot, hook.owner]);
+          from event_inbox i join app_bots b on b.bot = split_part(i.key, ':', 2) left join teams t on t.id=b.team_id
+          where i.done_at is null and i.key like 'webhook:%' and coalesce(t.billing_subject,b.owner) = $2`, [bot, hook.owner]);
         if (pending.bot >= WEBHOOK_LIMITS.pendingBot || pending.owner >= WEBHOOK_LIMITS.pendingOwner) {
           limitHit("webhook_queue", bot!, hook.owner, pending.bot >= WEBHOOK_LIMITS.pendingBot ? WEBHOOK_LIMITS.pendingBot : WEBHOOK_LIMITS.pendingOwner);
           throw refused(429, "Webhook queue is full");
