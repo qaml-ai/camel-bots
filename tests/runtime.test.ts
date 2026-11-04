@@ -23,7 +23,7 @@ test.after(() => pool.close());
 
 const base = { bot: "b1", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, at: 0 };
 const events = {
-  configChanged: { kind: "configChanged", bot: "b1", guild: null, channel: null, user: { id: "u1", name: "ada" }, at: 0, revision: 1, oldValues: {}, newValues: {}, changedKeys: [] },
+  configChanged: { kind: "configChanged", bot: "b1", guild: null, channel: null, user: { id: "u1", name: "ada" }, at: 0, scope: "bot", baseRevision: 1, revision: 1, oldValues: {}, newValues: {}, changedKeys: [] },
   webhook: { kind: "webhook", bot: "b1", name: "github", method: "POST", headers: {}, query: {}, contentType: "application/json", rawBody: "e30=", receivedAt: 0, at: 0, guild: null, channel: null, user: null },
   message: { ...base, kind: "message", message: { id: "m1", content: "hi <@b1>", mentionsBot: true } },
   command: { ...base, kind: "command", name: "roll", options: { sides: 6 }, interaction: { id: "i1", token: "secret-token" } },
@@ -2384,4 +2384,26 @@ test("configuration is a frozen snapshot per event; change handlers see their ow
   const defaults = await runEvent({ version, event: events.message, host, pool });
   assert.equal(defaults.ok, true);
   assert.match(defaults.logs[0]!.message, /2/);
+});
+
+test("configuration notifications expose guild revisions and normalize notifications queued by the previous runtime", { skip }, async () => {
+  const { host } = fakeHost();
+  host.config = async () => { throw new Error("a notification must not read newer settings"); };
+  const built = await bundleBot({ "bot.ts": `
+    export default {
+      configChanged(event, ctx) {
+        if (!Object.isFrozen(ctx.config)) throw new Error("mutable config");
+        ctx.log(JSON.stringify({ scope: event.scope, baseRevision: event.baseRevision, guild: event.guild, value: ctx.config.count }));
+      }
+    };
+  ` }, "bot.ts", { pool });
+  const version = { ...built, bot: "b1", version: 1, createdAt: 0 };
+  const guildEvent: BotEvent = { ...events.configChanged, guild: "g1", scope: "guild", baseRevision: 7, revision: 2, newValues: { count: 4 } };
+  const guild = await runEvent({ version, event: guildEvent, host, pool });
+  assert.equal(guild.ok, true, JSON.stringify(guild));
+  assert.deepEqual(JSON.parse(guild.logs[0]!.message), { scope: "guild", baseRevision: 7, guild: "g1", value: 4 });
+  const { scope: _scope, baseRevision: _baseRevision, ...legacy } = { ...events.configChanged, revision: 8, newValues: { count: 3 } };
+  const previous = await runEvent({ version, event: legacy as BotEvent, host, pool });
+  assert.equal(previous.ok, true, JSON.stringify(previous));
+  assert.deepEqual(JSON.parse(previous.logs[0]!.message), { scope: "bot", baseRevision: 8, guild: null, value: 3 });
 });

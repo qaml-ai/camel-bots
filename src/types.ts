@@ -505,7 +505,8 @@ export interface ToolEvent extends TurnOrigin {
 
 export interface ConfigChangedEvent {
   delivery?: string;
-  kind: "configChanged"; bot: string; guild: null; channel: null; user: { id: string; name: string }; at: number;
+  kind: "configChanged"; bot: string; guild: Snowflake | null; channel: null; user: { id: string; name: string }; at: number;
+  scope: "bot" | "guild"; baseRevision: number;
   revision: number; oldValues: ConfigValues; newValues: ConfigValues; changedKeys: string[];
 }
 

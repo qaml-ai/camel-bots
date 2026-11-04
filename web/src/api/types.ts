@@ -723,6 +723,7 @@ export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
 const configValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 const configOptionBase = {
   label: z.string(), description: z.string().optional(), group: z.string().optional(),
+  scope: z.enum(["bot", "guild"]).optional(),
   showIf: z.object({ key: z.string(), equals: configValueSchema }).optional(),
 };
 const configOptionSchema = z.discriminatedUnion("type", [
@@ -734,6 +735,9 @@ const configOptionSchema = z.discriminatedUnion("type", [
 export const botConfigSchema = z.object({
   schema: z.record(z.string(), configOptionSchema), values: z.record(z.string(), configValueSchema),
   resetKeys: z.array(z.string()), revision: z.number().int().nonnegative(), schemaVersion: z.string(),
+  guild: z.string().nullable(), guilds: z.array(z.object({ id: z.string(), name: z.string() })),
+  overrides: z.record(z.string(), configValueSchema), inheritedValues: z.record(z.string(), configValueSchema),
+  sources: z.record(z.string(), z.enum(["default", "bot", "guild"])), baseRevision: z.number().int().nonnegative(),
 });
 export type { BotConfigView, ConfigPatch } from "@shared/bot-config";
 export const botSecretSchema = z.object({ name: z.string(), updatedAt: z.string() });

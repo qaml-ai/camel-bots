@@ -1,4 +1,4 @@
-import { BotConfig, liveConfigDeclaration, previewConfigScope } from "../app/bot-config.ts";
+import { BotConfig, configGuilds, liveConfigDeclaration, previewConfigScope } from "../app/bot-config.ts";
 import type { ConfigPatch } from "../shared/bot-config.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { forgetTestServerBot } from "../app/test-server-counts.ts";
@@ -827,10 +827,24 @@ export class Bots {
   }
 
   /** Released controls, or the current draft's isolated preview controls. */
-  async config(user: string, bot: string, preview = false) {
+  async config(user: string, bot: string, preview = false, guild?: string) {
     const { previewGeneration } = await this.owned(user, bot);
+    const guilds = await this.configGuildChoices(user, bot, preview);
+    this.checkConfigGuild(guild, guilds);
     const declaration = preview ? await this.previewConfigDeclaration(bot) : await liveConfigDeclaration(this.deps.db, bot);
-    return new BotConfig(this.deps.db).read(bot, preview ? previewConfigScope(previewGeneration) : "live", declaration.schema, declaration.version);
+    return { ...await new BotConfig(this.deps.db).read(bot, preview ? previewConfigScope(previewGeneration) : "live", declaration.schema, declaration.version, guild), guilds };
+  }
+
+  private checkConfigGuild(guild: string | undefined, guilds: Array<{ id: string; name: string }>) {
+    if (guild === undefined) return;
+    if (!/^\d{15,21}$/.test(guild)) throw badRequest("Choose a valid server for these settings");
+    if (!guilds.some(choice => choice.id === guild)) throw notFound("The bot is not installed in that server");
+  }
+
+  private async configGuildChoices(user: string, bot: string, preview: boolean) {
+    if (!preview) return configGuilds(this.deps.db, bot);
+    const copied = await this.deps.copies?.read(user, bot).catch(() => null);
+    return [{ id: copied?.copy?.guild ?? PREVIEW_GUILD, name: copied?.copy?.server.name ?? "Test server" }];
   }
 
   private async previewConfigDeclaration(bot: string) {
@@ -841,15 +855,22 @@ export class Bots {
     return { schema: bundled.manifest.config ?? {}, version: sourceHash(codeOf(draft.files)), notify: false };
   }
 
-  async setConfig(user: string, bot: string, patch: ConfigPatch, preview = false) {
+  async setConfig(user: string, bot: string, patch: ConfigPatch, preview = false, guild?: string) {
     const { previewGeneration } = await this.owned(user, bot);
+    let guilds = await this.configGuildChoices(user, bot, preview);
+    this.checkConfigGuild(guild, guilds);
     // Resolve the handle before entering the transaction: Drafts.volume reads Postgres, so resolving it while
     // holding a connection could exhaust the pool when several bots save their previews together.
     const volume = preview ? await this.deps.drafts.volume(bot) : null;
     const draft = preview ? await this.previewConfigDeclaration(bot) : null;
-    return new BotConfig(this.deps.db).update({
-      bot, actor: user, scope: preview ? previewConfigScope(previewGeneration) : "live", patch,
+    const saved = await new BotConfig(this.deps.db).update({
+      bot, actor: user, scope: preview ? previewConfigScope(previewGeneration) : "live", patch, guild,
       declaration: async sql => {
+        if (!preview && guild) {
+          // Use the transaction's connection and keep the selected binding from being deleted until commit.
+          guilds = await configGuilds(sql, bot, true);
+          this.checkConfigGuild(guild, guilds);
+        }
         if (!draft) return liveConfigDeclaration(sql, bot);
         const { rows: [current] } = await sql.query("select preview_generation from app_bots where bot = $1", [bot]);
         if (current.preview_generation !== previewGeneration) throw new ApiError(409, "config_conflict", "Preview data was reset. Reload settings.");
@@ -862,6 +883,7 @@ export class Bots {
         return draft;
       },
     });
+    return { ...saved, guilds };
   }
 
   /** A bot's secrets for its page: names and when each was set, never a value. */
@@ -2179,6 +2201,7 @@ export class Bots {
     await this.deps.dispatcher.destroy(previewStore(bot, previous)).catch(error => console.error(JSON.stringify({ type: "preview_destroy_failed", bot, generation: previous, error: (error as Error).message })));
     await this.deps.onPreviewReset?.(bot, previous).catch(error => console.error(JSON.stringify({ type: "preview_agents_reset_failed", bot, generation: previous, error: (error as Error).message })));
     await this.deps.db.query("delete from bot_config where bot = $1 and scope = $2", [bot, previewConfigScope(previous)]);
+    await this.deps.db.query("delete from bot_guild_config where bot = $1 and scope = $2", [bot, previewConfigScope(previous)]);
     await this.schedules.drop(bot, previous);
     await this.server.drop(bot, previous);
     await this.deps.previewFiles?.drop(bot, previous).catch(error => console.error(JSON.stringify({ type: "preview_files_drop_failed", bot, error: (error as Error).message })));

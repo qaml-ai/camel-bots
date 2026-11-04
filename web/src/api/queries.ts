@@ -18,7 +18,7 @@ export const keys = {
   nextSteps: (id: string) => ["bots", id, "next-steps"] as const,
   hello: (id: string) => ["bots", id, "hello"] as const,
   serverProfile: (id: string) => ["bots", id, "profile"] as const,
-  config: (id: string, preview: boolean) => ["bots", id, "config", preview] as const,
+  config: (id: string, preview: boolean, guild: string | null = null) => ["bots", id, "config", preview, guild] as const,
   secrets: (id: string) => ["bots", id, "secrets"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
   /** Its events: all of them, or (`hideIgnored`) only what Activity shows while its switch is off. */

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BotConfig } from "../src/app/bot-config.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
-import { configVisible, resolveConfig, type ConfigSchema } from "../src/shared/bot-config.ts";
+import { configVisible, resolveConfig, type ConfigSchema, type ConfigValues } from "../src/shared/bot-config.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const schema: ConfigSchema = {
@@ -28,6 +28,8 @@ test("manifest configuration validates defaults, choices, dependencies and trans
     { enabled: { ...schema.enabled, showIf: { key: "toString", equals: "x" } } },
     { enabled: { ...schema.enabled, showIf: { key: "greeting", equals: true } }, greeting: schema.greeting },
     { enabled: { ...schema.enabled, showIf: { key: "greeting", equals: "hello" } }, greeting: schema.greeting },
+    { enabled: { ...schema.enabled, scope: "user" } },
+    { enabled: schema.enabled, greeting: { ...schema.greeting, scope: "guild" } },
     { key: { type: "secret", label: "Key", default: "x" } },
     { text: { type: "text", label: "Text", default: "x".repeat(8001) } },
   ]) assert.equal(ConfigSchemaSchema.safeParse(invalid).success, false, JSON.stringify(invalid));
@@ -97,4 +99,125 @@ test("new defaults cannot push a runtime snapshot past its transport budget", ()
   assert.equal(resolved.values.text4, "");
   assert.deepEqual(resolved.resetKeys, ["text4"]);
   assert.ok(Buffer.byteLength(JSON.stringify(resolved.values)) <= 32 * 1024);
+});
+
+test("server settings layer over existing bot defaults, retain explicit inheritance choices, and notify in their own scope", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ('owner', 'Owner')");
+  await db.query("insert into app_bots (bot, owner) values ('guild-config', 'owner')");
+  const fields: ConfigSchema = {
+    greeting: { type: "text", label: "Greeting", default: "hello", scope: "guild" },
+    ownerNote: { type: "text", label: "Owner note", default: "private" },
+  };
+  // A row written by #664 stays the bot-wide fallback, without a data backfill or resetting its revision.
+  await db.query(`insert into bot_config (bot, scope, overrides, revision) values ('guild-config', 'live', $1, 4)`,
+    [JSON.stringify({ greeting: { type: "text", value: "legacy" }, ownerNote: { type: "text", value: "owner value" } })]);
+  const store = new BotConfig(db);
+  const one = "100000000000000001", two = "100000000000000002", three = "100000000000000003";
+  await db.query("insert into discord_bots (bot, name) values ('guild-config', 'guild-config')");
+  for (const guild of [one, two, three]) {
+    await db.query("insert into discord_bindings (guild, bot) values ($1, 'guild-config')", [guild]);
+    await db.query("insert into discord_guilds (guild, name, installed) values ($1, $1, true)", [guild]);
+  }
+  const read = (guild?: string, environment = "live") => store.read("guild-config", environment, fields, "1", guild);
+  const write = (values: Record<string, string | null>, revision: number, guild?: string, baseRevision?: number, environment = "live") => store.update({
+    bot: "guild-config", actor: "owner", scope: environment, guild,
+    declaration: async () => ({ schema: fields, version: "1", notify: environment === "live" }),
+    patch: { values, revision, schemaVersion: "1", ...(baseRevision === undefined ? {} : { baseRevision }) },
+  });
+  assert.equal((await read()).revision, 4);
+  assert.equal((await read(one)).values.greeting, "legacy");
+  assert.equal((await read(one)).baseRevision, 4);
+  assert.deepEqual(Object.keys((await read(one)).schema), ["greeting"]);
+  await assert.rejects(write({ ownerNote: "wrong scope" }, 0, one, 4), /scope|option|server/i);
+  await assert.rejects(write({ greeting: "missing base" }, 0, one), /revision/i);
+  await write({ greeting: "one" }, 0, one, 4);
+  await write({ greeting: "two" }, 0, two, 4);
+  for (const [guild, greeting] of [[one, "one"], [two, "two"], [three, "legacy"]]) {
+    assert.deepEqual(await store.snapshot("guild-config", "live", fields, guild), { greeting, ownerNote: "owner value" });
+  }
+  assert.deepEqual(await store.snapshot("guild-config", "live", fields), { greeting: "legacy", ownerNote: "owner value" }, "DM/global context gets defaults");
+  await db.query("update discord_guilds set installed=false where guild=$1", [one]);
+  assert.equal((await store.snapshot("guild-config", "live", fields, one, true)).greeting, "legacy", "a departed app stops applying the retained override");
+  await db.query("update discord_guilds set installed=true where guild=$1", [one]);
+  await db.query("delete from discord_bindings where bot='guild-config' and guild=$1", [two]);
+  assert.equal((await store.snapshot("guild-config", "live", fields, two, true)).greeting, "legacy", "an unbound server stops applying the retained override");
+  await db.query("insert into discord_bindings (guild, bot) values ($1, 'guild-config')", [two]);
+  assert.equal((await store.snapshot("guild-config", "live", fields, two, true)).greeting, "two", "binding the server again restores its override");
+  const { rows: notifications } = await db.query("select key, events from event_inbox order by key");
+  assert.equal(new Set(notifications.map(row => row.key)).size, 2, "guild revisions cannot share an inbox key");
+  assert.deepEqual(notifications.map(row => {
+    const event = row.events[0];
+    return [event.guild, event.scope, event.baseRevision, event.revision, event.newValues.greeting, event.newValues.ownerNote];
+  }).sort(), [[one, "guild", 4, 1, "one", "owner value"], [two, "guild", 4, 1, "two", "owner value"]]);
+  const audit = (await db.query("select guild, base_revision, old_values, new_values from bot_guild_config_audit order by guild")).rows;
+  assert.deepEqual(audit.map(row => [row.guild, row.base_revision, row.old_values.greeting, row.new_values.greeting]), [[one, 4, "legacy", "one"], [two, 4, "legacy", "two"]]);
+  await assert.rejects(write({ greeting: "stale guild" }, 0, one, 4), /changed|conflict/i);
+  await write({ greeting: "legacy" }, 1, one, 4);
+  assert.equal((await read(one)).sources.greeting, "guild", "an equal value is still an override");
+  await write({ greeting: "new base" }, 4);
+  assert.equal((await read(one)).values.greeting, "legacy", "explicit equal override survives a changed default");
+  assert.equal((await read(three)).values.greeting, "new base");
+  await assert.rejects(write({ greeting: null }, 2, one, 4), /changed|conflict/i);
+  await write({ greeting: null }, 2, one, 5);
+  assert.deepEqual((await read(one)).overrides, {});
+  assert.equal((await read(one)).sources.greeting, "bot");
+  assert.equal((await read(one)).values.greeting, "new base");
+  await store.update({ bot: "guild-config", actor: "owner", scope: "live", guild: two,
+    declaration: async () => ({ schema: fields, version: "1", notify: true }),
+    patch: { values: {}, revision: 1, baseRevision: 5, schemaVersion: "1", resetAll: true } });
+  assert.equal((await read(two)).values.greeting, "new base");
+  assert.equal((await read()).values.greeting, "new base", "resetting one server retains bot defaults");
+  await write({ greeting: "preview base" }, 0, undefined, undefined, "preview:1");
+  await write({ greeting: "preview one" }, 0, one, 1, "preview:1");
+  assert.equal((await read(one, "preview:1")).values.greeting, "preview one");
+  assert.equal((await read(two, "preview:1")).values.greeting, "preview base");
+  assert.equal((await read(one, "preview:2")).values.greeting, "hello");
+  assert.equal((await read(one)).values.greeting, "new base");
+  await db.query("delete from app_bots where bot='guild-config'");
+  for (const table of ["bot_config", "bot_config_audit", "bot_guild_config", "bot_guild_config_audit"]) {
+    assert.equal((await db.query(`select count(*)::int n from ${table} where bot='guild-config'`)).rows[0].n, 0, table);
+  }
+});
+
+test("the combined server snapshot stays bounded for both default and server edits, including later schema changes", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ('owner', 'Owner')");
+  await db.query("insert into app_bots (bot, owner) values ('bounded-config', 'owner')");
+  const fields: ConfigSchema = Object.fromEntries(["a", "b", "c", "d", "e"].map(key => [key, { type: "text", label: key, default: "", scope: "guild" }]));
+  const store = new BotConfig(db), guild = "100000000000000001";
+  await db.query("insert into discord_bots (bot, name) values ('bounded-config', 'bounded-config')");
+  await db.query("insert into discord_bindings (guild, bot) values ($1, 'bounded-config')", [guild]);
+  const write = (values: ConfigValues, revision: number, server?: string, baseRevision?: number) => store.update({
+    bot: "bounded-config", actor: "owner", scope: "live", guild: server,
+    declaration: async () => ({ schema: fields, version: "1", notify: false }),
+    patch: { values, revision, schemaVersion: "1", ...(baseRevision === undefined ? {} : { baseRevision }) },
+  });
+  await write({ a: "a".repeat(8000), b: "b".repeat(8000), c: "c".repeat(8000) }, 0);
+  await write({ d: "d".repeat(8000) }, 0, guild, 1);
+  await assert.rejects(write({ e: "e".repeat(8000) }, 1), /32 KiB/i, "bot defaults must fit every stored guild merge");
+  await assert.rejects(write({ e: "e".repeat(1000) }, 1, guild, 1), /32 KiB/i, "a guild edit must include the inherited bytes");
+  assert.equal((await store.read("bounded-config", "live", fields, "1")).revision, 1);
+  assert.equal((await store.read("bounded-config", "live", fields, "1", guild)).revision, 1);
+  const changed: ConfigSchema = { ...fields, e: { type: "text", label: "e", default: "e".repeat(1000), scope: "guild" } };
+  const resolved = await store.read("bounded-config", "live", changed, "2", guild);
+  assert.ok(Buffer.byteLength(JSON.stringify(await store.snapshot("bounded-config", "live", changed, guild))) <= 32 * 1024);
+  assert.equal(resolved.values.d, "", "schema overflow falls back from the guild layer first");
+  assert.ok(resolved.resetKeys.includes("d"));
+  assert.equal(resolved.values.a, "a".repeat(8000), "valid bot values are retained when clearing the guild layer is enough");
+
+  // A later release can expand defaults after equal bot/guild overrides were saved. Falling through the guild
+  // layer saves no bytes here, but it must still reach the bot layer and eventually the declaration default.
+  const equal = JSON.stringify({ text4: { type: "text", value: "y".repeat(3000) } });
+  await db.query("update bot_config set overrides=$2 where bot=$1", ["bounded-config", equal]);
+  await db.query("update bot_guild_config set overrides=$2 where bot=$1", ["bounded-config", equal]);
+  const expanded: ConfigSchema = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`text${i}`, {
+    type: "text", label: "Text", default: i < 4 ? "x".repeat(8000) : "", scope: "guild",
+  }]));
+  const fallback = await store.read("bounded-config", "live", expanded, "3", guild);
+  assert.equal(fallback.values.text4, "");
+  assert.ok(fallback.resetKeys.includes("text4"));
+  assert.ok(Buffer.byteLength(JSON.stringify(await store.snapshot("bounded-config", "live", expanded, guild))) <= 32 * 1024);
 });
