@@ -69,7 +69,8 @@ are available; the app reports a clear unavailable error if it is missing.
 
 Each bot has one persistent owner agent and one coordinated implementation agent. The owner's fixed subject is the
 bot's current principal. Only its implementation agent has file tools for the bot draft. Personal builders have no
-bot mount. `work_on_bot` delegates to the named owner; it never makes another independent writer. The owner delegates
+bot mount; the coordinator's draft mount is read-only and its implementation mount is read-write. `work_on_bot`
+delegates to the named owner; it never makes another independent writer. The owner delegates
 implementation and receives its completion as a notification so it can receive other members' requests meanwhile.
 camelRun serializes each agent's turns. Checks, saves, previews, template edits and HTTP release/undo commands use the
 same implementation queue, including calls made by the owner itself.
@@ -117,8 +118,9 @@ and attachments for each person, while source and saved versions are shared.
   not grant access to another person's builder or preview history.
 * **Money races and replay.** Account locks, held-credit subtraction and idempotency protect transfers. Both ledger
   entries commit together. Property tests exercise concurrent, oversubscribed and opposite-direction transfers.
-* **Stale release approval.** An HTTP release captures the saved-code hash when requested and checks it when executed.
-  If it changed, the person must review and release again. Role checks also run at execution.
+* **Stale release approval.** HTTP release requests and private approval cards capture the saved-code hash and snapshot.
+  Both are checked again at execution. The release reads that exact immutable snapshot even if another save races its
+  read. A changed approval must be reviewed again. Role checks also run at execution.
 * **Audit spoofing.** Audit actor IDs come from sessions or signed runtime identity. The bot page shows recorded
   requests and changes. Audit records avoid invitation tokens, secrets and private-builder transcripts.
 
