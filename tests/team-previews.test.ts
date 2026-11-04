@@ -3,6 +3,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode } from "../src/app/index.ts";
 import { bundleBot, V8Exec } from "../src/runtime/index.ts";
+import { PreviewSchedules } from "../src/app/preview-schedules.ts";
 import { PreviewRuns, previewLayout, previewMessageChannel, previewSent } from "../src/app/preview-runs.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -35,7 +36,7 @@ const node = await createNode({
   discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
-  turnsTickMs: 100,
+  turnsTickMs: 100, previewAlarmsTickMs: 60_000,
 });
 after(async () => {
   await node.crash().catch(() => {}); v8.close();
@@ -95,6 +96,15 @@ test("team preview databases and transcripts are private, and one member's reset
   const generations = (await db.query("select owner,generation from team_previews where bot=$1 order by owner", [bot])).rows;
   assert.equal(generations.length, 2); assert.ok(generations.every(row => row.generation < 0));
   assert.notEqual(generations[0].generation, generations[1].generation);
+  const schedules = new PreviewSchedules(db);
+  for (const row of generations) await schedules.host({ bot, generation: row.generation, code: "saved", actor: "person" }).at("personal", Date.now() + 60_000, { owner: row.owner });
+  await db.query("update preview_schedules set next_at=now() where bot=$1", [bot]);
+  const alarms = await schedules.due();
+  assert.deepEqual(alarms.map(alarm => [alarm.owner, alarm.generation]).sort(), generations.map(row => [row.owner, row.generation]).sort());
+  assert.deepEqual(await schedules.due(), [], "a personal alarm is taken once");
+  await node.copies.choose(people.ana.id, bot, null);
+  assert.equal((await node.copies.source(people.ana.id, bot)).chosen, true);
+  assert.equal((await node.copies.source(people.bo.id, bot)).chosen, false, "Ana's server choice does not change Bo's preview");
   for (const person of ["ana", "bo"] as const) {
     const data = await call(person, "POST", `/api/bots/${bot}/preview/data`, { sql: "select who from memories" });
     assert.deepEqual(data.body.rows, [[people[person].global_name]]);

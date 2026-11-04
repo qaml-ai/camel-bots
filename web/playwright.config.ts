@@ -12,7 +12,7 @@ export default defineConfig({
   fullyParallel: true,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? "github" : "list",
-  use: { baseURL: `http://localhost:${port}`, trace: "retain-on-failure" },
+  use: { baseURL: `http://127.0.0.1:${port}`, trace: "retain-on-failure" },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }, testIgnore: /mobile|screenshots|production\// },
     { name: "mobile", use: { ...devices["Pixel 7"], viewport: { width: 390, height: 844 } }, testMatch: /mobile/ },
@@ -24,9 +24,10 @@ export default defineConfig({
   ],
   webServer: {
     command: process.env.E2E_DEV
-      ? `npx vite --port ${port} --strictPort`
-      : `npx vite build --outDir ${outDir} --emptyOutDir --logLevel error && npx vite preview --outDir ${outDir} --port ${port} --strictPort`,
-    port,
+      ? `npx vite --host 127.0.0.1 --port ${port} --strictPort`
+      : `npx vite build --outDir ${outDir} --emptyOutDir --logLevel error && npx vite preview --outDir ${outDir} --host 127.0.0.1 --port ${port} --strictPort`,
+    // Sprites resolve localhost to a private IPv6 address; use the same loopback for server and readiness checks.
+    url: `http://127.0.0.1:${port}`,
     reuseExistingServer: !process.env.CI,
     env: { VITE_API: "mock" },
   },

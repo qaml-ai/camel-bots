@@ -251,7 +251,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
    */
   const card = async (owner: Owner, bot: Bot) => {
     const [link, known, transcript, { rows: [recent] }] = await Promise.all([
-      install(owner, bot), servers(owner, bot), bots.runs.transcript(bot.id, TRANSCRIPT_LINES).catch(() => ({ lines: [] as string[] })),
+      install(owner, bot), servers(owner, bot), bots.runs.transcript(bot.id, TRANSCRIPT_LINES, undefined, owner.id).catch(() => ({ lines: [] as string[] })),
       db.query("select guild from bot_installs where bot = $1 and owner = $2 and at > now() - make_interval(mins => $3) order by at desc limit 1", [bot.id, owner.id, INSTALL_MINUTES]),
     ]);
     const added = recent && !bot.bindings.some(binding => binding.guildId === recent.guild) ? known.find(server => server.id === recent.guild) : undefined;
