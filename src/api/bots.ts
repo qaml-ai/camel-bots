@@ -1,5 +1,6 @@
 import { requireBotAccess, botPrincipal, botVisibleSql, type BotAction } from "../app/teams.ts";
 import { withBotOwnerLock } from "../app/bot-owner-lock.ts";
+import { withDiscordAppLock } from "../app/discord-app-lock.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { forgetTestServerBot } from "../app/test-server-counts.ts";
 import { posix } from "node:path";
@@ -873,6 +874,13 @@ export class Bots {
    * never on Camel's app: its profile is made under the app, so no server's names constrain it.
    */
   async create(user: string, input: { name?: string; description: string; avatarEmoji?: string; avatarColor?: string; picture?: string; appId?: string }) {
+    const create = () => this.createRecord(user, input);
+    const bot = input.appId ? await withDiscordAppLock(this.deps.db, input.appId, create) : await create();
+    await this.deps.onCreate?.(bot, user);
+    return this.get(user, bot);
+  }
+
+  private async createRecord(user: string, input: { name?: string; description: string; avatarEmoji?: string; avatarColor?: string; picture?: string; appId?: string }) {
     if (containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
     // An uploaded picture is a bot on Camel's app's: under its own app, the app's picture is its picture.
     if (input.picture !== undefined && input.appId) throw new ApiError(409, "own_app", "Under its own Discord app, a bot's picture is the app's: change it with PATCH /api/apps/{id}.");
@@ -910,8 +918,7 @@ export class Bots {
       throw this.refused(error, bot);
     }
     if (input.appId) await this.madeWith(input.appId);
-    await this.deps.onCreate?.(bot, user);
-    return this.get(user, bot);
+    return bot;
   }
 
   /**
@@ -1098,6 +1105,12 @@ export class Bots {
    * app (null), where it keeps the name it has.
    */
   async move(user: string, bot: string, app: string | null) {
+    return this.withBotAccess(user, bot, "settings", () => app
+      ? withDiscordAppLock(this.deps.db, app, () => this.moveApp(user, bot, app))
+      : this.moveApp(user, bot, app));
+  }
+
+  private async moveApp(user: string, bot: string, app: string | null) {
     await this.owned(user, bot, "settings");
     const left = (await this.deps.admin.directory.bot(bot))?.app ?? null;
     if (app) {
@@ -1197,14 +1210,17 @@ export class Bots {
   async withAppAccess<T>(user: string, app: string, action: "read" | "settings" | "delete", work: (credentialOwner: string) => Promise<T>): Promise<T> {
     const attached = async () => (await this.deps.db.query<{ bot: string; owner: string }>("select b.bot,a.owner from discord_bots b join discord_apps a on a.application_id=b.app where b.app=$1", [app])).rows[0];
     const current = await attached();
-    if (!current) return work(user);
+    if (!current) return withDiscordAppLock(this.deps.db, app, async () => {
+      if (await attached()) throw new ApiError(409, "app_changed", "The app's bot changed; reload and try again");
+      return work(user);
+    });
     const bot = current.bot;
-    return withBotOwnerLock(this.deps.db, bot, async () => {
+    return withBotOwnerLock(this.deps.db, bot, () => withDiscordAppLock(this.deps.db, app, async () => {
       const binding = await attached();
       if (binding?.bot !== bot) throw new ApiError(409, "app_changed", "The app's bot changed; reload and try again");
       await requireBotAccess(this.deps.db, user, bot, action);
       return work(binding.owner);
-    });
+    }));
   }
 
   /**

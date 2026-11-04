@@ -573,7 +573,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         failed("exchange", { discordStatus: error.status, code: error.code, redirectUri: installRedirect });
         // Reset in the portal since: forget it, so the bot's page picks channels itself again.
         if (app && (error.status === 401 || error.code === "invalid_client")) {
-          await withInstallAccess(()=>appsOn().dropClientSecret(app));
+          await withInstallAccess(()=>bots.withAppAccess(claim!.u,app,"settings",()=>appsOn().dropClientSecret(app)));
           return fail("Discord stopped accepting the app's client secret (was it reset?). Add the new one in the bot's Settings, or pick the channel in camel bots.");
         }
       } else failed("exchange", { error: (error as Error).message });
