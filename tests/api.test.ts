@@ -7,6 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { crc32, inflateRawSync } from "node:zlib";
 import { createNode, type BotsNode } from "../src/app/index.ts";
+import { OWNER_TOOLS, WORKER_TOOLS } from "../src/api/bot-workers.ts";
 import { definitionKey, draftKey, userAgentKey } from "../src/api/builder.ts";
 import { PREVIEW_CHANNEL, PREVIEW_CHANNELS, PREVIEW_PEOPLE, PREVIEW_VOICE, sourceHash, TEMPLATE } from "../src/api/bots.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
@@ -315,12 +316,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const created = await call(ana, "POST", "/api/bots", { name: "Counter Bot", description: "Counts things" });
   assert.equal(created.status, 201);
   const bot = created.body;
-  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: null, chatsInDms: false, voice: "rachel", updatedAt: undefined });
-  assert.equal(camelRun.agents.size, 0);
+  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, teamId: null, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: null, chatsInDms: false, voice: "rachel", updatedAt: undefined });
+  assert.equal(camelRun.agents.size, 1, "creation provisions the persistent bot owner");
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
   assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", update_templates: "always", undo_template_update: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always" } } }]);
   assert.equal(definition.applyOnUpdate, true);
-  assert.equal(definition.fileTools, true);
+  assert.equal(definition.fileTools, false);
   assert.match(definition.systemPrompt, /^# You are camel-builder/);
   assert.match(definition.systemPrompt, /a table without a `PRIMARY KEY`/);
   // The owner's camel-builder, made as their chat first opens, acts for them; opening the bot puts its draft (its own
@@ -330,16 +331,29 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([agent.body.subject, agent.body.context, agent.body.definition], [USERS.ana.id, { builder: "user" }, camelRun.definitions.get(definitionKey(publicUrl))!.id]);
   const tools = `${publicUrl}/builder/mcp`;
   const mcp = (request: Request) => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
-  const tool = async (name: string, args: Record<string, unknown>, identity = { subject: USERS.ana.id, context: { builder: "user" } as Record<string, unknown>, agent: agent.id }) => {
+  camelRun.serveTools(mcp);
+  const tool = async (name: string, args: Record<string, unknown>, explicit?: { subject: string; context: Record<string, unknown>; agent: string }) => {
+    let identity: { subject: string; context: Record<string, unknown>; agent: string; actor?: string; parentAgentId?: string; rootAgentId?: string } = explicit ?? { subject: USERS.ana.id, context: { builder: "user" }, agent: agent.id };
+    if (!explicit && OWNER_TOOLS.includes(name as never) && !["read_guide","search_voices","read_sdk_reference"].includes(name)) {
+      const worker = (await db.query("select agent from bot_workers where bot=$1", [bot.id])).rows[0].agent;
+      identity = { subject: USERS.ana.id, actor: USERS.ana.id, context: { builder: "worker", bot: bot.id }, agent: worker, parentAgentId: agent.id, rootAgentId: agent.id };
+      if (WORKER_TOOLS.includes(name as never)) {
+        const spawned = await runtime.callTool(mcp, tools, "implement_bot", { task: "Exercise the requested draft operation" }, identity);
+        const code = (spawned as unknown as { _meta: Record<string,{agent:string}> })._meta["camelrun/spawn"].agent;
+        identity = { ...identity, agent: code, parentAgentId: worker, context: { builder: "worker", bot: bot.id, implementation: true } };
+      }
+    }
     const result = await runtime.callTool(mcp, tools, name, args, identity);
     const text = (result.content[0] as { text: string }).text;
     return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
   };
-  assert.deepEqual((await tool("open_bot", { bot: "counter-bot" })).value.files, ["bot.ts"]);
-  const [draftVolume] = camelRun.volumes.keys();
+  assert.equal((await tool("open_bot", { bot: "counter-bot" })).value.bot.id, bot.id);
+  const draftVolume = (await db.query("select draft_volume from app_bots where bot=$1", [bot.id])).rows[0].draft_volume;
   // The draft is a camelRun project, made once by its key (`bot-<id>`, with the environment's part off production).
   assert.equal(camelRun.calls.find(entry => entry.method === "POST" && entry.path === "/v1/volumes")!.body.key, draftKey(publicUrl, bot.id));
-  assert.deepEqual(agent.mounts, [{ volumeId: draftVolume, path: "/bot", mode: "rw" }, { volumeId: agent.mounts[1].volumeId, path: "/workspace", mode: "rw" }]);
+  assert.equal(agent.mounts.some(m => m.path === "/bot"), false);
+  const ownerId = (await db.query("select agent from bot_workers where bot=$1", [bot.id])).rows[0].agent;
+  assert.equal(camelRun.agent(ownerId)!.mounts.find(m => m.path === "/bot")!.volumeId, draftVolume);
   const volume = camelRun.volumes.get(draftVolume)!;
   assert.deepEqual([...volume.files.keys()], ["/bot.ts"]);
   assert.equal(volume.files.get("/bot.ts")!.content.toString(), (await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content);
@@ -959,7 +973,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const reopen = () => call(ana, "POST", "/api/builder/session");
   assert.deepEqual(await camelRunCalls(reopen), [`POST /v1/agents/${agent.id}/browser-tokens`]);
   await pool().query("update builder_agents set setup = 'old' where owner = $1", [USERS.ana.id]);
-  assert.deepEqual(await camelRunCalls(reopen), ["POST /v1/agents", `PATCH /v1/agents/${agent.id}/configuration`, `GET /v1/agents/${agent.id}/mounts`, `POST /v1/agents/${agent.id}/browser-tokens`]);
+  assert.deepEqual(await camelRunCalls(reopen), ["POST /v1/agents", `PATCH /v1/agents/${agent.id}/configuration`, `POST /v1/agents/${agent.id}/browser-tokens`]);
   assert.deepEqual(await camelRunCalls(reopen), [`POST /v1/agents/${agent.id}/browser-tokens`]);
   // The agent's file tools write the draft (here, straight into its volume); check and preview read it, save makes it
   // the bot's code, only when it checks clean.
@@ -1054,7 +1068,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   camelRun.volumes.delete(draftVolume);
   await db.query("update app_bots set draft_volume = $2 where bot = $1", [bot.id, oldDraft]);
   assert.equal((await tool("open_bot", { bot: bot.id })).error, false);
-  assert.equal(agent.mounts[0].volumeId, oldDraft);
+  assert.equal(camelRun.agent(ownerId)!.mounts.find(m => m.path === "/bot")!.volumeId, oldDraft);
   // The rollback made v5's code the draft: saved as it is, it is the code that runs live.
   assert.deepEqual((await tool("save", {})).value.live, { releasedVersion: 5, said: "Version 5 runs live, with this saved code" });
   // A model the code asks ctx.ai for is ignored: the builder's check and save warn of it, and it saves.
@@ -1676,7 +1690,7 @@ test("a bot created under its own app: named after it, there from the start, nev
   const created = await make(ana, { appId: pebble.id, avatarEmoji: "🪨" });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.deepEqual({ ...created.body, id: undefined, updatedAt: undefined }, {
-    id: undefined, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true,
+    id: undefined, teamId: null, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true,
     lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, chatsInDms: false, voice: "rachel", updatedAt: undefined,
   });
   const logged = (await db.query("select app from profile_log where bot = $1", [created.body.id])).rows.map(row => row.app);
