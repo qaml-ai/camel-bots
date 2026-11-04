@@ -2403,7 +2403,8 @@ test("configuration notifications expose guild revisions and normalize notificat
   assert.equal(guild.ok, true, JSON.stringify(guild));
   assert.deepEqual(JSON.parse(guild.logs[0]!.message), { scope: "guild", baseRevision: 7, guild: "g1", value: 4 });
   const { scope: _scope, baseRevision: _baseRevision, ...legacy } = { ...events.configChanged, revision: 8, newValues: { count: 3 } };
-  const previous = await runEvent({ version, event: legacy as BotEvent, host, pool });
+  // Old inbox JSON predates these required type fields and reaches the runtime without TypeScript validation.
+  const previous = await runEvent({ version, event: legacy as unknown as BotEvent, host, pool });
   assert.equal(previous.ok, true, JSON.stringify(previous));
   assert.deepEqual(JSON.parse(previous.logs[0]!.message), { scope: "bot", baseRevision: 8, guild: null, value: 3 });
 });

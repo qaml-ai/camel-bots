@@ -20,7 +20,7 @@ import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatch
 import { PREVIEW_EVERYONE, PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { Webhooks, webhookEvent, webhookName } from "../app/webhooks.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
-import { copyPermissions, type ServerCopy, type ServerCopies } from "../app/server-copy.ts";
+import { copyPermissions, previewCopySelection, type ServerCopy, type ServerCopies } from "../app/server-copy.ts";
 import { PreviewServer } from "../app/preview-server.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
@@ -829,9 +829,9 @@ export class Bots {
   /** Released controls, or the current draft's isolated preview controls. */
   async config(user: string, bot: string, preview = false, guild?: string) {
     const { previewGeneration } = await this.owned(user, bot);
-    const guilds = await this.configGuildChoices(user, bot, preview);
+    const { guilds } = await this.configGuildChoices(user, bot, preview);
     this.checkConfigGuild(guild, guilds);
-    const declaration = preview ? await this.previewConfigDeclaration(bot) : await liveConfigDeclaration(this.deps.db, bot);
+    const declaration = preview ? await this.previewConfigDeclaration(bot, previewGeneration) : await liveConfigDeclaration(this.deps.db, bot);
     return { ...await new BotConfig(this.deps.db).read(bot, preview ? previewConfigScope(previewGeneration) : "live", declaration.schema, declaration.version, guild), guilds };
   }
 
@@ -842,27 +842,32 @@ export class Bots {
   }
 
   private async configGuildChoices(user: string, bot: string, preview: boolean) {
-    if (!preview) return configGuilds(this.deps.db, bot);
+    if (!preview) return { guilds: await configGuilds(this.deps.db, bot), selection: null };
+    const selection = this.deps.copies ? JSON.stringify(await previewCopySelection(this.deps.db, user, bot)) : null;
     const copied = await this.deps.copies?.read(user, bot).catch(() => null);
-    return [{ id: copied?.copy?.guild ?? PREVIEW_GUILD, name: copied?.copy?.server.name ?? "Test server" }];
+    if (selection !== null && JSON.stringify(await previewCopySelection(this.deps.db, user, bot)) !== selection) {
+      throw new ApiError(409, "config_conflict", "The preview server changed. Reload the settings and try again.");
+    }
+    return { guilds: [{ id: copied?.copy?.guild ?? PREVIEW_GUILD, name: copied?.copy?.server.name ?? "Test server" }], selection };
   }
 
-  private async previewConfigDeclaration(bot: string) {
+  private async previewConfigDeclaration(bot: string, generation: number) {
     const draft = await this.deps.drafts.read(bot);
     if (draft.problems.length) throw badRequest("Fix the draft before configuring its preview");
     const bundled = await this.bundle(bot, codeOf(draft.files));
     if (!bundled.ok) throw badRequest(bundled.problems.map(problem => problem.message).join("; "));
-    return { schema: bundled.manifest.config ?? {}, version: sourceHash(codeOf(draft.files)), notify: false };
+    const hash = sourceHash(codeOf(draft.files));
+    return { schema: bundled.manifest.config ?? {}, version: `preview:${generation}:${hash}`, sourceHash: hash, notify: false };
   }
 
   async setConfig(user: string, bot: string, patch: ConfigPatch, preview = false, guild?: string) {
     const { previewGeneration } = await this.owned(user, bot);
-    let guilds = await this.configGuildChoices(user, bot, preview);
+    let { guilds, selection } = await this.configGuildChoices(user, bot, preview);
     this.checkConfigGuild(guild, guilds);
     // Resolve the handle before entering the transaction: Drafts.volume reads Postgres, so resolving it while
     // holding a connection could exhaust the pool when several bots save their previews together.
     const volume = preview ? await this.deps.drafts.volume(bot) : null;
-    const draft = preview ? await this.previewConfigDeclaration(bot) : null;
+    const draft = preview ? await this.previewConfigDeclaration(bot, previewGeneration) : null;
     const saved = await new BotConfig(this.deps.db).update({
       bot, actor: user, scope: preview ? previewConfigScope(previewGeneration) : "live", patch, guild,
       declaration: async sql => {
@@ -874,13 +879,16 @@ export class Bots {
         if (!draft) return liveConfigDeclaration(sql, bot);
         const { rows: [current] } = await sql.query("select preview_generation from app_bots where bot = $1", [bot]);
         if (current.preview_generation !== previewGeneration) throw new ApiError(409, "config_conflict", "Preview data was reset. Reload settings.");
+        if (selection !== null && JSON.stringify(await previewCopySelection(sql, user, bot, true)) !== selection) {
+          throw new ApiError(409, "config_conflict", "The preview server changed. Reload the settings and try again.");
+        }
         // Bundling stays outside the transaction. The draft can change while this write waits for the bot lock,
         // though: mounted-volume writes do not take that lock, so recheck the source after acquiring it.
         const latest = draftOf((await volume!.readAll()).files);
-        if (latest.problems.length || sourceHash(codeOf(latest.files)) !== draft.version) {
+        if (latest.problems.length || sourceHash(codeOf(latest.files)) !== draft.sourceHash) {
           throw new ApiError(409, "config_conflict", "The draft changed. Reload the settings and try again.");
         }
-        return draft;
+        return { ...draft, activeGuilds: guilds.map(choice => choice.id) };
       },
     });
     return { ...saved, guilds };

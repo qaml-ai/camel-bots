@@ -208,6 +208,20 @@ test("the combined server snapshot stays bounded for both default and server edi
   assert.ok(resolved.resetKeys.includes("d"));
   assert.equal(resolved.values.a, "a".repeat(8000), "valid bot values are retained when clearing the guild layer is enough");
 
+  // An uninstalled server's old override is retained for a future reinstall, but cannot prevent editing active
+  // bot defaults after the schema grows. A later reinstall must resolve that retained value within the bound.
+  await db.query("delete from discord_bindings where bot='bounded-config' and guild=$1", [guild]);
+  const updated = await store.update({ bot: "bounded-config", actor: "owner", scope: "live",
+    declaration: async () => ({ schema: changed, version: "2", notify: false }),
+    patch: { values: { e: "e".repeat(8000) }, revision: 1, schemaVersion: "2" } });
+  assert.equal(updated.revision, 2);
+  assert.equal(updated.values.e, "e".repeat(8000));
+  await db.query("insert into discord_bindings (guild, bot) values ($1, 'bounded-config')", [guild]);
+  const reinstalled = await store.snapshot("bounded-config", "live", changed, guild, true);
+  assert.equal(reinstalled.d, "");
+  assert.equal(reinstalled.e, "e".repeat(8000));
+  assert.ok(Buffer.byteLength(JSON.stringify(reinstalled)) <= 32 * 1024);
+
   // A later release can expand defaults after equal bot/guild overrides were saved. Falling through the guild
   // layer saves no bytes here, but it must still reach the bot layer and eventually the declaration default.
   const equal = JSON.stringify({ text4: { type: "text", value: "y".repeat(3000) } });
