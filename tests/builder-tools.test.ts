@@ -131,8 +131,8 @@ const tool = async (name: string, args: Record<string, unknown>, options: { as?:
     const value = { bot: found.bot as string, agent: found.agent as string, subject: found.owner as string };
     knownOwners.set(found.bot, value); knownOwners.set(found.name, value);
   }
-  const fallback = (await db.query("select bot from app_bots where owner=$1 order by created_at limit 1", [front.subject])).rows[0]?.bot;
-  const bound = knownOwners.get(ref) ?? (found ? knownOwners.get(found.bot) : undefined) ?? knownOwners.get(fallback);
+  const fallback = (await db.query("select b.bot,b.owner,w.agent from app_bots b join bot_workers w using(bot) where b.owner=$1 order by b.created_at limit 1", [front.subject])).rows[0];
+  const bound = knownOwners.get(ref) ?? (found ? knownOwners.get(found.bot) : undefined) ?? (fallback ? { bot: fallback.bot, subject: fallback.owner, agent: fallback.agent } : undefined);
   if (!bound) return rawTool(name, args, options);
   const owner: Identity = { subject: bound.subject, actor: front.subject, context: { builder: "worker", bot: bound.bot }, agent: bound.agent, parentAgentId: front.agent, rootAgentId: front.agent };
   if (WORKER_TOOLS.includes(name as never)) {
@@ -187,13 +187,14 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   await db.query("insert into builder_calls (key, owner, tool, claim, result) values ($1, $2, 'publish_bot', 'x', '{}')", [`${asAna.agent}:call-other`, USERS.ana.id]);
   assert.match((await tool("create_bot", { description: "x", name: "other" }, { key: "call-other" })).value, /This call's key is another call's/);
 
-  // Made, but not opened (camelRun too slow to mount its draft): kept as made, and answered so, never made twice.
+  // A slow owner mount completes before creation returns. Repeating the call keeps the same owner and bot.
   camelRun.delay((method, path) => method === "PUT" && path.endsWith("/mounts") ? 5_500 : 0);
   let half: { error: boolean; value: any };
   try { half = await tool("create_bot", { description: "Half done", name: "half" }, { key: "call-half" }); }
   finally { camelRun.delay(() => 0); }
-  assert.deepEqual([half.error, half.value.created, half.value.opened, half.value.bot.name], [false, true, false, "half"]);
-  assert.match(half.value.openError, /camelRun didn't answer \(in 5 s\).*open it with open_bot/);
+  assert.deepEqual([half.error, half.value.created, half.value.opened, half.value.bot.name], [false, true, true, "half"]);
+  assert.equal(half.value.openError, undefined);
+  assert.ok(camelRun.agent(workerKey(publicUrl, half.value.bot.id)));
   const halfAgain = await tool("create_bot", { description: "Half done", name: "half" }, { key: "call-half" });
   assert.deepEqual([halfAgain.value.bot, halfAgain.value.opened], [half.value.bot, true]);
   assert.equal((await api(ana, "DELETE", `/api/bots/${half.value.bot.id}`)).status, 204);
@@ -677,7 +678,12 @@ test("use_template, and create_bot's templates: modules written into the open bo
   const owned = async () => (await db.query("select count(*)::int as n from app_bots where owner = $1", [USERS.ana.id])).rows[0].n;
   // Its description is the catalog, read when the tools were made; create_bot takes templates too.
   const listed = (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, asAna))).json()).result.tools as Array<{ name: string; description: string; inputSchema: { required?: string[]; properties: Record<string, unknown> } }>;
-  const use = listed.find(entry => entry.name === "use_template")!;
+  const projectBot = (await tool("create_bot", { description: "Template metadata", name: "template-meta" })).value.bot.id;
+  const owner = camelRun.agent(workerKey(publicUrl, projectBot))!;
+  const identity: Identity = { subject: USERS.ana.id, agent: owner.id, actor: USERS.ana.id, parentAgentId: asAna.agent, rootAgentId: asAna.agent, context: { builder: "worker", bot: projectBot } };
+  const ownerTools = (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, identity))).json()).result.tools as typeof listed;
+  assert.equal(listed.some(entry => entry.name === "use_template"), false, "project tools are never exposed to a private front");
+  const use = ownerTools.find(entry => entry.name === "use_template")!;
   for (const entry of readCatalog()) assert.equal(use.description.includes(`\n- ${entry.id}: ${entry.summary}`), entry.offered !== false, entry.id);
   assert.deepEqual([...use.inputSchema.required ?? []].sort(), ["bot", "templates"]);
   const create = listed.find(entry => entry.name === "create_bot")!;
@@ -703,8 +709,11 @@ test("use_template, and create_bot's templates: modules written into the open bo
   const made = await tool("create_bot", { description: "Rolls", name: "roller", templates: ["dice"] }, { key: "tpl-1" });
   assert.equal(made.error, false, made.value);
   const roller = made.value.bot.id;
-  assert.deepEqual([made.value.opened, made.value.template.modules, made.value.template.botTs], [true, ["dice"], "bot.ts composes dice"]);
-  assert.deepEqual(made.value.template.added[0].commands, ["fun roll", "fun coinflip", "fun pick"]);
+  assert.deepEqual([made.value.opened, made.value.requestedTemplates], [true, ["dice"]]);
+  const applied = await tool("use_template", { bot: roller, templates: made.value.requestedTemplates });
+  assert.equal(applied.error, false, applied.value);
+  assert.deepEqual([applied.value.modules, applied.value.botTs], [["dice"], "bot.ts composes dice"]);
+  assert.deepEqual(applied.value.added[0].commands, ["fun roll", "fun coinflip", "fun pick"]);
   assert.equal(made.value.files, undefined, "the personal builder does not list project files");
   assert.equal(made.value.notes, undefined, "project notes remain in the owner volume");
   assert.equal(await text(roller, "lib/core/index.ts"), templateFiles("dice")["lib/core/index.ts"]);
@@ -714,7 +723,9 @@ test("use_template, and create_bot's templates: modules written into the open bo
   // Made again (the call's key): the same bot, and nothing written twice.
   const seq = (await volume(roller)).seq;
   const again = await tool("create_bot", { description: "Rolls", name: "roller", templates: ["dice"] }, { key: "tpl-1" });
-  assert.deepEqual([again.value.bot.id, again.value.template.already, again.value.template.written], [roller, ["dice"], 0]);
+  assert.deepEqual([again.value.bot.id, again.value.requestedTemplates], [roller, ["dice"]]);
+  const reapplied = await tool("use_template", { bot: roller, templates: again.value.requestedTemplates });
+  assert.deepEqual([reapplied.value.already, reapplied.value.written], [["dice"], 0]);
   assert.equal((await volume(roller)).seq, seq);
 
   // use_template on a bot made from the starter: made from the templates whole. The open bot only.
@@ -816,7 +827,10 @@ test("use_template when camelRun refuses a file: nothing is taken after it, bot.
   const made = await tool("create_bot", { description: "Made", name: "madeup", templates: ["dice"] });
   assert.equal(made.error, false, made.value);
   assert.equal(made.value.opened, true);
-  assert.match(made.value.template.error, /^The bot is made\. Writing the draft stopped at lib\/dice\/notation\.ts: /);
+  assert.deepEqual(made.value.requestedTemplates, ["dice"]);
+  const written = await tool("use_template", { bot: made.value.bot.id, templates: made.value.requestedTemplates });
+  assert.equal(written.error, true);
+  assert.match(written.value, /^Error: Writing the draft stopped at lib\/dice\/notation\.ts: /);
   assert.equal(await text(made.value.bot.id, "bot.ts"), TEMPLATE);
 });
 
@@ -834,7 +848,10 @@ test("use_template and create_bot's templates write the heaviest real set, which
   assert.match((await volume(bot)).files.get("/bot.ts")?.content.toString() ?? "", /compose\(/);
   const made = await tool("create_bot", { description: "Heavy", name: "heavier", templates: heavy });
   assert.equal(made.error, false, made.value);
-  assert.ok((await volume(made.value.bot.id)).seq > 0, "its template files were written too");
+  assert.deepEqual(made.value.requestedTemplates, heavy);
+  const wrote = await tool("use_template", { bot: made.value.bot.id, templates: made.value.requestedTemplates });
+  assert.equal(wrote.error, false, wrote.value);
+  assert.ok((await volume(made.value.bot.id)).files.has("/lib/core/index.ts"), "its owner wrote the template files");
 });
 
 test("template update tools explain manual merges, enforce ownership and use the approval card once", async t => {

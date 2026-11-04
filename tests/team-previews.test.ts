@@ -57,7 +57,7 @@ const SOURCE = `
   export const manifest = { commands: [{ name: "remember", description: "Remember" }, { name: "history", description: "History" }], agents: { helper: { instructions: "Help." } } };
   export default {
     async command(event, ctx) {
-      if (event.command === "history") {
+      if (event.name === "history") {
         const messages = await ctx.discord.fetchMessages(event.channel, { limit: 50 });
         await ctx.reply(JSON.stringify(messages.map(message => message.content)));
       } else {
@@ -81,6 +81,9 @@ test("team preview databases and transcripts are private, and one member's reset
   const invite = await call("ana", "POST", `/api/teams/${team.body.id}/invites`, { userId: people.bo.id, role: "member" });
   assert.equal((await call("bo", "POST", `/api/team-invites/${invite.body.token}/accept`)).status, 200);
   assert.equal((await call("ana", "POST", `/api/bots/${bot}/ownership`, { teamId: team.body.id })).status, 200);
+  const volume = (await db.query("select draft_volume from app_bots where bot=$1", [bot])).rows[0].draft_volume;
+  const snapshot = camelRun.snapshot(volume, { "bot.ts": SOURCE });
+  await db.query("update app_bots set saved_snapshot=$2 where bot=$1", [bot, snapshot]);
   const bundled = await bundleBot({ "bot.ts": SOURCE }, "bot.ts", { pool: v8 });
   const version = await node.versions.create(bot, bundled.script, bundled.manifest, { handlers: bundled.handlers });
   await node.release(bot, version.version);
@@ -124,7 +127,7 @@ test("live and each member's preview agents bill the team subject; resetting one
   camelRun.endUser(subject).balance = 10_000_000;
   camelRun.endUser(subject).allowances.builder = 0;
   for (const person of ["ana", "bo"] as const) {
-    const sent = await call(person, "POST", `/api/bots/${bot}/preview`, { kind: "message", content: `${person}'s private question` });
+    const sent = await call(person, "POST", `/api/bots/${bot}/preview`, { kind: "message", content: `team-preview, ${person}'s private question` });
     assert.equal(sent.status, 200, JSON.stringify(sent.body)); assert.equal(sent.body.outcome.ok, true, JSON.stringify(sent.body));
   }
   const agents = (await db.query("select generation,agent_id from preview_agents where bot=$1", [bot])).rows;
