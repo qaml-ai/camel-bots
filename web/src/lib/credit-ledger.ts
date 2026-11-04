@@ -41,9 +41,9 @@ export function shortDate(iso: string, locale = "en"): string {
  * No clock times: the free day runs on UTC, and an hour count reads the same everywhere.
  */
 export function timeLeft(ms: number, locale = "en"): string {
-  const minutes = ms / 60_000;
-  if (minutes < 60) return translate("{n}m", { n: new Intl.NumberFormat(locale).format(Math.max(1, Math.ceil(minutes))) });
-  return translate("{n}h", { n: new Intl.NumberFormat(locale).format(Math.round(minutes / 60)) });
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  if (minutes < 60) return translate("{n}m", { n: new Intl.NumberFormat(locale).format(minutes) });
+  return translate("{n}h", { n: new Intl.NumberFormat(locale).format(Math.max(1, Math.round(ms / 3_600_000))) });
 }
 
 /** When the free day comes back (midnight UTC): "6h", "42m". */

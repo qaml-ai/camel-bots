@@ -6,7 +6,7 @@ create table credit_low_checks (
   checked_at timestamptz not null
 );
 
--- Claim before sending. One attempt a UTC day, after the balance has risen since the last one.
+-- Claim before sending. One attempt a UTC day, after a camelRun grant since the last one.
 create table credit_low_notices (
   user_id text not null references users(id) on delete cascade,
   day date not null,

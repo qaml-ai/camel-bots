@@ -237,26 +237,37 @@ export function useCredits(range: import("./types").CreditRange, before?: number
 
 /**
  * Today's free AI per pool and the shared balance (GET /api/credits/today), for the rail, the account menu, the chat's
- * bars and a bot's page: one light read shared by all of them. Fresh for 30 seconds, read again each minute while the
- * page is in front and when the tab comes back. `enabled`: while paid credits are on (/api/me's `credits`).
+ * bars and a bot's page: one light read shared by all of them. Fresh for 30 seconds, and read again when the tab comes
+ * back. `enabled`: while paid credits are on (/api/me's `credits`). `poll`: read it each minute while the page is in
+ * front. Only the rail asks, since it is on every page: one timer per tab, not one per screen that shows it.
  */
-export function useCreditsToday(enabled = true) {
+export function useCreditsToday(enabled = true, poll = false) {
   const me = useMe();
   return useQuery({
     queryKey: [...keys.creditsToday, me.data?.id],
     queryFn: () => api.creditsToday(),
     enabled: !!me.data && enabled,
     staleTime: 30_000,
-    refetchInterval: 60_000,
+    refetchInterval: poll ? 60_000 : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
 }
 
+/** After credits arrive: the server keeps each person's read for 30 seconds on each node, so ask past it. */
+export async function refreshCreditsToday(client: ReturnType<typeof useQueryClient>) {
+  try {
+    const fresh = await api.creditsToday(true);
+    client.setQueriesData({ queryKey: keys.creditsToday }, fresh);
+  } catch {
+    void client.invalidateQueries({ queryKey: keys.creditsToday });
+  }
+}
+
 export function useRedeemCode() {
   const client = useQueryClient();
   return useMutation({ mutationFn: (code: string) => api.redeemCode(code), onSuccess: async () => {
-    await Promise.all([client.invalidateQueries({ queryKey: keys.me }), client.invalidateQueries({ queryKey: keys.creditsToday }), client.invalidateQueries({ queryKey: ["rewards"] }), client.invalidateQueries({ queryKey: ["referrals"] }), client.invalidateQueries({ queryKey: ["creator"] })]);
+    await Promise.all([client.invalidateQueries({ queryKey: keys.me }), refreshCreditsToday(client), client.invalidateQueries({ queryKey: ["rewards"] }), client.invalidateQueries({ queryKey: ["referrals"] }), client.invalidateQueries({ queryKey: ["creator"] })]);
   } });
 }
 

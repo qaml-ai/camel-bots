@@ -43,8 +43,8 @@ export const ownerNoticesFromEnv = (env: Record<string, string | undefined>) => 
 
 /** Time left, in the same rounded hours or rounded-up minutes as the usage rings. */
 function creditTime(ms: number): string {
-  if (ms < 3_600_000) {
-    const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  if (minutes < 60) {
     return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
   }
   const hours = Math.round(ms / 3_600_000);
@@ -862,7 +862,7 @@ export interface OwnerNoticesOptions {
    */
   paidCredits?: PaidCredits;
   /** The same cached forecast the rail and menu read. */
-  creditLedger?: Pick<CreditLedger, "today">;
+  creditLedger?: Pick<CreditLedger, "today" | "latestGrantAt">;
   referrals?: boolean;
   /** Each bot's free AI a UTC day in USD (AI_DAILY_USD), but for owners the team gave their own (users.ai_daily_usd). $1 unless given. */
   botDailyUsd?: number;
@@ -1259,7 +1259,7 @@ export class OwnerNotices {
     return sent;
   }
 
-  /** An opt-in DM, once a day and only after credits rose since the last attempt. No owner quiet period. */
+  /** An opt-in DM, once a day and only after a grant since the last attempt. No owner quiet period. */
   async deliverCreditsLow(now = Date.now()): Promise<number> {
     const { db, paidCredits, creditLedger } = this.options;
     if (!this.options.send || !paidCredits || !creditLedger) return 0;
@@ -1271,7 +1271,7 @@ export class OwnerNotices {
       where u.notify_credits_low and (h.owner is null or h.balance > 0)
         and (c.checked_at is null or c.checked_at <= $1::timestamptz - interval '10 minutes')
         and not exists (select 1 from credit_low_notices n where n.user_id = u.id and n.day = $2::date)
-      order by u.id`, [at, day]);
+      order by c.checked_at asc nulls first, u.id limit 100`, [at, day]);
     let sent = 0;
     for (const { id: owner } of candidates) {
       const checked = await db.query(`insert into credit_low_checks (user_id, checked_at)
@@ -1283,11 +1283,16 @@ export class OwnerNotices {
       const view = await creditLedger.today(owner, now);
       if (!view.low || view.balance === null || view.balance <= 0 || !view.forecast?.runsOutAt || view.day !== day) continue;
       const balance = view.balance;
+      const { rows: [last] } = await db.query<{ at: Date }>("select at from credit_low_notices where user_id = $1 order by at desc limit 1", [owner]);
+      // Only low owners already told need a ledger read. An unread ledger waits until the next check.
+      const grantAt = last ? await creditLedger.latestGrantAt(owner).catch(() => null) : null;
+      if (last && (grantAt === null || grantAt <= last.at.getTime())) continue;
       const claimed = await transaction(db, async sql => {
         const { rows: [user] } = await sql.query("select notify_credits_low from users where id = $1 for update", [owner]);
         if (!user?.notify_credits_low) return false;
-        const { rows: [last] } = await sql.query("select balance from credit_low_notices where user_id = $1 order by day desc limit 1", [owner]);
-        if (last && balance <= Number(last.balance)) return false;
+        // Recheck under the lock without holding it during the remote read: another round may have sent since.
+        const { rows: [latest] } = await sql.query<{ at: Date }>("select at from credit_low_notices where user_id = $1 order by at desc limit 1", [owner]);
+        if (latest && (grantAt === null || grantAt <= latest.at.getTime())) return false;
         const claim = await sql.query(`insert into credit_low_notices (user_id, day, balance, via, result, at)
           values ($1, $2, $3, 'dm', 'pending', $4) on conflict do nothing returning user_id`, [owner, day, balance, at]);
         return !!claim.rowCount;

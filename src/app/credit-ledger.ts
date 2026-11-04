@@ -155,9 +155,9 @@ export class CreditLedger {
   }
 
   /** The rail, menu and low-credit DM share one read per owner for 30 seconds, never across midnight. */
-  today(owner: string, now = Date.now()): Promise<CreditsToday> {
+  today(owner: string, now = Date.now(), fresh = false): Promise<CreditsToday> {
     const cached = this.todayCache.get(owner);
-    if (cached && cached.until > now) return cached.value;
+    if (!fresh && cached && cached.until > now) return cached.value;
     const midnight = Math.floor(now / 86_400_000) * 86_400_000;
     const entry = { until: Math.min(now + TODAY_CACHE_MS, midnight + 86_400_000), value: this.readToday(owner, now) };
     this.todayCache.delete(owner);
@@ -179,7 +179,7 @@ export class CreditLedger {
       this.credits.camelRun.endUserUsage(owner, { from, to: now, step: "hour" }).catch(() => null),
     ]);
     // Missing data is unread, never a zero balance or a reassuring forecast.
-    if (!user || !usage || user.today.day !== day) return { day, resetsAt, balance: null, pools: [], pace: null, forecast: null, low: false };
+    if (!user || user.today.day !== day) return { day, resetsAt, balance: null, pools: [], pace: null, forecast: null, low: false };
     const pools: CreditsToday["pools"] = [];
     for (const pool of buckets) {
       if (pool !== BUILDER_BUCKET && !pool.startsWith("bot:")) continue;
@@ -187,10 +187,17 @@ export class CreditLedger {
       if (free) pools.push({ pool, ...free });
     }
     const balance = Math.floor(user.balance / CREDIT_MICRO_USD);
+    if (!usage) return { day, resetsAt, balance, pools, pace: null, forecast: null, low: false };
     const paid = usage.rows.reduce((sum, row) => sum + row.paid, 0);
     const pace = paidCredits(paid) / Math.max((now - from) / 3_600_000, 1 / 6);
     const forecast = creditsForecast(balance, pace, midnight + 86_400_000, now);
     return { day, resetsAt, balance, pools, pace, forecast, low: balance > 0 && forecast !== null && !forecast.lastsUntilReset };
+  }
+
+  /** The newest credit addition, whatever its source. An unread ledger throws so callers can wait. */
+  async latestGrantAt(owner: string): Promise<number | null> {
+    const page = await this.credits.endUsers.ledger(owner, { kind: ["grant"], limit: 1 });
+    return page.entries[0]?.createdAt ?? null;
   }
 
   /** Everything the Credits page shows. `before`: the history's next page (an entry id); `range`: the spend's window. */

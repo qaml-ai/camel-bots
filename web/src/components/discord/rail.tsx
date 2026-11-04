@@ -53,7 +53,7 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
   const { t } = useI18n();
   const bots = useBots();
   // Today's free AI and credits, for each icon's ring and hover card (only while paid credits are on).
-  const today = useCreditsToday(!!me.credits).data;
+  const today = useCreditsToday(!!me.credits, true).data;
   const match = useMatchRoute();
   const home = !!match({ to: "/", ...onPage });
   const making = !!match({ to: "/new", ...onPage });

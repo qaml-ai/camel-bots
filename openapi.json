@@ -293,6 +293,17 @@
       "get": {
         "summary": "Today's free AI pools, shared credit balance and paid pace forecast until the reset; cached for 30 seconds",
         "operationId": "getApiCreditsToday",
+        "parameters": [
+          {
+            "name": "fresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "1 to bypass the cache and refresh this owner's entry after a purchase; omit to use the cache"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",

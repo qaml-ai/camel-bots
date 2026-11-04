@@ -3522,7 +3522,10 @@ export interface operations {
     };
     getApiCreditsToday: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 1 to bypass the cache and refresh this owner's entry after a purchase; omit to use the cache */
+                fresh?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

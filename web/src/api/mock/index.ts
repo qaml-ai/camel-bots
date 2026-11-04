@@ -378,7 +378,7 @@ export const mockApi: Api = {
   async redeemCode(code) { await latency(); return mockRedeemCode(state, code); },
   async rewards() { await latency(); return mockRewards(state, window.location.search); },
   async credits(options) { await latency(); return mockCredits(state, window.location.search, options, mockMeResponse(state).credits?.balance); },
-  async creditsToday() { await latency(); return mockCreditsToday(state, window.location.search, mockMeResponse(state).credits?.balance); },
+  async creditsToday(_fresh?: boolean) { await latency(); return mockCreditsToday(state, window.location.search, mockMeResponse(state).credits?.balance); },
   async referrals() { await latency(); return mockReferrals(state, window.location.search); },
   async referralInvite(code) { await latency(); return mockReferralInvite(code); },
   async me() {

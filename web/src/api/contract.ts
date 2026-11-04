@@ -57,7 +57,8 @@ export interface Api {
   /** The person's credit ledger (GET /api/credits): `range` the spend's window, `before` the history's next page. */
   credits(options?: { range?: import("./types").CreditRange; before?: number }): Promise<import("./types").CreditLedger>;
   /** Today's free AI per pool, the shared balance and its forecast (GET /api/credits/today), for the rail and the menu. */
-  creditsToday(): Promise<import("./types").CreditsToday>;
+  /** `fresh`: past the server's 30-second read, right after credits arrive. */
+  creditsToday(fresh?: boolean): Promise<import("./types").CreditsToday>;
   referrals(): Promise<import("./types").Referrals>;
   referralInvite(code: string): Promise<import("./types").ReferralInvite>;
   /** null when signed out. Its `email` is /api/me's `email` and `emailSource` read as one (types.ts, meSchema). */

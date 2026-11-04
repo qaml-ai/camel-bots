@@ -317,10 +317,13 @@ person gets a DM when their positive balance will run out before free AI resets.
 cached `CreditLedger.today` view as GET `/api/credits/today`: paid spend in the last two hours, rounded back to the
 hour and clipped to UTC midnight, divided by the window's hours (at least ten minutes). Unread data sends nothing.
 
-- Candidates are checked at most every ten minutes (`credit_low_checks`, claimed before the read); known balances
-  at or below zero in `credit_holders` are skipped. `OWNER_NOTICES=off` stops the checks and delivery.
-- One attempt per person per UTC day, and no further attempt until the current balance exceeds the balance of the
-  last attempt. `credit_low_notices` records the day, balance in credits, channel, result, detail and time. It is
+- Candidates are checked at most every ten minutes (`credit_low_checks`, claimed before the read), up to 100 per
+  round, never-checked first and then oldest checked. Known balances at or below zero in `credit_holders` are
+  skipped. `OWNER_NOTICES=off` stops the checks and delivery.
+- One attempt per person per UTC day, and no further attempt until camelRun's ledger has a `grant` created after
+  the last attempt: a purchase, plan renewal, reward, referral, code or any other grant. The ledger is read only
+  when the person is low and has a previous attempt; an unread ledger waits until the next check.
+  `credit_low_notices` records the day, balance in credits, channel, result, detail and time. It is
   claimed `pending` under the user's lock before sending, with the opt-in rechecked. Attempts are not retried,
   including unreachable DMs (Discord 50007/50278).
 - DM only, with `buyRow` and the existing fallback to plain text with a store link if Discord refuses the buttons.

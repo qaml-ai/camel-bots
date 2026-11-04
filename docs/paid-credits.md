@@ -45,6 +45,8 @@ requires the same final price anywhere else we sell, so a web checkout added lat
 ## Credits, not dollars
 
 GET `/api/credits/today` supplies the shared-balance forecast for the usage rings, credits-low bar and opt-in low-credit DM (Settings > Notifications).
+It caches each owner for 30 seconds; `?fresh=1` bypasses and refreshes that cache after a purchase. If only the usage
+read fails, balance and pools remain available, with no pace, forecast or low-credit warning.
 
 People read AI as credits everywhere: the test channel's "AI today: 12 of 175 credits", a run's "AI 3 credits", what camel-builder says, the referral rewards. Only the store's prices are in dollars, and the team's dashboard. AI at raw cost reads at what the same AI takes from a balance (`creditsOfCostUsd`, src/shared/paywall.ts: raw cost x 100 x 1.75), so a free day ($1 at cost) reads as 175 credits and a credit always buys the same AI. It does not read as 100: that would make a free credit worth more than a paid one.
 

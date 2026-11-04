@@ -128,13 +128,16 @@ function Page({ bot }: { bot: Bot }) {
       </header>
       <main className="mx-auto flex w-full max-w-[860px] flex-col gap-4 px-6 pt-6 pb-16">
         <div className="flex flex-wrap items-center gap-4">
-          {ringed ? (
-            <UsageRing usage={ringed} avatar={64} gap={2} thickness={3}>
+          {/* The ring is drawn around the picture's 64px, not beside it, so nothing moves when today's usage arrives. */}
+          <div className="relative size-16 flex-none">
+            {ringed ? (
+              <UsageRing usage={ringed} avatar={64} gap={2} thickness={3} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+                <BotPicture {...faceOf(bot)} className="size-16 text-[64px]" />
+              </UsageRing>
+            ) : (
               <BotPicture {...faceOf(bot)} className="size-16 text-[64px]" />
-            </UsageRing>
-          ) : (
-            <BotPicture {...faceOf(bot)} className="size-16 text-[64px]" />
-          )}
+            )}
+          </div>
           <div className="grid min-w-60 flex-1 gap-1">
             <h2 className="text-2xl font-bold text-dc-strong">{bot.name}</h2>
             {/* Each part wraps as a whole, spaced apart rather than with "·". */}

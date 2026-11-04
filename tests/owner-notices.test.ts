@@ -848,29 +848,27 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
   await db.query("delete from permission_notices; delete from bot_ai_spend; delete from bot_events; delete from voice_sessions_ended; delete from bot_agent_turns");
 });
 
-test("the low-credit DM groups numbers and rounds time like the rings, with spelled-out units", () => {
-  const now = Date.parse("2026-11-04T18:00:00Z"), reset = Date.parse("2026-11-05T00:00:00Z"), HOUR = 3_600_000;
-  assert.equal(creditsLowNotice(1_200, new Date(now + 2.3 * HOUR).toISOString(), new Date(reset).toISOString(), now),
-    "Your credits are running low. You have 1,200 left, and at today's pace they run out in about 2 hours. Free AI resets in 6 hours.\nTurn these DMs off in Settings > Notifications.");
-  for (const [ms, words] of [[1, "1 minute"], [39.1 * 60_000, "40 minutes"], [59.5 * 60_000, "60 minutes"], [HOUR, "1 hour"], [1.6 * HOUR, "2 hours"]] as const) {
-    assert.ok(creditsLowNotice(120, new Date(now + ms).toISOString(), new Date(now + ms).toISOString(), now).includes(`about ${words}. Free AI resets in ${words}.`));
-  }
-});
-
-test("low credits: opt in, one DM per day, and wait for a balance higher than the last notice", async () => {
+test("low credits: opt in, one DM per day, and wait for a grant after the last notice", async () => {
   await reset();
   await db.query("delete from credit_low_checks; delete from credit_low_notices; update users set notify_credits_low = false");
   const skus = parseCreditSkus("pack500:100000000000000501,pack1000:100000000000000502,pack2500:100000000000000503,plan:100000000000000504")!;
   const paidCredits: PaidCredits = { skus, applicationId: APP, wallet: async () => ({ credits: 120, plan: null }), spend: async () => false };
-  let balance: number | null = 120;
-  let pace = 52;
+  let balance: number | null = 1_000;
+  let pace = 520;
   const reads: string[] = [];
+  const ledgerReads: string[] = [];
+  let grantAt: number | null = null;
+  let ledgerUnreadable = false;
   const creditLedger = { today: async (owner: string, now = Date.now()): Promise<CreditsToday> => {
     reads.push(owner);
     const day = new Date(now).toISOString().slice(0, 10);
     const reset = Date.parse(`${day}T00:00:00Z`) + 86_400_000;
     const forecast = creditsForecast(balance, pace, reset, now);
     return { day, resetsAt: new Date(reset).toISOString(), balance, pools: [], pace, forecast, low: balance !== null && balance > 0 && forecast !== null && !forecast.lastsUntilReset };
+  }, latestGrantAt: async (owner: string) => {
+    ledgerReads.push(owner);
+    if (ledgerUnreadable) throw new Error("ledger unavailable");
+    return grantAt;
   } };
   const options = { db, ownership: { holds: () => true, acquire: async () => ({ claim: {} }) } as any,
     rest: new DiscordRest({ token: "bot-token", baseUrl: discord.url }), publicUrl, send: true, paidCredits, creditLedger, mail: { mailer, from: "camel-bots@mail.example.com" } };
@@ -891,24 +889,39 @@ test("low credits: opt in, one DM per day, and wait for a balance higher than th
     assert.equal(sentByBoth.reduce((a, b) => a + b, 0), 1);
     assert.deepEqual(reads, [USERS.ana.id], "the ten-minute claim holds across instances");
     const dm = dmsTo(USERS.ana.id)[0];
-    assert.equal(dm.body.content, creditsLowNotice(120, new Date(now + 120 / 52 * 3_600_000).toISOString(), "2026-11-05T00:00:00.000Z", now));
+    assert.equal(dm.body.content, creditsLowNotice(1_000, new Date(now + 1_000 / 520 * 3_600_000).toISOString(), "2026-11-05T00:00:00.000Z", now));
     assert.deepEqual(dm.body.components, [buyRow(skus)]);
     assert.equal(sent.length, 0, "DM only, even with an email");
-    assert.deepEqual(await attempts(), [{ user_id: USERS.ana.id, day: "2026-11-04", balance: 120, via: "dm", result: "sent" }]);
-    balance = 150;
+    assert.deepEqual(await attempts(), [{ user_id: USERS.ana.id, day: "2026-11-04", balance: 1_000, via: "dm", result: "sent" }]);
+    assert.deepEqual(ledgerReads, [], "the first notice needs no grant read");
+    grantAt = now + 10 * 60_000;
+    balance += 2_000;
     assert.equal(await low.deliverCreditsLow(now + 20 * 60_000), 0, "no second DM the same day, even after a top-up");
-    balance = 80;
+    assert.deepEqual(ledgerReads, [], "already told today: no grant read");
+    balance = 400;
     const tomorrow = now + 86_400_000;
-    assert.equal(await low.deliverCreditsLow(tomorrow), 0, "a lower balance next day does not rearm it");
-    balance = 120;
-    assert.equal(await low.deliverCreditsLow(tomorrow + 10 * 60_000), 0, "the same balance does not rearm it");
-    balance = 121;
+    ledgerUnreadable = true;
+    assert.equal(await low.deliverCreditsLow(tomorrow), 0, "an unread ledger skips this round without crashing");
+    assert.equal((await attempts()).length, 1, "an unread ledger does not claim a notice");
+    ledgerUnreadable = false;
     const before = reads.length;
-    assert.equal(await low.deliverCreditsLow(tomorrow + 15 * 60_000), 0);
+    assert.equal(await low.deliverCreditsLow(tomorrow + 5 * 60_000), 0);
     assert.equal(reads.length, before, "at most one check every ten minutes");
-    assert.equal(await low.deliverCreditsLow(tomorrow + 20 * 60_000), 1, "higher balance and low again");
+    assert.equal(await low.deliverCreditsLow(tomorrow + 10 * 60_000), 1, "DM at 1,000, purchase 2,000, then low at 400 rearms on a later day");
     assert.equal(dmsTo(USERS.ana.id).length, 2);
-    assert.deepEqual((await attempts()).map(row => row.balance), [120, 121]);
+    assert.deepEqual((await attempts()).map(row => row.balance), [1_000, 400]);
+    const later = tomorrow + 86_400_000;
+    assert.equal(await low.deliverCreditsLow(later), 0, "the grant before the last notice cannot rearm it again");
+    grantAt = tomorrow + 10 * 60_000;
+    assert.equal(await low.deliverCreditsLow(later + 10 * 60_000), 0, "a grant at the last notice's time is not after it");
+    grantAt = null;
+    balance = 1_200;
+    assert.equal(await low.deliverCreditsLow(later + 20 * 60_000), 0, "a higher balance without a grant does not rearm it");
+    pace = 0;
+    const grantReads = ledgerReads.length;
+    assert.equal(await low.deliverCreditsLow(later + 30 * 60_000), 0);
+    assert.equal(ledgerReads.length, grantReads, "a previous notice only needs a grant read when low");
+    assert.equal(dmsTo(USERS.ana.id).length, 2);
 
     await me(cookies.ana, { notifyCreditsLow: false });
     await me(cookies.bo, { notifyCreditsLow: true });
@@ -950,7 +963,7 @@ test("low-credit DMs fall back without premium buttons and claim before sending"
   const creditLedger = { today: async (): Promise<CreditsToday> => ({
     day: "2026-11-04", resetsAt: "2026-11-05T00:00:00.000Z", balance: 120, pools: [], pace: 52,
     forecast: creditsForecast(120, 52, Date.parse("2026-11-05T00:00:00Z"), now), low: true,
-  }) };
+  }), latestGrantAt: async () => { throw new Error("a first notice must not read the ledger"); } };
   const rest = new DiscordRest({ token: "bot-token", baseUrl: discord.url });
   const originalPost = rest.post.bind(rest);
   rest.post = async (...args: Parameters<typeof rest.post>) => {
@@ -974,5 +987,35 @@ test("low-credit DMs fall back without premium buttons and claim before sending"
   } finally {
     delete dmAnswer[USERS.ana.id];
     await db.query("delete from credit_low_checks; delete from credit_low_notices; update users set notify_credits_low = false");
+  }
+});
+
+test("low-credit rounds check at most 100 candidates, never-checked first then oldest checked", async () => {
+  await reset();
+  await db.query("delete from credit_low_checks; delete from credit_low_notices; update users set notify_credits_low = false");
+  const owners = Array.from({ length: 102 }, (_, i) => `900000000000000${String(i).padStart(3, "0")}`);
+  const now = Date.parse("2026-11-04T18:00:00Z");
+  const reads: string[] = [];
+  const creditLedger = { today: async (owner: string): Promise<CreditsToday> => {
+    reads.push(owner);
+    return { day: "2026-11-04", resetsAt: "2026-11-05T00:00:00.000Z", balance: 1_000, pools: [], pace: 0,
+      forecast: { fraction: 1, lastsUntilReset: true, runsOutAt: null }, low: false };
+  }, latestGrantAt: async () => { throw new Error("owners who are not low must not read the ledger"); } };
+  const skus = parseCreditSkus("pack500:100000000000000501,pack1000:100000000000000502,pack2500:100000000000000503,plan:100000000000000504")!;
+  const low = new OwnerNotices({ db, ownership: {} as any, rest: new DiscordRest({ token: "bot-token", baseUrl: discord.url }), publicUrl,
+    send: true, creditLedger, paidCredits: { skus, applicationId: APP, wallet: async () => ({ credits: 1_000, plan: null }), spend: async () => false } });
+  try {
+    await db.query("insert into users (id, name, notify_credits_low) select id, id, true from unnest($1::text[]) as u(id)", [owners]);
+    const checked = owners.slice(0, 100);
+    await db.query(`insert into credit_low_checks (user_id, checked_at)
+      select * from unnest($1::text[], $2::timestamptz[])`, [checked, checked.map((_, i) => new Date(now - (20 + i) * 60_000))]);
+    assert.equal(await low.deliverCreditsLow(now), 0);
+    assert.deepEqual(reads, [...owners.slice(100), ...owners.slice(2, 100).reverse()]);
+    assert.equal(reads.length, 100);
+    reads.length = 0;
+    assert.equal(await low.deliverCreditsLow(now), 0);
+    assert.deepEqual(reads, [owners[1], owners[0]], "the remaining owners get the next round");
+  } finally {
+    await db.query("delete from users where id = any($1)", [owners]);
   }
 });

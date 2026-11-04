@@ -55,7 +55,7 @@ export const realApi: Api = {
     const query = new URLSearchParams({ ...(options.range ? { range: options.range } : {}), ...(options.before ? { before: String(options.before) } : {}) }).toString();
     return json(creditLedgerSchema, "GET", `/api/credits${query ? `?${query}` : ""}`);
   },
-  creditsToday: () => json(creditsTodaySchema, "GET", "/api/credits/today"),
+  creditsToday: (fresh = false) => json(creditsTodaySchema, "GET", fresh ? "/api/credits/today?fresh=1" : "/api/credits/today"),
   referrals: () => json(referralsSchema, "GET", "/api/referrals"),
   referralInvite: (code) => json(referralInviteSchema, "GET", `/api/referrals/invite/${enc(code)}`),
   async me() {

@@ -10,7 +10,7 @@ test("time left: minutes under an hour (rounded up, at least 1), else hours (rou
   const now = Date.parse("2026-11-03T19:00:00Z");
   expect(resetsIn("2026-11-04T00:00:00.000Z", now)).toBe("5h");
   expect(resetsIn("2026-11-04T00:00:00.000Z", Date.parse("2026-11-03T23:18:20Z"))).toBe("42m");
-  expect([timeLeft(59 * 60_000 + 1), timeLeft(60 * 60_000), timeLeft(89 * 60_000), timeLeft(90 * 60_000), timeLeft(0), timeLeft(-5_000)]).toEqual(["60m", "1h", "1h", "2h", "1m", "1m"]);
+  expect([timeLeft(59 * 60_000), timeLeft(59 * 60_000 + 1), timeLeft(60 * 60_000), timeLeft(89 * 60_000), timeLeft(90 * 60_000), timeLeft(0), timeLeft(-5_000)]).toEqual(["59m", "1h", "1h", "1h", "2h", "1m", "1m"]);
   expect(timeLeft(23.4 * 3_600_000)).toBe("23h");
 });
 
