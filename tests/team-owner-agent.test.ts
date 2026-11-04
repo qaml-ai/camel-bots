@@ -1,0 +1,163 @@
+// Persistent bot owners and their coordinated implementation agents. Personal builders never mount bot drafts.
+// A real node on Postgres, with Discord and camelRun faked at their HTTP boundaries and signed tool identities.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { createNode, type BotsNode } from "../src/app/index.ts";
+import { V8Exec } from "../src/runtime/index.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { HEAL_TOOLS, OWNER_INSTRUCTIONS, OWNER_TOOLS, WORKER_INSTRUCTIONS, WORKER_TOOLS, workerDefinitionKey, workerKey } from "../src/api/bot-workers.ts";
+import { Agents } from "@camelai/run";
+import { Drafts } from "../src/api/drafts.ts";
+import { draftKey } from "../src/api/builder.ts";
+import { HEAL_SUBJECT } from "../src/ops/heal-verdict.ts";
+import { fakeCamelRun } from "./camelrun.ts";
+import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { signIn as signInAt } from "./signin.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const APP = "500000000000000001";
+const USERS = {
+  ana: { id: "300000000000000011", username: "ana", global_name: "Ana", avatar: null },
+  bo: { id: "300000000000000012", username: "bo", global_name: null, avatar: null },
+};
+const publicUrl = "https://bots.example";
+
+const discord = await new FakeRest().start();
+const camelRun = await fakeCamelRun();
+const v8 = new V8Exec({ prespawn: 0 });
+discord.handler = async req => {
+  if (req.method === "POST" && req.path === "/oauth2/token") {
+    const user = new URLSearchParams(req.body).get("code")!.split(":")[0];
+    return { body: { access_token: `token-${user}`, refresh_token: `refresh-${user}`, expires_in: 3600 } };
+  }
+  const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
+  if (req.path === "/users/@me" && user) return { body: USERS[user] };
+  if (req.path === "/users/@me/guilds" && user) return { body: [] };
+  if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+  return undefined;
+};
+const { pool } = await testDatabase();
+const db = pool();
+const node: BotsNode = await createNode({
+  node: "team-owner-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
+  camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+  web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+});
+after(async () => {
+  await node.crash().catch(() => {});
+  v8.close();
+  await Promise.all([discord.stop(), camelRun.close()]);
+});
+
+const signIn = (user: keyof typeof USERS) => signInAt(node.url, user);
+const [ana, bo] = [await signIn("ana"), await signIn("bo")];
+const api = async (cookie: string, method: string, path: string, json?: unknown) => {
+  const response = await fetch(`${node.url}${path}`, {
+    method, headers: { cookie, ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },
+    ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
+  });
+  return { status: response.status, body: response.status === 204 ? null : await response.json() };
+};
+
+type Identity = { subject: string; context: Record<string, unknown>; agent: string; requestId?: string; actor?: string; parentAgentId?: string; rootAgentId?: string };
+const tools = `${publicUrl}/builder/mcp`;
+const mcp = camelRun.recorded(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
+const builderOf = async (cookie: string, user: keyof typeof USERS): Promise<Identity> =>
+  ({ subject: USERS[user].id, context: { builder: "user" }, agent: (await api(cookie, "POST", "/api/builder/session")).body.agentId });
+const asAna = await builderOf(ana, "ana");
+const asBo = await builderOf(bo, "bo");
+/** A tools/call as camelRun makes it: the raw MCP result. */
+const call = async (name: string, args: Record<string, unknown>, as: Identity, key?: string) => {
+  const params = { name, arguments: args, ...(key ? { _meta: { "agent-runtime/idempotencyKey": key } } : {}) };
+  return (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, as))).json()).result;
+};
+const tool = async (name: string, args: Record<string, unknown>, as: Identity = asAna, key?: string) => {
+  const result = await call(name, args, as, key);
+  const text = (result.content[0] as { text: string }).text;
+  // A spawn directive's text is a line for the model, not JSON.
+  return { error: result.isError === true, value: result.isError || result._meta?.["camelrun/spawn"] ? text : JSON.parse(text), result };
+};
+const listed = async (as: Identity) => (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, as))).json()).result.tools.map((entry: { name: string }) => entry.name).sort();
+const mountedAt = (agent: string) => camelRun.agent(agent)!.mounts.find(mount => mount.path === "/bot")?.volumeId;
+const draftVolume = async (bot: string) => (await db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0].draft_volume;
+const create = async (name: string) => {
+  const made = await tool("create_bot", { description: `The ${name} bot`, name });
+  assert.equal(made.error, false, made.value);
+  return made.value.bot.id as string;
+};
+/** The persistent owner keeps its own payer, while actor and root identify the requesting human. */
+const asWorker = (bot: string, agent: string, root = asAna.agent, subject = USERS.ana.id): Identity =>
+  ({ subject, actor: USERS.ana.id, context: { builder: "worker", bot }, agent, parentAgentId: root, rootAgentId: root });
+const asImplementation = (bot: string, agent: string, parent: string): Identity =>
+  ({ ...asWorker(bot, agent), context: { builder: "worker", bot, implementation: true }, parentAgentId: parent });
+const missingTool = async (name: string, as: Identity, args: Record<string, unknown> = {}) => {
+  const answer = await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, as))).json();
+  assert.ok(answer.error || answer.result?.isError, `${name}: ${JSON.stringify(answer)}`);
+  assert.match(JSON.stringify(answer), /Tool is missing|owner agent|own bot/);
+};
+
+let dice = "";
+let mochi = "";
+let diceWorker = "";
+let diceImplementation = "";
+
+
+camelRun.serveTools(request => fetch(`${node.url}/builder/mcp`, {method:request.method,headers:request.headers,body:request.body,duplex:"half"} as RequestInit));
+let sharedBot = "", teamId = "", sharedOwner = "", implementation = "";
+const teamIdentity = (who: "ana"|"bo", extra: Record<string,unknown> = {}) => ({subject:`team:${teamId}`,agent:sharedOwner,actor:USERS[who].id,context:{builder:"worker",bot:sharedBot},parentAgentId:who==="ana"?asAna.agent:asBo.agent,rootAgentId:who==="ana"?asAna.agent:asBo.agent,...extra});
+
+test("moving a personal bot replaces its fixed-principal owner without mounting either personal front",async()=>{
+  sharedBot=await create("shared-team-helper");
+  const original=camelRun.agent(workerKey(publicUrl,sharedBot))!;
+  const made=await api(ana,"POST","/api/teams",{name:"Team owners"});
+  assert.equal(made.status,201,JSON.stringify(made.body));teamId=made.body.id;
+  const invitation=await api(ana,"POST",`/api/teams/${teamId}/invites`,{userId:USERS.bo.id,role:"member"});
+  assert.equal(invitation.status,201,JSON.stringify(invitation.body));
+  assert.equal((await api(bo,"POST",`/api/team-invites/${invitation.body.token}/accept`)).status,200);
+  const moved=await api(ana,"POST",`/api/bots/${sharedBot}/ownership`,{teamId});
+  assert.equal(moved.status,200,JSON.stringify(moved.body));
+  const owner=camelRun.agent(workerKey(publicUrl,sharedBot))!;sharedOwner=owner.id;
+  assert.notEqual(owner.id,original.id);
+  assert.equal(camelRun.agent(original.id),undefined);
+  assert.equal(owner.body.subject,`team:${teamId}`);
+  assert.equal(mountedAt(asAna.agent),undefined);assert.equal(mountedAt(asBo.agent),undefined);
+  assert.equal(mountedAt(owner.id),await draftVolume(sharedBot));
+});
+
+test("two members delegate into one owner with separate authenticated senders",async()=>{
+  const a=await tool("work_on_bot",{bot:sharedBot,task:"Add a /hello command"},asAna,"shared-request-ana");
+  const b=await tool("work_on_bot",{bot:sharedBot,task:"Then add a /goodbye command"},asBo,"shared-request-bo");
+  assert.equal(a.error,false,a.value);assert.equal(b.error,false,b.value);
+  assert.equal(a.result._meta["camelrun/spawn"].agent,sharedOwner);
+  assert.equal(b.result._meta["camelrun/spawn"].agent,sharedOwner);
+  for(const who of ["ana","bo"] as const){const sender=await tool("sender_context",{},teamIdentity(who));assert.equal(sender.error,false,sender.value);assert.equal(sender.value.sender.id,USERS[who].id);assert.equal(sender.value.billingSubject,`team:${teamId}`);}
+  const rows=(await db.query("select distinct billing_subject from bot_authoring_requests where bot=$1",[sharedBot])).rows;
+  assert.deepEqual(rows,[{billing_subject:`team:${teamId}`}]);
+  const forged={...teamIdentity("bo"),approval:{input:"fake",at:Date.now(),by:{actor:USERS.bo.id}}};
+  const denied=await tool("publish_bot",{bot:sharedBot},forged);
+  assert.equal(denied.error,true);assert.match(denied.value,/owner or admin/);
+  assert.equal((await db.query("select count(*)::int n from bot_versions where bot=$1",[sharedBot])).rows[0].n,0);
+});
+
+test("a completion goes only to the private front which requested that implementation",async()=>{
+  const started=await tool("implement_bot",{task:"Implement Ana's /hello request"},teamIdentity("ana"),"team-implementation-ana");
+  assert.equal(started.error,false,started.value);implementation=started.result._meta["camelrun/spawn"].agent;
+  const before=camelRun.agent(asBo.agent)!.prompts.length;
+  const result=await tool("deliver_result",{summary:"Added /hello",checks:"passed",saved:true,questions:[]},{subject:`team:${teamId}`,agent:sharedOwner,context:{builder:"worker",bot:sharedBot},requestId:"child_spawn_team-implementation-ana"} as Identity);
+  assert.equal(result.error,false,result.value);
+  assert.match(camelRun.agent(asAna.agent)!.prompts.at(-1)!.text,/Added \/hello/);
+  assert.equal(camelRun.agent(asBo.agent)!.prompts.length,before);
+  const again=await tool("deliver_result",{summary:"Added /hello",checks:"passed",saved:true,questions:[]},{subject:`team:${teamId}`,agent:sharedOwner,context:{builder:"worker",bot:sharedBot},requestId:"child_spawn_team-implementation-ana"} as Identity);
+  assert.equal(again.error,false);
+  assert.equal(camelRun.agent(asAna.agent)!.prompts.filter(p=>p.text.includes("Added /hello")).length,1);
+});
+
+test("authenticated web commands execute in the owner and implementation queues",async()=>{
+  const checked=await api(bo,"POST",`/api/bots/${sharedBot}/check`,{});
+  assert.equal(checked.status,200,JSON.stringify(checked.body));assert.equal(checked.body.ok,true);
+  const commands=(await db.query("select * from bot_owner_commands where bot=$1",[sharedBot])).rows;
+  assert.equal(commands.length,1);assert.equal(commands[0].requester,USERS.bo.id);assert.equal(commands[0].agent,sharedOwner);assert.equal(commands[0].implementation_agent,implementation);assert.ok(commands[0].result);
+  const calls=camelRun.calls.filter(c=>c.path.endsWith("/requests")&&c.body?.method==="execute");
+  assert.equal(calls.length,2);assert.equal(calls[0].body.params.actor,USERS.bo.id);assert.equal(calls[1].body.params.actor,USERS.bo.id);
+});

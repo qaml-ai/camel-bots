@@ -92,7 +92,7 @@ export class BuilderHealer {
   }
 
   async reconcile(): Promise<void> {
-    const { rows } = await this.db.query(`select a.*, b.owner from heal_attempts a join app_bots b using (bot)
+    const { rows } = await this.db.query(`select a.*, coalesce(b.owner,(select user_id from team_members where team_id=b.team_id and role='owner' order by created_at,user_id limit 1)) as owner from heal_attempts a join app_bots b using (bot)
       where a.mode = 'on' and (a.state = 'prompted' or (a.state = 'published' and a.finished_at is null)) order by a.id`);
     for (const a of rows) {
       try { await this.follow(a); }

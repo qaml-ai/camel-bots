@@ -20,6 +20,7 @@ import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
 import { BotWorkers, HEAL_TOOLS, OWNER_TOOLS, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
+import { withBotOwnerLock } from "../app/bot-owner-lock.ts";
 import { botPrincipal, requireBotAccess, botVisibleSql, type BotAction } from "../app/teams.ts";
 import { failureGroups } from "../ops/heal.ts";
 import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/heal-builder.ts";
@@ -991,7 +992,7 @@ export class Builder {
           exists (select 1 from builder_dm_turns where owner = $2 and state = 'running') as running
         from app_bots b join bot_releases r using (bot)
         join bot_versions v on v.bot = r.bot and v.version = r.version left join bot_workers w on w.bot = b.bot
-        where b.bot = $1 and b.owner = $2`, [bot, owner, version]);
+        where b.bot = $1 and (b.owner = $2 or exists (select 1 from team_members where team_id=b.team_id and user_id=$2 and role='owner'))`, [bot, owner, version]);
       return live && live.version === version && live.saved_is_live && !live.active && !live.attempted && !live.running;
     };
     if (!await idle(db)) return null;
@@ -1957,15 +1958,21 @@ export class Builder {
     return Object.fromEntries(Object.entries(tools).map(([name, definition]) => [name, { ...definition, execute: async (args: any, context: ToolContext) => {
       if (name !== "apply_owner_command" && context.identity?.context?.builder === "worker" && context.identity.context.heal !== true) {
         const caller = await this.actor(context.identity);
-        await requireBotAccess(this.config.db,caller.owner,caller.bot!,actionFor(name));
+        const access=await requireBotAccess(this.config.db,caller.owner,caller.bot!,actionFor(name));
         if (["list_installs","enable_message_content","update_app_profile","set_app_pictures"].includes(name)) args={...args,bot:caller.bot};
         if (args?.app !== undefined && name !== "switch_app") {
           const app=(await this.config.db.query("select app from discord_bots where bot=$1",[caller.bot])).rows[0]?.app;
           if(args.app!==app) throw new Error("This owner agent cannot access another bot's Discord app");
         }
         if (args?.bot && (await this.botFor(caller.owner,String(args.bot))).id !== caller.bot) throw new Error("This agent can work on its own bot only");
-        if (actionFor(name) !== "read") await this.config.db.query(`insert into team_audit(id,team_id,bot,actor,action,detail)
-          select $5,team_id,bot,$2,$3,$4::jsonb from app_bots where bot=$1 and team_id is not null`,[caller.bot,caller.owner,`bot.${name}`,JSON.stringify({agent:caller.agent,request:context.identity.requestId,subject:context.identity.subject}),randomBytes(16).toString("hex")]);
+        const before=(await this.config.db.query("select team_id,saved_snapshot,saved_hash from app_bots where bot=$1",[caller.bot])).rows[0];
+        const result=await definition.execute(args,context);
+        if (actionFor(name) !== "read" && before?.team_id) {
+          const after=(await this.config.db.query("select saved_snapshot,saved_hash from app_bots where bot=$1",[caller.bot])).rows[0];
+          await this.config.db.query(`insert into team_audit(id,team_id,bot,actor,action,detail) values($1,$2,$3,$4,$5,$6::jsonb)`,
+            [randomBytes(16).toString("hex"),before.team_id,caller.bot,caller.owner,`bot.${name}`,JSON.stringify({agent:caller.agent,request:context.identity.requestId,subject:context.identity.subject,permission:access.role,sourceSnapshot:after?.saved_snapshot??before.saved_snapshot,sourceHash:after?.saved_hash??before.saved_hash})]);
+        }
+        return result;
       }
       if (context.identity?.context?.builder === "user" && args?.bot && !["open_bot","work_on_bot","create_bot","report_issue"].includes(name)) throw new Error("Send bot work through work_on_bot; the personal builder has no bot mutation tools");
       return definition.execute(args,context);
@@ -2131,6 +2138,10 @@ export class Builder {
 
   /** Provision and migrate without ever mounting a bot in a personal builder. */
   async ensureBotOwner(bot: string): Promise<string> {
+    return withBotOwnerLock(this.config.db,bot,()=>this.ensureBotOwnerLocked(bot));
+  }
+
+  private async ensureBotOwnerLocked(bot: string): Promise<string> {
     const principal = await botPrincipal(this.config.db, bot);
     if (principal.isTeam) await this.config.credits?.applyTeamAllowances(principal.subject);
     const draft = await this.drafts.volume(bot);
@@ -2157,12 +2168,14 @@ export class Builder {
   /** Queue an authenticated HTTP operation at the owner, then its single implementation child. */
   async ownerCommand(user: string, bot: string, action: "check" | "rollback" | "reset-preview" | "release", payload: Record<string, unknown> = {}): Promise<any> {
     await requireBotAccess(this.config.db,user,bot,action === "release" || action === "rollback" ? "deploy" : "edit");
-    const agent=await this.ensureBotOwner(bot);
+    return withBotOwnerLock(this.config.db,bot,async()=>{
+    const agent=await this.ensureBotOwnerLocked(bot);
     const id=`owner_${randomBytes(16).toString("hex")}`;
     const saved=(await this.config.db.query("select saved_hash from app_bots where bot=$1",[bot])).rows[0]?.saved_hash;
     await this.config.db.query("insert into bot_owner_commands(id,bot,requester,agent,action,payload) values($1,$2,$3,$4,$5,$6::jsonb)",[id,bot,user,agent,action,JSON.stringify({...payload, expectedSavedHash:saved})]);
     await this.executeOwnerCommand(agent,id,user);
     return (await this.config.db.query("select result from bot_owner_commands where id=$1",[id])).rows[0]?.result;
+    });
   }
 
   private async executeOwnerCommand(agent: string, id: string, user: string, implementation=false) {
@@ -2244,14 +2257,16 @@ export class Builder {
     const task = args.task.trim();
     if (!task || PLACEHOLDER_TASK.test(task)) throw new Error("task: give the person's complete request, not a placeholder");
     const found = await this.botFor(caller.owner, args.bot);
+    return withBotOwnerLock(this.config.db,found.id,async()=>{
     const principal = await requireBotAccess(this.config.db,caller.owner,found.id,"spend");
-    const worker = await this.ensureBotOwner(found.id);
+    const worker = await this.ensureBotOwnerLocked(found.id);
     const key = `${caller.agent}:${context.idempotencyKey}`;
     await this.config.db.query(`insert into bot_authoring_requests(id,bot,requester,parent_agent,billing_subject,task)
       values($1,$2,$3,$4,$5,$6) on conflict(id) do nothing`,[key,found.id,caller.owner,caller.agent,principal.subject,task]);
     const busy = await this.workers.busy(worker);
     await this.config.db.query("update bot_workers set requester=case when $4 then requester else $2 end,call_key=$3,started_at=now() where bot=$1",[found.id,caller.owner,key,busy]);
     return spawnAgent({ agent: worker, task: `Your bot: ${found.name} (pass bot: "${found.id}").\n\n${task}`, name: workerName(found.name), output: WORKER_OUTPUT });
+    });
   }
 
   /**
@@ -2847,7 +2862,7 @@ export class Builder {
       implement_bot: tool({
         description: "Delegate this bot's implementation, checks, previews and saving to its coordinated implementation agent; completion returns as a notification.",
         input: schema.Object({ task: schema.String() }),
-        execute: async (args,context) => { const caller = await this.actor(context.identity); if(context.identity?.context.implementation) throw new Error("Implementation agents cannot delegate further"); const principal=await requireBotAccess(db,caller.owner,caller.bot!,"spend"); const draft=await this.drafts.volume(caller.bot!); const agent=await this.workers.implementer(caller.bot!,principal.subject,draft); const front=(await db.query("select agent from builder_agents where owner=$1",[caller.owner])).rows[0]?.agent; if(!front) throw new Error("The requesting builder no longer exists"); await db.query("insert into bot_implementation_requests(request_id,bot,requester,front_agent,implementation_agent) values($1,$2,$3,$4,$5) on conflict(request_id) do nothing",[`spawn_${context.idempotencyKey}`,caller.bot,caller.owner,front,agent]); return spawnAgent({agent,task:args.task,name:"implementation",output:WORKER_OUTPUT}); },
+        execute: async (args,context) => withBotOwnerLock(db,String(context.identity?.context.bot ?? ""),async()=>{ const caller = await this.actor(context.identity); if(context.identity?.context.implementation) throw new Error("Implementation agents cannot delegate further"); const principal=await requireBotAccess(db,caller.owner,caller.bot!,"spend"); const draft=await this.drafts.volume(caller.bot!); const agent=await this.workers.implementer(caller.bot!,principal.subject,draft); const front=(await db.query("select agent from builder_agents where owner=$1",[caller.owner])).rows[0]?.agent ?? await this.ensureAgent(caller.owner); await db.query("insert into bot_implementation_requests(request_id,bot,requester,front_agent,implementation_agent) values($1,$2,$3,$4,$5) on conflict(request_id) do nothing",[`spawn_${context.idempotencyKey}`,caller.bot,caller.owner,front,agent]); return spawnAgent({agent,task:args.task,name:"implementation",output:WORKER_OUTPUT}); }),
       }),
       deliver_result: tool({
         description: "Send this implementation completion to the private builder that requested it; never choose a recipient.",
@@ -3103,7 +3118,7 @@ export class Builder {
           const { owner } = actor;
           const found = await this.actorBot(actor, args.bot);
           const limit = Math.max(1, Math.min(TRANSCRIPT_LIMIT, Math.floor(args.limit ?? 20)));
-          const [{ lines, more }, schedules] = await Promise.all([bots.runs.transcript(found.id, limit, args.before), bots.previewSchedules(owner, found.id)]);
+          const [{ lines, more }, schedules] = await Promise.all([bots.runs.transcript(found.id, limit, args.before, owner), bots.previewSchedules(owner, found.id)]);
           return {
             bot: found, runs: lines.length ? lines.join("\n") : "(nothing run in its test channel yet)", ...(more ? { more: "older runs: pass before" } : {}),
             ...(schedules.length ? { schedules: schedules.map(entry => ({ name: entry.name, kind: entry.kind, ...(entry.every !== undefined ? { every: entry.every } : {}), next: new Date(entry.nextAt).toISOString(), ...(entry.auto ? { goesOffByItself: true } : {}) })) } : {}),

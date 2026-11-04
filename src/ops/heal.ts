@@ -220,7 +220,7 @@ export async function healCandidates(db: Db, seconds: number, team: string[] = [
   }
   const bots = [...new Set([...merged.values()].map(entry => entry.bot))];
   const { rows: facts } = await db.query(`
-    select x.bot, d.name, b.bot is not null as exists, b.owner, u.name as owner_name, coalesce(b.paused, false) as paused,
+    select x.bot, d.name, b.bot is not null as exists, coalesce(b.owner, team_owner.user_id) as owner, u.name as owner_name, coalesce(b.paused, false) as paused,
       coalesce(${TEAM_SQL("b.owner")}, false) as team, r.version as live_version, i.risk_reasons,
       m.tripped_at as breaker_at,
       exists (select 1 from ops_events o where o.kind = 'builder_turn_error' and o.subject = b.owner and (o.detail->>'refusal')::boolean) as refusals,
@@ -229,7 +229,9 @@ export async function healCandidates(db: Db, seconds: number, team: string[] = [
         (select max(v.created_at) from bot_versions v where v.bot = x.bot),
         (select max(s.at) from builder_sends s where s.owner = b.owner)) as touched_at
     from unnest($2::text[]) as x(bot)
-    left join app_bots b on b.bot = x.bot left join discord_bots d on d.bot = x.bot left join users u on u.id = b.owner
+    left join app_bots b on b.bot = x.bot left join discord_bots d on d.bot = x.bot
+    left join lateral (select user_id from team_members where team_id=b.team_id and role='owner' order by created_at,user_id limit 1) team_owner on true
+    left join users u on u.id = coalesce(b.owner,team_owner.user_id)
     left join bot_releases r on r.bot = x.bot left join bot_insights i on i.bot = x.bot
     left join moderation_breakers m on m.bot = x.bot left join bot_workers w on w.bot = x.bot`, [team, bots]);
   const factOf = new Map(facts.map(row => [row.bot as string, row]));
