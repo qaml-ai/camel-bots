@@ -20,6 +20,26 @@ create table team_members (
 );
 create index team_members_user on team_members(user_id,team_id);
 
+-- Deferred so creating a team and its first owner is one transaction. It also protects user deletion.
+create function team_has_owner() returns trigger language plpgsql as $$
+declare checked_team text;
+begin
+  if tg_table_name = 'teams' then checked_team := new.id;
+  elsif tg_op = 'DELETE' then checked_team := old.team_id;
+  else checked_team := new.team_id;
+  end if;
+  if exists(select 1 from teams where id=checked_team)
+    and not exists(select 1 from team_members where team_id=checked_team and role='owner') then
+    raise exception 'A team needs at least one owner' using errcode='23514';
+  end if;
+  return null;
+end;
+$$;
+create constraint trigger team_has_owner after insert on teams deferrable initially deferred
+  for each row execute function team_has_owner();
+create constraint trigger team_members_keep_owner after insert or update or delete on team_members deferrable initially deferred
+  for each row execute function team_has_owner();
+
 create table team_invites (
   id text primary key,
   team_id text not null references teams(id) on delete cascade,

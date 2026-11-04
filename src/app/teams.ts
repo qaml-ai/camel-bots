@@ -134,9 +134,11 @@ export class Teams {
       const found = (await sql.query<{ team_id: string }>("select team_id from team_invites where token_hash=$1", [hash(token)])).rows[0];
       if (!found) throw notFound("This invitation expired or was already used");
       await this.lock(sql, found.team_id);
-      const invite = (await sql.query<{ id: string; user_id: string | null; role: TeamRole }>(`select id,user_id,role from team_invites where token_hash=$1
+      const invite = (await sql.query<{ id: string; user_id: string | null; role: TeamRole; created_by: string }>(`select id,user_id,role,created_by from team_invites where token_hash=$1
         and accepted_at is null and revoked_at is null and expires_at>now() for update`, [hash(token)])).rows[0];
       if (!invite) throw notFound("This invitation expired or was already used");
+      const inviter = (await sql.query<{ role: TeamRole }>("select role from team_members where team_id=$1 and user_id=$2", [found.team_id, invite.created_by])).rows[0];
+      if (!inviter || inviter.role === "member") throw notFound("This invitation is no longer active");
       if (invite.user_id && invite.user_id !== user) throw forbidden("This invitation is for a different Discord account");
       // Accepting another invitation never downgrades or promotes an existing member.
       await sql.query("insert into team_members(team_id,user_id,role) values($1,$2,$3) on conflict do nothing", [found.team_id, user, invite.role]);
@@ -178,6 +180,8 @@ export class Teams {
         await sql.query("delete from team_bot_members where user_id=$2 and bot in (select bot from app_bots where team_id=$1)", [id, member]);
         await sql.query("delete from team_members where team_id=$1 and user_id=$2", [id, member]);
       }
+      if (role === null || role === "member") await sql.query(`update team_invites set revoked_at=now()
+        where team_id=$1 and (created_by=$2 or ($3 and user_id=$2)) and accepted_at is null and revoked_at is null`, [id, member, role === null]);
       await sql.query("update teams set policy_epoch=policy_epoch+1,updated_at=now() where id=$1", [id]);
       await this.record(sql, id, null, user, role ? "member.role_changed" : "member.removed", { member, previousRole: target.role, role });
     });
