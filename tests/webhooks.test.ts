@@ -4,6 +4,16 @@ import { Webhooks, webhookEvent } from "../src/app/webhooks.ts";
 import { HmacCalls, safeEqual } from "../src/runtime/webhook-crypto.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
+/**
+ * Webhook rate limits count per calendar minute of the database's clock (`date_trunc('minute', now())`), so a burst that
+ * crosses into the next minute starts its count again and a request meant to be refused gets through. Start bursts with
+ * at least `seconds` left in the minute.
+ */
+async function roomInMinute(db: { query: (sql: string) => Promise<{ rows: { left: number }[] }> }, seconds = 10) {
+  const { rows: [row] } = await db.query("select 60 - extract(second from clock_timestamp())::float8 as left");
+  if (row.left < seconds) await new Promise(resolve => setTimeout(resolve, row.left * 1000 + 100));
+}
+
 test("webhooks preserve bytes and strip hop-by-hop and credential headers", async () => {
   const bytes = new Uint8Array([0, 255, 13, 10]);
   const event = await webhookEvent("b", "github", new Request("https://local/hooks/b/github/token?a=1&a=2", {
@@ -49,6 +59,7 @@ test("hooks are scoped, rotate, survive sync, enforce live state and shared limi
   const delivered: unknown[] = [];
   const accept = async (_key: string, events: unknown[]) => { return () => { delivered.push(...events); }; };
   const post = (url: string) => hooks.receive(new Request(url, { method: "POST", body: "{}" }), accept);
+  await roomInMinute(db); // the 30 a minute below all count in one minute
   assert.equal((await post(created.url)).status, 202);
   assert.equal(delivered.length, 1);
   const rotated = await hooks.rotate("b", "github");
@@ -97,6 +108,7 @@ test("concurrent hook requests share bot limits across service instances", async
   const urls: string[] = [];
   for (let i = 0; i < 10; i++) urls.push((await hooks.create("b", `hook${i}`)).url);
   await assert.rejects(hooks.create("b", "overflow"), /limit/);
+  await roomInMinute(db); // 60 a minute for the bot: the 70 below must land in one minute
   const statuses = await Promise.all(Array.from({ length: 70 }, (_, i) => (i % 2 ? hooks : other).receive(
     new Request(urls[i % 10], { method: "POST", body: "{}" }), async () => () => {},
   ).then(r => r.status)));
