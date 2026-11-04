@@ -888,6 +888,8 @@ export interface BotHost {
   secrets?: {
     names(): Promise<string[]>;
     values(names: readonly string[]): Promise<Record<string, string>>;
+    /** Recheck permission before using a secret already opened during this event. */
+    authorize?(): Promise<void>;
   };
 }
 

@@ -212,6 +212,7 @@ test("only team owners and admins can use deployed secrets in previews, includin
   const volume = (await db.query("select draft_volume from app_bots where bot=$1", [id])).rows[0].draft_volume;
   const trySource = async (person: keyof typeof people, body: string) => {
     const source = `export const manifest = { commands: [{ name: "try", description: "Try" }] }; export default { async command(event, ctx) { ${body} } };`;
+    camelRun.volumes.get(volume)!.seq++;
     await db.query("update app_bots set saved_snapshot=$2 where bot=$1", [id, camelRun.snapshot(volume, { "bot.ts": source })]);
     const result = await call(person, "POST", `/api/bots/${id}/preview`, { kind: "command", command: "try" });
     assert.equal(result.status, 200, JSON.stringify(result.body));
@@ -222,7 +223,7 @@ test("only team owners and admins can use deployed secrets in previews, includin
   assert.equal((await trySource("bo", `await ctx.reply("a preview without keys");`)).outcome.ok, true);
   for (const body of [usesKey, usesHostKey]) {
     const denied = await trySource("bo", body);
-    assert.equal(denied.outcome.ok, false);
+    assert.equal(denied.outcome.ok, false, JSON.stringify({ body, denied }));
     assert.match(denied.outcome.error, /Only a team owner or admin can use bot secrets in previews/);
     assert.deepEqual(denied.actions, []);
   }

@@ -88,6 +88,7 @@ export class EventSecrets {
       if (basic) this.#found(basic.decoded, wanted);
     }
     if (!wanted.size) return request;
+    await this.#host.authorize?.();
     const missing = [...wanted].filter(name => !this.#values.has(name));
     if (missing.length) {
       const opened = await this.#host.values(missing);
@@ -113,6 +114,7 @@ export class EventSecrets {
       if (HAS_STAND_IN.test(text)) throw new Error("A secret's stand-in is a key only on its own: pass ctx.secrets.NAME as the key, nothing added");
       return text;
     }
+    await this.#host.authorize?.();
     if (!this.#values.has(name)) {
       const opened = await this.#host.values([name]);
       if (opened[name] === undefined) throw new Error(`The secret ${name} isn't set any more: its owner removed it on the bot's page`);

@@ -1006,6 +1006,7 @@ export class Dispatcher {
       feeds: this.feeds.host(bot, true),
       fetch: (url, init) => outbound.fetch(bot, url, init),
       ...(secrets ? { secrets: {
+        authorize: authorizeSecrets,
         names: async () => { await authorizeSecrets(); return secrets.names(bot); },
         values: async (names: readonly string[]) => { await authorizeSecrets(); return secrets.values(bot, names); },
       } } : {}),
