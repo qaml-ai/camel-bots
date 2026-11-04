@@ -24,6 +24,8 @@ test("manifest configuration validates defaults, choices, dependencies and trans
     { tone: { ...schema.tone, choices: [{ label: "A", value: "warm" }, { label: "B", value: "warm" }] } },
     { enabled: { ...schema.enabled, showIf: { key: "enabled", equals: true } } },
     { enabled: { ...schema.enabled, showIf: { key: "missing", equals: true } } },
+    { enabled: { ...schema.enabled, showIf: { key: "constructor", equals: "x" } } },
+    { enabled: { ...schema.enabled, showIf: { key: "toString", equals: "x" } } },
     { enabled: { ...schema.enabled, showIf: { key: "greeting", equals: true } }, greeting: schema.greeting },
     { enabled: { ...schema.enabled, showIf: { key: "greeting", equals: "hello" } }, greeting: schema.greeting },
     { key: { type: "secret", label: "Key", default: "x" } },

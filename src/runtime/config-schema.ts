@@ -20,7 +20,7 @@ export const ConfigSchemaSchema: z.ZodType<ConfigSchema> = z.record(key, option)
     if (problem) issue(name, `Default: ${problem}`);
     if (field.type === "select" && new Set(field.choices.map(choice => choice.value)).size !== field.choices.length) issue(name, "Choice values must be unique");
     if (field.showIf) {
-      const dependency = schema[field.showIf.key];
+      const dependency = Object.hasOwn(schema, field.showIf.key) ? schema[field.showIf.key] : undefined;
       if (!dependency) issue(name, "showIf must name an existing option");
       else if (configValueProblem(dependency, field.showIf.equals)) issue(name, "showIf equals must be valid for the named option");
       const visited = new Set([name]);
