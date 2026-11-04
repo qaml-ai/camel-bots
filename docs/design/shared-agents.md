@@ -338,6 +338,13 @@ the tool boundary, a request replay, trusted sender tags despite impersonation t
 accounting with different fixed subjects. The parent pays its own model steps; the team pays writer steps. All
 models report fixture cost, so these are metering assertions, not measured production prices.
 
+Verified locally on 2026-11-04 with Node 22.21.1 and clean camelRun `c06c048d`: both tests passed, including the
+real-runtime integration (2.03 seconds total). Six writer model calls charged `team:demo` 6,330 micro-USD;
+two front calls each charged Alice and Bob 2,110 micro-USD, and the viewer paid zero. These include camelRun's
+default 1.055 OpenRouter credit multiplier on the fixture's $0.001 per call. The parent did not also pay for
+the child's six calls. `npm run typecheck` passed. The integration uses a dedicated loopback Postgres schema;
+no production services, keys or data were used.
+
 Not established: an LLM always chooses the correct bot/delegation; resistance to arbitrary prompt injection; actual
 build/check/preview/release or Discord delivery; crash/takeover/fork behavior; per-member money holds; full privacy
 filtering; arbitrary file edits after revocation; fair scheduling; team billing purchase UX. Those are rollout gates.
