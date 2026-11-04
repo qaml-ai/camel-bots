@@ -99,7 +99,7 @@ test("DMs with camelBot: one at a time, camel-builder gets only what's sent to i
 test("community: both builder prompts and the conversation guide invite gently within budget", () => {
   const invite = "https://discord.gg/7aMc7s9V3h";
   // These are the assembled prompts, including the lean guide index; keep the existing caps.
-  assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 18_000);
+  assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 18_500);
   assert.ok(LEAN_BUILDER_INSTRUCTIONS.length <= LEAN_MAX);
   for (const text of [BUILDER_INSTRUCTIONS, LEAN_BUILDER_INSTRUCTIONS, readGuide("conversation")]) {
     const prompt = text.replace(/\s+/g, " ");

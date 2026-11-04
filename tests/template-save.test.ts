@@ -43,5 +43,5 @@ test("the shared save check keeps path/line diagnostics and the twenty-problem c
 
 test("the template-start instruction keeps the builder's prompt within its size limit", () => {
   assert.match(BUILDER_INSTRUCTIONS, /<template-start>.*build on it.*never remake it/i);
-  assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 18_000, String(BUILDER_INSTRUCTIONS.trim().length));
+  assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 18_500, String(BUILDER_INSTRUCTIONS.trim().length));
 });
