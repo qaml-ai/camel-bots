@@ -19,7 +19,7 @@ test("/apps/new: each click on Discord's site, the token checked, both intents o
   await expect(page.getByRole("listitem").filter({ hasText: /^Name it Mochi/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy name" })).toBeVisible();
   await expect(page.getByRole("listitem").filter({ hasText: /^Click Reset Token, then Yes, do it!/ })).toBeVisible();
-  await expect(page.getByText(/leave Public Bot on and Requires OAuth2 Code Grant off/)).toBeVisible();
+  await expect(page.getByText(/leave\s+Public\s+Bot\s+on\s+and\s+Requires\s+OAuth2\s+Code\s+Grant\s+off/)).toBeVisible();
 
   // A reset token says what to do; nothing is connected.
   await token(page).fill(tokenFor("1300000000000000042", "thisOneWasResetLongAgoSoNope"));

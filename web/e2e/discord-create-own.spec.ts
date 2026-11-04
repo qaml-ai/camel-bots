@@ -50,7 +50,7 @@ test("your own app: its token is checked and connected as it's pasted, then its 
   await expect(found(page)).toBeFocused();
   await expect(page.getByText("Checked with Discord")).toBeVisible();
   // Most quick token losses are a second Reset Token or a token pasted somewhere: said right away.
-  await expect(page.getByText(/Keep this token private\. Don't click Reset Token again or paste it anywhere else/)).toBeVisible();
+  await expect(page.getByText(/Keep\s+this\s+token\s+private\.\s+Don't\s+click\s+Reset\s+Token\s+again\s+or\s+paste\s+it\s+anywhere\s+else/)).toBeVisible();
   // The token is nowhere in the page.
   expect(await page.content()).not.toContain("mockSecretPartOfTheTokenDoNotU");
   const connected = (await server(page)).apps;
@@ -104,7 +104,7 @@ test("a token Discord refuses says so; Requires OAuth2 Code Grant asks for a cha
   await expect(button(page, "Continue")).toBeDisabled();
 
   await token(page).fill(tokenFor("1300000000000000043", "codeGrantIsOnForThisOneSadly"));
-  await expect(page.getByText(/Requires OAuth2 Code Grant is on, so adding \w+ to a server won't work/)).toBeVisible();
+  await expect(page.getByText(/Requires\s+OAuth2\s+Code\s+Grant\s+is\s+on,\s+so\s+adding\s+\w+\s+to\s+a\s+server\s+won't\s+work/)).toBeVisible();
   await expect(page.locator("[data-check=code-grant]")).toHaveAttribute("data-state", "warn");
   await expect(button(page, "Continue anyway")).toBeEnabled();
   // Pasting its token again, after switching it off on Discord.
@@ -112,7 +112,7 @@ test("a token Discord refuses says so; Requires OAuth2 Code Grant asks for a cha
   await expect(token(page)).toBeFocused();
   await token(page).fill(tokenFor("1300000000000000043"));
   await expect(found(page)).toBeVisible();
-  await expect(page.getByText(/Requires OAuth2 Code Grant is on/)).toHaveCount(0);
+  await expect(page.getByText(/Requires\s+OAuth2\s+Code\s+Grant\s+is\s+on/)).toHaveCount(0);
   await expect(page.locator("[data-check=code-grant]")).toHaveAttribute("data-state", "ok");
   await expect(button(page, "Continue")).toBeEnabled();
 });
@@ -146,14 +146,14 @@ test("an app you connected before is one click, with no token; back on step 2 it
 
 test("at the limit of 25 apps, only one you connected before works", async ({ page }) => {
   await toConnect(page, "apps-full");
-  await expect(page.getByText(/You've connected 25 Discord apps, the most one account can have\. Use one you connected before, or Camel's app instead/)).toBeVisible();
+  await expect(page.getByText(/You've\s+connected\s+25\s+Discord\s+apps,\s+the\s+most\s+one\s+account\s+can\s+have\.\s+Use\s+one\s+you\s+connected\s+before,\s+or\s+Camel's\s+app\s+instead/)).toBeVisible();
   const before = page.getByRole("group", { name: "Apps you connected before" });
   // Clockwork needs a new token first, so it isn't offered.
   await expect(before.getByRole("button")).toHaveText(["Marble", "Lantern", "Tinsel", "Pinecone", "Thimble", "Kettle", "Acorn", "Teacup", "Bramble", "Saffron", "Tamarind", "Dandelion", "Pepper", "Quill", "Harbor", "Sprocket", "Velvet", "Nutmeg", "Willow", "Bobbin", "Compass", "Fennel", "Domino", "Gadget"]);
   await expect(button(page, "Continue")).toBeDisabled();
   // A new app's token can't be connected.
   await token(page).fill(tokenFor("1300000000000000042"));
-  await expect(page.getByText(/^You've connected 25 Discord apps, the most one account can have\. Remove one you don't use/)).toBeVisible();
+  await expect(page.getByText(/^You've\s+connected\s+25\s+Discord\s+apps,\s+the\s+most\s+one\s+account\s+can\s+have\.\s+Remove\s+one\s+you\s+don't\s+use/)).toBeVisible();
   await expect(button(page, "Continue")).toBeDisabled();
   await before.getByRole("button", { name: "Lantern" }).click();
   await expect(button(page, "Continue")).toBeEnabled();
@@ -243,7 +243,7 @@ test("Back and the Camel card after connecting, then back to your own app, keeps
   await button(page, "Continue").click();
   await expect(found(page)).toBeVisible();
   await button(page, "Continue").click();
-  await expect(page.getByText(/This is \w+ in Discord/)).toBeVisible();
+  await expect(page.getByText(/This\s+is\s+\w+\s+in\s+Discord/)).toBeVisible();
 });
 
 test("an app whose Interactions Endpoint URL points elsewhere isn't connected until you say so and paste again", async ({ page }) => {
