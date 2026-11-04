@@ -1918,15 +1918,12 @@ export class Builder {
   async remove(bot: string) {
     const failures: unknown[] = [];
     await this.workers.remove(bot).catch(error => failures.push(error));
-    const { rows: [found] } = await this.config.db.query("select b.owner, b.draft_volume, a.agent from app_bots b left join builder_agents a on a.owner = b.owner where b.bot = $1", [bot]);
-    if (found?.agent && found.draft_volume) {
-      await this.forOwner(found.owner, async sql => {
-        const mounted = await unmountDraft(this.lockedMounts, found.agent, found.draft_volume) ? null : await mountedDraft(this.lockedMounts, found.agent);
-        await sql.query(`
-          update builder_agents set open_bot = (select bot from app_bots where draft_volume = $2 and owner = $1 and bot <> $3), updated_at = now()
-          where owner = $1`, [found.owner, mounted, bot]);
-      }).catch(error => failures.push(error));
-    }
+    const { rows: [found] } = await this.config.db.query("select draft_volume from app_bots where bot = $1", [bot]);
+    const { rows: fronts } = await this.config.db.query("select owner,agent from builder_agents where open_bot=$1", [bot]);
+    for (const front of fronts) await this.forOwner(front.owner, async sql => {
+      if (found?.draft_volume) await unmountDraft(this.lockedMounts,front.agent,found.draft_volume);
+      await sql.query("update builder_agents set open_bot=null,updated_at=now() where owner=$1 and open_bot=$2",[front.owner,bot]);
+    }).catch(error => failures.push(error));
     await this.drafts.remove(bot).catch(error => failures.push(error));
     if (failures.length) throw failures[0];
   }
@@ -1965,6 +1962,10 @@ export class Builder {
           if(args.app!==app) throw new Error("This owner agent cannot access another bot's Discord app");
         }
         if (args?.bot && (await this.botFor(caller.owner,String(args.bot))).id !== caller.bot) throw new Error("This agent can work on its own bot only");
+        // The coordinator stays responsive. Even a malicious prompt cannot make it write beside its code child.
+        if (!context.identity.context.implementation && ["use_template","check","save","preview","rollback_bot","reset_test_data","update_templates","undo_template_update"].includes(name)) {
+          return this.queueOwnerTool(caller.bot!,caller.owner,name,args,context);
+        }
         const before=(await this.config.db.query("select team_id,saved_snapshot,saved_hash from app_bots where bot=$1",[caller.bot])).rows[0];
         const result=await definition.execute(args,context);
         if (actionFor(name) !== "read" && before?.team_id) {
@@ -2168,14 +2169,34 @@ export class Builder {
   /** Queue an authenticated HTTP operation at the owner, then its single implementation child. */
   async ownerCommand(user: string, bot: string, action: "check" | "rollback" | "reset-preview" | "release", payload: Record<string, unknown> = {}): Promise<any> {
     await requireBotAccess(this.config.db,user,bot,action === "release" || action === "rollback" ? "deploy" : "edit");
-    return withBotOwnerLock(this.config.db,bot,async()=>{
+    const {agent,id}=await withBotOwnerLock(this.config.db,bot,async()=>{
     const agent=await this.ensureBotOwnerLocked(bot);
     const id=`owner_${randomBytes(16).toString("hex")}`;
     const saved=(await this.config.db.query("select saved_hash from app_bots where bot=$1",[bot])).rows[0]?.saved_hash;
     await this.config.db.query("insert into bot_owner_commands(id,bot,requester,agent,action,payload) values($1,$2,$3,$4,$5,$6::jsonb)",[id,bot,user,agent,action,JSON.stringify({...payload, expectedSavedHash:saved})]);
+    return {agent,id};
+    });
+    // Never hold the admission lock while waiting on a turn that may itself delegate work.
     await this.executeOwnerCommand(agent,id,user);
     return (await this.config.db.query("select result from bot_owner_commands where id=$1",[id])).rows[0]?.result;
+  }
+
+  private async queueOwnerTool(bot: string,user: string,name: string,args: unknown,context: ToolContext) {
+    const identity=context.identity;
+    if(!identity) throw new Error("An authenticated owner tool request is required");
+    const {agent,id}=await withBotOwnerLock(this.config.db,bot,async()=>{
+      const owner=(await this.config.db.query("select agent from bot_workers where bot=$1",[bot])).rows[0]?.agent;
+      if(owner!==context.identity?.agent) throw new Error("The bot's owner agent changed");
+      const principal=await botPrincipal(this.config.db,bot);
+      const agent=await this.workers.implementer(bot,principal.subject,await this.drafts.volume(bot));
+      const id=`tool_${createHash("sha256").update(`${identity.agent}:${context.idempotencyKey}`).digest("hex")}`;
+      const front=(await this.config.db.query("select agent from builder_agents where owner=$1",[user])).rows[0]?.agent;
+      await this.config.db.query(`insert into bot_owner_commands(id,bot,requester,agent,implementation_agent,action,payload)
+        values($1,$2,$3,$4,$5,'tool',$6::jsonb) on conflict(id) do nothing`,[id,bot,user,owner,agent,JSON.stringify({name,args,identity,front,idempotencyKey:context.idempotencyKey})]);
+      return {agent,id};
     });
+    await this.executeOwnerCommand(agent,id,user,true);
+    return (await this.config.db.query("select result from bot_owner_commands where id=$1",[id])).rows[0]?.result;
   }
 
   private async executeOwnerCommand(agent: string, id: string, user: string, implementation=false) {
@@ -2186,7 +2207,8 @@ export class Builder {
     return result;
   }
 
-  private async applyOwnerCommand(identity: RuntimeIdentity | undefined, id: string) {
+  private async applyOwnerCommand(context: ToolContext, id: string) {
+    const identity=context.identity;
     const row=(await this.config.db.query("select * from bot_owner_commands where id=$1",[id])).rows[0];
     if (!row || !identity || identity.actor!==row.requester || identity.context.bot!==row.bot ||
       identity.requestId!==(identity.context.implementation ? `${id}_code` : id) ||
@@ -2201,7 +2223,15 @@ export class Builder {
       return (await this.config.db.query("select result from bot_owner_commands where id=$1",[id])).rows[0]?.result;
     }
     let result: unknown;
-    if(row.action==="check") result=await this.config.bots.check(row.bot,await this.drafts.read(row.bot));
+    if(row.action==="tool") {
+      const payload=row.payload;
+      if(!["use_template","check","save","preview","rollback_bot","reset_test_data","update_templates","undo_template_update"].includes(payload.name)) throw new Error("Unknown owner tool command");
+      const original=payload.identity as RuntimeIdentity;
+      if(original.agent!==row.agent || original.actor && original.actor!==row.requester || original.subject!==identity.subject) throw new Error("The owner command's authorization changed");
+      const forwarded: ToolContext={...context,idempotencyKey:payload.idempotencyKey,identity:{...original,actor:row.requester,agent:identity.agent,parentAgentId:row.agent,rootAgentId:payload.front,context:{...original.context,implementation:true}}};
+      result=await (this.authorizeTools(this.toolset()) as Record<string,{execute:(args:unknown,context:ToolContext)=>unknown}>)[payload.name]!.execute(payload.args,forwarded);
+    }
+    else if(row.action==="check") result=await this.config.bots.check(row.bot,await this.drafts.read(row.bot));
     else if(row.action==="reset-preview") { await this.config.bots.resetPreview(row.requester,row.bot,"person"); result={reset:true}; }
     else if(row.action==="rollback") result=await this.config.bots.rollback(row.bot,Number(row.payload.version),row.requester);
     else {
@@ -2854,7 +2884,7 @@ export class Builder {
       }),
     } : {};
     return {
-      apply_owner_command: tool({ description:"Run this authenticated HTTP command; command ids and payloads come only from the application.",input:schema.Object({command:schema.String()}),timeoutMs:120_000,execute:async(args,context)=>this.applyOwnerCommand(context.identity,args.command) }),
+      apply_owner_command: tool({ description:"Run this authenticated HTTP command; command ids and payloads come only from the application.",input:schema.Object({command:schema.String()}),timeoutMs:120_000,execute:async(args,context)=>this.applyOwnerCommand(context,args.command) }),
       sender_context: tool({
         description: "The server-verified sender, current permissions and paying principal for this bot request.", input: schema.Object({}),
         execute: async (_args,context) => { const sender = await this.actor(context.identity); await db.query("update bot_workers set requester=$2 where bot=$1",[sender.bot,sender.owner]); const access = await requireBotAccess(db,sender.owner,sender.bot!,"read"); const {rows:[user]}=await db.query("select name from users where id=$1",[sender.owner]); return { sender: {id:sender.owner,name:user?.name ?? sender.owner}, role:access.role,billingSubject:access.subject,teamId:access.teamId }; },
