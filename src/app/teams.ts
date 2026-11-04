@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { ApiError, badRequest, notFound } from "../api/http.ts";
+import { lockBotOwner } from "./bot-owner-lock.ts";
 
 export type TeamRole = "owner" | "admin" | "member";
 export type BotAction = "read" | "edit" | "spend" | "deploy" | "settings" | "invite" | "delete" | "move";
@@ -178,6 +179,7 @@ export class Teams {
         if (owners.rowCount === 1) throw new ApiError(409, "last_team_owner", "Make another member an owner before leaving or changing your role");
       }
       const affected = (await sql.query<{ bot: string }>("select bot from app_bots where team_id=$1 order by bot", [id])).rows.map(row => row.bot);
+      for (const bot of affected) await lockBotOwner(sql, bot);
       await this.options.beforePolicyChange?.({ team: id, bots: affected });
       if (role) await sql.query("update team_members set role=$3 where team_id=$1 and user_id=$2", [id, member, role]);
       else {
@@ -197,7 +199,7 @@ export class Teams {
       // Team locks precede the bot lock, matching visibility and membership mutations.
       const before = await botPrincipal(sql, bot);
       for (const id of [...new Set([before.teamId, teamId].filter((id): id is string => id !== null))].sort()) await this.lock(sql, id);
-      await sql.query("select bot from app_bots where bot=$1 for update", [bot]);
+      await lockBotOwner(sql, bot);
       const from = await requireBotAccess(sql, user, bot, "move");
       if (from.teamId !== before.teamId) throw new ApiError(409, "ownership_changed", "The bot moved; reload before moving it again");
       if (teamId === from.teamId) return from;
@@ -205,6 +207,8 @@ export class Teams {
       const to: BotPrincipal = { bot, owner: team ? null : user, teamId, subject: team?.billingSubject ?? user, isTeam: team !== null };
       transition = { bot, actor: user, from, to };
       await this.options.beforeMove?.(transition);
+      // Drain before locking the row: an in-flight tool may need this row to finish.
+      await sql.query("select bot from app_bots where bot=$1 for update", [bot]);
       await sql.query("update app_bots set owner=$2,team_id=$3,team_visibility='team',updated_at=now() where bot=$1", [bot, to.owner, teamId]);
       await sql.query("delete from team_bot_members where bot=$1", [bot]);
       await this.record(sql, teamId ?? from.teamId, bot, user, "bot.moved", { from: from.subject, to: to.subject });
@@ -227,13 +231,14 @@ export class Teams {
       const initial = await botPrincipal(sql, bot);
       if (!initial.teamId) throw badRequest("Move the bot into a team before setting member visibility");
       await this.lock(sql, initial.teamId);
-      await sql.query("select bot from app_bots where bot=$1 for update", [bot]);
+      await lockBotOwner(sql, bot);
       const access = await requireBotAccess(sql, user, bot, "settings");
       if (access.teamId !== initial.teamId) throw new ApiError(409, "ownership_changed", "The bot moved; reload first");
       const ids = [...new Set(members)];
       const existing = await sql.query("select user_id from team_members where team_id=$1 and user_id=any($2::text[])", [access.teamId, ids]);
       if (existing.rowCount !== ids.length) throw badRequest("Every selected person must belong to the team");
       await this.options.beforePolicyChange?.({ team: access.teamId!, bots: [bot] });
+      await sql.query("select bot from app_bots where bot=$1 for update", [bot]);
       await sql.query("update app_bots set team_visibility=$2 where bot=$1", [bot, visibility]);
       await sql.query("delete from team_bot_members where bot=$1", [bot]);
       await sql.query("insert into team_bot_members(bot,user_id) select $1,unnest($2::text[])", [bot, ids]);
