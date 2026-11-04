@@ -6,7 +6,7 @@ import { Agents, InputRequired, publishTool, schema, tool, type ProjectFile, typ
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { ABOUT_ME_MAX, ALL_CHANNELS, BIO_TEST_LINE, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
+import { ABOUT_ME_MAX, ALL_CHANNELS, AppError, BIO_TEST_LINE, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { botPermissions, permissionNames } from "../discord/install.ts";
 import { SDK_PARTS, sdkReference } from "./sdk-reference.ts";
 import { SDK_LINE, SDK_STAMP, sdkNote } from "./sdk-version.ts";
@@ -1939,7 +1939,7 @@ export class Builder {
       // A worker gets the tools about its draft only (WORKER_TOOLS).
       const workerTools = Object.fromEntries(WORKER_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
       const ownerTools = Object.fromEntries(OWNER_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
-      const frontTools = Object.fromEntries(Object.entries(tools).filter(([name]) => !OWNER_TOOLS.includes(name as never) || ["search_voices", "read_sdk_reference", "read_guide"].includes(name)));
+      const frontTools = Object.fromEntries(Object.entries(tools).filter(([name]) => !OWNER_TOOLS.includes(name as never) || ["search_voices", "read_sdk_reference", "read_guide","enable_message_content","update_app_profile","set_app_pictures"].includes(name)));
       // A self-healing attempt's worker, the ones that read and check only (HEAL_TOOLS).
       const healTools = Object.fromEntries(HEAL_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
       return serveTools(identity => identity.context?.builder === "worker" ? identity.context.heal === true ? healTools : identity.context.implementation === true ? workerTools : ownerTools : frontTools, {
@@ -1979,6 +1979,10 @@ export class Builder {
         return result;
       }
       if (context.identity?.context?.builder === "user" && args?.bot && !["open_bot","work_on_bot","create_bot","report_issue"].includes(name)) throw new Error("Send bot work through work_on_bot; the personal builder has no bot mutation tools");
+      if (context.identity?.context?.builder === "user" && args?.app && ["enable_message_content","update_app_profile","set_app_pictures","remove_app","request_client_secret"].includes(name)
+        && (await this.config.db.query("select 1 from discord_bots d join app_bots b using(bot) where d.app=$1",[args.app])).rowCount) {
+        throw new Error("This app runs a bot; send its changes through work_on_bot");
+      }
       return definition.execute(args,context);
     }}])) as T;
   }
@@ -2078,6 +2082,8 @@ export class Builder {
       await this.notDeleted(owner, wanted);
       throw new Error(`No bot "${wanted}" among this person's bots (list_bots lists them)`);
     }
+    const exact=rows.find(row=>row.bot===wanted);
+    if(exact) return {id:exact.bot,name:exact.name};
     if (rows.length > 1) throw new Error(`"${wanted}" names ${rows.length} bots (${rows.map(row => row.bot).join(", ")}): pass the id`);
     return { id: rows[0].bot, name: rows[0].name };
   }
@@ -2185,7 +2191,7 @@ export class Builder {
     });
     // Never hold the admission lock while waiting on a turn that may itself delegate work.
     await this.executeOwnerCommand(agent,id,user);
-    return (await this.config.db.query("select result from bot_owner_commands where id=$1",[id])).rows[0]?.result;
+    return this.ownerCommandResult(id);
   }
 
   /** Automatic safety updates are app-authenticated work on the same serialized owner queue. */
@@ -2211,7 +2217,14 @@ export class Builder {
       return {agent,id};
     });
     await this.executeOwnerCommand(agent,id,user,true);
-    return (await this.config.db.query("select result from bot_owner_commands where id=$1",[id])).rows[0]?.result;
+    return this.ownerCommandResult(id);
+  }
+
+  private async ownerCommandResult(id: string) {
+    const result=(await this.config.db.query("select result from bot_owner_commands where id=$1",[id])).rows[0]?.result;
+    const error=result?.__camelBotsOwnerCommandError;
+    if(error) throw new ApiError(error.status,error.code,error.message,error.problems,error.retryAfter);
+    return result;
   }
 
   private async executeOwnerCommand(agent: string, id: string, user: string, implementation=false) {
@@ -2228,6 +2241,7 @@ export class Builder {
     if (!row || !identity || identity.actor!==row.requester || identity.context.bot!==row.bot ||
       identity.requestId!==(identity.context.implementation ? `${id}_code` : id) ||
       identity.agent!==(identity.context.implementation ? row.implementation_agent : row.agent)) throw new Error("This is not this request's authorized owner command");
+    try {
     const principal=await requireBotAccess(this.config.db,row.requester,row.bot,["release","rollback","auto-templates"].includes(row.action)?"deploy":"edit");
     if(principal.subject!==identity.subject) throw new Error("The bot's paying principal changed");
     if(row.result!==null) return row.result;
@@ -2266,6 +2280,14 @@ export class Builder {
     }
     await this.config.db.query("update bot_owner_commands set result=$2::jsonb where id=$1",[id,JSON.stringify(result)]);
     return result;
+    } catch(error) {
+      if(!(error instanceof ApiError) && !(error instanceof AppError)) throw error;
+      const result={__camelBotsOwnerCommandError:{status:error.status,code:error.code,message:error.message,
+        ...(error instanceof ApiError && error.problems ? {problems:error.problems} : {}),
+        ...(error instanceof ApiError && error.retryAfter!==undefined ? {retryAfter:error.retryAfter} : {})}};
+      await this.config.db.query("update bot_owner_commands set result=$2::jsonb where id=$1",[id,JSON.stringify(result)]);
+      return result;
+    }
   }
 
   async ownerWork(bot: string, user: string) {
