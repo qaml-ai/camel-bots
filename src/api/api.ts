@@ -1152,6 +1152,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, await body(request, S.UpdateBotProfile))));
   route("DELETE", "/api/bots/:id/profile", async (_request, params, context) => ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, null)));
 
+  route("GET", "/api/bots/:id/config", async (request, params, context) =>
+    ok(S.BotConfig, await bots.config(signedIn(context).user.id, params.id, new URL(request.url).searchParams.get("preview") === "true")));
+  route("PATCH", "/api/bots/:id/config", async (request, params, context) =>
+    ok(S.BotConfig, await bots.setConfig(signedIn(context).user.id, params.id, await body(request, S.SetBotConfig), new URL(request.url).searchParams.get("preview") === "true")));
+
   // Its secrets (ctx.secrets): names only ever come back; a value goes in and is sealed.
   route("GET", "/api/bots/:id/secrets", async (_request, params, context) => ok(S.BotSecrets, await bots.secrets(signedIn(context).user.id, params.id)));
   route("PUT", "/api/bots/:id/secrets/:name", async (request, params, context) => {
@@ -1615,6 +1620,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "DELETE", path: "/api/bots/{id}/profile", summary: "Remove its profile: its servers show camelBot's own look (or another camel bot's there). Its picture in Camel stays", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers, known_name when it's a popular bot's or Discord's own). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
+  { method: "GET", path: "/api/bots/{id}/config", summary: "Owner settings from the live manifest, or current draft with preview=true; values are independent of releases", response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
+  { method: "PATCH", path: "/api/bots/{id}/config", summary: "Set owner settings without a release; null resets a value. 409 config_conflict means reload settings. preview=true changes isolated preview values", body: S.SetBotConfig, response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
   { method: "GET", path: "/api/bots/{id}/secrets", summary: "The bot's secrets (ctx.secrets): their names and when each was set, never a value", response: S.BotSecrets },
   {
     method: "PUT", path: "/api/bots/{id}/secrets/{name}", body: S.SetBotSecret, response: S.BotSecret,

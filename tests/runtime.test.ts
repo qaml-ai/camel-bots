@@ -23,6 +23,7 @@ test.after(() => pool.close());
 
 const base = { bot: "b1", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, at: 0 };
 const events = {
+  configChanged: { kind: "configChanged", bot: "b1", guild: null, channel: null, user: { id: "u1", name: "ada" }, at: 0, revision: 1, oldValues: {}, newValues: {}, changedKeys: [] },
   webhook: { kind: "webhook", bot: "b1", name: "github", method: "POST", headers: {}, query: {}, contentType: "application/json", rawBody: "e30=", receivedAt: 0, at: 0, guild: null, channel: null, user: null },
   message: { ...base, kind: "message", message: { id: "m1", content: "hi <@b1>", mentionsBot: true } },
   command: { ...base, kind: "command", name: "roll", options: { sides: 6 }, interaction: { id: "i1", token: "secret-token" } },
@@ -2341,4 +2342,46 @@ test("feed handler, manifest and ctx.feeds cross the sandbox bridge", { skip }, 
   assert.equal((await run(bot, events.feed, host)).ok, true);
   assert.deepEqual(calls.slice(0,4), [["watch", url, "latest"], ["list"], ["read", url], ["unwatch", url]]);
   await assert.rejects(version(`export const manifest = { feeds: [{ url: "${url}" }] }; export default { command() {} };`), /feed handler/);
+});
+
+test("configuration is a frozen snapshot per event; change handlers see their own committed revision", { skip }, async () => {
+  const { host } = fakeHost();
+  let count = 3, reads = 0;
+  host.config = async () => { reads++; return { count }; };
+  host.ai = async () => { count = 8; return { text: "changed externally" }; };
+  const built = await bundleBot({ "bot.ts": `
+    export const manifest = { config: { count: { type: "number", label: "Count", default: 2 } } };
+    export default {
+      async message(e, ctx) {
+        if (!Object.isFrozen(ctx.config)) throw new Error("mutable config");
+        const before = ctx.config.count;
+        await ctx.ai("wait");
+        if (ctx.config.count !== before) throw new Error("changed mid-event");
+        ctx.log(ctx.config.count);
+      },
+      configChanged(e, ctx) {
+        if (ctx.config.count !== e.newValues.count) throw new Error("wrong revision");
+        ctx.log(e.oldValues.count, ctx.config.count, e.user.id);
+        throw new Error("handler failed after settings committed");
+      }
+    };
+  ` }, "bot.ts", { pool });
+  const version = { ...built, bot: "b1", version: 1, createdAt: 0 };
+  assert.ok(built.handlers.includes("configChanged"));
+  const first = await runEvent({ version, event: events.message, host, pool });
+  assert.equal(first.ok, true, JSON.stringify(first));
+  assert.match(first.logs[0]!.message, /3/);
+  assert.equal(reads, 1);
+  const second = await runEvent({ version, event: events.message, host, pool });
+  assert.equal(second.ok, true);
+  assert.match(second.logs[0]!.message, /8/);
+  const change = await runEvent({ version, event: { ...events.configChanged, oldValues: { count: 2 }, newValues: { count: 4 } }, host, pool });
+  assert.equal(change.ok, false);
+  assert.match(change.error!, /handler failed after settings committed/);
+  assert.match(change.logs[0]!.message, /2.*4.*u1/);
+  assert.equal(reads, 2, "notifications use their own new snapshot");
+  delete host.config;
+  const defaults = await runEvent({ version, event: events.message, host, pool });
+  assert.equal(defaults.ok, true);
+  assert.match(defaults.logs[0]!.message, /2/);
 });

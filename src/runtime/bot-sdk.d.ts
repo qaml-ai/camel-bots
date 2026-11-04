@@ -596,7 +596,29 @@ declare module "camel-bots" {
     user: { id: Snowflake; name: string } | null;
   }
 
-  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
+export type ConfigValue = string | number | boolean;
+export type ConfigValues = Record<string, ConfigValue>;
+interface ConfigOptionBase {
+  label: string;
+  description?: string;
+  group?: string;
+  showIf?: { key: string; equals: ConfigValue };
+}
+export type ConfigOption = ConfigOptionBase & (
+  | { type: "boolean"; default: boolean }
+  | { type: "text"; default: string; multiline?: boolean }
+  | { type: "number"; default: number; min?: number; max?: number }
+  | { type: "select"; default: string; choices: Array<{ label: string; value: string }> }
+);
+export type ConfigSchema = Record<string, ConfigOption>;
+export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value: ConfigValue }>;
+
+  export interface ConfigChangedEvent {
+    kind: "configChanged"; bot: string; guild: null; channel: null; user: { id: string; name: string }; at: number;
+    revision: number; oldValues: ConfigValues; newValues: ConfigValues; changedKeys: string[];
+  }
+
+  export type BotEvent = ConfigChangedEvent | MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
 
   export interface Embed {
     title?: string;
@@ -908,6 +930,8 @@ declare module "camel-bots" {
   }
 
   export interface Ctx {
+    /** Read-only settings snapshot, consistent throughout this event. */
+    readonly config: Readonly<ConfigValues>;
     /** The bot's current name on the shared app ("mochi" for /mochi end), or "" on its own app (/end). */
     readonly commandPrefix: string;
     webhooks: WebhookApi; crypto: WebhookCrypto;
@@ -1645,6 +1669,8 @@ declare module "camel-bots" {
 
   /** A bot's default export: `export default { async message(event, ctx) {} } satisfies Bot`. Every handler is optional. */
   export interface Bot {
+    /** Saved settings already apply; failure here does not undo them. */
+    configChanged?: Handler<ConfigChangedEvent>;
     message?: Handler<MessageEvent>;
     command?: Handler<CommandEvent>;
     interaction?: Handler<InteractionEvent>;
@@ -1778,6 +1804,8 @@ declare module "camel-bots" {
   }
   /** `export const manifest = { ... } satisfies Manifest`: the bot's slash commands and schedules. */
   export interface Manifest {
+    /** Editable owner settings. Values are independent of releases; each option needs a valid default. */
+    config?: ConfigSchema;
     /** All their names, descriptions, options and choices: under 8000 characters in all (Discord's limit; check counts it). */
     commands?: Command[];
     /** Public RSS/Atom feeds; new items run the feed handler. First poll seeds without old events. */

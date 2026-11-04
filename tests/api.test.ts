@@ -1943,3 +1943,78 @@ test("inbound webhooks: owner controls, live delivery, private payloads and isol
   assert.equal((await call(ana, "PATCH", `/api/bots/${bot}`, { paused: true })).status, 200);
   assert.equal((await fetch(node.url + new URL(rotated.body.url).pathname, { method: "POST", body: "{}" })).status, 503);
 });
+
+test("bot configuration: owner controls, durable notification failure, live snapshots and isolated preview values", { skip, timeout: 60_000 }, async t => {
+  const { node, call, create, ana, bo, db, sourceRuntime } = await appsNode(t);
+  const bot = await create(ana, "configurable");
+  const files = { "bot.ts": `
+    export const manifest = { config: {
+      enabled: { type: "boolean", label: "Enabled", default: true },
+      greeting: { type: "text", label: "Greeting", default: "hello" },
+      count: { type: "number", label: "Count", default: 2, min: 1, max: 10 }
+    } };
+    export default {
+      message(event, ctx) { ctx.log(ctx.config.greeting); },
+      configChanged(event, ctx) {
+        ctx.log("changed:" + ctx.config.greeting);
+        throw new Error("notification failed");
+      }
+    };
+  ` };
+  const configPool = new V8Exec({ prespawn: 0 });
+  t.after(() => configPool.close());
+  const built = await import("../src/runtime/index.ts").then(m => m.bundleBot(files, "bot.ts", { pool: configPool }));
+  const version = await node.versions.create(bot, built.script, built.manifest, { handlers: built.handlers });
+  await node.release(bot, version.version);
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const snapshot = await drafts.pinRelease(bot, version.version, files);
+  await drafts.restore(bot, snapshot);
+  await db.query("update app_bots set saved_snapshot=$2 where bot=$1", [bot, snapshot]);
+  const path = `/api/bots/${bot}/config`;
+  const live = await call(ana, "GET", path);
+  assert.equal(live.status, 200);
+  assert.equal(live.body.values.greeting, "hello");
+  for (const method of ["GET", "PATCH"]) assert.equal((await call(bo, method, path, method === "PATCH" ? { values: { enabled: false }, revision: 0, schemaVersion: String(version.version) } : undefined)).status, 404);
+  const invalid = await call(ana, "PATCH", path, { revision: live.body.revision, schemaVersion: live.body.schemaVersion, values: { count: 0 } });
+  assert.equal(invalid.status, 400);
+  assert.match(invalid.body.error.message, /count.*at least 1/);
+  const patch = { revision: live.body.revision, schemaVersion: live.body.schemaVersion, values: { greeting: "live value" } };
+  const changed = await call(ana, "PATCH", path, patch);
+  assert.equal(changed.status, 200, JSON.stringify(changed.body));
+  assert.equal(changed.body.values.greeting, "live value");
+  assert.equal((await call(ana, "PATCH", path, patch)).status, 409);
+  for (let i = 0; i < 150; i++) {
+    if ((await db.query("select 1 from bot_events where bot=$1 and kind='configChanged'", [bot])).rowCount) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const { rows: events } = await db.query("select ok from bot_events where bot=$1 and kind='configChanged'", [bot]);
+  assert.deepEqual(events.map(row => row.ok), [false], "notification ran once and failed");
+  assert.equal((await call(ana, "GET", path)).body.values.greeting, "live value", "failure does not undo settings");
+  assert.equal((await db.query("select version from bot_releases where bot=$1", [bot])).rows[0].version, version.version, "edit needs no release");
+  const run = await node.dispatcher.dispatch({ kind: "message", bot, guild: GUILD, channel: CHANNEL, user: { id: USERS.ana.id, name: "Ana" }, at: Date.now(), message: { id: "config-message", content: "hello", mentionsBot: true } });
+  assert.equal(run.ran, true);
+  assert.ok((await db.query("select message from bot_logs where bot=$1", [bot])).rows.some(row => row.message === "live value"));
+  const preview = await call(ana, "GET", `${path}?preview=true`);
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.equal(preview.body.values.greeting, "hello");
+  const previewSaved = await call(ana, "PATCH", `${path}?preview=true`, { revision: 0, schemaVersion: preview.body.schemaVersion, values: { greeting: "preview value" } });
+  assert.equal(previewSaved.status, 200, JSON.stringify(previewSaved.body));
+  const previewRun = await call(ana, "POST", `/api/bots/${bot}/preview`, { kind: "message", content: "hello" });
+  assert.equal(previewRun.body.outcome.ok, true, JSON.stringify(previewRun.body));
+  assert.ok(previewRun.body.outcome.logs.some((line: { message: string }) => line.message === "preview value"));
+  assert.equal((await call(ana, "GET", path)).body.values.greeting, "live value");
+  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot=$1", [bot])).rows[0].n, 2);
+  const reset = await call(ana, "DELETE", `/api/bots/${bot}/preview`);
+  assert.equal(reset.status, 204);
+  assert.equal((await call(ana, "GET", `${path}?preview=true`)).body.values.greeting, "hello");
+  const retyped = await import("../src/runtime/index.ts").then(m => m.bundleBot({ "bot.ts": files["bot.ts"].replace('type: "text", label: "Greeting", default: "hello"', 'type: "number", label: "Greeting", default: 7') }, "bot.ts", { pool: configPool }));
+  const next = await node.versions.create(bot, retyped.script, retyped.manifest, { handlers: retyped.handlers });
+  await node.release(bot, next.version);
+  const fallback = await call(ana, "GET", path);
+  assert.equal(fallback.body.values.greeting, 7);
+  assert.deepEqual(fallback.body.resetKeys, ["greeting"]);
+  assert.equal((await call(ana, "PATCH", path, { revision: changed.body.revision, schemaVersion: changed.body.schemaVersion, values: { enabled: false } })).status, 409);
+  await node.release(bot, version.version);
+  assert.equal((await call(ana, "GET", path)).body.values.greeting, "live value", "returning to a compatible schema restores the override");
+});

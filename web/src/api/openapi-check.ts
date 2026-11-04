@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { BotConfigView, ConfigPatch } from "@shared/bot-config";
 import type { meSchema as productionMeSchema } from "./fixtures/me-8654006";
 import type { components } from "./openapi.gen";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
@@ -66,6 +67,8 @@ export type Contract = [
   Check<Fits<S["Idea"], z.input<typeof ideaSchema>>>,
   Check<Fits<S["IdeaStarted"], z.input<typeof ideaStartedSchema>>>,
   Check<Fits<S["ServerProfile"], z.input<typeof serverProfileSchema>>>,
+  Check<Fits<S["BotConfig"], BotConfigView>>,
+  Check<Fits<ConfigPatch, S["SetBotConfig"]>>,
   Check<Fits<S["BotSecret"], z.input<typeof botSecretSchema>>>,
   Check<Fits<S["BotSecrets"], z.input<typeof botSecretsSchema>>>,
   Check<Fits<{ value: string }, S["SetBotSecret"]>>,

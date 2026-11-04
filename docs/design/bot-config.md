@@ -17,7 +17,7 @@ export const manifest = {
   },
 };
 export default {
-  message(event, ctx) { if (ctx.config.enabled) return ctx.reply(ctx.config.greeting); },
+  message(event, ctx) { if (ctx.config.enabled) return ctx.reply(String(ctx.config.greeting)); },
   configChanged(event, ctx) { ctx.log(`Configuration revision ${event.revision}`); },
 };
 ```
@@ -58,9 +58,9 @@ is a notification, not a prerequisite for applying settings. Code should always 
 
 The released manifest controls live validation and the owner's live controls. Publishing/rollback
 changes the schema, not stored overrides. New keys get defaults. Removed keys are hidden and unreadable
-but retained; reintroducing a compatible key restores its value. Renames are remove + add; explicitly
+but retained until Reset all settings; reintroducing a compatible key restores its value. Renames are remove + add; explicitly
 copy a value in the UI if desired. Retyped keys or values invalid under new bounds/choices fall back to
-the new default and are marked as reset in the UI. No automatic type coercion or migration code.
+the new default and are marked as reset in the UI; this also applies if new defaults make the total snapshot too large. No automatic type coercion or migration code.
 Schema-only changes do not emit `configChanged`; that event describes explicit value edits.
 
 Previews use the draft's schema with independent preview overrides in the current preview generation;
@@ -73,7 +73,7 @@ values in a future extension. Preview message/command runs use those values now.
 
 GET/PATCH `/api/bots/:id/config` (optional `?preview=true`) returns schema, effective values, reset keys,
 revision and schema version (live release number or draft source hash). PATCH supplies a values map,
-expected revision and schema version; null resets a key to its default. Errors name the field and reason;
+expected revision and schema version; null resets a key to its default and `resetAll` clears all overrides. Errors name the field and reason;
 unknown fields, invalid types, out-of-range numbers and unknown choices are rejected server-side.
 
 The existing bot tools edit `manifest.config` in `/bot/bot.ts`; `check`, `preview`, `save` and owner

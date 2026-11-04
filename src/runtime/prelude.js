@@ -5,7 +5,7 @@
 //
 // It has no less-than sign anywhere: v8-exec runs code with one through its TypeScript stripper first, and this is
 // plain JavaScript (tests/runtime.test.ts checks). Globals here are v8-exec's: `tools`, `text` and the built-ins.
-(async function (event, source, handlerName, limits, handlerNames, secrets, commandPrefix) {
+(async function (event, source, handlerName, limits, handlerNames, secrets, commandPrefix, config) {
   "use strict";
   // Every call the bot makes, so the handler's end can wait for those it did not await (v8-exec fails an execution
   // that returns with calls in flight, and a forgotten `await ctx.reply(...)` is an easy mistake).
@@ -495,6 +495,7 @@
     log: (...values) => log("info", values),
     // The bot's secrets, by name: stand-ins that ctx.fetch alone turns into their values (src/runtime/secrets.ts).
     secrets: Object.freeze({ ...secrets }),
+    config: Object.freeze({ ...config }),
   });
 
   // The tools export as data: each tool's description, input schema and limits, never its function.
