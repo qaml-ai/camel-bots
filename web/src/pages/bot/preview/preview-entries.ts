@@ -86,7 +86,8 @@ function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?:
   return undefined;
 }
 
-type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "erlc" | "feed"; webhook?: string; emoji?: string; action?: string; auditAction?: string; agent?: string; feed?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string; modal?: string; attachments?: ReadonlyArray<string | { name: string }> };
+/** Recorded events and local requests share their labels; local attachments have ids until uploaded. */
+type Asked = Omit<NonNullable<PreviewRun["request"]>, "attachments"> & { attachments?: ReadonlyArray<string | { name: string }> };
 
 /** What the run asked, as its answer's header says it, and as an error names it. */
 function described(request: Asked, entries: readonly PreviewEntry[], words: EntryWords, label?: string) {

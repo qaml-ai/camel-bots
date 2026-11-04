@@ -24,6 +24,13 @@ export const RPC_LIMITS = { schemaBytes: 32 * 1024, jsonBytes: 32 * 1024, depth:
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value)
   && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+function jsonEqual(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (Array.isArray(left)) return Array.isArray(right) && left.length === right.length && left.every((item, index) => jsonEqual(item, right[index]));
+  if (!object(left) || !object(right)) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key) && jsonEqual(left[key], right[key]));
+}
 function jsonProblem(value: unknown, path = "$", depth = 0, seen = new Set<object>()): string | null {
   if (depth > RPC_LIMITS.depth) return `${path}: JSON must be at most ${RPC_LIMITS.depth} levels deep; flatten the value`;
   if (value === null || typeof value === "string" || typeof value === "boolean") return null;
@@ -31,14 +38,15 @@ function jsonProblem(value: unknown, path = "$", depth = 0, seen = new Set<objec
   if (!Array.isArray(value) && !object(value)) return `${path}: use plain JSON values`;
   if (seen.has(value)) return `${path}: JSON cannot contain cycles`;
   if (Object.getOwnPropertySymbols(value).length) return `${path}: JSON cannot contain symbol keys`;
+  const keys = Object.keys(value);
+  if (Array.isArray(value) && (keys.length !== value.length || !keys.every((key, index) => key === String(index)))) return `${path}: use a dense JSON array`;
   seen.add(value);
-  for (const key of Object.keys(value)) {
+  for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
     if (!("value" in descriptor)) return `${path}.${key}: JSON cannot contain getters`;
     const problem = jsonProblem(descriptor.value, `${path}.${key}`, depth + 1, seen);
     if (problem) return problem;
   }
-  if (Array.isArray(value) && Object.keys(value).length !== value.length) return `${path}: use a dense JSON array`;
   seen.delete(value);
   return null;
 }
@@ -81,7 +89,7 @@ export function jsonSchemaProblem(given: unknown): string | null {
 }
 
 function valueProblem(schema: JsonSchema, value: unknown, path: string): string | null {
-  if (schema.enum && !schema.enum.some(item => JSON.stringify(item) === JSON.stringify(value))) return `${path}: choose one of the declared values`;
+  if (schema.enum && !schema.enum.some(item => jsonEqual(item, value))) return `${path}: choose one of the declared values`;
   if (schema.type === "null") return value === null ? null : `${path}: expected null`;
   if (schema.type === "boolean") return typeof value === "boolean" ? null : `${path}: expected a boolean`;
   if (schema.type === "string") {

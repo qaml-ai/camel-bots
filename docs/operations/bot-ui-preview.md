@@ -50,7 +50,8 @@ the existing web API can use draft pages. Use a separate staging deployment for 
    the browser sends any existing parent-domain cookie to this sibling asset host. The asset
    handler ignores incoming cookies and sets none.
 4. Check both trusted and asset headers in the browser without copying cookie values or artifact
-   grants into logs, issue text or screenshots. The asset grants read one expiring artifact; they
+   grants into logs, issue text or screenshots. Exclude the asset grant path from CDN, proxy and
+   load-balancer access logs before enablement; the app handler itself does not log it. The asset grants read one expiring artifact; they
    do not authorize RPC or source access. Responses are `no-store` with `no-referrer`.
 
 ## Smoke and shutdown

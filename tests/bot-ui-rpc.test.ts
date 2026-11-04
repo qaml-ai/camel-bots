@@ -29,12 +29,23 @@ test("RPC schemas accept closed JSON shapes and reject unsupported or unbounded 
   assert.match(jsonValueProblem({ type: "number" }, Infinity)!, /finite number/);
   const cyclic: unknown[] = []; cyclic.push(cyclic);
   assert.match(jsonValueProblem({ type: "array", items: { type: "null" } }, cyclic)!, /cycles/);
+  const sparse = Object.assign(new Array<number>(2), { 0: 1, extra: 2 });
+  assert.match(jsonValueProblem({ type: "array", items: { type: "number" } }, sparse)!, /dense JSON array/);
   let read = false;
   const getter = Object.defineProperty({}, "value", { enumerable: true, get() { read = true; return 1; } });
   assert.match(jsonValueProblem({ type: "object" }, getter)!, /getters/);
   assert.equal(read, false);
   assert.equal(BotManifestSchema.safeParse({ ui: { entry: "../app.html" }, rpc: { count: method } }).success, false);
   assert.equal(BotManifestSchema.safeParse({ ui: { entry: "ui/index.html" }, rpc: { count: { ...method, access: "everyone" } } }).success, false);
+});
+
+test("RPC object enums ignore property order while array enums keep item order", () => {
+  const schema: JsonSchema = { type: "object", properties: {
+    name: { type: "string" }, values: { type: "array", items: { type: "integer" } },
+  }, enum: [{ name: "list", values: [1, 2] }] };
+  assert.equal(jsonSchemaProblem(schema), null);
+  assert.equal(jsonValueProblem(schema, { values: [1, 2], name: "list" }), null);
+  assert.match(jsonValueProblem(schema, { values: [2, 1], name: "list" })!, /declared values/);
 });
 
 async function version(body: string, declaration: RpcMethod = method): Promise<BotVersion> {
