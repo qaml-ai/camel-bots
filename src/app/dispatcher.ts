@@ -955,7 +955,7 @@ export class Dispatcher {
     // The copy's voice channels, Lounge, Games, and those the bot made; and the call it is in, as live: a
     // speech event's, else the one an earlier run since the last reset joined.
     const voiceChannels = [...Object.values(PREVIEW_VOICE) as string[], ...copiedVoice.map(channel => channel.id), ...(server?.state.channels ?? []).filter(made => made.type === "voice").map(made => made.id)];
-    let inVoice: string | null = event.kind === "speech" ? event.channel : await this.previewCall(bot, voiceChannels);
+    let inVoice: string | null = event.kind === "speech" ? event.channel : await this.previewCall(bot, voiceChannels, request.owner);
     // Audio a preview "plays": described, and kept for ctx.voice.audio within the run.
     const previewTracks: Array<{ id: string; title: string | null }> = [];
     let previewVolume = 0.5;
@@ -974,11 +974,11 @@ export class Dispatcher {
       ...(server ? { server } : {}),
       ...(copy ? { copy, grant: grantUrl(profile?.app ?? this.options.discord.applicationId, copy.guild, botPermissions(request.manifest)) } : {}),
       warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
-      manifest: request.manifest, labels, people: Object.values(PREVIEW_PEOPLE), ...(request.owner ? { owner: request.owner } : {}), history: (channel, options) => this.previewHistory(bot, channel, options),
+      manifest: request.manifest, labels, people: Object.values(PREVIEW_PEOPLE), ...(request.owner ? { owner: request.owner } : {}), history: (channel, options) => this.previewHistory(bot, channel, options, request.owner),
       // A bot that hears every channel of a server may use any of its channels: one of them, as far as the preview knows.
       live: async channel => (await directory.isBoundChannel(bot, channel)) || (await directory.allChannelGuilds(bot)).length > 0 || (await directory.createdChannel(bot, channel)) !== null,
-      sentLayout: messageId => previewLayout(this.options.db, bot, messageId),
-      sent: messageId => previewSent(this.options.db, bot, messageId),
+      sentLayout: messageId => previewLayout(this.options.db, bot, messageId, request.owner),
+      sent: messageId => previewSent(this.options.db, bot, messageId, request.owner),
     });
     // Real calls, paid from the owner's camel-builder budget, never the bot's: testing leaves the live bot's budget be.
     let costUsd = 0;
@@ -1159,11 +1159,11 @@ export class Dispatcher {
    * The voice channel a bot's previews left it in: the newest join or leave note of its runs since the last reset
    * (a join's note names its channel), or null. So a /say after a /join in an earlier run talks, as live.
    */
-  private async previewCall(bot: string, voice: string[]): Promise<string | null> {
+  private async previewCall(bot: string, voice: string[], owner?: string): Promise<string | null> {
     const { rows } = await this.options.db.query<{ actions: PreviewAction[] | null }>(`
-      select actions from preview_runs where bot = $1 and kind = 'run'
-        and seq > coalesce((select max(seq) from preview_runs where bot = $1 and kind = 'reset'), 0)
-      order by seq desc limit 20`, [bot]);
+      select actions from preview_runs where bot = $1 and ($2::text is null or owner = $2) and kind = 'run'
+        and seq > coalesce((select max(seq) from preview_runs where bot = $1 and ($2::text is null or owner = $2) and kind = 'reset'), 0)
+      order by seq desc limit 20`, [bot, owner ?? null]);
     for (const { actions } of rows) {
       for (const action of [...actions ?? []].reverse()) {
         if (action.type !== "discord" || typeof action.note !== "string") continue;
@@ -1175,11 +1175,11 @@ export class Dispatcher {
   }
 
   /** A preview's `fetchMessages`: the test channel's messages, from its kept runs. */
-  private async previewHistory(bot: string, channel: string, options: FetchOptions & { limit: number }): Promise<FetchedMessage[]> {
+  private async previewHistory(bot: string, channel: string, options: FetchOptions & { limit: number }, owner?: string): Promise<FetchedMessage[]> {
     const { rows } = await this.options.db.query(`
       select r.request, r.actions, r.at, u.id as owner, u.name as owner_name, d.name as bot_name
       from preview_runs r join users u on u.id = r.owner left join discord_bots d on d.bot = r.bot
-      where r.bot = $1 and r.kind = 'run' order by r.seq`, [bot]);
+      where r.bot = $1 and ($2::text is null or r.owner = $2) and r.kind = 'run' order by r.seq`, [bot, owner ?? null]);
     return previewMessages(
       rows.map(row => ({ request: row.request, actions: row.actions, at: new Date(row.at).getTime(), owner: { id: row.owner, name: row.owner_name } })),
       channel, PREVIEW_CHANNELS, { id: "100000000000000009", name: rows[0]?.bot_name ?? bot }, PREVIEW_PEOPLE, options,

@@ -708,7 +708,7 @@ test("use_template, and create_bot's templates: modules written into the open bo
   assert.equal(made.value.files, undefined, "the personal builder does not list project files");
   assert.equal(made.value.notes, undefined, "project notes remain in the owner volume");
   assert.equal(await text(roller, "lib/core/index.ts"), templateFiles("dice")["lib/core/index.ts"]);
-  assert.match(await text(roller, "NOTES.md"), /^# Notes\n\n## Modules\n/);
+  assert.match((await text(roller, "NOTES.md"))!, /^# Notes\n\n## Modules\n/);
   assert.equal(await text(roller, "bot.ts"), botTs(["dice"]));
   assert.equal(await text(roller, "lib/dice/index.ts"), templateFiles("dice")["lib/dice/index.ts"]);
   // Made again (the call's key): the same bot, and nothing written twice.

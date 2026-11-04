@@ -1,0 +1,152 @@
+// Team members share one draft and payer, while each person's preview state and messages stay private.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { createNode } from "../src/app/index.ts";
+import { bundleBot, V8Exec } from "../src/runtime/index.ts";
+import { PreviewRuns, previewLayout, previewMessageChannel, previewSent } from "../src/app/preview-runs.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { fakeCamelRun } from "./camelrun.ts";
+import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { signIn } from "./signin.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const people = {
+  ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null },
+  bo: { id: "300000000000000002", username: "bo", global_name: "Bo", avatar: null },
+};
+const publicUrl = "https://bots.example";
+const discord = await new FakeRest().start();
+const camelRun = await fakeCamelRun();
+const v8 = new V8Exec({ prespawn: 0 });
+discord.handler = async req => {
+  if (req.method === "POST" && req.path === "/oauth2/token") {
+    const person = new URLSearchParams(req.body).get("code")!.split(":")[0];
+    return { body: { access_token: `token-${person}`, refresh_token: `refresh-${person}`, expires_in: 3600 } };
+  }
+  const person = /^Bearer token-(ana|bo)$/.exec(String(req.headers.authorization))?.[1] as keyof typeof people | undefined;
+  if (req.path === "/users/@me" && person) return { body: people[person] };
+  if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+  return undefined;
+};
+const { pool } = await testDatabase();
+const db = pool();
+const node = await createNode({
+  node: "team-preview-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
+  camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+  web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+  turnsTickMs: 100,
+});
+after(async () => {
+  await node.crash().catch(() => {}); v8.close();
+  await Promise.all([discord.stop(), camelRun.close()]);
+});
+const cookies = { ana: await signIn(node.url, "ana"), bo: await signIn(node.url, "bo") };
+const call = async (person: keyof typeof people, method: string, path: string, body?: unknown) => {
+  const response = await fetch(`${node.url}${path}`, { method, headers: {
+    cookie: cookies[person], ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}),
+    ...(body === undefined ? {} : { "content-type": "application/json" }),
+  }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return { status: response.status, body: response.status === 204 ? null : await response.json() };
+};
+const until = async (check: () => Promise<boolean>, ms = 10_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 25))) if (await check()) return;
+  throw new Error(`condition not met within ${ms} ms`);
+};
+const SOURCE = `
+  export const manifest = { commands: [{ name: "remember", description: "Remember" }, { name: "history", description: "History" }], agents: { helper: { instructions: "Help." } } };
+  export default {
+    async command(event, ctx) {
+      if (event.command === "history") {
+        const messages = await ctx.discord.fetchMessages(event.channel, { limit: 50 });
+        await ctx.reply(JSON.stringify(messages.map(message => message.content)));
+      } else {
+        await ctx.sql.exec("create table if not exists memories (who text)");
+        await ctx.sql.exec("insert into memories values (?)", event.user.name);
+        await ctx.reply("Remembered " + event.user.name);
+      }
+    },
+    async message(event, ctx) { await ctx.agent(event.channel).send(event.message.content, { stream: true }); },
+    async agent(event, ctx) { await ctx.discord.send(event.channel, "Done " + event.text); },
+  };
+`;
+
+let bot: string;
+let subject: string;
+test("team preview databases and transcripts are private, and one member's reset preserves another's", async () => {
+  const created = await call("ana", "POST", "/api/bots", { name: "team-preview", description: "Team previews" });
+  assert.equal(created.status, 201, JSON.stringify(created.body)); bot = created.body.id;
+  const team = await call("ana", "POST", "/api/teams", { name: "Preview team" });
+  assert.equal(team.status, 201); subject = team.body.billingSubject;
+  const invite = await call("ana", "POST", `/api/teams/${team.body.id}/invites`, { userId: people.bo.id, role: "member" });
+  assert.equal((await call("bo", "POST", `/api/team-invites/${invite.body.token}/accept`)).status, 200);
+  assert.equal((await call("ana", "POST", `/api/bots/${bot}/ownership`, { teamId: team.body.id })).status, 200);
+  const bundled = await bundleBot({ "bot.ts": SOURCE }, "bot.ts", { pool: v8 });
+  const version = await node.versions.create(bot, bundled.script, bundled.manifest, { handlers: bundled.handlers });
+  await node.release(bot, version.version);
+  for (const person of ["ana", "bo"] as const) {
+    const tried = await call(person, "POST", `/api/bots/${bot}/preview`, { kind: "command", command: "remember" });
+    assert.equal(tried.status, 200, JSON.stringify(tried.body)); assert.equal(tried.body.outcome.ok, true, JSON.stringify(tried.body.outcome));
+    assert.equal(tried.body.actions[0].message.content, `Remembered ${people[person].global_name}`);
+  }
+  const generations = (await db.query("select owner,generation from team_previews where bot=$1 order by owner", [bot])).rows;
+  assert.equal(generations.length, 2); assert.ok(generations.every(row => row.generation < 0));
+  assert.notEqual(generations[0].generation, generations[1].generation);
+  for (const person of ["ana", "bo"] as const) {
+    const data = await call(person, "POST", `/api/bots/${bot}/preview/data`, { sql: "select who from memories" });
+    assert.deepEqual(data.body.rows, [[people[person].global_name]]);
+    const transcript = await call(person, "GET", `/api/bots/${bot}/preview`);
+    assert.equal(transcript.body.runs.length, 1);
+    assert.equal(transcript.body.runs[0].actions[0].message.content, `Remembered ${people[person].global_name}`);
+    const history = await call(person, "POST", `/api/bots/${bot}/preview`, { kind: "command", command: "history" });
+    assert.equal(history.body.outcome.ok, true, JSON.stringify(history.body));
+    assert.match(history.body.actions[0].message.content, new RegExp(`Remembered ${people[person].global_name}`));
+    assert.doesNotMatch(history.body.actions[0].message.content, new RegExp(`Remembered ${people[person === "ana" ? "bo" : "ana"].global_name}`));
+  }
+  const runs = new PreviewRuns(db);
+  const privateTranscript = await runs.transcript(bot, 20, undefined, people.bo.id);
+  assert.ok(privateTranscript.lines.length); assert.ok(privateTranscript.lines.every(line => !line.includes("Remembered Ana")));
+  const anaRun = (await call("ana", "GET", `/api/bots/${bot}/preview`)).body.runs[0];
+  const message = anaRun.actions[0].id;
+  assert.equal(await previewSent(db, bot, message, people.ana.id), true);
+  assert.equal(await previewSent(db, bot, message, people.bo.id), false);
+  assert.equal(await previewMessageChannel(db, bot, message, people.bo.id), null);
+  assert.equal(await previewLayout(db, bot, message, people.bo.id), false);
+  assert.equal((await call("ana", "DELETE", `/api/bots/${bot}/preview`)).status, 204);
+  assert.deepEqual((await call("ana", "GET", `/api/bots/${bot}/preview/data`)).body, { tables: [] });
+  assert.deepEqual((await call("bo", "POST", `/api/bots/${bot}/preview/data`, { sql: "select who from memories" })).body.rows, [["Bo"]]);
+  assert.equal((await db.query("select generation from team_previews where bot=$1 and owner=$2", [bot, people.bo.id])).rows[0].generation, generations[1].generation);
+});
+
+test("live and each member's preview agents bill the team subject; resetting one leaves the other's agent", async () => {
+  assert.ok(bot && subject);
+  // A funded team needs no personal builder allowance to run a preview.
+  camelRun.endUser(subject).balance = 10_000_000;
+  camelRun.endUser(subject).allowances.builder = 0;
+  for (const person of ["ana", "bo"] as const) {
+    const sent = await call(person, "POST", `/api/bots/${bot}/preview`, { kind: "message", content: `${person}'s private question` });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body)); assert.equal(sent.body.outcome.ok, true, JSON.stringify(sent.body));
+  }
+  const agents = (await db.query("select generation,agent_id from preview_agents where bot=$1", [bot])).rows;
+  assert.equal(agents.length, 2);
+  for (const row of agents) {
+    const agent = camelRun.agent(row.agent_id)!;
+    assert.equal(agent.body.subject, subject); assert.equal(agent.body.bucket, "builder");
+    camelRun.end(agent.id, agent.prompts[0].requestId, { reply: "a private answer", usage: { costUsd: 0.02 } });
+  }
+  await until(async () => (await db.query("select count(*)::int n from bot_agent_turns where bot=$1 and state='delivered'", [bot])).rows[0].n === 2);
+  assert.ok(camelRun.endUser(subject).spent.builder > 0);
+  assert.equal(camelRun.endUser(people.ana.id).spent.builder ?? 0, 0);
+  assert.equal(camelRun.endUser(people.bo.id).spent.builder ?? 0, 0);
+  await node.agents.send({ bot, name: "helper", key: "live", text: "A live question", options: {}, event: {
+    kind: "message", bot, guild: "100000000000000002", channel: "200000000000000002", user: { id: people.bo.id, name: "Bo" }, at: Date.now(),
+    message: { id: "400000000000000001", content: "A live question", mentionsBot: true },
+  } });
+  const live = [...camelRun.agents.values()].find(agent => agent.body?.context?.bot === bot && agent.body.context.key === "live")!;
+  assert.ok(live); assert.equal(live.body.subject, subject); assert.equal(live.body.bucket, `bot:${bot}`);
+  const boGeneration = (await db.query("select generation from team_previews where bot=$1 and owner=$2", [bot, people.bo.id])).rows[0].generation;
+  const boAgent = agents.find(agent => agent.generation === boGeneration)!.agent_id;
+  assert.equal((await call("ana", "DELETE", `/api/bots/${bot}/preview`)).status, 204);
+  assert.ok(camelRun.agent(boAgent));
+  assert.equal((await db.query("select count(*)::int n from preview_agents where bot=$1", [bot])).rows[0].n, 1);
+});

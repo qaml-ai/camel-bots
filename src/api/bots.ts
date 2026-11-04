@@ -1539,7 +1539,7 @@ export class Bots {
     if (input.userInstall && !(await this.deps.admin.directory.bot(bot))?.app) throw badRequest(USER_INSTALL_SHARED);
     // A click or reaction on a message happens where the message is, as on Discord: a thread the bot sent it to, say.
     const on = (input.kind === "interaction" || input.kind === "reaction") && input.messageId && /^\d{17,20}$/.test(input.messageId)
-      ? await previewMessageChannel(this.deps.db, bot, input.messageId) : null;
+      ? await previewMessageChannel(this.deps.db, bot, input.messageId, user.id) : null;
     const channel = on ? on.sent ?? PREVIEW_CHANNELS[on.home] : input.channel ? PREVIEW_CHANNELS[input.channel] : PREVIEW_CHANNEL;
     const who = pip ? { id: PREVIEW_BOT.id, name: PREVIEW_BOT.name } : person ?? { id: user.id, name: user.name };
     const everyoneBits = copy ? copyPermissions(copy, [], PREVIEW_PEOPLE.alex.id).reduce((bits, name) => bits | COMMAND_PERMISSION_BITS[name], 0n).toString() : "0";
@@ -1565,7 +1565,7 @@ export class Bots {
       const messageId = id();
       const replyTo = input.replyTo && /^\d{17,20}$/.test(input.replyTo) ? input.replyTo : undefined;
       // A reply addresses the bot when it is to one of the bot's messages (as Discord tells by its author).
-      const toBot = !!replyTo && !!(await this.deps.db.query("select 1 from preview_runs where bot = $1 and actions @> $2::jsonb limit 1", [bot, JSON.stringify([{ id: replyTo }])])).rowCount;
+      const toBot = !!replyTo && !!(await this.deps.db.query("select 1 from preview_runs where bot = $1 and owner = $3 and actions @> $2::jsonb limit 1", [bot, JSON.stringify([{ id: replyTo }]), user.id])).rowCount;
       const heard = await this.heard(bot, typed, toBot);
       const files = await this.attachments(bot, previewGeneration, input.attachments);
       if (!typed.trim() && !files.length) throw badRequest("A message needs some text or a file: content (its text), or attachments");
@@ -1649,7 +1649,7 @@ export class Bots {
       const now = Date.now();
       const set = taken;
       // None of that name: what the bot has set, and whether it went off already, so the next try can be the right one.
-      const unknown = set ? null : await this.unknownSchedule(bot, previewGeneration, name);
+      const unknown = set ? null : await this.unknownSchedule(bot, previewGeneration, name, user.id);
       request = { kind: "schedule", schedule: name, ...(set?.kind === "at" ? { once: true } : {}), ...(options.alarm ? { auto: true } : {}) };
       event = bundled => {
         if (!set && !bundled.manifest.schedules?.some(entry => entry.name === name)) throw badRequest(unknown!(bundled.manifest.schedules?.map(entry => entry.name) ?? []));
@@ -1833,7 +1833,7 @@ export class Bots {
       } else {
         // The component, from the message the preview showed it on: a member, role or channel select's values name the
         // test server's; a click on a Chat in DMs button (dm: true) is marked dmOpened, as live once the DM is open.
-        const component = input.messageId ? await this.component(bot, input.messageId, customId) : undefined;
+        const component = input.messageId ? await this.component(bot, input.messageId, customId, user.id) : undefined;
         // #477: a button or select with a form opens it, as live: the bot's code runs only on its submit, never on the click.
         if (component?.modal) {
           throw badRequest(`${customId} opens form ${JSON.stringify(component.modal)}: a click runs no code, as live. Submit the form: kind interaction, modal "${component.modal}", customId "${customId}", messageId "${messageId}", with its values (fields, selected, checked)${component.type === "button" ? "" : " and values (what was chosen)"}`);
@@ -1931,12 +1931,12 @@ export class Bots {
    * Why there is no schedule or alarm `name` to fire in a preview, given its manifest's: the ones the bot has set in its
    * test data, and when one of that name went off last (an alarm fires once, by itself when due within 15 minutes).
    */
-  private async unknownSchedule(bot: string, generation: number, name: string): Promise<(manifest: string[]) => string> {
+  private async unknownSchedule(bot: string, generation: number, name: string, owner: string): Promise<(manifest: string[]) => string> {
     const [pending, { rows: [fired] }] = await Promise.all([
       this.schedules.list(bot, generation),
       this.deps.db.query(
-        "select seq, (request->>'auto')::boolean as auto from preview_runs where bot = $1 and request->>'kind' = 'schedule' and request->>'schedule' = $2 order by seq desc limit 1",
-        [bot, name]),
+        "select seq, (request->>'auto')::boolean as auto from preview_runs where bot = $1 and owner = $3 and request->>'kind' = 'schedule' and request->>'schedule' = $2 order by seq desc limit 1",
+        [bot, name, owner]),
     ]);
     const names = (list: string[]) => list.length ? list.slice(0, 10).map(entry => `"${entry}"`).join(", ") + (list.length > 10 ? `, and ${list.length - 10} more` : "") : "none";
     return manifest => [
@@ -2008,7 +2008,7 @@ export class Bots {
       const { manifest } = bundled;
       const [set, { rows }] = await Promise.all([
         this.schedules.list(bot, previewGeneration),
-        this.deps.db.query<{ actions: PreviewAction[] }>("select actions from preview_runs where bot = $1 and kind = 'run' and actions is not null order by seq desc limit 20", [bot]),
+        this.deps.db.query<{ actions: PreviewAction[] }>("select actions from preview_runs where bot = $1 and owner = $2 and kind = 'run' and actions is not null order by seq desc limit 20", [bot, user]),
       ]);
       const components = rows.map(row => previewComponents(row.actions)).find(found => found.length) ?? [];
       return {
@@ -2079,16 +2079,18 @@ export class Bots {
     const id = /(pf_[0-9a-f]{32})(?:[?#].*)?$/.exec(ref)?.[1];
     const file = id ? await this.deps.previewFiles?.read(id) : null;
     if (!file) return null;
-    const { rowCount } = await this.deps.db.query("select 1 from app_bots where bot = $1 and owner = $2", [file.bot, owner]);
+    const preview = await this.owned(owner, file.bot).catch(() => null);
+    if (!preview) return null;
+    const { rowCount } = await this.deps.db.query("select 1 from preview_files where id = $1 and bot = $2 and generation = $3", [id, file.bot, preview.previewGeneration]);
     return rowCount ? file : null;
   }
 
   /** A message's attachments: files of the bot's test data (10 at most, as on Discord). */
 /** The component with this custom id on a message the preview showed (its latest version), as written: its type, a button's `dm`, and the form it opens (`modal`). */
-  private async component(bot: string, messageId: string, customId: string): Promise<{ type: string; dm?: boolean; modal?: string } | undefined> {
+  private async component(bot: string, messageId: string, customId: string, owner: string): Promise<{ type: string; dm?: boolean; modal?: string } | undefined> {
     const { rows } = await this.deps.db.query<{ actions: PreviewAction[] }>(
-      "select actions from preview_runs where bot = $1 and (actions @> $2::jsonb or actions @> $3::jsonb) order by seq desc limit 1",
-      [bot, JSON.stringify([{ id: messageId }]), JSON.stringify([{ messageId }])]);
+      "select actions from preview_runs where bot = $1 and owner = $4 and (actions @> $2::jsonb or actions @> $3::jsonb) order by seq desc limit 1",
+      [bot, JSON.stringify([{ id: messageId }]), JSON.stringify([{ messageId }]), owner]);
     const message = rows[0]?.actions.flatMap(action => ("message" in action && (("id" in action && action.id === messageId) || ("messageId" in action && action.messageId === messageId)) ? [action.message] : [])).at(-1);
     type Written = { type?: string; customId?: string; dm?: boolean; modal?: string; components?: unknown[]; accessory?: unknown };
     const walk = (components: unknown[]): { type: string; dm?: boolean; modal?: string } | undefined => {
