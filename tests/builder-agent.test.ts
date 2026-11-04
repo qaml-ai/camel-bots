@@ -412,8 +412,12 @@ test("results stay small: problems, ignored files, files, versions and log lines
   for (let index = 0; index < 190; index++) draft.files.set(`/scratch/${index}.txt`, { content: Buffer.from("x"), version: ++draft.seq });
   const checked = (await botTool(dice, "check", { bot: "dice-bot" })).value;
   assert.deepEqual([checked.ok, checked.problems.length, checked.moreProblems, checked.ignored.length, checked.moreIgnored], [false, 20, 1, 20, 170]);
-  // A name that is no bot of theirs ("camel-builder", "bot", a tool's name, a misremembered id) means the open bot.
-  for (const ref of ["camel-builder", "bot__check", "b5c7e3f6e3f6d538"]) assert.equal((await botTool(dice, "check", { bot: ref })).error, true);
+  // A name that resolves to no bot means this implementation's fixed bot; real other bots stay refused.
+  for (const ref of ["camel-builder", "bot__check", "b5c7e3f6e3f6d538"]) {
+    const fallback = await botTool(dice, "check", { bot: ref });
+    assert.equal(fallback.error, false);
+    assert.deepEqual(fallback.value, checked);
+  }
   // save fails with them, one a line, as many as check shows, and nothing is saved.
   const saved = await botTool(dice, "save", {});
   assert.equal(saved.error, true);
