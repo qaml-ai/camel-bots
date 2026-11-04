@@ -2018,7 +2018,10 @@ export class Builder {
         if(context.identity.context.implementation) await this.config.db.query("update bot_workers set implementation_requester=$2 where bot=$1",[caller.bot,caller.owner]);
         if (args?.app !== undefined && name !== "switch_app") {
           const app=(await this.config.db.query("select app from discord_bots where bot=$1",[caller.bot])).rows[0]?.app;
-          if(args.app!==app) throw new Error("This owner agent cannot access another bot's Discord app");
+          if(args.app!==app) {
+            const replay=name==="remove_app" && (await this.config.db.query(`select 1 from builder_calls where key=$1 and owner=$2 and tool='remove_app' and result->'removed'->>'id'=$3`,[`${caller.agent}:${context.idempotencyKey}`,caller.owner,args.app])).rowCount;
+            if(!replay) throw new Error("This owner agent cannot access another bot's Discord app");
+          }
         }
         if (["list_installs","enable_message_content","update_app_profile","set_app_pictures"].includes(name)) args={...args,bot:caller.bot,app:undefined};
         if (args?.bot && (await this.botFor(caller.owner,String(args.bot))).id !== caller.bot) throw new Error("This agent can work on its own bot only");
@@ -2213,14 +2216,18 @@ export class Builder {
     const principal = await botPrincipal(this.config.db, bot);
     if (principal.isTeam) await this.config.credits?.applyTeamAllowances(principal.subject);
     const draft = await this.drafts.volume(bot);
-    const { rows: fronts } = await this.config.db.query("select agent from builder_agents where open_bot=$1", [bot]);
-    for (const front of fronts) {
+    // A process may have died after mounting a legacy draft but before recording open_bot.
+    // Inspect each old front once, including those whose recorded focus is missing or stale.
+    const { rows: fronts } = await this.config.db.query("select owner,agent from builder_agents where open_bot=$1 or setup not like '%owner-agent-v1%'", [bot]);
+    for (const front of fronts) await this.forOwner(front.owner,async sql=>{
       const mounted = await mountedDraft(this.lockedMounts, front.agent);
-      if (!mounted) continue;
-      // Legacy turns must stop before their writable mount is handed to the owner.
-      await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(front.agent)}/abort`, { children: "keep" }, INPUTS_CALL_MS, "drain the old builder draft");
-      await unmountDraft(this.lockedMounts, front.agent, mounted);
-    }
+      if (mounted) {
+        await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(front.agent)}/abort`, { children: "keep" }, INPUTS_CALL_MS, "drain the old builder draft");
+        await unmountDraft(this.lockedMounts, front.agent, mounted);
+      }
+      // This marker skips repeated migration scans while forcing ensureAgent to apply its current definition.
+      await sql.query("update builder_agents set setup='needs-owner-agent-v1' where owner=$1 and setup not like '%owner-agent-v1%'",[front.owner]);
+    });
     return this.workers.ensure(principal.subject, bot, draft);
   }
 

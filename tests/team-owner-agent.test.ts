@@ -123,6 +123,7 @@ test("moving a personal bot replaces its fixed-principal owner without mounting 
   assert.equal(owner.body.subject,`team:${teamId}`);
   assert.equal(mountedAt(asAna.agent),undefined);assert.equal(mountedAt(asBo.agent),undefined);
   assert.equal(mountedAt(owner.id),await draftVolume(sharedBot));
+  assert.equal(owner.mounts.find(m=>m.path==="/bot")!.mode,"ro");
 });
 
 test("two members delegate into one owner with separate authenticated senders",async()=>{
@@ -235,4 +236,28 @@ test("implementation images charge the fixed team subject",async()=>{
   camelRun.endUser(`team:${teamId}`).balance=10_000_000;
   const drawn=await tool("draw_picture",{kind:"picture",prompt:"An abstract orange robot icon"},{...teamIdentity("ana"),agent:implementation,parentAgentId:sharedOwner,context:{builder:"worker",bot:sharedBot,implementation:true}});
   assert.equal(drawn.error,false,drawn.value);assert.equal(camelRun.images.at(-1).subject,`team:${teamId}`);
+});
+
+
+test("migration detaches a legacy front whose mounted draft disagrees with its recorded focus",async()=>{
+  const front=camelRun.agent(asAna.agent)!;
+  front.mounts.push({volumeId:await draftVolume(sharedBot),path:"/bot",mode:"rw"});
+  await db.query("update builder_agents set setup='legacy',open_bot=null where owner=$1",[USERS.ana.id]);
+  const before=front.aborts??0;
+  const requested=await tool("work_on_bot",{bot:sharedBot,task:"Review after migrating the old draft mount"},asAna,"legacy-stale-focus");
+  assert.equal(requested.error,false,requested.value);
+  assert.equal(front.mounts.some(m=>m.path==="/bot"),false);assert.equal(front.aborts,before+1);
+  assert.equal((await db.query("select setup from builder_agents where owner=$1",[USERS.ana.id])).rows[0].setup,"needs-owner-agent-v1");
+});
+
+test("revoking a member retires old writers and rejects its stale signed actor",async()=>{
+  const oldOwner=sharedOwner,oldImplementation=implementation,stale=teamIdentity("bo");
+  const removed=await api(ana,"DELETE",`/api/teams/${teamId}/members/${USERS.bo.id}`);
+  assert.equal(removed.status,204,JSON.stringify(removed.body));
+  assert.equal(camelRun.agent(oldOwner),undefined);assert.equal(camelRun.agent(oldImplementation),undefined);
+  const oldCall=await tool("sender_context",{},stale);assert.equal(oldCall.error,true);
+  const next=await tool("work_on_bot",{bot:sharedBot,task:"Continue for a current member"},asAna,"after-revoke");
+  assert.equal(next.error,false,next.value);sharedOwner=next.result._meta["camelrun/spawn"].agent;
+  const forged=await tool("sender_context",{},teamIdentity("bo"));assert.equal(forged.error,true);
+  const privateInput=await tool("pending_bot_inputs",{bot:sharedBot},asBo);assert.equal(privateInput.error,true);
 });

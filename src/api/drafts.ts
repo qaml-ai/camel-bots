@@ -38,11 +38,11 @@ export type MountsApi = Pick<AgentRuntime, "mounts" | "setMounts">;
  * differ from an existing agent's and keeps them when given none. Read, then written: callers keep one agent's mount
  * changes from interleaving (Builder.forOwner).
  */
-export async function mountDraft(runtime: MountsApi, agentId: string, volume: { id: string }, { replace = true }: { replace?: boolean } = {}): Promise<boolean> {
+export async function mountDraft(runtime: MountsApi, agentId: string, volume: { id: string }, { replace = true, mode = "rw" }: { replace?: boolean; mode?: "rw" | "ro" } = {}): Promise<boolean> {
   const mounts = await runtime.mounts(agentId);
   const current = mounts.find(mount => mount.path === DRAFT_MOUNT);
-  if (current && (!replace || (current.volumeId === volume.id && current.mode === "rw"))) return false;
-  await runtime.setMounts(agentId, [{ volumeId: volume.id, path: DRAFT_MOUNT, mode: "rw" }, ...mounts.filter(mount => mount.path !== DRAFT_MOUNT)]);
+  if (current && (!replace || (current.volumeId === volume.id && current.mode === mode))) return false;
+  await runtime.setMounts(agentId, [{ volumeId: volume.id, path: DRAFT_MOUNT, mode }, ...mounts.filter(mount => mount.path !== DRAFT_MOUNT)]);
   return true;
 }
 

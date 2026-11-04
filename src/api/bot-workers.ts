@@ -184,7 +184,7 @@ export class BotWorkers {
     const { session } = await this.config.agents.runtime.upsertAgent(workerKey(this.config.publicUrl, bot), {
       definition: await this.definitionId(), subject: owner, context: { builder: "worker", bot }, name: "bot-worker", bucket: BUILDER_BUCKET,
     });
-    await mountDraft(this.config.agents.runtime, session.id, { id: draft.id });
+    await mountDraft(this.config.agents.runtime, session.id, { id: draft.id }, {mode:"ro"});
     await this.config.db.query(`insert into bot_workers(bot,owner,agent,generation) values($1,$2,$3,2)
       on conflict(bot) do update set agent=excluded.agent where bot_workers.owner=excluded.owner`, [bot, owner, session.id]);
     return session.id;
