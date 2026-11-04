@@ -806,6 +806,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       sharedAppId: config.discord.applicationId,
       onPreviewReset: (bot, generation) => agents.removePreview(bot, generation),
       onCreate: async bot => { await builder?.ensureBotOwner(bot); },
+      onInstallRelease: async (user, bot) => {
+        if (!builder) throw new Error("The bot owner is not ready to release");
+        await builder.ownerCommand(user, bot, "release");
+      },
       // New bots get their persistent owner before their creator can begin authoring.
       onDelete: async bot => {
         const results = await Promise.allSettled([builder?.remove(bot), agents.removeBot(bot)]);
