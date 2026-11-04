@@ -1104,11 +1104,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     app(await bots.replaceAppToken(signedIn(context).user.id, params.app, (await body(request, S.AppToken)).token)));
   // Its OAuth2 client secret, for Add to Discord in one Discord screen (checked with Discord; sealed; never sent back).
   route("PUT", "/api/apps/:app/client-secret", async (request, params, context) =>
-    app(await appsOn().setClientSecret(signedIn(context).user.id, params.app, (await body(request, S.AppClientSecret)).secret)));
-  route("DELETE", "/api/apps/:app/client-secret", async (_request, params, context) => app(await appsOn().setClientSecret(signedIn(context).user.id, params.app, null)));
+    app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", async () => appsOn().setClientSecret(signedIn(context).user.id, params.app, (await body(request, S.AppClientSecret)).secret))));
+  route("DELETE", "/api/apps/:app/client-secret", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", () => appsOn().setClientSecret(signedIn(context).user.id, params.app, null))));
   route("POST", "/api/apps/:app/refresh", async (_request, params, context) => app(await bots.refreshApp(signedIn(context).user.id, params.app)));
-  route("POST", "/api/apps/:app/message-content", async (_request, params, context) => app(await appsOn().enableMessageContent(signedIn(context).user.id, params.app)));
-  route("POST", "/api/apps/:app/server-members", async (_request, params, context) => app(await appsOn().enableServerMembers(signedIn(context).user.id, params.app)));
+  route("POST", "/api/apps/:app/message-content", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", () => appsOn().enableMessageContent(signedIn(context).user.id, params.app))));
+  route("POST", "/api/apps/:app/server-members", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", () => appsOn().enableServerMembers(signedIn(context).user.id, params.app))));
   route("GET", "/api/apps/:app/guilds", async (_request, params, context) => json(await appsOn().botGuilds(signedIn(context).user.id, params.app)));
   route("DELETE", "/api/apps/:app", async (_request, params, context) => {
     await bots.removeApp(signedIn(context).user.id, params.app);

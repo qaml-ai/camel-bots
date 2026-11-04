@@ -1,0 +1,73 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Bots, type BotsDeps } from "../src/api/bots.ts";
+import { ApiError } from "../src/api/http.ts";
+import { Teams } from "../src/app/teams.ts";
+import type { AppRecord } from "../src/discord/index.ts";
+import { testDatabase } from "./storage-helpers.ts";
+
+const denied = (status: number) => (error: unknown) => error instanceof ApiError && error.status === status;
+
+async function fixture() {
+  const { pool } = await testDatabase(), db = pool();
+  const alice = "720000000000000001", bob = "720000000000000002", app = "820000000000000001", bot = "team-app";
+  await db.query("insert into users(id,name) values($1,'Alice'),($2,'Bob')", [alice, bob]);
+  await db.query("insert into discord_apps(application_id,owner,bot_user_id,name,public_key,token,status) values($1,$2,$1,'App','key','sealed','ready')", [app, alice]);
+  await db.query("insert into discord_bots(bot,name,app) values($1,'app-bot',$2)", [bot, app]);
+  await db.query("insert into app_bots(bot,owner) values($1,$2)", [bot, alice]);
+  const teams = new Teams(db), team = await teams.create(alice, "App team");
+  const invitation = await teams.invite(alice, team.id, { userId: bob, role: "admin" });
+  await teams.accept(bob, invitation.token);
+  await teams.setRole(alice, team.id, bob, "owner");
+  await teams.moveBot(alice, bot, team.id);
+  const calls: string[] = [];
+  const record = { applicationId: app, owner: alice, bot } as AppRecord;
+  const apps = {
+    inspect: async () => ({ applicationId: app }),
+    connect: async () => { calls.push("connect"); return record; },
+    owned: async () => record,
+    updateProfile: async () => { calls.push("profile"); return record; },
+    refresh: async () => { calls.push("refresh"); return record; },
+    remove: async () => { calls.push("remove"); return { madeWith: {} }; },
+  };
+  const bots = new Bots({ db, admin: { apps, directory: { bot: async () => null } }, rest: {} } as unknown as BotsDeps);
+  return { db, alice, bob, app, bot, team, teams, bots, calls };
+}
+
+test("a personally owned Discord app cannot bypass its team bot's settings and delete roles", async () => {
+  const f = await fixture();
+  await f.teams.setRole(f.bob, f.team.id, f.alice, "member");
+  for (const operation of [
+    () => f.bots.updateApp(f.alice, f.app, { description: "changed" }),
+    () => f.bots.replaceAppToken(f.alice, f.app, "token"),
+    () => f.bots.connectApp(f.alice, "token"),
+    () => f.bots.refreshApp(f.alice, f.app),
+    () => f.bots.removeApp(f.alice, f.app),
+    () => f.bots.withAppAccess(f.alice, f.app, "settings", async () => { f.calls.push("intent"); }),
+  ]) await assert.rejects(operation(), denied(403));
+  assert.deepEqual(f.calls, []);
+
+  await f.teams.setRole(f.bob, f.team.id, f.alice, "admin");
+  await f.bots.updateApp(f.alice, f.app, { description: "allowed" });
+  assert.deepEqual(f.calls, ["profile"]);
+  await assert.rejects(f.bots.removeApp(f.alice, f.app), denied(403));
+  await f.teams.setRole(f.bob, f.team.id, f.alice, "owner");
+  await f.bots.withAppAccess(f.alice, f.app, "delete", async () => { f.calls.push("delete-authorized"); });
+  assert.deepEqual(f.calls, ["profile", "delete-authorized"]);
+});
+
+test("removing the original app owner revokes every attached-bot mutation; unattached apps stay personal", async () => {
+  const f = await fixture();
+  await f.teams.removeMember(f.bob, f.team.id, f.alice);
+  for (const operation of [
+    () => f.bots.updateApp(f.alice, f.app, { name: "changed" }),
+    () => f.bots.replaceAppToken(f.alice, f.app, "token"),
+    () => f.bots.connectApp(f.alice, "token"),
+    () => f.bots.refreshApp(f.alice, f.app),
+    () => f.bots.removeApp(f.alice, f.app),
+    () => f.bots.withAppAccess(f.alice, f.app, "settings", async () => { f.calls.push("secret"); }),
+  ]) await assert.rejects(operation(), denied(404));
+  assert.deepEqual(f.calls, []);
+  assert.equal(await f.bots.withAppAccess(f.alice, "unattached-app", "settings", async () => "personal"), "personal");
+  assert.equal((await f.db.query("select app from discord_bots where bot=$1", [f.bot])).rows[0].app, f.app);
+});

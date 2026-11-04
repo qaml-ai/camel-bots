@@ -1,4 +1,5 @@
 import { requireBotAccess, botPrincipal, botVisibleSql, type BotAction } from "../app/teams.ts";
+import { withBotOwnerLock } from "../app/bot-owner-lock.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { forgetTestServerBot } from "../app/test-server-counts.ts";
 import { posix } from "node:path";
@@ -1189,6 +1190,18 @@ export class Bots {
     return this.deps.admin.apps;
   }
 
+  /** Owning a Discord app does not grant authority over a bot after its ownership moves. */
+  async withAppAccess<T>(user: string, app: string, action: "settings" | "delete", work: () => Promise<T>): Promise<T> {
+    const attached = async () => (await this.deps.db.query<{ bot: string }>("select bot from discord_bots where app=$1", [app])).rows[0]?.bot;
+    const bot = await attached();
+    if (!bot) return work();
+    return withBotOwnerLock(this.deps.db, bot, async () => {
+      if (await attached() !== bot) throw new ApiError(409, "app_changed", "The app's bot changed; reload and try again");
+      await requireBotAccess(this.deps.db, user, bot, action);
+      return work();
+    });
+  }
+
   /**
    * A camel bot now runs under the app: its About me on Discord gets the made-with line (src/shared/made-with.ts). A
    * failure doesn't undo anything: it's logged, and the next save of the app's profile adds the line.
@@ -1215,13 +1228,17 @@ export class Bots {
 
   /** Connect an app with its bot token (or connect it again, reading its name from Discord). */
   async connectApp(user: string, token: string) {
-    const record = await this.apps().connect(user, token);
-    await this.installLink(record);
-    return this.appNamed(user, record);
+    const inspected = await this.apps().inspect(user, token);
+    return this.withAppAccess(user, inspected.applicationId, "settings", async () => {
+      const record = await this.apps().connect(user, token);
+      await this.installLink(record);
+      return this.appNamed(user, record);
+    });
   }
 
   /** Give a connected app a new token: commands released meanwhile reach it now. */
   async replaceAppToken(user: string, app: string, token: string) {
+    return this.withAppAccess(user, app, "settings", async () => {
     const apps = this.apps();
     await apps.owned(user, app);
     const record = await apps.connect(user, token, app);
@@ -1233,10 +1250,12 @@ export class Bots {
       await apps.removeMadeWith(app);
     }
     return this.appNamed(user, record);
+    });
   }
 
   /** Change what Discord shows for the app: its name, avatar, banner, description or presence. */
   async updateApp(user: string, app: string, input: AppProfileInput) {
+    return this.withAppAccess(user, app, "settings", async () => {
     const apps = this.apps();
     let record: AppRecord;
     try { record = await apps.updateProfile(user, app, input); }
@@ -1249,6 +1268,7 @@ export class Bots {
       throw error;
     }
     return this.appNamed(user, record);
+    });
   }
 
   /**
@@ -1258,6 +1278,7 @@ export class Bots {
    * place among the owner's apps. Its gateway closes at the next reconcile. Returns the bot that left it, if any.
    */
   async removeApp(user: string, app: string): Promise<{ bot: { id: string; name: string; renamedFrom?: string; renamed?: string } | null; madeWith: MadeWithRemoval }> {
+    return this.withAppAccess(user, app, "delete", async () => {
     const apps = this.apps();
     const record = await apps.owned(user, app);
     let bot: { id: string; name: string; renamedFrom?: string; renamed?: string } | null = null;
@@ -1284,11 +1305,12 @@ export class Bots {
     const { madeWith } = await apps.remove(user, app);
     console.log(JSON.stringify({ type: "app_removed", app, status: record.status, bot: bot?.id ?? null, madeWith }));
     return { bot, madeWith };
+    });
   }
 
   /** Read the app's profile and intents from Discord again. */
   async refreshApp(user: string, app: string) {
-    return this.appNamed(user, await this.apps().refresh(user, app));
+    return this.withAppAccess(user, app, "settings", async () => this.appNamed(user, await this.apps().refresh(user, app)));
   }
 
   private conflict(error: unknown) { return conflictError(error); }
