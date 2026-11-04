@@ -232,6 +232,11 @@ returned. It now ends the turn while the preview waits, and takes under a second
   into independent tests, retaining every assertion and the existing timeout. All sixteen repetitions passed
   under the same load after the split, and all sixteen passed without added load.
 
+- `tests/templates-welcome.test.ts`, batch scenario (found in the bot-config Sprites run, 2026-11-04):
+  the join-log timer can become due during the joins and post in the same alarm as the welcome flush.
+  Reading only the next alarm missed that post. The test now makes both timers due in order and checks
+  both alarms together. This reproduces the old failure without sleeps and still requires exactly one wave line.
+
 - web/src/api/mock/ops.test.ts and tests/discord-apps.test.ts (main runs 40047518351 and 40035225558,
   2026-10-23/24): the web mock records bot activity from four UTC days ago, but groups go-live dates by Monday.
   On Saturday and Sunday every cohort can start before recording, so requiring a non-minimum row was wrong.

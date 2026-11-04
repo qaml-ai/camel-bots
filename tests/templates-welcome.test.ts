@@ -105,7 +105,9 @@ const timerDue = (rig: TemplateRig, kind: string) => rig.query<{ due: number }>(
 const queued = (rig: TemplateRig, kind: string) => rig.query<{ n: number }>("select count(*) as n from core_queue where module = 'welcome' and kind = ?", kind)[0]!.n;
 /** Bring these kinds of welcome's timers due now, and fire core's alarm. */
 async function fire(rig: TemplateRig, ...kinds: string[]): Promise<Run> {
-  for (const kind of kinds) rig.exec("update core_timers set due = ? where module = 'welcome' and kind = ?", Date.now() - 1, kind);
+  // Preserve the requested order when several timers run in the same alarm.
+  const due = Date.now() - kinds.length;
+  for (const [index, kind] of kinds.entries()) rig.exec("update core_timers set due = ? where module = 'welcome' and kind = ?", due + index, kind);
   rig.alarms.set("core:timer", Date.now());
   const run = await rig.alarm();
   ok(run);
@@ -348,11 +350,13 @@ test("the batch: never pushed back (6), group cards (7), wave cards (8, 9), one 
     decisions = [];
     busy(rig);
     for (let at = 0; at < 12; at++) await join(rig, who(30 + at, `W${at}`));
-    const wave = sent(await fire(rig, "flush"), WELCOME)[0];
+    // The log can become due during the joins and run beside the flush. Force that ordering.
+    const waveRun = await fire(rig, "flush", "log");
+    const wave = sent(waveRun, WELCOME)[0];
     assert.match(textOf(wave), /12 people just joined\. Welcome to \*\*Server A\*\*, all of you!/);
     assert.doesNotMatch(json(wave), /<@\d|"gallery"|welcome:hi/);
     assert.deepEqual(decisions, []);
-    const log = sent(await fire(rig, "log"), LOG).map(textOf).join("\n");
+    const log = [...sent(waveRun, LOG), ...sent(await fire(rig, "log"), LOG)].map(textOf).join("\n");
     assert.equal(log.match(/people joined since the last welcome/g)?.length, 1, log);
 
     // 9: two more within the next 10 minutes: a wave card too.
