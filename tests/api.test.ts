@@ -1,6 +1,7 @@
 // The web API (src/api) on a real node: Postgres, v8-exec and SQLite, with Discord faked at its HTTP boundary (OAuth,
 // the user's and the app's REST calls) and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts).
 import { test, after } from "node:test";
+import { request as httpRequest } from "node:http";
 import { Agents } from "@camelai/run";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
@@ -2282,9 +2283,17 @@ test("draft custom pages: owner outside the guild, separate asset grant, typed p
   assert.equal(made.body.context.user.id, USERS.ana.id);
   assert.deepEqual(Object.keys(made.body.context.user).sort(), ["id", "isOwner", "name"]);
   assert.equal(made.body.context.guild.id, PREVIEW_GUILD);
+  const assetRequest = (path: string, cookie?: string) => new Promise<Response>((resolve, reject) => {
+    const request = httpRequest(new URL(path, node.url), { headers: { host: "bot-ui.camelai.com", ...(cookie ? { cookie } : {}) } }, response => {
+      const chunks: Buffer[] = [];
+      response.on("data", chunk => chunks.push(chunk));
+      response.on("end", () => resolve(new Response(Buffer.concat(chunks), { status: response.statusCode, headers: response.headers as Record<string, string> })));
+    });
+    request.on("error", reject); request.end();
+  });
   const grant = new URL(made.body.url);
   assert.equal(grant.origin, "https://bot-ui.camelai.com");
-  const asset = await fetch(node.url + grant.pathname, { headers: { host: grant.host, cookie: ana } });
+  const asset = await assetRequest(grant.pathname, ana);
   assert.equal(asset.status, 200);
   assert.equal(asset.headers.get("set-cookie"), null);
   assert.match(asset.headers.get("content-security-policy")!, /sandbox allow-scripts;/);
@@ -2292,7 +2301,7 @@ test("draft custom pages: owner outside the guild, separate asset grant, typed p
   assert.match(asset.headers.get("content-security-policy")!, /connect-src 'none'/);
   assert.match(asset.headers.get("cache-control")!, /no-store/);
   assert.match(await asset.text(), /Increment/);
-  assert.equal((await fetch(node.url + "/api/me", { headers: { host: grant.host, cookie: ana } })).status, 404);
+  assert.equal((await assetRequest("/api/me", ana)).status, 404);
   const invoke = (method: string, id = `id-${method}`, args: unknown = {}) => call(ana, "POST", `${path}/${made.body.id}/call`, { id, method, args });
   assert.deepEqual(code(await call(bo, "POST", `${path}/${made.body.id}/call`, { id: "bo", method: "count", args: {} })), [404, "not_found"]);
   assert.equal((await invoke("count")).body.result, 0);
@@ -2318,7 +2327,7 @@ test("draft custom pages: owner outside the guild, separate asset grant, typed p
   assert.equal(guildContext.config.greeting, "guild greeting");
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot}/preview`)).status, 204);
   assert.deepEqual(code(await invoke("increment", "after-reset")), [409, "ui_changed"]);
-  assert.equal((await fetch(node.url + grant.pathname, { headers: { host: grant.host } })).status, 404);
+  assert.equal((await assetRequest(grant.pathname)).status, 404);
   const reset = await call(ana, "POST", path, { guild: null });
   assert.equal(reset.status, 200, JSON.stringify(reset.body));
   assert.ok(!reset.body.context.methods.includes("guildContext"));

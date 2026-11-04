@@ -19,11 +19,11 @@ async function fixture() {
   const node = await cluster.node("ui-dispatch");
   const bot = "ui-dispatch", owner = "300000000000000001";
   await node.db.query("insert into users (id, name) values ($1, 'Ana')", [owner]);
-  await node.db.query("insert into discord_bots (bot, name) values ($1, 'UI test')", [bot]);
+  await node.db.query("insert into discord_bots (bot, name) values ($1, 'ui-test')", [bot]);
   await node.db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, owner]);
   await node.db.query("insert into preview_copies (bot, guild) values ($1, null)", [bot]);
   const directory = new MemoryBotDirectory();
-  await directory.upsertBot({ id: bot, name: "UI test" });
+  await directory.upsertBot({ id: bot, name: "ui-test" });
   let executed = 0;
   let afterWrite: (() => Promise<void>) | undefined;
   const pool: CodeExecutor = {
@@ -47,8 +47,8 @@ async function fixture() {
   });
   const database = await node.store.open(previewStore(bot, 0));
   await event(database, async () => {
-    await database.exec("create table count (n integer)");
-    await database.exec("insert into count values (0)");
+    await database.exec("create table count (id integer primary key, n integer)");
+    await database.exec("insert into count values (1, 0)");
   });
   const manifest: BotManifest = { rpc: { increment: { scope: "bot", effect: "write", input: { type: "null" }, output: { type: "integer" } } } };
   const descriptor = async (): Promise<PreviewRequest> => {

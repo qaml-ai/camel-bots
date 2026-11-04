@@ -48,8 +48,8 @@ function fixture() {
   const local = new LocalDatabase(join(dir, "bot.sqlite"), DEFAULT_LIMITS);
   local.restore({ rows: [] });
   local.begin();
-  local.exec("create table counts (n integer)", []);
-  local.exec("insert into counts values (7)", []);
+  local.exec("create table counts (id integer primary key, n integer)", []);
+  local.exec("insert into counts values (1, 7)", []);
   const prepared = local.prepareCommit()!;
   local.finishCommit(prepared);
   let external = 0;

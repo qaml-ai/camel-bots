@@ -161,7 +161,7 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
 MiB), reading a file's bytes and a picture's size (`ctx.files`).
 
 ## Server, voice, boosts, invites and the audit log
-<!-- index: moderation: before kicks, bans, timeouts, roles, reactions, members, purges, server info, voice, boosts, invites, audit log -->
+<!-- index: moderation: Kicks, bans, roles, members, purges, voice and audit log -->
 
 `ctx.discord.botRole(guild?)` gives the app's highest role as `{ id, name, position }`, or null for only @everyone.
 It needs `roles` or `moderation` and uses the same read budget as `listRoles`. Shared-app bots are one Discord user.
@@ -631,7 +631,7 @@ Use `ctx.secrets` for credentials and bot storage for documents (text: 8,000 cha
 
 
 ## Custom bot pages
-<!-- index: ui: Custom pages: ui/ files, typed bot.call, owner preview and screenshot tests. -->
+<!-- index: ui: Custom page files, calls and preview. -->
 
 Custom pages are owner-only draft previews while `BOT_UI_PREVIEW` is enabled; saving or releasing does not publish a page.
 Keep browser files under `ui/`, declare `manifest.ui: { entry: "ui/index.html", config: "extend" }`, and import `{ bot }` from `"@camel/bot"`.

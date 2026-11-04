@@ -66,8 +66,8 @@ test("the UI commit guard and durable append share a transaction, and a refused 
   await admin.query("insert into ui_guard values (1, 0)");
   const db = await a.store.open("ui-guard");
   await event(db, async () => {
-    await db.exec("create table values_kept (n integer)");
-    await db.exec("insert into values_kept values (1)");
+    await db.exec("create table values_kept (id integer primary key, n integer)");
+    await db.exec("insert into values_kept values (1, 1)");
   });
   await db.beginEvent();
   await db.exec("update values_kept set n = 2");

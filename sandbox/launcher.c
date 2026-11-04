@@ -45,8 +45,12 @@
 #include <unistd.h>
 
 #define RUNTIME_UID 1000
+#ifndef SANDBOX_UID
 #define SANDBOX_UID 1001
+#endif
+#ifndef SANDBOX_GID
 #define SANDBOX_GID 1001
+#endif
 #ifndef SOCKET_DIR
 #define SOCKET_DIR "/run/agent-sandbox"
 #endif

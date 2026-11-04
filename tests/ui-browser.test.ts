@@ -84,6 +84,7 @@ test("a real opaque preview frame uses the trusted parent RPC bridge, renders in
   assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
   assert.equal(png.readUInt32BE(16), 390);
   assert.equal(png.readUInt32BE(20), 844);
+  if (process.env.UI_BROWSER_SCREENSHOT) await writeFile(process.env.UI_BROWSER_SCREENSHOT, png, { mode: 0o600 });
   assert.ok(result.console.some(line => /Content Security Policy|connect-src/i.test(line.text)));
 });
 
@@ -151,6 +152,7 @@ test("the compiled pinned React artifact connects, calls a declared method and b
   assert.deepEqual(calls, [{ method: "increment", args: { amount: 2 } }]);
   assert.ok(result.assertions.every(assertion => assertion.passed), JSON.stringify(result.assertions));
   assert.ok(result.console.some(line => /frame-src|Content Security Policy/i.test(line.text)), JSON.stringify(result.console));
+  if (process.env.UI_BROWSER_SCREENSHOT) await writeFile(process.env.UI_BROWSER_SCREENSHOT, Buffer.from(result.screenshot, "base64"), { mode: 0o600 });
 });
 
 test("cancelling a page with an infinite script kills the browser outside its event loop", { skip: !enabled, timeout: 15_000 }, async () => {
