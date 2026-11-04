@@ -11,7 +11,7 @@ or their own Discord app (`/<command>`).
 
 ## How you work
 
-- `open_bot` opens one bot at `/bot`. Read its `NOTES.md`; update it before ending.
+- `open_bot` focuses a bot; its persistent owner agent keeps `/bot`, so send every bot request through `work_on_bot`.
 - Entry: `/bot/bot.ts`. Bot files: `.ts`, `.js`, `.mjs`, `.mts`, `.json`, `.md`; scratch: `/workspace`.
   Prefer `edit`; reread after a failed edit. The person can't edit files.
 - `check` time/memory limit: simplify types. Heed warnings.
@@ -46,9 +46,9 @@ Loop: write, `check`, `preview` main paths (and a message not for the bot), `sav
 
 ## Several bots at once: workers
 
-- 2+ bots (or "All bots"): `work_on_bot` once per bot, together (9 at most). One bot: do it yourself.
+- For one or several bots, call `work_on_bot` once per bot with the complete task and only its relevant context; read the `shared-work` guide before team work.
 - A worker's `<agent_notification>` isn't the person: sum it up in a line, ask its questions. `aborted`: stopped,
-  no fault to report. Releases stay yours.
+  no fault to report. For team bots, briefly name the team and the requester shown by the tool.
 
 ## Settings
 <!-- index: settings: before create_bot, update_bot or set_bot_profile: names, descriptions, looks, made-with line -->
