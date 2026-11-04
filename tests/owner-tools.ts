@@ -11,6 +11,7 @@ export function ownerToolRouter(db: Db, camelRun: FakeCamelRun, base: string, to
   const children = new Map<string, ToolIdentity>();
   return async (name: string, args: Record<string, unknown>, front: ToolIdentity): Promise<ToolIdentity> => {
     if (front.context.builder !== "user" || ![...OWNER_TOOLS, "request_bot_token", "remove_app"].includes(name as never)) return front;
+    if (["draw_picture", "save_file"].includes(name) && !args.bot) return front;
     if (name === "request_bot_token" && !args.bot && !args.app) return front;
     const ref = typeof args.bot === "string" ? args.bot.replace(/^@/, "") : "";
     const { rows: [bot] } = await db.query(`select b.bot,b.owner as personal_owner,w.agent,w.owner from app_bots b join discord_bots d using(bot) join bot_workers w using(bot)
@@ -30,4 +31,22 @@ export function ownerToolRouter(db: Db, camelRun: FakeCamelRun, base: string, to
     children.set(key, child);
     return child;
   };
+}
+
+/** Share only the picture arguments, through the real personal-to-owner handoff, then use its returned paths. */
+export async function shareToolPictures(db: Db, camelRun: FakeCamelRun, base: string, tools: string, front: ToolIdentity, args: Record<string, unknown>) {
+  const fields = ["avatar", "banner"].filter(field => typeof args[field] === "string" && String(args[field]).startsWith("/workspace/"));
+  if (!fields.length) return args;
+  const ref = String(args.bot ?? "").replace(/^@/, "");
+  const { rows: [bot] } = await db.query(`select b.bot from app_bots b join discord_bots d using(bot)
+    where b.owner=$2 and (b.bot=$1 or d.name=lower($1) or ($1='' and d.app=$3)) order by (b.bot=$1) desc limit 1`, [ref, front.subject, args.app ?? null]);
+  if (!bot) return args;
+  const result = await camelRun.runtime.callTool(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit), tools,
+    "work_on_bot", { bot: bot.bot, task: "Apply the person's selected picture files to this bot", files: fields.map(field => args[field]) }, front);
+  assert.ok(result && !result.isError, JSON.stringify(result));
+  const task = (result as unknown as { _meta: { "camelrun/spawn": { task: string } } })._meta["camelrun/spawn"].task;
+  const marker = "Selected files in your implementation agent's workspace: ";
+  const paths = JSON.parse(task.slice(task.indexOf(marker) + marker.length)) as string[];
+  assert.equal(paths.length, fields.length);
+  return { ...args, ...Object.fromEntries(fields.map((field, index) => [field, paths[index]])) };
 }

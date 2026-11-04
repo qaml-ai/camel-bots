@@ -3,7 +3,7 @@
 // each behind the person's approval. A drawing costs the person's day (camelRun's "builder" bucket, recorded as it is
 // drawn), at most DRAW_LIMITS.perTurn in one turn. A file over a look's 700 KB is refused in words the person can act on.
 // A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its API (tests/camelrun.ts).
-import { ownerToolRouter } from "./owner-tools.ts";
+import { ownerToolRouter, shareToolPictures } from "./owner-tools.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -89,7 +89,8 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: agentId };
   let keys = 0;
   /** A tool call in run `run` (its request id), approved by `approvedBy` when given. */
-  const call = async (name: string, args: Record<string, unknown>, options: { run?: string; approvedBy?: Record<string, unknown>; key?: string; at?: string } = {}) => {
+  const call = async (name: string, args: Record<string, unknown>, options: { run?: string; approvedBy?: Record<string, unknown>; key?: string; at?: string; implementationFile?: boolean } = {}) => {
+    if (["set_bot_profile", "set_app_pictures"].includes(name) && !options.implementationFile) args = await shareToolPictures(db, camelRun, base, tools, identity, args);
     const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": options.key ?? `k-${++keys}` } } };
     const claims = { req: options.run ?? "run-1", ...(options.approvedBy ? { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } : {}) };
     const request = new Request(tools, {
@@ -164,10 +165,15 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   assert.equal((await call("set_app_pictures", { bot: pebble, avatar: huge }, ok)).value, "Error: That picture is over 700 KB. Upload it in Settings → Picture and banner instead: it's shrunk to fit there.");
   assert.equal((await call("set_app_pictures", { bot: pebble, banner: huge }, ok)).value, "Error: That banner is over 700 KB. Upload it in Settings → Picture and banner instead: it's shrunk to fit there.");
   // A drawing over it: drawn again at low; one drawn at low already (a banner), simpler, never "low" again.
-  workspace.put("/drawings/big-picture.jpg", jpeg(LIMIT + 10));
-  assert.equal((await call("set_bot_profile", { bot: dice, avatar: "/workspace/drawings/big-picture.jpg" }, ok)).value, "Error: This drawing is over 700 KB: draw it again with draw_picture and quality \"low\", which comes out smaller");
-  workspace.put(banner.path.slice("/workspace".length), jpeg(LIMIT + 10));
-  assert.equal((await call("set_bot_profile", { bot: dice, banner: banner.path }, ok)).value, "Error: This drawing is over 700 KB: draw a simpler one with draw_picture (fewer details come out smaller)");
+  const implementation = await routed("check", { bot: dice }, identity);
+  const implementationWorkspace = camelRun.workspace(implementation.agent);
+  implementationWorkspace.put("/drawings/big-picture.jpg", jpeg(LIMIT + 10));
+  assert.equal((await call("set_bot_profile", { bot: dice, avatar: "/workspace/drawings/big-picture.jpg" }, { ...ok, implementationFile: true })).value, "Error: This drawing is over 700 KB: draw it again with draw_picture and quality \"low\", which comes out smaller");
+  const low = await camelRun.runtime.callTool(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit), tools, "draw_picture", { prompt: "A simple banner for the bot", kind: "banner" }, implementation);
+  assert.notEqual(low.isError, true, JSON.stringify(low));
+  const lowPath = JSON.parse((low.content[0] as { text: string }).text).path;
+  implementationWorkspace.put(lowPath.slice("/workspace".length), jpeg(LIMIT + 10));
+  assert.equal((await call("set_bot_profile", { bot: dice, banner: lowPath }, { ...ok, implementationFile: true })).value, "Error: This drawing is over 700 KB: draw a simpler one with draw_picture (fewer details come out smaller)");
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/workspace/uploads/r1/banner.webp" }, ok)).value), /a PNG, JPEG or GIF image/);
   assert.equal(discord.find("PATCH", "/users/@me").length, 2);
 
