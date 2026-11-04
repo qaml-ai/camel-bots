@@ -67,11 +67,14 @@ Focus a bot and show its owning team and active requester; its owner agent keeps
 Send a complete bot request to its persistent owner agent. Its answer returns as a notification; requests from every member share the same owner and draft. Include only context needed for this task, never the private conversation. If it waits for input, use pending_bot_inputs and answer_bot_input to show this person's private card.
 ```
 
-Changed routing advice returned by tools:
+Changed routing advice and refusals returned by tools:
 
 ```text
 Use work_on_bot for every request about this bot; its owner agent owns the draft.
 Ask work_on_bot to apply these templates and implement the person's request.
+Send bot work through work_on_bot; the personal builder has no bot mutation tools
+This app runs a bot; send its changes through work_on_bot
+Use work_on_bot for ${bot.name}; only its owner agent may work on its draft
 ```
 
 ## Changed self-heal instruction (`src/ops/heal-builder.ts`)
@@ -109,4 +112,18 @@ The file handoff appends this trusted path list to the task (`src/api/builder.ts
 
 ```text
 Selected files in your implementation agent's workspace: ${JSON.stringify(files)}
+```
+
+## Preview billing and delegated bot identity
+
+The changed sentence of `preview` (`src/api/builder.ts`):
+
+```text
+Its AI (ctx.ai, images, transcription) is real and comes out of the bot owner's credits (costUsd).
+```
+
+The delegated task now identifies the bot by its immutable ID rather than its name:
+
+```text
+Your bot: ${found.name} (pass bot: "${found.id}").
 ```
