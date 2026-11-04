@@ -7,7 +7,7 @@
 //
 // Skipped without CAMELRUN_CHECKOUT (CI's camelrun job sets it, .github/workflows/ci.yml):
 //   CAMELRUN_CHECKOUT=~/agent-runtime TEST_DATABASE_URL=postgres://… AGENT_V8_EXEC=… node --test tests/camelrun-real.test.ts
-import { test, after } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -91,53 +91,63 @@ async function camelRunServer(modelUrl: string, nodeOrigin: string) {
       PATH: process.env.PATH, HOME: root, AGENT_DATA_DIR: root, AGENT_DATABASE_URL: url.toString(), PORT: "0", HOST: "127.0.0.1",
       AGENT_TENANTS_FILE: join(root, "tenants.json"), AGENT_SESSION_SECRET: "camel-bots-contract-session-secret-32-chars",
       AGENT_SECRETS_KEY: randomBytes(32).toString("hex"), AGENT_PROVIDER: "openrouter", AGENT_MODEL: "openai/gpt-4.1", AGENT_BASE_URL: modelUrl,
-      AGENT_V8_EXEC: v8ExecBinary(), AGENT_SCHEDULER_INTERVAL_MS: "200",
+      AGENT_V8_EXEC: process.env.CAMELRUN_V8_EXEC ?? join(checkout!, "sandbox/v8-exec/target/release/v8-exec"), AGENT_SCHEDULER_INTERVAL_MS: "200",
       // The node is on this machine, over http: its origin allowed as a local dev setup allows it.
       AGENT_OUTBOUND_ALLOW_ORIGINS: nodeOrigin, AGENT_OUTBOUND_ALLOW_HTTP: "true", AGENT_OUTBOUND_ALLOW_CIDRS: "127.0.0.0/8",
     } as NodeJS.ProcessEnv,
     stdio: ["ignore", "pipe", "pipe"],
   });
   const logs: string[] = [];
-  const port = await new Promise<number>((resolve, reject) => {
-    let buffered = "";
-    const timer = setTimeout(() => reject(new Error(`camelRun did not start: ${logs.slice(-20).join("\n")}`)), 60_000);
-    child.stdout!.on("data", chunk => {
-      buffered += chunk;
-      const lines = buffered.split("\n");
-      buffered = lines.pop()!;
-      for (const line of lines) {
-        logs.push(line);
-        try { const port = JSON.parse(line)?.address?.port; if (port) { clearTimeout(timer); resolve(port); } } catch {}
-      }
-    });
-    child.stderr!.on("data", chunk => logs.push(String(chunk)));
-    child.on("exit", code => { clearTimeout(timer); reject(new Error(`camelRun exited (${code}): ${logs.slice(-20).join("\n")}`)); });
-  });
   const close = async () => {
-    if (child.exitCode === null) { const exited = new Promise(resolve => child.once("exit", resolve)); child.kill("SIGTERM"); await exited; }
+    if (child.exitCode === null && child.signalCode === null) { const exited = new Promise(resolve => child.once("exit", resolve)); child.kill("SIGTERM"); await exited; }
     const cleanup = new pg.Client({ connectionString: DATABASE });
     await cleanup.connect();
     await cleanup.query(`drop schema ${schema} cascade`).catch(() => {});
     await cleanup.end();
   };
+  let port: number;
+  try {
+    port = await new Promise<number>((resolve, reject) => {
+      let buffered = "";
+      const timer = setTimeout(() => reject(new Error(`camelRun did not start: ${logs.slice(-20).join("\n")}`)), 60_000);
+      child.stdout!.on("data", chunk => {
+        buffered += chunk;
+        const lines = buffered.split("\n");
+        buffered = lines.pop()!;
+        for (const line of lines) {
+          logs.push(line);
+          try { const port = JSON.parse(line)?.address?.port; if (port) { clearTimeout(timer); resolve(port); } } catch {}
+        }
+      });
+      child.stderr!.on("data", chunk => logs.push(String(chunk)));
+      child.on("exit", code => { clearTimeout(timer); reject(new Error(`camelRun exited (${code}): ${logs.slice(-20).join("\n")}`)); });
+    });
+  } catch (error) {
+    await close();
+    throw error;
+  }
   return { url: `http://127.0.0.1:${port}`, logs, close };
 }
 
-test("a node runs a bot's agent turn, its tool and ctx.ai through camelRun's real server, each spending from the owner's bot bucket", { skip, timeout: 240_000 }, async () => {
+test("a node runs a bot's agent turn, its tool and ctx.ai through camelRun's real server, each spending from the owner's bot bucket", { skip, timeout: 240_000 }, async (t) => {
   const model = await fakeModel();
+  let camelRun: Awaited<ReturnType<typeof camelRunServer>> | undefined;
+  let rest: FakeRest | undefined;
+  let v8: V8Exec | undefined;
+  let node: BotsNode | undefined;
+  // Register before starting the child: a startup failure must close the model too.
+  t.after(async () => {
+    await node?.crash().catch(() => {});
+    v8?.close();
+    await Promise.all([rest?.stop(), camelRun?.close(), model.close()]);
+  });
   // camelRun calls the bots' tools at the node's public URL: this machine, on a port picked now.
   const port = await freePort();
-  const camelRun = await camelRunServer(model.url, `http://127.0.0.1:${port}`);
-  const rest = await new FakeRest().start();
+  camelRun = await camelRunServer(model.url, `http://127.0.0.1:${port}`);
+  rest = await new FakeRest().start();
   rest.handler = req => (req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined);
-  const v8 = new V8Exec({ prespawn: 1 });
+  v8 = new V8Exec({ prespawn: 1 });
   const { pool } = await testDatabase();
-  let node: BotsNode | undefined;
-  after(async () => {
-    await node?.crash().catch(() => {});
-    v8.close();
-    await Promise.all([rest.stop(), camelRun.close(), model.close()]);
-  });
   try {
     node = await createNode({
       node: "contract", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port, internalSecret: "s", pool: v8,
@@ -241,12 +251,13 @@ test("a node runs a bot's agent turn, its tool and ctx.ai through camelRun's rea
   }
 });
 
-test("credits against camelRun's real server: a refused bot is marked out by camelRun's own words; Plus months are lots spent first and refunded by name", { skip, timeout: 240_000 }, async () => {
+test("credits against camelRun's real server: a refused bot is marked out by camelRun's own words; Plus months are lots spent first and refunded by name", { skip, timeout: 240_000 }, async (t) => {
   const model = await fakeModel();
-  const camelRun = await camelRunServer(model.url, "http://127.0.0.1:9");
+  let camelRun: Awaited<ReturnType<typeof camelRunServer>> | undefined;
+  t.after(async () => { await Promise.all([camelRun?.close(), model.close()]); });
+  camelRun = await camelRunServer(model.url, "http://127.0.0.1:9");
   const { pool } = await testDatabase();
   const db = pool();
-  after(async () => { await Promise.all([camelRun.close(), model.close()]); });
   await migrate(db);
   const config = { url: camelRun.url, apiKey: TOKEN };
   // Bots' free amount nothing, so the first ctx.ai call is refused for credit: in camelRun's words, which mark the bot.
@@ -279,12 +290,13 @@ test("credits against camelRun's real server: a refused bot is marked out by cam
   assert.deepEqual((await lots()).map(lot => lot[1]), [1000, 300]);
 });
 
-test("a spend against camelRun's real server: credits taken as a spend (not a refund), refused whole when short", { skip, timeout: 120_000 }, async () => {
+test("a spend against camelRun's real server: credits taken as a spend (not a refund), refused whole when short", { skip, timeout: 120_000 }, async (t) => {
   const model = await fakeModel();
-  const camelRun = await camelRunServer(model.url, "http://127.0.0.1:9");
+  let camelRun: Awaited<ReturnType<typeof camelRunServer>> | undefined;
+  t.after(async () => { await Promise.all([camelRun?.close(), model.close()]); });
+  camelRun = await camelRunServer(model.url, "http://127.0.0.1:9");
   const { pool } = await testDatabase();
   const db = pool();
-  after(async () => { await Promise.all([camelRun.close(), model.close()]); });
   await migrate(db);
   const credits = new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: TOKEN }, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 1, paid: true });
   await credits.configure();

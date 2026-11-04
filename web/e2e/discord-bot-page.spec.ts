@@ -489,8 +489,9 @@ test("one notice at a time: a token problem comes before a pause", async ({ page
 test("Activity: plain rows, commands as people type them, problems with a filter, details and a fix", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast");
   // The mock's live traffic may add rows while this runs; they all work.
+  // Regex text filters see the raw spaces between localized JSX nodes.
   const everything = page.getByRole("list", { name: "Everything it did" });
-  await expect(everything.getByRole("listitem").filter({ hasText: /^kit used \/mochi roll in #dice-tower/ }).first()).toBeVisible();
+  await expect(everything.getByRole("listitem").filter({ hasText: /^kit\s+used\s+\/mochi\s+roll\s+in\s+#dice-tower/ }).first()).toBeVisible();
   expect(await everything.getByRole("listitem").count()).toBeGreaterThanOrEqual(14);
 
   const chip = page.getByRole("button", { name: "1 problem" });
@@ -527,7 +528,7 @@ test("Activity hides what the bot saw and didn't respond to, until a switch show
   // mochi's 14 uses (rows that don't say whether it ignored them, as from an older API, read as before) and, hidden,
   // two messages, a reaction and someone joining that it let be.
   const everything = page.getByRole("list", { name: "Everything it did" });
-  await expect(everything.getByRole("listitem").filter({ hasText: /^kit used \/mochi roll in #dice-tower/ }).first()).toBeVisible();
+  await expect(everything.getByRole("listitem").filter({ hasText: /^kit\s+used\s+\/mochi\s+roll\s+in\s+#dice-tower/ }).first()).toBeVisible();
   await expect(everything).not.toContainText("didn't");
   await expect(page.getByText(/^1\d uses$/)).toBeVisible();
 
@@ -535,9 +536,9 @@ test("Activity hides what the bot saw and didn't respond to, until a switch show
   await expect(show).not.toBeChecked();
   await show.click();
   await expect(show).toBeChecked();
-  await expect(everything.getByRole("listitem").filter({ hasText: /^Saw a message, didn't reply in #dice-tower/ })).toHaveCount(2);
-  await expect(everything.getByRole("listitem").filter({ hasText: /^Saw a reaction, didn't respond in #dice-tower/ })).toHaveCount(1);
-  const joined = everything.getByRole("listitem").filter({ hasText: /^Saw someone join, didn't respond/ });
+  await expect(everything.getByRole("listitem").filter({ hasText: /^Saw\s+a\s+message,\s+didn't\s+reply\s+in\s+#dice-tower/ })).toHaveCount(2);
+  await expect(everything.getByRole("listitem").filter({ hasText: /^Saw\s+a\s+reaction,\s+didn't\s+respond\s+in\s+#dice-tower/ })).toHaveCount(1);
+  const joined = everything.getByRole("listitem").filter({ hasText: /^Saw\s+someone\s+join,\s+didn't\s+respond/ });
   await expect(joined).toHaveCount(1);
   // A neutral mark, not the green check: it neither worked nor failed.
   await expect(joined.getByLabel("Didn't respond")).toBeVisible();
@@ -568,19 +569,19 @@ test("a bot that ignored its newest 60 messages still shows its uses, in Activit
   // 14 uses (and the mock's live traffic may add some).
   await expect(page.getByText(/^1\d uses$/)).toBeVisible();
   const everything = page.getByRole("list", { name: "Everything it did" });
-  await expect(everything.getByRole("listitem").filter({ hasText: /^kit used \/mochi roll in #dice-tower/ }).first()).toBeVisible();
+  await expect(everything.getByRole("listitem").filter({ hasText: /^kit\s+used\s+\/mochi\s+roll\s+in\s+#dice-tower/ }).first()).toBeVisible();
   await expect(everything).not.toContainText("didn't");
   await expect(page.getByText("Nothing yet")).toHaveCount(0);
   // Every event: the newest page is only what it ignored.
   await page.getByRole("switch", { name: "Show what it didn't respond to" }).click();
-  await expect(everything.getByRole("listitem").filter({ hasText: /^Saw a message, didn't reply in #dice-tower/ }).first()).toBeVisible();
+  await expect(everything.getByRole("listitem").filter({ hasText: /^Saw\s+a\s+message,\s+didn't\s+reply\s+in\s+#dice-tower/ }).first()).toBeVisible();
   await expect(page.getByText(/^1\d uses$/)).toBeVisible();
 });
 
 test("Activity on a bot's own app shows its commands at the top level", async ({ page }) => {
   await page.goto("/bots/bot_nimbus?mock=problems&fast");
   const everything = page.getByRole("list", { name: "Everything it did" });
-  await expect(everything.getByRole("listitem").filter({ hasText: /^kit used \/ping in #tavern/ }).first()).toBeVisible();
+  await expect(everything.getByRole("listitem").filter({ hasText: /^kit\s+used\s+\/ping\s+in\s+#tavern/ }).first()).toBeVisible();
   await expect(everything).toContainText("Failed on /ping for kit in #tavern");
   await expect(everything).not.toContainText("/nimbus");
 });
@@ -707,7 +708,7 @@ test("the invite link: once its app joins a server, the page moves on to picking
   await page.goto("/bots/bot_nimbus?mock=problems&fast");
   await followInvite(page, context);
   const waiting = page.getByRole("dialog");
-  await expect(waiting.getByText(/^Waiting for \w+ to join a server/)).toBeVisible();
+  await expect(waiting.getByText(/^Waiting\s+for\s+\w+\s+to\s+join\s+a\s+server/)).toBeVisible();
 
   await appJoins(page, "bot_nimbus", COZY);
   const pick = page.getByRole("dialog", { name: "Where should nimbus work?" });
@@ -723,11 +724,11 @@ test("the invite link: a server its app was in already doesn't count, and one ad
   await appJoins(page, "bot_nimbus", DICE);
   await followInvite(page, context);
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText(/^Waiting for \w+ to join a server/)).toBeVisible();
+  await expect(dialog.getByText(/^Waiting\s+for\s+\w+\s+to\s+join\s+a\s+server/)).toBeVisible();
   // Asked several times over: still waiting, on no server.
   const asked = await appGuildsCalls(page);
   await expect.poll(() => appGuildsCalls(page), { timeout: 15_000 }).toBeGreaterThan(asked + 1);
-  await expect(dialog.getByText(/^Waiting for \w+ to join a server/)).toBeVisible();
+  await expect(dialog.getByText(/^Waiting\s+for\s+\w+\s+to\s+join\s+a\s+server/)).toBeVisible();
   await expect(page.getByRole("dialog", { name: "Where should nimbus work?" })).toHaveCount(0);
 
   await appJoins(page, "bot_nimbus", STUDY);
@@ -737,7 +738,7 @@ test("the invite link: a server its app was in already doesn't count, and one ad
 test("the invite link: of two servers added, the page takes one, and the other can be picked instead", async ({ page, context }) => {
   await page.goto("/bots/bot_nimbus?mock=problems&fast");
   await followInvite(page, context);
-  await expect(page.getByRole("dialog").getByText(/^Waiting for \w+ to join a server/)).toBeVisible();
+  await expect(page.getByRole("dialog").getByText(/^Waiting\s+for\s+\w+\s+to\s+join\s+a\s+server/)).toBeVisible();
   await appJoins(page, "bot_nimbus", COZY, DICE);
   const pick = page.getByRole("dialog", { name: "Where should nimbus work?" });
   await expect(pick.getByRole("status")).toContainText("Cozy Corner", { timeout: 10_000 });

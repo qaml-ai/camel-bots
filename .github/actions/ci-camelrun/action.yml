@@ -10,6 +10,9 @@ runs:
     - uses: actions/checkout@v4
       with: { repository: qaml-ai/run, ref: "${{ inputs.ref }}", path: camelrun }
     - uses: ./.github/actions/v8-exec
+    # The two repositories have different wire protocols; each needs its own binary.
+    - uses: ./.github/actions/v8-exec
+      with: { directory: camelrun/sandbox/v8-exec }
     - uses: ./.github/actions/test-postgres
       id: postgres
     - uses: actions/setup-node@v4

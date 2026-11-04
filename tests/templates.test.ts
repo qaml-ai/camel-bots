@@ -14,32 +14,20 @@ test.after(() => pool.close());
 
 
 
-// Two tests, not one: assembly typechecks and bundles every entry, and the bundle budgets do it again for the combos.
-// Together they ran past the 120 s a test gets as soon as the catalogue grew (verification: 710 KiB all-in-one, about a
-// minute on a fast machine), and a single test that long also made the typecheck-time assertions in its neighbours fail.
-// Half the entries each: a CI runner takes about four times as long as a laptop for this loop, and one test holding all
-// of them was cancelled at 180 s while the other half of the suite ran normally.
-const entryChecks = (half: 0 | 1): Array<[string, string[]]> => {
-  const all: Array<[string, string[]]> = [["core alone", []], ...readCatalog().map((entry): [string, string[]] => [entry.id, [entry.id]])];
-  return all.filter((_, index) => index % 2 === half);
-};
-
-for (const half of [0, 1] as const) test(`every catalog entry (${half ? "half two" : "half one"}) assembles to a bot that checks clean: no problems, no warnings, within limits`, { skip, timeout: 180_000 }, async () => {
-  const entries = entryChecks(half);
-  const sizes = new Map<string, number>();
-  for (const [name, ids] of entries) {
-    const { files, problems } = await assembleTemplate(ids);
-    assert.deepEqual(problems, [], name);
-    const checked = await checkBotClean(files, { pool });
-    assert.deepEqual(checked.problems, [], `${name}: problems`);
-    assert.deepEqual(checked.warnings, [], `${name}: warnings`);
-    const budget = checked.commands!;
-    assert.ok(budget.total <= budget.limits.total && budget.top <= budget.limits.top && budget.characters <= budget.limits.characters, `${name}: ${JSON.stringify(budget)}`);
-    for (const [group, count] of Object.entries(budget.groups)) assert.ok(count <= budget.limits.perGroup, `${name}: group ${group}`);
-    assert.ok(checked.typecheckMs.warm <= TYPECHECK_WARM_MS && checked.typecheckMs.cold <= TYPECHECK_COLD_MS, `${name}: typecheck ${JSON.stringify(checked.typecheckMs)}`);
-    console.log(JSON.stringify({ template: name, files: Object.keys(files).length, sourceBytes: checked.sourceBytes, bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: { total: budget.total, top: budget.top, characters: budget.characters }, handlers: checked.handlers }));
-    sizes.set(name, checked.bundleBytes);
-  }
+// Each entry has its own deadline. Even half the growing catalogue exceeded 180 s on draft PR runners;
+// independent tests keep that cumulative work from timing out while retaining each check's limits.
+const entryChecks: Array<[string, string[]]> = [["core alone", []], ...readCatalog().map((entry): [string, string[]] => [entry.id, [entry.id]])];
+for (const [name, ids] of entryChecks) test(`catalog entry ${name} assembles to a bot that checks clean: no problems, no warnings, within limits`, { skip, timeout: 180_000 }, async () => {
+  const { files, problems } = await assembleTemplate(ids);
+  assert.deepEqual(problems, [], name);
+  const checked = await checkBotClean(files, { pool });
+  assert.deepEqual(checked.problems, [], `${name}: problems`);
+  assert.deepEqual(checked.warnings, [], `${name}: warnings`);
+  const budget = checked.commands!;
+  assert.ok(budget.total <= budget.limits.total && budget.top <= budget.limits.top && budget.characters <= budget.limits.characters, `${name}: ${JSON.stringify(budget)}`);
+  for (const [group, count] of Object.entries(budget.groups)) assert.ok(count <= budget.limits.perGroup, `${name}: group ${group}`);
+  assert.ok(checked.typecheckMs.warm <= TYPECHECK_WARM_MS && checked.typecheckMs.cold <= TYPECHECK_COLD_MS, `${name}: typecheck ${JSON.stringify(checked.typecheckMs)}`);
+  console.log(JSON.stringify({ template: name, files: Object.keys(files).length, sourceBytes: checked.sourceBytes, bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: { total: budget.total, top: budget.top, characters: budget.characters }, handlers: checked.handlers }));
 });
 
 // The bundle budget (template-harness.ts): core whole, each module's own code (with every core helper kept on both sides,

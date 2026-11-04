@@ -192,7 +192,45 @@ up to `AGENT_ANSWER_WAIT_MS` (60 s) for the agent turn's answer, and the test en
 returned. It now ends the turn while the preview waits, and takes under a second instead of 120 s. tests/app-voice.test.ts's
 `join()` waited 20 s for a voice op that a refused join never sends; it now stops once the command has replied.
 
+## Integration fixture failures
+
+- On 2026-11-04, main runs 41852202674 and 41882375191 reached the 30-minute job timeout in camelrun.
+  The tests had failed in their first seconds: camelRun's newer codemode protocol was given camel-bots' v8-exec
+  binary (`v8-exec takes one execute request`). CI now builds or restores each repository's binary separately;
+  the fixture starts camelRun with the binary from its checkout. `CAMELRUN_V8_EXEC` overrides that path for
+  testing a startup failure. The fixture registers cleanup before starting the server and drops its schema on a
+  failed start, so a failure exits with its diagnostic instead of leaving the fake model listening until timeout.
+
 ## Flaky tests fixed
+
+- tests/templates-character.test.ts, composition and memory behavior (run 41898657353, 2026-11-04):
+  its correctness check inherited the production typechecker's 15-second wall deadline while sharing the runner
+  with three other files. It now gets 60 seconds for a single check, without retries. The catalogue and the
+  character's separate cold/warm timing test continue to enforce performance budgets; production stays at 15 seconds.
+  Stopping the first typecheck worker for 17 seconds reproduced the old failure; the same pause passes now.
+
+- tests/rolling-deploy.test.ts (run 41898577287, 2026-11-04): its continuous 20-message/second producer
+  outran execution on a slow runner and triggered intentional `bot_overloaded` shedding. It now keeps at most
+  eight messages awaiting a reply while retaining the same rate ceiling, overlap, handoff and delivery checks.
+  With each reply delayed 500 ms, the old producer shed messages and failed; the bounded producer passed twice.
+  Cleanup stops and joins the producer before closing the nodes.
+
+- tests/templates.test.ts, catalogue checks (runs 41893890571 and 41894262519, 2026-11-04): half the catalogue
+  shared a 180-second deadline. Individual typechecks passed, but their cumulative work exceeded the deadline
+  on a draft PR runner. Each catalogue entry now has its own test, with the same timeout, warning, command,
+  bundle and typecheck checks. The file still runs sequentially through the same sandbox pool.
+
+- tests/discord-host-messages.test.ts, the DM rate wait (run 41893906700, 2026-11-04): the first HTTP send
+  consumed part of a 300 ms window, so a slow send left less than the asserted 250 ms of limiter wait. A 125 ms
+  stall during that send reproduced it in three of three trials. The test now advances its clock only after the
+  second DM reaches the real limiter, and checks the recorded wait on the same clock. Its REST client is separate
+  so fake-time rate timestamps cannot leak into later tests. Three stalled trials and the full 31-test file pass.
+
+- web/e2e/ops-page.spec.ts, Growth (nightly run 41787060205, 2026-11-04): one test toured four independent
+  dashboard flows under a single 30-second deadline. The failing trace reached a final click with only 174 ms
+  left. With eight CPU busy loops and four browser workers it timed out in five of eight runs. Split the flows
+  into independent tests, retaining every assertion and the existing timeout. All sixteen repetitions passed
+  under the same load after the split, and all sixteen passed without added load.
 
 - web/src/api/mock/ops.test.ts and tests/discord-apps.test.ts (main runs 40047518351 and 40035225558,
   2026-10-23/24): the web mock records bot activity from four UTC days ago, but groups go-live dates by Monday.
