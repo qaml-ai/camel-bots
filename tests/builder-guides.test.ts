@@ -50,7 +50,7 @@ test("full: camel-builder's and its workers' prompts are what they were before B
   // Then the SDK's version line (src/api/sdk-version.ts).
   assert.equal(BUILDER_INSTRUCTIONS, [doc("builder.md"), doc("bot-authoring.md"), `${SDK_LINE}\n`].join("\n"));
   const workerSections = ["How you work", "Tokens and other people's text", "The bot module", "ctx", "Agents: conversations with tools"];
-  assert.equal(WORKER_INSTRUCTIONS, [doc("bot-worker.md"), guideSections(doc("builder.md"), workerSections), doc("bot-authoring.md")].join("\n"));
+  assert.equal(WORKER_INSTRUCTIONS, [doc("bot-worker.md"), guideSections(doc("builder.md"), workerSections).replace(/^- `open_bot` focuses.*\n/m, ""), doc("bot-authoring.md")].join("\n"));
 });
 
 test("BUILDER_PROMPT: full when unset, lean, and nothing else", () => {

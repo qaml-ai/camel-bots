@@ -32,7 +32,8 @@ async function rig(existing: Record<string, string> = {}) {
   await db.query("insert into app_bots (bot, owner, draft_volume) values ($1, $2, $3)", [bot, OWNER, volume]);
   await db.query(`
     insert into builder_agents (owner, agent, setup, open_bot) values ($1, $2, '', $3)
-    on conflict (owner) do update set open_bot = excluded.open_bot`, [OWNER, AGENT, bot]);
+    on conflict (owner) do update set open_bot = excluded.open_bot`, [OWNER, `${AGENT}-front`, bot]);
+  await db.query("insert into bot_workers(bot,owner,agent,implementation_agent,generation) values($1,$2,$3,$4,2)", [bot, OWNER, `${AGENT}-owner-${bot}`, AGENT]);
   const files: Record<string, string> = { "bot.ts": TEMPLATE, ...existing };
   const changed = new Set<string>();
   const drafts = {
@@ -60,7 +61,8 @@ async function rig(existing: Record<string, string> = {}) {
   });
   const unexpected = async (): Promise<never> => { throw new Error("Unexpected user input"); };
   const context: ToolContext = {
-    identity: { user: OWNER, subject: OWNER, tenant: "test", agent: AGENT, context: { builder: "user" } },
+    identity: { user: OWNER, subject: OWNER, tenant: "test", agent: AGENT, actor: OWNER,
+      parentAgentId: `${AGENT}-owner-${bot}`, rootAgentId: `${AGENT}-front`, context: { builder: "worker", bot, implementation: true } },
     signal: new AbortController().signal, idempotencyKey: bot, callId: bot, progress: () => {},
     confirm: unexpected, ask: unexpected, requireUrl: unexpected,
   };

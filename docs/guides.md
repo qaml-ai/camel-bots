@@ -622,7 +622,7 @@ export default {
 - `ctx.kv.get/set/delete/list(prefix)`: JSON values; `list` 1000 at most.
 
 ## Shared bot work
-<!-- index: shared-work: before working with a team's bot: shared context, permissions and the paying account -->
+<!-- index: shared-work: team context, permissions and billing -->
 
 Personal builders send every bot request to `work_on_bot`, even a single bot or a small settings change.
 Only the task and explicitly selected attachments cross into the bot's shared thread; never include private conversation history.
