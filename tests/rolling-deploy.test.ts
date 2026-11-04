@@ -3,7 +3,7 @@
 // without pause. Each message is written to the inbox once, its bot runs it, and it is received within LATE_MS of being
 // sent. The shards move by RESUME (no new IDENTIFY). Real Postgres, v8-exec and SQLite; Discord faked at its HTTP and
 // gateway boundary. The production counterpart is the deploy check (src/ops/deploy-check.ts).
-import { test, after } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
@@ -27,15 +27,19 @@ export default {
   async message(event: any, ctx: any) { await ctx.reply("seen " + event.message.id); },
 };`;
 
-test("a rolling deploy of gateway nodes and nodes loses no message, runs each once, and delays none past a few seconds", { skip, timeout: 240_000 }, async () => {
+test("a rolling deploy of gateway nodes and nodes loses no message, runs each once, and delays none past a few seconds", { skip, timeout: 240_000 }, async (t) => {
   const rest = await new FakeRest().start();
   const gateway = await new FakeGateway().start();
   gateway.heartbeatInterval = 3_600_000;
+  const acknowledged = new Set<string>();
   rest.handler = req => {
     if (req.method === "GET" && req.path === "/gateway/bot") return { body: { url: gateway.url, shards: SHARDS, session_start_limit: { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 16 } } };
     if (req.method === "GET" && req.path === "/users/@me") return { body: { id: "999000000000000001", username: "camel", bot: true } };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
-    if (req.method === "POST" && req.path === `/channels/${CHANNEL}/messages`) return { body: { id: snowflake() } };
+    if (req.method === "POST" && req.path === `/channels/${CHANNEL}/messages`) {
+      acknowledged.add(String(req.body.content).slice("seen ".length));
+      return { body: { id: snowflake() } };
+    }
     return undefined;
   };
   const keys = ed25519();
@@ -43,7 +47,11 @@ test("a rolling deploy of gateway nodes and nodes loses no message, runs each on
   const objects = new MemoryObjectStore();
   const v8 = new V8Exec({ prespawn: 2 });
   const nodes: BotsNode[] = [];
-  after(async () => {
+  let streaming = false;
+  let stream: Promise<void> | undefined;
+  t.after(async () => {
+    streaming = false;
+    await stream;
     for (const node of nodes) await node.crash().catch(() => {});
     v8.close();
     await Promise.all([rest.stop(), gateway.stop()]);
@@ -83,11 +91,13 @@ test("a rolling deploy of gateway nodes and nodes loses no message, runs each on
     }
   };
   const sent = new Map<string, number>();
-  let streaming = true;
-  // 20 a second, well inside the bot's REST budget: this is about delivery, not throughput (a reply that waits past
-  // its deadline fails its handler, which isn't run again).
-  const stream = (async () => {
+  streaming = true;
+  // At most 20 a second and eight awaiting a reply. A slow runner must not turn this delivery test into a flood
+  // that triggers the bot's intentional backlog shedding. A lost message still stalls the stream and fails the test.
+  stream = (async () => {
     for (let i = 0; streaming; i++) {
+      while (streaming && sent.size - acknowledged.size >= 8) await new Promise(resolve => setTimeout(resolve, 50));
+      if (!streaming) break;
       const id = snowflake();
       sent.set(id, Date.now());
       sendOnShard(i % SHARDS, { id, channel_id: CHANNEL, guild_id: guilds[i % SHARDS], author: { id: "300000000000000001", username: "ana" }, content: `message ${i}` });

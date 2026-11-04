@@ -203,6 +203,12 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- tests/rolling-deploy.test.ts (run 41898577287, 2026-11-04): its continuous 20-message/second producer
+  outran execution on a slow runner and triggered intentional `bot_overloaded` shedding. It now keeps at most
+  eight messages awaiting a reply while retaining the same rate ceiling, overlap, handoff and delivery checks.
+  With each reply delayed 500 ms, the old producer shed messages and failed; the bounded producer passed twice.
+  Cleanup stops and joins the producer before closing the nodes.
+
 - tests/templates.test.ts, catalogue checks (runs 41893890571 and 41894262519, 2026-11-04): half the catalogue
   shared a 180-second deadline. Individual typechecks passed, but their cumulative work exceeded the deadline
   on a draft PR runner. Each catalogue entry now has its own test, with the same timeout, warning, command,
