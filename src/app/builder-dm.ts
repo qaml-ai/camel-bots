@@ -56,6 +56,7 @@ import { recordCreateRun } from "../discord/bio-test.ts";
 import { PRIVACY_URL, TERMS_CHANGES, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
 import { versionName } from "../shared/version-label.ts";
 import { creditsPageUrl } from "./credit-ledger.ts";
+import { botVisibleSql, requireBotAccess } from "./teams.ts";
 
 export const BUILDER_DM_LIMITS = Object.freeze({
   /** How long a node holds a turn it follows before another may take it. */
@@ -887,7 +888,7 @@ export class BuilderDm {
       const talkingBot = (via.via === "reply" || via.via === "pick") && to !== BUILDER ? to : null;
       const ids = [...new Set([leftBot, wroteBot?.bot, talkingBot, ...(via.via === "pick" ? via.offered : []),
         via.via === "fallback" ? via.from : null, via.via === "cant_read" ? via.bot : null, via.via === "cant_read" ? via.moved : null].filter((bot): bot is string => !!bot))];
-      const { rows: owned } = ids.length ? await db.query<{ bot: string }>("select bot from app_bots where owner = $1 and bot = any($2)", [user, ids]) : { rows: [] };
+      const { rows: owned } = ids.length ? await db.query<{ bot: string }>(`select bot from app_bots b where ${botVisibleSql("b")} and bot = any($2)`, [user, ids]) : { rows: [] };
       const mine = new Set(owned.map(row => row.bot));
       const name = async (bot: string | null | undefined): Promise<DmNamed | null> => {
         const shown = bot ? dmName((await directory.bot(bot))?.name) : null;
@@ -928,7 +929,7 @@ export class BuilderDm {
     if (!approval || (!hello && await this.options.builder.declineUnknownBot(user.id, approval))) return false;
     const args = (approval.detail.arguments ?? {}) as { bot?: unknown };
     const name = typeof args.bot === "string"
-      ? (await this.options.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [args.bot, user.id])).rows[0]?.name as string | undefined
+      ? (await this.options.db.query(`select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and ${botVisibleSql("b", "$2")}`, [args.bot, user.id])).rows[0]?.name as string | undefined
       : undefined;
     if (!typedApproval(text, hello ? "post_hello" : String(approval.detail.tool ?? ""), name ? [name] : [])) return false;
     const by = user.global_name || user.username;
@@ -1076,7 +1077,7 @@ export class BuilderDm {
     try {
       const { db } = this.options;
       const found = typeof given.bot === "string"
-        ? (await db.query("select d.name as bot from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [given.bot, owner])).rows[0] as { bot?: string } | undefined
+        ? (await db.query(`select d.name as bot from app_bots b join discord_bots d using (bot) where b.bot = $1 and ${botVisibleSql("b", "$2")}`, [given.bot, owner])).rows[0] as { bot?: string } | undefined
         : typeof given.app === "string"
           ? (await db.query("select d.name as bot, a.name as app from discord_apps a left join discord_bots d on d.app = a.application_id where a.application_id = $1 and a.owner = $2", [given.app, owner])).rows[0] as { bot?: string | null; app?: string } | undefined
           : undefined;
@@ -1097,7 +1098,7 @@ export class BuilderDm {
       const known = APPROVALS[tool];
       const args = (input.detail.arguments ?? {}) as { bot?: unknown; app?: unknown; version?: unknown; summary?: unknown; channel?: unknown; label?: unknown };
       const name = typeof args.bot === "string"
-        ? (await this.options.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [args.bot, owner])).rows[0]?.name as string | undefined
+        ? (await this.options.db.query(`select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and ${botVisibleSql("b", "$2")}`, [args.bot, owner])).rows[0]?.name as string | undefined
         : undefined;
       // remove_app names an app (set_app_pictures may): its name, and the bot it runs.
       const app = (tool === "remove_app" || tool === "set_app_pictures") && typeof args.app === "string"
@@ -1612,7 +1613,7 @@ export class BuilderDm {
   private async followWorker(turn: TurnRow, worker: { agent: string; request: string; bot: string | null }) {
     const { db, node } = this.options;
     const { rows: [found] } = worker.bot === null ? { rows: [] } : await db.query(`
-      select d.name from app_bots b join discord_bots d using (bot) where b.owner = $1 and (b.bot = $2 or d.name = lower($3)) limit 1`, [turn.owner, worker.bot, worker.bot.replace(/^@/, "")]);
+      select d.name from app_bots b join discord_bots d using (bot) where ${botVisibleSql("b")} and (b.bot = $2 or d.name = lower($3)) limit 1`, [turn.owner, worker.bot, worker.bot.replace(/^@/, "")]);
     const bot = (found?.name as string | undefined) ?? worker.bot?.replace(/^@/, "") ?? "a bot";
     const id = `dmw_${createHash("sha256").update(worker.request).digest("hex").slice(0, 24)}`;
     const follow: WorkerFollow = { agent: worker.agent, request: worker.request, bot, message: null };
@@ -1749,7 +1750,7 @@ export class BuilderDm {
     for (const id of new Set(published)) {
       const { rows } = await this.options.db.query(`
         select d.bot, d.name from app_bots b join discord_bots d using (bot) join bot_releases r using (bot)
-        where b.bot = $1 and b.owner = $2 and r.released_at >= $3`, [id, turn.owner, turn.created_at]);
+        where b.bot = $1 and ${botVisibleSql("b", "$2")} and r.released_at >= $3`, [id, turn.owner, turn.created_at]);
       if (!rows[0]) continue;
       const bot = { id: rows[0].bot as string, name: rows[0].name as string };
       await this.addCard(turn.channel, bot)
@@ -1778,7 +1779,7 @@ export class BuilderDm {
     const { db, directory, dmChat } = this.options;
     const channel = interaction.channel_id ?? interaction.channel?.id;
     if (!dmChat || !channel || interaction.guild_id) return void await this.followUp(interaction, "This button works only in your DMs with camelBot.");
-    const { rows: [owned] } = await db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [id, user.id]);
+    const { rows: [owned] } = await db.query(`select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and ${botVisibleSql("b", "$2")}`, [id, user.id]);
     if (!owned) return void await this.followUp(interaction, "This isn't your bot.");
     const name = owned.name as string;
     if (!(await directory.dmChats(id))) return void await this.followUp(interaction, `@${name} doesn't chat in DMs now.`);
@@ -1815,10 +1816,12 @@ export class BuilderDm {
     const { bots } = this.options;
     if (!bots) return;
     const { rows } = only
-      ? await this.options.db.query("select bot from app_bots where owner = $1 and bot = any($2)", [turn.owner, only])
-      : await this.options.db.query("select bot from app_bots where owner = $1 and saved_at >= $2", [turn.owner, turn.created_at]);
+      ? await this.options.db.query(`select bot from app_bots b where ${botVisibleSql("b")} and bot = any($2)`, [turn.owner, only])
+      : await this.options.db.query(`select bot from app_bots b where ${botVisibleSql("b")} and saved_at >= $2
+          and (b.owner=$1 or exists (select 1 from team_audit a where a.bot=b.bot and a.actor=$1 and a.created_at >= $2 and a.action='bot.save'))`, [turn.owner, turn.created_at]);
     for (const { bot: id } of rows as Array<{ bot: string }>) {
       try {
+        await requireBotAccess(this.options.db, turn.owner, id, "deploy");
         const bot = await bots.get(turn.owner, id);
         if (bot.releasedVersion !== null && !bot.draftChanged) continue;
         const changes = await bots.changes(id);
@@ -1839,14 +1842,14 @@ export class BuilderDm {
   private async publishClick(interaction: RawInteraction, user: RawUser, id: string) {
     const { bots, rest, applicationId } = this.options;
     if (!bots) return;
-    try { await bots.owned(user.id, id); }
+    try { await requireBotAccess(this.options.db, user.id, id, "deploy"); }
     catch { return void await this.followUp(interaction, "This isn't yours to publish."); }
     const edit = (content: string) => rest.patch(`/webhooks/${applicationId}/${interaction.token}/messages/@original`, { auth: false, body: { content, components: [], allowed_mentions: NONE } });
     const card = interaction.message?.content ?? "";
     const bot = await bots.get(user.id, id);
     if (bot.releasedVersion !== null && !bot.draftChanged) return void await edit(`${card}\n-# Already published: version ${bot.releasedVersion} is live`);
     let version: string;
-    try { const released = await bots.release(id, undefined, user.id); version = versionName(released.version, released.label); }
+    try { const released = await this.options.builder.ownerCommand(user.id, id, "release"); version = versionName(released.version, released.label); }
     catch (error) {
       const status = (error as { status?: number }).status;
       if (typeof status === "number" && status < 500) return void await this.followUp(interaction, clipText((error as Error).message, 1900));

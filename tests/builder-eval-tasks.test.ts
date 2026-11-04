@@ -141,6 +141,9 @@ async function save(bot: string, files: Record<string, string>) {
     await db.query("update app_bots set draft_volume = $2 where bot = $1", [bot, volume]);
   }
   const snapshot = camelRun.snapshot(volume, files);
+  const draft = camelRun.volumes.get(volume)!;
+  draft.files.clear();
+  for (const [path, content] of Object.entries(files)) draft.files.set(`/${path}`, { content: Buffer.from(content), version: ++draft.seq });
   await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now(), updated_at = now() where bot = $1", [bot, snapshot, sourceHash(files)]);
 }
 

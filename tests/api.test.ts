@@ -1046,7 +1046,10 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await tool("read_version_file", { bot: "counter-bot", version: 1, path: "NOTES.md" })).value.content, "v1 notes");
   assert.match((await tool("read_version_file", { bot: "counter-bot", version: 1, path: "lib/words.ts" })).value, /no file/);
   assert.equal((await tool("versions", { bot: "bnope" })).error, true);
-  assert.match((await tool("read_version_file", { bot: bot.id, version: 1, path: "bot.ts" }, { subject: USERS.bo.id, context: { builder: "user" }, agent: agent.id })).value, /not its person's camel-builder/);
+  const forged = await mcp(await runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_version_file", arguments: { bot: bot.id, version: 1, path: "bot.ts" } } }, { subject: USERS.bo.id, context: { builder: "user" }, agent: agent.id }));
+  const denied = await forged.json() as { error?: { message: string }; result?: { isError?: boolean; content?: unknown[] } };
+  assert.ok(!forged.ok || denied.error || denied.result?.isError, JSON.stringify(denied));
+  assert.match(JSON.stringify(denied), /not its person's camel-builder/);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/versions/1/rollback`)).body.version, 5);
   assert.equal((await tool("logs", { bot: "counter-bot" })).value.events.length, 5);
   assert.equal((await tool("logs", { bot: "counter-bot" })).value.notAdded, undefined);
