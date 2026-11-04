@@ -172,7 +172,7 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
   };
   const choose = (server: unknown) => ({ input_1: { action: "accept", content: { server } } } satisfies Record<string, Answer>);
 
-  await t.test("personal builders focus bots without reading their server; the implementation reads its source", async () => {
+  await t.test("personal builders see only the test-server summary; the implementation reads its source", async () => {
     current = undefined;
     const opened = await call("open_bot", { bot });
     assert.equal(opened.error, false, opened.value);
@@ -192,16 +192,21 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
     ];
     for (const [from, expected] of cases) {
       copies.sources.set(bot, from);
+      const before = copies.calls.length;
       const focused = await call("open_bot", { bot });
       assert.equal(focused.error, false, focused.value);
-      assert.ok(!("testServer" in focused.value));
+      const { next, ...summary } = focused.value.testServer;
+      assert.deepEqual(summary, expected);
+      assert.deepEqual(copies.calls.slice(before).map(call => call.method), ["source"]);
+      for (const field of ["server", "channels", "roles"]) assert.ok(!(field in focused.value));
       const result = await call("read_test_server", { bot });
       assert.equal(result.error, false, result.value);
       assert.deepEqual(result.value.testServer, expected);
     }
     const created = await call("create_bot", { name: "copied", description: "Has a test server" }, { key: "create-copy" });
     assert.equal(created.error, false, created.value);
-    assert.ok(!("testServer" in created.value));
+    assert.equal(created.value.testServer.madeUp, true);
+    assert.match(created.value.testServer.next, /pick_test_server/);
     copies.sources.set(created.value.bot.id, source);
     assert.deepEqual((await call("read_test_server", { bot: created.value.bot.id })).value.testServer, { copies: "Cozy Corner", guild: GUILD, chosen: false });
     copies.sourceError = new Error("Copy lookup failed");
