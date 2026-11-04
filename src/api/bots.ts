@@ -183,6 +183,8 @@ export interface BotsDeps {
   pool?: CodeExecutor;
   /** Called after a bot is created, and before it is deleted (its draft leaves camel-builder, and its volume goes). */
   onCreate?(bot: string, owner: string): Promise<void>;
+  /** Installing unpublished code goes through the persistent owner queue. */
+  onInstallRelease?(user: string, bot: string): Promise<void>;
   onDelete?(bot: string): Promise<void>;
   /** After a reset of a bot's test data: its old generation's preview agents go (BotAgents.removePreview). */
   onPreviewReset?(bot: string, generation: number): Promise<void>;
@@ -1036,7 +1038,8 @@ export class Bots {
 
   /** Everything of a bot's, in the order a failure can be asked again (remove). */
   private async erase(bot: string, previewGeneration: number) {
-    await this.deps.onDelete?.(bot).catch(error => console.error(JSON.stringify({ type: "builder_delete_failed", bot, error: (error as Error).message })));
+    // The owner and its children must stop before their source and runtime data disappear.
+    await this.deps.onDelete?.(bot);
     await removeBot(this.deps.admin, bot);
     // Its live and preview databases, before its row: a failure leaves the bot to delete again (destroy is idempotent).
     await this.deps.dispatcher.destroy(bot);
@@ -1170,8 +1173,8 @@ export class Bots {
    * of the owner's bots still has the base (once that one is free, the bot takes it). Nothing changes unless the bot is
    * still under that app: a move may have come in between. Returns its old name when it changed.
    */
-  private async nameAfterApp(user: string, bot: string, app: string, { keep }: { keep: boolean }): Promise<string | null> {
-    const [current, record] = await Promise.all([this.deps.admin.directory.bot(bot), this.apps().get(user, app)]);
+  private async nameAfterApp(user: string, bot: string, app: string, { keep, appOwner = user }: { keep: boolean; appOwner?: string }): Promise<string | null> {
+    const [current, record] = await Promise.all([this.deps.admin.directory.bot(bot), this.apps().get(appOwner, app)]);
     if (!current || current.app !== app || !record) return null;
     const base = nameFromApp(record.name);
     const others = await this.otherNames(user, bot);
@@ -1190,15 +1193,17 @@ export class Bots {
     return this.deps.admin.apps;
   }
 
-  /** Owning a Discord app does not grant authority over a bot after its ownership moves. */
-  async withAppAccess<T>(user: string, app: string, action: "settings" | "delete", work: () => Promise<T>): Promise<T> {
-    const attached = async () => (await this.deps.db.query<{ bot: string }>("select bot from discord_bots where app=$1", [app])).rows[0]?.bot;
-    const bot = await attached();
-    if (!bot) return work();
+  /** An attached app follows its bot's permissions; its stored credentials never leave the server. */
+  async withAppAccess<T>(user: string, app: string, action: "read" | "settings" | "delete", work: (credentialOwner: string) => Promise<T>): Promise<T> {
+    const attached = async () => (await this.deps.db.query<{ bot: string; owner: string }>("select b.bot,a.owner from discord_bots b join discord_apps a on a.application_id=b.app where b.app=$1", [app])).rows[0];
+    const current = await attached();
+    if (!current) return work(user);
+    const bot = current.bot;
     return withBotOwnerLock(this.deps.db, bot, async () => {
-      if (await attached() !== bot) throw new ApiError(409, "app_changed", "The app's bot changed; reload and try again");
+      const binding = await attached();
+      if (binding?.bot !== bot) throw new ApiError(409, "app_changed", "The app's bot changed; reload and try again");
       await requireBotAccess(this.deps.db, user, bot, action);
-      return work();
+      return work(binding.owner);
     });
   }
 
@@ -1213,7 +1218,7 @@ export class Bots {
 
   /** After its name may have changed on Discord: the bot the app runs, if any, follows it. */
   private async appNamed(user: string, record: AppRecord): Promise<AppRecord> {
-    if (record.bot) await this.nameAfterApp(user, record.bot, record.applicationId, { keep: true });
+    if (record.bot) await this.nameAfterApp(user, record.bot, record.applicationId, { keep: true, appOwner: record.owner });
     return record;
   }
 
@@ -1229,8 +1234,8 @@ export class Bots {
   /** Connect an app with its bot token (or connect it again, reading its name from Discord). */
   async connectApp(user: string, token: string) {
     const inspected = await this.apps().inspect(user, token);
-    return this.withAppAccess(user, inspected.applicationId, "settings", async () => {
-      const record = await this.apps().connect(user, token);
+    return this.withAppAccess(user, inspected.applicationId, "settings", async appOwner => {
+      const record = await this.apps().connect(appOwner, token);
       await this.installLink(record);
       return this.appNamed(user, record);
     });
@@ -1238,10 +1243,10 @@ export class Bots {
 
   /** Give a connected app a new token: commands released meanwhile reach it now. */
   async replaceAppToken(user: string, app: string, token: string) {
-    return this.withAppAccess(user, app, "settings", async () => {
+    return this.withAppAccess(user, app, "settings", async appOwner => {
     const apps = this.apps();
-    await apps.owned(user, app);
-    const record = await apps.connect(user, token, app);
+    await apps.owned(appOwner, app);
+    const record = await apps.connect(appOwner, token, app);
     // Its commands and install link (syncApp) with the bot's.
     if (record.bot) await this.resyncCommands(record.bot);
     else {
@@ -1255,14 +1260,14 @@ export class Bots {
 
   /** Change what Discord shows for the app: its name, avatar, banner, description or presence. */
   async updateApp(user: string, app: string, input: AppProfileInput) {
-    return this.withAppAccess(user, app, "settings", async () => {
+    return this.withAppAccess(user, app, "settings", async appOwner => {
     const apps = this.apps();
     let record: AppRecord;
-    try { record = await apps.updateProfile(user, app, input); }
+    try { record = await apps.updateProfile(appOwner, app, input); }
     catch (error) {
       // A later part (its description) can fail after Discord took the new name: the bot follows the name all the same.
       if (input.name !== undefined) {
-        await apps.get(user, app).then(now => now && this.appNamed(user, now))
+        await apps.get(appOwner, app).then(now => now && this.appNamed(user, now))
           .catch(rename => console.error(JSON.stringify({ type: "bot_rename_failed", app, error: (rename as Error).message })));
       }
       throw error;
@@ -1278,9 +1283,9 @@ export class Bots {
    * place among the owner's apps. Its gateway closes at the next reconcile. Returns the bot that left it, if any.
    */
   async removeApp(user: string, app: string): Promise<{ bot: { id: string; name: string; renamedFrom?: string; renamed?: string } | null; madeWith: MadeWithRemoval }> {
-    return this.withAppAccess(user, app, "delete", async () => {
+    return this.withAppAccess(user, app, "delete", async appOwner => {
     const apps = this.apps();
-    const record = await apps.owned(user, app);
+    const record = await apps.owned(appOwner, app);
     let bot: { id: string; name: string; renamedFrom?: string; renamed?: string } | null = null;
     if (record.bot) {
       const profile = await this.deps.admin.directory.bot(record.bot);
@@ -1302,7 +1307,7 @@ export class Bots {
         }
       }
     }
-    const { madeWith } = await apps.remove(user, app);
+    const { madeWith } = await apps.remove(appOwner, app);
     console.log(JSON.stringify({ type: "app_removed", app, status: record.status, bot: bot?.id ?? null, madeWith }));
     return { bot, madeWith };
     });
@@ -1310,7 +1315,7 @@ export class Bots {
 
   /** Read the app's profile and intents from Discord again. */
   async refreshApp(user: string, app: string) {
-    return this.withAppAccess(user, app, "settings", async () => this.appNamed(user, await this.apps().refresh(user, app)));
+    return this.withAppAccess(user, app, "settings", async appOwner => this.appNamed(user, await this.apps().refresh(appOwner, app)));
   }
 
   private conflict(error: unknown) { return conflictError(error); }
@@ -2466,6 +2471,10 @@ export class Bots {
    * (Binding.joined), takes its place; every channel picked by its owner stays.
    */
   async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean; actor?: string } = {}) {
+    return withBotOwnerLock(this.deps.db,bot,()=>this.bindLocked(bot,guild,channel,options));
+  }
+
+  private async bindLocked(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean; actor?: string } = {}) {
     const principal = await botPrincipal(this.deps.db, bot);
     const owner = options.actor ?? principal.owner;
     if (!owner) throw new ApiError(403, "actor_required", "Choose a team member to add this bot to Discord");
@@ -2508,7 +2517,12 @@ export class Bots {
    * card offers that server again, and picks the channel for a bot added a moment ago. `via`: where its link was made.
    */
   async recordInstall(owner: string, bot: string, guild: string, app: string | null, via: string | null): Promise<void> {
-    await this.deps.db.query("insert into bot_installs (guild, owner, bot, app, via) values ($1, $2, $3, $4, $5)", [guild, owner, bot, app, via]);
+    await this.withBotAccess(owner,bot,"deploy",()=>this.deps.db.query("insert into bot_installs (guild, owner, bot, app, via) values ($1, $2, $3, $4, $5)", [guild, owner, bot, app, via]));
+  }
+
+  /** Keep authorization and its asynchronous side effects in one admission window. */
+  withBotAccess<T>(user:string,bot:string,action:BotAction,work:()=>Promise<T>):Promise<T> {
+    return withBotOwnerLock(this.deps.db,bot,async()=>{await requireBotAccess(this.deps.db,user,bot,action);return work();});
   }
 
   /**
@@ -2516,6 +2530,7 @@ export class Bots {
    * when it isn't in Discord and there are changes to publish (adding a channel to a live bot changes nothing else).
    */
   async add(user: string, bot: string, guild: string, channel: string | typeof ALL_CHANNELS, options: { auto?: boolean } = {}) {
+    await this.owned(user,bot,"deploy");
     const current = await this.get(user, bot);
     // Every channel by its app's joining (`joined`) isn't a place picked: a channel picked there replaces it.
     const there = current.bindings.find(binding => binding.guildId === guild && ((binding.allChannels && !binding.joined) || binding.channelId === channel));
@@ -2523,9 +2538,15 @@ export class Bots {
     if (options.auto && current.bindings.some(binding => binding.guildId === guild && !binding.auto && !binding.joined)) return current;
     if (!there) {
       const newer = current.releasedVersion !== null && (await this.deps.db.query("select 1 from bot_versions where bot = $1 and version > $2 limit 1", [bot, current.releasedVersion])).rows.length > 0;
-      if (current.releasedVersion === null || (!current.bindings.length && (current.draftChanged || newer))) await this.release(bot, undefined, user);
+      if (current.releasedVersion === null || (!current.bindings.length && (current.draftChanged || newer))) {
+        if(this.deps.onInstallRelease) await this.deps.onInstallRelease(user,bot);
+        else await this.release(bot, undefined, user);
+      }
     }
-    return this.bind(bot, guild, channel, { ...options, actor: user });
+    return this.withBotAccess(user,bot,"deploy",async()=>{
+      if((await this.get(user,bot)).app?.id !== current.app?.id) throw new ApiError(409,"app_changed","The bot's Discord app changed; start its install again");
+      return this.bind(bot, guild, channel, { ...options, actor: user });
+    });
   }
 
   /**

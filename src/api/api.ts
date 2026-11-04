@@ -554,9 +554,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const discord = config.discord.apiBase ? { apiBase: config.discord.apiBase } : {};
     // The bot's own app: the code is its app's, exchanged with its client secret.
     const app = claim.a;
+    // A sealed link is not lasting authority: membership and the selected app
+    // may have changed while the person was on Discord's screen.
+    const withInstallAccess = <T,>(work: () => Promise<T>) => bots.withBotAccess(claim!.u,bot,"deploy",async()=>{
+      if((await bots.get(claim!.u,bot)).app?.id !== app) throw new ApiError(409,"app_changed","The bot's Discord app changed; start its install again");
+      return work();
+    });
     let installed: Awaited<ReturnType<typeof completeInstall>>;
     try {
-      const clientSecret = app ? await appsOn().clientSecret(app) : config.discord.clientSecret;
+      const clientSecret = await withInstallAccess(async()=>app ? await appsOn().clientSecret(app) : config.discord.clientSecret);
       if (!clientSecret) {
         failed("client_secret_missing");
         return fail("The app's client secret was removed. Add it again in the bot's Settings, or pick the channel in camel bots.");
@@ -567,7 +573,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         failed("exchange", { discordStatus: error.status, code: error.code, redirectUri: installRedirect });
         // Reset in the portal since: forget it, so the bot's page picks channels itself again.
         if (app && (error.status === 401 || error.code === "invalid_client")) {
-          await appsOn().dropClientSecret(app);
+          await withInstallAccess(()=>appsOn().dropClientSecret(app));
           return fail("Discord stopped accepting the app's client secret (was it reset?). Add the new one in the bot's Settings, or pick the channel in camel bots.");
         }
       } else failed("exchange", { error: (error as Error).message });
@@ -579,13 +585,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return fail("This link is for someone else's bot. Open it signed in to Discord as the bot's owner.");
     }
     const { guildId, guild, legacyWebhook } = installed;
-    await bots.recordInstall(claim.u, bot, guildId, app ?? null, claim.v ?? null).catch(error => failed("record", { guild: guildId, error: (error as Error).message }));
-    if (!app) {
-      await directory.guildInstalled(guildId, installed.guildName ?? "").catch(error => failed("guild_installed", { guild: guildId, error: (error as Error).message }));
-    }
+    const steps = await withInstallAccess(async () => {
+      await bots.recordInstall(claim!.u, bot, guildId, app ?? null, claim!.v ?? null).catch(error => failed("record", { guild: guildId, error: (error as Error).message }));
+      if (!app) {
+        await directory.guildInstalled(guildId, installed.guildName ?? "").catch(error => failed("guild_installed", { guild: guildId, error: (error as Error).message }));
+      }
+      return bots.nextSteps(bot).catch(() => ({ needsChannel: true, voice: null }));
+    });
     // A link made before webhook.incoming was dropped: its webhook goes, and the channel picked on Discord's screen counts.
     if (legacyWebhook) void deleteInstallWebhook(legacyWebhook.webhook, discord).catch(error => failed("webhook_delete", { guild: guildId, channel: legacyWebhook.channelId, error: (error as Error).message }));
-    const steps = await bots.nextSteps(bot).catch(() => ({ needsChannel: true, voice: null }));
     const server = guild.name ?? "your server";
     const botPage = `/bots/${encodeURIComponent(bot)}`;
     const elsewhere = { label: "Wrong server? Add it to another", href: `${botPage}/add` };
@@ -1098,18 +1106,18 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const user = signedIn(context).user.id;
     return app(await setupStep("connect", user, async () => bots.connectApp(user, (await body(request, S.AppToken)).token)));
   });
-  route("GET", "/api/apps/:app", async (_request, params, context) => app(await appsOn().owned(signedIn(context).user.id, params.app)));
+  route("GET", "/api/apps/:app", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "read", owner => appsOn().owned(owner, params.app))));
   route("PATCH", "/api/apps/:app", async (request, params, context) => app(await bots.updateApp(signedIn(context).user.id, params.app, await body(request, S.UpdateApp))));
   route("PUT", "/api/apps/:app/token", async (request, params, context) =>
     app(await bots.replaceAppToken(signedIn(context).user.id, params.app, (await body(request, S.AppToken)).token)));
   // Its OAuth2 client secret, for Add to Discord in one Discord screen (checked with Discord; sealed; never sent back).
   route("PUT", "/api/apps/:app/client-secret", async (request, params, context) =>
-    app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", async () => appsOn().setClientSecret(signedIn(context).user.id, params.app, (await body(request, S.AppClientSecret)).secret))));
-  route("DELETE", "/api/apps/:app/client-secret", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", () => appsOn().setClientSecret(signedIn(context).user.id, params.app, null))));
+    app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", async owner => appsOn().setClientSecret(owner, params.app, (await body(request, S.AppClientSecret)).secret))));
+  route("DELETE", "/api/apps/:app/client-secret", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", owner => appsOn().setClientSecret(owner, params.app, null))));
   route("POST", "/api/apps/:app/refresh", async (_request, params, context) => app(await bots.refreshApp(signedIn(context).user.id, params.app)));
-  route("POST", "/api/apps/:app/message-content", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", () => appsOn().enableMessageContent(signedIn(context).user.id, params.app))));
-  route("POST", "/api/apps/:app/server-members", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", () => appsOn().enableServerMembers(signedIn(context).user.id, params.app))));
-  route("GET", "/api/apps/:app/guilds", async (_request, params, context) => json(await appsOn().botGuilds(signedIn(context).user.id, params.app)));
+  route("POST", "/api/apps/:app/message-content", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", owner => appsOn().enableMessageContent(owner, params.app))));
+  route("POST", "/api/apps/:app/server-members", async (_request, params, context) => app(await bots.withAppAccess(signedIn(context).user.id, params.app, "settings", owner => appsOn().enableServerMembers(owner, params.app))));
+  route("GET", "/api/apps/:app/guilds", async (_request, params, context) => json(await bots.withAppAccess(signedIn(context).user.id, params.app, "read", owner => appsOn().botGuilds(owner, params.app))));
   route("DELETE", "/api/apps/:app", async (_request, params, context) => {
     await bots.removeApp(signedIn(context).user.id, params.app);
     return new Response(null, { status: 204 });

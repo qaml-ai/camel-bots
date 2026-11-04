@@ -8,7 +8,7 @@ import { testDatabase } from "./storage-helpers.ts";
 
 const denied = (status: number) => (error: unknown) => error instanceof ApiError && error.status === status;
 
-async function fixture() {
+async function fixture(onDelete?: () => Promise<void>) {
   const { pool } = await testDatabase(), db = pool();
   const alice = "720000000000000001", bob = "720000000000000002", app = "820000000000000001", bot = "team-app";
   await db.query("insert into users(id,name) values($1,'Alice'),($2,'Bob')", [alice, bob]);
@@ -27,11 +27,11 @@ async function fixture() {
     connect: async () => { calls.push("connect"); return record; },
     owned: async () => record,
     get: async () => record,
-    updateProfile: async () => { calls.push("profile"); return record; },
+    updateProfile: async (owner: string) => { assert.equal(owner, alice, "the stored app credential owner stays internal"); calls.push("profile"); return record; },
     refresh: async () => { calls.push("refresh"); return record; },
     remove: async () => { calls.push("remove"); return { madeWith: {} }; },
   };
-  const bots = new Bots({ db, admin: { apps, directory: { bot: async () => null } }, rest: {} } as unknown as BotsDeps);
+  const bots = new Bots({ db, admin: { apps, directory: { bot: async () => null } }, rest: {}, onDelete } as unknown as BotsDeps);
   return { db, alice, bob, app, bot, team, teams, bots, calls };
 }
 
@@ -57,6 +57,14 @@ test("a personally owned Discord app cannot bypass its team bot's settings and d
   assert.deepEqual(f.calls, ["profile", "delete-authorized"]);
 });
 
+test("deletion preserves the bot and its source when stopping its owner fails", async () => {
+  const f = await fixture(async () => { throw new Error("owner did not stop"); });
+  await assert.rejects(f.bots.remove(f.alice, f.bot, "page"), /owner did not stop/);
+  assert.equal((await f.db.query("select bot from app_bots where bot=$1", [f.bot])).rowCount, 1);
+  assert.equal((await f.db.query("select bot from discord_bots where bot=$1", [f.bot])).rowCount, 1);
+  assert.equal((await f.db.query("select bot from deleted_bots where bot=$1", [f.bot])).rowCount, 0);
+});
+
 test("removing the original app owner revokes every attached-bot mutation; unattached apps stay personal", async () => {
   const f = await fixture();
   await f.teams.removeMember(f.bob, f.team.id, f.alice);
@@ -69,6 +77,10 @@ test("removing the original app owner revokes every attached-bot mutation; unatt
     () => f.bots.withAppAccess(f.alice, f.app, "settings", async () => { f.calls.push("secret"); }),
   ]) await assert.rejects(operation(), denied(404));
   assert.deepEqual(f.calls, []);
+  await f.bots.updateApp(f.bob, f.app, { description: "The remaining team owner maintains the app" });
+  assert.deepEqual(f.calls, ["profile"]);
+  await f.bots.withAppAccess(f.bob, f.app, "delete", async owner => { assert.equal(owner, f.alice); });
+  await assert.rejects(f.bots.withAppAccess(f.alice, f.app, "read", async () => "private app"), denied(404));
   assert.equal(await f.bots.withAppAccess(f.alice, "unattached-app", "settings", async () => "personal"), "personal");
   assert.equal((await f.db.query("select app from discord_bots where bot=$1", [f.bot])).rows[0].app, f.app);
 });

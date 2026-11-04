@@ -51,6 +51,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   const apps = new FakeApps();
   // An own app's client secret, as Discord knows it (null: reset since).
   let ownSecret: string | null = "own-client-secret-0123456789";
+  let delayedExchange: { started(): void; wait: Promise<void> } | undefined;
   discord.handler = async req => {
     if (req.path === `/applications/${APP}/commands`) {
       if (req.method === "GET") return { body: globalCommands };
@@ -61,6 +62,11 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
     if (req.method === "POST" && req.path === "/oauth2/token") {
       const form = new URLSearchParams(req.body);
       const [client, secret] = Buffer.from(String(req.headers.authorization).replace(/^Basic /, ""), "base64").toString().split(":");
+      if (form.get("code") === "install-revoked" && delayedExchange) {
+        delayedExchange.started();
+        await delayedExchange.wait;
+        return { status: 401, body: { error: "invalid_client" } };
+      }
       if (client && apps.byId(client)) {
         if (secret !== ownSecret) return { status: 401, body: { error: "invalid_client" } };
         if (form.get("grant_type") === "client_credentials") return { body: { access_token: "cc", token_type: "Bearer", scope: "identify" } };
@@ -359,4 +365,35 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   await pool().query("update bot_versions set handlers = '{command,speech}' where bot = $1", [echo.id]);
   assert.match(await back(ana, voiceLink.searchParams.get("state")!, "install-5"), /added=1&guildId=\d+&allChannels=1$/);
   assert.deepEqual((await pool().query("select all_channels, all_auto from discord_bindings where bot = $1", [echo.id])).rows, [{ all_channels: true, all_auto: false }]);
+
+  // A team can keep maintaining an attached Discord app after its creator leaves. An OAuth callback already
+  // waiting on Discord must recheck access before clearing that app's secret or recording/binding its install.
+  assert.equal((await call(ana, "PUT", `/api/apps/${own.id}/client-secret`, { secret: ownSecret })).status, 200);
+  const team = await call(ana, "POST", "/api/teams", { name: "Install team" });
+  assert.equal(team.status, 201);
+  const invite = await call(ana, "POST", `/api/teams/${team.body.id}/invites`, { userId: USERS.bo.id, role: "admin" });
+  assert.equal((await call(bo, "POST", `/api/team-invites/${invite.body.token}/accept`)).status, 200);
+  assert.equal((await call(ana, "PATCH", `/api/teams/${team.body.id}/members/${USERS.bo.id}`, { role: "owner" })).status, 204);
+  assert.equal((await call(ana, "POST", `/api/bots/${tally.id}/ownership`, { teamId: team.body.id })).status, 200);
+  assert.equal((await call(bo, "GET", `/api/apps/${own.id}`)).status, 200);
+  assert.equal((await call(bo, "PATCH", `/api/apps/${own.id}`, { description: "Maintained by the team" })).status, 200);
+  const pendingLink = new URL((await call(ana, "GET", `/api/bots/${tally.id}/install`)).body.url);
+  const secretBefore = (await pool().query("select client_secret from discord_apps where application_id=$1", [own.id])).rows[0].client_secret;
+  const installsBefore = (await pool().query("select count(*)::int as n from bot_installs where bot=$1", [tally.id])).rows[0].n;
+  let startExchange!: () => void, finishExchange!: () => void;
+  const started = new Promise<void>(resolve => { startExchange = resolve; });
+  delayedExchange = { started: startExchange, wait: new Promise<void>(resolve => { finishExchange = resolve; }) };
+  const callback = fetch(`${base}/auth/install/callback?code=install-revoked&state=${encodeURIComponent(pendingLink.searchParams.get("state")!)}&guild_id=${GUILD}`, { headers: { cookie: ana }, redirect: "manual" });
+  await started;
+  assert.equal((await call(bo, "DELETE", `/api/teams/${team.body.id}/members/${USERS.ana.id}`)).status, 204);
+  finishExchange();
+  assert.equal((await callback).status, 404);
+  assert.equal((await pool().query("select client_secret from discord_apps where application_id=$1", [own.id])).rows[0].client_secret, secretBefore);
+  assert.equal((await pool().query("select count(*)::int as n from bot_installs where bot=$1", [tally.id])).rows[0].n, installsBefore);
+  assert.equal((await call(ana, "GET", `/api/apps/${own.id}`)).status, 404);
+  assert.equal((await call(bo, "PUT", `/api/apps/${own.id}/client-secret`, { secret: ownSecret })).status, 200);
+  const exchangeCount = discord.find("POST", "/oauth2/token").length;
+  const stale = await back(ana, pendingLink.searchParams.get("state")!);
+  assert.match(decodeURIComponent(stale), /installError=No such bot/);
+  assert.equal(discord.find("POST", "/oauth2/token").length, exchangeCount);
 });
