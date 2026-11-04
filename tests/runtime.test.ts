@@ -23,6 +23,7 @@ test.after(() => pool.close());
 
 const base = { bot: "b1", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, at: 0 };
 const events = {
+  rpc: { kind: "rpc", bot: "b1", guild: null, channel: null, user: { id: "u1", name: "ada" }, caller: { id: "u1", name: "ada", isOwner: true }, at: 0, method: "read", args: null, requestId: "one" },
   configChanged: { kind: "configChanged", bot: "b1", guild: null, channel: null, user: { id: "u1", name: "ada" }, at: 0, scope: "bot", baseRevision: 1, revision: 1, oldValues: {}, newValues: {}, changedKeys: [] },
   webhook: { kind: "webhook", bot: "b1", name: "github", method: "POST", headers: {}, query: {}, contentType: "application/json", rawBody: "e30=", receivedAt: 0, at: 0, guild: null, channel: null, user: null },
   message: { ...base, kind: "message", message: { id: "m1", content: "hi <@b1>", mentionsBot: true } },
@@ -346,7 +347,7 @@ test("each handler kind runs for its event, and a missing handler is a no-op", {
   `);
   const { host, calls } = fakeHost();
   // (A tool's event runs its tool, which this bot has none of: below.)
-  for (const event of Object.values(events).filter(event => event.kind !== "tool")) assert.equal((await run(bot, event, host)).ok, true, event.kind);
+  for (const event of Object.values(events).filter(event => event.kind !== "tool" && event.kind !== "rpc")) assert.equal((await run(bot, event, host)).ok, true, event.kind);
   // The interaction's token never reaches the bot.
   assert.deepEqual(calls, [
     ["reply", "message", "message hi <@b1>"],

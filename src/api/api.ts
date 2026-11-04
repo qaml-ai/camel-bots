@@ -1106,6 +1106,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
 
   // Bots.
+  const uiOn = () => {
+    if (!bots.ui) throw new ApiError(503, "ui_unavailable", "Custom page previews are not enabled on this server yet.");
+    return bots.ui;
+  };
+  route("POST", "/api/bots/:id/ui/preview", async (request, params, context) =>
+    ok(S.BotUiDescriptor, await uiOn().create(signedIn(context).user, params.id, (await body(request, S.BotUiPreviewInput)).guild)));
+  route("POST", "/api/bots/:id/ui/preview/:preview/call", async (request, params, context) =>
+    ok(S.BotUiResult, await uiOn().call(signedIn(context).user, params.id, params.preview, await body(request, S.BotUiCall), "person", request.signal)));
   route("GET", "/api/bots", async (_request, _params, context) => json(await bots.list(signedIn(context).user.id)));
   // One bot's answers carry its "Made with camelAI" line while paid credits are on (Bots.withMadeWith), so the web app's
   // copy of it keeps the switch after any change.
@@ -1621,6 +1629,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers, known_name when it's a popular bot's or Discord's own). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/config", summary: "Owner settings from the live manifest, or current draft with preview=true; values are independent of releases", response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
+  { method: "POST", path: "/api/bots/{id}/ui/preview", summary: "Create an owner-only, expiring draft custom page using isolated preview data", body: S.BotUiPreviewInput, response: S.BotUiDescriptor },
+  { method: "POST", path: "/api/bots/{id}/ui/preview/{preview}/call", summary: "Call a declared method of the owner's pinned draft page; repeated ids never execute again", body: S.BotUiCall, response: S.BotUiResult },
   { method: "PATCH", path: "/api/bots/{id}/config", summary: "Set owner settings without a release; null resets a value. 409 config_conflict means reload settings. preview=true changes isolated preview values", body: S.SetBotConfig, response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
   { method: "GET", path: "/api/bots/{id}/secrets", summary: "The bot's secrets (ctx.secrets): their names and when each was set, never a value", response: S.BotSecrets },
   {

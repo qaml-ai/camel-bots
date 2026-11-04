@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ConfigSchemaSchema } from "./config-schema.ts";
+import { RPC_LIMITS, rpcMethodProblem, type BotUiManifest, type RpcMethods } from "../shared/bot-ui.ts";
 import { modalProblems } from "../discord/modals.ts";
 import { COMMAND_NAME_RULE, MODAL_NAME, isCommandName } from "../discord/validate.ts";
 import { CHANNEL_KINDS, Limits } from "../discord/api.ts";
@@ -35,9 +36,17 @@ const form = z.custom<BotModal>().superRefine((value, ctx) => {
   for (const message of modalProblems("modal", value)) ctx.addIssue({ code: "custom", message: message.replace(/^modal\.?/, "") || message });
 });
 
+export const UiManifestSchema: z.ZodType<BotUiManifest> = z.strictObject({ entry: z.string().regex(/^ui\/(?!.*(?:\\|\.\.))[A-Za-z0-9_./-]+\.html$/, "Use an HTML entry within ui/"), config: z.enum(["extend", "replace"]).optional() });
+export const RpcMethodsSchema: z.ZodType<RpcMethods> = z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/), z.custom<RpcMethods[string]>()).superRefine((methods, ctx) => {
+  for (const [name, spec] of Object.entries(methods)) { const issue = rpcMethodProblem(spec); if (issue) ctx.addIssue({ code: "custom", path: [name], message: issue }); }
+  if (Buffer.byteLength(JSON.stringify(methods)) > RPC_LIMITS.schemaBytes) ctx.addIssue({ code: "custom", message: "RPC declarations must fit 32 KiB; shorten descriptions or split bulk data into storage" });
+});
+
 /** BotManifest as Discord takes it: command and option names and descriptions, and at most 25 of each list. */
 export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   config: ConfigSchemaSchema.optional(),
+  ui: UiManifestSchema.optional(),
+  rpc: RpcMethodsSchema.optional(),
   commands: z.array(z.strictObject({
     name: commandName,
     description,
@@ -222,6 +231,7 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   const unknown = Object.entries(manifest.data.agents ?? {}).flatMap(([agent, config]) => (config.tools ?? []).filter(tool => !known.has(tool)).map(tool => `manifest.agents.${agent}.tools: the bot has no tool ${tool}`));
   if (unknown.length) throw new BundleError("Invalid manifest", unknown.map(message => ({ message })));
   if (manifest.data.feeds?.length && !handlers.includes("feed")) throw problem("Missing feed handler", "manifest.feeds needs a feed handler");
+  if (Object.keys(manifest.data.rpc ?? {}).length && !handlers.includes("rpc")) throw problem("Missing rpc handler", "manifest.rpc needs an rpc handler in the bot's default export");
   // Reactions, voice and boosts reach a bot only when its manifest asks, and run its handler for them: both or neither.
   const paired = ([["reaction", "reactions"], ["voice", "voice"], ["boost", "boosts"]] as const).flatMap(([handler, flag]) =>
     handlers.includes(handler) === (manifest.data[flag] === true) ? []

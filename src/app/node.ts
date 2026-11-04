@@ -1,4 +1,5 @@
 import { PgServerCopies, type ServerCopies } from "./server-copy.ts";
+import { botUiOrigin, type BotUi } from "../api/bot-ui.ts";
 import { PreviewServer } from "./preview-server.ts";
 import { TestServerCounts } from "./test-server-counts.ts";
 import { Creators } from "./creators.ts";
@@ -185,6 +186,8 @@ export interface NodeConfig {
     oauthBase?: string;
     /** The built web app (`npm run build:web`), served at /: dist/web by default. */
     staticDir?: string;
+    /** Owner-only draft pages; off until the asset host and optional browser image are provisioned. */
+    botUi?: { origin?: string };
     /** How long an MCP tool waits for camel-builder's turn (src/api/mcp.ts; 40 s): tests shorten it. */
     mcpTurnWaitMs?: number;
   };
@@ -739,6 +742,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
   let journey: BotJourney | undefined;
   let web: ((request: Request) => Promise<Response | null>) | undefined;
+  let botUi: BotUi | undefined;
+  const uiOrigin = botUiOrigin(config.web?.botUi?.origin);
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
   // With the web API: what the team reads a bot's code with (src/ops/bot-code.ts).
   let botFiles: BotFiles | undefined;
@@ -751,7 +756,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   if (config.web) {
     const staticDir = config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname;
     // Any node but production's (a dev node behind a tunnel, a local run) shows the blue icons.
-    web = serveWeb(staticDir, { objects: config.objects, staging: new URL(config.web.publicUrl).origin !== PRODUCTION_URL,
+    web = serveWeb(staticDir, { objects: config.objects, staging: new URL(config.web.publicUrl).origin !== PRODUCTION_URL, frameOrigin: uiOrigin,
       preview: invitePreview({ referrals, publicUrl: config.web.publicUrl }) });
     // This build's code files beside earlier builds', for pages of either during and after a deploy.
     void publishAssets(staticDir, config.objects)
@@ -778,6 +783,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     firstUsers = hellos;
     const bots: Bots = new Bots({
       copies,
+      ...(config.web.botUi ? { ui: { ...config.web.botUi, publicUrl: config.web.publicUrl } } : {}),
       voiceLibrary: new CamelRun(camelRun),
       db, journey, webhooks, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
       sharedAppId: config.discord.applicationId,
@@ -795,6 +801,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       firstUsers: hellos,
       ...(madeWithOff ? { madeWith: madeWithOff } : {}),
     });
+    botUi = bots.ui;
     builder = new Builder({
       get templateUpdates() { return templateUpdates; },
       db, bots, auth, serverCopies: copies, testServers, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
@@ -1006,6 +1013,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   };
   // Every 5xx is an ops event (by route), but a draining node's 503s, which the load balancer expects.
   const handler = async (request: Request): Promise<Response> => {
+    // This host never reaches sessions, OAuth, attribution, generic APIs, redirects, or access/error logging.
+    if (new URL(request.url).host === new URL(uiOrigin).host) {
+      return botUi ? botUi.asset(request) : new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
+    }
     let response: Response;
     try { response = await route(request); }
     catch (error) {

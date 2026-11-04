@@ -2401,6 +2401,110 @@
         }
       }
     },
+    "/api/bots/{id}/ui/preview": {
+      "post": {
+        "summary": "Create an owner-only, expiring draft custom page using isolated preview data",
+        "operationId": "postApiBotsBy_idUiPreview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BotUiPreviewInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotUiDescriptor"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/ui/preview/{preview}/call": {
+      "post": {
+        "summary": "Call a declared method of the owner's pinned draft page; repeated ids never execute again",
+        "operationId": "postApiBotsBy_idUiPreviewBy_previewCall",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "preview",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BotUiCall"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotUiResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/secrets": {
       "get": {
         "summary": "The bot's secrets (ctx.secrets): their names and when each was set, never a value",
@@ -5887,6 +5991,10 @@
           "id": {
             "type": "string"
           },
+          "uiPreview": {
+            "description": "Owner-only draft custom pages are enabled on this server",
+            "type": "boolean"
+          },
           "name": {
             "type": "string",
             "description": "Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there)"
@@ -6819,6 +6927,7 @@
               "type": "string",
               "enum": [
                 "configChanged",
+                "rpc",
                 "message",
                 "command",
                 "interaction",
@@ -7241,9 +7350,14 @@
                   "twitch",
                   "webhook",
                   "erlc",
-                  "feed"
+                  "feed",
+                  "rpc",
+                  "ui"
                 ],
                 "description": "agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"
+              },
+              "method": {
+                "type": "string"
               },
               "emoji": {
                 "description": "reaction: its emoji",
@@ -7702,6 +7816,194 @@
         "required": [
           "runs",
           "rev"
+        ]
+      },
+      "BotUiPreviewInput": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "nullable": true,
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BotUiDescriptor": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "sourceHash": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "config": {
+            "type": "string",
+            "enum": [
+              "extend",
+              "replace"
+            ]
+          },
+          "guilds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^\\d{15,21}$"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ]
+            }
+          },
+          "context": {
+            "type": "object",
+            "properties": {
+              "bot": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ]
+              },
+              "user": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^\\d{15,21}$"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "isOwner": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "isOwner"
+                ]
+              },
+              "guild": {
+                "nullable": true,
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^\\d{15,21}$"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ]
+              },
+              "preview": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              },
+              "methods": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "bot",
+              "user",
+              "guild",
+              "preview",
+              "methods"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "nonce",
+          "sourceHash",
+          "generation",
+          "expiresAt",
+          "config",
+          "guilds",
+          "context"
+        ]
+      },
+      "BotUiCall": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,80}$"
+          },
+          "method": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "args": {}
+        },
+        "required": [
+          "id",
+          "method",
+          "args"
+        ],
+        "additionalProperties": false
+      },
+      "BotUiResult": {
+        "type": "object",
+        "properties": {
+          "result": {},
+          "run": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "result",
+          "run"
         ]
       },
       "CopyChoice": {

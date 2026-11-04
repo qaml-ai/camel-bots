@@ -26,7 +26,7 @@ function run({ handle, op, args }: Request): unknown {
   }
   if (!database) throw new Error("The database is not open on its SQLite worker");
   switch (op) {
-    case "begin": return database.begin();
+    case "begin": return database.begin(args[0] === true);
     case "exec": return database.exec(args[0] as string, args[1] as never);
     case "query": return database.query(args[0] as string, args[1] as never);
     case "beginTransaction": return database.beginTransaction();

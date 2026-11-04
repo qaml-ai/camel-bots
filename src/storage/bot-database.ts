@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type pg from "pg";
+import { transaction, type Sql } from "../db.ts";
 import type { BotHost, BotStorage, SqlRow, SqlValue } from "../types.ts";
 import { LostClaim } from "./errors.ts";
 import { DEFAULT_LIMITS, type Position, type RestoreInput, type StorageLimits } from "./local-db.ts";
@@ -145,9 +146,21 @@ export class BotDatabase implements BotStorage, BotSql {
   }
 
   /** Interactive events pass background work, but never pass an agent/tool or other default caller. */
-  async beginEvent(lane: "interactive" | "background" | "barrier" = "barrier"): Promise<void> {
+  async beginEvent(lane: "interactive" | "background" | "barrier" = "barrier", options: { readOnly?: boolean; deadline?: number } = {}): Promise<void> {
+    if (options.deadline !== undefined && options.deadline <= Date.now()) throw new Error("The UI call expired while waiting for the bot");
     const previous = this.turns++;
-    if (previous) await new Promise<void>(start => { this.waiting.push({ lane, start }); });
+    if (previous) await new Promise<void>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const turn = { lane, start: () => { clearTimeout(timer); resolve(); } };
+      this.waiting.push(turn);
+      if (options.deadline !== undefined) timer = setTimeout(() => {
+        const index = this.waiting.indexOf(turn);
+        if (index < 0) return;
+        this.waiting.splice(index, 1);
+        this.turns--;
+        reject(new Error("The UI call expired while waiting for the bot"));
+      }, Math.max(0, options.deadline - Date.now()));
+    });
     this.endTurn = () => {
       this.turns--;
       const barrier = this.waiting.findIndex(turn => turn.lane === "barrier");
@@ -156,12 +169,13 @@ export class BotDatabase implements BotStorage, BotSql {
       next?.start();
     };
     try {
+      if (options.deadline !== undefined && options.deadline <= Date.now()) throw new Error("The UI call expired while waiting for the bot");
       this.owned();
       // A bot whose statements keep hitting their deadline moves to a worker of its own (worker-pool.ts).
       if (await this.slot.isolate()) this.stale = true;
       if (this.stale) await this.restore();
       this.event = {};
-      await this.slot.call("begin");
+      await this.slot.call("begin", options.readOnly === true);
     } catch (error) {
       this.finish();
       throw error;
@@ -177,7 +191,7 @@ export class BotDatabase implements BotStorage, BotSql {
    * kept, the delivery's row aside (LocalDatabase.prepareCommit; bot_events.worked): told with the commit, at no cost of
    * its own.
    */
-  async commitEvent(options: { delivery?: string } = {}): Promise<{ seq: number | null; wrote: boolean }> {
+  async commitEvent(options: { delivery?: string; beforeAppend?: (sql: Sql) => Promise<void> } = {}): Promise<{ seq: number | null; wrote: boolean }> {
     const event = this.event;
     if (!event) throw new Error("No event is open");
     if (event.busy === "commit") throw new Error("The event cannot commit while it is already committing");
@@ -188,11 +202,20 @@ export class BotDatabase implements BotStorage, BotSql {
       if (running) throw new Error("The event cannot commit while a statement runs");
       if (event.lost) throw event.lost;
       const prepared = await this.slot.call<{ record: Uint8Array; seq: number; hash: Uint8Array; wrote: boolean } | null>("prepareCommit", options.delivery);
-      if (!prepared) { done = true; return { seq: null, wrote: false }; }
+      if (!prepared) {
+        if (options.beforeAppend) await transaction(this.options.db, options.beforeAppend);
+        done = true; return { seq: null, wrote: false };
+      }
       const { record, seq, hash, wrote } = prepared;
       if (event.lost) throw event.lost;
       this.owned();
-      try { await appendRecord(this.options.db, this.claim, seq, Buffer.from(record), Buffer.from(hash)); }
+      try {
+        if (options.beforeAppend) await transaction(this.options.db, async sql => {
+          await options.beforeAppend!(sql);
+          await appendRecord(sql, this.claim, seq, Buffer.from(record), Buffer.from(hash));
+        });
+        else await appendRecord(this.options.db, this.claim, seq, Buffer.from(record), Buffer.from(hash));
+      }
       catch (error) { this.stale = true; throw error; }
       // Durable from here: whatever happens locally, the next open replays it.
       done = true;

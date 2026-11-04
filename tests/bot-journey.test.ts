@@ -80,7 +80,7 @@ test('OAuth entry captures before redirect and carries a new shared cookie witho
     cookie: cookies(null), 'sec-fetch-site': 'cross-site', referer: 'https://google.com/',
   } });
   const prepared = await journey.prepareAuth(entry);
-  assert.match(prepared.cookie!, /Domain=camelai.com/);
+  assert.doesNotMatch(prepared.cookie!, /Domain=/i);
   assert.match(prepared.cookie!, /HttpOnly/);
   assert.match(prepared.cookie!, /Secure/);
   const visitor = journey.visitor(prepared.request)!;

@@ -11,8 +11,8 @@ import { frames } from "./sandbox-wire.ts";
  */
 export const sandboxDir = () => process.env.AGENT_SANDBOX_DIR || undefined;
 
-/** The programs that run what tenants supply: v8-exec for bot code. */
-export type SandboxKind = "v8";
+/** The programs that run what tenants supply: v8-exec for bot code and a separate browser for UI previews. */
+export type SandboxKind = "v8" | "browser";
 
 /** How a process ended: its exit code or signal when known, or why it could not be started. */
 export type Ended = { code: number | null; signal: string | null; error?: string };

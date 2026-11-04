@@ -38,6 +38,57 @@ test("an event's writes are durable once commitEvent resolves, and a new owner s
   assert.equal(dump(file(b.dir, "counter")), dump(file(a.dir, "counter")));
 });
 
+test("a queued UI call expires without taking or releasing another event's turn", async () => {
+  const { a } = await single();
+  const db = await a.store.open("ui-queue");
+  await db.beginEvent();
+  const expired = db.beginEvent("barrier", { deadline: Date.now() + 30 });
+  assert.equal(db.queued, 2);
+  await assert.rejects(expired, /expired while waiting/);
+  assert.equal(db.queued, 1);
+  let started = false;
+  const following = db.beginEvent().then(() => { started = true; });
+  await Promise.resolve();
+  assert.equal(started, false);
+  db.abortEvent();
+  await following;
+  assert.equal(started, true);
+  assert.equal(db.queued, 1);
+  db.abortEvent();
+  assert.equal(db.queued, 0);
+  await assert.rejects(db.beginEvent("barrier", { deadline: Date.now() - 1 }), /expired while waiting/);
+  assert.equal(db.queued, 0);
+});
+
+test("the UI commit guard and durable append share a transaction, and a refused guard rolls back the event", async () => {
+  const { a, admin } = await single();
+  await admin.query("create table ui_guard (id integer primary key, checked integer not null)");
+  await admin.query("insert into ui_guard values (1, 0)");
+  const db = await a.store.open("ui-guard");
+  await event(db, async () => {
+    await db.exec("create table values_kept (n integer)");
+    await db.exec("insert into values_kept values (1)");
+  });
+  await db.beginEvent();
+  await db.exec("update values_kept set n = 2");
+  await assert.rejects(db.commitEvent({ beforeAppend: async sql => {
+    await sql.query("update ui_guard set checked = 1 where id = 1");
+    throw new Error("preview reset");
+  } }), /preview reset/);
+  assert.equal((await admin.query("select checked from ui_guard")).rows[0].checked, 0);
+  await event(db, async () => assert.deepEqual(await db.query("select n from values_kept"), [{ n: 1 }]));
+  const before = Number((await admin.query("select count(*) from bot_log where bot = 'ui-guard'")).rows[0].count);
+  await db.beginEvent();
+  await db.exec("update values_kept set n = 3");
+  await db.commitEvent({ beforeAppend: async sql => {
+    await sql.query("update ui_guard set checked = 2 where id = 1");
+    assert.equal(Number((await sql.query("select count(*) from bot_log where bot = 'ui-guard'")).rows[0].count), before);
+  } });
+  assert.equal((await admin.query("select checked from ui_guard")).rows[0].checked, 2);
+  assert.equal(Number((await admin.query("select count(*) from bot_log where bot = 'ui-guard'")).rows[0].count), before + 1);
+  await event(db, async () => assert.deepEqual(await db.query("select n from values_kept"), [{ n: 3 }]));
+});
+
 test("savepoints: a bot's rollback undoes its rows and schema changes; commit keeps them; nested ones undo only their own", async () => {
   const { a, b, takeover } = await single();
   const db = await a.store.open("bot");

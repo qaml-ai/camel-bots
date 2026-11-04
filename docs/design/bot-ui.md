@@ -1,8 +1,45 @@
 # Custom bot pages
 
-Status: proposed, design only (2026-11-04). PR #664 implements owner-editable bot configuration,
-not custom pages or browser RPC. Miguel wants a whole frontend written by the builder, with
-settings as one use of it. This document proposes the next work; no API below exists yet.
+Status: owner-only draft implementation, awaiting validation and operator enablement (2026-11-04).
+PR #664 adds bot-wide settings; PR #675 adds owner-only per-server scalar settings. This branch
+adds the first custom-page preview slice. It does not publish custom pages or add live RPC.
+
+## Implemented draft slice
+
+- `ui/` accepts HTML, CSS, JavaScript and TypeScript, including JSX/TSX. The build bundles pinned
+  React 19.3.0 and React DOM 19.3.0 in this stage, with no external imports or network. A generated
+  `@camel/bot` module types declared method names, arguments, results and display context.
+- The trusted bot page keeps navigation, identity, server selection and Standard settings.
+  Its custom page runs on `https://bot-ui.camelai.com` by default, configurable through
+  `BOT_UI_ORIGIN`, in a sandboxed iframe without `allow-same-origin`. The asset handler runs
+  before app authentication, cookie parsing, attribution or request logging and sets no cookies.
+- A descriptor pins the HTML/CSP, source hash, RPC contract, backend script, preview generation,
+  selected server and owner. It expires after 15 minutes. Its artifact-only grant gives no API
+  access. Calls use the parent's authenticated, same-origin API and a nonce-bound MessageChannel.
+- Only owners can open pages or call declared `scope: "bot" | "guild"` methods, including owners
+  who are outside the server. Guild calls use the selected copied/default preview server and
+  resolve `ctx.config` for that guild; bot calls use bot-wide configuration. SQL/kv remain one
+  preview database, so authors namespace their own guild data.
+- Inputs and outputs use the closed JSON Schema subset below, with 32 KiB per value and depth
+  32. Calls have one 30-second queue/execution deadline. `effect: "read"` uses read-only SQLite
+  and refuses external host calls. Writes validate their output before commit, and recheck the
+  pinned context in the transaction that makes their SQL durable.
+- Preview SQL/config persist across page reloads and reset with test data. `preview_ui` renders
+  the pinned page in an isolated Chromium process, clicks/types/asserts, and returns a screenshot,
+  console messages and RPC errors in the existing preview transcript.
+- A persisted call ID prevents transport replay from running a mutation twice. A completed
+  result can be returned again; an attempted call without a recorded result returns
+  `outcome_unknown`. The draft slice does not claim atomic result recovery across Postgres and
+  the bot's SQLite log, and does not retry an uncertain write automatically.
+
+`BOT_UI_PREVIEW` is off by default. The normal image excludes Chromium; the optional
+`bot-ui-preview` Docker target provides the fixed browser runner. No production enablement is
+part of this branch. See [the operator runbook](../operations/bot-ui-preview.md) for the controls
+and the remaining process-memory limit.
+
+The sections below retain the target design. Released artifacts/live RPC, nonowner policies,
+public pages, arbitrary packages, settings adapters, subscriptions, admission-rate policy and
+atomic mutation-result recovery remain **not implemented**, unless explicitly listed above.
 
 ## Recommendation
 
@@ -13,15 +50,16 @@ assets with the backend. Give it a small `bot.call(name, args)` library that rea
 declared, authorized RPC handlers through the parent page. The iframe gets no session or OAuth
 token and cannot make arbitrary requests through the parent.
 
-Start with plain HTML and browser JavaScript bundled by a small esbuild browser target, plus a
-draft-only counter demo. Add TSX to that target next; do not make every bot set up npm or a web server. Start
+The draft-only counter demo uses an esbuild browser target for HTML, JavaScript and TSX with
+pinned React; bots do not set up npm or a web server. Start
 updates with polling. Share server selection and authorization with
 [per-server configuration](bot-config.md), but do not hold its first scalar-settings slice for
 the frontend work. Owner-only bot-wide configuration remains useful and supported.
 
 ## Existing pieces and actual gaps
 
-These are observations of the #664 branch, not claims that the proposed UI already works.
+This table records the gaps observed on #664. The implemented draft subset is listed above;
+live release and nonowner gaps remain open.
 
 | Piece | Reuse | Work still needed |
 | --- | --- | --- |
@@ -45,7 +83,7 @@ Example project, with all paths relative to `/bot`:
 ```text
 bot.ts
 ui/index.html
-ui/main.js             # later main.ts / main.tsx
+ui/main.js             # or main.ts / main.tsx in the draft slice
 ui/style.css
 ui/bot.generated.d.ts  # virtual/generated at check time, not hand-maintained
 ```
@@ -94,9 +132,13 @@ running against a different contract. Check again after queueing, before executi
 
 ## Serving and browser boundary
 
-Serve artifacts from a cookieless host on a **different registrable domain** from camelai.com,
-including local/staging equivalents. The final hostname needs an operator decision; an ordinary
-camelai.com subdomain would still receive any parent-domain cookies. Use the same asset service
+Miguel selected the separate asset origin **https://bot-ui.camelai.com**, configured by
+`BOT_UI_ORIGIN`, including a separate origin for local/staging equivalents. This is a sibling
+subdomain, not a different registrable domain: the application must never set a cookie with
+`Domain=camelai.com` or `Domain=.camelai.com`, now or in future changes. The current authentication,
+sign-in and attribution cookies are host-only. Operators must also check parent-domain cookies
+from other Camel applications before enablement; a sandbox does not stop the browser from
+sending such a cookie in the asset request. Use the same asset service
 for preview and release, with distinct artifact namespaces and access policies. It has no app
 login, OAuth callback, general API, redirect/proxy facility or source-project listing.
 
@@ -205,6 +247,8 @@ the time at which they were checked. The `rpc` event carries that caller, valida
 ID, `guild` and `channel: null`. Never accept caller identity or permission booleans in args.
 No interaction token, OAuth token, app cookie or raw authorization grant reaches bot code.
 
+The draft slice accepts only `scope: "bot" | "guild"` and `access: "owner"` (the default).
+The following nonowner policy is future work, not an implemented access path.
 Use `scope: "bot" | "guild"` and `access: "owner" | "guildAdmin" | "guildMember"`. Missing
 access defaults to owner; do not infer public access from a visible page. Guild methods require
 a selected, installed guild. The bot owner can administer their bot there; other viewers need
@@ -275,6 +319,8 @@ web deadline including queue time and no slow-tool extension beyond it. Cancella
 execution/aborts storage when possible; a disconnected HTTP client does not prove rollback.
 Long operations later return a job ID from a short call and report status with authorized reads.
 
+The following atomic result-recovery design is future work. The current draft slice uses
+descriptor-bound persisted attempt IDs and returns `outcome_unknown` after a lost result.
 Use server-issued signed request envelopes binding random ID, issued/expiry time, caller, bot,
 method, args digest, version and guild. Retries reuse the envelope unchanged. Persist mutation
 deduplication/results in a host-owned internal table in the **same bot SQLite transaction** as
@@ -387,8 +433,8 @@ rollback with its original assets, camelRun outage, denied methods, mobile layou
 error/retry states. Schema unit tests alone do not prove the browser boundary.
 
 `BUILDER_INSTRUCTIONS` is assembled in `src/api/builder.ts`. The current test guard is 18,500
-characters, with a 32,000-character hard definition ceiling (`tests/builder.test.ts`). Do not use
-headroom for this design. At implementation time replace/shorten existing guidance with these
+characters, with a 32,000-character hard definition ceiling (`tests/builder.test.ts`). Keep the
+capability guidance to these
 two sentences, and put examples/security/build details in a new `read_guide` **ui** topic:
 
 > Declare settings in `manifest.config` and read `ctx.config`; read `read_guide` storage for scope and changes.
@@ -400,9 +446,9 @@ types in `read_sdk_reference`, and run the full/lean/worker prompt and guide-siz
 index entry must fit 130 characters and the complete index 2,500; lean prompts must fit 6,000.
 Keep the UI quickstart under the existing 4,000-character guide guard, with the detailed types in
 the SDK and this architecture in the design doc. The guide carries the untrusted-data rule by
-reference to the existing builder rule, not another long system-prompt paragraph. On this branch,
-the full prompt measures 18,206 characters; substituting these two sentences projects to 18,266,
-below the 18,500 guard. These are proposals only: this design commit changes no prompt.
+reference to the existing builder rule, not another long system-prompt paragraph. Validate the
+actual assembled prompt with `tests/builder.test.ts`; the earlier design's size projection is
+not validation of the implementation.
 
 ## Alternatives
 
@@ -424,10 +470,10 @@ production soak. Shared auth/config work overlaps; do not simply add every row f
 
 | Stage | Deliverable and exit check | Estimate |
 | --- | --- | --- |
-| 1: smallest UI demonstration | Owner-only **draft** HTML counter: page loads in the isolated frame, calls one read and one write method, persists in preview SQLite, resets with test data; `preview_ui` clicks and screenshots it. Include auth rejection, CSP/bridge checks and no live route | 4–6 days |
+| 1: smallest UI demonstration | Implemented on this branch, validation pending: owner-only **draft** HTML/TSX counter, isolated frame, read/write RPC, preview persistence/reset and `preview_ui`; no live route | 4–6 days (original estimate) |
 | 2: releaseable owner UI | Immutable artifacts and hashes, live owner RPC, same-source release/rollback, stale-page handling, deduplication, limits/metrics, kill switch and Standard settings fallback. Verify with camelRun unavailable | 4–6 days |
 | 3: server views | Reuse the per-server config auth/guild selector; admin then member methods, authorized pickers, row-scope tests and simulated preview personas | 3–5 days beyond shared config work |
-| 4: richer authoring | TS/TSX build with pinned JSX runtime, generated client types, mobile/accessibility tests and useful example pages | 2–4 days |
+| 4: richer authoring | TS/TSX, pinned JSX runtime and generated client types are included in stage 1. More mobile/accessibility examples remain future work | 2–4 days (original estimate) |
 | 5: measured demand | SSE invalidations if polling is costly/slow; then separately consider approved packages, assets/uploads or public read views | 2–3 days for SSE; other work unestimated |
 
 Expected core UI work: roughly 13–21 engineer-days, then 2–3 if SSE is justified. Start the
@@ -435,20 +481,12 @@ Expected core UI work: roughly 13–21 engineer-days, then 2–3 if SSE is justi
 small, reviewable result without waiting for arbitrary dependencies, public views or subscriptions.
 Team-only rollout first, then owner opt-in, then verified guild admins, then member views; broad
 rollout waits for browser security review and data-isolation tests. Retain owner-only defaults
-throughout. Phase A is only this design; none of these stages are implemented by this commit.
+throughout. Stages 2, 3 and 5 remain unimplemented; stage 1 has not been enabled in production.
 
-## Decisions for Miguel
+## Decisions recorded on 2026-11-04
 
-1. Approve the isolated asset origin and parent-broker architecture? Which separate registrable
-   domain can the operator provision? Keep external network access disabled for the initial UI?
-2. After the owner draft demo, prioritize live owner pages or guild-admin pages? Recommended:
-   per-guild scalar config first, then live owner pages, then admin/member custom views.
-3. Is bot-owner access to every installed guild's custom admin view intended even when the owner
-   is not a member? Recommended: yes for administering their bot, with this fact explicit to servers;
-   nonowners still require current membership/permissions.
-4. Approve a pinned platform React/JSX runtime after plain HTML, and defer arbitrary npm packages?
-5. Are public anonymous dashboards or external integrations an immediate requirement? Recommended:
-   defer; they need an explicit data-publication/network policy, not an auth bypass.
-
-These questions do not block documenting or demonstrating the owner-only draft path. No production
-change, prompt change, deployment or Phase B implementation is part of this design update.
+Miguel approved per-server scalar settings before the draft custom-page slice, owner access even
+outside the server, the parent-broker architecture, `bot-ui.camelai.com` as the configurable asset
+origin, an opaque sandbox without `allow-same-origin`, pinned React in the first slice and no
+external network. Arbitrary packages, nonowner/public views and live pages remain deferred.
+Production DNS/TLS/routing and flag enablement belong to an operator; this branch does not do them.

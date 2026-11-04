@@ -166,8 +166,7 @@ export class BotJourney {
     const result = answer({ captured: true });
     if (!existing) {
       const url = new URL(this.config.publicUrl);
-      const domain = url.hostname === 'camelai.com' || url.hostname.endsWith('.camelai.com') ? '; Domain=camelai.com' : '';
-      result.headers.append('set-cookie', `camel_attribution_id=${visitor}; Path=/; Max-Age=7776000; HttpOnly; SameSite=Lax${url.protocol === 'https:' ? '; Secure' : ''}${domain}`);
+      result.headers.append('set-cookie', `camel_attribution_id=${visitor}; Path=/; Max-Age=7776000; HttpOnly; SameSite=Lax${url.protocol === 'https:' ? '; Secure' : ''}`);
     }
     return result;
   }

@@ -55,6 +55,8 @@ export async function publishAssets(dir: string, objects: ObjectStore, now = Dat
  */
 export function serveWeb(dir: string, options: {
   objects?: ObjectStore; staging?: boolean; preview?: (request: Request, path: string) => Promise<((html: string) => string) | null>;
+  /** Only this isolated host may supply a child frame; the app itself remains non-frameable. */
+  frameOrigin?: string;
 } = {}): (request: Request) => Promise<Response | null> {
   const root = normalize(dir);
   const send = async (file: string, method: string, rewrite?: ((html: string) => string) | null) => {
@@ -67,6 +69,7 @@ export function serveWeb(dir: string, options: {
         "x-content-type-options": "nosniff",
         "referrer-policy": "strict-origin-when-cross-origin",
         "x-frame-options": "DENY",
+        ...(options.frameOrigin ? { "content-security-policy": `frame-src ${options.frameOrigin}; object-src 'none'; frame-ancestors 'none'` } : {}),
       },
     });
   };

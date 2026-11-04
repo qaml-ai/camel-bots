@@ -40,6 +40,7 @@ import { SafetyRow } from "./safety";
 import { WebhooksRow } from "./webhooks";
 import { InviteLink } from "./invite-link";
 import { ConfigRow } from "./config";
+import { CustomPageRow } from "./custom-page";
 import { SecretsRow } from "./secrets";
 
 import {T, useI18n} from "@/i18n";
@@ -92,6 +93,7 @@ export function SettingsPanel({ bot, onSwitchApp, onInvite, secret }: { bot: Bot
       {bot.app ? null : <ServerProfileRow bot={bot} onSwitchApp={onSwitchApp} />}
       <VoiceRow bot={bot} />
       <ConfigRow bot={bot} />
+      {bot.uiPreview ? <CustomPageRow bot={bot} /> : null}
       <SecretsRow bot={bot} asked={secret} />
       <SafetyRow bot={bot} />
       <WebhooksRow bot={bot} />

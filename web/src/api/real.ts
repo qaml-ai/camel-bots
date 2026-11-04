@@ -1,4 +1,5 @@
 import { botConfigSchema } from "./types";
+import { botUiDescriptorSchema, botUiResultSchema } from "./types";
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
@@ -274,6 +275,8 @@ export const realApi: Api = {
   },
   serverProfile: (id) => json(serverProfileSchema, "GET", `/api/bots/${enc(id)}/profile`),
   botConfig: (id, preview = false, guild) => json(botConfigSchema, "GET", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`),
+  botUiPreview: (id, guild) => json(botUiDescriptorSchema, "POST", `/api/bots/${enc(id)}/ui/preview`, { ...(guild !== undefined ? { guild } : {}) }),
+  botUiCall: async (id, preview, input, signal) => botUiResultSchema.parse(await (await request("POST", `/api/bots/${enc(id)}/ui/preview/${enc(preview)}/call`, input, signal)).json()),
   setBotConfig: (id, patch, preview = false, guild) => json(botConfigSchema, "PATCH", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`, patch),
   botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
   setBotSecret: (id, name, value) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value }),

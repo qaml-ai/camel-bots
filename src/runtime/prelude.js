@@ -73,11 +73,15 @@
   });
 
   let kvTable = false;
+  let kvMissing = false;
   // The innermost open ctx.sql.transaction's depth (0: none), and whether one is beginning now.
   let transactions = 0;
   let beginning = false;
   const kvReady = async () => {
-    if (!kvTable) await sql.exec("create table if not exists kv (key text primary key not null, value text not null)");
+    if (!kvTable) {
+      if (limits.readOnly) kvMissing = !(await sql.query("select name from sqlite_schema where type = 'table' and name = 'kv'")).length;
+      else await sql.exec("create table if not exists kv (key text primary key not null, value text not null)");
+    }
     kvTable = true;
   };
   const key = value => {
@@ -119,6 +123,7 @@
   const kv = Object.freeze({
     get: async name => {
       await kvReady();
+      if (kvMissing) return undefined;
       const [row] = await sql.query("select value from kv where key = ?", key(name));
       return row ? JSON.parse(row.value) : undefined;
     },
@@ -134,6 +139,7 @@
     },
     list: async (prefix = "", limit = 1000) => {
       await kvReady();
+      if (kvMissing) return [];
       const rows = await sql.query("select key, value from kv where key >= ?1 and substr(key, 1, length(?1)) = ?1 order by key limit ?2", key(prefix), limit);
       return rows.map(row => ({ key: row.key, value: JSON.parse(row.value) }));
     },
@@ -544,6 +550,30 @@
       outcome.handled = true;
       const result = await tool.run(event.args, ctx, Object.freeze({ ...event.call, guild: event.guild, channel: event.channel, user: event.user }));
       outcome.result = result === undefined ? null : JSON.parse(JSON.stringify(result));
+    } else if (handlerName === "rpc") {
+      if (typeof handlers.rpc !== "function") throw new Error("This bot has no rpc handler");
+      const seen = new Set();
+      const json = (value, depth = 0) => {
+        if (depth > 32) throw new Error("UI results must be at most 32 levels deep");
+        if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+        if (typeof value === "number" && Number.isFinite(value)) return value;
+        if (!value || typeof value !== "object" || seen.has(value)) throw new Error("UI results must be finite, plain JSON without cycles");
+        if (!Array.isArray(value) && ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw new Error("UI results must be plain JSON objects");
+        if (Object.getOwnPropertySymbols(value).length) throw new Error("UI results cannot contain symbol keys");
+        seen.add(value);
+        const descriptors = Object.getOwnPropertyDescriptors(value);
+        const read = key => {
+          const descriptor = descriptors[key];
+          if (!descriptor || !Object.hasOwn(descriptor, "value")) throw new Error("UI results cannot contain getters or sparse arrays");
+          return json(descriptor.value, depth + 1);
+        };
+        const copy = Array.isArray(value) ? Array.from({ length: value.length }, (_, index) => read(index))
+          : Object.fromEntries(Object.keys(value).map(key => [key, read(key)]));
+        seen.delete(value);
+        return copy;
+      };
+      outcome.handled = true;
+      outcome.result = json(await handlers.rpc(event, ctx));
     } else if (typeof handlers[handlerName] === "function") {
       outcome.handled = true;
       await handlers[handlerName](event, ctx);

@@ -36,7 +36,8 @@ export type PreviewCode = "saved" | "draft";
 /** The event as asked, with what the preview gave it: its message's id, and whether it got the bot's attention. */
 export interface PreviewRunRequest {
   /** agent: an agent turn's answer, streamed while it runs, then what the bot's `agent` handler did. */
-  kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed";
+  kind: "message" | "command" | "interaction" | "tool" | "rpc" | "ui" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed";
+  method?: string;
   /** reaction: its emoji (`messageId` the message reacted to). */
   emoji?: string;
   /** reaction: add or remove; member: join or leave; voice: join, leave or move. */
@@ -359,6 +360,8 @@ function triggerText(request: PreviewRunRequest): string {
       ].join(", ")})${placeOf(request)}`
       : `clicked ${request.customId}${request.values?.length ? ` (picked ${request.values.join(", ")})` : ""}${placeOf(request)}`;
     case "tool": return `called tool ${request.tool}(${clip(JSON.stringify(request.args ?? {}), 120)})`;
+    case "rpc": return `called UI method ${request.method}(${clip(JSON.stringify(request.args ?? {}), 120)})`;
+    case "ui": return "tested the bot's custom UI";
     case "agent": return `agent ${request.agent} (key ${request.key}) answered`;
     case "webhook": return `sent test webhook ${request.webhook}`;
     case "feed": return `latest item from ${request.feed}`;
@@ -429,7 +432,7 @@ function resultText(run: PreviewRun): string {
   if (!outcome.ok && outcome.reason === "not_delivered") return `not delivered, as live (not an error; the bot didn't run): ${clip(outcome.error ?? "", 300)}`;
   // What it did before it failed happened, as live.
   if (!outcome.ok) return `error (${outcome.reason ?? "code"}): ${clip(outcome.error ?? "", 300)}${done.length ? `; before it failed: ${done.join("; ")}` : ""}`;
-  if (!done.length && request?.kind !== "tool") done.push(request?.kind === "message" && request.mentionsBot === false ? "no reply (the message didn't address the bot: mentionsBot was false)" : "no reply");
+  if (!done.length && request?.kind !== "tool" && request?.kind !== "rpc" && request?.kind !== "ui") done.push(request?.kind === "message" && request.mentionsBot === false ? "no reply (the message didn't address the bot: mentionsBot was false)" : "no reply");
   if (outcome.result !== undefined) done.push(`result ${clip(JSON.stringify(outcome.result), 200)}`);
   return done.join("; ");
 }

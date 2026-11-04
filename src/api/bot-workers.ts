@@ -71,7 +71,7 @@ export const workerInstructions = (prompt: PromptMode | undefined, templates = t
  * The builder tools a worker has: the ones about its draft, and nothing that releases, configures or asks (read_guide
  * only in BUILDER_PROMPT lean, where the tools have it).
  */
-export const WORKER_TOOLS = ["search_voices", "read_sdk_reference", "read_guide", "use_template", "check", "save", "preview", "preview_data", "preview_transcript", "read_test_server", "logs", "failures", "versions", "read_version_file"] as const;
+export const WORKER_TOOLS = ["search_voices", "read_sdk_reference", "read_guide", "use_template", "check", "save", "preview", "preview_ui", "preview_data", "preview_transcript", "read_test_server", "logs", "failures", "versions", "read_version_file"] as const;
 
 /**
  * A self-healing attempt's worker (src/ops/healer.ts): the bot's worker as it is for camel-builder (its definition,

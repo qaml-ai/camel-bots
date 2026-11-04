@@ -90,6 +90,7 @@ export const TOPICS = {
   games: { code: true, parts: [{ doc: "guides", section: "Game servers" }] },
   agents: { code: true, parts: [B("Agents: conversations with tools"), { doc: "guides", section: "Agent example" }] },
   storage: { code: true, parts: [{ doc: "guides", section: "Configuration" }, A("The API"), { doc: "guides", section: "Storage calls" }, { doc: "authoring", section: EVENTS, bullets: ["Each handler run", "Messages reach a bot", "**Discord actions are not transactional**"] }, A("Rules for your SQL"), A("Limits")] },
+  ui: { code: true, parts: [{ doc: "guides", section: "Custom bot pages" }] },
   webhooks: { code: true, parts: [{ doc: "guides", section: "Inbound webhooks" }] },
   feeds: { code: true, parts: [{ doc: "guides", section: "Feeds" }] },
   schedules: { code: true, parts: [B("ctx", { bullets: ["`ctx.schedule.at("] }), A("Schedules and alarms")] },

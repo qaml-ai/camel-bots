@@ -1,6 +1,7 @@
 # Writing a bot
 
-Declare editable settings in `manifest.config` and read `ctx.config`; owners change them in Settings (defaults, scope and `configChanged`: `read_guide` storage).
+Declare settings in `manifest.config` and read `ctx.config`; read `read_guide` storage for scope and changes.
+For a custom bot page, read `read_guide` ui; keep its files in `ui/` and call declared methods with `bot.call`.
 
 ## The API
 

@@ -53,7 +53,7 @@ COPY web ./
 COPY src/shared /app/src/shared
 RUN npm run build
 
-FROM ${BASE_REGISTRY}/node:22-bookworm-slim
+FROM ${BASE_REGISTRY}/node:22-bookworm-slim AS runtime
 
 WORKDIR /app
 # Runtime dependencies only, exactly as locked (esbuild and typescript are among them: the node bundles and checks bots).
@@ -104,3 +104,14 @@ EXPOSE 8080
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/local/bin/agent-launcher"]
 CMD ["node", "--experimental-strip-types", "--disable-warning=ExperimentalWarning", "src/app/main.ts"]
+
+# Opt-in browser preview image: docker build --target bot-ui-preview .
+# The normal final target below keeps Chromium and its libraries out of the app image.
+# The driver pins the matching Chromium revision; no bot can choose a browser or install packages.
+FROM runtime AS bot-ui-preview
+RUN npm install --prefix /opt/bot-ui-browser --no-audit --no-fund --ignore-scripts playwright-core@1.64.0 \
+ && PLAYWRIGHT_BROWSERS_PATH=/opt/bot-ui-browser/browsers /opt/bot-ui-browser/node_modules/.bin/playwright-core install --with-deps --only-shell chromium \
+ && chmod -R a+rX /opt/bot-ui-browser \
+ && rm -rf /var/lib/apt/lists/*
+
+FROM runtime AS final

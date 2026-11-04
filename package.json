@@ -26,9 +26,14 @@
     "@aws-sdk/client-s3": "^3.1147.0",
     "@aws-sdk/client-sesv2": "^3.1148.0",
     "@camelai/run": "^0.22.1",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
     "esbuild": "^0.28.2",
     "fast-xml-parser": "^5.11.2",
+    "parse5": "8.1.0",
     "pg": "^8.23.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
     "tldts": "^7.4.19",
     "typescript": "^5.8.0",
     "zod": "^4.6.5"
@@ -39,6 +44,7 @@
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
     "fast-check": "^4.10.2",
+    "playwright-core": "1.64.0",
     "ws": "^8.22.0"
   }
 }
