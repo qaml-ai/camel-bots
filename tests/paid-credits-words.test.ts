@@ -39,6 +39,7 @@ test("camel-builder is told the free amounts as configured, where credits are bo
   assert.match(other, /1,050 credits are \$9\.99/);
   assert.match(note, /voice calls/);
   assert.ok(note.includes("- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out."));
+  assert.ok(note.includes("- The free AI is always used first, for you and for each bot. After it, camelBot Plus credits go before bought and earned ones, because they end with the month."));
   assert.ok(note.includes(STORE));
   assert.match(note, /1,050 credits are \$9\.99/);
   assert.match(note, /the account menu \(their avatar\) has Buy credits/);
@@ -64,7 +65,7 @@ test("a worker stopped for credit says camel-builder's AI is used up while paid 
 test("a bot's free AI used: the owner's words, the email's Buy credits, and a DM without the link (its buttons carry it)", () => {
   const notice = freeAiNotice({ id: "b1", name: "dice" }, STORE, "https://bots.example");
   assert.equal(notice.subject, "@dice used today's free AI");
-  assert.ok(notice.text.startsWith("\\@dice used today's free AI. It comes back at midnight UTC. Credits keep it going\\: they're used after the free AI, by all your bots and camel-builder."));
+  assert.ok(notice.text.startsWith("\\@dice used today's free AI. It comes back at midnight UTC. Credits keep it going. They're always used after the free AI, by all your bots and camel-builder."));
   assert.ok(notice.text.includes(`Buy credits: ${STORE}`));
   assert.ok(notice.html.includes(STORE));
   assert.ok(!notice.dm.includes(STORE));

@@ -82,7 +82,7 @@ function Balance({ ledger }: { ledger: CreditLedger }) {
           })}
         </ul>
       ) : null}
-      {ledger.lots?.length ? <p className="text-xs text-muted-foreground">{t("Credits that expire are spent first.")}</p> : null}
+      {ledger.lots?.length ? <p className="text-xs text-muted-foreground">{t("Your free AI is always used first. After that, camelBot Plus credits go before bought and earned ones, because they end with the month.")}</p> : null}
     </Way>
   );
 }
@@ -104,7 +104,7 @@ function Today({ ledger, now }: { ledger: CreditLedger; now: number }) {
     <Way icon={Bot} title={t("Free AI today")} tag={today ? t("Back {when}", { when: resetsIn(today.resetsAt, now, locale) }) : undefined}>
       {!today ? <p>{t("Today's free AI couldn't be read just now.")}</p> : (
         <>
-          <p className="text-muted-foreground">{t("camel-builder and each bot get their own free AI every day, used before your credits. It comes back at midnight UTC.")}</p>
+          <p className="text-muted-foreground">{t("camel-builder and each bot get their own free AI every day. It is always used before your credits, Plus included. It comes back at midnight UTC.")}</p>
           <ul className="grid gap-3">
             {today.pools.map(row => {
               const name = poolName(ledger, row.pool);

@@ -6,7 +6,7 @@ founder on 2026-10-28; the numbers behind it are in the "Why" section.
 ## What people get
 
 - **Free, every UTC day**: $1 of camel-builder AI (about 20 messages) and $1 of AI for each bot (`ctx.ai`, agents,
-  voice calls; about 5 minutes of a voice call). Free spend comes first.
+  voice calls; about 5 minutes of a voice call). Free spend always comes first, before any paid credit, Plus included.
 - **A warning before camel-builder's free AI runs out**: under $0.20 left and no credits, once a UTC day per person
   (`builder_agents.free_low_day`), a footnote on a DM's answer. The web app says it with the bar above the message box, below. Only a message:
   nothing is limited, and the model isn't told.
@@ -14,9 +14,19 @@ founder on 2026-10-28; the numbers behind it are in the "Why" section.
   every bot of the person who holds them. A camel-builder message is about 8 credits.
 - **Packs** (Discord consumables, never expire): 500 credits for $4.99, 1,050 for $9.99, 2,650 for $24.99.
 - **Plan** (Discord user subscription, monthly): 1,250 credits each month for $9.99, 19% more than the $9.99 pack.
-  Plan credits are spent before pack credits, by camel-builder and every bot alike, and end with the month: each
+  Plan credits are spent after the free amount and before pack credits, by camel-builder and every bot alike, and end with the month: each
   month is a camelRun credit lot expiring at its period's end, and camelRun takes away what is left of it then (an
   `expiry` entry). Decided by Miguel on 2026-11-03: plan credits expire, pack credits never do.
+- **Order of spend** (the founder, 2026-11-04: better that Plus credits expire than that someone spends a month of them
+  in a day and has only free AI left): AI takes a bucket's free amount for the day first. Only when that is used does
+  it take from the balance, the soonest-expiring lot first (a Plus month), then bought and earned credits last. No AI
+  call takes a Plus lot or any of the balance while its bucket still has free AI today. The one gap is calls running
+  at the same moment: while one holds the last of the free amount, another is held against the balance, and if the first
+  then costs less than it held, a few cents of free AI stay unspent for later calls. It is at most one call's cost. Each bucket has its own free
+  amount (camel-builder, each bot, and `ctx.decide`), so a bot whose free AI is used spends credits even while
+  camel-builder still has free AI. Checked in camelRun's code (`split`, `settleUsage` and `moveLots` in
+  src/end-user-credits.ts) and in `ctx.decide`'s fall-through (src/app/ai.ts). Not AI: the 100-credit "Made with
+  camelAI" spend takes straight from the balance, the soonest-expiring lot first, with no free amount in front of it.
 - **No day's cap** (removed 2026-10-30): credits work as soon as they are bought, until they run out. A 500-credit
   day's cap stopped our first buyer with 2,002 credits unused, and buying more did nothing. A busy or runaway bot can
   now spend its owner's whole balance in a day: only the balance bounds it.
@@ -78,7 +88,7 @@ guild). Grants are idempotent by key in camelRun, so every path below may run an
 - **Plan started** (`ENTITLEMENT_CREATE`, the subscription SKU) and **each month after** (`SUBSCRIPTION_UPDATE` with a
   later `current_period_start`): if the entitlement is live (not deleted, `ends_at` unset or later), grant 1,250 (key
   `discord-plan:<subscription id>:<period start>`) with `expiresAt` its period's end (31 days from its start if Discord
-  gives none): a lot camelRun spends first and expires itself. Discord sends no entitlement event on renewal. A period
+  gives none): a lot camelRun spends after the day's free AI and before credits that never expire, and expires itself. Discord sends no entitlement event on renewal. A period
   already over when first seen gets nothing: its credits would expire as they came.
 - **Plan cancelled** (`SUBSCRIPTION_UPDATE` with status ENDING, 2; Discord's statuses are ACTIVE 0, INACTIVE 1,
   ENDING 2): kept (credit_subscriptions), so the wallet says when the plan ends rather than that it renews. Resumed
@@ -91,7 +101,7 @@ guild). Grants are idempotent by key in camelRun, so every path below may run an
   goes below zero and the person's next purchase repays it first. Until then nothing paid can be spent. Discord
   refunds packs never and the plan within 5 days of buying it. A refunded plan's refund names its month's lot
   (camelRun takes it first); a pack's takes credit that never expires first.
-- **Spends** ("Made with camelAI" off, 100 credits a month): a camelRun `spend` entry (soonest-expiring credits first).
+- **Spends** ("Made with camelAI" off, 100 credits a month): a camelRun `spend` entry (soonest-expiring credits first, straight from the balance: it is not AI, so no free amount comes before it).
   Before 2026-11-03 they were posted as refunds (`credit_spends.posted_as`); such a key again is taken already.
 - **Missed events**: a reconciler on the purchases lease lists our SKUs' entitlements every 5 minutes
   (`GET /applications/{app}/entitlements?sku_ids=…&exclude_deleted=false&after=…`: packs from an id for 31 days ago,
@@ -215,7 +225,7 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
    | `pack500` | consumable | $4.99 | 500 credits | 500 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
    | `pack1000` | consumable | $9.99 | 1,050 credits | 1,050 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
    | `pack2500` | consumable | $24.99 | 2,650 credits | 2,650 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
-   | `plan` | user subscription | $9.99 a month | camelBot Plus | 1,250 credits every month, and no "Made with camelAI" on up to 3 of your bots. Plan credits are used first and end with the month. |
+   | `plan` | user subscription | $9.99 a month | camelBot Plus | 1,250 credits every month, and no "Made with camelAI" on up to 3 of your bots. Your free daily AI is always used first. Then plan credits go before other credits, and they end with the month. |
 
    `CREDIT_SKUS` then names them: `pack500:<id>,pack1000:<id>,pack2500:<id>,plan:<id>` (the plan's type-5 SKU, not
    the subscription group Discord makes beside it). They exist (unpublished) on the camelBot app

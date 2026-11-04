@@ -46,7 +46,9 @@ const render = (value: CreditLedger) => renderToStaticMarkup(createElement(Query
 test("the balance and its lots, what expires first, each free pool with its reset, spend by bot and resource, and the history", () => {
   const html = render(ledger);
   for (const text of [
-    "1,588", "940 plan credits expire on Dec 1", "camelBot Plus", "expire Dec 1", "Bought and earned", "never expire", "Credits that expire are spent first.",
+    "1,588", "940 plan credits expire on Dec 1", "camelBot Plus", "expire Dec 1", "Bought and earned", "never expire",
+    "Your free AI is always used first. After that, camelBot Plus credits go before bought and earned ones, because they end with the month.",
+    "camel-builder and each bot get their own free AI every day. It is always used before your credits, Plus included.",
     "Back in 5 hours", "camel-builder", "96.3 of 175 left", "All 175 used · 42 from your credits", "Decisions (ctx.decide) have their own 43.8: 37.3 left",
     "Last 24 hours", "Voice 18", "camel-builder 6", "aren't counted here",
     " · camelBot Plus: 1250 credits", "+1,250", "Expired<", " · Plan credits expired", "−212", "Spent<", " · No \"Made with camelAI\" on radio", "−100", "AI past your credits, not charged", "Show older",

@@ -209,7 +209,7 @@ export class EndUserCredits {
 
   /**
    * Add credit (a purchase), once per key: the same key again posts nothing and answers its first entry. With
-   * `expiresAt` (epoch ms), a lot that expires then (a Plus month): spent before credit that never expires, and what is
+   * `expiresAt` (epoch ms), a lot that expires then (a Plus month): spent after the day's free AI and before credit that never expires, and what is
    * left of it then leaves the balance in camelRun (an `expiry` entry).
    */
   async grant(owner: string, input: EntryInput & { expiresAt?: number }): Promise<Posted> {

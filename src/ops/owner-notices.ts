@@ -401,7 +401,7 @@ export const FREE_AI_USED = "free_ai_used";
 
 /** What a bot's free AI used today means, in the owner's words (freeAiNotice; docs/paid-credits.md). */
 export const freeAiWords = (botName: string) =>
-  `@${botName} used today's free AI. It comes back at midnight UTC. Credits keep it going: they're used after the free AI, by all your bots and camel-builder.`;
+  `@${botName} used today's free AI. It comes back at midnight UTC. Credits keep it going. They're always used after the free AI, by all your bots and camel-builder.`;
 
 /**
  * What the owner of a bot that used its free AI today is told while paid credits are on: the email links to the store

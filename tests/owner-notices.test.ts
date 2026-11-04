@@ -768,7 +768,7 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
   const expected = freeAiNotice({ id: anas, name: "free1" }, storeUrl(APP), publicUrl);
   const [dm] = dmsTo(USERS.ana.id);
   assert.equal(dm.body.content, expected.dm);
-  assert.match(dm.body.content, /^\\@free1 used today's free AI\. It comes back at midnight UTC\. Credits keep it going\\: they're used after the free AI, by all your bots and camel-builder\./);
+  assert.match(dm.body.content, /^\\@free1 used today's free AI\. It comes back at midnight UTC\. Credits keep it going\. They're always used after the free AI, by all your bots and camel-builder\./);
   assert.deepEqual(dm.body.components, [buyRow(skus)]);
   assert.deepEqual(sent.map(mail => [mail.to, mail.subject]), [[["ana@example.com"], "@free1 used today's free AI"]]);
   assert.ok(sent[0].text!.includes(`Buy credits: ${storeUrl(APP)}`));
