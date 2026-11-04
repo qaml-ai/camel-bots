@@ -1,8 +1,9 @@
+import { ConfigSchemaSchema } from "../src/runtime/config-schema.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BotConfig } from "../src/app/bot-config.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
-import { ConfigSchemaSchema, configVisible, resolveConfig, type ConfigSchema } from "../src/shared/bot-config.ts";
+import { configVisible, resolveConfig, type ConfigSchema } from "../src/shared/bot-config.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const schema: ConfigSchema = {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ConfigSchemaSchema } from "../shared/bot-config.ts";
+import { ConfigSchemaSchema } from "./config-schema.ts";
 import { modalProblems } from "../discord/modals.ts";
 import { COMMAND_NAME_RULE, MODAL_NAME, isCommandName } from "../discord/validate.ts";
 import { CHANNEL_KINDS, Limits } from "../discord/api.ts";
