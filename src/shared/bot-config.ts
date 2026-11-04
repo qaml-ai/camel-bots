@@ -2,6 +2,7 @@ export type ConfigValue = string | number | boolean;
 export type ConfigValues = Record<string, ConfigValue>;
 interface ConfigOptionBase {
   label: string;
+  scope?: "bot" | "guild";
   description?: string;
   group?: string;
   showIf?: { key: string; equals: ConfigValue };
@@ -52,16 +53,58 @@ export function configVisible(option: ConfigOption, values: ConfigValues): boole
   return !option.showIf || values[option.showIf.key] === option.showIf.equals;
 }
 export function configValuesTooLarge(values: unknown): boolean { return bytes(values) > CONFIG_LIMITS.valuesBytes; }
+export type ConfigSource = "default" | "bot" | "guild";
+
+/** Resolve both layers before bounding: guild values fall back to bot values, then bot values to defaults. */
+export function resolveConfigLayers(schema: ConfigSchema = {}, bot: ConfigOverrides = {}, guild?: ConfigOverrides, bounded = true) {
+  const base = resolveConfig(schema, bot, false);
+  const values = { ...base.values };
+  const sources: Record<string, ConfigSource> = {};
+  const resetKeys = new Set(base.resetKeys);
+  for (const [name, field] of Object.entries(schema)) {
+    sources[name] = Object.hasOwn(bot, name) && !base.resetKeys.includes(name) ? "bot" : "default";
+    if (field.scope !== "guild" || !guild || !Object.hasOwn(guild, name)) continue;
+    const saved = guild[name]!;
+    if (saved.type !== field.type || configValueProblem(field, saved.value)) { resetKeys.add(name); continue; }
+    values[name] = saved.value;
+    sources[name] = "guild";
+  }
+  if (bounded && configValuesTooLarge(values)) {
+    const fallBack = (source: ConfigSource, fallback: ConfigValues) => {
+      const names = Object.keys(values).filter(name => sources[name] === source)
+        .sort((a, b) => bytes(values[b]) - bytes(fallback[b]) - (bytes(values[a]) - bytes(fallback[a])) || a.localeCompare(b));
+      for (const name of names) {
+        values[name] = fallback[name]!;
+        sources[name] = source === "guild" && Object.hasOwn(bot, name) && !base.resetKeys.includes(name) ? "bot" : "default";
+        resetKeys.add(name);
+        if (!configValuesTooLarge(values)) break;
+      }
+    };
+    fallBack("guild", base.values);
+    if (configValuesTooLarge(values)) fallBack("bot", Object.fromEntries(Object.entries(schema).map(([name, field]) => [name, field.default])));
+  }
+  const layer = guild ?? bot;
+  const layerSource = guild ? "guild" : "bot";
+  const overrides = Object.fromEntries(Object.keys(schema).filter(name => sources[name] === layerSource && Object.hasOwn(layer, name)).map(name => [name, values[name]!])) as ConfigValues;
+  return { values, sources, overrides, resetKeys: [...resetKeys], inheritedValues: guild ? resolveConfig(schema, bot).values : Object.fromEntries(Object.entries(schema).map(([name, field]) => [name, field.default])) };
+}
 export interface BotConfigView {
   schema: ConfigSchema;
   values: ConfigValues;
   resetKeys: string[];
   revision: number;
   schemaVersion: string;
+  guild: string | null;
+  guilds: Array<{ id: string; name: string }>;
+  overrides: ConfigValues;
+  inheritedValues: ConfigValues;
+  sources: Record<string, ConfigSource>;
+  baseRevision: number;
 }
 export interface ConfigPatch {
   values: Record<string, ConfigValue | null>;
   revision: number;
   schemaVersion: string;
   resetAll?: boolean;
+  baseRevision?: number;
 }

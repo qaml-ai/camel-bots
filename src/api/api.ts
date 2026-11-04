@@ -1161,9 +1161,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("DELETE", "/api/bots/:id/profile", async (_request, params, context) => ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, null)));
 
   route("GET", "/api/bots/:id/config", async (request, params, context) =>
-    ok(S.BotConfig, await bots.config(signedIn(context).user.id, params.id, new URL(request.url).searchParams.get("preview") === "true")));
+    ok(S.BotConfig, await bots.config(signedIn(context).user.id, params.id, new URL(request.url).searchParams.get("preview") === "true", new URL(request.url).searchParams.get("guild") ?? undefined)));
   route("PATCH", "/api/bots/:id/config", async (request, params, context) =>
-    ok(S.BotConfig, await bots.setConfig(signedIn(context).user.id, params.id, await body(request, S.SetBotConfig), new URL(request.url).searchParams.get("preview") === "true")));
+    ok(S.BotConfig, await bots.setConfig(signedIn(context).user.id, params.id, await body(request, S.SetBotConfig), new URL(request.url).searchParams.get("preview") === "true", new URL(request.url).searchParams.get("guild") ?? undefined)));
 
   // Its secrets (ctx.secrets): names only ever come back; a value goes in and is sealed.
   route("GET", "/api/bots/:id/secrets", async (_request, params, context) => ok(S.BotSecrets, await bots.secrets(signedIn(context).user.id, params.id)));

@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { crc32, inflateRawSync } from "node:zlib";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { definitionKey, draftKey, userAgentKey } from "../src/api/builder.ts";
-import { PREVIEW_CHANNEL, PREVIEW_CHANNELS, PREVIEW_PEOPLE, PREVIEW_VOICE, sourceHash, TEMPLATE } from "../src/api/bots.ts";
+import { PREVIEW_CHANNEL, PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE, sourceHash, TEMPLATE } from "../src/api/bots.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
@@ -1317,7 +1317,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
  * signed-in users. Nothing on it runs bot code: no v8-exec process starts, so tests on it run without v8-exec too.
  * `member`: how each user is in GUILD, as Discord's guild list says when asked (else its owner, with Administrator).
  */
-async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean; databasePoolSize?: number; member?: (user: keyof typeof USERS) => { owner: boolean; permissions: bigint } } = {}) {
+async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean; databasePoolSize?: number; member?: (user: keyof typeof USERS) => { owner: boolean; permissions: bigint } | null } = {}) {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
   const v8 = new V8Exec({ prespawn: 0 });
@@ -1335,7 +1335,9 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
     const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
     if (req.path === "/users/@me" && user) return { body: USERS[user] };
     if (req.path === "/users/@me/guilds" && user) {
-      const { owner, permissions } = options.member?.(user) ?? { owner: true, permissions: Permissions.ADMINISTRATOR };
+      const membership = options.member?.(user);
+      if (membership === null) return { body: [] };
+      const { owner, permissions } = membership ?? { owner: true, permissions: Permissions.ADMINISTRATOR };
       return { body: [{ id: GUILD, name: "Test server", icon: null, owner, permissions: String(permissions) }] };
     }
     if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: CHANNEL, name: "general", type: 0, position: 0 }] };
@@ -2079,4 +2081,91 @@ test("preview configuration rejects a draft changed while its save waits for the
   const saved = await call(ana, "PATCH", path, { revision: 0, schemaVersion: fresh.body.schemaVersion, values: { count: 4 } });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   assert.equal(saved.body.values.count, 4);
+});
+
+test("owner server configuration resolves each event guild, preserves access outside the server, and isolates preview resets", { skip, timeout: 60_000 }, async t => {
+  const { node, call, create, ana, bo, db, sourceRuntime } = await appsNode(t, {
+    member: user => user === "ana" ? null : { owner: true, permissions: Permissions.ADMINISTRATOR },
+  });
+  const bot = await create(ana, "server-config");
+  const third = "100000000000000004";
+  await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'First', true), ($2, 'Second', true), ($3, 'Third', true)", [GUILD, OTHER_GUILD, third]);
+  for (const guild of [GUILD, OTHER_GUILD, third]) await node.directory.bind(bot, guild, [CHANNEL]);
+  const files = { "bot.ts": `
+    export const manifest = { config: {
+      greeting: { type: "text", label: "Greeting", default: "hello", scope: "guild" },
+      ownerNote: { type: "text", label: "Owner note", default: "private" }
+    } };
+    export default {
+      message(event, ctx) { ctx.log(JSON.stringify({ kind: "message", guild: event.guild, greeting: ctx.config.greeting, ownerNote: ctx.config.ownerNote })); },
+      configChanged(event, ctx) {
+        if (!Object.isFrozen(ctx.config) || ctx.config.greeting !== event.newValues.greeting) throw new Error("wrong configuration snapshot");
+        ctx.log(JSON.stringify({ kind: "configChanged", guild: event.guild, scope: event.scope, baseRevision: event.baseRevision, greeting: ctx.config.greeting }));
+      }
+    };
+  ` };
+  const v8 = new V8Exec({ prespawn: 0 });
+  t.after(() => v8.close());
+  const built = await import("../src/runtime/index.ts").then(m => m.bundleBot(files, "bot.ts", { pool: v8 }));
+  const version = await node.versions.create(bot, built.script, built.manifest, { handlers: built.handlers });
+  await node.release(bot, version.version);
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const snapshot = await drafts.pinRelease(bot, version.version, files);
+  await drafts.restore(bot, snapshot);
+  await db.query("update app_bots set saved_snapshot=$2 where bot=$1", [bot, snapshot]);
+  const path = `/api/bots/${bot}/config`;
+  const read = (guild?: string, preview = false) => call(ana, "GET", path + (guild || preview ? `?${new URLSearchParams({ ...(guild ? { guild } : {}), ...(preview ? { preview: "true" } : {}) })}` : ""));
+  const save = async (values: Record<string, string | null>, guild?: string, preview = false) => {
+    const current = await read(guild, preview);
+    assert.equal(current.status, 200, JSON.stringify(current.body));
+    return call(ana, "PATCH", path + (guild || preview ? `?${new URLSearchParams({ ...(guild ? { guild } : {}), ...(preview ? { preview: "true" } : {}) })}` : ""), {
+      values, revision: current.body.revision, schemaVersion: current.body.schemaVersion, ...(guild ? { baseRevision: current.body.baseRevision } : {}),
+    });
+  };
+  assert.deepEqual((await read()).body.guilds.map((guild: { id: string }) => guild.id).sort(), [GUILD, OTHER_GUILD, third]);
+  assert.equal((await call(bo, "GET", `${path}?guild=${GUILD}`)).status, 404, "being the server's owner does not grant bot settings access");
+  assert.equal((await save({ greeting: "base", ownerNote: "owner value" })).status, 200);
+  const first = await save({ greeting: "first" }, GUILD);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal((await save({ greeting: "second" }, OTHER_GUILD)).status, 200);
+  assert.deepEqual((await read(GUILD)).body.schema, { greeting: built.manifest.config!.greeting });
+  assert.equal((await read(GUILD)).body.values.ownerNote, undefined, "the server form only edits server fields");
+  assert.equal((await read(third)).body.values.greeting, "base");
+  assert.equal((await save({ greeting: "latest" }, GUILD)).status, 200);
+  for (const [guild, expected] of [[GUILD, "latest"], [OTHER_GUILD, "second"], [third, "base"], [null, "base"]] as const) {
+    const ran = await node.dispatcher.dispatch({ kind: "message", bot, guild, channel: CHANNEL, user: { id: USERS.ana.id, name: "Ana" }, at: Date.now(), message: { id: snowflake(), content: "hello", mentionsBot: true } });
+    assert.equal(ran.ran, true, JSON.stringify(ran));
+    const logs = (await db.query("select message from bot_logs where bot=$1 and message like '{%'", [bot])).rows.map(row => JSON.parse(row.message));
+    assert.ok(logs.some(log => log.kind === "message" && log.guild === guild && log.greeting === expected && log.ownerNote === "owner value"), `${guild ?? "DM"} resolves ${expected}`);
+  }
+  const deadline = Date.now() + 5_000;
+  let changes: Array<Record<string, unknown>> = [];
+  do {
+    changes = (await db.query("select message from bot_logs where bot=$1 and message like '{%'", [bot])).rows.map(row => JSON.parse(row.message)).filter(log => log.kind === "configChanged");
+    if (changes.length >= 4) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  } while (Date.now() < deadline);
+  assert.ok(changes.some(log => log.scope === "bot" && log.guild === null && log.greeting === "base"));
+  assert.ok(changes.some(log => log.scope === "guild" && log.guild === GUILD && log.baseRevision === 1 && log.greeting === "first"), "queued notification keeps its saved snapshot after a later edit");
+  assert.ok(changes.some(log => log.scope === "guild" && log.guild === OTHER_GUILD && log.greeting === "second"));
+  assert.equal((await db.query("select count(*)::int n from bot_events where bot=$1 and kind='configChanged' and not ok", [bot])).rows[0].n, 0);
+
+  await db.query("update discord_guilds set installed=false where guild=$1", [GUILD]);
+  assert.deepEqual(code(await read(GUILD)), [404, "not_found"], "removed installation denies a stale server selection");
+  const removedSave = await call(ana, "PATCH", `${path}?guild=${GUILD}`, { values: { greeting: "must not save" }, revision: 2, baseRevision: 1, schemaVersion: String(version.version) });
+  assert.deepEqual(code(removedSave), [404, "not_found"]);
+  await db.query("update discord_guilds set installed=true where guild=$1", [GUILD]);
+  assert.equal((await read(GUILD)).body.values.greeting, "latest", "reinstallation restores the retained override");
+
+  assert.equal((await save({ greeting: "preview base" }, undefined, true)).status, 200);
+  assert.equal((await save({ greeting: "preview server" }, PREVIEW_GUILD, true)).status, 200);
+  const preview = await call(ana, "POST", `/api/bots/${bot}/preview`, { kind: "message", content: "hello" });
+  assert.equal(preview.body.outcome.ok, true, JSON.stringify(preview.body));
+  assert.ok(preview.body.outcome.logs.some((line: { message: string }) => line.message.includes('"greeting":"preview server"')));
+  assert.equal((await read(OTHER_GUILD)).body.values.greeting, "second");
+  assert.equal((await call(ana, "DELETE", `/api/bots/${bot}/preview`)).status, 204);
+  assert.equal((await read(PREVIEW_GUILD, true)).body.values.greeting, "hello");
+  assert.equal((await db.query("select count(*)::int n from bot_guild_config where bot=$1 and scope like 'preview:%'", [bot])).rows[0].n, 0);
+  assert.equal((await read(GUILD)).body.values.greeting, "latest");
 });

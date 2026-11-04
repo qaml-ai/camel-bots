@@ -62,6 +62,7 @@ export function ServerCopyDialog({ bot, open, onOpenChange, returnFocus }: {
     onMutate: (guild) => setPicking(guild),
     onSuccess: (next) => {
       client.setQueryData(keys.previewServer(bot.id), next);
+      void client.invalidateQueries({ queryKey: ["bots", bot.id, "config", true] });
       onOpenChange(false);
     },
     onError: (error) => {

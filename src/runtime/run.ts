@@ -134,6 +134,8 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   try {
     const standIns = secrets ? await secrets.load() : undefined;
     let shown = visible(event);
+    // Old durable inbox entries predate per-server settings; their revision is the bot-wide base revision.
+    if (shown.kind === "configChanged") shown = { ...shown, scope: shown.scope ?? "bot", baseRevision: shown.baseRevision ?? shown.revision };
     // A recording's files are the event's files: their bytes fetched now, so the code attaches or transcribes them.
     if (shown.kind === "recording") shown = { ...shown, recording: await tools.recording(shown.recording) };
     let commandPrefix = "";

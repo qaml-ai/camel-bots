@@ -1,4 +1,4 @@
-import { configValueProblem, configValuesTooLarge, resolveConfig, type ConfigOverrides, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
+import { configValueProblem, configValuesTooLarge, resolveConfigLayers, type ConfigOverrides, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
 import { TEMPLATE_STARTS, templateStartBlock } from "@shared/template-starts";
 import { startAddOnIds } from "@shared/create-flow-steps";
 import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
@@ -32,10 +32,11 @@ import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits"
 type ConfigState = Pick<BotConfigView, "schema" | "revision" | "schemaVersion"> & { overrides: ConfigOverrides };
 const configViews = new Map<string, ConfigState>();
 const exampleConfig: ConfigSchema = {
-  enabled: { type: "boolean", label: "Enabled", default: true },
-  greeting: { type: "text", label: "Greeting", default: "Hello!", multiline: true, group: "Messages", showIf: { key: "enabled", equals: true } },
-  tone: { type: "select", label: "Tone", default: "friendly", group: "Messages", choices: [{ label: "Friendly", value: "friendly" }, { label: "Formal", value: "formal" }] },
-  cooldown: { type: "number", label: "Cooldown (seconds)", default: 30, min: 0, max: 3600 },
+  enabled: { type: "boolean", scope: "guild", label: "Enabled", default: true },
+  greeting: { type: "text", scope: "guild", label: "Greeting", default: "Hello!", multiline: true, group: "Messages", showIf: { key: "enabled", equals: true } },
+  tone: { type: "select", scope: "guild", label: "Tone", default: "friendly", group: "Messages", choices: [{ label: "Friendly", value: "friendly" }, { label: "Formal", value: "formal" }] },
+  cooldown: { type: "number", scope: "guild", label: "Cooldown (seconds)", default: 30, min: 0, max: 3600 },
+  ownerNote: { type: "text", label: "Owner note", default: "", description: "A bot-wide note, shared by all servers and DMs." },
 };
 
 /** Half a second of a soft tone at `hz`, as a WAV (24 kHz mono 16-bit, as camelRun's previews are). */
@@ -52,7 +53,7 @@ function chime(hz: number): Blob {
   }
   return new Blob([view.buffer], { type: "audio/wav" });
 }
-import { BOOK_CLUB, botView, CHANNELS, countCall, fast, fitsRequest, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
+import { BOOK_CLUB, botView, camelIn, CHANNELS, countCall, fast, fitsRequest, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
@@ -109,6 +110,36 @@ function find(id: string): MockBot {
   const entry = state.bots.find((candidate) => candidate.bot.id === id);
   if (!entry) throw new ApiError(404, "not_found", "That bot doesn't exist anymore.");
   return entry;
+}
+
+const configKey = (id: string, preview: boolean, guild: string | null = null) => `${id}:${preview}:${guild ?? "defaults"}`;
+function configRow(id: string, preview: boolean, guild: string | null = null): ConfigState {
+  const key = configKey(id, preview, guild);
+  let row = configViews.get(key);
+  if (!row) {
+    row = { schema: id === "bot_mochi" ? exampleConfig : {}, overrides: {}, revision: 0, schemaVersion: preview ? "preview" : "1" };
+    configViews.set(key, row);
+  }
+  return row;
+}
+function configView(id: string, preview: boolean, guild: string | null = null): BotConfigView {
+  const entry = find(id);
+  const copy = preview ? mockServerCopy.view(state, entry).copying : null;
+  const guilds = preview
+    ? [{ id: copy?.guild ?? "100000000000000000", name: copy?.name ?? "Test server" }]
+    : [...new Map(entry.bot.bindings.filter(binding => entry.bot.app ? appInServer(entry.bot.app.id, binding.guildId) : camelIn(state, binding.guildId))
+      .map(binding => [binding.guildId, { id: binding.guildId, name: binding.guildName }])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  if (guild !== null && !/^\d{15,21}$/.test(guild)) throw new ApiError(400, "invalid_request", "Choose a valid server for these settings");
+  if (guild !== null && !guilds.some(server => server.id === guild)) throw new ApiError(404, "not_found", "This bot is not in that server");
+  const base = configRow(id, preview), selected = guild === null ? base : configRow(id, preview, guild);
+  const schema = guild === null ? base.schema : Object.fromEntries(Object.entries(base.schema).filter(([, field]) => field.scope === "guild"));
+  const resolved = resolveConfigLayers(base.schema, base.overrides, guild === null ? undefined : selected.overrides);
+  const project = <T,>(values: Record<string, T>) => Object.fromEntries(Object.entries(values).filter(([name]) => Object.hasOwn(schema, name)));
+  return structuredClone({
+    schema, values: project(resolved.values), overrides: project(resolved.overrides), inheritedValues: project(resolved.inheritedValues), sources: project(resolved.sources),
+    resetKeys: resolved.resetKeys.filter(name => Object.hasOwn(schema, name)), revision: selected.revision, schemaVersion: base.schemaVersion,
+    guild, guilds, baseRevision: base.revision,
+  });
 }
 /** Its hello, as the server makes it from its live commands (src/api/first-users.ts helloText). */
 function mockHello(entry: MockBot): string {
@@ -721,7 +752,7 @@ export const mockApi: Api = {
   async resetPreview(id) {
     await latency();
     find(id).testData = {};
-    configViews.delete(`${id}:true`);
+    for (const key of configViews.keys()) if (key.startsWith(`${id}:true:`)) configViews.delete(key);
     save(state);
     mockRuns.reset(id, "person");
     mockRuns.dropSchedules(id);
@@ -846,35 +877,30 @@ export const mockApi: Api = {
     const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
     return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };
   },
-  async botConfig(id, preview = false) {
-    find(id);
-    const key = `${id}:${preview}`;
-    if (!configViews.has(key)) {
-      const schema = id === "bot_mochi" ? exampleConfig : {};
-      configViews.set(key, { schema, overrides: {}, revision: 0, schemaVersion: preview ? "preview" : "1" });
-    }
-    const { schema, overrides, revision, schemaVersion } = configViews.get(key)!;
-    return structuredClone({ schema, ...resolveConfig(schema, overrides), revision, schemaVersion });
+  async botConfig(id, preview = false, guild = null) {
+    return configView(id, preview, guild);
   },
-  async setBotConfig(id, patch, preview = false) {
-    await this.botConfig(id, preview);
-    const key = `${id}:${preview}`;
-    const old = configViews.get(key)!;
-    if (patch.revision !== old.revision || patch.schemaVersion !== old.schemaVersion) throw new ApiError(409, "config_conflict", "Configuration changed. Reload settings.");
+  async setBotConfig(id, patch, preview = false, guild = null) {
+    const view = configView(id, preview, guild);
+    const key = configKey(id, preview, guild);
+    const base = configRow(id, preview), old = configRow(id, preview, guild);
+    if (guild !== null && patch.baseRevision === undefined) throw new ApiError(400, "invalid_request", "Server settings need baseRevision. Reload the settings and try again.");
+    if (patch.revision !== old.revision || patch.schemaVersion !== base.schemaVersion || (guild !== null && patch.baseRevision !== base.revision)) throw new ApiError(409, "config_conflict", "Configuration changed. Reload settings.");
     const overrides: ConfigOverrides = patch.resetAll ? {} : { ...old.overrides };
     for (const [name, value] of Object.entries(patch.values)) {
-      if (!Object.hasOwn(old.schema, name)) throw new ApiError(400, "invalid_request", `Configuration ${name}: no such option`);
+      if (!Object.hasOwn(view.schema, name)) throw new ApiError(400, "invalid_request", `Configuration ${name}: no such option`);
       if (value === null) { delete overrides[name]; continue; }
-      const field = old.schema[name]!;
+      const field = view.schema[name]!;
       const problem = configValueProblem(field, value);
       if (problem) throw new ApiError(400, "invalid_request", `Configuration ${name}: ${problem}`);
       overrides[name] = { type: field.type, value };
     }
-    const resolved = resolveConfig(old.schema, overrides, false);
-    if (configValuesTooLarge(resolved.values) || configValuesTooLarge(overrides)) throw new ApiError(400, "invalid_request", "Configuration must fit 32 KiB. Shorten values or reset unused overrides; keep documents in bot storage.");
+    const resolved = resolveConfigLayers(base.schema, guild === null ? overrides : base.overrides, guild === null ? undefined : overrides, false);
+    const inheritedTooLarge = guild === null && [...configViews].some(([candidateKey, candidate]) => candidateKey.startsWith(`${id}:${preview}:`) && candidateKey !== key && configValuesTooLarge(resolveConfigLayers(base.schema, overrides, candidate.overrides, false).values));
+    if (configValuesTooLarge(resolved.values) || configValuesTooLarge(overrides) || inheritedTooLarge) throw new ApiError(400, "invalid_request", "Configuration must fit 32 KiB including its server overrides. Shorten values or reset unused overrides; keep documents in bot storage.");
     const revision = old.revision + (JSON.stringify(overrides) === JSON.stringify(old.overrides) ? 0 : 1);
     configViews.set(key, { ...old, overrides, revision });
-    return structuredClone({ schema: old.schema, ...resolved, revision, schemaVersion: old.schemaVersion });
+    return configView(id, preview, guild);
   },
   async botSecrets(id) {
     await latency();
