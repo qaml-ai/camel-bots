@@ -54,7 +54,8 @@ function setup() {
     } } },
     limits: { dailyUsd: 10, messages: 50, windowMs: 60_000 },
     ownerQueues: new Map(), workers: { busy: async (agent: string) => agent === "active-worker" ? workerBusy : busy }, drafts: { unsaved: async () => unsaved },
-    ensureAgent: async () => "builder-owner", pendingInputs: async () => pending ? [{ id: "question" }] : [],
+    ensureAgent: async () => "builder-owner",
+    ensureBotOwner: async () => (await db.query("select agent from bot_workers where bot = 'b-heal'")).rows[0]?.agent ?? "builder-owner", pendingInputs: async () => pending ? [{ id: "question" }] : [],
     // budget's accounting reads are irrelevant here; admission uses the real credits.today path below.
     budget: async () => { if (unreadable) throw new Error("credit unavailable"); return { dailyUsd: 10, spentUsd: spent }; },
   });
@@ -76,7 +77,7 @@ function setup() {
   };
 }
 
-for (const reason of ["active bot", "recent chat", "running turn", "running worker", "pending input", "unsaved draft", "near budget", "over budget", "budget unreadable", "changed version", "missing owner", "rate limit", "saved unreleased work"] as const) {
+for (const reason of ["active bot", "recent chat", "running turn", "running worker", "pending input", "unsaved draft", "changed version", "missing owner", "saved unreleased work"] as const) {
   test(`live healing skips ${reason} without consuming the signature`, async () => {
     const f = setup();
     if (reason === "saved unreleased work") await db.query("update app_bots set saved_hash = 'unreleased'");
@@ -106,7 +107,7 @@ for (const reason of ["active bot", "recent chat", "running turn", "running work
   });
 }
 
-test("eligible live turn uses owner's builder admission and budget, visible history, once per signature and bot per day", async () => {
+test("eligible live turn uses the bot owner agent and its fixed billing account, once per signature and bot per day", async () => {
   const f = setup();
   const id = await f.live.start(pick);
   assert.ok(id);
@@ -115,7 +116,7 @@ test("eligible live turn uses owner's builder admission and budget, visible hist
   assert.equal(f.prompts[0].history, undefined);
   assert.equal(f.prompts[0].bucket, undefined, "agent's owner builder bucket is inherited");
   assert.equal(f.prompts[0].spendLimit, undefined, "no heal cap or bypass");
-  assert.deepEqual(f.credits, [["owner", ["builder"]]]);
+  assert.deepEqual(f.credits, [], "the persistent owner agent is admitted by the runtime against its fixed subject");
   assert.equal((await db.query("select count(*)::int n from builder_sends where owner = 'owner'")).rows[0].n, 1);
   assert.equal(await f.live.start(pick), null);
   assert.equal(await f.live.start({ ...pick, signature: "another-signature" }), null);
@@ -269,7 +270,7 @@ test("a resumed normal builder admission still refuses exhausted owner credits",
   f.builder.budget = async () => ({ dailyUsd: 10, spentUsd: 0, previewsUsd: 0 });
   assert.equal(await f.live.start(pick), null);
   assert.equal(f.prompts.length, 0);
-  assert.deepEqual(f.credits, [["owner", ["builder"]]]);
+  assert.deepEqual(f.credits, [], "the persistent owner agent is admitted by the runtime against its fixed subject");
 });
 
 test("a restart follows an accepted prompt after its response was lost, without sending again", async () => {
@@ -405,16 +406,16 @@ for (const guard of ["large diff", "failed check"]) {
 
 test("an owner message during the slow idle reads prevents the prompt", async () => {
   const f = setup();
-  f.builder.budget = async () => {
+  f.builder.ensureBotOwner = async () => {
     await db.query("insert into builder_sends (owner) values ('owner')");
-    return { dailyUsd: 10, spentUsd: 0, previewsUsd: 0 };
+    return "builder-owner";
   };
   assert.equal(await f.live.start(pick), null);
   assert.equal(f.prompts.length, 0);
   assert.equal((await db.query("select count(*)::int n from heal_attempts")).rows[0].n, 0);
 });
 
-test("idle and budget skips do not ensure a builder", async () => {
+test("self-heal uses its persistent owner, without provisioning a personal builder", async () => {
   const f = setup();
   let ensured = 0;
   f.builder.ensureAgent = async () => { ensured++; return "builder-owner"; };
@@ -422,7 +423,7 @@ test("idle and budget skips do not ensure a builder", async () => {
   assert.equal(await f.live.start(pick), null);
   f.busy(false);
   f.spent(9.9);
-  assert.equal(await f.live.start(pick), null);
+  assert.ok(await f.live.start(pick));
   assert.equal(ensured, 0);
 });
 

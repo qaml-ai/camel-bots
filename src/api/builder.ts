@@ -936,9 +936,11 @@ export class Builder {
     await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`,
       { bucket: BUILDER_BUCKET, spendLimit: null, ...language ? { language } : hadLanguage ? { language: null } : {} }, INPUTS_CALL_MS, "set the agent's credit bucket and language");
     await this.forOwner(owner, async sql => {
-      const open = (await sql.query("select b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1", [owner])).rows[0]?.draft_volume;
       const mounted = await mountedDraft(this.lockedMounts, session.id);
-      if (mounted) await unmountDraft(this.lockedMounts, session.id, mounted);
+      if (mounted) {
+        await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(session.id)}/abort`, { children: "keep" }, INPUTS_CALL_MS, "drain the old builder draft");
+        await unmountDraft(this.lockedMounts, session.id, mounted);
+      }
       await sql.query(`
         insert into builder_agents (owner, agent, setup) values ($1, $2, $3)
         on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now(),
