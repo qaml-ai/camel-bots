@@ -8,6 +8,7 @@ type Amounts = { bot: number; decide: number };
 type Options = {
   db: Db; endUsers: EndUsers; buckets(bot: string): { botBucket: string; decideBucket: string };
   allowances(subject: string): Promise<Amounts>;
+  resumed(subject: string): Promise<void>;
   now?: () => number;
 };
 const dayOf = (now: number) => new Date(now).toISOString().slice(0, 10);
@@ -83,6 +84,7 @@ export class BotFreePools {
       return [key, Math.min(amount, own.allowanceSpent + own.held + Math.max(0, amount - consumed))];
     }));
     await endUsers.update(to, { allowances: grants });
+    await this.options.resumed(to);
     // A held call may later release some reservation. Keep reconciling until it
     // settles so that conservative reservations do not consume the whole day.
     const holds = accounts.some(account => account.today.buckets.some(bucket => keys.includes(bucket.bucket) && bucket.held > 0));

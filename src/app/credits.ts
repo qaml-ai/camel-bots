@@ -131,6 +131,7 @@ export class EndUserCredits {
     this.botFreePools = new BotFreePools({
       db: options.db, endUsers: this.endUsers,
       buckets: bot => ({ botBucket: botBucket(bot), decideBucket: decideBucket(bot) }),
+      resumed: subject => creditResumed(options.db, subject),
       allowances: async subject => {
         const result = await options.db.query(`select ${dailyAllowanceSql("u", "$2")} as bot from users u where id=$1`, [subject, options.botDailyUsd]);
         return { bot: microUsd(Number(result.rows[0]?.bot ?? options.botDailyUsd)), decide: microUsd(options.decideDailyUsd ?? 0.25) };
@@ -333,8 +334,9 @@ export async function botCredit(db: pg.Pool, bot: string): Promise<Credit> {
  */
 export async function botCreditNow(db: pg.Pool, bot: string, now = Date.now()): Promise<{ credit: Credit; out: boolean; since: number }> {
   const { rows: [row] } = await db.query(`
-    select (select coalesce(t.billing_subject, a.owner) from app_bots a left join teams t on t.id=a.team_id where a.bot = $1) as owner,
-      exists(select 1 from bot_credit_out where bot = $1 and day = $2::date) as out`, [bot, utcDay(now)]);
+    with payer as (select coalesce((select coalesce(t.billing_subject, a.owner) from app_bots a left join teams t on t.id=a.team_id where a.bot = $1), 'bot:' || $1) as subject)
+    select payer.subject as owner,
+      exists(select 1 from bot_credit_out where bot = $1 and subject = payer.subject and day = $2::date) as out from payer`, [bot, utcDay(now)]);
   return { credit: { subject: botSubject(bot, row?.owner), bucket: botBucket(bot) }, out: row?.out === true, since: now };
 }
 

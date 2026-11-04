@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import fc from "fast-check";
-import { EndUserCredits, botBucket, decideBucket } from "../src/app/credits.ts";
+import { EndUserCredits, botBucket, botCreditNow, decideBucket } from "../src/app/credits.ts";
 import { Teams } from "../src/app/teams.ts";
 import { ApiError } from "../src/api/http.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -61,10 +61,22 @@ test("in-flight holds cannot be granted a second time, and releasing them recove
   f.fake.endUser(f.owner).held[bucket] = 400_000;
   await f.move(bot, 1);
   assert.equal((await f.credits.get(f.first.billingSubject, [bucket])).today.buckets[0].allowanceLeft, 400_000);
+  await f.db.query("insert into bot_credit_out(bot,subject,day) values($1,$2,(now() at time zone 'utc')::date)", [bot,f.first.billingSubject]);
+  assert.equal((await botCreditNow(f.db,bot)).out,true);
   f.fake.endUser(f.owner).held[bucket] = 0;
   await f.credits.botFreePools.reconcile(bot);
   assert.equal((await f.credits.get(f.first.billingSubject, [bucket])).today.buckets[0].allowanceLeft, 800_000);
+  assert.equal((await botCreditNow(f.db,bot)).out,false,"released reservations clear a previous credit refusal");
   assert.equal(f.fake.endUser(f.owner).allowances[bucket], 0);
+});
+
+test("a late refusal from the former principal never blocks the new payer", async t => {
+  const f=await fixture(t),bot=await f.bot();
+  await f.move(bot,1);
+  await f.db.query("insert into bot_credit_out(bot,subject,day) values($1,$2,(now() at time zone 'utc')::date)",[bot,f.owner]);
+  const credit=await botCreditNow(f.db,bot);
+  assert.equal(credit.credit.subject,f.first.billingSubject);
+  assert.equal(credit.out,false);
 });
 
 test("a lost grant response leaves a durable recovery mark and never adds the pool twice", async t => {
