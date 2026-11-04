@@ -80,6 +80,11 @@ for new requests, stop and remove old agents, and remove mounts before admitting
 because their billing subject is immutable. The draft and NOTES persist; runtime conversation history is not copied
 across an ownership change. A failed external transition is retried on next use; it must not admit a second writer.
 
+Only explicitly selected workspace files pass from a private builder to the implementation agent, or from its result
+back to the original requester. Pending owner inputs are filtered to that requester and relayed as private native
+confirmations, forms or setup links. Authority is checked again when an answer arrives. Approval confirmations show
+the original action and arguments; they currently use a generic confirmation rather than the older specialized cards.
+
 Self-heal enters the bot owner with a server-created, bot-specific authorization. Bot schedules continue through the
 normal inbox and bill their bot's principal. Previews have a separate generation, database, transcript, interactions
 and attachments for each person, while source and saved versions are shared.

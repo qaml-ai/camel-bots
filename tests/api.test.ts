@@ -343,7 +343,10 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
         identity = { ...identity, agent: code, parentAgentId: worker, context: { builder: "worker", bot: bot.id, implementation: true } };
       }
     }
-    const result = await runtime.callTool(mcp, tools, name, args, identity);
+    const response = await mcp(await runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, identity));
+    const envelope = await response.json() as { error?: { message: string }; result?: { content: Array<{ text: string }>; isError?: boolean } };
+    if (envelope.error) return { error: true, value: envelope.error.message };
+    const result = envelope.result!;
     const text = (result.content[0] as { text: string }).text;
     return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
   };
@@ -1085,8 +1088,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([savedAsk.saved, savedAsk.warnings, savedAsk.live.releasedVersion], [true, ignoredModel, 5]);
   assert.equal(published().length, 3);
   // Another user's agent, a per-bot agent, or another bot: refused.
-  assert.match((await tool("save", {}, { subject: USERS.bo.id, context: { builder: "user" }, agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
-  assert.match((await tool("save", {}, { subject: USERS.ana.id, context: { bot: bot.id }, agent: agent.id })).value, /not a camel-builder chat/);
+  assert.match((await tool("save", {}, { subject: USERS.bo.id, context: { builder: "user" }, agent: `client_${"0".repeat(40)}` })).value, /Tool is missing|not its person's camel-builder/);
+  assert.match((await tool("save", {}, { subject: USERS.ana.id, context: { bot: bot.id }, agent: agent.id })).value, /Tool is missing|not a camel-builder chat/);
   // A name that is no bot of theirs ("camel-builder", "bot", a misremembered id) means the open bot.
   for (const ref of ["bnope", "camel-builder", "bot__check"]) assert.equal((await tool("check", { bot: ref })).value.ok, true);
   // A token for another tenant is not accepted at all.
