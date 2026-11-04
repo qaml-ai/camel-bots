@@ -250,6 +250,17 @@ test("migration detaches a legacy front whose mounted draft disagrees with its r
   assert.equal((await db.query("select setup from builder_agents where owner=$1",[USERS.ana.id])).rows[0].setup,"needs-owner-agent-v1");
 });
 
+test("authoring activity names the implementation requester while another member queues work",async()=>{
+  await tool("sender_context",{},{...teamIdentity("ana"),agent:implementation,parentAgentId:sharedOwner,context:{builder:"worker",bot:sharedBot,implementation:true}});
+  const code=camelRun.agent(implementation)!;code.running=true;
+  try {
+    const queued=await tool("work_on_bot",{bot:sharedBot,task:"After the current request, update the greeting"},asBo,"queued-member");
+    assert.equal(queued.error,false,queued.value);
+    const activity=await api(bo,"GET",`/api/bots/${sharedBot}/authoring`);
+    assert.equal(activity.status,200);assert.equal(activity.body.state,"running");assert.equal(activity.body.requesterId,USERS.ana.id);
+  } finally {code.running=false;}
+});
+
 test("revoking a member retires old writers and rejects its stale signed actor",async()=>{
   const oldOwner=sharedOwner,oldImplementation=implementation,stale=teamIdentity("bo");
   const removed=await api(ana,"DELETE",`/api/teams/${teamId}/members/${USERS.bo.id}`);

@@ -999,7 +999,8 @@ export class Builder {
       return live && live.version === version && live.saved_is_live && !live.active && !live.attempted && !live.running;
     };
     if (!await idle(db)) return null;
-    const agent = await this.ensureBotOwner(bot);
+    return withBotOwnerLock(db,bot,async()=>{
+    const agent = await this.ensureBotOwnerLocked(bot);
     const implementation=(await db.query("select implementation_agent from bot_workers where bot=$1",[bot])).rows[0]?.implementation_agent;
     if (await this.workers.busy(agent) || implementation && await this.workers.busy(implementation) || (await this.pendingInputs(agent)).length) return null;
     if (await this.drafts.unsaved(bot)) return null;
@@ -1009,6 +1010,7 @@ export class Builder {
         (select 1 from builder_sends where owner = $1 and at > $2) as chatted`, [owner, idleCheckedAt]);
       if (changed.chatted) return null;
       return send(agent, sql, idleCheckedAt);
+    });
     });
   }
 
@@ -2039,7 +2041,7 @@ export class Builder {
         return result;
       }
       if (context.identity?.context?.builder === "user" && args?.bot && !["open_bot","work_on_bot","create_bot","report_issue","pending_bot_inputs","answer_bot_input"].includes(name)) throw new Error("Send bot work through work_on_bot; the personal builder has no bot mutation tools");
-      if (context.identity?.context?.builder === "user" && args?.app && ["enable_message_content","update_app_profile","set_app_pictures","remove_app","request_client_secret"].includes(name)
+      if (context.identity?.context?.builder === "user" && args?.app && ["enable_message_content","update_app_profile","set_app_pictures","remove_app","request_client_secret","request_bot_token"].includes(name)
         && (await this.config.db.query("select 1 from discord_bots d join app_bots b using(bot) where d.app=$1",[args.app])).rowCount) {
         throw new Error("This app runs a bot; send its changes through work_on_bot");
       }
@@ -3035,6 +3037,7 @@ export class Builder {
           if(context.identity?.context.implementation) throw new Error("Implementation agents cannot delegate further");
           const principal=await requireBotAccess(db,caller.owner,caller.bot!,"spend");
           const agent=await this.workers.implementer(caller.bot!,principal.subject,await this.drafts.volume(caller.bot!));
+          if(!await this.workers.busy(agent)) await db.query("update bot_workers set implementation_requester=$2 where bot=$1",[caller.bot,caller.owner]);
           const front=(await db.query("select agent from builder_agents where owner=$1",[caller.owner])).rows[0]?.agent ?? await this.ensureAgent(caller.owner);
           const request=`spawn_${context.idempotencyKey}`;
           await db.query("insert into bot_implementation_requests(request_id,bot,requester,front_agent,implementation_agent) values($1,$2,$3,$4,$5) on conflict(request_id) do nothing",[request,caller.bot,caller.owner,front,agent]);
