@@ -26,6 +26,7 @@ async function fixture() {
     inspect: async () => ({ applicationId: app }),
     connect: async () => { calls.push("connect"); return record; },
     owned: async () => record,
+    get: async () => record,
     updateProfile: async () => { calls.push("profile"); return record; },
     refresh: async () => { calls.push("refresh"); return record; },
     remove: async () => { calls.push("remove"); return { madeWith: {} }; },
