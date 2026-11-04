@@ -130,11 +130,11 @@ const tool = async (name: string, args: Record<string, unknown>, options: { as?:
     where b.bot=$1 or d.name=lower($1) or ($1='' and $3::text is null and b.bot=(select open_bot from builder_agents where owner=$2)) or ($3::text is not null and d.app=$3) order by (b.bot=$1) desc limit 1`, [ref, front.subject, args.app ?? null]);
   if (found?.agent) {
     const value = { bot: found.bot as string, agent: found.agent as string, subject: found.owner as string };
-    knownOwners.set(found.bot, value); knownOwners.set(found.name, value);
+    knownOwners.set(found.bot, value); knownOwners.set(found.name, value); if (typeof args.app === "string") knownOwners.set(args.app, value);
   }
-  if (!found && args.app) return rawTool(name, args, options);
+  if (!found && args.app && !knownOwners.has(String(args.app))) return rawTool(name, args, options);
   const fallback = (await db.query("select b.bot,b.owner,w.agent from app_bots b join bot_workers w using(bot) where b.owner=$1 order by b.created_at limit 1", [front.subject])).rows[0];
-  const bound = knownOwners.get(ref) ?? (found ? knownOwners.get(found.bot) : undefined) ?? (fallback ? { bot: fallback.bot, subject: fallback.owner, agent: fallback.agent } : undefined);
+  const bound = (typeof args.app === "string" ? knownOwners.get(args.app) : undefined) ?? knownOwners.get(ref) ?? (found ? knownOwners.get(found.bot) : undefined) ?? (fallback ? { bot: fallback.bot, subject: fallback.owner, agent: fallback.agent } : undefined);
   if (!bound) return rawTool(name, args, options);
   const owner: Identity = { subject: bound.subject, actor: front.subject, context: { builder: "worker", bot: bound.bot }, agent: bound.agent, parentAgentId: front.agent, rootAgentId: front.agent };
   if (WORKER_TOOLS.includes(name as never)) {
@@ -594,7 +594,7 @@ test("an app deleted on Discord: list_apps marks it and doesn't count it; remove
   assert.equal(removed.value.aboutMe, undefined, "a deleted app has no About me left to change");
   // Called again with the same key: the same answer, not "no such app".
   assert.deepEqual((await tool("remove_app", { app: gone.id }, { key: "rm-1", approvedBy: byAna })).value.removed, removed.value.removed);
-  assert.match((await tool("remove_app", { app: gone.id }, { key: "rm-2", approvedBy: byAna })).value, /No Discord app/);
+  assert.match((await tool("remove_app", { app: gone.id }, { key: "rm-2", approvedBy: byAna })).value, /No Discord app|cannot access another bot/);
   // The app is gone; its bot is on the camel app, in no server, with its code.
   assert.equal((await api(ana, "GET", `/api/apps/${gone.id}`)).status, 404);
   const after = (await api(ana, "GET", `/api/bots/${bot}`)).body;

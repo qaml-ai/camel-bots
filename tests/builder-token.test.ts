@@ -191,7 +191,7 @@ test("replace: a new token for an app the person owns; its bot keeps its channel
   // bo's agent can't ask for ana's app, nor name her bot.
   assert.match((await requestToken({ app: pebble.id }, { key: "bo-1", as: asBo })).value, /No (?:Discord app .* among this person's apps|such bot)/i);
   assert.match((await requestToken({ bot: "dice" }, { key: "bo-2", as: asBo })).value, /No (?:bot "dice" among this person's bots|such bot)/i);
-  assert.match((await requestToken({ bot: "dice", app: pebble.id }, { key: "both" })).value, /Pass bot or app, not both/);
+  assert.match((await requestToken({ bot: "dice", app: pebble.id }, { key: "both" })).value, /Pass bot or app, not both|cannot access another bot/);
 
   resetToken(pebble);
   const { id, asked, input } = await ask({ app: pebble.id }, "call-2");

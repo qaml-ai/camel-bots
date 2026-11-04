@@ -97,6 +97,21 @@ test("team preview databases and transcripts are private, and one member's reset
   const generations = (await db.query("select owner,generation from team_previews where bot=$1 order by owner", [bot])).rows;
   assert.equal(generations.length, 2); assert.ok(generations.every(row => row.generation < 0));
   assert.notEqual(generations[0].generation, generations[1].generation);
+  const uploaded: Record<string, string> = {};
+  const readFile = async (person: keyof typeof people, url: string) => {
+    const session = await call(person, "POST", "/api/builder/session");
+    return camelRun.runtime.callTool(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit),
+      `${publicUrl}/builder/mcp`, "save_file", { url }, { subject: people[person].id, agent: session.body.agentId, context: { builder: "user" } });
+  };
+  for (const person of ["ana", "bo"] as const) {
+    const response = await fetch(`${node.url}/api/bots/${bot}/preview/files`, { method: "POST", headers: { cookie: cookies[person], "x-requested-with": "fetch", origin: publicUrl, "content-type": "text/plain", "x-file-name": `${person}.txt` }, body: `${person}'s private preview file` });
+    assert.equal(response.status, 201);
+    uploaded[person] = (await response.json()).url;
+    assert.notEqual((await readFile(person, uploaded[person])).isError, true);
+  }
+  const crossFile = await readFile("bo", uploaded.ana);
+  assert.equal(crossFile.isError, true, JSON.stringify(crossFile));
+  assert.match((crossFile.content[0] as { text: string }).text, /gone .*or it's another person's/);
   const schedules = new PreviewSchedules(db);
   for (const row of generations) await schedules.host({ bot, generation: row.generation, code: "saved", actor: "person" }).at("personal", 60_000, { owner: row.owner });
   await db.query("update preview_schedules set next_at=now() where bot=$1", [bot]);
@@ -130,6 +145,8 @@ test("team preview databases and transcripts are private, and one member's reset
   assert.deepEqual((await call("ana", "GET", `/api/bots/${bot}/preview/data`)).body, { tables: [] });
   assert.deepEqual((await call("bo", "POST", `/api/bots/${bot}/preview/data`, { sql: "select who from memories" })).body.rows, [["Bo"]]);
   assert.equal((await db.query("select generation from team_previews where bot=$1 and owner=$2", [bot, people.bo.id])).rows[0].generation, generations[1].generation);
+  assert.equal((await readFile("ana", uploaded.ana)).isError, true, "reset removes only Ana's preview files");
+  assert.notEqual((await readFile("bo", uploaded.bo)).isError, true, "Bo's private preview file survives Ana's reset");
 });
 
 test("live and each member's preview agents bill the team subject; resetting one leaves the other's agent", async () => {
