@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # sprite-test [ref] [command...]: run camel-bots tests at <ref> on sprites (sprites.dev, Fly.io) leased from a shared pool.
-#   scripts/sprite-test                                   # npm test at HEAD, as 6 shards on 6 sprites at once (SPRITE_SHARDS)
-#   scripts/sprite-test origin/fix/x                      # npm test at a ref
-#   scripts/sprite-test HEAD node --experimental-strip-types --test tests/api.test.ts   # any command, in the checkout
+#   scripts/sprite-test                                   # CI's unit suite, root typecheck and web checks at HEAD
+#   scripts/sprite-test origin/fix/x                      # the same checks at a ref
+#   scripts/sprite-test --targeted tests/api.test.ts       # chosen files at HEAD
+#   scripts/sprite-test HEAD npm run typecheck             # any command, in the checkout
 #   scripts/sprite-test --warm [ref]                      # prepare every free sprite in the pool not yet at <ref>, ready for runs
 #   scripts/sprite-test --status                          # the leases, and the commit each sprite has
 #
@@ -267,12 +268,17 @@ if [[ ${1:-} == --status ]]; then
 fi
 
 warm=0; [[ ${1:-} != --warm ]] || { warm=1; shift; }
+if [[ ${1:-} == --targeted ]]; then
+  shift
+  (( $# )) || { echo 'usage: scripts/sprite-test --targeted tests/a.test.ts [tests/b.test.ts ...]' >&2; exit 2; }
+  set -- HEAD node --experimental-strip-types --disable-warning=ExperimentalWarning --test "$@"
+fi
 ref=${1:-HEAD}; shift || true
 (( ! warm )) || set --
 sha=$(git rev-parse --verify "$ref^{commit}"); short=$(git rev-parse --short "$sha")
 lock=$(git rev-parse "$sha:package-lock.json"); v8=$(git rev-parse "$sha:sandbox/v8-exec"); fp=$sha:$lock:$v8
 run=$(date +%Y%m%d-%H%M%S)-$$; owner=$(whoami)@$(hostname -s)/$run
-# One command per slot. npm test (no command) runs as SPRITE_SHARDS shards at once (default 6, 4 test files at a time
+# One command per slot. The default checks run the unit suite as SPRITE_SHARDS shards at once (default 6, 4 test files at a time
 # each: a sprite has 8 vCPUs and 8 GB, and 4 shards of 6 files flaked timing tests), each on its own sprite, its output
 # prefixed [i/N] as it comes.
 # --warm takes every free sprite the coordinator does not record at the commit, and runs `true` on each.
@@ -285,8 +291,7 @@ job_for() { # <slot> <lease> <id>: the job script, base64
   local cmd
   if (( warm )); then cmd=true
   elif (( ${#args[@]} )); then cmd=$(printf '%q ' "${args[@]}")
-  elif (( slots > 1 )); then cmd="env TEST_DATABASE_PER_FILE=true TEST_CONCURRENCY=4 TEST_SHARD=$1/$slots npm test"
-  else cmd="env TEST_DATABASE_PER_FILE=true TEST_CONCURRENCY=6 npm test"; fi
+  else cmd="bash scripts/sprite-checks $1 $slots"; fi
   printf 'id=%q lease=%q lock=%q v8=%q hours=%q\nset -- %s\n%s\n' "$3" "$2" "$lock" "$v8" "${SPRITE_RUN_HOURS:-2}" "$cmd" "$JOB" | base64 | tr -d '\n'
 }
 

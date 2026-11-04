@@ -32,6 +32,6 @@ values and placeholders; the normal build runs it first. Missing messages fall
 back to English at runtime, but incomplete catalogs cannot pass the build.
 
 Run targeted web tests while editing. Before merging a change across the app,
-commit the worktree and run the web checks on the devbox, following `docs/ci.md`.
+commit the worktree and run `scripts/sprite-test`, including the web checks, following `docs/ci.md`.
 Check a narrow viewport and a non-Latin language as well as catalog validation.
 A matching key set does not establish translation quality.

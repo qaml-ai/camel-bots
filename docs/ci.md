@@ -52,33 +52,27 @@ After the smoke and gateway drain checks, it requires ECS to complete the reques
 success. A circuit-breaker rollback at either revision check exits 1 and emits an Actions error annotation; Deploy
 propagates the failure. The script leaves rollback to ECS and never retries the failed revision.
 
-## Devbox tests
+## Sprite tests
 
-`scripts/devbox-test` runs a worktree's HEAD on `camel-devbox`; [AGENTS.md](../AGENTS.md#build-and-test) says when.
+`scripts/sprite-test` is the only way to run full suites and commit tests off the laptop. It needs the `sprite` CLI
+logged in to the `camelai` org (`sprite login -o camelai`). Commit the work first; unpushed commits work too.
 
 ```sh
-scripts/devbox-test                                 # CI's test and web checks
-scripts/devbox-test --targeted tests/api.test.ts    # chosen files
-scripts/devbox-test npm run typecheck               # any command, in the checkout
-TEST_CONCURRENCY=4 KEEP=1 scripts/devbox-test       # defaults 8 and 0; DEVBOX_HOST defaults to camel-devbox
+scripts/sprite-test                                 # CI's unit suite, root typecheck and web checks at HEAD
+scripts/sprite-test origin/fix/x                    # the same checks at a ref
+scripts/sprite-test --targeted tests/api.test.ts    # chosen files at HEAD
+scripts/sprite-test HEAD npm run typecheck          # any command, in the checkout
 ```
 
-- It refuses a worktree with uncommitted or untracked files, then pushes HEAD over SSH to `~/camelbots-ci/repo.git`
-  as `refs/devbox/<run id>`. That repository is a clone of GitHub, so only the commits it lacks travel. Nothing goes
-  to GitHub and no secrets go to the devbox.
-- [scripts/devbox/ci-run](../scripts/devbox/ci-run) runs there, detached from the SSH session, in a fresh checkout
-  under `~/camelbots-ci/runs/<run id>` with its own `npm ci`, native build and v8-exec. Like CI's cache, it reuses a
-  v8-exec built from identical sources (`~/camelbots-ci/v8-exec/`), else builds it in the checkout. Postgres is a
-  `postgres:16-alpine` container on a free loopback port with CI's settings. The environment is CI's, except that the
-  test concurrency defaults to 8 rather than 16 because the box is shared. Any number of runs can overlap.
-- The default command is `.github/actions/ci-test` with both shards in one run, then `ci-web`. The camelRun
-  integration and Playwright jobs run only in CI.
-- Output streams to the terminal and `~/camelbots-ci/runs/<run id>.log`, and the wrapper exits with the run's status.
-  If the connection drops, the run carries on and the wrapper prints how to follow it; Ctrl-C or killing the wrapper
-  stops it.
-- A run removes its checkout, ref and Postgres when it ends; `KEEP=1` keeps them for debugging. Each run also removes
-  anything a killed or kept run left more than 12 hours ago, and logs and cached binaries unused for 14 days.
-- The devbox also hosts camelRun's rig (`~/camelrun-ci`) and its soak loop; leave them alone.
+The default run executes the full unit suite in six shards on six pool sprites. Shard 1 also runs CI's reuse tests,
+root typecheck and web checks: install dependencies, regenerate and compare the API types, unit tests and build
+(including web typecheck and catalog validation). The camelRun integration and Playwright jobs run only in CI.
+
+The script leases sprites from `bots-pool-1..32`, sends the committed tree, prepares Node 22, Postgres and the native
+builds, and runs detached jobs. Dependencies and v8-exec builds are reused when their inputs match. Output streams
+back; the script exits with the run's status. Ctrl-C stops the jobs; if the script dies, the jobs finish and release
+their locks. Run long checks in the background. `--status` shows leases and synced commits; `--warm [ref]` prepares
+free sprites. Settings, timeouts and exit codes are in [scripts/sprite-test](../scripts/sprite-test).
 
 ## Timings
 
