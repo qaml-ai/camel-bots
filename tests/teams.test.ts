@@ -163,6 +163,21 @@ test("concurrent owner departures cannot strand a team; admins cannot promote th
   await assert.rejects(f.db.query("delete from team_members where team_id=$1", [f.team.id]), /needs at least one owner/);
 });
 
+test("policy changes can drain an in-flight worker while its audit insert references the team", async () => {
+  const f = await fixture(); await f.invite(f.users.bob);
+  let audited = false;
+  const teams = new Teams(f.db, { beforePolicyChange: async () => {
+    const writer = await f.db.connect();
+    try {
+      await writer.query("set lock_timeout='500ms'");
+      await writer.query("insert into team_audit(id,team_id,actor,action) values($1,$2,$3,'worker.finished')", [randomUUID(), f.team.id, f.users.bob]);
+      audited = true;
+    } finally { await writer.query("reset lock_timeout"); writer.release(); }
+  } });
+  await teams.removeMember(f.users.alice, f.team.id, f.users.bob);
+  assert.equal(audited, true);
+});
+
 test("team routes derive the actor from the session, reject spoofed fields, and do not share private builder chats", async () => {
   const f = await fixture();
   type Context = { session: Session | null };
