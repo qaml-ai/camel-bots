@@ -1,6 +1,7 @@
+import { ConfigPatchSchema } from "../runtime/config-schema.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotManifest, ConfigChangedEvent } from "../types.ts";
-import { ConfigPatchSchema, configValueProblem, configValuesTooLarge, resolveConfig, type BotConfigView, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
+import { configValueProblem, configValuesTooLarge, resolveConfig, type BotConfigView, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
 import { ApiError, badRequest } from "../api/http.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 

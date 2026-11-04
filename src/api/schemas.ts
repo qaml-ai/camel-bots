@@ -1,6 +1,6 @@
 import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, DECLINE_REASONS, VIDEO_REASONS } from "../shared/creators.ts";
 import { z } from "zod";
-import { BotConfigViewSchema, ConfigPatchSchema, ConfigSchemaSchema } from "../shared/bot-config.ts";
+import { BotConfigViewSchema, ConfigPatchSchema, ConfigSchemaSchema } from "../runtime/config-schema.ts";
 import { CREDIT_PRODUCTS, PAYWALL_ACTIONS, PAYWALL_TRIGGERS } from "../shared/paywall.ts";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { CREATE_FLOW_STEPS, START_SCREEN_SLUG } from "../shared/create-flow-steps.ts";
