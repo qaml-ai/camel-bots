@@ -29,7 +29,11 @@ function ConfigForm({ bot, preview, data }: { bot: string; preview: boolean; dat
   const [problem, setProblem] = useState("");
   const save = useMutation({
     mutationFn: (patch: ConfigPatch) => api.setBotConfig(bot, patch, preview),
-    onSuccess: fresh => client.setQueryData(keys.config(bot, preview), fresh),
+    onSuccess: fresh => {
+      setEdits({});
+      setProblem("");
+      client.setQueryData(keys.config(bot, preview), fresh);
+    },
   });
   const values = { ...data.values };
   for (const [key, raw] of Object.entries(edits)) {
