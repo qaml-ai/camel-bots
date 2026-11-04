@@ -2137,7 +2137,8 @@ export class Builder {
     });
     const principal = await botPrincipal(this.config.db, bot.id);
     const work = await this.ownerWork(bot.id, owner);
-    return { bot, ownerAgent: true, teamId: principal.teamId, work, next: "Use work_on_bot for every request about this bot; its owner agent owns the draft." };
+    const team=principal.teamId ? (await this.config.db.query("select id,name from teams where id=$1",[principal.teamId])).rows[0] : null;
+    return { bot, ownerAgent: true, teamId: principal.teamId, team, work, next: "Use work_on_bot for every request about this bot; its owner agent owns the draft." };
   }
 
   /** Provision and migrate without ever mounting a bot in a personal builder. */
@@ -2899,7 +2900,7 @@ export class Builder {
       apply_owner_command: tool({ description:"Run this authenticated HTTP command; command ids and payloads come only from the application.",input:schema.Object({command:schema.String()}),timeoutMs:120_000,execute:async(args,context)=>this.applyOwnerCommand(context,args.command) }),
       sender_context: tool({
         description: "The server-verified sender, current permissions and paying principal for this bot request.", input: schema.Object({}),
-        execute: async (_args,context) => { const sender = await this.actor(context.identity); await db.query("update bot_workers set requester=$2 where bot=$1",[sender.bot,sender.owner]); const access = await requireBotAccess(db,sender.owner,sender.bot!,"read"); const {rows:[user]}=await db.query("select name from users where id=$1",[sender.owner]); return { sender: {id:sender.owner,name:user?.name ?? sender.owner}, role:access.role,billingSubject:access.subject,teamId:access.teamId }; },
+        execute: async (_args,context) => { const sender = await this.actor(context.identity); await db.query("update bot_workers set requester=$2 where bot=$1",[sender.bot,sender.owner]); const access = await requireBotAccess(db,sender.owner,sender.bot!,"read"); const {rows:[user]}=await db.query("select name from users where id=$1",[sender.owner]); const team=access.teamId ? (await db.query("select id,name from teams where id=$1",[access.teamId])).rows[0] : null; return { sender: {id:sender.owner,name:user?.name ?? sender.owner}, role:access.role,billingSubject:access.subject,teamId:access.teamId,team }; },
       }),
       implement_bot: tool({
         description: "Delegate this bot's implementation, checks, previews and saving to its coordinated implementation agent; completion returns as a notification.",

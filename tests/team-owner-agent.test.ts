@@ -180,3 +180,13 @@ test("migration retires a legacy writable worker before promoting its bot owner"
   assert.equal((await db.query("select generation from bot_workers where bot=$1",[sharedBot])).rows[0].generation,2);
   sharedOwner=replaced;
 });
+
+test("self-heal follows the owner's implementation completion instead of its initial delegation",async()=>{
+  await db.query(`insert into heal_attempts(bot,version,class,kind,signature,mode,state,agent,request_id)
+    values($1,1,'validation','invalid_message','owner-heal-completion','on','prompted',$2,'heal-owner-request')`,[sharedBot,sharedOwner]);
+  const started=await tool("implement_bot",{task:"Repair the failed handler and preserve bot data"},teamIdentity("ana",{requestId:"heal-owner-request"}),"heal-owner-implementation");
+  assert.equal(started.error,false,started.value);
+  assert.equal((await db.query("select request_id from heal_attempts where signature='owner-heal-completion'")).rows[0].request_id,"child_spawn_heal-owner-implementation");
+  const sender=await tool("sender_context",{},{subject:`team:${teamId}`,agent:sharedOwner,context:{builder:"worker",bot:sharedBot},requestId:"child_spawn_heal-owner-implementation"} as Identity);
+  assert.equal(sender.error,false,sender.value);assert.equal(sender.value.sender.id,USERS.ana.id);
+});

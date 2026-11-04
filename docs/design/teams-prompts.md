@@ -62,6 +62,13 @@ Focus a bot and show its owning team and active requester; its owner agent keeps
 Send a complete bot request to its persistent owner agent. Its answer returns as a notification; requests from every member share the same owner and draft. Include only context needed for this task, never the private conversation.
 ```
 
+Changed routing advice returned by tools:
+
+```text
+Use work_on_bot for every request about this bot; its owner agent owns the draft.
+Ask work_on_bot to apply these templates and implement the person's request.
+```
+
 ## Changed self-heal instruction (`src/ops/heal-builder.ts`)
 
 ```text
