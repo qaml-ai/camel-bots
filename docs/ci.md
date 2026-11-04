@@ -203,6 +203,11 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- tests/templates.test.ts, catalogue checks (runs 41893890571 and 41894262519, 2026-11-04): half the catalogue
+  shared a 180-second deadline. Individual typechecks passed, but their cumulative work exceeded the deadline
+  on a draft PR runner. Each catalogue entry now has its own test, with the same timeout, warning, command,
+  bundle and typecheck checks. The file still runs sequentially through the same sandbox pool.
+
 - tests/discord-host-messages.test.ts, the DM rate wait (run 41893906700, 2026-11-04): the first HTTP send
   consumed part of a 300 ms window, so a slow send left less than the asserted 250 ms of limiter wait. A 125 ms
   stall during that send reproduced it in three of three trials. The test now advances its clock only after the
