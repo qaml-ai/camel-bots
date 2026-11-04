@@ -61,8 +61,8 @@ const SOURCE = `
         const messages = await ctx.discord.fetchMessages(event.channel, { limit: 50 });
         await ctx.reply(JSON.stringify(messages.map(message => message.content)));
       } else {
-        await ctx.sql.exec("create table if not exists memories (who text)");
-        await ctx.sql.exec("insert into memories values (?)", event.user.name);
+        await ctx.sql.exec("create table if not exists memories (id integer primary key, who text)");
+        await ctx.sql.exec("insert into memories (who) values (?)", event.user.name);
         await ctx.reply("Remembered " + event.user.name);
       }
     },
@@ -135,6 +135,8 @@ test("live and each member's preview agents bill the team subject; resetting one
   for (const row of agents) {
     const agent = camelRun.agent(row.agent_id)!;
     assert.equal(agent.body.subject, subject); assert.equal(agent.body.bucket, "builder");
+    // The fake streams manual completions; model the runtime charge using its immutable agent payer and bucket.
+    camelRun.charge(agent.body.subject, agent.body.bucket, 20_000, undefined, "team-preview", agent.id);
     camelRun.end(agent.id, agent.prompts[0].requestId, { reply: "a private answer", usage: { costUsd: 0.02 } });
   }
   await until(async () => (await db.query("select count(*)::int n from bot_agent_turns where bot=$1 and state='delivered'", [bot])).rows[0].n === 2);

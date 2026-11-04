@@ -94,6 +94,7 @@ const api = async (cookie: string, method: string, path: string, json?: unknown)
 type Identity = { subject: string; context: Record<string, unknown>; agent: string; actor?: string; parentAgentId?: string; rootAgentId?: string };
 const tools = `${publicUrl}/builder/mcp`;
 const mcp = camelRun.recorded(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
+camelRun.serveTools(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 const agentOf = async (cookie: string, user: keyof typeof USERS): Promise<Identity> =>
   ({ subject: USERS[user].id, context: { builder: "user" }, agent: (await api(cookie, "POST", "/api/builder/session")).body.agentId });
 const asAna = await agentOf(ana, "ana");
@@ -238,7 +239,7 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   assert.equal(own.error, false, own.value);
   assert.deepEqual(owns[1].value.bot, own.value.bot);
   pebble = own.value.bot.id;
-  assert.deepEqual([own.value.bot.name, own.value.app], ["pebble", { id: pebbleApp.id, name: "Pebble", status: "ready", messages: "connecting" }]);
+  assert.deepEqual([own.value.bot.name, own.value.app], ["pebble", { id: pebbleApp.id, name: "Pebble", status: "ready" }]);
   assert.equal(await mountedAt(asAna.agent), undefined);
   assert.equal(await mountedAt(camelRun.agent(workerKey(publicUrl, pebble))!.id), await draftVolume(pebble));
   // A camel bot now runs under the app: its About me on Discord ends with the made-with line (it had none: the line alone).
@@ -716,7 +717,7 @@ test("use_template, and create_bot's templates: modules written into the open bo
   assert.deepEqual(applied.value.added[0].commands, ["fun roll", "fun coinflip", "fun pick"]);
   assert.equal(made.value.files, undefined, "the personal builder does not list project files");
   assert.equal(made.value.notes, undefined, "project notes remain in the owner volume");
-  assert.equal(await text(roller, "lib/core/index.ts"), templateFiles("dice")["lib/core/index.ts"]);
+  assert.equal(await text(roller, "lib/core/index.ts"), templateFiles("core")["lib/core/index.ts"]);
   assert.match((await text(roller, "NOTES.md"))!, /^# Notes\n\n## Modules\n/);
   assert.equal(await text(roller, "bot.ts"), botTs(["dice"]));
   assert.equal(await text(roller, "lib/dice/index.ts"), templateFiles("dice")["lib/dice/index.ts"]);

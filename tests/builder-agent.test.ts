@@ -124,7 +124,7 @@ test("one camel-builder per user, made when the chat first opens (not with a bot
   const { systemPrompt, ...fields } = definition.fields;
   assert.deepEqual(fields, {
     name: "camel-builder", description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
-    fileTools: true, builtins: ["ask_user", "web_search", "web_fetch"], delegate: { maxParallel: MAX_WORKERS, maxDepth: 3 }, humanInput: { expiresInSeconds: 86_400 }, runLimits: { contextTokens: 250_000, maxSeconds: 300 }, dataCollection: "deny",
+    fileTools: false, builtins: ["ask_user", "web_search", "web_fetch"], delegate: { maxParallel: MAX_WORKERS, maxDepth: 3 }, humanInput: { expiresInSeconds: 86_400 }, runLimits: { contextTokens: 250_000, maxSeconds: 300 }, dataCollection: "deny",
     mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", update_templates: "always", undo_template_update: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always" } } }],
     applyOnUpdate: true,
   });
@@ -211,9 +211,9 @@ test("messages: the person's own words, with the bot they view as metadata; at m
     "</unpublished>",
   ].join("\n");
   await send(ana, CHAT_PATH, "add a reset command");
-  assert.equal(prompts.at(-1)!.text, `${unpublished("If the person asks to publish, release or update one, or why a change doesn't show in Discord, call publish_bot for it (its card is their approval). Otherwise don't bring it up.")}\n\nadd a reset command`);
+  assert.equal(prompts.at(-1)!.text, `${unpublished("If the person asks to publish, release or update one, or why a change doesn't show in Discord, send that request through work_on_bot. Otherwise don't bring it up.")}\n\nadd a reset command`);
   await send(ana, CHAT_PATH, "publish it");
-  assert.equal(prompts.at(-1)!.text, `${unpublished(`The person asks to publish: call publish_bot for @${counter.name} now, before anything else; its card is their approval.`)}\n\npublish it`);
+  assert.equal(prompts.at(-1)!.text, `${unpublished(`The person asks to publish: call work_on_bot for @${counter.name} now with that request; its owner agent asks for their approval.`)}\n\npublish it`);
   await send(ana, CHAT_PATH, "it still says the old thing, nothing changed");
   assert.match(prompts.at(-1)!.text, new RegExp(`The person says something didn't change: if it's about @${counter.name}, say the change is saved but not live`));
   // The person can't forge one; live again, nothing.

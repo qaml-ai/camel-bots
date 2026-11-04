@@ -1,4 +1,4 @@
-import { requireBotAccess, botVisibleSql, type BotAction } from "../app/teams.ts";
+import { requireBotAccess, botPrincipal, botVisibleSql, type BotAction } from "../app/teams.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { forgetTestServerBot } from "../app/test-server-counts.ts";
 import { posix } from "node:path";
@@ -2443,7 +2443,11 @@ export class Bots {
    * channel picked into a server where it has one of those, or every channel its own app's joining gave it
    * (Binding.joined), takes its place; every channel picked by its owner stays.
    */
-  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean } = {}) {
+  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean; actor?: string } = {}) {
+    const principal = await botPrincipal(this.deps.db, bot);
+    const owner = options.actor ?? principal.owner;
+    if (!owner) throw new ApiError(403, "actor_required", "Choose a team member to add this bot to Discord");
+    await requireBotAccess(this.deps.db, owner, bot, "deploy");
     const all = channel === ALL_CHANNELS;
     const wanted = all ? [] : [...new Set(typeof channel === "string" ? [channel] : channel)];
     if (!all && !wanted.length) throw badRequest("Name a channel to add the bot to");
@@ -2466,7 +2470,6 @@ export class Bots {
       insert into bot_channels (channel, guild, name) select * from unnest($1::text[], $2::text[], $3::text[])
       on conflict (channel) do update set name = excluded.name, updated_at = now()`,
       [named.map(info => info.id), named.map(() => guild), named.map(info => info.name)]);
-    const owner = (await this.deps.db.query("select owner from app_bots where bot = $1", [bot])).rows[0].owner as string;
     // The funnel's install step (src/ops).
     void opsEvent(this.deps.db, "bot_bound", bot, { owner, guild });
     // Its first go-live (src/api/first-users.ts), with where its hello would go: the channel picked, or in every channel,
@@ -2500,7 +2503,7 @@ export class Bots {
       const newer = current.releasedVersion !== null && (await this.deps.db.query("select 1 from bot_versions where bot = $1 and version > $2 limit 1", [bot, current.releasedVersion])).rows.length > 0;
       if (current.releasedVersion === null || (!current.bindings.length && (current.draftChanged || newer))) await this.release(bot, undefined, user);
     }
-    return this.bind(bot, guild, channel, options);
+    return this.bind(bot, guild, channel, { ...options, actor: user });
   }
 
   /**
