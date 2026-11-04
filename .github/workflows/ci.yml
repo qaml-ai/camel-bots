@@ -31,10 +31,9 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.passed != 'true' }}
     name: ${{ matrix.name }}
-    # The test shards grew past 20 minutes when the catalogue gained a 16-file module: on 2026-11-02 one shard was
-    # cancelled at 20m08s while the other finished in 11m. A job that finishes sooner still ends then; this only stops
-    # a shard being cancelled for being busy.
-    timeout-minutes: 30
+    # 30-run p95s: Blacksmith shards 161/148s, GitHub shards 1200/1297s.
+    # Draft/fork shards need their own budget; the same tests run on fewer CPUs.
+    timeout-minutes: ${{ (matrix.kind == 'test' && github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.draft)) && 45 || matrix.timeout }}
     # Keep the test gate and cold Rust builds on 16 vCPUs; lighter web/browser checks have slack.
     runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && format('blacksmith-{0}vcpu-ubuntu-2404', matrix.vcpus) || 'ubuntu-latest' }}
     strategy:
@@ -42,11 +41,11 @@ jobs:
       fail-fast: ${{ github.ref != 'refs/heads/main' }}
       matrix:
         include:
-          - { name: 'test (1)', kind: test, shard: 1, vcpus: 16 }
-          - { name: 'test (2)', kind: test, shard: 2, vcpus: 16 }
-          - { name: camelrun, kind: camelrun, vcpus: 16 }
-          - { name: web, kind: web, vcpus: 8 }
-          - { name: e2e, kind: e2e, vcpus: 8 }
+          - { name: 'test (1)', kind: test, shard: 1, vcpus: 16, timeout: 12 }
+          - { name: 'test (2)', kind: test, shard: 2, vcpus: 16, timeout: 12 }
+          - { name: camelrun, kind: camelrun, vcpus: 16, timeout: 12 }
+          - { name: web, kind: web, vcpus: 8, timeout: 4 }
+          - { name: e2e, kind: e2e, vcpus: 8, timeout: 5 }
     env:
       TEST_SHARD: ${{ matrix.shard }}/2
       TEST_CONCURRENCY: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && '16' || '4' }}
@@ -98,6 +97,8 @@ jobs:
     # Two CI runs of one commit (a push of it again) build it once: the second waits, then finds it in ECR.
     concurrency: { group: "image-${{ github.sha }}" }
     runs-on: ubuntu-24.04-arm
+    # Recent warm p95 90s; allow the documented ~4-minute cold image build.
+    timeout-minutes: 10
     # The deploy role (infra/terraform/github-deploy.tf) admits only the production environment. Its deployments are
     # Deploy's: this job records none.
     environment: { name: production, deployment: false }
