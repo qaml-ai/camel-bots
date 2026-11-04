@@ -64,7 +64,7 @@ export function chain(previous: Uint8Array, seq: number, record: Uint8Array): Bu
  * Append record `seq` to a bot's log, as one statement that holds the claim's ownership row FOR SHARE: a takeover waits
  * for it to commit, and once the claim is no longer current nothing is written (LostClaim).
  */
-export async function appendRecord(db: pg.Pool, claim: Claim, seq: number, record: Uint8Array, hash: Uint8Array) {
+export async function appendRecord(db: Pick<pg.Pool, "query">, claim: Claim, seq: number, record: Uint8Array, hash: Uint8Array) {
   const { rowCount } = await db.query(`
     with owner as (select 1 from bot_owners where bot = $1 and session = $2 and epoch = $3 for share)
     insert into bot_log (bot, seq, epoch, changeset, hash) select $1, $4, $3, $5, $6 from owner`,

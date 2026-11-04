@@ -5,6 +5,8 @@
  */
 
 import type { ConfigSchema, ConfigValues } from "./shared/bot-config.ts";
+import type { BotUiManifest, RpcMethods, UiJson } from "./shared/bot-ui.ts";
+export type { BotUiManifest, RpcMethods, RpcMethod, JsonSchema, UiContext } from "./shared/bot-ui.ts";
 export type { ConfigValue, ConfigValues, ConfigOption, ConfigSchema } from "./shared/bot-config.ts";
 
 import type { AvatarType, RankChange, RobloxGame, RobloxGroup, RobloxMembership, RobloxUser } from "./app/roblox.ts";
@@ -510,7 +512,15 @@ export interface ConfigChangedEvent {
   revision: number; oldValues: ConfigValues; newValues: ConfigValues; changedKeys: string[];
 }
 
-export type BotEvent = ConfigChangedEvent | MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | AuthorizedEvent | MessageEditedEvent | MessageDeletedEvent
+/** An authenticated call from an owner's pinned draft UI. Identity is supplied by the host. */
+export interface RpcEvent {
+  kind: "rpc"; bot: string; guild: Snowflake | null; channel: null; at: number;
+  user: { id: string; name: string };
+  caller: { id: string; name: string; isOwner: true };
+  method: string; args: UiJson; requestId: string;
+}
+
+export type BotEvent = ConfigChangedEvent | RpcEvent | MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | AuthorizedEvent | MessageEditedEvent | MessageDeletedEvent
   | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
 
 /**
@@ -521,11 +531,12 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery" | "chain"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["configChanged", "message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"] as const;
+export const HANDLERS = ["configChanged", "rpc", "message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   configChanged: "configChanged",
+  rpc: "rpc",
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
   messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit", speech: "speech",
   authorized: "authorized", presence: "presence", recording: "recording", twitch: "twitch", webhook: "webhook", erlc: "erlc", feed: "feed",
@@ -1218,6 +1229,8 @@ export type VoiceAudioState = { playing: { id: string; title: string | null; pos
 
 export interface BotManifest {
   config?: ConfigSchema;
+  ui?: BotUiManifest;
+  rpc?: RpcMethods;
   commands?: Array<{
     name: string;
     description: string;

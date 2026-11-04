@@ -225,6 +225,7 @@ export const NewWebhook = z.object({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,
 
 export const Bot = z.object({
   id: z.string(),
+  uiPreview: z.boolean().optional().describe("Owner-only draft custom pages are enabled on this server"),
   name: z.string().describe("Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there)"),
   description: z.string(), avatarEmoji: z.string(),
   avatarColor: z.string().nullable().describe("The colour behind its emoji (#rrggbb); null: its emoji's own"),
@@ -371,7 +372,8 @@ export const PreviewRun = z.object({
   code: z.enum(["saved", "draft"]).nullable().describe("What ran: the saved code, or the builder's working draft"),
   clientId: z.string().nullable(),
   request: z.object({
-    kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch", "webhook", "erlc", "feed"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
+    kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch", "webhook", "erlc", "feed", "rpc", "ui"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
+    method: z.string().optional(),
     emoji: z.string().optional().describe("reaction: its emoji"),
     action: z.enum(["add", "remove", "join", "leave", "move", "online", "offline"]).optional().describe("reaction: add or remove; member: join or leave; voice: join, leave or move; presence: join (online) or leave (offline); twitch: online or offline"),
     auditAction: z.string().optional().describe("audit: what the entry did"),
@@ -426,6 +428,15 @@ export const PreviewSchedule = z.object({
   auto: z.boolean().optional().describe("at: it goes off by itself when due (it was set to go off within 15 minutes)"),
 }).meta({ id: "PreviewSchedule" });
 export const PreviewRuns = z.object({ runs: z.array(PreviewRun), rev: z.number().int().describe("Ask for runs after this next") }).meta({ id: "PreviewRuns" });
+export const BotUiPreviewInput = z.strictObject({ guild: snowflake.nullable().optional() }).meta({ id: "BotUiPreviewInput" });
+export const BotUiDescriptor = z.object({
+  id: z.string(), url: z.string(), nonce: z.string(), sourceHash: z.string(), generation: z.number().int(), expiresAt: z.string(),
+  config: z.enum(["extend", "replace"]), guilds: z.array(z.object({ id: snowflake, name: z.string() })),
+  context: z.object({ bot: z.object({ id: z.string(), name: z.string() }), user: z.object({ id: snowflake, name: z.string(), isOwner: z.literal(true) }),
+    guild: z.object({ id: snowflake, name: z.string() }).nullable(), preview: z.literal(true), methods: z.array(z.string()) }),
+}).meta({ id: "BotUiDescriptor" });
+export const BotUiCall = z.strictObject({ id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/), method: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/), args: z.unknown() }).meta({ id: "BotUiCall" });
+export const BotUiResult = z.object({ result: z.unknown(), run: z.number().int() }).meta({ id: "BotUiResult" });
 /** A server the test channel could copy (docs/test-server-copy.md, src/app/server-copy.ts CopyChoice). */
 export const CopyChoice = z.object({
   guild: snowflake, name: z.string(), iconUrl: z.string().nullable(),

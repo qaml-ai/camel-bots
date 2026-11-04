@@ -1,4 +1,5 @@
 import type { BotConfigView, ConfigPatch } from "@shared/bot-config";
+import type { BotUiDescriptor } from "./types";
 import type { CreditProduct, PaywallAction, PaywallTrigger } from "@shared/paywall";
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type { CreateFlowStep } from "@shared/create-flow-steps";
@@ -188,6 +189,8 @@ export interface Api {
   setMadeWith(id: string, shown: boolean, expect?: 0 | 100): Promise<Bot>;
   /** Owner-managed bot defaults, or overrides for one of its servers. */
   botConfig(id: string, preview?: boolean, guild?: string | null): Promise<BotConfigView>;
+  botUiPreview(id: string, guild?: string | null): Promise<BotUiDescriptor>;
+  botUiCall(id: string, preview: string, input: { id: string; method: string; args: unknown }, signal?: AbortSignal): Promise<{ result: unknown; run: number }>;
   setBotConfig(id: string, patch: ConfigPatch, preview?: boolean, guild?: string | null): Promise<BotConfigView>;
   /** Its secrets (ctx.secrets): names only. */
   botSecrets(id: string): Promise<BotSecrets>;

@@ -614,13 +614,30 @@ export type ConfigOption = ConfigOptionBase & (
 export type ConfigSchema = Record<string, ConfigOption>;
 export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value: ConfigValue }>;
 
+  interface JsonSchemaBase { title?: string; description?: string; enum?: Json[] }
+  export type JsonSchema = JsonSchemaBase & (
+    | { type: "null" | "boolean" }
+    | { type: "string"; minLength?: number; maxLength?: number }
+    | { type: "number" | "integer"; minimum?: number; maximum?: number }
+    | { type: "array"; items: JsonSchema; minItems?: number; maxItems?: number }
+    | { type: "object"; properties?: Record<string, JsonSchema>; required?: string[]; additionalProperties?: false }
+  );
+  export interface RpcMethod { scope: "bot" | "guild"; access?: "owner"; effect: "read" | "write"; input: JsonSchema; output: JsonSchema }
+  export type RpcMethods = Record<string, RpcMethod>;
+  export interface BotUiManifest { entry: string; config?: "extend" | "replace" }
+  export interface RpcEvent {
+    kind: "rpc"; bot: string; guild: Snowflake | null; channel: null; at: number;
+    user: { id: string; name: string }; caller: { id: string; name: string; isOwner: true };
+    method: string; args: Json; requestId: string;
+  }
+
   export interface ConfigChangedEvent {
     kind: "configChanged"; bot: string; guild: Snowflake | null; channel: null; user: { id: string; name: string }; at: number;
     scope: "bot" | "guild"; baseRevision: number;
     revision: number; oldValues: ConfigValues; newValues: ConfigValues; changedKeys: string[];
   }
 
-  export type BotEvent = ConfigChangedEvent | MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
+  export type BotEvent = ConfigChangedEvent | RpcEvent | MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
 
   export interface Embed {
     title?: string;
@@ -1673,6 +1690,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   export interface Bot {
     /** Saved settings already apply; failure here does not undo them. */
     configChanged?: Handler<ConfigChangedEvent>;
+    /** Owner-only draft UI calls; return the JSON declared by manifest.rpc. */
+    rpc?: Handler<RpcEvent>;
     message?: Handler<MessageEvent>;
     command?: Handler<CommandEvent>;
     interaction?: Handler<InteractionEvent>;
@@ -1808,6 +1827,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   export interface Manifest {
     /** Editable owner settings. Values are independent of releases; each option needs a valid default. */
     config?: ConfigSchema;
+    ui?: BotUiManifest;
+    rpc?: RpcMethods;
     /** All their names, descriptions, options and choices: under 8000 characters in all (Discord's limit; check counts it). */
     commands?: Command[];
     /** Public RSS/Atom feeds; new items run the feed handler. First poll seeds without old events. */

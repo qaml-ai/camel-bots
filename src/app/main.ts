@@ -163,6 +163,7 @@ const heal = { mode: healMode(env.HEAL_MODE) };
 // CREDIT_SKUS: paid credits (docs/paid-credits.md), `pack500:<sku id>,pack1000:<sku id>,pack2500:<sku id>,plan:<sku id>`.
 // Unset or empty, they are off and nothing changes; a malformed value stops the node.
 const creditSkus = parseCreditSkus(env.CREDIT_SKUS);
+if (env.BOT_UI_PREVIEW && !["on", "off"].includes(env.BOT_UI_PREVIEW)) throw new Error("BOT_UI_PREVIEW must be on or off");
 if (creditSkus) console.log(JSON.stringify({ type: "paid_credits_on", skus: creditSkus.sku }));
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
@@ -182,6 +183,7 @@ const node = await createNode({
   camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: Number(env.AI_DAILY_USD ?? 1), decideDailyUsd: Number(env.DECIDE_DAILY_USD ?? 0.25), ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}), ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}), ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}), ...(builderThinking ? { builderThinking } : {}), builderPrompt, builderWeb: builderWeb(env.BUILDER_WEB), builderTemplates: builderTemplates(env.BUILDER_TEMPLATES), ...(env.BUILDER_DAILY_USD ? { builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD) } } : {}) },
   // The web app's API, when PUBLIC_URL is set.
   ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET"),
+    ...(env.BOT_UI_PREVIEW === "on" ? { botUi: { origin: env.BOT_UI_ORIGIN } } : {}),
     ...(env.BOT_JOURNEY_ENABLED === "true" ? { journey: {
       salesUrl: env.BOT_JOURNEY_SALES_URL ?? "https://camelai.com",
       salesSecret: required("BOT_JOURNEY_SALES_SECRET"),

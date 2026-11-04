@@ -817,6 +817,40 @@ export interface paths {
         patch: operations["patchApiBotsBy_idConfig"];
         trace?: never;
     };
+    "/api/bots/{id}/ui/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create an owner-only, expiring draft custom page using isolated preview data */
+        post: operations["postApiBotsBy_idUiPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/ui/preview/{preview}/call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Call a declared method of the owner's pinned draft page; repeated ids never execute again */
+        post: operations["postApiBotsBy_idUiPreviewBy_previewCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/secrets": {
         parameters: {
             query?: never;
@@ -2018,6 +2052,8 @@ export interface components {
         };
         Bot: {
             id: string;
+            /** @description Owner-only draft custom pages are enabled on this server */
+            uiPreview?: boolean;
             /** @description Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there) */
             name: string;
             description: string;
@@ -2252,7 +2288,7 @@ export interface components {
             ok: boolean;
             manifest?: components["schemas"]["Manifest"];
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
-            handlers?: ("configChanged" | "message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "recording" | "twitch" | "webhook" | "erlc" | "feed")[];
+            handlers?: ("configChanged" | "rpc" | "message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "recording" | "twitch" | "webhook" | "erlc" | "feed")[];
             problems: components["schemas"]["Problem"][];
             /** @description What it accepts but ignores (a model the bot names: camel chooses the model), a message handler that would answer what is said to another camel bot in its channel, and userInstall or dms on the camel app (own apps only). Never fails it */
             warnings?: string[];
@@ -2390,7 +2426,8 @@ export interface components {
                  * @description agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did
                  * @enum {string}
                  */
-                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed";
+                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed" | "rpc" | "ui";
+                method?: string;
                 /** @description reaction: its emoji */
                 emoji?: string;
                 /**
@@ -2529,6 +2566,51 @@ export interface components {
             runs: components["schemas"]["PreviewRun"][];
             /** @description Ask for runs after this next */
             rev: number;
+        };
+        BotUiPreviewInput: {
+            guild?: string | null;
+        };
+        BotUiDescriptor: {
+            id: string;
+            url: string;
+            nonce: string;
+            sourceHash: string;
+            generation: number;
+            expiresAt: string;
+            /** @enum {string} */
+            config: "extend" | "replace";
+            guilds: {
+                id: string;
+                name: string;
+            }[];
+            context: {
+                bot: {
+                    id: string;
+                    name: string;
+                };
+                user: {
+                    id: string;
+                    name: string;
+                    /** @enum {boolean} */
+                    isOwner: true;
+                };
+                guild: {
+                    id: string;
+                    name: string;
+                } | null;
+                /** @enum {boolean} */
+                preview: true;
+                methods: string[];
+            };
+        };
+        BotUiCall: {
+            id: string;
+            method: string;
+            args: unknown;
+        };
+        BotUiResult: {
+            result: unknown;
+            run: number;
         };
         CopyChoice: {
             guild: string;
@@ -5358,6 +5440,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BotConfig"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idUiPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotUiPreviewInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotUiDescriptor"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idUiPreviewBy_previewCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                preview: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotUiCall"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotUiResult"];
                 };
             };
             /** @description An error */

@@ -31,6 +31,7 @@ import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits"
 type ConfigState = Pick<BotConfigView, "schema" | "revision" | "schemaVersion"> & { overrides: ConfigOverrides };
 const configViews = new Map<string, ConfigState>();
 const configGenerations = new Map<string, number>();
+const uiPreviews = new Map<string, { bot: string; generation: number }>();
 const exampleConfig: ConfigSchema = {
   enabled: { type: "boolean", scope: "guild", label: "Enabled", default: true },
   greeting: { type: "text", scope: "guild", label: "Greeting", default: "Hello!", multiline: true, group: "Messages", showIf: { key: "enabled", equals: true } },
@@ -542,7 +543,7 @@ export const mockApi: Api = {
   },
   async bot(id) {
     await latency();
-    return botView(state, find(id).bot);
+    return { ...botView(state, find(id).bot), ...(new URLSearchParams(window.location.search).has("uiPreview") ? { uiPreview: true } : {}) };
   },
   async setMadeWith(id, shown, expect) {
     await latency();
@@ -878,6 +879,23 @@ export const mockApi: Api = {
   },
   async botConfig(id, preview = false, guild = null) {
     return configView(id, preview, guild);
+  },
+  async botUiPreview(id, selected) {
+    const base = await mockApi.botConfig(id, true);
+    const guild = selected === undefined ? base.guilds[0]! : base.guilds.find(guild => guild.id === selected) ?? null;
+    const preview = crypto.randomUUID(), nonce = crypto.randomUUID().replaceAll("-", "").padEnd(48, "a");
+    const generation = configGenerations.get(id) ?? 0;
+    uiPreviews.set(preview, { bot: id, generation });
+    return { id: preview, nonce, url: `https://bot-ui.camelai.test/preview/mock#nonce=${nonce}`, generation, sourceHash: "mock-draft", expiresAt: new Date(Date.now() + 900_000).toISOString(), config: "extend",
+      context: { bot: { id, name: find(id).bot.name }, user: { id: ME.id, name: ME.name, isOwner: true }, guild, preview: true, methods: ["count", "increment"] }, guilds: base.guilds };
+  },
+  async botUiCall(id, preview, input) {
+    const page = uiPreviews.get(preview);
+    if (!page || page.bot !== id || page.generation !== (configGenerations.get(id) ?? 0)) throw new ApiError(409, "ui_changed", "Reload the preview");
+    const data = find(id).testData;
+    if (input.method === "increment") data.count = Number(data.count ?? 0) + 1;
+    else if (input.method !== "count") throw new ApiError(403, "method_denied", "Unknown method");
+    return { result: Number(data.count ?? 0), run: 1 };
   },
   async setBotConfig(id, patch, preview = false, guild = null) {
     const view = configView(id, preview, guild);

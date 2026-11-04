@@ -1,6 +1,7 @@
 // The web API (src/api) on a real node: Postgres, v8-exec and SQLite, with Discord faked at its HTTP boundary (OAuth,
 // the user's and the app's REST calls) and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts).
 import { test, after } from "node:test";
+import { request as httpRequest } from "node:http";
 import { Agents } from "@camelai/run";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
@@ -1310,7 +1311,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
  * signed-in users. Nothing on it runs bot code: no v8-exec process starts, so tests on it run without v8-exec too.
  * `member`: how each user is in GUILD, as Discord's guild list says when asked (else its owner, with Administrator).
  */
-async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean; databasePoolSize?: number; member?: (user: keyof typeof USERS) => { owner: boolean; permissions: bigint } | null } = {}) {
+async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean; ui?: boolean; databasePoolSize?: number; member?: (user: keyof typeof USERS) => { owner: boolean; permissions: bigint } | null } = {}) {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
   const v8 = new V8Exec({ prespawn: 0 });
@@ -1345,7 +1346,7 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
     node: "apps-node", database, dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: "camelrun-key" },
-    web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+    web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test", ...(options.ui ? { botUi: {} } : {}) },
     ...(options.apps === false ? {} : { apps: { vault: new LocalTokenVault(randomBytes(32)) } }),
   });
   const base = node.url;
@@ -2245,4 +2246,99 @@ test("owner server configuration resolves each event guild, preserves access out
   await db.query("update app_guilds set installed=false where app=$1 and guild=$2", [own.id, GUILD]);
   assert.deepEqual(code(await call(ana, "GET", ownPath)), [404, "not_found"]);
   assert.equal((await new BotConfig(db).snapshot(ownBot, "live", built.manifest.config, GUILD, true)).greeting, "hello");
+});
+
+test("draft custom pages: owner outside the guild, separate asset grant, typed persistent calls and reset", { skip, timeout: 120_000 }, async t => {
+  const { node, call, create, ana, bo, db, sourceRuntime } = await appsNode(t, { ui: true, member: () => null });
+  const bot = await create(ana, "custom page");
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const volume = await drafts.volume(bot);
+  const empty = { type: "object", properties: {}, additionalProperties: false };
+  const methods = Object.fromEntries(["count", "increment", "invalid", "readonly", "context", "guildContext"].map(name => [name, {
+    scope: name === "guildContext" ? "guild" : "bot", effect: ["increment", "invalid"].includes(name) ? "write" : "read",
+    input: empty, output: ["context", "guildContext"].includes(name) ? { type: "string" } : { type: "integer" },
+  }]));
+  const files = {
+    "bot.ts": `export const manifest = ${JSON.stringify({ ui: { entry: "ui/index.html" }, rpc: methods, config: { greeting: { type: "text", label: "Greeting", default: "hello", scope: "guild" } } })};
+      export default { async rpc(event, ctx) {
+        if (event.method === "context" || event.method === "guildContext") return JSON.stringify({ caller: event.caller, guild: event.guild, config: ctx.config });
+        if (event.method === "readonly") { await ctx.kv.set("count", 99); return 99; }
+        if (event.method === "invalid") { await ctx.kv.set("count", 99); return "wrong"; }
+        const count = (await ctx.kv.get("count")) ?? 0;
+        if (event.method === "increment") { await ctx.kv.set("count", count + 1); return count + 1; }
+        return count;
+      } };`,
+    "ui/index.html": '<button>Increment</button><output>0</output><script type="module" src="./main.js"></script>',
+    "ui/main.js": 'import { bot } from "@camel/bot"; document.querySelector("button").onclick = async () => { document.querySelector("output").textContent = String(await bot.call("increment", {})); };',
+  };
+  for (const [path, value] of Object.entries(files)) await volume.write(path, value);
+  const path = `/api/bots/${bot}/ui/preview`;
+  assert.equal((await call(bo, "POST", path, {})).status, 404);
+  assert.equal((await call("", "POST", path, {})).status, 401);
+  const csrf = await fetch(node.url + path, { method: "POST", headers: { cookie: ana, "content-type": "application/json" }, body: "{}" });
+  assert.equal(csrf.status, 403);
+  const made = await call(ana, "POST", path, {});
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  assert.equal(made.body.context.user.id, USERS.ana.id);
+  assert.deepEqual(Object.keys(made.body.context.user).sort(), ["id", "isOwner", "name"]);
+  assert.equal(made.body.context.guild.id, PREVIEW_GUILD);
+  const assetRequest = (path: string, cookie?: string) => new Promise<Response>((resolve, reject) => {
+    const request = httpRequest(new URL(path, node.url), { headers: { host: "bot-ui.camelai.com", ...(cookie ? { cookie } : {}) } }, response => {
+      const chunks: Buffer[] = [];
+      response.on("data", chunk => chunks.push(chunk));
+      response.on("end", () => resolve(new Response(Buffer.concat(chunks), { status: response.statusCode, headers: response.headers as Record<string, string> })));
+    });
+    request.on("error", reject); request.end();
+  });
+  const grant = new URL(made.body.url);
+  assert.equal(grant.origin, "https://bot-ui.camelai.com");
+  const asset = await assetRequest(grant.pathname, ana);
+  assert.equal(asset.status, 200);
+  assert.equal(asset.headers.get("set-cookie"), null);
+  assert.match(asset.headers.get("content-security-policy")!, /sandbox allow-scripts;/);
+  assert.doesNotMatch(asset.headers.get("content-security-policy")!, /allow-same-origin|unsafe-eval|unsafe-inline/);
+  assert.match(asset.headers.get("content-security-policy")!, /connect-src 'none'/);
+  assert.match(asset.headers.get("cache-control")!, /no-store/);
+  assert.match(await asset.text(), /Increment/);
+  assert.equal((await assetRequest("/api/me", ana)).status, 404);
+  const invoke = (method: string, id = `id-${method}`, args: unknown = {}) => call(ana, "POST", `${path}/${made.body.id}/call`, { id, method, args });
+  assert.deepEqual(code(await call(bo, "POST", `${path}/${made.body.id}/call`, { id: "bo", method: "count", args: {} })), [404, "not_found"]);
+  assert.equal((await invoke("count")).body.result, 0);
+  const first = await invoke("increment");
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.result, 1);
+  assert.deepEqual((await invoke("increment")).body, first.body);
+  assert.equal((await invoke("increment", "id-increment", { extra: true })).status, 400);
+  assert.equal((await invoke("toString")).status, 403);
+  assert.equal((await invoke("invalid")).status, 422);
+  assert.equal((await invoke("readonly")).status, 422);
+  assert.equal((await invoke("count", "after-errors")).body.result, 1);
+  const context = JSON.parse((await invoke("context")).body.result);
+  assert.deepEqual(context.caller, { id: USERS.ana.id, name: "Ana", isOwner: true });
+  assert.equal(context.guild, null);
+  const config = await call(ana, "GET", `/api/bots/${bot}/config?preview=true&guild=${PREVIEW_GUILD}`);
+  assert.equal(config.status, 200, JSON.stringify(config.body));
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot}/config?preview=true&guild=${PREVIEW_GUILD}`, {
+    values: { greeting: "guild greeting" }, revision: config.body.revision, baseRevision: config.body.baseRevision, schemaVersion: config.body.schemaVersion,
+  })).status, 200);
+  const guildContext = JSON.parse((await invoke("guildContext")).body.result);
+  assert.equal(guildContext.guild, PREVIEW_GUILD);
+  assert.equal(guildContext.config.greeting, "guild greeting");
+  assert.equal((await call(ana, "DELETE", `/api/bots/${bot}/preview`)).status, 204);
+  assert.deepEqual(code(await invoke("increment", "after-reset")), [409, "ui_changed"]);
+  assert.equal((await assetRequest(grant.pathname)).status, 404);
+  const reset = await call(ana, "POST", path, { guild: null });
+  assert.equal(reset.status, 200, JSON.stringify(reset.body));
+  assert.ok(!reset.body.context.methods.includes("guildContext"));
+  const resetCall = await call(ana, "POST", `${path}/${reset.body.id}/call`, { id: "fresh", method: "count", args: {} });
+  assert.equal(resetCall.body.result, 0, JSON.stringify(resetCall.body));
+  await db.query("update bot_ui_previews set expires_at=now()-interval '1 second' where id=$1", [reset.body.id]);
+  assert.equal((await call(ana, "POST", `${path}/${reset.body.id}/call`, { id: "expired", method: "count", args: {} })).status, 409);
+});
+
+test("draft custom pages stay disabled until configured", { timeout: 30_000 }, async t => {
+  const { call, create, ana } = await appsNode(t);
+  const bot = await create(ana, "disabled page");
+  assert.equal((await call(ana, "POST", `/api/bots/${bot}/ui/preview`, {})).status, 503);
 });

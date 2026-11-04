@@ -86,7 +86,8 @@ function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?:
   return undefined;
 }
 
-type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "erlc" | "feed"; webhook?: string; emoji?: string; action?: string; auditAction?: string; agent?: string; feed?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string; modal?: string; attachments?: ReadonlyArray<string | { name: string }> };
+/** Recorded events and local requests share their labels; local attachments have ids until uploaded. */
+type Asked = Omit<NonNullable<PreviewRun["request"]>, "attachments"> & { attachments?: ReadonlyArray<string | { name: string }> };
 
 /** What the run asked, as its answer's header says it, and as an error names it. */
 function described(request: Asked, entries: readonly PreviewEntry[], words: EntryWords, label?: string) {
@@ -228,6 +229,20 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
     }
     const request = run.request;
     if (!request) continue;
+    // A page method returns to the iframe, so a successful call does not need to send a Discord message.
+    if (request.kind === "rpc" || request.kind === "ui") {
+      const name = request.kind === "rpc" ? `Custom page method ${request.method ?? "unknown"}` : "Custom page test";
+      const status = !run.outcome ? "is running…" : run.outcome.ok ? "finished." : `failed: ${run.outcome.error ?? run.outcome.reason ?? "Unknown error"}`;
+      out.push({ id: `${run.seq}`, at: run.at, author: "system", byBuilder, code: run.code ?? undefined,
+        ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}), ...(!run.outcome ? { pending: true } : {}), message: { content: `${name} ${status}` } });
+      apply(run, run.actions ?? [], entry => {
+        const full = { ...entry, byBuilder };
+        out.push(full);
+        if (full.messageId) byMessage.set(full.messageId, full);
+        return full;
+      }, undefined, undefined);
+      continue;
+    }
     // A tool call (by the bot's agent, or camel-builder): a line of its own, with what went wrong.
     if (request.kind === "tool") {
       const who = request.agent ? translateText("The {value1} agent", { value1: String(request.agent) }) : byBuilder ? "camel-builder" : "You";

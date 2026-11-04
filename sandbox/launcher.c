@@ -5,6 +5,7 @@
 // process for each connection to one of the unix sockets there:
 //   - v8.sock: sandbox/v8-exec, for one js_exec execution (src/v8-exec.ts);
 //   - parse.sock: Node on src/parse-job.ts, for one untrusted file (src/inspect.ts).
+//   - browser.sock: Node/Chromium on src/ui/browser-worker.ts, for one UI preview; local sockets only.
 // The sockets are root:node 0660 in a root:node 0710 directory, so only the runtime's uid connects.
 // Each process runs as a uid no other live process has (1001 + slot, group sandbox), so none can
 // open another's /proc/<pid>/mem, with the connection as its stdin and stdout, no other
@@ -21,6 +22,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <grp.h>
 #include <poll.h>
 #include <sched.h>
@@ -43,20 +45,31 @@
 #include <unistd.h>
 
 #define RUNTIME_UID 1000
+#ifndef SANDBOX_UID
 #define SANDBOX_UID 1001
+#endif
+#ifndef SANDBOX_GID
 #define SANDBOX_GID 1001
+#endif
+#ifndef SOCKET_DIR
 #define SOCKET_DIR "/run/agent-sandbox"
+#endif
+#ifndef NODE
 #define NODE "/usr/local/bin/node"
+#endif
 #define V8_EXEC "/usr/local/bin/v8-exec"
 #define PARSE_ENTRY "/app/src/parse-job.ts"
+#ifndef BROWSER_ENTRY
+#define BROWSER_ENTRY "/app/src/ui/browser-worker.ts"
+#endif
 // Confined processes at once; each has its own uid, SANDBOX_UID + its slot.
 #define MAX_CHILDREN 512
 #ifndef CLONE_NEWTIME
 #define CLONE_NEWTIME 0x00000080
 #endif
 
-enum kind { V8, PARSE, KINDS };
-static const char *const socket_names[KINDS] = { "v8.sock", "parse.sock" };
+enum kind { V8, PARSE, BROWSER, KINDS };
+static const char *const socket_names[KINDS] = { "v8.sock", "parse.sock", "browser.sock" };
 
 static void die(const char *what) {
   fprintf(stderr, "agent-launcher: %s: %s\n", what, strerror(errno));
@@ -85,7 +98,7 @@ static const char *const denied[] = {
   "clock_adjtime", "adjtimex", "iopl", "ioperm", "vhangup", "lookup_dcookie",
 };
 
-static void install_seccomp(void) {
+static void install_seccomp(enum kind kind) {
   scmp_filter_ctx ctx = seccomp_init(SCMP_ACT_ALLOW);
   if (!ctx) die("seccomp_init");
   int rc = seccomp_attr_set(ctx, SCMP_FLTATR_ACT_BADARCH, SCMP_ACT_KILL_PROCESS);
@@ -95,9 +108,11 @@ static void install_seccomp(void) {
     // A negative number is a syscall this architecture does not have (iopl on arm64).
     if (nr >= 0) rc = seccomp_rule_add(ctx, SCMP_ACT_ERRNO(EPERM), nr, 0);
   }
-  // No network: every socket() fails, AF_UNIX included, so the inherited connection is the
-  // only way in or out. socketpair stays for Node's child-process pipes.
-  if (!rc) rc = seccomp_rule_add(ctx, SCMP_ACT_ERRNO(EPERM), SCMP_SYS(socket), 0);
+  // Chromium uses local sockets between its processes. Only that kind may create AF_UNIX;
+  // every network family is denied in all descendants, including after a renderer escape.
+  if (!rc) rc = kind == BROWSER
+    ? seccomp_rule_add(ctx, SCMP_ACT_ERRNO(EPERM), SCMP_SYS(socket), 1, SCMP_A0(SCMP_CMP_NE, AF_UNIX))
+    : seccomp_rule_add(ctx, SCMP_ACT_ERRNO(EPERM), SCMP_SYS(socket), 0);
   if (!rc) rc = seccomp_rule_add(ctx, SCMP_ACT_ERRNO(EPERM), SCMP_SYS(socketpair), 1, SCMP_A0(SCMP_CMP_NE, AF_UNIX));
   static const unsigned long namespaces[] = { CLONE_NEWNS, CLONE_NEWCGROUP, CLONE_NEWUTS, CLONE_NEWIPC,
     CLONE_NEWUSER, CLONE_NEWPID, CLONE_NEWNET, CLONE_NEWTIME };
@@ -121,7 +136,7 @@ static void drop_to(uid_t uid, gid_t gid) {
  * runtime hung up, and the sweep killing whatever else runs as its uid (`sweep`): its pid while it
  * runs, and whether another is due after it. A slot is free again only once all are done.
  */
-static struct { pid_t pid; int conn; int hung_up; pid_t sweeper; int sweep_again; } children[MAX_CHILDREN];
+static struct { pid_t pid; int conn; int hung_up; pid_t sweeper; int sweep_again; char directory[128]; } children[MAX_CHILDREN];
 static sigset_t original_mask;
 static char *argvs[KINDS][8];
 
@@ -137,14 +152,37 @@ static int listen_on(const char *name) {
   return fd;
 }
 
+static int remove_entry(const char *path, const struct stat *st, int type, struct FTW *walk) {
+  (void)st; (void)type; (void)walk;
+  return remove(path);
+}
+
+// Called only after the uid's processes have been swept. FTW_PHYS never follows a tenant symlink.
+static void clean_directory(int slot) {
+  if (!children[slot].directory[0]) return;
+  if (nftw(children[slot].directory, remove_entry, 32, FTW_DEPTH | FTW_PHYS) && errno != ENOENT)
+    fprintf(stderr, "agent-launcher: browser directory cleanup failed: %s\n", strerror(errno));
+  children[slot].directory[0] = 0;
+}
+
 /** Start a process of `kind` on `conn` in a free slot, or close `conn` when there is none. */
 static void start(enum kind kind, int conn) {
   int slot = 0;
   while (slot < MAX_CHILDREN && (children[slot].pid || children[slot].conn >= 0 || children[slot].sweeper || children[slot].sweep_again)) slot++;
   if (slot == MAX_CHILDREN) { fprintf(stderr, "agent-launcher: %d confined processes running; refused one\n", MAX_CHILDREN); close(conn); return; }
+  if (kind == BROWSER) {
+    snprintf(children[slot].directory, sizeof children[slot].directory, "/tmp/camel-bot-ui-XXXXXX");
+    if (!mkdtemp(children[slot].directory)) {
+      children[slot].directory[0] = 0;
+      fprintf(stderr, "agent-launcher: browser directory: %s\n", strerror(errno)); close(conn); return;
+    }
+    if (chown(children[slot].directory, SANDBOX_UID + slot, SANDBOX_GID) || chmod(children[slot].directory, 0700)) {
+      fprintf(stderr, "agent-launcher: browser directory: %s\n", strerror(errno)); close(conn); clean_directory(slot); return;
+    }
+  }
   pid_t launcher = getpid();
   pid_t pid = fork();
-  if (pid < 0) { fprintf(stderr, "agent-launcher: fork: %s\n", strerror(errno)); close(conn); return; }
+  if (pid < 0) { fprintf(stderr, "agent-launcher: fork: %s\n", strerror(errno)); close(conn); clean_directory(slot); return; }
   if (pid == 0) {
     sigprocmask(SIG_SETMASK, &original_mask, NULL);
     // dup2 clears close-on-exec on the copies. v8-exec's stderr goes nowhere; Node's to the launcher's.
@@ -156,15 +194,23 @@ static void start(enum kind kind, int conn) {
     if (close_range(3, ~0U, 0)) die("close_range");
     struct rlimit core = { 0, 0 }, processes = { 1024, 1024 };
     if (setrlimit(RLIMIT_CORE, &core) || setrlimit(RLIMIT_NPROC, &processes)) die("setrlimit");
+    if (kind == BROWSER) {
+      // A runaway page is also bounded if the parent loses its wall-clock timer.
+      struct rlimit cpu = { 30, 30 }, files = { 128 * 1024 * 1024, 128 * 1024 * 1024 };
+      if (setrlimit(RLIMIT_CPU, &cpu) || setrlimit(RLIMIT_FSIZE, &files)) die("browser limits");
+    }
     drop_to(SANDBOX_UID + slot, SANDBOX_GID);
     // After the uid change, which would clear it.
     if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != launcher) die("parent");
     // Anything of this uid the sweep after the last process missed goes before this one runs.
     kill(-1, SIGKILL);
-    if (chdir("/")) die("chdir");
+    if (chdir(kind == BROWSER ? children[slot].directory : "/")) die("chdir");
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) die("no_new_privs");
-    install_seccomp();
-    char *env[] = { "PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/nonexistent", "TMPDIR=/nonexistent", NULL };
+    install_seccomp(kind);
+    char home[160], temporary[160];
+    snprintf(home, sizeof home, "HOME=%s", kind == BROWSER ? children[slot].directory : "/nonexistent");
+    snprintf(temporary, sizeof temporary, "TMPDIR=%s", kind == BROWSER ? children[slot].directory : "/nonexistent");
+    char *env[] = { "PATH=/usr/local/bin:/usr/bin:/bin", home, temporary, NULL };
     execve(kind == V8 ? V8_EXEC : NODE, argvs[kind], env);
     die(kind == V8 ? "execve " V8_EXEC : "execve " NODE);
   }
@@ -255,6 +301,14 @@ int main(int argc, char **argv) {
     fprintf(stderr, "agent-launcher: AGENT_SANDBOX_TEST_HOOKS=1: parse jobs serve test probes\n");
   }
   argvs[PARSE][n] = NULL;
+  n = 0;
+  argvs[BROWSER][n++] = "node";
+  argvs[BROWSER][n++] = "--experimental-strip-types";
+  argvs[BROWSER][n++] = "--disable-warning=ExperimentalWarning";
+  argvs[BROWSER][n++] = "--max-old-space-size=192";
+  argvs[BROWSER][n++] = BROWSER_ENTRY;
+  if (hooks && !strcmp(hooks, "1")) argvs[BROWSER][n++] = "--test-hooks";
+  argvs[BROWSER][n] = NULL;
 
   umask(0077);
   if (mkdir(SOCKET_DIR, 0710) && errno != EEXIST) die(SOCKET_DIR);
@@ -333,6 +387,7 @@ int main(int argc, char **argv) {
           if (children[slot].sweeper == pid) {
             children[slot].sweeper = 0;
             if (children[slot].sweep_again) sweep(slot);
+            else if (!children[slot].pid) clean_directory(slot);
             break;
           }
           if (children[slot].pid != pid) continue;

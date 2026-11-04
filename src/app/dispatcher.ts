@@ -1,9 +1,12 @@
 import { BotConfig, previewConfigScope } from "./bot-config.ts";
 import { timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
+import type { Sql } from "../db.ts";
+import { RPC_LIMITS, rpcInputProblem, rpcMethodProblem, type RpcMethod } from "../shared/bot-ui.ts";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
 import { DiscordBotHost, HostError, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
@@ -18,12 +21,12 @@ import type { Erlc } from "./erlc.ts";
 import { robloxHost } from "./roblox-host.ts";
 import type { RobloxLinks } from "./roblox-links.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost, copyNames, previewMessages, type PreviewAction } from "./preview.ts";
-import type { CopySource, ServerCopies, ServerCopy } from "./server-copy.ts";
+import { previewCopySelection, type CopySource, type ServerCopies, type ServerCopy } from "./server-copy.ts";
 import type { TestServerCounter, TestServerKind } from "./test-server-counts.ts";
 import { botPermissions, grantUrl } from "../discord/install.ts";
 import { PreviewServer } from "./preview-server.ts";
 import { previewLayout, previewSent } from "./preview-runs.ts";
-import { PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE } from "../api/bots.ts";
+import { PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE, previewStore } from "../api/bots.ts";
 import { PreviewSchedules } from "./preview-schedules.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import { Feeds } from "./feeds.ts";
@@ -243,6 +246,8 @@ export interface PreviewRequest {
   copied?: { source: CopySource; copy: ServerCopy | null };
   /** Which test data and code, and who ran it: what a turn its agent.send starts carries (src/app/agents.ts). */
   preview?: { generation: number; code: "saved" | "draft"; actor: "person" | "builder" };
+  /** A pinned, owner-authorized custom page call, with one deadline including its queue wait. */
+  ui?: { id: string; generation: number; deadline: number };
 }
 /** A read of a preview's database: its columns, and rows of values (capped), `more` when there were more rows. */
 export interface PreviewQueryResult { columns: string[]; rows: Array<Array<string | number | null>>; more?: number }
@@ -330,6 +335,7 @@ export class Dispatcher {
   }
 
   private async route(event: BotEvent, hops: number, place: Place): Promise<Dispatched> {
+    if (event.kind === "rpc") return { ran: false, reason: "UI methods run only in an owner-authorized draft preview" };
     const { versions, db } = this.options;
     const version = await versions.releasedMetadata(event.bot);
     if (!version) {
@@ -430,9 +436,11 @@ export class Dispatcher {
    * as it is sent there: the owner queues it in the order it gets it.
    */
   private async onOwner<T>(id: string, hops: number, here: () => Promise<T>, path: string, payload: object, read: (response: Response) => Promise<T>, place?: Place): Promise<T> {
-    const deadline = Date.now() + (this.options.forwardWaitMs ?? FORWARD_WAIT_MS);
+    const ui = "ui" in payload ? (payload as PreviewRequest).ui : undefined;
+    const deadline = Math.min(Date.now() + (this.options.forwardWaitMs ?? FORWARD_WAIT_MS), ui?.deadline ?? Infinity);
     for (let wait = 100, tries = 1; ; wait = Math.min(wait * 2, 2_000), tries++) {
       try {
+        if (ui && Date.now() >= deadline) throw new Error("The UI call expired while waiting for the bot");
         const route = await this.options.store.route(id);
         if (route === "self") {
           try { return await here(); }
@@ -442,7 +450,7 @@ export class Dispatcher {
       } catch (error) {
         // Its owner is draining or gone: ask again where the bot is, shortly, until it has let it go.
         // A draining node doesn't wait: it would take the bot itself once the other lets it go, as it closes.
-        if (!(error instanceof OwnerAway) || this.draining || Date.now() + wait > deadline) throw error;
+        if (ui || !(error instanceof OwnerAway) || this.draining || Date.now() + wait > deadline) throw error;
         if (tries === 1) console.log(JSON.stringify({ type: "forward_waiting", id, path, reason: error.message.slice(0, 200) }));
         await new Promise(resolve => setTimeout(resolve, wait));
       }
@@ -461,7 +469,7 @@ export class Dispatcher {
         method: "POST",
         headers: { "content-type": "application/json", [INTERNAL_SECRET_HEADER]: this.options.internalSecret },
         body: JSON.stringify({ ...payload, hops: hops + 1 }),
-        signal: AbortSignal.timeout(150_000),
+        signal: AbortSignal.timeout(Math.max(1, Math.min(150_000, "ui" in payload ? ((payload as PreviewRequest).ui?.deadline ?? Infinity) - Date.now() : Infinity))),
       });
       place?.go();
       response = await sent;
@@ -568,7 +576,7 @@ export class Dispatcher {
    * them, to find it delivered already, and the bot's queue grew with every round of retries.
    */
   private runOnce(event: BotEvent, place?: Place): Promise<Dispatched> {
-    const delivery = event.kind === "tool" ? undefined : event.delivery;
+    const delivery = "delivery" in event ? event.delivery : undefined;
     if (!delivery) return this.runHere(event, place);
     const key = `${event.bot}\n${delivery}`;
     const running = this.delivering.get(key);
@@ -685,7 +693,7 @@ export class Dispatcher {
     this.noteWait(event, Date.now() - asked, waiting);
     // A delivery (an inbox key, an agent turn's) runs its handler once: the bot's database records it as the event
     // commits (BotDatabase.commitEvent), and events of a bot run one at a time, so a retry finds it once the first has.
-    const delivery = event.kind === "tool" ? undefined : event.delivery;
+    const delivery = "delivery" in event ? event.delivery : undefined;
     if (delivery) {
       let seen: boolean;
       try { seen = await database.delivered(delivery); }
@@ -929,11 +937,42 @@ export class Dispatcher {
     };
   }
 
+  /** Check again after queueing and, under row locks, in the transaction that appends the event's writes. */
+  private async checkUi(request: PreviewRequest, sql: Pick<Sql, "query"> = this.options.db, lock = false): Promise<RpcMethod> {
+    const { ui, event, preview, owner, bot } = request;
+    const changed = () => new Error("This custom page expired or its preview context changed. Reload the custom page.");
+    if (!ui || event.kind !== "rpc" || !owner || !preview || preview.code !== "draft" || preview.generation !== ui.generation ||
+      request.store !== previewStore(bot, ui.generation) || event.bot !== bot || !Number.isFinite(ui.deadline) ||
+      Date.now() >= ui.deadline || event.caller.id !== owner || event.user.id !== owner || event.caller.isOwner !== true) throw changed();
+    if (lock) await sql.query("select set_config('statement_timeout', $1, true)", [`${Math.max(1, ui.deadline - Date.now())}ms`]);
+    const { rows: [row] } = await sql.query<{
+      owner: string; generation: number; guild: string | null; script: string; manifest: BotManifest;
+      copy_selection: unknown; copied: PreviewRequest["copied"] | null; expires_at: Date;
+    }>(`select p.owner, p.generation, p.guild, p.script, p.manifest, p.copy_selection, p.copied, p.expires_at
+      from bot_ui_previews p join app_bots a on a.bot = p.bot
+      where p.id = $1 and p.bot = $2 and p.owner = $3 and a.owner = p.owner and a.preview_generation = p.generation
+      ${lock ? "for share of a, p" : ""}`, [ui.id, bot, owner]);
+    if (!row || row.generation !== ui.generation || new Date(row.expires_at).getTime() <= Date.now() || row.script !== request.script ||
+      !isDeepStrictEqual(row.manifest, request.manifest) || !isDeepStrictEqual(row.copied, request.copied ?? null)) throw changed();
+    const method = Object.hasOwn(row.manifest.rpc ?? {}, event.method) ? row.manifest.rpc![event.method] : undefined;
+    if (!method || rpcMethodProblem(method) || rpcInputProblem(method, event.args) ||
+      event.guild !== (method.scope === "guild" ? row.guild : null) || (method.scope === "guild" && row.guild === null)) throw changed();
+    if (row.copy_selection !== null && !isDeepStrictEqual(row.copy_selection, await previewCopySelection(sql, owner, bot, lock))) throw changed();
+    if (Date.now() >= ui.deadline) throw new Error("The UI call expired before its changes could be saved");
+    if (lock) await sql.query("select set_config('statement_timeout', $1, true)", [`${Math.max(1, ui.deadline - Date.now())}ms`]);
+    return method;
+  }
+
   private async previewHere(request: PreviewRequest): Promise<PreviewResult> {
     const { store, outbound, ai, testServers } = this.options;
     const { bot, event, owner } = request;
+    let rpc: RpcMethod | undefined;
+    if (event.kind === "rpc" || request.ui) {
+      try { rpc = await this.checkUi(request); }
+      catch (error) { return { outcome: { ok: false, reason: "request", error: (error as Error).message, wallMs: 0, logs: [] }, actions: [], costUsd: 0 }; }
+    }
     const database = await store.open(request.store);
-    const copied = request.copied ?? (request.owner && this.options.copies ? await this.options.copies.read(request.owner, bot).catch(() => null) : null);
+    const copied = request.copied ?? (!rpc && request.owner && this.options.copies ? await this.options.copies.read(request.owner, bot).catch(() => null) : null);
     const copy = copied?.copy && (event.guild == null || event.guild === copied.copy.guild) ? copied.copy : null;
     const count = owner && testServers
       ? (kind: TestServerKind) => testServers.add(kind, { owner, bot, actor: request.preview?.actor ?? "" }) : undefined;
@@ -1135,18 +1174,28 @@ export class Dispatcher {
       log: () => {},
     };
     const version: BotVersion = { bot, version: 0, script: request.script, manifest: request.manifest, createdAt: Date.now() };
-    await database.beginEvent();
     let outcome: EventOutcome;
+    let begun = false;
     try {
-      outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
+      await database.beginEvent("barrier", { readOnly: rpc?.effect === "read", ...(rpc ? { deadline: request.ui!.deadline } : {}) });
+      begun = true;
+      if (rpc) await this.checkUi(request);
+      const remaining = rpc ? Math.max(1, Math.min(RPC_LIMITS.wallMs, request.ui!.deadline - Date.now())) : undefined;
+      outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}),
+        ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}),
+        ...(remaining === undefined ? {} : { limits: { wallMs: remaining, waitingWallMs: remaining }, clock: new EventClock({ wallMs: remaining, maxMs: remaining, mayWait: () => false }) }) });
+      if (outcome.ok && rpc?.effect === "read") {
+        await this.checkUi(request);
+        database.abortEvent();
+      } else if (outcome.ok) {
+        try { await database.commitEvent(rpc ? { beforeAppend: sql => this.checkUi(request, sql, true).then(() => {}) } : {}); }
+        catch (error) { outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` }; }
+      } else database.abortEvent();
     } catch (error) {
-      database.abortEvent();
-      throw error;
+      if (begun) database.abortEvent();
+      if (!rpc) throw error;
+      outcome = { ok: false, reason: "request", error: (error as Error).message, wallMs: 0, logs: [] };
     }
-    if (outcome.ok) {
-      try { await database.commitEvent(); }
-      catch (error) { outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` }; }
-    } else database.abortEvent();
     if (previewLogs.length) outcome = { ...outcome, logs: [...outcome.logs, ...previewLogs].sort((a, b) => a.at - b.at) };
     // The files it attached, kept where the test channel can show them; a failed run's too (live, what it sent before
     // it failed went out).

@@ -130,9 +130,10 @@ export class LocalDatabase {
     return this.connection;
   }
 
-  begin() {
+  begin(readOnly = false) {
     if (this.event) throw new Error("An event is already open");
-    this.open.trusted(db => db.exec("begin immediate"));
+    // The bot's PRAGMA authorizer cannot turn query_only off; even mutating SQL passed to query() is refused.
+    this.open.trusted(db => db.exec(readOnly ? "pragma query_only = on; begin" : "pragma query_only = off; begin immediate"));
     this.event = { steps: [], sequences: this.sequences(), session: this.open.db.createSession(), transactions: [] };
   }
 
@@ -167,6 +168,7 @@ export class LocalDatabase {
     if (sequences !== event.sequences) event.steps.push({ type: "sequence", rows: JSON.parse(sequences) });
     if (!event.steps.length) {
       this.open.trusted(db => db.exec("commit"));
+      this.open.trusted(db => db.exec("pragma query_only = off"));
       this.event = undefined;
       return null;
     }
@@ -181,6 +183,7 @@ export class LocalDatabase {
     this.current();
     this.event = undefined;
     this.open.trusted(db => db.exec("commit"));
+    this.open.trusted(db => db.exec("pragma query_only = off"));
     this.position = position;
   }
 
@@ -196,6 +199,7 @@ export class LocalDatabase {
     this.event = undefined;
     event?.session?.close();
     if (this.connection?.db.isOpen && this.connection.db.isTransaction) this.connection.trusted(db => db.exec("rollback"));
+    if (this.connection?.db.isOpen) this.connection.trusted(db => db.exec("pragma query_only = off"));
   }
 
   private current(): EventState {

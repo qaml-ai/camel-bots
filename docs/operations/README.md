@@ -18,6 +18,7 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 | [../rewards.md](../rewards.md) | Earned credits: `CREDIT_REWARDS` on by default, monthly budget, caps, notices, reports and block/unblock |
 | [../referrals.md](../referrals.md) | Referral credits: `REFERRALS` off/team/on, `REFERRALS_MONTHLY_USD`, reports, review signals and rollout |
 | [staged-rollouts.md](staged-rollouts.md) | Turning on a risky flag (team first, then everyone), the smoke bot, what catches a broken rollout |
+| [bot-ui-preview.md](bot-ui-preview.md) | Enabling or disabling owner-only custom-page draft previews, the asset origin and isolated browser image |
 | [gateway-leases.md](gateway-leases.md) | Running more than one gateway task (`DISCORD_SHARDS=leased`): who holds which Discord connection, what moves on a deploy or crash, turning it on and back off |
 | [deploy-safety.md](deploy-safety.md) | Changing anything about how nodes start, drain or hand bots over; judging whether a deploy can lose or repeat an event |
 | [twitch.md](twitch.md) | Twitch for bots: camel's Twitch app, its EventSub subscriptions and webhook, limits, turning it on |

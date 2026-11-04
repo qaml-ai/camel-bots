@@ -1,5 +1,7 @@
 import { BotConfig, configGuilds, liveConfigDeclaration, previewConfigScope } from "../app/bot-config.ts";
 import type { ConfigPatch } from "../shared/bot-config.ts";
+import { BotUi } from "./bot-ui.ts";
+import { buildBotUi } from "../runtime/ui-build.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { forgetTestServerBot } from "../app/test-server-counts.ts";
 import { posix } from "node:path";
@@ -163,11 +165,13 @@ const FILE_TYPES = /\.(m?[tj]s|json|md)$/;
 export function filePath(path: string): string {
   const normal = posix.normalize(path);
   if (!FILE_PATH.test(path) || normal !== path || normal.startsWith("..") || normal.includes("/../") || normal.includes("//")) throw badRequest(`Invalid file path: ${path}`);
-  if (!FILE_TYPES.test(path)) throw badRequest("A bot's files are .ts, .js, .mjs, .mts, .json or .md");
+  if (!FILE_TYPES.test(path) && !(path.startsWith("ui/") && /\.(html|css|jsx|tsx)$/.test(path))) throw badRequest("A bot's files are .ts, .js, .mjs, .mts, .json or .md; ui/ also accepts .html, .css, .jsx and .tsx");
   return path;
 }
 
 export interface BotsDeps {
+  /** Draft pages only; absent until the isolated asset host and browser image are configured. */
+  ui?: { origin?: string; publicUrl: string };
   copies?: ServerCopies;
   webhooks?: Webhooks;
   voiceLibrary?: Pick<import("../app/camelrun.ts").CamelRun, "searchVoices">;
@@ -277,6 +281,7 @@ export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 
 /** A draft's code: its files but its notes. */
 const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+const backendOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.startsWith("ui/")));
 
 /** New manifest values, including entries added to lists and nested settings. Manifests are stored as JSON. */
 function manifestChanges(before: BotManifest, manifest: BotManifest) {
@@ -659,6 +664,7 @@ export function previewForm(
 
 /** Every bot operation of the web API and the builder's tools, always for the bot's owner. */
 export class Bots {
+  readonly ui?: BotUi;
   private readonly deps: BotsDeps;
   /** The bots' test channels' transcripts. */
   readonly runs: PreviewRuns;
@@ -681,6 +687,7 @@ export class Bots {
     this.deps = deps;
     this.webhooks = deps.webhooks ?? new Webhooks(deps.db as import("pg").default.Pool, "https://bots.camelai.com");
     this.runs = deps.runs ?? new PreviewRuns(deps.db);
+    if (deps.ui) this.ui = new BotUi({ ...deps, runs: this.runs, bundle: (bot, sources) => this.bundle(bot, sources) }, deps.ui);
     this.schedules = new PreviewSchedules(deps.db);
     this.server = new PreviewServer(deps.db);
     this.profiles = deps.profiles ?? new ServerProfiles({ db: deps.db, rest: deps.rest });
@@ -726,6 +733,7 @@ export class Bots {
     const { rows: schedulePauses } = await this.deps.db.query("select bot, name, reason, failures, paused_at from bot_schedule_pauses where bot = any($1) and resumed_at is null order by paused_at, name", [ids]);
     return rows.map(row => ({
       id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
+      ...(this.ui ? { uiPreview: true } : {}),
       // Its uploaded picture, on Camel's app (under its own app, the app's picture is its).
       picture: row.app_id ? null : pictureUrl(row.bot, row.picture_hash),
       status: row.paused ? "paused" : row.version === null ? "draft" : row.last_ok === false ? "error" : "live",
@@ -1448,7 +1456,7 @@ export class Bots {
   /** Bundle the draft: its script, manifest and handlers, or what is wrong. */
   async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; manifest: BotManifest; handlers: HandlerName[] } | { ok: false; problems: BundleError["problems"] }> {
     try {
-      return { ok: true, ...await bundleBot(sources ?? await this.sources(bot), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {}) };
+      return { ok: true, ...await bundleBot(backendOf(sources ?? await this.sources(bot)), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {}) };
     } catch (error) {
       if (error instanceof BundleError) return { ok: false, problems: error.problems };
       throw error;
@@ -1458,7 +1466,7 @@ export class Bots {
   /** Typecheck the draft's files: what the compiler says, or the limit the check ran into. */
   private async types(sources: Record<string, string>): Promise<BundleError["problems"]> {
     try {
-      return await typecheck(sources);
+      return await typecheck(backendOf(sources));
     } catch (error) {
       if (error instanceof BundleError) return error.problems;
       throw error;
@@ -1505,6 +1513,10 @@ export class Bots {
     const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", sources);
     const types = bundled.ok ? await this.types(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
+    if (bundled.ok) {
+      try { await buildBotUi(draft.files, bundled.manifest, this.deps.ui?.publicUrl ?? "https://bots.camelai.com"); }
+      catch (error) { if (error instanceof BundleError) problems.push(...error.problems); else throw error; }
+    }
     const voice = bundled.ok && this.deps.voiceLibrary ? await validateVoice(this.deps.voiceLibrary, bundled.manifest.voiceCharacter) : { problems: [], warnings: [] };
     problems.push(...voice.problems);
     const warnings = [...(bundled.ok ? modelWarnings(bundled.manifest, sources) : []), ...voice.warnings];
@@ -2210,6 +2222,7 @@ export class Bots {
     await this.deps.onPreviewReset?.(bot, previous).catch(error => console.error(JSON.stringify({ type: "preview_agents_reset_failed", bot, generation: previous, error: (error as Error).message })));
     await this.deps.db.query("delete from bot_config where bot = $1 and scope = $2", [bot, previewConfigScope(previous)]);
     await this.deps.db.query("delete from bot_guild_config where bot = $1 and scope = $2", [bot, previewConfigScope(previous)]);
+    await this.deps.db.query("delete from bot_ui_previews where bot = $1 and generation = $2", [bot, previous]);
     await this.schedules.drop(bot, previous);
     await this.server.drop(bot, previous);
     await this.deps.previewFiles?.drop(bot, previous).catch(error => console.error(JSON.stringify({ type: "preview_files_drop_failed", bot, error: (error as Error).message })));
@@ -2303,6 +2316,8 @@ export class Bots {
     if (!bundled.ok || problems.length) {
       throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
     }
+    try { await buildBotUi(files, bundled.manifest, this.deps.ui?.publicUrl ?? "https://bots.camelai.com"); }
+    catch (error) { if (error instanceof BundleError) throw new ApiError(422, "draft_invalid", error.message, error.problems); throw error; }
     options.beforePin?.(bundled.manifest);
     const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
     const snapshot = await this.deps.drafts.pinRelease(bot, next, files, options.snapshot);

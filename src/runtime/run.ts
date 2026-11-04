@@ -1,4 +1,5 @@
 import { resolveConfig } from "../shared/bot-config.ts";
+import { RPC_LIMITS, rpcInputProblem, rpcMethodProblem, rpcOutputProblem, type RpcMethod } from "../shared/bot-ui.ts";
 import { readFileSync } from "node:fs";
 import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type ExpressionImage, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
 import { HostError, snowflake } from "../discord/manage.ts";
@@ -79,13 +80,14 @@ export async function execute(options: {
   secrets?: Record<string, string>;
   commandPrefix?: string;
   config?: import("../shared/bot-config.ts").ConfigValues;
+  readOnly?: boolean;
   /** The event's time, when it can grow past `limits.wallMs`. */
   clock?: EventClock;
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
-  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }, HANDLERS, options.secrets ?? {}, options.commandPrefix ?? "", options.config ?? {}].map(literal).join(", ")});`;
+  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength, readOnly: options.readOnly === true }, HANDLERS, options.secrets ?? {}, options.commandPrefix ?? "", options.config ?? {}].map(literal).join(", ")});`;
   // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
-  const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
+  const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === "rpc" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
   let logs = 0;
   const run: CodeResult = await executeCode({
     code, bridge: options.bridge, timeoutMs: limits.wallMs, ...(options.clock ? { until: () => options.clock!.end(), maxTimeoutMs: options.clock.maxMs } : {}), cpuMs: limits.cpuMs, maxOutputCharacters: Math.min(MAX_OUTPUT_CHARACTERS, limits.logCharacters + room),
@@ -117,7 +119,7 @@ export async function execute(options: {
  */
 export async function runEvent(options: { version: BotVersion; event: BotEvent; host: BotHost; limits?: Partial<EventLimits>; pool?: CodeExecutor; clock?: EventClock }): Promise<EventOutcome> {
   const { event, host } = options;
-  const limits = eventLimits(options.limits);
+  const limits = eventLimits(event.kind === "rpc" ? { ...options.limits, wallMs: Math.min(options.limits?.wallMs ?? RPC_LIMITS.wallMs, RPC_LIMITS.wallMs), waitingWallMs: Math.min(options.limits?.waitingWallMs ?? RPC_LIMITS.wallMs, RPC_LIMITS.wallMs) } : options.limits);
   const clock = options.clock ?? new EventClock({ wallMs: limits.wallMs, maxMs: limits.waitingWallMs });
   clock.start();
   const started = performance.now();
@@ -127,9 +129,16 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     try { host.log(line.level, line.message); } catch {}
   };
   const transaction = { open: 0 };
+  let rpc: RpcMethod | undefined;
+  if (event.kind === "rpc") {
+    rpc = Object.hasOwn(options.version.manifest.rpc ?? {}, event.method) ? options.version.manifest.rpc![event.method] : undefined;
+    const problem = !rpc ? "No such UI method" : rpcMethodProblem(rpc) ?? (rpc.scope === "guild" && !event.guild ? "Choose a server for this method" : rpc.scope === "bot" && event.guild !== null ? "Bot methods must use bot-wide context" : rpcInputProblem(rpc, event.args));
+    if (problem) { clock.finish(); return { ok: false, reason: "code", error: problem, wallMs: 0, logs: [] }; }
+  }
+  const readOnly = rpc?.effect === "read";
   // Only a bot whose code names `secrets` has its secrets' names looked up.
-  const secrets = host.secrets && usesSecrets(options.version.script) ? new EventSecrets(host.secrets) : undefined;
-  const tools = bridge(host, event, transaction, clock, secrets);
+  const secrets = !readOnly && host.secrets && usesSecrets(options.version.script) ? new EventSecrets(host.secrets) : undefined;
+  const tools = bridge(host, event, transaction, clock, secrets, readOnly);
   const outcome = (fields: Omit<EventOutcome, "wallMs" | "logs">): EventOutcome => ({ ...fields, wallMs: Math.round(performance.now() - started), logs });
   try {
     const standIns = secrets ? await secrets.load() : undefined;
@@ -144,11 +153,18 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     const { result, cpuMs } = await execute({
       script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, clock, bridge: tools,
       commandPrefix,
+      readOnly,
       config: event.kind === "configChanged" ? event.newValues : host.config ? await host.config() : resolveConfig(options.version.manifest.config).values,
       ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
       onLog: log,
     });
     const cpu = cpuMs !== undefined ? { cpuMs } : {};
+    if (result.ok && event.kind === "rpc") {
+      if (!result.handled) return outcome({ ok: false, reason: "code", error: "This bot has no rpc handler", ...cpu });
+      const problem = rpcOutputProblem(rpc!, result.result);
+      if (problem) return outcome({ ok: false, reason: "code", error: `UI method result: ${problem}`, ...cpu });
+      return outcome({ ok: true, result: result.result, ...cpu });
+    }
     if (result.ok && event.kind === "tool") {
       const json = JSON.stringify(result.result ?? null);
       if (json.length > TOOL_RESULT_CHARACTERS) return outcome({ ok: false, reason: "code", error: `The tool's result is ${json.length} characters of JSON; at most ${TOOL_RESULT_CHARACTERS}`, ...cpu });
@@ -397,7 +413,7 @@ class EventFiles {
  * The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. `end`
  * refuses the SQL calls that have not started, and waits for the one running (its statement deadline bounds it).
  */
-function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, clock: EventClock, secrets?: EventSecrets): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
+function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, clock: EventClock, secrets?: EventSecrets, readOnly = false): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
   const files = new EventFiles();
   // A model that hasn't answered by then fails the call, not the event.
   const aiDeadline = () => clock.callEnd() - EVENT_LIMITS.aiRoomMs;
@@ -905,6 +921,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, c
   return {
     names: [...TOOL_NAMES],
     async call(name, args) {
+      if (readOnly && !["error_info", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "crypto_equal"].includes(name)) throw new Error("This UI method is read-only; use an effect: write method for changes or external calls");
       // The host's errors reach the bot as their message alone.
       const call = () => tools[name as keyof typeof tools](args) as Promise<unknown>;
       try { return (await (waits(name) ? clock.slow(call) : call())) ?? null; }

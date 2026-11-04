@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activitySchema, ApiError, botSchema, checkSchema, emailCodeSentSchema, helpSentSchema, logSchema, previewRunSchema, serverIdentitySchema, versionSchema } from "./types";
+import { activitySchema, ApiError, botSchema, botUiDescriptorSchema, botUiResultSchema, checkSchema, emailCodeSentSchema, helpSentSchema, logSchema, previewRunSchema, serverIdentitySchema, versionSchema } from "./types";
 
 // Payloads shaped as the server's openapi.json describes them.
 
@@ -33,6 +33,23 @@ it("shows preview messages it can't draw as a note instead of failing", () => {
   expect(result.actions?.[2].message).toBeUndefined();
   // Still running: no outcome or actions yet.
   expect(previewRunSchema.parse({ seq: 2, rev: 3, at: 0, actor: "builder", kind: "run", code: "draft", clientId: null, request: { kind: "command", command: "roll" }, outcome: null, actions: null, costUsd: 0 }).outcome).toBeNull();
+});
+
+it("reads custom page descriptors, RPC results and preview history", () => {
+  expect(checkSchema.parse({ ok: true, problems: [], handlers: ["rpc"] }).handlers).toEqual(["rpc"]);
+  const descriptor = {
+    id: "preview", url: "https://bot-ui.camelai.com/preview/grant#nonce=nonce", nonce: "nonce", sourceHash: "hash", generation: 3,
+    expiresAt: "2026-11-04T22:00:00Z", config: "extend", guilds: [{ id: "guild", name: "Book Club" }],
+    context: { bot: { id: "bot", name: "Mochi" }, user: { id: "owner", name: "Owner", isOwner: true }, guild: { id: "guild", name: "Book Club" }, preview: true, methods: ["count"] },
+  };
+  expect(botUiDescriptorSchema.parse(descriptor)).toEqual(descriptor);
+  expect(botUiDescriptorSchema.safeParse({ ...descriptor, context: { ...descriptor.context, user: { ...descriptor.context.user, isOwner: false } } }).success).toBe(false);
+  expect(botUiResultSchema.parse({ result: { count: 2 }, run: 8 })).toEqual({ result: { count: 2 }, run: 8 });
+  for (const kind of ["rpc", "ui"] as const) {
+    const parsed = previewRunSchema.parse({ seq: 1, rev: 1, at: 0, actor: "builder", kind: "run", code: "draft", clientId: null,
+      request: { kind, ...(kind === "rpc" ? { method: "count" } : {}) }, outcome: { ok: true, wallMs: 2, logs: [] }, actions: [], costUsd: 0 });
+    expect(parsed.request).toEqual({ kind, ...(kind === "rpc" ? { method: "count" } : {}) });
+  }
 });
 
 it("reads a server's look from an API older or newer than the page (a deploy runs both for a while)", () => {

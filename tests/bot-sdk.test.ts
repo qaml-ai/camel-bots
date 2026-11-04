@@ -19,6 +19,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
     type WithoutFiles<M> = M extends unknown ? Omit<M, "files"> : never;
     export const botRoleArgs: Same<Parameters<Host.BotHost["discord"]["botRole"]>, Parameters<Sdk.Ctx["discord"]["botRole"]>> = true;
     export const botRoleResult: Same<Awaited<ReturnType<Host.BotHost["discord"]["botRole"]>>, Awaited<ReturnType<Sdk.Ctx["discord"]["botRole"]>>> = true;
+    export const rpcEvent: Same<Host.RpcEvent, Sdk.RpcEvent> = true;
+    export const rpcMethods: Same<Host.RpcMethods, Sdk.RpcMethods> = true;
     export const checks: [
       // Files cross as handles: the host gets their bytes.
       Same<WithoutFiles<Host.OutgoingMessage>, WithoutFiles<Sdk.OutgoingMessage>>,
