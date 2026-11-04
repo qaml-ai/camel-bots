@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { MockWindow } from "./mock-discord";
 
-test("configuration controls save, hide dependent fields, reset defaults and isolate previews", async ({ page }) => {
+test("configuration controls save, hide dependent fields, reset defaults and isolate previews", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=settings");
   await page.getByRole("tab", { name: "Settings", exact: true }).click();
   const config = page.getByRole("region", { name: "Configuration", exact: true });
