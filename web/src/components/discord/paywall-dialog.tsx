@@ -73,7 +73,10 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
   useEffect(() => {
     if (!left) return;
     const ask = () => {
-      if (document.visibilityState === "visible") void client.invalidateQueries({ queryKey: keys.me });
+      if (document.visibilityState === "visible") {
+        void client.invalidateQueries({ queryKey: keys.me });
+        void client.invalidateQueries({ queryKey: keys.creditsToday });
+      }
     };
     const timer = window.setInterval(ask, ASK_MS);
     const stop = window.setTimeout(() => window.clearInterval(timer), ASK_FOR_MS);

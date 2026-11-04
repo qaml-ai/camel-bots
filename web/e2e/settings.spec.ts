@@ -242,12 +242,33 @@ test("Credits and usage in the account menu opens Settings' credits section", as
   await page.goto("/?mock=seeded&fast&mockCredits=1240&mockReferrals=on&mockRewards=on&mockOps=team");
   await rail(page).getByRole("button", { name: "Rowan: your account" }).click();
   const menu = page.getByRole("menu");
-  await expect(menu).toContainText("Credits: 1,240");
+  // Today's free AI and what they hold, in place of the old "Credits: 1,240" line.
+  await expect(menu.getByRole("group", { name: "Free AI today" })).toContainText("camel-builder");
+  await expect(menu.getByText("1,240", { exact: true })).toBeVisible();
+  await expect(menu).toContainText("Shared by all your bots. Used only after a bot's free AI runs out.");
   await expect(menu.getByRole("menuitem")).toHaveText(["Buy credits", "Credits and usage", "Get free credits", "Settings", "Team dashboard", "Sign out"]);
   await menu.getByRole("menuitem", { name: "Credits and usage", exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/credits$/);
   await expect(title(page, "Credits and usage")).toBeVisible();
   await expect(sidebar(page).getByRole("link", { name: "Credits and usage", exact: true })).toHaveAttribute("aria-current", "page");
+});
+
+test("Credits and usage: one pool open at a time, the one on credits first, and the low-credits DM switch", async ({ page }) => {
+  await page.goto("/settings/credits?mock=seeded&fast&mockCredits=1590&mockUsage=busy");
+  const rows = settings(page).getByRole("region", { name: "Free AI today" }).getByRole("button");
+  await expect(rows.first()).toHaveAttribute("aria-expanded", "true");
+  await expect(rows.first()).toContainText("0 of 175 left. 42 from your credits.");
+  await expect(settings(page)).toContainText("217 in all. The first 175 were free. Then 42 came from your credits.");
+  await rows.nth(1).click();
+  await expect(rows.nth(1)).toHaveAttribute("aria-expanded", "true");
+  await expect(rows.first()).toHaveAttribute("aria-expanded", "false");
+  // The same setting as Notifications' Credits running low: off until turned on.
+  const dm = settings(page).getByRole("switch", { name: "DM me when my credits run low" });
+  await expect(dm).not.toBeChecked();
+  await dm.click();
+  await expect(dm).toBeChecked();
+  await sidebar(page).getByRole("link", { name: "Notifications", exact: true }).click();
+  await expect(settings(page).getByRole("switch", { name: "Credits running low" })).toBeChecked();
 });
 
 test("Buy credits in Credits and usage opens the paywall inside Settings", async ({ page }) => {

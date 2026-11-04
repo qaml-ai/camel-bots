@@ -243,8 +243,9 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
       if (hadTeam) void refetchBuilder();
       void client.invalidateQueries({ queryKey: keys.builderBudget });
       if (me.credits) {
-        // What they hold after this turn, and a purchase made meanwhile.
+        // What they hold after this turn, and a purchase made meanwhile; the rail's and the menu's day too.
         void client.invalidateQueries({ queryKey: keys.me });
+        void client.invalidateQueries({ queryKey: keys.creditsToday });
         const last = messages.at(-1);
         if (me.credits.balance !== null && me.credits.balance <= 0 && last?.role === "assistant" && last.stopReason === "error" && creditStopped(last.error)) outOfFreeAi();
       }

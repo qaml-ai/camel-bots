@@ -6,6 +6,7 @@ import { announcementRunning, CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_A
 import type { ChatDraft } from "./chat-draft";
 import type { BotRef } from "./current-bot";
 import type { LiveBarState } from "./live-bar";
+import type { CreditsBar } from "./usage";
 
 /**
  * Announcements above the chat's message box (@shared/announcements; pages/discord/chat/announcement-bar.tsx): a bar
@@ -49,26 +50,29 @@ export const ANNOUNCEMENT_COPY = {
   },
 } satisfies Record<Announcement, AnnouncementCopy>;
 
-/** What shows above the message box: the chat's bot's LiveBar, an announcement, or nothing. */
-export type BoxBar = { kind: "live"; bar: LiveBarState } | { kind: "usage"; level: "low" | "out" } | { kind: "announcement"; announcement: Announcement } | null;
+/** What shows above the message box: the chat's bot's LiveBar, a usage or credits bar, an announcement, or nothing. */
+export type BoxBar = { kind: "live"; bar: LiveBarState } | { kind: "usage"; level: "low" | "out" } | { kind: "credits"; level: CreditsBar } | { kind: "announcement"; announcement: Announcement } | null;
 
 /**
  * One bar at a time above the box. The LiveBar of the bot the chat is about (changes not live, in no channel) is a
  * must-do, so it wins. While what it reads is still loading (`settled` false) nothing shows, so an announcement never
- * shows only to give way a moment later. Usage comes next, then the first announcement still running that wasn't
- * closed in this tab.
+ * shows only to give way a moment later. Usage comes next (camel-builder's free AI with no credits held), then credits
+ * (lib/usage.ts creditsBar: only while some are held, so the two never meet), then the first announcement still
+ * running that wasn't closed in this tab.
  */
 export function boxBar(input: {
   live: { bar: LiveBarState | null; settled: boolean };
   me: Pick<Me, "announcements" | "referrals"> | null | undefined;
   usage: "low" | "out" | null;
+  credits?: CreditsBar | null;
   closed: ReadonlySet<string>;
   now: number;
 }): BoxBar {
-  const { live, me, usage, closed, now } = input;
+  const { live, me, usage, credits, closed, now } = input;
   if (!live.settled) return null;
   if (live.bar) return { kind: "live", bar: live.bar };
   if (usage) return { kind: "usage", level: usage };
+  if (credits) return { kind: "credits", level: credits };
   const announcement = me?.announcements.find((id) => !closed.has(id) && announcementRunning(id, now) && (id !== INVITE_ANNOUNCEMENT || me.referrals === true));
   return announcement ? { kind: "announcement", announcement } : null;
 }

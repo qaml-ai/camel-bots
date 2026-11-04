@@ -180,7 +180,10 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   const client = useQueryClient();
   const spentHere = preview.entries.reduce((sum, entry) => sum + (entry.costUsd ?? 0), 0);
   useEffect(() => {
-    if (spentHere > 0) void client.invalidateQueries({ queryKey: keys.builderBudget });
+    if (spentHere > 0) {
+      void client.invalidateQueries({ queryKey: keys.builderBudget });
+      void client.invalidateQueries({ queryKey: keys.creditsToday });
+    }
   }, [spentHere, client]);
   // What the bot set while it ran (and its manifest's): read again as runs end.
   const schedules = usePreviewSchedules(bot.id);

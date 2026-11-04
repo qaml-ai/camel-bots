@@ -1,14 +1,15 @@
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
-import { Check, Info, Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
+import { Check, Coins, Info, Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { chatsInDms } from "@shared/no-server";
 import { api, ApiError, type Bot } from "@/api";
-import { errorText, useBot, useCheck, useEvents, useVersions } from "@/api/queries";
+import { errorText, useBot, useCheck, useCreditsToday, useEvents, useMe, useVersions } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CommunityCard } from "@/components/discord/community-card";
+import { UsageRing } from "@/components/discord/usage-ring";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -20,6 +21,7 @@ import { statusLine } from "@/lib/status";
 import { ago } from "@/lib/time";
 import { picksHere } from "@/lib/errors";
 import { faceOf } from "@/lib/rail";
+import { botPool, poolUsage, whole } from "@/lib/usage";
 import { cn } from "@/lib/utils";
 import { AddToDiscord, type Returned } from "../../bot/add/add-to-discord";
 import { useLive } from "../../bot/dashboard/use-live";
@@ -108,6 +110,10 @@ function Page({ bot }: { bot: Bot }) {
   const statusRef = useRef<HTMLParagraphElement>(null);
   const onFixed = useCallback(() => statusRef.current?.focus(), []);
   const uses = usesToday(bot, events);
+  // On its credits or out of them (lib/usage.ts): its ring, and a line in its status. Otherwise nothing new.
+  const me = useMe().data;
+  const usage = poolUsage(useCreditsToday(!!me?.credits).data, botPool(bot.id), Date.now(), locale);
+  const ringed = usage && usage.state !== "free" ? usage : null;
   // Versions only matter from the second one.
   const sections: Array<[Section, string]> = [["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["channels", "Channels"], ["settings", "Settings"]];
   const shown = sections.some(([id]) => id === section) ? section : "activity";
@@ -122,7 +128,13 @@ function Page({ bot }: { bot: Bot }) {
       </header>
       <main className="mx-auto flex w-full max-w-[860px] flex-col gap-4 px-6 pt-6 pb-16">
         <div className="flex flex-wrap items-center gap-4">
-          <BotPicture {...faceOf(bot)} className="size-16 text-[64px]" />
+          {ringed ? (
+            <UsageRing usage={ringed} avatar={64} gap={2} thickness={3}>
+              <BotPicture {...faceOf(bot)} className="size-16 text-[64px]" />
+            </UsageRing>
+          ) : (
+            <BotPicture {...faceOf(bot)} className="size-16 text-[64px]" />
+          )}
           <div className="grid min-w-60 flex-1 gap-1">
             <h2 className="text-2xl font-bold text-dc-strong">{bot.name}</h2>
             {/* Each part wraps as a whole, spaced apart rather than with "·". */}
@@ -132,6 +144,14 @@ function Page({ bot }: { bot: Bot }) {
                 {status.text}
               </span>
               {status.changes ? <span className="rounded-full bg-brand/18 px-2 py-px text-xs font-semibold whitespace-nowrap text-dc-blurple-text">{status.changes}</span> : null}
+              {ringed?.state === "credits" ? (
+                <span className="inline-flex items-center gap-1.5 font-semibold whitespace-nowrap text-gold">
+                  <Coins aria-hidden className="size-3.5" />
+                  {t("On your credits. {paid} used today.", { paid: whole(ringed.row.paidCredits, locale) })}
+                </span>
+              ) : ringed?.state === "out" ? (
+                <span className="font-semibold whitespace-nowrap text-dc-red-soft">{t("Out of credits. Resets in {time}.", { time: ringed.resetsIn })}</span>
+              ) : null}
               {bot.lastActivityAt ? <span className="whitespace-nowrap"><T source={"Last used"} /> {ago(bot.lastActivityAt, Date.now(), locale)}</span> : null}
             </p>
             {bot.description ? <p className="text-sm text-muted-foreground">{bot.description}</p> : null}

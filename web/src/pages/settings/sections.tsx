@@ -146,11 +146,11 @@ export function AccountSection({ me }: { me: Me }) {
 }
 
 /** One setting with Discord's switch on its right: its name, and under it what it does. */
-function SwitchRow({ title, hint, checked, disabled, onChange }: { title: string; hint: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void }) {
+export function SwitchRow({ title, hint, checked, disabled, onChange, className }: { title: string; hint: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void; className?: string }) {
   const id = useId();
   const hintId = useId();
   return (
-    <div className="flex items-start gap-4 border-b border-input py-5 last:border-b-0 max-md:py-3.5">
+    <div className={cn("flex items-start gap-4 border-b border-input py-5 last:border-b-0 max-md:py-3.5", className)}>
       <div className="grid min-w-0 flex-1 gap-2 max-md:gap-1">
         <label htmlFor={id} className="text-base leading-5 font-medium text-dc-strong">
           {title}
@@ -176,12 +176,12 @@ function SwitchRow({ title, hint, checked, disabled, onChange }: { title: string
   );
 }
 
-/** What we message them about (PATCH /api/me): a bot's problems, tips for getting bots used, and free credit updates. */
+/** What we message them about (PATCH /api/me): a bot's problems, tips for getting bots used, free credit updates, and credits running low. */
 export function NotificationsSection({ me }: { me: Me }) {
   const { t } = useI18n();
   const update = useUpdateMe();
   const referrals = useReferrals(me.referrals === true).data;
-  const save = (patch: { notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean }) =>
+  const save = (patch: { notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean; notifyCreditsLow?: boolean }) =>
     update.mutate(patch, { onError: () => toast.error(translate("Couldn't change that. Try again.")) });
   return (
     <section aria-label={t("Messages we send you")}>
@@ -209,6 +209,16 @@ export function NotificationsSection({ me }: { me: Me }) {
           checked={me.notifyReferrals ?? true}
           disabled={update.isPending}
           onChange={(checked) => save({ notifyReferrals: checked })}
+        />
+      ) : null}
+      {/* Only while paid credits are on: off until they turn it on (it's also under Settings' Credits and usage). */}
+      {me.credits ? (
+        <SwitchRow
+          title={t("Credits running low")}
+          hint={t("A DM from camelBot when your credits won't last until free AI resets.")}
+          checked={me.notifyCreditsLow ?? false}
+          disabled={update.isPending}
+          onChange={(checked) => save({ notifyCreditsLow: checked })}
         />
       ) : null}
       </div>

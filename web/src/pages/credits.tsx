@@ -1,273 +1,339 @@
-import { Bot, ChartColumn, ChevronDown, Coins, Hammer, History } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
-import type { CreditLedger, CreditRange } from "@/api";
-import { useCredits } from "@/api/queries";
+import { Link } from "@tanstack/react-router";
+import { toast } from "sonner";
+import { Bot as BotIcon, ChevronDown, ChevronRight, Clock, Coins } from "lucide-react";
+import { type ReactNode, useId, useRef, useState } from "react";
+import type { Bot, CreditLedger, CreditsToday } from "@/api";
+import { useBots, useCredits, useCreditsToday, useMe, useReferrals, useUpdateMe } from "@/api/queries";
+import { BotPicture } from "@/components/discord/bot-picture";
+import { CamelMark } from "@/components/discord/camel-mark";
+import { UsageRing } from "@/components/discord/usage-ring";
 import { Button } from "@/components/ui/button";
-import { useI18n } from "@/i18n";
-import { Way } from "@/pages/free-credits";
+import { translate, useI18n } from "@/i18n";
 import { openPaywall } from "@/lib/paywall";
-import {
-  columnLabel, credits, dateTime, expiringLine, historyName, lotLine, poolName, RESOURCES, resetsIn, resourceName, shortDate, signedCredits, spendColumns, spendTotals,
-} from "@/lib/credit-ledger";
+import { faceOf } from "@/lib/rail";
+import { historyName, poolName, resetsIn, resourceName, shortDate, signedCredits, credits as decimal } from "@/lib/credit-ledger";
+import { lastSevenDays, lotParts, todaysKinds, usageOf, whole, type Usage } from "@/lib/usage";
 import { cn } from "@/lib/utils";
+import { Label, SwitchRow } from "@/pages/settings/sections";
 
 /**
- * Credits: what a person holds and what used it (GET /api/credits, read from camelRun each time). Their paid credits and
- * the lots they're in (the plan's month expires; packs and earned credits don't); each free day's pool (camel-builder
- * and every bot) with what is left until midnight UTC; their spend by bot and resource over the last day or week; and
- * every entry that moved their credits, one by one. Its words are in the person's language (docs/localization.md); an
- * entry's own words (camelRun's description, our reference) are data and shown as they are.
+ * Credits and usage (Settings, D2's): what a person holds and what uses it (GET /api/credits, read from camelRun each
+ * time, with /api/credits/today's forecast). Calm and in steps: the credits they hold, by lot, with Buy credits; each
+ * pool's free AI today (camel-builder and every bot), one open at a time with what it used; the last 7 days; and every
+ * entry that moved their credits. Its words are in the person's language (docs/localization.md); an entry's own words
+ * (camelRun's description, our reference) are data and shown as they are.
  */
 export function CreditsPage({ embedded = false }: { embedded?: boolean }) {
   const { t } = useI18n();
-  const [range, setRange] = useState<CreditRange>("day");
   const [pages, setPages] = useState<number[]>([]);
-  const ledger = useCredits(range);
+  const ledger = useCredits("day");
+  const me = useMe().data;
+  const today = useCreditsToday(!!me?.credits).data ?? null;
+  const bots = useBots().data ?? [];
+  const referrals = useReferrals(me?.referrals === true).data;
+  const offerFree = !!(referrals?.enabled || me?.rewards);
   if (ledger.isError) return <p role="alert" className={embedded ? undefined : "p-6"}>{t("Your credits couldn't be read just now. Try again in a minute.")}</p>;
   if (!ledger.data) return embedded ? <div className="min-h-60" aria-busy="true" /> : <main className="min-h-dvh" aria-busy="true" />;
-  return <CreditsView ledger={ledger.data} range={range} onRange={setRange} older={pages} onOlder={next => setPages(list => [...list, next])} embedded={embedded} />;
+  return <CreditsView ledger={ledger.data} today={today} bots={bots} offerFree={offerFree} older={pages} onOlder={next => setPages(list => [...list, next])} embedded={embedded} />;
 }
 
 /** `embedded`: inside Settings (pages/settings), whose own heading names it: the sections only. */
-export function CreditsView({ ledger, range, onRange, older, onOlder, now = Date.now(), embedded = false }: {
-  ledger: CreditLedger; range: CreditRange; onRange(range: CreditRange): void; older: number[]; onOlder(next: number): void; now?: number; embedded?: boolean;
+export function CreditsView({ ledger, today = null, bots = [], offerFree = false, older, onOlder, now = Date.now(), embedded = false }: {
+  ledger: CreditLedger; today?: CreditsToday | null; bots?: readonly Bot[]; offerFree?: boolean; older: number[]; onOlder(next: number): void; now?: number; embedded?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const free = ledger.today?.pools.find(row => row.pool === "builder")?.freeCredits ?? today?.pools.find(row => row.pool === "builder")?.freeCredits;
+  const faces = { bots, ledger };
   const sections = (
     <>
-      <Balance ledger={ledger} />
-      <Today ledger={ledger} now={now} />
-      <Spend ledger={ledger} range={range} onRange={onRange} />
+      {free !== undefined ? (
+        <p className="-mt-1.5 pb-1 text-sm leading-5 text-dc-subtle">{t("camel-builder and each bot get {free} credits of free AI a day. After that, they use your credits.", { free: whole(free, locale) })}</p>
+      ) : null}
+      <Balance ledger={ledger} offerFree={offerFree} />
+      <Today ledger={ledger} today={today} faces={faces} now={now} />
+      <LastSevenDays ledger={ledger} faces={faces} now={now} />
       <HistoryList ledger={ledger} older={older} onOlder={onOlder} />
     </>
   );
-  if (embedded) return <div className="grid content-start gap-3">{sections}</div>;
+  if (embedded) return <div className="grid content-start gap-4">{sections}</div>;
   return (
-    <main className="mx-auto grid w-full max-w-[720px] content-start gap-3 px-6 py-10 max-md:px-4 max-md:py-6">
-      <header className="grid gap-1 pb-1">
-        <h1 className="text-2xl leading-tight font-semibold text-dc-strong">{t("Credits")}</h1>
-        <p className="text-sm text-muted-foreground">{t("What you hold, what your free AI has left today, and what used it.")}</p>
-      </header>
+    <main className="mx-auto grid w-full max-w-[740px] content-start gap-4 px-6 py-10 max-md:px-4 max-md:py-6">
+      <h1 className="text-2xl leading-tight font-semibold text-dc-strong">{t("Credits and usage")}</h1>
       {sections}
     </main>
   );
 }
 
-function Balance({ ledger }: { ledger: CreditLedger }) {
-  const { t, locale } = useI18n();
-  const buy = useRef<HTMLButtonElement>(null);
-  const expiring = expiringLine(ledger, locale);
+/** A section's card, D2's: the card colour, a hairline, rounded; named by its label. */
+function Card({ labelId, children, className }: { labelId: string; children: ReactNode; className?: string }) {
   return (
-    <Way lead icon={Coins} title={t("Your credits")}>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="grid">
-          <span className="text-3xl leading-none font-semibold text-dc-strong tabular-nums">{ledger.balance === null ? "—" : credits(ledger.balance, locale)}</span>
-          <span className="pt-1 text-muted-foreground">
-            {ledger.balance === null ? t("Your balance couldn't be read just now.") : ledger.balance < 0 ? t("You owe these from a refund: your next purchase pays them first.") : t("Spent by camel-builder and every bot once their free AI for the day is used.")}
+    <section aria-labelledby={labelId} className={cn("flex flex-col rounded-xl border border-border bg-card", className)}>
+      {children}
+    </section>
+  );
+}
+
+/** The colour of each part of the balance's bar: camelBot Plus light gold, other credits that end between, the rest deep. */
+const LOT_COLOR = { plan: "bg-gold-plan", expiring: "bg-gold-other", kept: "bg-gold-kept" } as const;
+
+function Balance({ ledger, offerFree }: { ledger: CreditLedger; offerFree: boolean }) {
+  const { t, locale } = useI18n();
+  const id = useId();
+  const buy = useRef<HTMLButtonElement>(null);
+  const parts = ledger.balance !== null && ledger.balance > 0 && ledger.lots ? lotParts(ledger.lots) : [];
+  const total = parts.reduce((sum, part) => sum + part.credits, 0);
+  const legend = (part: (typeof parts)[number]) => {
+    const amount = whole(part.credits, locale);
+    if (part.kind === "plan") return { name: "camelBot Plus", amount, line: part.endsAt ? t("Used after free AI. Ends {date}.", { date: shortDate(part.endsAt, locale) }) : t("Used after free AI.") };
+    if (part.kind === "expiring") return { name: t("Credits"), amount, line: t("Ends {date}.", { date: shortDate(part.endsAt!, locale) }) };
+    return { name: t("Bought and earned"), amount, line: t("Used last. Never expire.") };
+  };
+  return (
+    <>
+      <Card labelId={id} className="px-5 py-[18px] max-md:px-4">
+        <div className="flex items-center justify-between gap-3">
+          <Label id={id}>{t("Your credits")}</Label>
+          <span className="text-xs text-muted-foreground">{t("Shared by all your bots")}</span>
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-center gap-3">
+          {/* The number never shrinks: on a phone the buttons go under it instead. */}
+          <span className="flex flex-none items-center gap-3">
+            <Coins aria-hidden className="size-[30px] flex-none text-gold" />
+            <span className="text-[34px] leading-10 font-bold text-dc-strong tabular-nums">{ledger.balance === null ? "—" : whole(ledger.balance, locale)}</span>
+          </span>
+          <span aria-hidden className="flex-1" />
+          <span className="flex flex-wrap gap-2">
+            <Button ref={buy} variant="blurple" size="sm" className="px-4" onClick={() => openPaywall("menu", buy.current)}>{t("Buy credits")}</Button>
+            {offerFree ? <Button asChild variant="grey" size="sm" className="px-4"><Link to="/free-credits">{t("Get free credits")}</Link></Button> : null}
           </span>
         </div>
-        <Button ref={buy} variant="blurple" onClick={() => openPaywall("menu", buy.current)}>{t("Buy credits")}</Button>
+        {ledger.balance === null ? <p className="mt-2 text-[13px] text-muted-foreground">{t("Your balance couldn't be read just now.")}</p> : null}
+        {ledger.balance !== null && ledger.balance < 0 ? <p className="mt-2 text-[13px] text-muted-foreground">{t("You owe these from a refund. Your next purchase pays them first.")}</p> : null}
+        {parts.length ? (
+          <>
+            <div aria-hidden className="mt-3.5 flex h-2.5 gap-[3px]">
+              {parts.map(part => <span key={part.kind} className={cn("min-w-1.5 rounded-full", LOT_COLOR[part.kind])} style={{ flex: `${part.credits / total} 1 0%` }} />)}
+            </div>
+            <ul aria-label={t("Your credits by where they came from")} className="mt-2.5 flex flex-wrap gap-x-[3px] gap-y-2 text-[13px] leading-[18px]">
+              {parts.map(part => {
+                const words = legend(part);
+                return (
+                  <li key={part.kind} className="flex min-w-[170px] flex-col" style={{ flex: `${part.credits / total} 1 0%` }}>
+                    <span className="font-medium text-dc-strong">{words.name} <span className="ml-1 font-bold tabular-nums">{words.amount}</span></span>
+                    <span className="text-muted-foreground">{words.line}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        ) : null}
+      </Card>
+      <LowCreditsSwitch />
+    </>
+  );
+}
+
+/** "DM me when my credits run low": the same setting as Notifications' Credits running low. */
+function LowCreditsSwitch() {
+  const { t } = useI18n();
+  const me = useMe().data;
+  const update = useUpdateMe();
+  return (
+    <SwitchRow
+      title={t("DM me when my credits run low")}
+      hint={t("A DM from camelBot when your credits won't last until free AI resets.")}
+      checked={me?.notifyCreditsLow ?? false}
+      disabled={!me || update.isPending}
+      onChange={checked => update.mutate({ notifyCreditsLow: checked }, { onError: () => toast.error(translate("Couldn't change that. Try again.")) })}
+      className="-mt-1 border-b-0 px-1 py-2 max-md:py-2"
+    />
+  );
+}
+
+/** How a pool looks in the lists: camel-builder's mark, its bot's picture, or (a bot since deleted) a plain bot. */
+const FACE = { 26: "size-[26px] text-[26px]", 22: "size-[22px] text-[22px]" } as const;
+function Face({ pool, size, faces }: { pool: string; size: keyof typeof FACE; faces: { bots: readonly Bot[] } }) {
+  if (pool === "builder") return <span aria-hidden className={cn("grid flex-none place-items-center rounded-full bg-secondary text-white", FACE[size])}><CamelMark className="size-[62%]" /></span>;
+  const bot = faces.bots.find(entry => `bot:${entry.id}` === pool);
+  if (bot) return <BotPicture {...faceOf(bot)} className={cn("flex-none", FACE[size])} />;
+  return <span aria-hidden className={cn("grid flex-none place-items-center rounded-full bg-secondary text-muted-foreground", FACE[size])}><BotIcon className="size-[58%]" /></span>;
+}
+
+function Today({ ledger, today, faces, now }: { ledger: CreditLedger; today: CreditsToday | null; faces: { bots: readonly Bot[]; ledger: CreditLedger }; now: number }) {
+  const { t, locale } = useI18n();
+  const id = useId();
+  const day = ledger.today;
+  // Who used the most comes first. A deleted bot only when it used something today.
+  const rows = (day?.pools ?? [])
+    .map(row => ({ row, name: poolName(ledger, row.pool), usage: day ? usageOf(row, { balance: ledger.balance, forecast: today?.forecast ?? null, resetsAt: day.resetsAt }, now, locale) : null, used: Math.max(0, row.usedCredits) + Math.max(0, row.paidCredits) }))
+    .filter(entry => entry.row.pool === "builder" || ledger.pools.some(pool => pool.id === entry.row.pool && !pool.deleted) || entry.used > 0)
+    .sort((a, b) => b.used - a.used || a.name.localeCompare(b.name));
+  const [opened, setOpened] = useState<string | null | undefined>(undefined);
+  const open = opened === undefined ? (rows.find(entry => entry.usage?.state === "credits") ?? rows[0])?.row.pool ?? null : opened;
+  return (
+    <Card labelId={id} className="px-3.5 pt-3.5 pb-1.5">
+      <div className="flex items-center justify-between gap-3 px-1.5 pb-1.5">
+        <Label id={id}>{t("Free AI today")}</Label>
+        {day ? (
+          <span className="flex items-center gap-1.5 text-[13px] text-dc-subtle">
+            <Clock aria-hidden className="size-3.5 text-muted-foreground" />
+            {t("Resets in {time}", { time: resetsIn(day.resetsAt, now, locale) })}
+          </span>
+        ) : null}
       </div>
-      {expiring ? <p className="font-medium text-dc-strong">{expiring}</p> : null}
-      {ledger.lots?.length ? (
-        <ul aria-label={t("Your credits by where they came from")} className="divide-y divide-input rounded-md border border-input bg-card">
-          {ledger.lots.map((lot, index) => {
-            const line = lotLine(lot, locale);
-            return (
-              <li key={index} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                <span className="text-dc-strong">{line.name}</span>
-                <span className="text-muted-foreground"><span className="font-medium text-dc-text tabular-nums">{line.credits}</span> · {line.when}</span>
-              </li>
-            );
-          })}
+      {!day ? <p className="px-1.5 pb-3 text-[13px] text-muted-foreground">{t("Today's free AI couldn't be read just now.")}</p> : (
+        <ul className="flex flex-col">
+          {rows.map(entry => (
+            <PoolRow key={entry.row.pool} ledger={ledger} entry={entry} faces={faces} open={open === entry.row.pool} onToggle={() => setOpened(open === entry.row.pool ? null : entry.row.pool)} />
+          ))}
         </ul>
-      ) : null}
-      {ledger.lots?.length ? <p className="text-xs text-muted-foreground">{t("Your free AI is always used first. After that, camelBot Plus credits go before bought and earned ones, because they end with the month.")}</p> : null}
-    </Way>
-  );
-}
-
-function Meter({ used, total, label }: { used: number; total: number; label: string }) {
-  const share = total > 0 ? Math.min(1, used / total) : 0;
-  return (
-    <div role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={total} aria-valuenow={used} className="h-2 w-full overflow-hidden rounded-full bg-dc-input">
-      <div className={cn("h-full rounded-full", share >= 1 ? "bg-dc-red-text" : share >= 0.8 ? "bg-[#eda100]" : "bg-brand")} style={{ width: `${share * 100}%` }} />
-    </div>
-  );
-}
-
-function Today({ ledger, now }: { ledger: CreditLedger; now: number }) {
-  const { t, locale } = useI18n();
-  const today = ledger.today;
-  const n = (value: number) => credits(value, locale);
-  return (
-    <Way icon={Bot} title={t("Free AI today")} tag={today ? t("Back {when}", { when: resetsIn(today.resetsAt, now, locale) }) : undefined}>
-      {!today ? <p>{t("Today's free AI couldn't be read just now.")}</p> : (
-        <>
-          <p className="text-muted-foreground">{t("camel-builder and each bot get their own free AI every day. It is always used before your credits, Plus included. It comes back at midnight UTC.")}</p>
-          <ul className="grid gap-3">
-            {today.pools.map(row => {
-              const name = poolName(ledger, row.pool);
-              const left = row.leftCredits > 0 ? t("{left} of {total} left", { left: n(row.leftCredits), total: n(row.freeCredits) }) : t("All {total} used", { total: n(row.freeCredits) });
-              return (
-                <li key={row.pool} className="grid gap-1.5">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-medium text-dc-strong">
-                      {row.pool === "builder" ? <Hammer aria-hidden className="size-3.5" /> : <Bot aria-hidden className="size-3.5" />}
-                      {name}
-                    </span>
-                    <span className="text-muted-foreground tabular-nums">
-                      {row.paidCredits > 0 ? t("{free} · {paid} from your credits", { free: left, paid: n(row.paidCredits) }) : left}
-                    </span>
-                  </div>
-                  <Meter used={row.usedCredits} total={row.freeCredits} label={t("{name}: {used} of {total} free credits used", { name, used: n(row.usedCredits), total: n(row.freeCredits) })} />
-                  {row.decide && row.decide.usedCredits > 0 ? (
-                    <span className="text-xs text-muted-foreground">{t("Decisions (ctx.decide) have their own {total}: {left} left", { total: n(row.decide.freeCredits), left: n(row.decide.leftCredits) })}</span>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        </>
       )}
-    </Way>
+    </Card>
   );
 }
 
-/** The resources' colors, in their fixed order (validated for color vision in light and dark: lib/credit-ledger RESOURCES). */
-const SERIES: Record<string, string> = {
-  agent: "var(--series-1)", ai: "var(--series-2)", images: "var(--series-3)", voice: "var(--series-4)", decide: "var(--series-5)", builder: "var(--series-6)", other: "var(--series-7)",
-};
+type TodayRow = NonNullable<CreditLedger["today"]>["pools"][number];
 
-function Spend({ ledger, range, onRange }: { ledger: CreditLedger; range: CreditRange; onRange(range: CreditRange): void }) {
+function PoolRow({ ledger, entry, faces, open, onToggle }: { ledger: CreditLedger; entry: { row: TodayRow; name: string; usage: Usage | null; used: number }; faces: { bots: readonly Bot[]; ledger: CreditLedger }; open: boolean; onToggle(): void }) {
   const { t, locale } = useI18n();
-  const [pool, setPool] = useState<string | null>(null);
-  const spend = ledger.spend;
-  const columns = spend ? spendColumns(spend, pool) : [];
-  const most = Math.max(1, ...columns.map(column => column.total));
-  const totals = spend ? spendTotals(spend) : [];
-  const shown = new Set(columns.flatMap(column => column.parts.map(part => part.resource)));
-  const [hover, setHover] = useState<number | null>(null);
-  const focused = hover === null ? null : columns[hover];
-  const n = (value: number) => credits(value, locale);
-  const part = (resource: Parameters<typeof resourceName>[0], value: number) => t("{resource} {credits}", { resource: resourceName(resource), credits: n(value) });
+  const id = useId();
+  const { row, name, usage, used } = entry;
+  const n = (value: number) => whole(value, locale);
+  const freeTotal = n(row.freeCredits);
+  const middle =
+    usage?.state === "credits" ? <>{t("0 of {free} left.", { free: freeTotal })} <span className="text-gold">{t("{paid} from your credits.", { paid: n(row.paidCredits) })}</span></>
+    : usage?.state === "out" ? <>{t("0 of {free} left.", { free: freeTotal })} <span className="text-dc-red-soft">{t("Out of credits.")}</span></>
+    : t("{left} of {free} left", { left: n(row.leftCredits), free: freeTotal });
+  const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <Way icon={ChartColumn} title={t("What used them")} tag={range === "day" ? t("Last 24 hours") : t("Last 7 days")}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Segmented value={range} onChange={onRange} options={[["day", t("Day")], ["week", t("Week")]]} label={t("Window")} />
-        {/* The browser's own list (best on phones), with Discord's chevron instead of the browser's arrow. */}
-        <span className="relative inline-flex min-w-0 max-w-full">
-          <select aria-label={t("Which bot")} value={pool ?? ""} onChange={event => setPool(event.target.value || null)} className="h-8 min-w-0 max-w-full appearance-none rounded-md border border-input bg-dc-field pr-8 pl-2.5 text-[13px] text-dc-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-            <option value="">{t("All bots and camel-builder")}</option>
-            {ledger.pools.map(entry => <option key={entry.id} value={entry.id}>{poolName(ledger, entry.id)}</option>)}
-          </select>
-          <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+    <li className={cn(open && "my-0.5 rounded-lg border border-input bg-popover pb-3.5")}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={onToggle}
+        className="flex min-h-[52px] w-full items-center gap-3 rounded-lg px-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-md:py-1.5"
+      >
+        <Chevron aria-hidden className="size-4 flex-none text-muted-foreground" />
+        <UsageRing usage={usage} avatar={26} gap={1.5} thickness={2.5} reserve>
+          <Face pool={row.pool} size={26} faces={faces} />
+        </UsageRing>
+        <span className="flex min-w-0 flex-1 items-center gap-3 max-md:flex-col max-md:items-start max-md:gap-0">
+          <span className="w-[140px] truncate text-sm font-medium text-dc-strong max-md:w-full">{name}</span>
+          <span className="min-w-0 flex-1 text-[13px] text-dc-subtle tabular-nums">{middle}</span>
         </span>
-      </div>
-      {!spend ? <p>{t("Your spend couldn't be read just now.")}</p> : !columns.some(column => column.total > 0) ? <p className="text-muted-foreground">{t("Nothing used AI in this window.")}</p> : (
-        <div className="viz-root grid gap-2">
-          <div className="relative">
-            {/* One column per hour (or day), stacked by resource in their fixed order; hover says what each held. */}
-            <div className="flex h-36 items-end gap-[2px] border-b border-input" onMouseLeave={() => setHover(null)}>
-              {columns.map((column, index) => (
-                <div
-                  key={column.at}
-                  className="flex h-full min-w-0 flex-1 flex-col justify-end"
-                  onMouseEnter={() => setHover(index)}
-                  onFocus={() => setHover(index)}
-                  tabIndex={column.total > 0 ? 0 : -1}
-                  aria-label={t("{when}: {credits} credits ({parts})", { when: columnLabel(column.at, range, locale), credits: n(column.total), parts: column.parts.map(entry => part(entry.resource, entry.credits)).join(", ") })}
-                >
-                  <div className={cn("flex flex-col-reverse gap-[2px] overflow-hidden rounded-t-[4px]", hover === index && "opacity-80")} style={{ height: `${(column.total / most) * 100}%` }}>
-                    {column.parts.map(entry => <div key={entry.resource} style={{ flexGrow: entry.credits, background: SERIES[entry.resource] }} />)}
-                  </div>
-                </div>
-              ))}
-            </div>
-            {focused && focused.total > 0 ? (
-              <div role="status" className={cn("pointer-events-none absolute top-0 grid gap-0.5 rounded-md border border-input bg-card px-2.5 py-1.5 text-xs shadow-md", hover! < columns.length / 2 ? "right-0" : "left-0")}>
-                <span className="font-medium text-dc-strong">{t("{when} · {credits} credits", { when: range === "day" ? dateTime(focused.at, locale) : shortDate(focused.at, locale), credits: n(focused.total) })}</span>
-                {focused.parts.map(entry => (
-                  <span key={entry.resource} className="flex items-center gap-1.5 text-dc-text">
-                    <span aria-hidden className="size-2 rounded-[2px]" style={{ background: SERIES[entry.resource] }} />{t("{resource}: {credits}", { resource: resourceName(entry.resource), credits: n(entry.credits) })}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-            <div className="flex justify-between pt-1 text-[11px] text-muted-foreground">
-              <span>{columnLabel(columns[0]!.at, range, locale)}</span>
-              <span>{columnLabel(columns.at(-1)!.at, range, locale)}</span>
-            </div>
-          </div>
-          <ul aria-label={t("Legend")} className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-dc-text">
-            {RESOURCES.filter(resource => shown.has(resource)).map(resource => (
-              <li key={resource} className="flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-[2px]" style={{ background: SERIES[resource] }} />{resourceName(resource)}</li>
+        <span className="flex-none text-right text-[13px] text-dc-subtle tabular-nums">{used > 0 ? t("{n} used", { n: n(used) }) : ""}</span>
+      </button>
+      {open ? <PoolDetail id={id} ledger={ledger} row={row} usage={usage} used={used} /> : <div id={id} hidden />}
+    </li>
+  );
+}
+
+/** An open row: what its pool used today by kind, how much was free and how much came from the credits, and the pace. */
+function PoolDetail({ id, ledger, row, usage, used }: { id: string; ledger: CreditLedger; row: TodayRow; usage: Usage | null; used: number }) {
+  const { t, locale } = useI18n();
+  const n = (value: number) => whole(value, locale);
+  const kinds = todaysKinds(ledger, row.pool);
+  const most = Math.max(1, ...kinds.map(kind => kind.credits));
+  const sum = row.paidCredits > 0
+    ? t("{total} in all. The first {free} were free. Then {paid} came from your credits.", { total: n(used), free: n(row.freeCredits), paid: n(row.paidCredits) })
+    : t("{total} in all.", { total: n(used) });
+  const pace = usage?.state !== "credits" || usage.lasts === null ? null
+    : usage.lasts || !usage.runsOutIn ? t("At today's pace, your credits should last until the reset.")
+    : t("At today's pace, your credits run out in about {time}.", { time: usage.runsOutIn });
+  return (
+    <div id={id} className="flex flex-col gap-[9px] pr-5 pl-[66px] max-md:pr-3 max-md:pl-9">
+      {kinds.length ? (
+        <>
+          <span className="text-xs text-muted-foreground">{t("Used today")}</span>
+          <ul className="flex flex-col gap-[9px]">
+            {kinds.map(kind => (
+              <li key={kind.resource} className="flex items-center gap-2.5 text-[13px]">
+                <span className="w-[100px] flex-none truncate text-dc-text">{resourceName(kind.resource)}</span>
+                <span aria-hidden className="h-1.5 flex-1 overflow-hidden rounded-full bg-input">
+                  <span className="block h-full rounded-full bg-muted-foreground" style={{ width: `${(kind.credits / most) * 100}%` }} />
+                </span>
+                <span className="w-10 flex-none text-right font-semibold text-dc-strong tabular-nums">{decimal(kind.credits, locale)}</span>
+              </li>
             ))}
           </ul>
-          <table className="w-full table-fixed text-left text-[13px]">
-            <caption className="sr-only">{t("Credits used by each bot and resource in this window")}</caption>
-            <thead className="text-xs text-muted-foreground"><tr><th className="w-[30%] py-1 font-medium">{t("Bot")}</th><th className="py-1 font-medium">{t("Used on")}</th><th className="w-[18%] py-1 text-right font-medium">{t("Credits")}</th></tr></thead>
-            <tbody className="divide-y divide-input">
-              {totals.filter(row => !pool || row.pool === pool).map(row => (
-                <tr key={row.pool}>
-                  <td className="py-1.5 pr-2 align-top break-words text-dc-strong">{poolName(ledger, row.pool)}</td>
-                  <td className="py-1.5 pr-2 break-words text-muted-foreground">{row.parts.map(entry => part(entry.resource, entry.credits)).join(" · ")}</td>
-                  <td className="py-1.5 text-right align-top font-medium text-dc-text tabular-nums">{n(row.total)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {spend.truncated ? <p className="text-xs text-muted-foreground">{t("This window had more AI calls than one page reads: the oldest of them aren't counted here.")}</p> : null}
-        </div>
-      )}
-    </Way>
+        </>
+      ) : null}
+      <p className="pt-0.5 text-xs leading-[17px] text-dc-subtle">{pace ? `${sum} ${pace}` : sum}</p>
+      {row.decide && row.decide.usedCredits > 0 ? (
+        <p className="text-xs leading-[17px] text-muted-foreground">{t("Decisions (ctx.decide) get their own {total} credits of free AI a day. {left} left.", { total: decimal(Math.round(row.decide.freeCredits), locale), left: decimal(Math.round(row.decide.leftCredits), locale) })}</p>
+      ) : null}
+    </div>
   );
 }
 
-function Segmented<V extends string>({ value, onChange, options, label }: { value: V; onChange(value: V): void; options: Array<[V, string]>; label: string }) {
+function LastSevenDays({ ledger, faces, now }: { ledger: CreditLedger; faces: { bots: readonly Bot[]; ledger: CreditLedger }; now: number }) {
+  const { t, locale } = useI18n();
+  const id = useId();
+  const rows = lastSevenDays(ledger, now);
+  if (!rows.length) return null;
+  const most = Math.max(1, ...rows.map(row => row.total));
+  const n = (value: number) => whole(value, locale);
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-md border border-input bg-dc-input p-0.5">
-      {options.map(([option, name]) => (
-        <button key={option} type="button" role="radio" aria-checked={value === option} onClick={() => onChange(option)}
-          className={cn("rounded px-2.5 py-1 text-xs font-medium", value === option ? "bg-card text-dc-strong shadow-sm" : "text-muted-foreground hover:text-dc-text")}>
-          {name}
-        </button>
-      ))}
-    </div>
+    <Card labelId={id} className="px-5 py-[18px] max-md:px-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <Label id={id}>{t("Last 7 days")}</Label>
+        <ul aria-label={t("Legend")} className="flex gap-3.5 text-xs text-dc-subtle">
+          <li className="flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-[3px] bg-brand" />{t("Free")}</li>
+          <li className="flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-[3px] bg-gold" />{t("From your credits")}</li>
+        </ul>
+      </div>
+      <ul className="flex flex-col gap-2">
+        {rows.map(row => (
+          <li key={row.pool} className="grid min-h-[30px] grid-cols-[22px_120px_minmax(0,1fr)_150px] items-center gap-x-3 text-sm max-md:grid-cols-[22px_minmax(0,1fr)_auto] max-md:gap-y-1">
+            <Face pool={row.pool} size={22} faces={faces} />
+            <span className="truncate text-dc-text">{poolName(ledger, row.pool)}</span>
+            <span aria-hidden className="flex h-2 gap-0.5 max-md:col-span-3 max-md:row-start-2">
+              {row.free > 0 ? <span className="min-w-1 rounded-full bg-brand" style={{ width: `${(row.free / most) * 100}%` }} /> : null}
+              {row.paid > 0 ? <span className="min-w-1 rounded-full bg-gold" style={{ width: `${(row.paid / most) * 100}%` }} /> : null}
+            </span>
+            <span className="flex flex-col text-right tabular-nums">
+              <span className="font-semibold text-dc-strong">{n(row.total)}</span>
+              {row.paid > 0 ? <span className="text-xs text-gold">{t("{paid} from your credits", { paid: n(row.paid) })}</span> : null}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 
 function HistoryList({ ledger, older, onOlder }: { ledger: CreditLedger; older: number[]; onOlder(next: number): void }) {
   const { t } = useI18n();
+  const id = useId();
   return (
-    <Way icon={History} title={t("History")}>
-      {ledger.history.rows.length ? <HistoryRows rows={ledger.history.rows} /> : <p className="text-muted-foreground">{t("Nothing yet: purchases, your plan's months, rewards and what you spend credits on show here.")}</p>}
+    <Card labelId={id} className="px-5 pt-4 pb-2 max-md:px-4">
+      <Label id={id} className="mb-1.5">{t("History")}</Label>
+      {ledger.history.rows.length ? <HistoryRows rows={ledger.history.rows} /> : <p className="pb-2.5 text-[13px] text-muted-foreground">{t("Nothing yet. Purchases, your plan's months, rewards and what you spend credits on show here.")}</p>}
       {older.map(before => <OlderPage key={before} before={before} />)}
-      {ledger.history.next && !older.length ? <Button variant="grey" className="justify-self-start" onClick={() => onOlder(ledger.history.next!)}>{t("Show older")}</Button> : null}
-    </Way>
+      {ledger.history.next && !older.length ? <Button variant="grey" size="sm" className="my-2 justify-self-start self-start" onClick={() => onOlder(ledger.history.next!)}>{t("Show older")}</Button> : null}
+    </Card>
   );
 }
 
 function OlderPage({ before }: { before: number }) {
   const { t } = useI18n();
   const page = useCredits("day", before);
-  if (!page.data) return <p className="text-muted-foreground" aria-busy="true">{t("Loading…")}</p>;
+  if (!page.data) return <p className="py-2 text-[13px] text-muted-foreground" aria-busy="true">{t("Loading…")}</p>;
   return <HistoryRows rows={page.data.history.rows} />;
 }
 
-/** Each entry: its kind in the person's language, then its own words (camelRun's description or our reference) as they are. */
+/** Each entry: its day, its kind in the person's language and then its own words (data, as they are), and the amount. */
 function HistoryRows({ rows }: { rows: CreditLedger["history"]["rows"] }): ReactNode {
   const { locale } = useI18n();
   return (
-    <ul className="divide-y divide-input">
+    <ul className="flex flex-col">
       {rows.map(row => (
-        <li key={row.id} className="flex items-start justify-between gap-3 py-2">
-          <span className="grid min-w-0">
-            <span className="break-words text-dc-strong">{historyName(row.kind)}{row.label ? <span className="font-normal text-muted-foreground"> · {row.label}</span> : null}</span>
-            <span className="text-xs text-muted-foreground">{dateTime(row.at, locale)}</span>
-          </span>
-          <span className={cn("font-medium whitespace-nowrap tabular-nums", row.kind === "writeoff" ? "text-muted-foreground" : row.credits > 0 ? "text-dc-green-text" : "text-dc-text")}>
-            {row.kind === "writeoff" ? credits(row.credits, locale) : signedCredits(row.credits, locale)}
+        <li key={row.id} className="flex min-h-11 items-center gap-4 border-t border-border py-2 text-sm first:border-t-0">
+          <span className="w-[46px] flex-none text-[13px] whitespace-nowrap text-muted-foreground">{shortDate(row.at, locale)}</span>
+          <span className="min-w-0 flex-1 break-words text-dc-text">{historyName(row.kind)}{row.label ? <span className="text-muted-foreground"> · {row.label}</span> : null}</span>
+          <span className={cn("flex-none font-semibold whitespace-nowrap tabular-nums", row.kind === "writeoff" ? "text-muted-foreground" : row.credits > 0 ? "text-success" : "text-dc-text")}>
+            {row.kind === "writeoff" ? decimal(row.credits, locale) : signedCredits(row.credits, locale)}
           </span>
         </li>
       ))}

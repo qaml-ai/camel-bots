@@ -59,6 +59,9 @@
   --dc-window-border: var(--border);
   --dc-mention-text: var(--brand);
   --dc-green-text: var(--success);
+  --dc-tile: var(--muted);
+  --dc-subtle: var(--muted-foreground);
+  --dc-red-soft: var(--destructive);
 }
 
 .dark {
@@ -160,6 +163,26 @@
   --dc-window-border: #2c2d33;
   --dc-mention-text: #c9cdfb;
   --dc-green-text: #57d38c;
+  /* A tile on a menu (the account menu's usage tiles), and the softer grey of words on it. */
+  --dc-tile: #232428;
+  --dc-subtle: #b5bac1;
+  /* Red words on a dark surface (out of credits). */
+  --dc-red-soft: #fa777c;
+}
+
+/*
+ * Your credits (lib/usage.ts): gold means the credits you hold, and nothing else (never a warning). The ring around a
+ * pool on them, the coin, the balance; dim behind what isn't filled, soft under the menu's card. The balance's lots:
+ * camelBot Plus light, bought and earned deep.
+ */
+:root {
+  --gold: #f0b232;
+  --gold-dim: rgb(240 178 50 / 22%);
+  --gold-soft: rgb(240 178 50 / 7%);
+  --gold-line: rgb(240 178 50 / 35%);
+  --gold-plan: #f7d070;
+  --gold-kept: #b87d14;
+  --gold-other: #dc9a28;
 }
 
 /*
@@ -245,6 +268,16 @@
   --color-dc-window-border: var(--dc-window-border);
   --color-dc-mention-text: var(--dc-mention-text);
   --color-dc-green-text: var(--dc-green-text);
+  --color-dc-tile: var(--dc-tile);
+  --color-dc-subtle: var(--dc-subtle);
+  --color-dc-red-soft: var(--dc-red-soft);
+  --color-gold: var(--gold);
+  --color-gold-dim: var(--gold-dim);
+  --color-gold-soft: var(--gold-soft);
+  --color-gold-line: var(--gold-line);
+  --color-gold-plan: var(--gold-plan);
+  --color-gold-kept: var(--gold-kept);
+  --color-gold-other: var(--gold-other);
 }
 
 @layer base {
@@ -288,27 +321,4 @@
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
-}
-
-/*
- * The Credits page's spend chart (pages/credits.tsx): one color per resource, in a fixed order, validated for color
- * vision against the card in each mode (the dataviz palette's first seven categorical slots).
- */
-.viz-root {
-  --series-1: #2a78d6;
-  --series-2: #eb6834;
-  --series-3: #1baf7a;
-  --series-4: #eda100;
-  --series-5: #e87ba4;
-  --series-6: #008300;
-  --series-7: #6250d6;
-}
-.dark .viz-root {
-  --series-1: #3987e5;
-  --series-2: #d95926;
-  --series-3: #199e70;
-  --series-4: #c98500;
-  --series-5: #d55181;
-  --series-6: #008300;
-  --series-7: #9085e9;
 }

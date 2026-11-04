@@ -27,6 +27,8 @@ export const keys = {
   app: (id: string) => ["apps", id] as const,
   appGuilds: (id: string) => ["apps", id, "guilds"] as const,
   builderBudget: ["builder", "budget"] as const,
+  /** Today's usage (GET /api/credits/today), per person: every key starting with it. */
+  creditsToday: ["credits-today"] as const,
   previewSchedules: (id: string) => ["bots", id, "preview", "schedules"] as const,
   previewServer: (id: string) => ["bots", id, "preview", "server"] as const,
 };
@@ -127,7 +129,7 @@ export { errorText };
 export function useUpdateMe() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (patch: { preferredLocale?: import("@/i18n").Locale; notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean }) => api.updateMe(patch),
+    mutationFn: (patch: { preferredLocale?: import("@/i18n").Locale; notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean; notifyCreditsLow?: boolean }) => api.updateMe(patch),
     onSuccess: (me) => client.setQueryData(keys.me, me),
   });
 }
@@ -233,10 +235,28 @@ export function useCredits(range: import("./types").CreditRange, before?: number
   return useQuery({ queryKey: ["credits", me.data?.id, range, before ?? null], queryFn: () => api.credits({ range, ...(before ? { before } : {}) }), enabled: !!me.data, staleTime: 15_000 });
 }
 
+/**
+ * Today's free AI per pool and the shared balance (GET /api/credits/today), for the rail, the account menu, the chat's
+ * bars and a bot's page: one light read shared by all of them. Fresh for 30 seconds, read again each minute while the
+ * page is in front and when the tab comes back. `enabled`: while paid credits are on (/api/me's `credits`).
+ */
+export function useCreditsToday(enabled = true) {
+  const me = useMe();
+  return useQuery({
+    queryKey: [...keys.creditsToday, me.data?.id],
+    queryFn: () => api.creditsToday(),
+    enabled: !!me.data && enabled,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+  });
+}
+
 export function useRedeemCode() {
   const client = useQueryClient();
   return useMutation({ mutationFn: (code: string) => api.redeemCode(code), onSuccess: async () => {
-    await Promise.all([client.invalidateQueries({ queryKey: keys.me }), client.invalidateQueries({ queryKey: ["rewards"] }), client.invalidateQueries({ queryKey: ["referrals"] }), client.invalidateQueries({ queryKey: ["creator"] })]);
+    await Promise.all([client.invalidateQueries({ queryKey: keys.me }), client.invalidateQueries({ queryKey: keys.creditsToday }), client.invalidateQueries({ queryKey: ["rewards"] }), client.invalidateQueries({ queryKey: ["referrals"] }), client.invalidateQueries({ queryKey: ["creator"] })]);
   } });
 }
 
