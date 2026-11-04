@@ -64,7 +64,7 @@ test("Versions: a label beside a version's number, unique per bot, changed or ta
   // Only digits would read as a version's number.
   await input.fill("2");
   await expect(form.getByRole("alert")).toContainText("isn't only digits");
-  await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+  await expect(form.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await input.fill("2.0");
   await page.keyboard.press("Enter");
   await expect(form).toHaveCount(0);
@@ -73,7 +73,7 @@ test("Versions: a label beside a version's number, unique per bot, changed or ta
   await rows.nth(1).getByRole("button", { name: "Add label" }).click();
   const second = page.getByRole("form", { name: "Label version 2" });
   await second.getByRole("textbox", { name: "Label" }).fill("2.0");
-  await second.getByRole("button", { name: "Save" }).click();
+  await second.getByRole("button", { name: "Save", exact: true }).click();
   await expect(second.getByRole("alert")).toContainText("Version 3 of this bot is labelled 2.0 already");
   await second.getByRole("button", { name: "Cancel" }).click();
 
@@ -298,23 +298,24 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
   await expect(panel).not.toContainText("upload it under Look in Discord");
   await expect(panel.getByRole("button", { name: /^More for/ })).toHaveCount(0);
 
+  // Match the name form exactly: Configuration has its own Save settings button.
   // Name: Save only once it changed; the rules only when one is broken.
   const name = panel.getByLabel("Name", { exact: true });
-  await expect(panel.getByRole("button", { name: "Save" })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
   await name.fill("quizzy");
   await expect(panel.getByRole("alert")).toHaveText("You already have a bot called quizzy.");
-  await expect(panel.getByRole("button", { name: "Save" })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await name.fill("Help");
   await expect(panel.getByRole("alert")).toHaveText("help is one of Camel's own words. Pick another name.");
   // A popular bot's name: Discord's rules don't allow it. Save is off, and the command keeps the name it has.
   await name.fill("MEE6");
   await expect(panel.getByRole("alert")).toHaveText("mee6 is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.");
-  await expect(panel.getByRole("button", { name: "Save" })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await expect(panel).toContainText("Used in its commands (/mochi roll) and here in Camel.");
   await name.fill("Mochi Two");
   await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(panel).toContainText("Used in its commands (/mochi-two roll) and here in Camel.");
-  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Renamed to mochi-two")).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "mochi-two" })).toBeVisible();
 
@@ -393,11 +394,11 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await look.getByLabel("Name people see in its servers").fill("Camel");
   await look.getByLabel("About me").fill("Rolls dice for the table.");
   await expect(look.getByRole("alert")).toHaveText("Camel is a name Camel uses for itself. Pick another.");
-  await expect(look.getByRole("button", { name: "Save" })).toBeDisabled();
+  await expect(look.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await look.getByLabel("Name people see in its servers").fill("Dank Memer");
   await expect(look.getByRole("alert")).toHaveText("Dank Memer is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.");
   await expect(look.getByLabel("Name people see in its servers")).toHaveAttribute("aria-invalid", "true");
-  await expect(look.getByRole("button", { name: "Save" })).toBeDisabled();
+  await expect(look.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await expect(look.getByLabel("Preview")).not.toContainText("Dank Memer");
   // Refused: no look made.
   expect(await page.evaluate(async () => (await (window as unknown as MockWindow).api.serverProfile("bot_mochi")).profile)).toBeNull();
@@ -411,7 +412,7 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // The preview follows the About me as it's typed, before Save, with the line under it.
   await expect(look.getByLabel("Preview")).toContainText(/Rolls dice for the table\.\s+Made with camelAI/);
   await expect(look.getByRole("alert")).toHaveCount(0);
-  await look.getByRole("button", { name: "Save" }).click();
+  await look.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("mochi's look is saved")).toBeVisible();
   await expect(look.getByLabel("Preview")).toContainText("Mochi the Dice Goblin");
   await expect(look.getByLabel("Preview")).toContainText("Rolls dice for the table.");
@@ -426,7 +427,7 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // A look made here takes its picture from above (its emoji, drawn on its colour).
   await expect.poll(lookPicture).toMatch(/^data:image\/png;base64,/);
   await expect(look.getByLabel("Preview").locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
-  await expect(look.getByRole("button", { name: "Save" })).toHaveCount(0);
+  await expect(look.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
   // Saved: what people see, except where another bot's look shows.
   await expect(look).toContainText(
     "In its servers, people see Mochi the Dice Goblin instead of camelBot. DMs and Discord's add screen always show camelBot. Dice Goblins shows goblin-gm's look instead. If you want to show your custom look, use your own app.",
@@ -576,16 +577,16 @@ test("Settings on its own app: the ⋯ menu, Message Content, a name and picture
   // Not a popular bot's name: said before anything is sent, with Save off.
   await name.fill("Dyno");
   await expect(panel.getByRole("alert")).toHaveText("Dyno is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.");
-  await expect(panel.getByRole("button", { name: "Save" })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await name.fill("Juniper Two");
-  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Renamed to Juniper Two, in Discord too")).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "juniper-two" })).toBeVisible();
   await name.fill("Juniper Three");
-  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Renamed to Juniper Three, in Discord too")).toBeVisible();
   await name.fill("Juniper Four");
-  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
   await expect(panel.getByRole("alert")).toContainText(/Try again in \d+ minutes?/);
 
   // A picture, uploaded to Discord.
@@ -900,7 +901,7 @@ test("Switch app with a look: it's kept on its own app, and used again back on C
   // A look: a name, with its picture from above.
   const look = panel.getByRole("region", { name: "Look in Discord" });
   await look.getByLabel("Name people see in its servers").fill("Mochi the Dice Goblin");
-  await look.getByRole("button", { name: "Save" }).click();
+  await look.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("mochi's look is saved")).toBeVisible();
   await panel.getByRole("button", { name: "Change" }).click();
   let dialog = picker(page, "mochi");

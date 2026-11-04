@@ -9,7 +9,7 @@ test("Settings → Safety limits: raise the moderation rate and the channels sto
   await panel.getByRole("button", { name: "Safety limits" }).click();
   const rate = panel.getByRole("combobox", { name: "Moderation and role actions a minute" });
   await expect(rate).toHaveText("120 (default)");
-  await expect(panel.getByRole("button", { name: "Save" })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
 
   // On the camel app, up to 300.
   await rate.click();
@@ -18,7 +18,7 @@ test("Settings → Safety limits: raise the moderation rate and the channels sto
   await panel.getByRole("combobox", { name: "channels deleted in 10 minutes" }).click();
   await page.getByRole("option", { name: "25" }).click();
   await panel.getByRole("switch", { name: "Wait instead of failing" }).click();
-  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
 
   // The warning: what it risks, that Discord's limits still apply, this bot only, recorded.
   const dialog = page.getByRole("alertdialog", { name: "Raise mochi's safety limits?" });
@@ -29,7 +29,7 @@ test("Settings → Safety limits: raise the moderation rate and the channels sto
   // Cancel saves nothing.
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(panel.getByText(/^Raised /)).toHaveCount(0);
-  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Raise limits" }).click();
   await expect(page.getByText("mochi's safety limits are raised")).toBeVisible();
   await expect(panel.getByText(/^Raised .* by you: 300 moderation and role actions a minute \(failing past it\), 25 channels deleted in 10 minutes\.$/)).toBeVisible();
