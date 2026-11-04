@@ -208,19 +208,22 @@ test("owner approvals are shown only in the requesting member's private builder"
   const answered=(await (await mcp(await camelRun.runtime.request(tools,{jsonrpc:"2.0",id:1,method:"tools/call",params:{...params,inputResponses:{input_1:{action:"accept"}}}},asAna))).json()).result;
   assert.equal(answered.isError,undefined,JSON.stringify(answered));assert.equal(approval.state,"answered");
   assert.equal((approval.answer?.by.from as {id:string}).id,USERS.ana.id);
+  const decline=camelRun.ask(sharedOwner,{requestId:"decline-approval",kind:"approval",message:"Delete the bot",detail:{tool:"delete_bot",arguments:{bot:sharedBot}},audience:[USERS.ana.id]});
+  const declined=(await (await mcp(await camelRun.runtime.request(tools,{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"answer_bot_input",arguments:{bot:sharedBot,input:decline.id},inputResponses:{input_1:{action:"decline"}}}},asAna))).json()).result;
+  assert.equal(declined.isError,undefined,JSON.stringify(declined));assert.equal(decline.state,"declined");
   const denied=camelRun.ask(sharedOwner,{requestId:"member-denied",kind:"approval",message:"Release code",detail:{tool:"publish_bot",arguments:{bot:sharedBot}},audience:[USERS.bo.id]});
   assert.deepEqual((await tool("pending_bot_inputs",{bot:sharedBot},asBo)).value.inputs,[]);assert.equal(denied.state,"declined");
 });
 
 test("only selected files cross between a private builder and the bot's implementation",async()=>{
-  const front=camelRun.volumes.get(camelRun.agent(asAna.agent)!.mounts.find(m=>m.path==="/workspace")!.volumeId)!;
+  const front=camelRun.workspace(asAna.agent).volume;
   front.files.set("/selected.txt",{content:Buffer.from("selected attachment"),version:++front.seq});
   front.files.set("/private.txt",{content:Buffer.from("private conversation notes"),version:++front.seq});
   const handed=await tool("work_on_bot",{bot:sharedBot,task:"Use the selected attachment",files:["/workspace/selected.txt"]},asAna,"selected-files");
   assert.equal(handed.error,false,handed.value);
   const started=await tool("implement_bot",{task:"Use the selected attachment"},teamIdentity("ana"),"selected-file-output");
   assert.equal(started.error,false,started.value);implementation=started.result._meta["camelrun/spawn"].agent;
-  const child=camelRun.volumes.get(camelRun.agent(implementation)!.mounts.find(m=>m.path==="/workspace")!.volumeId)!;
+  const child=camelRun.workspace(implementation).volume;
   assert.ok([...child.files.values()].some(f=>f.content.toString()==="selected attachment"));
   assert.equal([...child.files.values()].some(f=>f.content.toString()==="private conversation notes"),false);
   child.files.set("/report.txt",{content:Buffer.from("selected result"),version:++child.seq});

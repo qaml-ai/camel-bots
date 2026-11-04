@@ -7,3 +7,5 @@ create table bot_owner_input_routes (
 );
 create index bot_owner_input_routes_requester on bot_owner_input_routes(bot,requester);
 alter table bot_workers add column implementation_requester text references users(id) on delete set null;
+
+alter table bot_authoring_requests add column files jsonb not null default '[]'::jsonb;

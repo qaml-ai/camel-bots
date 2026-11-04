@@ -1922,11 +1922,11 @@ export class Builder {
    */
   async secretAdded(owner: string, bot: string, name: string): Promise<boolean> {
     const { rows: [row] } = await this.config.db.query("select agent from builder_agents where owner = $1", [owner]);
-    if (!row) return false;
     const page = secretPageUrl(this.config.publicUrl, bot, name);
-    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && entry.detail?.url === page);
+    const pending = [...(row ? await this.pendingInputs(row.agent) : []), ...await this.pendingBotInputs(owner,bot)];
+    const input = pending.find(entry => entry.kind === "url" && entry.detail?.url === page);
     if (!input) return false;
-    await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
+    await this.answerInput(input.agent, input.id, { action: "accept" }, { id: owner });
     return true;
   }
 
@@ -2396,14 +2396,15 @@ export class Builder {
     return withBotOwnerLock(this.config.db,found.id,async()=>{
     const principal = await requireBotAccess(this.config.db,caller.owner,found.id,"spend");
     const worker = await this.ensureBotOwnerLocked(found.id);
-    const files:string[]=[];
-    if(args.files?.length) {
+    const key = `${caller.agent}:${context.idempotencyKey}`;
+    const previous=(await this.config.db.query("select files from bot_authoring_requests where id=$1 and bot=$2",[key,found.id])).rows[0];
+    const files:string[]=previous?.files ?? [];
+    if(!previous && args.files?.length) {
       const implementation=await this.workers.implementer(found.id,principal.subject,await this.drafts.volume(found.id));
       for(const file of args.files) files.push(await this.copyWorkspaceFile(caller.agent,implementation,file));
     }
-    const key = `${caller.agent}:${context.idempotencyKey}`;
-    await this.config.db.query(`insert into bot_authoring_requests(id,bot,requester,parent_agent,billing_subject,task)
-      values($1,$2,$3,$4,$5,$6) on conflict(id) do nothing`,[key,found.id,caller.owner,caller.agent,principal.subject,task]);
+    await this.config.db.query(`insert into bot_authoring_requests(id,bot,requester,parent_agent,billing_subject,task,files)
+      values($1,$2,$3,$4,$5,$6,$7::jsonb) on conflict(id) do nothing`,[key,found.id,caller.owner,caller.agent,principal.subject,task,JSON.stringify(files)]);
     const busy = await this.workers.busy(worker);
     await this.config.db.query("update bot_workers set requester=case when $4 then requester else $2 end,call_key=$3,started_at=now() where bot=$1",[found.id,caller.owner,key,busy]);
     return spawnAgent({ agent: worker, task: `Your bot: ${found.name} (pass bot: "${found.id}").\n\n${task}${files.length?`\n\nSelected files in your implementation agent's workspace: ${JSON.stringify(files)}`:""}`, name: workerName(found.name), output: WORKER_OUTPUT });
