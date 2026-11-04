@@ -42,7 +42,7 @@ export class TeamCredits implements TeamCreditRoutes {
     // Repeatable audit key: retrying after a lost response posts no duplicate audit entry.
     await this.teams.db.query(`insert into team_audit(id,team_id,bot,actor,action,detail)
       select $4,$1,null,$2,'credits.transferred',$3::jsonb where not exists
-      (select 1 from team_audit where team_id=$1 and actor=$2 and action='credits.transferred' and detail->>'key'=$4)`,
+      (select 1 from team_audit where team_id=$1 and actor=$2 and action='credits.transferred' and detail->>'key'=$4) on conflict(id) do nothing`,
       [id, user, JSON.stringify({ key, credits: input.credits }), key]);
     return this.get(user, id);
   }

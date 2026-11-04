@@ -1183,7 +1183,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/files", async (_request, params, context) => json(await bots.files((await owned(context, params)).bot)));
   route("GET", "/api/bots/:id/files/*path", async (_request, params, context) => ok(S.FileContent, await bots.readFile((await owned(context, params)).bot, params.path)));
 
-  route("POST", "/api/bots/:id/check", async (_request, params, context) => ok(S.CheckResult, await bots.check((await owned(context, params)).bot)));
+  route("POST", "/api/bots/:id/check", async (_request, params, context) => ok(S.CheckResult, await builder().ownerCommand(signedIn(context).user.id, (await owned(context, params)).bot, "check")));
   route("POST", "/api/bots/:id/preview", async (request, params, context) => {
     const { session, bot } = await owned(context, params);
     const { clientId, ...input } = await body(request, S.PreviewRequest);
@@ -1225,7 +1225,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     ok(S.PreviewQueryResult, await bots.previewData(signedIn(context).user.id, params.id, (await body(request, S.PreviewQuery)).sql)));
   route("GET", "/api/bots/:id/preview/schedules", async (_request, params, context) => ok(S.PreviewSchedule.array(), await bots.previewSchedules(signedIn(context).user.id, params.id)));
   route("DELETE", "/api/bots/:id/preview", async (_request, params, context) => {
-    await bots.resetPreview(signedIn(context).user.id, params.id);
+    await builder().ownerCommand(signedIn(context).user.id, params.id, "reset-preview");
     return new Response(null, { status: 204 });
   });
   // Which server the test channel copies (docs/test-server-copy.md), and the servers the person could pick: those they
@@ -1267,7 +1267,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/bots/:id/release", async (request, params, context) => {
     const { session, bot } = await owned(context, params);
     const { version, label } = await body(request, S.Release);
-    return ok(S.Version, await bots.release(bot, version, session.user.id, undefined, label));
+    return ok(S.Version, await builder().ownerCommand(session.user.id, bot, "release", { version, label }));
   });
   route("PATCH", "/api/bots/:id/versions/:version", async (request, params, context) =>
     ok(S.Version, await bots.labelVersion((await owned(context, params)).bot, versionOf(params), (await body(request, S.VersionLabel)).label)));
@@ -1281,7 +1281,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   route("POST", "/api/bots/:id/versions/:version/rollback", async (_request, params, context) => {
     const { session, bot } = await owned(context, params);
-    return ok(S.Version, await bots.rollback(bot, versionOf(params), session.user.id));
+    return ok(S.Version, await builder().ownerCommand(session.user.id, bot, "rollback", { version: versionOf(params) }));
   });
 
   route("GET", "/api/bots/:id/install", async (request, params, context) => {
