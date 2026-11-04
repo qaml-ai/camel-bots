@@ -663,7 +663,7 @@ export class Builder {
     const viewing = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
     const lead = await this.lead(auth.userId, masked.text, typeof viewing === "string" ? viewing : undefined);
     const own = ownWords(masked.text);
-    const theirs = typeof viewing === "string" && !!(await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount;
+    const theirs = typeof viewing === "string" && !!(await this.config.db.query(`select 1 from app_bots b where b.bot = $1 and ${botVisibleSql("b","$2")}`, [viewing, auth.userId])).rowCount;
     // Files the person attached (uploaded first: POST /api/builder/files) follow their words, as a block naming them.
     const attached = data && typeof data === "object" ? await this.attachedFiles(auth.userId, await this.ensureAgent(auth.userId), (data as { files?: unknown }).files) : "";
     const words = attached ? [own, attached].filter(Boolean).join("\n\n") : own;
@@ -2174,8 +2174,8 @@ export class Builder {
   async changeBotOwner(bot: string): Promise<void> { await this.workers.drain(bot); await this.ensureBotOwner(bot); }
 
   /** Queue an authenticated HTTP operation at the owner, then its single implementation child. */
-  async ownerCommand(user: string, bot: string, action: "check" | "rollback" | "reset-preview" | "release", payload: Record<string, unknown> = {}): Promise<any> {
-    await requireBotAccess(this.config.db,user,bot,action === "release" || action === "rollback" ? "deploy" : "edit");
+  async ownerCommand(user: string, bot: string, action: "check" | "rollback" | "reset-preview" | "release" | "auto-templates", payload: Record<string, unknown> = {}): Promise<any> {
+    await requireBotAccess(this.config.db,user,bot,action === "release" || action === "rollback" || action === "auto-templates" ? "deploy" : "edit");
     const {agent,id}=await withBotOwnerLock(this.config.db,bot,async()=>{
     const agent=await this.ensureBotOwnerLocked(bot);
     const id=`owner_${randomBytes(16).toString("hex")}`;
@@ -2186,6 +2186,14 @@ export class Builder {
     // Never hold the admission lock while waiting on a turn that may itself delegate work.
     await this.executeOwnerCommand(agent,id,user);
     return (await this.config.db.query("select result from bot_owner_commands where id=$1",[id])).rows[0]?.result;
+  }
+
+  /** Automatic safety updates are app-authenticated work on the same serialized owner queue. */
+  async ownerAutoTemplates(bot: string) {
+    const principal=await botPrincipal(this.config.db,bot);
+    const user=principal.owner ?? (await this.config.db.query("select user_id from team_members where team_id=$1 and role='owner' order by created_at,user_id limit 1",[principal.teamId])).rows[0]?.user_id;
+    if(!user) throw new Error("The bot has no owner to authorize automatic template updates");
+    return this.ownerCommand(user,bot,"auto-templates");
   }
 
   private async queueOwnerTool(bot: string,user: string,name: string,args: unknown,context: ToolContext) {
@@ -2220,7 +2228,7 @@ export class Builder {
     if (!row || !identity || identity.actor!==row.requester || identity.context.bot!==row.bot ||
       identity.requestId!==(identity.context.implementation ? `${id}_code` : id) ||
       identity.agent!==(identity.context.implementation ? row.implementation_agent : row.agent)) throw new Error("This is not this request's authorized owner command");
-    const principal=await requireBotAccess(this.config.db,row.requester,row.bot,row.action==="release"||row.action==="rollback"?"deploy":"edit");
+    const principal=await requireBotAccess(this.config.db,row.requester,row.bot,["release","rollback","auto-templates"].includes(row.action)?"deploy":"edit");
     if(principal.subject!==identity.subject) throw new Error("The bot's paying principal changed");
     if(row.result!==null) return row.result;
     if(!identity.context.implementation) {
@@ -2247,6 +2255,10 @@ export class Builder {
     else if(row.action==="check") result=await this.config.bots.check(row.bot,await this.drafts.read(row.bot));
     else if(row.action==="reset-preview") { await this.config.bots.resetPreview(row.requester,row.bot,"person"); result={reset:true}; }
     else if(row.action==="rollback") result=await this.config.bots.rollback(row.bot,Number(row.payload.version),row.requester);
+    else if(row.action==="auto-templates") {
+      if(!this.config.templateUpdates) throw new Error("Template updates are off on this node");
+      result=await this.config.templateUpdates.apply(row.bot,{mode:"auto",authoringAgent:identity.agent} as Parameters<TemplateUpdates["apply"]>[1]);
+    }
     else {
       const saved=(await this.config.db.query("select saved_hash from app_bots where bot=$1",[row.bot])).rows[0]?.saved_hash;
       if(row.payload.version===undefined && saved!==row.payload.expectedSavedHash) throw new ApiError(409,"saved_changed","The saved code changed after release was requested; review it and release again");
@@ -2859,7 +2871,7 @@ export class Builder {
           const updates = this.config.templateUpdates;
           if (!updates) throw new Error("Template updates are off on this node.");
           return this.once(context, caller, "update_templates", async () => {
-            const result = await updates.apply(found.id, { mode: "request", user: caller.owner });
+            const result = await updates.apply(found.id, { mode: "request", user: caller.owner, authoringAgent: context.identity?.agent } as Parameters<TemplateUpdates["apply"]>[1]);
             return { bot: found, status: result.status, version: result.row?.to_version ?? null,
               ...(result.manifestChanges ? { manifestChanges: result.manifestChanges } : {}),
               whatHappened: result.status === "applied" ? `The bot is live at version ${result.row!.to_version}.`
