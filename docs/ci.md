@@ -203,6 +203,12 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- tests/discord-host-messages.test.ts, the DM rate wait (run 41893906700, 2026-11-04): the first HTTP send
+  consumed part of a 300 ms window, so a slow send left less than the asserted 250 ms of limiter wait. A 125 ms
+  stall during that send reproduced it in three of three trials. The test now advances its clock only after the
+  second DM reaches the real limiter, and checks the recorded wait on the same clock. Its REST client is separate
+  so fake-time rate timestamps cannot leak into later tests. Three stalled trials and the full 31-test file pass.
+
 - web/src/api/mock/ops.test.ts and tests/discord-apps.test.ts (main runs 40047518351 and 40035225558,
   2026-10-23/24): the web mock records bot activity from four UTC days ago, but groups go-live dates by Monday.
   On Saturday and Sunday every cohort can start before recording, so requiring a non-minimum row was wrong.

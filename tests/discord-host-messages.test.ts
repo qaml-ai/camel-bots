@@ -92,11 +92,11 @@ const messageEvent = (fields: Partial<MessageEvent> = {}): MessageEvent => ({
 });
 const all = { channels: true, history: true, moderation: true, roles: true, messages: true };
 type Capabilities = Partial<typeof all>;
-const host = (event: BotEvent = messageEvent(), options: { capabilities?: Capabilities; deletes?: SendLimiter; dms?: SendLimiter; deadline?: number; logs?: string[]; breaker?: BreakerLimits; dmLine?: string; counted?: DmKind[]; dmChat?: DmChat } = {}) =>
+const host = (event: BotEvent = messageEvent(), options: { rest?: DiscordRest; capabilities?: Capabilities; deletes?: SendLimiter; dms?: SendLimiter; deadline?: number; logs?: string[]; breaker?: BreakerLimits; dmLine?: string; counted?: DmKind[]; dmChat?: DmChat } = {}) =>
   new DiscordBotHost({
     ...(options.deadline ? { deadline: options.deadline } : {}), ...(options.dmLine ? { dmLine: options.dmLine } : {}), ...(options.counted ? { dms: { add: (kind: DmKind) => { options.counted!.push(kind); } } } : {}),
     ...(options.dmChat ? { dmChat: { chat: options.dmChat, name: "mod" } } : {}),
-    rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100,
+    rest: options.rest ?? rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100,
     capabilities: options.capabilities ?? all, moderationLimiter: new SendLimiter({ limit: 1000, windowMs: 60_000 }),
     deleteLimiter: options.deletes ?? new SendLimiter({ limit: 1000, windowMs: 60_000 }), dmLimiter: options.dms ?? new SendLimiter({ limit: 1000, windowMs: 60_000 }),
     threads: new ThreadMap(), ...(options.logs ? { log: (message: string, level?: string) => options.logs!.push(level === "warn" ? `warn: ${message}` : message) } : {}), ...(options.breaker ? { breaker: options.breaker } : {}),
@@ -271,15 +271,33 @@ test("rates: 60 deletes a minute and 10 DMs a minute per bot, across its events"
   await assert.rejects(host(messageEvent(), { dms }).dm(ANA, "hello"), refused(/slow down: a bot can make 10 DMs per 60 s/));
 });
 
-test("a DM past the rate waits for room while its event has time, then is refused", async () => {
+test("a DM past the rate waits for room while its event has time, then is refused", async (t) => {
+  const started = 1_800_000_000_000;
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: started });
+  t.mock.method(performance, "now", () => Date.now() - started);
+  // Its rate-limit timestamps belong to this clock, not the file's shared real-time client.
+  const clockRest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 });
   const dms = new SendLimiter({ limit: 1, windowMs: 300, what: "DMs" });
-  const started = Date.now();
-  const h = host(messageEvent(), { dms, deadline: started + 5_000 + 1_000 });
+  const h = host(messageEvent(), { rest: clockRest, dms, deadline: started + 5_000 + 1_000 });
   await h.dm(ANA, "first");
-  await h.dm(ANA, "second");
-  assert.ok(Date.now() - started >= 290, "it waited for the window");
-  assert.ok(h.spent.limiterMs >= 250);
-  await assert.rejects(host(messageEvent(), { dms, deadline: Date.now() + 5_000 }).dm(ANA, "no time"), refused(/slow down/));
+  // HTTP work must not eat the window before the second DM reaches its limiter.
+  // Observe that wait before advancing time; there is no timer-dependent polling in the test.
+  let entered!: () => void;
+  const waiting = new Promise<void>(resolve => { entered = resolve; });
+  let finished = false;
+  const wait = dms.wait.bind(dms);
+  t.mock.method(dms, "wait", (...args: Parameters<SendLimiter["wait"]>) => {
+    const result = wait(...args).then(() => { finished = true; });
+    entered();
+    return result;
+  });
+  const second = h.dm(ANA, "second");
+  await waiting;
+  assert.equal(finished, false, "the full window still blocks the second DM");
+  t.mock.timers.tick(301);
+  await second;
+  assert.equal(h.spent.limiterMs, 301);
+  await assert.rejects(host(messageEvent(), { rest: clockRest, dms, deadline: Date.now() + 5_000 }).dm(ANA, "no time"), refused(/slow down/));
 });
 
 test("dm: to a member of one of the bot's servers; recorded so their replies reach the bot; a retried event sends it once", async () => {
