@@ -1,7 +1,10 @@
 // Team members share one draft and payer, while each person's preview state and messages stay private.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { createServer } from "node:http";
 import { createNode } from "../src/app/index.ts";
+import { LocalTokenVault } from "../src/discord/vault.ts";
 import { bundleBot, V8Exec } from "../src/runtime/index.ts";
 import { PreviewSchedules } from "../src/app/preview-schedules.ts";
 import { PreviewRuns, previewLayout, previewMessageChannel, previewSent } from "../src/app/preview-runs.ts";
@@ -31,16 +34,27 @@ discord.handler = async req => {
 };
 const { pool } = await testDatabase();
 const db = pool();
+const secretRequests: Array<{ path: string; authorization?: string; serverKey?: string }> = [];
+const secretApi = createServer((request, response) => {
+  secretRequests.push({ path: request.url!, authorization: request.headers.authorization, serverKey: request.headers["server-key"] as string | undefined });
+  response.setHeader("content-type", "application/json");
+  response.end(JSON.stringify(request.url?.startsWith("/v2/server") ? { Name: "Team server", JoinLogs: [] } : { ok: true }));
+});
+await new Promise<void>(resolve => secretApi.listen(0, "127.0.0.1", resolve));
+const secretApiUrl = `http://127.0.0.1:${(secretApi.address() as { port: number }).port}`;
 const node = await createNode({
   node: "team-preview-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+  apps: { vault: new LocalTokenVault(randomBytes(32)) },
+  outbound: { allowHttp: true, allow: ["127.0.0.1/32"] }, erlc: { base: secretApiUrl },
   turnsTickMs: 100, previewAlarmsTickMs: 60_000,
 });
 after(async () => {
   await node.crash().catch(() => {}); v8.close();
   await Promise.all([discord.stop(), camelRun.close()]);
+  secretApi.close();
 });
 camelRun.serveTools(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 const cookies = { ana: await signIn(node.url, "ana"), bo: await signIn(node.url, "bo") };
@@ -182,4 +196,44 @@ test("live and each member's preview agents bill the team subject; resetting one
   assert.equal((await call("ana", "DELETE", `/api/bots/${bot}/preview`)).status, 204);
   assert.ok(camelRun.agent(boAgent));
   assert.equal((await db.query("select count(*)::int n from preview_agents where bot=$1", [bot])).rows[0].n, 1);
+});
+
+test("only team owners and admins can use deployed secrets in previews, including host-only integrations", async () => {
+  const created = await call("ana", "POST", "/api/bots", { name: "secret-preview", description: "Secret preview permissions" });
+  assert.equal(created.status, 201);
+  const id = created.body.id;
+  const team = await call("ana", "POST", "/api/teams", { name: "Secret team" });
+  const invited = await call("ana", "POST", `/api/teams/${team.body.id}/invites`, { userId: people.bo.id, role: "member" });
+  assert.equal((await call("bo", "POST", `/api/team-invites/${invited.body.token}/accept`)).status, 200);
+  assert.equal((await call("ana", "POST", `/api/bots/${id}/ownership`, { teamId: team.body.id })).status, 200);
+  const key = "privateTeamKey-Server42";
+  assert.equal((await call("ana", "PUT", `/api/bots/${id}/secrets/ERLC_SERVER_KEY`, { value: key })).status, 200);
+  assert.equal((await call("bo", "GET", `/api/bots/${id}/secrets`)).status, 403);
+  const volume = (await db.query("select draft_volume from app_bots where bot=$1", [id])).rows[0].draft_volume;
+  const trySource = async (person: keyof typeof people, body: string) => {
+    const source = `export const manifest = { commands: [{ name: "try", description: "Try" }] }; export default { async command(event, ctx) { ${body} } };`;
+    await db.query("update app_bots set saved_snapshot=$2 where bot=$1", [id, camelRun.snapshot(volume, { "bot.ts": source })]);
+    const result = await call(person, "POST", `/api/bots/${id}/preview`, { kind: "command", command: "try" });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    return result.body;
+  };
+  const usesKey = `await ctx.fetch(${JSON.stringify(secretApiUrl)}, { headers: { authorization: "Bearer " + ctx.secrets.ERLC_SERVER_KEY } }); await ctx.reply("sent");`;
+  const usesHostKey = `const server = await ctx.roblox.erlc(); await ctx.reply(server.server.name);`;
+  assert.equal((await trySource("bo", `await ctx.reply("a preview without keys");`)).outcome.ok, true);
+  for (const body of [usesKey, usesHostKey]) {
+    const denied = await trySource("bo", body);
+    assert.equal(denied.outcome.ok, false);
+    assert.match(denied.outcome.error, /Only a team owner or admin can use bot secrets in previews/);
+    assert.deepEqual(denied.actions, []);
+  }
+  assert.equal(secretRequests.length, 0, "a member's code never sends either secret to an external service");
+  assert.equal((await call("ana", "PATCH", `/api/teams/${team.body.id}/members/${people.bo.id}`, { role: "admin" })).status, 200);
+  for (const body of [usesKey, usesHostKey]) assert.equal((await trySource("bo", body)).outcome.ok, true);
+  assert.equal(secretRequests[0]?.authorization, `Bearer ${key}`);
+  assert.equal(secretRequests[1]?.serverKey, key);
+  assert.equal((await call("ana", "PATCH", `/api/teams/${team.body.id}/members/${people.bo.id}`, { role: "member" })).status, 200);
+  assert.match((await trySource("bo", usesHostKey)).outcome.error, /Only a team owner or admin/, "cached integration data still checks the current role");
+  assert.equal(secretRequests.length, 2);
+  assert.equal((await trySource("ana", usesKey)).outcome.ok, true);
+  assert.equal(secretRequests.length, 3, "the team owner can still test with the deployed credentials");
 });
