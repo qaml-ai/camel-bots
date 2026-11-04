@@ -517,6 +517,15 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     },
   });
   const creditsSetup = config.camelRun.configureCredits !== false ? startCredits(credits, config.web?.publicUrl, db, config.node) : undefined;
+  let refreshingFreePools = false;
+  const freePoolRefresh = setInterval(() => {
+    if (refreshingFreePools) return;
+    refreshingFreePools = true;
+    void credits.botFreePools.refresh()
+      .catch(error => console.error(JSON.stringify({ type: "bot_free_pools_refresh_failed", error: (error as Error).message })))
+      .finally(() => { refreshingFreePools = false; });
+  }, 60_000);
+  freePoolRefresh.unref();
   // Paid credits (CREDIT_SKUS): purchases into credit, on whichever node holds their lease (src/app/purchases.ts).
   // `paidCredits` is what other parts are given: absent, nothing offers, grants or charges credits.
   const purchases = config.paid ? new Purchases({
@@ -779,13 +788,14 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     });
     firstUsers = hellos;
     const teams = new Teams(db, {
-      beforeMove: async ({ bot, to }) => {
+      beforeMove: async ({ bot, from, to }) => {
         await builder?.drainBotOwner(bot);
         // Live and preview agents have immutable subjects, too. Remove their old bindings before changing payer.
         await agents.removeBot(bot);
         if (to.isTeam) await credits.applyTeamAllowances(to.subject);
+        await credits.botFreePools.move(bot, from.subject, to.subject);
       },
-      afterMove: async ({ bot }) => { await builder?.ensureBotOwner(bot); },
+      afterMove: async ({ bot }) => { await credits.botFreePools.reconcile(bot); await builder?.ensureBotOwner(bot); },
       beforePolicyChange: async ({ bots }) => { for (const bot of bots) await builder?.drainBotOwner(bot); },
     });
     const teamCredits = new TeamCredits(teams, credits);
@@ -796,8 +806,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       sharedAppId: config.discord.applicationId,
       onPreviewReset: (bot, generation) => agents.removePreview(bot, generation),
       onCreate: async bot => { await builder?.ensureBotOwner(bot); },
-      // A new bot needs no agent of its own: its owner's camel-builder opens it (and the draft is made then). Not
-      // mounted from here, where its owner's agent may be in a turn.
+      // New bots get their persistent owner before their creator can begin authoring.
       onDelete: async bot => {
         const results = await Promise.allSettled([builder?.remove(bot), agents.removeBot(bot)]);
         const failed = results.find(result => result.status === "rejected");
@@ -1379,6 +1388,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   });
   const stopTaking = () => {
     creditsSetup?.stop();
+    clearInterval(freePoolRefresh);
     snapshotGc.stop();
     watcher.stop();
     profiler?.stop();

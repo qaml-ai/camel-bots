@@ -38,6 +38,14 @@ use that subject. Their bucket names stay `builder`, `bot:<id>` and `decide:<id>
 builder still bills to that person. The team gets no free builder allowance. Existing per-bot free allowances remain;
 creating teams does not add a general team allowance. Personal creator multipliers do not follow a bot into a team.
 
+A bot's `bot:<id>` and `decide:<id>` allowances follow it across owner changes as one daily pool. Before granting the
+remainder to the new principal, camelBots fences those buckets on every previous principal and reads their free
+usage and in-flight holds. Paid usage and ledger history stay on the principal that incurred them. Durable recovery
+marks and a periodic/startup refresh repair interrupted moves, recover unused held entitlement and initialize the
+next UTC day from the active principal's policy. Failed reconciliation can temporarily deny free usage; retry restores
+the remainder without adding another pool. The runtime allowance-map update removes its 100-key ceiling so this does
+not impose a limit of 50 moved bots per principal.
+
 camelRun is the only money ledger. Its transfer transaction locks both accounts in sorted order, rejects unavailable
 or held credit, debits one account and grants the other atomically. Expiring lots keep their original expiry; a
 transfer cannot turn subscription credit into permanent credit. A stable, person-scoped request key makes a retry
