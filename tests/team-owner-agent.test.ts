@@ -239,6 +239,26 @@ test("implementation images charge the fixed team subject",async()=>{
 });
 
 
+test("a suspended implementation notifies its requester and its resumed result arrives separately",async()=>{
+  const started=await tool("implement_bot",{task:"Prepare a report and ask for the required choice"},teamIdentity("ana"),"input-liveness");
+  assert.equal(started.error,false,started.value);implementation=started.result._meta["camelrun/spawn"].agent;
+  const original="spawn_input-liveness";
+  const [input]=camelRun.suspend(implementation,original,[{kind:"form",message:"Choose report format",detail:{requestedSchema:{type:"object",properties:{format:{type:"string"}}}}}]);
+  const pending=await tool("pending_bot_inputs",{bot:sharedBot},asAna);
+  assert.equal(pending.value.inputs[0].id,input.id);
+  const notice={subject:`team:${teamId}`,agent:sharedOwner,context:{builder:"worker",bot:sharedBot},requestId:`child_${original}`} as Identity;
+  const blocked=await tool("deliver_result",{summary:"Choose the report format using pending_bot_inputs and answer_bot_input"},notice);
+  assert.equal(blocked.error,false,blocked.value);assert.match(camelRun.agent(asAna.agent)!.prompts.at(-1)!.text,/answer_bot_input/);
+  const response=(await (await mcp(await camelRun.runtime.request(tools,{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"answer_bot_input",arguments:{bot:sharedBot,input:input.id},inputResponses:{input_1:{action:"accept",content:{format:"pdf"}}}}},asAna))).json()).result;
+  assert.equal(response.isError,undefined,JSON.stringify(response));
+  const resumed={...notice,requestId:`child_${camelRun.resumeOf(original)}`};
+  const finished=await tool("deliver_result",{summary:"The PDF report is ready"},resumed);
+  assert.equal(finished.error,false,finished.value);assert.match(camelRun.agent(asAna.agent)!.prompts.at(-1)!.text,/PDF report is ready/);
+  const count=camelRun.agent(asAna.agent)!.prompts.length;
+  await tool("deliver_result",{summary:"The PDF report is ready"},resumed);
+  assert.equal(camelRun.agent(asAna.agent)!.prompts.length,count);
+});
+
 test("migration detaches a legacy front whose mounted draft disagrees with its recorded focus",async()=>{
   const front=camelRun.agent(asAna.agent)!;
   front.mounts.push({volumeId:await draftVolume(sharedBot),path:"/bot",mode:"rw"});

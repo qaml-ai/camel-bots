@@ -1000,7 +1000,7 @@ export class Builder {
     };
     if (!await idle(db)) return null;
     return withBotOwnerLock(db,bot,async()=>{
-    const agent = await this.ensureBotOwnerLocked(bot);
+    const agent = await this.ensureBotOwner(bot);
     const implementation=(await db.query("select implementation_agent from bot_workers where bot=$1",[bot])).rows[0]?.implementation_agent;
     if (await this.workers.busy(agent) || implementation && await this.workers.busy(implementation) || (await this.pendingInputs(agent)).length) return null;
     if (await this.drafts.unsaved(bot)) return null;
@@ -1871,7 +1871,7 @@ export class Builder {
   async submitSecret(owner: string, id: string, secret: string): Promise<{ app: AppRecord; answered: boolean }> {
     const request = await this.secretRequest(owner, id);
     if (request.state !== "pending") throw new ApiError(409, "request_closed", request.state === "done" ? "A client secret was added for this already." : "This request expired. Ask camel-builder again.");
-    const app = await this.config.bots.withAppAccess(owner,request.app.id,"settings",()=>this.appsOn().setClientSecret(owner,request.app.id,secret));
+    const app = await this.config.bots.withAppAccess(owner,request.app.id,"settings",appOwner=>this.appsOn().setClientSecret(appOwner,request.app.id,secret));
     const { rows: [row] } = await this.config.db.query(
       "update builder_secret_requests set fulfilled_at = now() where id = $1 and fulfilled_at is null returning agent", [id]);
     let answered = false;
@@ -1905,7 +1905,7 @@ export class Builder {
     const id = createHash("sha256").update(`secret:${caller.agent}:${context.idempotencyKey}`).digest("base64url").slice(0, 32);
     this.pruneCalls();
     if (!(await db.query("select 1 from builder_secret_requests where id = $1", [id])).rowCount) {
-      const app = await this.appsOn().get(caller.owner, args.app);
+      const app = await this.config.bots.withAppAccess(caller.owner,args.app,"settings",appOwner=>this.appsOn().get(appOwner,args.app));
       if (!app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
       await db.query(`
         insert into builder_secret_requests (id, owner, agent, app, expires_at) values ($1, $2, $3, $4, now() + make_interval(secs => $5))
@@ -2026,7 +2026,14 @@ export class Builder {
           }
         }
         if (["list_installs","enable_message_content","update_app_profile","set_app_pictures"].includes(name)) args={...args,bot:caller.bot,app:undefined};
-        if (args?.bot && (await this.botFor(caller.owner,String(args.bot))).id !== caller.bot) throw new Error("This agent can work on its own bot only");
+        if (args?.bot) {
+          const found=await this.botFor(caller.owner,String(args.bot)).catch(error=>{
+            if(name==="check" && error instanceof Error && error.message.startsWith("No bot ")) return {id:caller.bot!};
+            throw error;
+          });
+          if(found.id!==caller.bot) throw new Error("This agent can work on its own bot only");
+          if(name==="check") args={...args,bot:caller.bot};
+        }
         // The coordinator stays responsive. Even a malicious prompt cannot make it write beside its code child.
         if (!context.identity.context.implementation && ["use_template","check","save","preview","rollback_bot","reset_test_data","update_templates","undo_template_update"].includes(name)) {
           return this.queueOwnerTool(caller.bot!,caller.owner,name,args,context);
@@ -2089,7 +2096,7 @@ export class Builder {
     if (implementation ? row.implementation_agent !== identity.agent || identity.parentAgentId !== row.agent : row.agent !== identity.agent)
       throw new Error("Only this bot's owner and its coordinated implementation agent can work on the draft");
     const completion = !identity.actor && !implementation && identity.requestId?.startsWith("child_")
-      ? (await this.config.db.query("select requester,front_agent from bot_implementation_requests where bot=$1 and request_id=$2",[bot,identity.requestId.slice(6)])).rows[0] : undefined;
+      ? await this.implementationRequest(bot as string,identity.requestId) : undefined;
     const requester = identity.actor ?? completion?.requester;
     if (!requester) throw new Error("An authenticated human sender is required for bot work");
     await requireBotAccess(this.config.db, requester, bot as string, "edit");
@@ -2102,6 +2109,22 @@ export class Builder {
       if(!heal) throw new Error("The task must originate in this sender's private builder");
     }
     return { owner: requester, agent: identity.agent, bot: bot as string };
+  }
+
+  /** A runtime completion, including a resumed input, belongs to the original implementation request. */
+  private async implementationRequest(bot:string,notification:string) {
+    const request=notification.startsWith("child_") ? notification.slice(6) : notification;
+    const requests=(await this.config.db.query("select * from bot_implementation_requests where bot=$1",[bot])).rows;
+    const routes=(await this.config.db.query("select agent,requester,request_id from bot_owner_input_routes where bot=$1",[bot])).rows;
+    return requests.find(row=>{
+      let current=row.request_id;
+      for(let step=0;step<=routes.length;step++) {
+        if(current===request) return true;
+        if(!routes.some(route=>route.agent===row.implementation_agent && route.requester===row.requester && route.request_id===current)) return false;
+        current=resumeId(current);
+      }
+      return false;
+    });
   }
 
   /** The bot `ref` names, for `actor`: one of its owner's, and a worker's own only. */
@@ -2497,14 +2520,14 @@ export class Builder {
     if (args.bot !== undefined && args.app !== undefined) throw new Error("Pass bot or app, not both");
     if (args.bot === undefined && args.app === undefined) throw new Error("Pass bot (one under its own Discord app) or app (list_apps)");
     if (args.app !== undefined) {
-      const app = await apps.get(owner, args.app);
+      const app = await this.config.bots.withAppAccess(owner,args.app,"settings",appOwner=>apps.get(appOwner,args.app!));
       if (!app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
       return { app };
     }
     const bot = await this.botFor(owner, args.bot!);
     const id = (await this.config.db.query("select app from discord_bots where bot = $1", [bot.id])).rows[0]?.app as string | null;
     if (!id) throw new Error(onCamel(bot.name));
-    return { app: await apps.owned(owner, id), bot };
+    return { app: await this.config.bots.withAppAccess(owner,id,"settings",appOwner=>apps.owned(appOwner,id)), bot };
   }
 
   /** An app as the tools show it. */
@@ -2567,7 +2590,7 @@ export class Builder {
     }
     if (!listed.app) return { channels };
     const app = listed.app.id;
-    const joined = await Promise.resolve().then(() => this.appsOn().botGuilds(owner, app)).then(guilds => new Set(guilds.map(guild => guild.id)), () => null);
+    const joined = await Promise.resolve().then(() => this.config.bots.withAppAccess(owner,app,"read",appOwner=>this.appsOn().botGuilds(appOwner,app))).then(guilds => new Set(guilds.map(guild => guild.id)), () => null);
     if (!joined || listed.bindings.some(binding => joined.has(binding.guildId))) return { channels };
     const servers = [...new Set(listed.bindings.map(binding => binding.guildName ?? binding.guildId))].join(", ");
     return { channels, nowhere: `Its app, ${listed.app.name}, isn't in ${servers}, where its channels are, so it answers nobody yet. Tell them in one line: Add to server on its page (${new URL(`/bots/${bot}`, this.config.publicUrl)}) invites the app in one click.` };
@@ -2644,7 +2667,7 @@ export class Builder {
     this.pruneCalls();
     if (!(await db.query("select 1 from builder_token_requests where id = $1", [id])).rowCount) {
       if (args.bot !== undefined && args.app !== undefined) throw new Error("Pass bot or app, not both");
-      const app = args.app === undefined ? null : await apps.get(caller.owner, args.app);
+      const app = args.app === undefined ? null : await this.config.bots.withAppAccess(caller.owner,args.app,"settings",appOwner=>apps.get(appOwner,args.app!));
       if (args.app !== undefined && !app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
       const bot = args.bot === undefined ? null : await this.botFor(caller.owner, args.bot);
       if (!app && (await apps.counted(caller.owner)) >= MAX_APPS_PER_OWNER) await apps.checkOwner(caller.owner);
@@ -2666,7 +2689,7 @@ export class Builder {
       row.purpose === "replace" ? `Add a new bot token for ${row.app_name}` : `Connect your Discord app${row.bot ? ` for @${row.bot_name}` : ""}: add its bot token`);
     // Answered (the call made again).
     if (row.fulfilled_at) {
-      const app = row.app ? await apps.get(caller.owner, row.app) : null;
+      const app = row.app ? await this.config.bots.withAppAccess(caller.owner,row.app,"read",appOwner=>apps.get(appOwner,row.app)) : null;
       if (!app) throw new Error("The token was added, but its app has been removed since (list_apps)");
       return {
         done: true, purpose: row.purpose, ...(row.bot ? { bot: { id: row.bot, name: row.bot_name } } : {}),
@@ -2831,7 +2854,7 @@ export class Builder {
     const own = new Map<string, Array<{ id: string; name: string }> | null>();
     for (const entry of listed) {
       if (!entry.app || own.has(entry.app.id)) continue;
-      own.set(entry.app.id, await this.appsOn().botGuilds(owner, entry.app.id).catch(() => null));
+      own.set(entry.app.id, await this.config.bots.withAppAccess(owner,entry.app.id,"read",appOwner=>this.appsOn().botGuilds(appOwner,entry.app!.id)).catch(() => null));
     }
     // On the camel app, each server shows one camel bot's profile (its identity, set_bot_profile): which, and whether
     // Discord took it.
@@ -3052,15 +3075,15 @@ export class Builder {
         execute: async (args,context) => {
           const caller=await this.actor(context.identity); const request=context.identity?.requestId;
           if(context.identity?.context.implementation || !request?.startsWith("child_")) throw new Error("Only an implementation completion can be delivered");
-          const row=(await db.query("select * from bot_implementation_requests where request_id=$1 and bot=$2",[request.slice(6),caller.bot])).rows[0];
+          const row=await this.implementationRequest(caller.bot!,request);
           if(!row || row.requester!==caller.owner) throw new Error("No matching implementation request");
-          if(row.delivered_at) return {delivered:true};
-          const delivery=`owner_result_${createHash("sha256").update(row.request_id).digest("hex").slice(0,40)}`;
+          if(row.delivered_requests.includes(request)) return {delivered:true};
+          const delivery=`owner_result_${createHash("sha256").update(request).digest("hex").slice(0,40)}`;
           const bot=(await this.botFor(caller.owner,caller.bot!));
           const files:string[]=[];
           for(const file of args.files??[]) files.push(await this.copyWorkspaceFile(row.implementation_agent,row.front_agent,file));
           await new CamelRun(this.config.camelRun).prompt(row.front_agent,{requestId:delivery,from:{id:caller.owner,name:`@${bot.name} result`},text:`<bot-result bot="${bot.id}">\n${JSON.stringify({...args,files})}\n</bot-result>`});
-          await db.query("update bot_implementation_requests set delivered_at=now() where request_id=$1",[row.request_id]);
+          await db.query("update bot_implementation_requests set delivered_at=now(),delivered_requests=array_append(delivered_requests,$2) where request_id=$1 and not ($2=any(delivered_requests))",[row.request_id,request]);
           return {delivered:true};
         },
       }),
@@ -3596,7 +3619,7 @@ export class Builder {
           const found = await this.ownAppBot(owner, args.bot);
           const permissions = await this.config.bots.permissions(found.id, "own");
           const invite = appInstallUrl(found.app.id, undefined, permissions);
-          if (args.guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: await this.appsOn().botGuilds(owner, found.app.id) };
+          if (args.guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: await this.config.bots.withAppAccess(owner,found.app.id,"read",appOwner=>this.appsOn().botGuilds(appOwner,found.app!.id)) };
           if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels without it lists them)");
           const here = found.bindings.filter(binding => binding.guildId === args.guild);
           const all = here.some(binding => binding.allChannels);
@@ -3727,7 +3750,7 @@ export class Builder {
           else if (appId) {
             const app = appId;
             const permissions = await bots.permissions(found.id, "own");
-            const joined = await this.appsOn().botGuilds(owner, app).then(guilds => new Set(guilds.map(guild => guild.id)), (error: Error) => { unchecked = error.message; return null; });
+            const joined = await this.config.bots.withAppAccess(owner,app,"read",appOwner=>this.appsOn().botGuilds(appOwner,app)).then(guilds => new Set(guilds.map(guild => guild.id)), (error: Error) => { unchecked = error.message; return null; });
             if (joined) needsAdding = servers.filter(([id]) => !joined.has(id)).map(([id, name]) => ({ guildId: id, guildName: name, installUrl: appInstallUrl(app, id, permissions) }));
           } else {
             const { rows } = await db.query("select guild from discord_guilds where guild = any($1) and installed", [servers.map(([id]) => id)]);
@@ -3748,7 +3771,7 @@ export class Builder {
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           const target = await this.appFor(owner, args, name => `${name} runs on Camel's app, which has Message Content already: nothing to switch on`);
-          const app = await this.config.bots.withAppAccess(owner,target.app.applicationId,"settings",()=>this.appsOn().enableMessageContent(owner,target.app.applicationId));
+          const app = await this.config.bots.withAppAccess(owner,target.app.applicationId,"settings",appOwner=>this.appsOn().enableMessageContent(appOwner,target.app.applicationId));
           return { ...(target.bot ? { bot: target.bot } : {}), app: this.appBrief(app) };
         },
       }),
@@ -3761,7 +3784,7 @@ export class Builder {
           return this.once(context, caller, "enable_server_members", async () => {
             const found = await this.botById(caller.owner, args.bot);
             const target = await this.appFor(caller.owner, { bot: found.id }, name => `${name} runs on Camel's app, whose Server Members intent is Camel's to ask Discord for: move it to its own app (switch_app) to switch it on`);
-            const app = await this.config.bots.withAppAccess(caller.owner,target.app.applicationId,"settings",()=>this.appsOn().enableServerMembers(caller.owner,target.app.applicationId));
+            const app = await this.config.bots.withAppAccess(caller.owner,target.app.applicationId,"settings",appOwner=>this.appsOn().enableServerMembers(appOwner,target.app.applicationId));
             return { bot: found, app: this.appBrief(app) };
           }, async kept => kept);
         },
@@ -3923,7 +3946,7 @@ export class Builder {
           const caller = await this.approvedCaller(context.identity);
           // Once: a call made again after a lost connection hears it was removed, not that there is no such app.
           return this.once(context, caller, "remove_app", async () => {
-            const app = /^\d{15,21}$/.test(args.app) ? await this.appsOn().get(caller.owner, args.app) : null;
+            const app = /^\d{15,21}$/.test(args.app) ? await this.config.bots.withAppAccess(caller.owner,args.app,"delete",appOwner=>this.appsOn().get(appOwner,args.app)) : null;
             if (!app) throw new Error(`No Discord app ${args.app.slice(0, 40)} among this person's apps (list_apps lists them)`);
             const { bot, madeWith } = await bots.removeApp(caller.owner, app.applicationId);
             return {
