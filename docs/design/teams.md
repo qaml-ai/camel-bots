@@ -22,6 +22,12 @@ constraint as well as application checks. Moving a personal bot into a team requ
 admin membership in the destination. Moving it out makes the acting team owner its personal owner. Roles, membership
 and visibility are checked again by tools when they execute, not just when a request enters a queue.
 
+An attached Discord app follows its bot's permissions: visible members can read its public settings, admins and
+owners can change its profile, intents and credentials, and only an owner can remove it. Its original Discord app
+account remains the internal credential owner; credentials are never returned to team members. An unattached app
+stays personal. App attachment and credential changes share an additional lock, so a personal request cannot cross
+into a new team attachment. Install callbacks recheck current membership and app attachment after Discord responds.
+
 Invitations have random 256-bit tokens, stored only as SHA-256 hashes. A link is single-use and expires after seven days
 by default. A Discord-specific invite also requires the accepting session's Discord ID to match. Demoting or removing
 an inviter revokes their pending invitations. An invitation cannot promote an existing member. Tokens are returned
@@ -36,15 +42,16 @@ person to a team they belong to. Team withdrawal and direct team checkout are no
 The team has a stable camelRun subject, `team:<uuid>`. The owner, its implementation worker, preview AI and live bot AI
 use that subject. Their bucket names stay `builder`, `bot:<id>` and `decide:<id>` as appropriate. A person's private
 builder still bills to that person. The team gets no free builder allowance. Existing per-bot free allowances remain;
-creating teams does not add a general team allowance. Personal creator multipliers do not follow a bot into a team.
+creating teams does not add a general team allowance. A move preserves the bot's already configured pool for that
+UTC day; later days use the active principal's policy, so personal creator multipliers do not become team policy.
 
 A bot's `bot:<id>` and `decide:<id>` allowances follow it across owner changes as one daily pool. Before granting the
 remainder to the new principal, camelBots fences those buckets on every previous principal and reads their free
 usage and in-flight holds. Paid usage and ledger history stay on the principal that incurred them. Durable recovery
 marks and a periodic/startup refresh repair interrupted moves, recover unused held entitlement and initialize the
 next UTC day from the active principal's policy. Failed reconciliation can temporarily deny free usage; retry restores
-the remainder without adding another pool. The runtime allowance-map update removes its 100-key ceiling so this does
-not impose a limit of 50 moved bots per principal.
+the remainder without adding another pool. The separate runtime allowance-map update must be deployed to remove its
+100-key ceiling; that update avoids imposing a limit of 50 moved bots per principal.
 
 camelRun is the only money ledger. Its transfer transaction locks both accounts in sorted order, rejects unavailable
 or held credit, debits one account and grants the other atomically. Expiring lots keep their original expiry; a
@@ -104,6 +111,7 @@ and attachments for each person, while source and saved versions are shared.
   and recheck authority at execution. A command bound to a removed agent is not transferable to its replacement.
 * **Two writers.** Provisioning and principal/policy changes share a Postgres advisory lock. The previous writer loses
   its mount before the replacement receives it. Draft-writing tool calls are routed through the implementation queue.
+  Deletion stops if draining the owner fails, preserving its source and runtime data for a retry.
 * **Private-chat disclosure.** Shared tasks contain only selected context. Builder sessions and event streams remain
   authenticated to their personal subject. Completion recipients are stored by the server. Team bot visibility does
   not grant access to another person's builder or preview history.

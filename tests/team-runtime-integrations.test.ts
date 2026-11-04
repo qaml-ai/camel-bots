@@ -29,8 +29,16 @@ test("moving a live bot keeps webhook delivery and feed ownership scoped to its 
   const feeds = new Feeds(db);
   await feeds.watch('b', 'https://example.com/feed.xml', 'shared');
   assert.equal((await feeds.list('b'))[0]!.name, 'shared');
+  const items = [{ id: 'one', title: 'Shared news', link: 'https://example.com/one' }];
+  await db.query("update feeds set fetched_at=now(),items=$2 where url=$1", ['https://example.com/feed.xml', JSON.stringify(items)]);
+  assert.deepEqual(await feeds.host('b').read('https://example.com/feed.xml'), items);
+  assert.equal((await db.query('select reads from feed_reads where owner=$1', [team.billingSubject])).rows[0].reads, 1);
+  await Promise.all(Array.from({ length: 5 }, () => feeds.host('b').read('https://example.com/feed.xml')));
+  assert.equal((await db.query('select reads from feed_reads where owner=$1', [team.billingSubject])).rows[0].reads, 6);
   await teams.moveBot('u', 'b', null);
   await hooks.create('b', 'personal');
+  assert.deepEqual(await feeds.host('b').read('https://example.com/feed.xml'), items);
+  assert.equal((await db.query("select reads from feed_reads where owner='u'")).rows[0].reads, 1);
   await feeds.unwatch('b', 'https://example.com/feed.xml');
   assert.deepEqual(await feeds.list('b'), []);
 });
