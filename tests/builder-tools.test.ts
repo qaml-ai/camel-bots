@@ -126,15 +126,15 @@ const tool = async (name: string, args: Record<string, unknown>, options: { as?:
   if (!scoped.has(name) || ["read_sdk_reference", "read_guide", "search_voices"].includes(name) || (!args.bot && !args.app && name !== "save")) return rawTool(name, args, options);
   const front = options.as ?? asAna;
   const ref = typeof args.bot === "string" ? args.bot.replace(/^@/, "") : "";
-  const { rows: [found] } = await db.query(`select b.bot,b.owner,d.name,w.agent from app_bots b join discord_bots d using(bot) left join bot_workers w using(bot)
-    where b.bot=$1 or d.name=lower($1) or ($1='' and $3::text is null and b.bot=(select open_bot from builder_agents where owner=$2)) or ($3::text is not null and d.app=$3) order by (b.bot=$1) desc limit 1`, [ref, front.subject, args.app ?? null]);
+  const { rows: [found] } = await db.query(`select b.bot,b.owner,d.name,d.app,w.agent from app_bots b join discord_bots d using(bot) left join bot_workers w using(bot)
+    where b.bot=$1 or d.name=lower($1) or ($1='' and $3::text is null and b.bot=(select open_bot from builder_agents where owner=$2)) or ($1='' and $3::text is not null and d.app=$3) order by (b.bot=$1) desc limit 1`, [ref, front.subject, args.app ?? null]);
   if (found?.agent) {
     const value = { bot: found.bot as string, agent: found.agent as string, subject: found.owner as string };
-    knownOwners.set(found.bot, value); knownOwners.set(found.name, value); if (typeof args.app === "string") knownOwners.set(args.app, value);
+    knownOwners.set(found.bot, value); knownOwners.set(found.name, value); if (typeof args.app === "string" && found.app === args.app) knownOwners.set(args.app, value);
   }
   if (!found && args.app && !knownOwners.has(String(args.app))) return rawTool(name, args, options);
   const fallback = (await db.query("select b.bot,b.owner,w.agent from app_bots b join bot_workers w using(bot) where b.owner=$1 order by b.created_at limit 1", [front.subject])).rows[0];
-  const bound = (typeof args.app === "string" ? knownOwners.get(args.app) : undefined) ?? knownOwners.get(ref) ?? (found ? knownOwners.get(found.bot) : undefined) ?? (fallback ? { bot: fallback.bot, subject: fallback.owner, agent: fallback.agent } : undefined);
+  const bound = knownOwners.get(ref) ?? (!ref && typeof args.app === "string" ? knownOwners.get(args.app) : undefined) ?? (found ? knownOwners.get(found.bot) : undefined) ?? (fallback ? { bot: fallback.bot, subject: fallback.owner, agent: fallback.agent } : undefined);
   if (!bound) return rawTool(name, args, options);
   const owner: Identity = { subject: bound.subject, actor: front.subject, context: { builder: "worker", bot: bound.bot }, agent: bound.agent, parentAgentId: front.agent, rootAgentId: front.agent };
   if (WORKER_TOOLS.includes(name as never)) {
