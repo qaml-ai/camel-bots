@@ -1,23 +1,29 @@
 import { expect, test, type Page } from "@playwright/test";
 
-/** Account settings cover the rail, with one history entry for all the desktop sections. */
+/** Account settings open as a modal over the page they came from, with one history entry for all the desktop sections. */
 
 const rail = (page: Page) => page.getByRole("navigation", { name: "camel-builder and your bots" });
-const settings = (page: Page) => page.getByRole("region", { name: "Settings", exact: true });
+// The rail as drawn: under Settings it's still there, though hidden from screen readers (so not found by its role).
+const railBehind = (page: Page) => page.locator('nav[aria-label="camel-builder and your bots"]');
+const avatar = (page: Page) => rail(page).getByRole("button", { name: "Rowan: your account" });
+const settings = (page: Page) => page.getByRole("dialog", { name: "Settings", exact: true });
 const sidebar = (page: Page) => settings(page).getByRole("navigation", { name: "Settings", exact: true });
 const title = (page: Page, name: string) => settings(page).getByRole("heading", { level: 1, name, exact: true });
 const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
 async function openSettings(page: Page) {
-  await rail(page).getByRole("button", { name: "Rowan: your account" }).click();
+  await avatar(page).click();
   await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   await expect(settings(page)).toBeVisible();
 }
 
-test("Settings opens from the account menu on My account and covers the rail", { tag: "@smoke" }, async ({ page }) => {
+test("Settings opens from the account menu on My account, a modal over the page", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/?mock=seeded&fast");
   await openSettings(page);
   await expect(page).toHaveURL(/\/settings$/);
+  await expect(settings(page)).toHaveAttribute("aria-modal", "true");
+  await expect(settings(page)).toBeFocused();
+  await expect(railBehind(page)).toBeVisible();
   await expect(rail(page)).toHaveCount(0);
   await expect(title(page, "My account")).toBeVisible();
   await expect(sidebar(page).getByRole("link", { name: "My account", exact: true })).toHaveAttribute("aria-current", "page");
@@ -56,8 +62,8 @@ test("each sidebar section updates its heading and aria-current", async ({ page 
 test("switching section keeps the page: no second opening animation, no focus jump", async ({ page }) => {
   await page.goto("/?mock=seeded&fast");
   await openSettings(page);
-  // A mark on the layer's element: still there after /settings → /settings/notifications → /settings/language only if
-  // React kept the same element (one route for all of Settings).
+  // A mark on the dialog's element: still there after /settings → /settings/notifications → /settings/language only if
+  // React kept the same element (one search param for all of Settings).
   await settings(page).evaluate((element) => { element.dataset.probe = "kept"; });
   for (const name of ["Notifications", "Language"]) {
     await sidebar(page).getByRole("link", { name, exact: true }).click();
@@ -86,12 +92,16 @@ for (const close of ["Escape", "Close settings"]) {
     await openSettings(page);
     await sidebar(page).getByRole("link", { name: "Notifications", exact: true }).click();
     await expect(title(page, "Notifications")).toBeVisible();
+    // The bot's page stays under it.
+    await expect(page.locator("h1").filter({ hasText: /^quizzy$/ })).toBeVisible();
     if (close === "Escape") await page.keyboard.press("Escape");
     else await settings(page).getByRole("button", { name: close }).click();
     await expect(settings(page)).toHaveCount(0);
     await expect(page).toHaveURL(/\/bots\/bot_quizzy(?:\?|$)/);
     await expect(page.getByRole("heading", { level: 1, name: "quizzy", exact: true })).toBeVisible();
     await expect(rail(page)).toBeVisible();
+    // Back on the avatar its menu opened it from.
+    await expect(avatar(page)).toBeFocused();
   });
 
   test(`${close} goes home when a Settings section was the first page loaded`, async ({ page }) => {
@@ -103,8 +113,45 @@ for (const close of ["Escape", "Close settings"]) {
     await expect(settings(page)).toHaveCount(0);
     await expect(rail(page)).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "camel-builder", exact: true })).toBeVisible();
+    // Home took Settings' place: Back leaves, without opening Settings again.
+    await page.goBack();
+    await expect(page).not.toHaveURL(/\/settings/);
+    await expect(settings(page)).toHaveCount(0);
   });
 }
+
+test("a click beside the modal closes it, back to the page under it", async ({ page }) => {
+  await page.goto("/bots/bot_quizzy?mock=seeded&fast");
+  await openSettings(page);
+  // Right of the 1120px panel, at 1440.
+  await page.mouse.click(1400, 450);
+  await expect(settings(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/bots\/bot_quizzy(?:\?|$)/);
+  await expect(page.getByRole("heading", { level: 1, name: "quizzy", exact: true })).toBeVisible();
+});
+
+test("a reload keeps Settings over the page it was opened from", async ({ page }) => {
+  await page.goto("/bots/bot_quizzy?mock=seeded&fast");
+  await openSettings(page);
+  await sidebar(page).getByRole("link", { name: "Notifications", exact: true }).click();
+  await expect(title(page, "Notifications")).toBeVisible();
+  await page.reload();
+  await expect(page).toHaveURL(/\/settings\/notifications$/);
+  await expect(title(page, "Notifications")).toBeVisible();
+  await expect(page.locator("h1").filter({ hasText: /^quizzy$/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/bots\/bot_quizzy(?:\?|$)/);
+});
+
+test("Tab stays in Settings while it's open", async ({ page }) => {
+  await page.goto("/settings/notifications?mock=seeded&fast");
+  await expect(title(page, "Notifications")).toBeVisible();
+  // More stops than Settings has: past its last, Tab comes back to its first.
+  for (let i = 0; i < 14; i++) {
+    await page.keyboard.press("Tab");
+    expect(await settings(page).evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  }
+});
 
 test("the old /credits address redirects to Credits and usage with its search kept", async ({ page }) => {
   await page.goto("/credits?mock=seeded&fast&mockCredits=1240&from=old-link");
@@ -115,6 +162,8 @@ test("the old /credits address redirects to Credits and usage with its search ke
   expect(new URL(page.url()).searchParams.get("from")).toBe("old-link");
   await expect(title(page, "Credits and usage")).toBeVisible();
   await expect(settings(page).getByRole("heading", { name: "Your credits", exact: true })).toBeVisible();
+  // Over camel-builder, the rail under it.
+  await expect(railBehind(page)).toBeVisible();
   await expect(rail(page)).toHaveCount(0);
 });
 

@@ -68,7 +68,7 @@ test("phone: My account's email row confirms an address and its dialog fits", as
   await rail(page).getByRole("button", { name: "Rowan: your account" }).tap();
   await page.getByRole("menuitem", { name: "Settings", exact: true }).tap();
   await page.getByRole("navigation", { name: "Settings", exact: true }).getByRole("link", { name: "My account" }).tap();
-  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
   await settings.getByRole("button", { name: "Email Add email" }).tap();
   const yours = page.getByRole("dialog", { name: "Your email" });
   await yours.getByRole("textbox", { name: "Email address" }).fill("pat@example.com");

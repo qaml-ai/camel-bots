@@ -11,6 +11,7 @@ import { UserAvatar, useSignOut } from "@/components/user-menu";
 import { openPaywall } from "@/lib/paywall";
 import { creditsLine, planLine } from "@/lib/credits";
 import { focusSignInNext } from "@/pages/discord/signed-out";
+import { settingsLink } from "@/pages/settings/settings-page";
 
 import { T, useI18n } from "@/i18n";
 
@@ -65,7 +66,7 @@ export function AccountMenu({ me }: { me: Me }) {
               <T source={"Buy credits"} />
             </DropdownMenuItem>
             <DropdownMenuItem asChild className="gap-2.5">
-              <Link to="/settings/{-$section}" params={{ section: "credits" }}>
+              <Link {...settingsLink("credits")}>
                 <ReceiptText />
                 <T source={"Credits and usage"} />
               </Link>
@@ -76,7 +77,7 @@ export function AccountMenu({ me }: { me: Me }) {
         {referrals?.invitedBy?.credits === "deferred" ? <DropdownMenuLabel className="whitespace-normal text-xs font-normal">{referralNotice(referrals.invitedBy)}</DropdownMenuLabel> : null}
         {credits || referrals?.enabled || me.rewards ? <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" /> : null}
         <DropdownMenuItem asChild className="gap-2.5">
-          <Link to="/settings/{-$section}" params={{ section: undefined }}>
+          <Link {...settingsLink(undefined)}>
             <Settings />
             <T source={"Settings"} />
           </Link>

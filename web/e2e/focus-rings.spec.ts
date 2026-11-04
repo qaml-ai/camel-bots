@@ -203,7 +203,7 @@ test("the team dashboard's tab panel and choices ring for the keyboard", async (
 
 test("Settings' close button and notification switches ring for the keyboard", async ({ page }) => {
   await page.goto("/settings/notifications?mock=seeded&fast");
-  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
   const close = settings.getByRole("button", { name: "Close settings" });
   await tabTo(page, close);
   await expectRing(close);

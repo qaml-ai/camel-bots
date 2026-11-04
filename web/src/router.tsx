@@ -2,7 +2,7 @@ import { translate as translateText } from "@/i18n";
 import { toast } from "sonner";
 import { CreatorsPage } from "@/pages/creators";
 import { FreeCreditsPage } from "@/pages/free-credits";
-import { SettingsPage, SETTINGS_SECTIONS, type SettingsSection } from "@/pages/settings/settings-page";
+import { SettingsPage, SETTINGS_SECTIONS, settingsLink, type SettingsSection } from "@/pages/settings/settings-page";
 import { ReferralLanding } from "@/pages/referrals";
 import { useReferrals } from "@/api/queries";
 import { referralNotice } from "@/lib/referral-notice";
@@ -59,7 +59,16 @@ function ReferralToast() {
   return null;
 }
 
+/** Settings over whatever page is open, while the address has `settings` (settingsLink); after the Terms, when they're asked. */
+function SettingsOver() {
+  const settings = root.useSearch({ select: (search) => search.settings });
+  const me = useMe().data;
+  return settings !== undefined && me?.termsAgreed ? <SettingsPage me={me} section={settings || undefined} /> : null;
+}
+
 const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  /** `settings`: Settings open over this page, at that section ("" for none), shown as /settings/<section>. */
+  validateSearch: z.object({ settings: z.enum(["", ...SETTINGS_SECTIONS]).optional().catch(undefined) }),
   component: () => (
     <TooltipProvider delayDuration={300}>
       <BootBeacon />
@@ -67,6 +76,7 @@ const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
       <DiscordLayout>
         <Outlet />
       </DiscordLayout>
+      <SettingsOver />
       {/* A notice at the top (the create flow's "didn't save") sits under the headers, clear of their buttons. */}
       <Toaster position="bottom-right" offset={{ top: 100 }} />
     </TooltipProvider>
@@ -99,10 +109,10 @@ const index = createRoute({
     const notice = search.signinError ? signinErrorText(search.signinError) : undefined;
     // Once the picker is open, the link's ask is gone from the address: a reload doesn't open it again.
     const tookCopyServer = useCallback(() => void navigate({ to: "/", search: (prev) => ({ ...prev, copyServer: undefined }), replace: true }), [navigate]);
-    // Signed out, the sign-in page here is the front door: its views and sign-ins are counted.
+    // Signed out, the sign-in page here is the front door: its views and sign-ins are counted (not under /settings).
     return (
-      <RequireMe notice={notice} front>
-        {(me) => <DiscordHome me={me} copyServer={search.copyServer} onCopyServer={tookCopyServer} />}
+      <RequireMe notice={notice} front={search.settings === undefined}>
+        {(me) => <DiscordHome me={me} settings={search.settings} copyServer={search.copyServer} onCopyServer={tookCopyServer} />}
       </RequireMe>
     );
   },
@@ -113,14 +123,17 @@ const index = createRoute({
  * (without a glimpse of the chat). When the bots didn't load, one steady screen says so, with Try again, until a list
  * comes (while it tries too): not the chat, which asks again each time it mounts, and back to busy, and so on.
  */
-function DiscordHome({ me, copyServer, onCopyServer }: { me: Me; copyServer?: string; onCopyServer: () => void }) {
+function DiscordHome({ me, settings, copyServer, onCopyServer }: { me: Me; settings?: SettingsSection | ""; copyServer?: string; onCopyServer: () => void }) {
   const bots = useBots();
   // Once the chat shows, it stays: deleting your last bot there doesn't send you away mid-conversation.
   const chatting = useRef(false);
   if (!bots.data && bots.errorUpdateCount > 0) return <BotsFailed bots={bots} />;
   if (bots.isPending) return <div className="min-h-dvh" aria-busy="true" />;
-  // Nor while a bot just made is on its way into the list (the create flow's Create).
-  if (bots.data?.length === 0 && !chatting.current && !chatUi().request) return <Navigate to="/new" replace />;
+  // Nor while a bot just made is on its way into the list (the create flow's Create). Settings open over home (a
+  // link to it) stays open over the create flow.
+  if (bots.data?.length === 0 && !chatting.current && !chatUi().request) {
+    return settings === undefined ? <Navigate to="/new" replace /> : <Navigate {...settingsLink(settings || undefined)} to="/new" replace />;
+  }
   chatting.current = true;
   return (
     <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
@@ -354,24 +367,22 @@ const freeCredits = createRoute({
   getParentRoute: () => root, path: "/free-credits", staticData: { shell: true },
   component: () => <RequireMe>{() => <FreeCreditsPage />}</RequireMe>,
 });
-// Settings, full screen over the rail (docs/discord-ui.md): /settings is My account on a wide screen, the list on a phone.
-// One route for all of it, so changing section keeps the page (and its focus) rather than opening it again.
+// Settings (docs/discord-ui.md) opens over the page they were on: settingsLink sets the root's `settings` search param
+// and masks the address as /settings/<section>, so one history entry holds both, and Back or a reload keep the page
+// under it. Loaded here (a link in a DM, a new tab) it opens over home, the address kept. /settings is My account on a
+// wide screen, the list on a phone; an unknown section is /settings.
+const openSettings = (section: string | undefined) => {
+  const known = SETTINGS_SECTIONS.find((name) => name === section);
+  return redirect({ to: "/", search: (prev) => ({ ...prev, settings: known ?? "" }), mask: { to: "/settings/{-$section}", params: { section: known }, search: true }, replace: true });
+};
 const settings = createRoute({
   getParentRoute: () => root, path: "/settings/{-$section}",
-  beforeLoad: ({ params }) => {
-    if (params.section !== undefined && !(SETTINGS_SECTIONS as readonly string[]).includes(params.section)) {
-      throw redirect({ to: "/settings/{-$section}", params: { section: undefined }, search: true, replace: true });
-    }
-  },
-  component: function Settings() {
-    const section = settings.useParams().section as SettingsSection | undefined;
-    return <RequireMe>{(me) => <SettingsPage me={me} section={section} />}</RequireMe>;
-  },
+  beforeLoad: ({ params }) => { throw openSettings(params.section); },
 });
 // Its old address: camelRun's and our own messages link here.
 const creditsPage = createRoute({
   getParentRoute: () => root, path: "/credits",
-  beforeLoad: () => { throw redirect({ to: "/settings/{-$section}", params: { section: "credits" }, search: true, replace: true }); },
+  beforeLoad: () => { throw openSettings("credits"); },
 });
 const creators = createRoute({
   getParentRoute: () => root, path: "/creators", staticData: { shell: true },

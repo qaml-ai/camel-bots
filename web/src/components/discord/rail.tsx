@@ -89,8 +89,8 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
   );
 }
 
-/** The paywall, wherever Buy credits can be pressed: beside the rail, and in Settings, which covers it. Its code loads when it first opens. */
-export function PaywallHost() {
+/** The paywall, beside the rail: also Settings' (over the page, the rail under it). Its code loads when it first opens. */
+function PaywallHost() {
   const { trigger } = usePaywall();
   const [opened, setOpened] = useState(false);
   if (trigger && !opened) setOpened(true);
