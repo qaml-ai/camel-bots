@@ -258,10 +258,13 @@ export class BotWorkers {
   }
 
   /** Whether a worker holds the bot now (busy). */
-  async holds(bot: string): Promise<boolean> {
+  async holds(bot: string, authoringAgent?: string): Promise<boolean> {
     const { rows: [row] } = await this.config.db.query(
-      `select agent, started_at, started_at > now() - make_interval(secs => $2) as starting from bot_workers where bot = $1 and started_at is not null`, [bot, STARTING_SECONDS]);
-    return !!row && await this.busy(row.agent, row.starting ? row.started_at : undefined);
+      `select agent,implementation_agent, started_at, started_at > now() - make_interval(secs => $2) as starting from bot_workers where bot = $1`, [bot, STARTING_SECONDS]);
+    if(!row) return false;
+    if(authoringAgent && authoringAgent===row.implementation_agent) return false;
+    return await this.busy(row.agent, row.starting ? row.started_at : undefined)
+      || !!row.implementation_agent && await this.busy(row.implementation_agent);
   }
 
   /** Stop the owner's worker `agent` (its running task, and those queued): a 404 for anyone else's. */

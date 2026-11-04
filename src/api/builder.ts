@@ -1813,7 +1813,7 @@ export class Builder {
   async submitSecret(owner: string, id: string, secret: string): Promise<{ app: AppRecord; answered: boolean }> {
     const request = await this.secretRequest(owner, id);
     if (request.state !== "pending") throw new ApiError(409, "request_closed", request.state === "done" ? "A client secret was added for this already." : "This request expired. Ask camel-builder again.");
-    const app = await this.appsOn().setClientSecret(owner, request.app.id, secret);
+    const app = await this.config.bots.withAppAccess(owner,request.app.id,"settings",()=>this.appsOn().setClientSecret(owner,request.app.id,secret));
     const { rows: [row] } = await this.config.db.query(
       "update builder_secret_requests set fulfilled_at = now() where id = $1 and fulfilled_at is null returning agent", [id]);
     let answered = false;
@@ -2891,7 +2891,7 @@ export class Builder {
           const updates = this.config.templateUpdates;
           if (!updates) throw new Error("Template updates are off on this node.");
           return this.once(context, caller, "undo_template_update", async () => {
-            const result = await updates.undo(found.id, caller.owner);
+            const result = await updates.undo(found.id, caller.owner, context.identity?.agent);
             return { bot: found, version: result.version, restoredVersion: result.restoredVersion,
               whatHappened: `The bot went back to the code from version ${result.restoredVersion}, live at version ${result.version}.` };
           }, async kept => kept);
@@ -3630,7 +3630,7 @@ export class Builder {
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           const target = await this.appFor(owner, args, name => `${name} runs on Camel's app, which has Message Content already: nothing to switch on`);
-          const app = await this.appsOn().enableMessageContent(owner, target.app.applicationId);
+          const app = await this.config.bots.withAppAccess(owner,target.app.applicationId,"settings",()=>this.appsOn().enableMessageContent(owner,target.app.applicationId));
           return { ...(target.bot ? { bot: target.bot } : {}), app: this.appBrief(app) };
         },
       }),
@@ -3643,7 +3643,7 @@ export class Builder {
           return this.once(context, caller, "enable_server_members", async () => {
             const found = await this.botById(caller.owner, args.bot);
             const target = await this.appFor(caller.owner, { bot: found.id }, name => `${name} runs on Camel's app, whose Server Members intent is Camel's to ask Discord for: move it to its own app (switch_app) to switch it on`);
-            const app = await this.appsOn().enableServerMembers(caller.owner, target.app.applicationId);
+            const app = await this.config.bots.withAppAccess(caller.owner,target.app.applicationId,"settings",()=>this.appsOn().enableServerMembers(caller.owner,target.app.applicationId));
             return { bot: found, app: this.appBrief(app) };
           }, async kept => kept);
         },

@@ -5,6 +5,23 @@ export async function lockBotOwner(sql: Pick<Sql, "query">, bot: string): Promis
   await sql.query("select pg_advisory_xact_lock(hashtext('bot-authoring:' || coalesce(current_schema(), '')),hashtext($1))", [bot]);
 }
 
+// Provisioning uses the pool again for short runtime/DB operations. Only one local admission holds a
+// connection; all other admissions wait in memory, leaving connections for serving ordinary requests.
+const admissions = new WeakMap<Db, Promise<void>>();
 export function withBotOwnerLock<T>(db: Db, bot: string, work: () => Promise<T>): Promise<T> {
-  return transaction(db, async sql => { await lockBotOwner(sql,bot); return work(); });
+  const turn=(admissions.get(db) ?? Promise.resolve()).then(async()=>{
+    for(;;) {
+      const result=await transaction(db,async sql=>{
+        const {rows:[row]}=await sql.query("select pg_try_advisory_xact_lock(hashtext('bot-authoring:' || coalesce(current_schema(), '')),hashtext($1)) as acquired",[bot]);
+        return row.acquired ? {acquired:true as const,value:await work()} : {acquired:false as const};
+      });
+      if(result.acquired) return result.value;
+      // A different process is transitioning this bot; release the connection while it finishes.
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+  });
+  const done=turn.then(()=>undefined,()=>undefined);
+  admissions.set(db,done);
+  void done.then(()=>{if(admissions.get(db)===done) admissions.delete(db);});
+  return turn;
 }

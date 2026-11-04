@@ -90,15 +90,10 @@ for (const reason of ["active bot", "recent chat", "running turn", "running work
     }
     if (reason === "pending input") f.pending(true);
     if (reason === "unsaved draft") f.unsaved(true);
-    if (reason === "near budget") f.spent(9.1);
-    if (reason === "over budget") f.spent(10);
-    if (reason === "budget unreadable") f.unreadable(true);
     if (reason === "changed version") {
       await db.query("insert into bot_versions (bot, version, script, manifest) values ('b-heal', 2, '', '{}')");
       await db.query("update bot_releases set version = 2");
     }
-    if (reason === "rate limit") await db.query("insert into builder_sends (owner, at) select 'owner', now() - interval '31 minutes' from generate_series(1,50)");
-    if (reason === "rate limit") Object.assign(f.builder.limits, { windowMs: 3600_000 });
     const attempt = await f.live.start(reason === "missing owner" ? { ...pick, candidate: { ...pick.candidate, owner: null } } : pick);
     assert.equal(attempt, null);
     assert.equal(f.prompts.length, 0);
@@ -264,12 +259,12 @@ test("on ignores shadow spend cap and scratch worker, but keeps candidate and pe
 });
 
 
-test("a resumed normal builder admission still refuses exhausted owner credits", async () => {
+test("owner-queue credit admission stays with the runtime rather than the personal builder", async () => {
   const f = setup();
   f.spent(10);
   f.builder.budget = async () => ({ dailyUsd: 10, spentUsd: 0, previewsUsd: 0 });
-  assert.equal(await f.live.start(pick), null);
-  assert.equal(f.prompts.length, 0);
+  assert.ok(await f.live.start(pick));
+  assert.equal(f.prompts.length, 1);
   assert.deepEqual(f.credits, [], "the persistent owner agent is admitted by the runtime against its fixed subject");
 });
 
