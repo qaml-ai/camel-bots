@@ -190,3 +190,9 @@ test("self-heal follows the owner's implementation completion instead of its ini
   const sender=await tool("sender_context",{},{subject:`team:${teamId}`,agent:sharedOwner,context:{builder:"worker",bot:sharedBot},requestId:"child_spawn_heal-owner-implementation"} as Identity);
   assert.equal(sender.error,false,sender.value);assert.equal(sender.value.sender.id,USERS.ana.id);
 });
+
+test("owner commands preserve the API status and code of application errors",async()=>{
+  const refused=await api(ana,"POST",`/api/bots/${sharedBot}/release`,{version:999});
+  assert.equal(refused.status,404,JSON.stringify(refused.body));
+  assert.equal(refused.body.error.code,"not_found");assert.match(refused.body.error.message,/No version 999/);
+});
