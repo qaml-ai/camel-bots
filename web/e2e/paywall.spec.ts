@@ -86,6 +86,34 @@ test("the paywall's invite box links to every way to earn", async ({ page }) => 
   await expect(page.getByRole("heading", { name: "Get free credits" })).toBeVisible();
 });
 
+test("credits running low: a bar with Buy credits, a DM for next time, and × for the day", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast&mockCredits=120&mockUsage=low");
+  await mochi(page);
+  const low = page.getByRole("status").filter({ hasText: "Your credits are running low. At today's pace, they run out in about 2h." });
+  await expect(low).toBeVisible();
+  await low.getByRole("button", { name: "DM me next time" }).click();
+  await expect(low).toContainText("We'll DM you.");
+  await low.getByRole("button", { name: "Buy credits" }).click();
+  await expect(dialog(page).getByRole("heading", { name: "Get more AI" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await low.getByRole("button", { name: "Dismiss" }).click();
+  await expect(low).toHaveCount(0);
+  await page.reload();
+  await mochi(page);
+  await expect(box(page)).toBeVisible();
+  await expect(low).toHaveCount(0);
+});
+
+test("camel-builder's free AI nearly used, with credits held: it says the credits take over", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast&mockCredits=1590&mockUsage=nearly");
+  await mochi(page);
+  const bar = page.getByRole("status").filter({ hasText: "15 of camel-builder's free AI left today. Then it uses your credits." });
+  await expect(bar).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Buy credits" })).toHaveCount(0);
+  await bar.getByRole("button", { name: "Dismiss" }).click();
+  await expect(bar).toHaveCount(0);
+});
+
 test("a person with credits sees no usage bar", async ({ page }) => {
   await page.goto("/?mock=seeded&fast&mockCredits=500&mockBudget=1");
   await mochi(page);

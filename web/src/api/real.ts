@@ -1,6 +1,6 @@
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
-import { creditLedgerSchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
+import { creditLedgerSchema, creditsTodaySchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
@@ -55,6 +55,7 @@ export const realApi: Api = {
     const query = new URLSearchParams({ ...(options.range ? { range: options.range } : {}), ...(options.before ? { before: String(options.before) } : {}) }).toString();
     return json(creditLedgerSchema, "GET", `/api/credits${query ? `?${query}` : ""}`);
   },
+  creditsToday: (fresh = false) => json(creditsTodaySchema, "GET", fresh ? "/api/credits/today?fresh=1" : "/api/credits/today"),
   referrals: () => json(referralsSchema, "GET", "/api/referrals"),
   referralInvite: (code) => json(referralInviteSchema, "GET", `/api/referrals/invite/${enc(code)}`),
   async me() {

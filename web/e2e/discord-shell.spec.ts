@@ -83,6 +83,50 @@ test("tooltips show the name on hover and on keyboard focus", async ({ page }) =
   await expect(page.getByRole("tooltip")).toHaveCount(1);
 });
 
+test("with paid credits on, a bot on credits has a gold ring and a hover card; one out has a red ring and the reset in the dot's corner", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast&mockCredits=1590&mockUsage=busy");
+  // Free AI left: no ring, the rail as it was. On credits: its state is in its name too.
+  await expect(icon(page, "quizzy, Paused")).toBeVisible();
+  const mochi = icon(page, "mochi, Live in #dice-tower. On your credits");
+  await expect(mochi.locator("[data-slot=usage-ring]")).toHaveAttribute("data-state", "credits");
+  await expect(dot(page, /^mochi,/)).toHaveAttribute("data-dot", "green");
+  await mochi.hover();
+  const card = page.getByRole("tooltip");
+  await expect(card).toContainText("On your credits");
+  await expect(card).toContainText("Used up its free AI for today.");
+  await expect(card).toContainText("At today's pace, your credits should last until the reset.");
+  await expect(card).toContainText("Free AI resets in 6h");
+  // The pointer can move onto the card (for its Buy credits); moving away closes it. From the keyboard too.
+  await page.mouse.move(700, 450, { steps: 4 });
+  await expect(card).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(mochi).toBeFocused();
+  await expect(page.getByRole("tooltip", { name: /^mochi/ })).toContainText("42 from your credits so far today.");
+
+  await page.goto("/?mock=seeded&fast&mockCredits=0&mockUsage=out");
+  const out = icon(page, "mochi, Live in #dice-tower. Out of credits");
+  await expect(out.locator("[data-slot=reset-pill]")).toHaveText("42m");
+  await expect(dot(page, /^mochi,/)).toHaveCount(0);
+  await out.hover();
+  await expect(page.getByRole("tooltip")).toContainText("People in its servers get no AI replies until the reset.");
+  await page.getByRole("tooltip").getByRole("button", { name: "Buy credits" }).click();
+  await expect(page.getByRole("dialog", { name: "Get more AI" })).toBeVisible();
+});
+
+test("the account menu shows today's free AI: camel-builder and the two busiest bots, the rest, and the credits", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast&mockCredits=0&mockUsage=out");
+  await rail(page).getByRole("button", { name: "Rowan: your account" }).click();
+  const usage = page.getByRole("menu").getByRole("group", { name: "Free AI today" });
+  await expect(usage.getByRole("listitem")).toHaveText([/camel-builder\s*Out of credits/, /mochi\s*Out of credits/, /quizzy\s*31 left/]);
+  await expect(usage).toContainText("Resets in 42m");
+  await expect(usage).toContainText("+ 1 more bot. It has free AI left.");
+  await expect(usage).toContainText("None left. Buy some to keep going now, or wait for the reset.");
+  // Nothing left and something stopped: Buy credits is in the card, and only there.
+  await expect(page.getByRole("menuitem")).toHaveText(["Buy credits", "Credits and usage", "Settings", "Sign out"]);
+  await expect(usage.getByRole("menuitem", { name: "Buy credits" })).toBeVisible();
+});
+
 test("the account menu: who you are, closes on Escape, and signs out", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/?mock=seeded&fast");
   const avatar = rail(page).getByRole("button", { name: "Rowan: your account" });

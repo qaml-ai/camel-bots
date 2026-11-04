@@ -3,6 +3,7 @@ import { startAddOnIds } from "@shared/create-flow-steps";
 import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
 import { mockRewards, mockRedeemCode } from "./rewards";
 import { mockCredits } from "./credits";
+import { mockCreditsToday } from "./usage";
 import { mockReferrals, mockReferralInvite, mockReferralsMode } from "./referrals";
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { labelProblem } from "@shared/version-label";
@@ -18,7 +19,7 @@ import { mockSetMadeWith, mockPurchaseArrives } from "./made-with";
 import { CREDIT_OFFERS } from "@shared/paywall";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting, waitInDm } from "./user-builder";
 import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
-import { mockHelp, mockMe } from "./help";
+import { mockHelp, mockMe, mockMeResponse } from "./help";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { mockServerCopy } from "./server-copy";
@@ -376,7 +377,8 @@ export const mockApi: Api = {
   },
   async redeemCode(code) { await latency(); return mockRedeemCode(state, code); },
   async rewards() { await latency(); return mockRewards(state, window.location.search); },
-  async credits(options) { await latency(); return mockCredits(state, window.location.search, options); },
+  async credits(options) { await latency(); return mockCredits(state, window.location.search, options, mockMeResponse(state).credits?.balance); },
+  async creditsToday(_fresh?: boolean) { await latency(); return mockCreditsToday(state, window.location.search, mockMeResponse(state).credits?.balance); },
   async referrals() { await latency(); return mockReferrals(state, window.location.search); },
   async referralInvite(code) { await latency(); return mockReferralInvite(code); },
   async me() {
@@ -391,6 +393,7 @@ export const mockApi: Api = {
     if (patch.notifyOffline !== undefined) ME.notifyOffline = patch.notifyOffline;
     if (patch.notifyTips !== undefined) ME.notifyTips = patch.notifyTips;
     if (patch.notifyReferrals !== undefined) ME.notifyReferrals = patch.notifyReferrals;
+    if (patch.notifyCreditsLow !== undefined) ME.notifyCreditsLow = patch.notifyCreditsLow;
     return mockMe(state, { ops: onTeam });
   },
   async createFlowStep() {

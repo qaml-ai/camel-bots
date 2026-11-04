@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { Check, CircleCheck, ExternalLink, Gift, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Me, Referrals } from "@/api";
-import { keys, useMe, useReferrals } from "@/api/queries";
+import { keys, refreshCreditsToday, useMe, useReferrals } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { creditsLine, planLine } from "@/lib/credits";
@@ -73,7 +73,10 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
   useEffect(() => {
     if (!left) return;
     const ask = () => {
-      if (document.visibilityState === "visible") void client.invalidateQueries({ queryKey: keys.me });
+      if (document.visibilityState === "visible") {
+        void client.invalidateQueries({ queryKey: keys.me });
+        void refreshCreditsToday(client);
+      }
     };
     const timer = window.setInterval(ask, ASK_MS);
     const stop = window.setTimeout(() => window.clearInterval(timer), ASK_FOR_MS);

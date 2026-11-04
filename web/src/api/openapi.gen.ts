@@ -124,6 +124,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/credits/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Today's free AI pools, shared credit balance and paid pace forecast until the reset; cached for 30 seconds */
+        get: operations["getApiCreditsToday"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/credits": {
         parameters: {
             query?: never;
@@ -189,7 +206,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals and preferredLocale (each only when given) */
+        /** Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals, notifyCreditsLow and preferredLocale (each only when given) */
         patch: operations["patchApiMe"];
         trace?: never;
     };
@@ -1571,6 +1588,8 @@ export interface components {
             emailSource?: "discord" | "added" | null;
             /** @description Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only */
             notifyOffline: boolean;
+            /** @description Whether they opted into DMs when their credits will run out before free AI resets */
+            notifyCreditsLow: boolean;
             /** @description Whether they get a DM when they earn free credits ("Free credit updates") */
             notifyReferrals: boolean;
             /**
@@ -1671,6 +1690,7 @@ export interface components {
             notifyOffline?: boolean;
             notifyTips?: boolean;
             notifyReferrals?: boolean;
+            notifyCreditsLow?: boolean;
             /** @enum {string} */
             preferredLocale?: "en" | "es" | "pt-BR" | "fr" | "de" | "ja" | "hi";
         };
@@ -3077,6 +3097,25 @@ export interface components {
                 earnedCredits: number;
             };
         };
+        CreditsToday: {
+            day: string;
+            resetsAt: string;
+            balance: number | null;
+            pools: {
+                pool: string;
+                freeCredits: number;
+                leftCredits: number;
+                usedCredits: number;
+                paidCredits: number;
+            }[];
+            pace: number | null;
+            forecast: {
+                fraction: number;
+                lastsUntilReset: boolean;
+                runsOutAt: string | null;
+            } | null;
+            low: boolean;
+        };
         CreditLedger: {
             balance: number | null;
             lots: {
@@ -3468,6 +3507,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Rewards"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiCreditsToday: {
+        parameters: {
+            query?: {
+                /** @description 1 to bypass the cache and refresh this owner's entry after a purchase; omit to use the cache */
+                fresh?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditsToday"];
                 };
             };
             /** @description An error */

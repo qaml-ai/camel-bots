@@ -45,6 +45,8 @@ export const meSchema = z
     notifyTips: z.boolean().optional(),
     /** Whether earning free credits sends a DM ("Free credit updates"). */
     notifyReferrals: z.boolean().optional(),
+    /** Whether camelBot DMs them when their credits won't last until free AI resets ("Credits running low"); off unless they turn it on. */
+    notifyCreditsLow: z.boolean().optional(),
     /** Referrals are open to them (REFERRALS covers them): only then the menu shows Invite friends and asks /api/referrals. */
     referrals: z.boolean().optional(),
     rewards: z.boolean().optional(),
@@ -1327,6 +1329,22 @@ export type CreditLedger = z.infer<typeof creditLedgerSchema>;
 export type CreditRange = NonNullable<CreditLedger["spend"]>["range"];
 export type CreditResource = NonNullable<CreditLedger["spend"]>["rows"][number]["resource"];
 export type CreditHistoryKind = CreditLedger["history"]["rows"][number]["kind"];
+
+/**
+ * GET /api/credits/today (the server's S.CreditsToday): today's free AI for camel-builder and each bot, the shared
+ * balance, the pace it's being spent at and whether it lasts until the reset. The rail, the account menu, the chat's
+ * bars and a bot's page read it. `balance` null: the wallet couldn't be read. A pool with no row: not known.
+ */
+export const creditsTodaySchema = z.object({
+  day: z.string(),
+  resetsAt: z.string(),
+  balance: z.number().int().nullable(),
+  pools: z.array(z.object({ pool: z.string(), freeCredits: z.number(), leftCredits: z.number(), usedCredits: z.number(), paidCredits: z.number() })),
+  pace: z.number().nullable(),
+  forecast: z.object({ fraction: z.number(), lastsUntilReset: z.boolean(), runsOutAt: z.string().nullable() }).nullable(),
+  low: z.boolean(),
+});
+export type CreditsToday = z.infer<typeof creditsTodaySchema>;
 
 export const redeemedCodeSchema = z.object({ credits: z.number().int(), waiting: z.boolean() });
 export type RedeemedCode = z.infer<typeof redeemedCodeSchema>;

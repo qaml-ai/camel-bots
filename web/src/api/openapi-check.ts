@@ -4,7 +4,7 @@ import type { components } from "./openapi.gen";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
 import type {
-  creatorMeSchema, creatorCodeCheckSchema, referralInviteSchema, ApplyCreator, AddCreatorVideo, OpsCreator,
+  creatorMeSchema, creatorCodeCheckSchema, creditsTodaySchema, referralInviteSchema, ApplyCreator, AddCreatorVideo, OpsCreator,
   activitySchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, SafetyLimits, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, helloSchema, helloResultSchema, HelloAction, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
   templateStartSchema, templateStartedSchema, ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, voiceTestSchema, VoiceTestOptions, previewScheduleSchema, ProfilePatch, serverIdentitySchema, serverProfileSchema, botSecretSchema, botSecretsSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema, previewServerSchema,
 } from "./types";
@@ -26,6 +26,7 @@ export type Contract = [
   Check<Fits<AddCreatorVideo, S["AddCreatorVideo"]>>,
   Check<Fits<OpsCreator, S["OpsCreator"]>>,
   Check<Fits<S["Me"], z.input<typeof meSchema>>>,
+  Check<Fits<S["CreditsToday"], z.input<typeof creditsTodaySchema>>>,
   // A page loaded before emailSource (8654006) reads /api/me until it is reloaded: what the server says still fits it.
   Check<Fits<S["Me"], z.input<typeof productionMeSchema>>>,
   Check<Fits<S["Guild"], z.input<typeof guildSchema>>>,

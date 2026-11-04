@@ -56,12 +56,15 @@ export interface Api {
   rewards(): Promise<import("./types").Rewards>;
   /** The person's credit ledger (GET /api/credits): `range` the spend's window, `before` the history's next page. */
   credits(options?: { range?: import("./types").CreditRange; before?: number }): Promise<import("./types").CreditLedger>;
+  /** Today's free AI per pool, the shared balance and its forecast (GET /api/credits/today), for the rail and the menu. */
+  /** `fresh`: past the server's 30-second read, right after credits arrive. */
+  creditsToday(fresh?: boolean): Promise<import("./types").CreditsToday>;
   referrals(): Promise<import("./types").Referrals>;
   referralInvite(code: string): Promise<import("./types").ReferralInvite>;
   /** null when signed out. Its `email` is /api/me's `email` and `emailSource` read as one (types.ts, meSchema). */
   me(): Promise<Me | null>;
-  /** Change the account's settings: whether they're told when a bot has a problem (`notifyOffline`), and get tips for getting their bots used (`notifyTips`). */
-  updateMe(patch: { preferredLocale?: import("@/i18n").Locale; notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean }): Promise<Me>;
+  /** Change the account's settings: whether they're told when a bot has a problem (`notifyOffline`), get tips for getting their bots used (`notifyTips`), and a DM when their credits run low (`notifyCreditsLow`). */
+  updateMe(patch: { preferredLocale?: import("@/i18n").Locale; notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean; notifyCreditsLow?: boolean }): Promise<Me>;
   /**
    * Tell the server the create flow's step a user with no bots yet reached (where sign-ups stop), and the start screen
    * it opened on (`/new?for=<slug>`, a known one), for operations.

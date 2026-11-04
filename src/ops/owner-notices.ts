@@ -19,7 +19,7 @@ import type { FirstUserNotices, PlannedTip } from "./first-user-notices.ts";
 import { buyRow, premiumRefused, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { readChangelog, type ChangelogEntry } from "../templates/changelog.ts";
 import type { UpdateRow } from "../templates/update.ts";
-import { creditsPageUrl } from "../app/credit-ledger.ts";
+import { creditsPageUrl, type CreditLedger } from "../app/credit-ledger.ts";
 
 /**
  * Telling owners their own app's bot went offline (docs/operations/owner-notices.md). Every few minutes, on whichever
@@ -40,6 +40,20 @@ export const NOTICES_ACTOR = "ops:owner-notices";
  * win-back to people who connected an MCP app and left (off until its words are approved).
  */
 export const ownerNoticesFromEnv = (env: Record<string, string | undefined>) => ({ send: env.OWNER_NOTICES !== "off", tips: env.OWNER_TIPS !== "off", winBack: env.MCP_WIN_BACK === "on" });
+
+/** Time left, in the same rounded hours or rounded-up minutes as the usage rings. */
+function creditTime(ms: number): string {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  if (minutes < 60) {
+    return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  }
+  const hours = Math.round(ms / 3_600_000);
+  return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+}
+
+export function creditsLowNotice(balance: number, runsOutAt: string, resetsAt: string, now = Date.now()): string {
+  return `Your credits are running low. You have ${balance.toLocaleString("en-US")} left, and at today's pace they run out in about ${creditTime(Date.parse(runsOutAt) - now)}. Free AI resets in ${creditTime(Date.parse(resetsAt) - now)}.\nTurn these DMs off in Settings > Notifications.`;
+}
 
 export const NOTICE_LIMITS = Object.freeze({
   /** How long an app is down before its owner is told. */
@@ -847,6 +861,8 @@ export interface OwnerNoticesOptions {
    * today, holding no credits, is told so with Discord's buy buttons (deliverFreeAi). Absent, no such notice.
    */
   paidCredits?: PaidCredits;
+  /** The same cached forecast the rail and menu read. */
+  creditLedger?: Pick<CreditLedger, "today" | "latestGrantAt">;
   referrals?: boolean;
   /** Each bot's free AI a UTC day in USD (AI_DAILY_USD), but for owners the team gave their own (users.ai_daily_usd). $1 unless given. */
   botDailyUsd?: number;
@@ -973,7 +989,7 @@ export class OwnerNotices {
     const { down, opened, resolved } = await this.track();
     await pauseFailingSchedules(this.options.db);
     let sent = 0;
-    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverTemplateUpdates() + await this.deliverFreeAi() + await this.deliverTips();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverTemplateUpdates() + await this.deliverFreeAi() + await this.deliverCreditsLow() + await this.deliverTips();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -1240,6 +1256,61 @@ export class OwnerNotices {
   async deliverFreeAi(): Promise<number> {
     let sent = 0;
     for (const due of await this.dueFreeAi()) if (due.credits !== null) sent += await this.tellAboutBot(due, FREE_AI_USED);
+    return sent;
+  }
+
+  /** An opt-in DM, once a day and only after a grant since the last attempt. No owner quiet period. */
+  async deliverCreditsLow(now = Date.now()): Promise<number> {
+    const { db, paidCredits, creditLedger } = this.options;
+    if (!this.options.send || !paidCredits || !creditLedger) return 0;
+    const at = new Date(now);
+    const day = at.toISOString().slice(0, 10);
+    const { rows: candidates } = await db.query<{ id: string }>(`
+      select u.id from users u left join credit_holders h on h.owner = u.id
+      left join credit_low_checks c on c.user_id = u.id
+      where u.notify_credits_low and (h.owner is null or h.balance > 0)
+        and (c.checked_at is null or c.checked_at <= $1::timestamptz - interval '10 minutes')
+        and not exists (select 1 from credit_low_notices n where n.user_id = u.id and n.day = $2::date)
+      order by c.checked_at asc nulls first, u.id limit 100`, [at, day]);
+    let sent = 0;
+    for (const { id: owner } of candidates) {
+      const checked = await db.query(`insert into credit_low_checks (user_id, checked_at)
+        select id, $2 from users where id = $1 and notify_credits_low
+        on conflict (user_id) do update set checked_at = excluded.checked_at
+          where credit_low_checks.checked_at <= excluded.checked_at - interval '10 minutes'
+        returning user_id`, [owner, at]);
+      if (!checked.rowCount) continue;
+      const view = await creditLedger.today(owner, now);
+      if (!view.low || view.balance === null || view.balance <= 0 || !view.forecast?.runsOutAt || view.day !== day) continue;
+      const balance = view.balance;
+      const { rows: [last] } = await db.query<{ at: Date }>("select at from credit_low_notices where user_id = $1 order by at desc limit 1", [owner]);
+      // Only low owners already told need a ledger read. An unread ledger waits until the next check.
+      const grantAt = last ? await creditLedger.latestGrantAt(owner).catch(() => null) : null;
+      if (last && (grantAt === null || grantAt <= last.at.getTime())) continue;
+      const claimed = await transaction(db, async sql => {
+        const { rows: [user] } = await sql.query("select notify_credits_low from users where id = $1 for update", [owner]);
+        if (!user?.notify_credits_low) return false;
+        // Recheck under the lock without holding it during the remote read: another round may have sent since.
+        const { rows: [latest] } = await sql.query<{ at: Date }>("select at from credit_low_notices where user_id = $1 order by at desc limit 1", [owner]);
+        if (latest && (grantAt === null || grantAt <= latest.at.getTime())) return false;
+        const claim = await sql.query(`insert into credit_low_notices (user_id, day, balance, via, result, at)
+          values ($1, $2, $3, 'dm', 'pending', $4) on conflict do nothing returning user_id`, [owner, day, balance, at]);
+        return !!claim.rowCount;
+      });
+      if (!claimed) continue;
+      const text = creditsLowNotice(balance, view.forecast.runsOutAt, view.resetsAt, now);
+      let result = "sent", detail: string | null = null;
+      try {
+        await this.dm(owner, text, [buyRow(paidCredits.skus)], `${text}\nBuy credits: ${storeUrl(paidCredits.applicationId)}`);
+        sent++;
+        console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, kind: "credits_low", channel: "dm" }));
+      } catch (error) {
+        result = dmUnreachable(error) ? "unreachable" : "failed";
+        detail = clip(error, 200);
+        console.error(JSON.stringify({ type: "owner_notice_failed", user: owner, kind: "credits_low", channel: "dm", error: detail }));
+      }
+      await db.query("update credit_low_notices set result = $3, detail = $4 where user_id = $1 and day = $2", [owner, day, result, detail]);
+    }
     return sent;
   }
 

@@ -1,49 +1,58 @@
 import type { CreditLedger, CreditRange, CreditResource } from "../types";
 import type { MockState } from "./db";
+import { mockCreditsToday } from "./usage";
 
 /**
- * The mock Credits page (GET /api/credits): the mock person's bots, a pack and a plan month with its expiring credits,
- * and a believable day or week of spend. ?mockLedger=empty: a new account with nothing spent or bought.
+ * The mock Credits page (GET /api/credits): the mock person's bots, a plan month and bought credits, and today's free AI
+ * and spend from the same day as /api/credits/today (mock/usage.ts, `?mockUsage`), so the page, the rail and the menu
+ * agree. ?mockLedger=empty: a new account with nothing spent or bought. `balance`: /api/me's mock one.
  */
-export function mockCredits(state: MockState, search: string, options: { range?: CreditRange; before?: number } = {}): CreditLedger {
+export function mockCredits(state: MockState, search: string, options: { range?: CreditRange; before?: number } = {}, balance?: number | null): CreditLedger {
   const range = options.range ?? "day";
   const now = Date.now();
-  const day = new Date(now).toISOString().slice(0, 10);
-  const resetsAt = new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString();
-  const bots = state.bots.slice(0, 4).map(entry => ({ id: `bot:${entry.bot.id}`, kind: "bot" as const, name: entry.bot.name, deleted: false }));
+  const usage = mockCreditsToday(state, search, balance, now);
+  const day = usage.day;
+  const bots = state.bots.map(entry => ({ id: `bot:${entry.bot.id}`, kind: "bot" as const, name: entry.bot.name, deleted: false }));
   const pools = [{ id: "builder", kind: "builder" as const, name: "camel-builder", deleted: false }, ...bots];
+  const decide = (pool: string, index: number) => (pool === "builder" ? null : index === 1 ? { freeCredits: 43.75, usedCredits: 6.5, leftCredits: 37.25 } : { freeCredits: 43.75, usedCredits: 0, leftCredits: 43.75 });
   if (new URLSearchParams(search).get("mockLedger") === "empty") {
-    return { balance: 0, lots: [], expiring: null, pools, today: { day, resetsAt, pools: pools.map(pool => ({ pool: pool.id, freeCredits: 175, usedCredits: 0, leftCredits: 175, paidCredits: 0, decide: pool.kind === "bot" ? { freeCredits: 43.75, usedCredits: 0, leftCredits: 43.75 } : null })) }, spend: { range, from: new Date(now - 86_400_000).toISOString(), to: new Date(now).toISOString(), truncated: false, rows: [] }, days: [], history: { rows: [], next: null } };
+    return { balance: 0, lots: [], expiring: null, pools, today: { day, resetsAt: usage.resetsAt, pools: pools.map(pool => ({ pool: pool.id, freeCredits: 175, usedCredits: 0, leftCredits: 175, paidCredits: 0, decide: pool.kind === "bot" ? { freeCredits: 43.75, usedCredits: 0, leftCredits: 43.75 } : null })) }, spend: { range, from: new Date(now - 86_400_000).toISOString(), to: new Date(now).toISOString(), truncated: false, rows: [] }, days: [], history: { rows: [], next: null } };
   }
   const planEnds = new Date(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() + 1, 1)).toISOString();
-  const used = [8.75 * 9, 175, 61.2, 12.4];
-  const today = pools.map((pool, index) => {
-    const usedCredits = Math.min(175, used[index] ?? 0);
-    return { pool: pool.id, freeCredits: 175, usedCredits, leftCredits: Math.round((175 - usedCredits) * 100) / 100, paidCredits: index === 1 ? 42 : 0,
-      decide: pool.kind === "bot" ? { freeCredits: 43.75, usedCredits: index === 1 ? 6.5 : 0, leftCredits: index === 1 ? 37.25 : 43.75 } : null };
+  const held = usage.balance ?? 0;
+  const plan = Math.min(940, Math.max(0, held));
+  const lots = [{ credits: plan, expiresAt: planEnds, plan: true }, { credits: Math.max(0, held - plan), expiresAt: null, plan: false }].filter(lot => lot.credits > 0);
+  const today = usage.pools.map((row, index) => ({ ...row, decide: decide(row.pool, index) }));
+
+  // What each pool used today, by resource: Mochi's day is mostly voice calls.
+  const splits: Array<Array<[CreditResource, number]>> = [[["builder", 1]], [["voice", 160], ["ai", 45], ["images", 12]], [["ai", 50], ["images", 29]], [["agent", 1]], [["ai", 1]]];
+  const parts = (index: number, total: number): Array<[CreditResource, number]> => {
+    const split = splits[index] ?? [["agent", 1]];
+    const sum = split.reduce((all, [, weight]) => all + weight, 0);
+    return split.map(([resource, weight]) => [resource, Math.round((total * weight) / sum * 100) / 100]);
+  };
+  const hour = Math.floor(now / 3_600_000) * 3_600_000;
+  const rows: NonNullable<CreditLedger["spend"]>["rows"] = [];
+  // The last 7 days per pool (today's from today's numbers), as Last 7 days shows them.
+  const week = [857, 1050, 561, 105, 30];
+  const weekPaid = [0, 268, 0, 0, 0];
+  const days: CreditLedger["days"] = [];
+  today.forEach((row, index) => {
+    const used = row.usedCredits + row.paidCredits;
+    if (range === "day") for (const [resource, credits] of parts(index, used)) if (credits > 0) rows.push({ at: new Date(hour).toISOString(), pool: row.pool, resource, credits });
+    days.push({ day, pool: row.pool, freeCredits: row.usedCredits, paidCredits: row.paidCredits });
+    for (let back = 1; back <= 13; back++) {
+      const date = new Date(Date.parse(`${day}T00:00:00Z`) - back * 86_400_000).toISOString().slice(0, 10);
+      const free = back <= 6 ? (week[index] ?? 0) / 6 : 40 + ((back * 37 + index * 11) % 100);
+      const paid = back <= 6 ? (weekPaid[index] ?? 0) / 6 : 0;
+      if (free > 0 || paid > 0) days.push({ day: date, pool: row.pool, freeCredits: Math.round(free * 100) / 100, paidCredits: Math.round(paid * 100) / 100 });
+      if (range === "week" && back < 7) for (const [resource, credits] of parts(index, free + paid)) if (credits > 0) rows.push({ at: `${date}T00:00:00.000Z`, pool: row.pool, resource, credits });
+    }
   });
-  // Spend: per hour over the day, or per day over the week, per pool and resource.
   const step = range === "day" ? 3_600_000 : 86_400_000;
   const to = Math.ceil(now / step) * step, count = range === "day" ? 24 : 7;
-  const shapes: Array<[string, CreditResource, number]> = [["builder", "builder", 6], [bots[0]?.id ?? "", "voice", 18], [bots[0]?.id ?? "", "agent", 7], [bots[0]?.id ?? "", "decide", 0.6], [bots[1]?.id ?? "", "ai", 3], [bots[1]?.id ?? "", "images", 4.5], [bots[2]?.id ?? "", "agent", 1.2]];
-  const rows = [];
-  for (let i = 0; i < count; i++) {
-    const at = new Date(to - (count - i) * step).toISOString();
-    for (const [pool, resource, base] of shapes) {
-      if (!pool) continue;
-      // Quiet nights, busy evenings: a shape that reads as real use.
-      const hour = new Date(at).getUTCHours();
-      const wave = range === "day" ? Math.max(0, Math.sin(((hour - 6) / 24) * Math.PI * 2)) : 0.6 + ((i * 7 + base) % 5) / 10;
-      const credits = Math.round(base * wave * (range === "day" ? 1 : 14) * 100) / 100;
-      if (credits > 0) rows.push({ at, pool, resource, credits });
-    }
-  }
-  const days = Array.from({ length: 14 }, (_, i) => new Date(now - i * 86_400_000).toISOString().slice(0, 10)).flatMap((date, i) => [
-    { day: date, pool: "builder", freeCredits: Math.round((40 + ((i * 37) % 120)) * 100) / 100, paidCredits: i % 4 === 0 ? 12 : 0 },
-    ...(bots[0] ? [{ day: date, pool: bots[0].id, freeCredits: 175, paidCredits: Math.round((20 + ((i * 53) % 90)) * 100) / 100 }] : []),
-    ...(bots[1] ? [{ day: date, pool: bots[1].id, freeCredits: Math.round((30 + ((i * 29) % 100)) * 100) / 100, paidCredits: 0 }] : []),
-  ]);
-  const at = (daysAgo: number, hour = 15) => new Date(Date.parse(`${new Date(now - daysAgo * 86_400_000).toISOString().slice(0, 10)}T${String(hour).padStart(2, "0")}:12:00Z`)).toISOString();
+
+  const at = (daysAgo: number, hourOfDay = 15) => new Date(Date.parse(`${new Date(now - daysAgo * 86_400_000).toISOString().slice(0, 10)}T${String(hourOfDay).padStart(2, "0")}:12:00Z`)).toISOString();
   const history = [
     { id: "9", at: at(0, 9), kind: "spend" as const, credits: -100, label: `No "Made with camelAI" on ${bots[1]?.name ?? "a bot"} for 30 days` },
     { id: "w2", at: at(1, 23), kind: "writeoff" as const, credits: 3.2, label: null },
@@ -56,8 +65,8 @@ export function mockCredits(state: MockState, search: string, options: { range?:
     { id: "2", at: at(14), kind: "purchase" as const, credits: 500, label: "500 credits bought in Discord" },
   ].filter(row => !options.before || Number(row.id) < options.before);
   return {
-    balance: 1588, lots: [{ credits: 940, expiresAt: planEnds, plan: true }, { credits: 648, expiresAt: null, plan: false }], expiring: { credits: 940, at: planEnds },
-    pools, today: { day, resetsAt, pools: today }, spend: { range, from: new Date(to - count * step).toISOString(), to: new Date(to).toISOString(), truncated: false, rows },
+    balance: usage.balance, lots, expiring: plan > 0 ? { credits: plan, at: planEnds } : null,
+    pools, today: { day, resetsAt: usage.resetsAt, pools: today }, spend: { range, from: new Date(to - count * step).toISOString(), to: new Date(to).toISOString(), truncated: false, rows },
     days, history: { rows: history, next: null },
   };
 }

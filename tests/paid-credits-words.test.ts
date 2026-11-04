@@ -78,7 +78,7 @@ function me(paidCredits?: PaidCredits) {
   const config = {
     auth: {
       session: async () => SESSION,
-      account: async () => ({ email: null, emailSource: null, notifyOffline: true, notifyTips: true, notifyReferrals: true, termsAgreed: true, termsChanged: false, communityCard: null, announcements: [] }),
+      account: async () => ({ email: null, emailSource: null, notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, termsAgreed: true, termsChanged: false, communityCard: null, announcements: [] }),
     },
     bots: {}, ideas: {}, directory: {},
     publicUrl: "https://bots.example",

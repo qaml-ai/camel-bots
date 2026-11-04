@@ -3,11 +3,12 @@ import { useNavigate } from "@tanstack/react-router";
 import { Gift, Video, Volume2, X } from "lucide-react";
 import { type MouseEvent, useEffect, useId, useState } from "react";
 import { api, type Bot, type Me } from "@/api";
-import { keys, useMe, useBuilderBudget } from "@/api/queries";
+import { keys, useMe, useBuilderBudget, useCreditsToday } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { ANNOUNCEMENT_COPY, boxBar, withPrompt, type AnnouncementCopy } from "@/lib/announcement";
 import { messagesLeft, openPaywall, usageLevel, usePaywall, utcDay } from "@/lib/paywall";
-import { UsageBar } from "./usage-bar";
+import { creditsBar, useClosedBars } from "@/lib/usage";
+import { CreditsUsageBar, UsageBar } from "./usage-bar";
 import type { LiveBarState } from "@/lib/live-bar";
 import { cn } from "@/lib/utils";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
@@ -54,9 +55,13 @@ function Bars({ bot, bots, live }: { bot: Bot | null; bots: readonly Bot[]; live
   const budget = useBuilderBudget(!!me?.credits);
   const { outOn, lowClosedOn } = usePaywall();
   const usage = usageLevel({ budget: budget.data, budgetDay: budget.dataUpdatedAt ? utcDay(budget.dataUpdatedAt) : null, credits: me?.credits ?? null, outOn, lowClosedOn });
-  const bar = boxBar({ live, me, usage, closed: closedHere, now: Date.now() });
+  // With credits held: whether they'll last, and camel-builder's free AI nearly used (closed for the day by ×).
+  const today = useCreditsToday(!!me?.credits).data;
+  const credits = creditsBar(today, useClosedBars(me?.id));
+  const bar = boxBar({ live, me, usage, credits, closed: closedHere, now: Date.now() });
   if (bar?.kind === "live") return bot ? <LiveBar key={bot.id} bot={bot} bar={bar.bar} /> : null;
   if (bar?.kind === "usage") return <UsageBar level={bar.level} left={budget.data ? messagesLeft(budget.data) : 1} />;
+  if (bar?.kind === "credits") return me && today ? <CreditsUsageBar level={bar.level} today={today} me={me} /> : null;
   return bar ? <AnnouncementBar announcement={bar.announcement} bot={bot} bots={bots} /> : null;
 }
 

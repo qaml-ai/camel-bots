@@ -232,6 +232,11 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- tests/webhooks.test.ts, "hooks are scoped, rotate, …" (run 41932222908, 2026-11-04): webhook rate limits count
+  per calendar minute of the database's clock, and the test's 31 requests (30 allowed, then a 429) crossed into the
+  next minute, so the count started again and the 31st got a 202. Both burst tests now start with at least 10
+  seconds left in the minute (`roomInMinute`). Started at :56, the test waits for the new minute and passes.
+
 - tests/templates-character.test.ts, composition and memory behavior (run 41898657353, 2026-11-04):
   its correctness check inherited the production typechecker's 15-second wall deadline while sharing the runner
   with three other files. It now gets 60 seconds for a single check, without retries. The catalogue and the

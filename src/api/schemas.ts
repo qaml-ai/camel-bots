@@ -38,6 +38,7 @@ export const Me = z.object({
   email: z.string().nullable().describe("The effective email, or null: the one they added and confirmed, else the verified one Discord gave at sign-in. Help replies and offline notices go to it"),
   emailSource: EmailSource.nullable().optional().describe("Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's"),
   notifyOffline: z.boolean().describe("Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only"),
+  notifyCreditsLow: z.boolean().describe("Whether they opted into DMs when their credits will run out before free AI resets"),
   notifyReferrals: z.boolean().describe("Whether they get a DM when they earn free credits (\"Free credit updates\")"),
   preferredLocale: PreferredLocale.nullable().optional().describe("The language they chose for the web app; null when they have not chosen one. Independent of Discord's locale"),
   creator: z.enum(["offer", "pending", "approved", "ended", "declined", "removed"]).optional().describe("Creator program state; absent when locked or uncovered"),
@@ -74,7 +75,7 @@ export const OpsRows = z.object({
   signins: z.array(z.record(z.string(), z.unknown())).optional().describe("after_signin only: every sign-in with Discord in those days outside the team, by the kinds of browser it started and finished in: completed, other_browser, confirmed and held"),
   connects: z.array(z.record(z.string(), z.unknown())).optional().describe("after_signin only: MCP clients connecting (the OAuth server's steps, counted hourly on each node: mcp_oauth), by UTC day, client (chatgpt, codex, mcp or unknown), step (mcp_401, metadata, register, authorize, consent, token) and outcome: count, over the last days whole UTC days (today's so far included)"),
 }).meta({ id: "OpsRows" });
-export const UpdateMe = z.object({ notifyOffline: z.boolean().optional(), notifyTips: z.boolean().optional(), notifyReferrals: z.boolean().optional(), preferredLocale: PreferredLocale.optional() }).meta({ id: "UpdateMe" });
+export const UpdateMe = z.object({ notifyOffline: z.boolean().optional(), notifyTips: z.boolean().optional(), notifyReferrals: z.boolean().optional(), notifyCreditsLow: z.boolean().optional(), preferredLocale: PreferredLocale.optional() }).meta({ id: "UpdateMe" });
 export const AgreeToTerms = z.object({
   version: z.string().max(40).describe("The Terms' version the dialog showed (their date, 2026-10-21): only the current one is taken"),
 }).meta({ id: "AgreeToTerms" });
@@ -707,6 +708,15 @@ export const Rewards = z.object({
   friendBots: z.object({ credits: z.number().int(), earnedCredits: z.number().int(), recent: z.array(z.object({ name: z.string(), at: z.string() })) }),
   codes: z.object({ earnedCredits: z.number().int() }),
 }).meta({ id: "Rewards" });
+
+/** The rail and menu's cached free AI pools and shared credit forecast. */
+export const CreditsToday = z.object({
+  day: z.string(), resetsAt: z.string(), balance: z.number().int().nullable(),
+  pools: z.array(z.object({ pool: z.string(), freeCredits: z.number(), leftCredits: z.number(), usedCredits: z.number(), paidCredits: z.number() })),
+  pace: z.number().nullable(),
+  forecast: z.object({ fraction: z.number(), lastsUntilReset: z.boolean(), runsOutAt: z.string().nullable() }).nullable(),
+  low: z.boolean(),
+}).meta({ id: "CreditsToday" });
 
 /**
  * A person's credit ledger (GET /api/credits, src/app/credit-ledger.ts), read from camelRun: credits throughout (paid as

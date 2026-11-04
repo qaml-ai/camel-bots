@@ -289,6 +289,45 @@
         }
       }
     },
+    "/api/credits/today": {
+      "get": {
+        "summary": "Today's free AI pools, shared credit balance and paid pace forecast until the reset; cached for 30 seconds",
+        "operationId": "getApiCreditsToday",
+        "parameters": [
+          {
+            "name": "fresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "1 to bypass the cache and refresh this owner's entry after a purchase; omit to use the cache"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditsToday"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/credits": {
       "get": {
         "summary": "The signed-in user's credit ledger, read from camelRun: paid balance and its lots, today's free pools, spend per pool and resource, the last 30 days, and the history of entries (newest first, paged)",
@@ -431,7 +470,7 @@
         }
       },
       "patch": {
-        "summary": "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals and preferredLocale (each only when given)",
+        "summary": "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals, notifyCreditsLow and preferredLocale (each only when given)",
         "operationId": "patchApiMe",
         "requestBody": {
           "required": true,
@@ -4511,6 +4550,10 @@
             "type": "boolean",
             "description": "Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only"
           },
+          "notifyCreditsLow": {
+            "type": "boolean",
+            "description": "Whether they opted into DMs when their credits will run out before free AI resets"
+          },
           "notifyReferrals": {
             "type": "boolean",
             "description": "Whether they get a DM when they earn free credits (\"Free credit updates\")"
@@ -4681,6 +4724,7 @@
           "avatarUrl",
           "email",
           "notifyOffline",
+          "notifyCreditsLow",
           "notifyReferrals",
           "notifyTips",
           "ops",
@@ -4770,6 +4814,9 @@
             "type": "boolean"
           },
           "notifyReferrals": {
+            "type": "boolean"
+          },
+          "notifyCreditsLow": {
             "type": "boolean"
           },
           "preferredLocale": {
@@ -9500,6 +9547,90 @@
           "makers",
           "friendBots",
           "codes"
+        ]
+      },
+      "CreditsToday": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string"
+          },
+          "resetsAt": {
+            "type": "string"
+          },
+          "balance": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "pools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pool": {
+                  "type": "string"
+                },
+                "freeCredits": {
+                  "type": "number"
+                },
+                "leftCredits": {
+                  "type": "number"
+                },
+                "usedCredits": {
+                  "type": "number"
+                },
+                "paidCredits": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "pool",
+                "freeCredits",
+                "leftCredits",
+                "usedCredits",
+                "paidCredits"
+              ]
+            }
+          },
+          "pace": {
+            "nullable": true,
+            "type": "number"
+          },
+          "forecast": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "fraction": {
+                "type": "number"
+              },
+              "lastsUntilReset": {
+                "type": "boolean"
+              },
+              "runsOutAt": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "required": [
+              "fraction",
+              "lastsUntilReset",
+              "runsOutAt"
+            ]
+          },
+          "low": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "day",
+          "resetsAt",
+          "balance",
+          "pools",
+          "pace",
+          "forecast",
+          "low"
         ]
       },
       "CreditLedger": {
