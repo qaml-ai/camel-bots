@@ -161,3 +161,22 @@ test("authenticated web commands execute in the owner and implementation queues"
   const calls=camelRun.calls.filter(c=>c.path.endsWith("/requests")&&c.body?.method==="execute");
   assert.equal(calls.length,2);assert.equal(calls[0].body.params.actor,USERS.bo.id);assert.equal(calls[1].body.params.actor,USERS.bo.id);
 });
+
+test("coordinator draft tools run in its existing implementation queue",async()=>{
+  const checked=await tool("check",{bot:sharedBot},teamIdentity("bo"),"owner-coordinator-check");
+  assert.equal(checked.error,false,JSON.stringify(checked));assert.equal(checked.value.ok,true);
+  const row=(await db.query("select * from bot_owner_commands where action='tool' and bot=$1",[sharedBot])).rows[0];
+  assert.equal(row.agent,sharedOwner);assert.equal(row.implementation_agent,implementation);
+  assert.equal(row.requester,USERS.bo.id);assert.equal(row.payload.name,"check");
+});
+
+test("migration retires a legacy writable worker before promoting its bot owner",async()=>{
+  const prior=camelRun.agent(sharedOwner)!;
+  await db.query("update bot_workers set generation=1 where bot=$1",[sharedBot]);
+  const started=await tool("work_on_bot",{bot:sharedBot,task:"Inspect the shared bot after its owner migration"},asAna,"migration-owner");
+  assert.equal(started.error,false,started.value);
+  const replaced=started.result._meta["camelrun/spawn"].agent;
+  assert.notEqual(replaced,prior.id);assert.equal(camelRun.agent(prior.id),undefined);
+  assert.equal((await db.query("select generation from bot_workers where bot=$1",[sharedBot])).rows[0].generation,2);
+  sharedOwner=replaced;
+});

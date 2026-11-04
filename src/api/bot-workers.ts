@@ -157,6 +157,7 @@ export class BotWorkers {
       description: "Works on one of a person's camel-bots bots in the background, for their camel-builder",
       systemPrompt: OWNER_INSTRUCTIONS,
       fileTools: false,
+      delegate: { maxParallel: MAX_WORKERS, maxDepth: 3 },
       humanInput: { expiresInSeconds: 86_400 },
       ...DATA_POLICY,
       ...(model ? { model } : {}),
@@ -174,13 +175,15 @@ export class BotWorkers {
   async ensure(owner: string, bot: string, draft: VolumeHandle): Promise<string> {
     const principal = await botPrincipal(this.config.db, bot);
     if (owner !== principal.subject) throw new Error("The bot's billing principal changed; retry the request");
-    const { rows: [old] } = await this.config.db.query("select owner,agent from bot_workers where bot=$1", [bot]);
+    const { rows: [old] } = await this.config.db.query("select owner,agent,generation from bot_workers where bot=$1", [bot]);
     if (old && old.owner !== owner) throw new Error("The previous owner agent must be drained before changing the payer");
+    // A pre-owner worker may still be executing an old file-enabled definition; retire it before promotion.
+    if (old && old.generation < 2) await this.drain(bot);
     const { session } = await this.config.agents.runtime.upsertAgent(workerKey(this.config.publicUrl, bot), {
       definition: await this.definitionId(), subject: owner, context: { builder: "worker", bot }, name: "bot-worker", bucket: BUILDER_BUCKET,
     });
     await mountDraft(this.config.agents.runtime, session.id, { id: draft.id });
-    await this.config.db.query(`insert into bot_workers(bot,owner,agent) values($1,$2,$3)
+    await this.config.db.query(`insert into bot_workers(bot,owner,agent,generation) values($1,$2,$3,2)
       on conflict(bot) do update set agent=excluded.agent where bot_workers.owner=excluded.owner`, [bot, owner, session.id]);
     return session.id;
   }

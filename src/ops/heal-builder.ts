@@ -131,7 +131,8 @@ export class BuilderHealer {
       // A crash before advancing is safe: inputs have stable IDs, and the resumed request is discoverable.
       if (inputs.length || await this.runtime.requestOrNull(a.agent, next)) {
         const { rows: [activity] } = await this.db.query(`select
-          exists (select 1 from builder_sends where owner = $1 and source <> 'heal' and at > $2) as chatted,
+          (exists (select 1 from builder_sends where owner = $1 and source <> 'heal' and at > $2)
+            or exists (select 1 from bot_authoring_requests where bot=$3 and created_at>$2)) as chatted,
           (select version from bot_releases where bot = $3) as version`, [a.owner, a.idle_checked_at, a.bot]);
         for (const input of inputs) {
           const args = input.detail.arguments;
@@ -203,7 +204,8 @@ export class BuilderHealer {
 export async function healPublishAttempt(db: Db, agent: string, request: string | undefined, bot: string): Promise<{ id: string; version: number; state: string; chatted: boolean } | null> {
   if (!request) return null;
   const { rows } = await db.query(`select a.id::text, a.version, a.state, a.request_id,
-    exists (select 1 from builder_sends s where s.owner = b.owner and s.source <> 'heal' and s.at > a.idle_checked_at) as chatted
+    (exists (select 1 from builder_sends s where s.owner = b.owner and s.source <> 'heal' and s.at > a.idle_checked_at)
+      or exists (select 1 from bot_authoring_requests q where q.bot=a.bot and q.created_at>a.idle_checked_at)) as chatted
     from heal_attempts a join app_bots b using (bot) where a.mode = 'on' and a.agent = $1 and a.bot = $2`, [agent, bot]);
   return rows.find(a => a.request_id === request || resumeId(a.request_id) === request) ?? null;
 }

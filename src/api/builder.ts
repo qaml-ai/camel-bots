@@ -763,7 +763,7 @@ export class Builder {
       const { rows } = await this.config.db.query(`
         select d.bot as id, d.name, r.version as "releasedVersion"
         from app_bots b join discord_bots d using (bot) join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
-        where b.owner = $1 and b.saved_hash is not null and v.source_hash is not null and b.saved_hash <> v.source_hash
+        where ${botVisibleSql("b","$1")} and b.saved_hash is not null and v.source_hash is not null and b.saved_hash <> v.source_hash
         order by b.updated_at desc, d.bot limit $2`, [owner, UNPUBLISHED_BOTS]);
       const pending = rows as Array<{ id: string; name: string; releasedVersion: number }>;
       if (!pending.length) return null;
@@ -774,9 +774,9 @@ export class Builder {
         "<unpublished>",
         "Saved code not live yet (only a published version runs in Discord; the test channel runs the saved code):",
         ...pending.map(bot => `- @${bot.name} (${bot.id}): version ${bot.releasedVersion} is live; the saved code has changes since.`),
-        asked === "publish" ? `The person asks to publish: call publish_bot ${target ? `for @${target.name} ` : "(ask which bot only if it isn't clear) "}now, before anything else; its card is their approval.`
-          : asked === "unchanged" ? `The person says something didn't change: if it's about ${target ? `@${target.name}` : "one of these"}, say the change is saved but not live, and call publish_bot for it (its card is their approval).`
-          : "If the person asks to publish, release or update one, or why a change doesn't show in Discord, call publish_bot for it (its card is their approval). Otherwise don't bring it up.",
+        asked === "publish" ? `The person asks to publish: call work_on_bot ${target ? `for @${target.name} ` : "(ask which bot only if it isn't clear) "}now with that request; its owner agent asks for their approval.`
+          : asked === "unchanged" ? `The person says something didn't change: if it's about ${target ? `@${target.name}` : "one of these"}, say the change is saved but not live, and call work_on_bot with their publish request.`
+          : "If the person asks to publish, release or update one, or why a change doesn't show in Discord, send that request through work_on_bot. Otherwise don't bring it up.",
         "</unpublished>",
       ].join("\n");
     } catch (error) {
@@ -868,8 +868,8 @@ export class Builder {
       // Paid credits on: what it says of free AI and credits follows (creditsNote), so it never promises free AI it can't give;
       // and a bot's made-with line can be taken off (withMadeWithSwitch).
       systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, this.config.twitch === true, templates), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true, this.config.creators === true)}\n`] : [])].join(""),
-      // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
-      fileTools: true,
+      // Personal conversations delegate every bot operation and cannot edit any mounted files.
+      fileTools: false,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
       // draws with draw_picture, its own tool, not camelRun's generate_image: a JPEG that fits a look, a few a run.
       // web_search and web_fetch look up outside APIs and facts; they only read, and what they read is data.
@@ -997,7 +997,8 @@ export class Builder {
     };
     if (!await idle(db)) return null;
     const agent = await this.ensureBotOwner(bot);
-    if (await this.workers.busy(agent) || (await this.pendingInputs(agent)).length) return null;
+    const implementation=(await db.query("select implementation_agent from bot_workers where bot=$1",[bot])).rows[0]?.implementation_agent;
+    if (await this.workers.busy(agent) || implementation && await this.workers.busy(implementation) || (await this.pendingInputs(agent)).length) return null;
     if (await this.drafts.unsaved(bot)) return null;
     return this.forOwner(owner, async sql => {
       if (!await idle(sql)) return null;
@@ -2159,7 +2160,10 @@ export class Builder {
 
   async migrateBotOwners(): Promise<void> {
     const { rows } = await this.config.db.query("select bot from app_bots order by bot");
-    for (const row of rows) await this.ensureBotOwner(row.bot);
+    for (const row of rows) {
+      try { await this.ensureBotOwner(row.bot); }
+      catch (error) { console.error(JSON.stringify({type:"bot_owner_migration_failed",bot:row.bot,error:(error as Error).message})); }
+    }
   }
 
   /** Called while ownership moves are fenced by the bot row lock. */
@@ -2217,8 +2221,14 @@ export class Builder {
     if(principal.subject!==identity.subject) throw new Error("The bot's paying principal changed");
     if(row.result!==null) return row.result;
     if(!identity.context.implementation) {
-      const implementation=await this.workers.implementer(row.bot,principal.subject,await this.drafts.volume(row.bot));
-      await this.config.db.query("update bot_owner_commands set implementation_agent=$2 where id=$1",[id,implementation]);
+      const implementation=await withBotOwnerLock(this.config.db,row.bot,async()=>{
+        const current=(await this.config.db.query("select agent,owner from bot_workers where bot=$1",[row.bot])).rows[0];
+        const owner=await botPrincipal(this.config.db,row.bot);
+        if(current?.agent!==row.agent || current.owner!==principal.subject || owner.subject!==principal.subject) throw new Error("The bot's owner changed before this command started");
+        const agent=await this.workers.implementer(row.bot,principal.subject,await this.drafts.volume(row.bot));
+        await this.config.db.query("update bot_owner_commands set implementation_agent=$2 where id=$1",[id,agent]);
+        return agent;
+      });
       await this.executeOwnerCommand(implementation,id,row.requester,true);
       return (await this.config.db.query("select result from bot_owner_commands where id=$1",[id])).rows[0]?.result;
     }
@@ -2892,7 +2902,18 @@ export class Builder {
       implement_bot: tool({
         description: "Delegate this bot's implementation, checks, previews and saving to its coordinated implementation agent; completion returns as a notification.",
         input: schema.Object({ task: schema.String() }),
-        execute: async (args,context) => withBotOwnerLock(db,String(context.identity?.context.bot ?? ""),async()=>{ const caller = await this.actor(context.identity); if(context.identity?.context.implementation) throw new Error("Implementation agents cannot delegate further"); const principal=await requireBotAccess(db,caller.owner,caller.bot!,"spend"); const draft=await this.drafts.volume(caller.bot!); const agent=await this.workers.implementer(caller.bot!,principal.subject,draft); const front=(await db.query("select agent from builder_agents where owner=$1",[caller.owner])).rows[0]?.agent ?? await this.ensureAgent(caller.owner); await db.query("insert into bot_implementation_requests(request_id,bot,requester,front_agent,implementation_agent) values($1,$2,$3,$4,$5) on conflict(request_id) do nothing",[`spawn_${context.idempotencyKey}`,caller.bot,caller.owner,front,agent]); return spawnAgent({agent,task:args.task,name:"implementation",output:WORKER_OUTPUT}); }),
+        execute: async (args,context) => withBotOwnerLock(db,String(context.identity?.context.bot ?? ""),async()=>{
+          const caller = await this.actor(context.identity);
+          if(context.identity?.context.implementation) throw new Error("Implementation agents cannot delegate further");
+          const principal=await requireBotAccess(db,caller.owner,caller.bot!,"spend");
+          const agent=await this.workers.implementer(caller.bot!,principal.subject,await this.drafts.volume(caller.bot!));
+          const front=(await db.query("select agent from builder_agents where owner=$1",[caller.owner])).rows[0]?.agent ?? await this.ensureAgent(caller.owner);
+          const request=`spawn_${context.idempotencyKey}`;
+          await db.query("insert into bot_implementation_requests(request_id,bot,requester,front_agent,implementation_agent) values($1,$2,$3,$4,$5) on conflict(request_id) do nothing",[request,caller.bot,caller.owner,front,agent]);
+          // The coordinator yields after delegation; follow its completion turn, not the initial turn's exit.
+          await db.query("update heal_attempts set request_id=$3,request_cost_usd=0 where bot=$1 and agent=$2 and request_id=$4 and mode='on' and state='prompted' and finished_at is null",[caller.bot,caller.agent,`child_${request}`,context.identity?.requestId]);
+          return spawnAgent({agent,task:args.task,name:"implementation",output:WORKER_OUTPUT});
+        }),
       }),
       deliver_result: tool({
         description: "Send this implementation completion to the private builder that requested it; never choose a recipient.",
@@ -3474,7 +3495,7 @@ export class Builder {
           if (!channels.length || channels.length > 50) throw new Error("channels: 1-50 channel ids of that server (list_channels)");
           if (!/^\d{15,21}$/.test(args.guild) || channels.some(channel => !/^\d{15,21}$/.test(channel))) throw new Error("guild and channels: Discord ids (list_channels)");
           let after: Awaited<ReturnType<Bots["bind"]>>;
-          try { after = await this.config.bots.bind(found.id, args.guild, channels, { voice: true }); }
+          try { after = await this.config.bots.bind(found.id, args.guild, channels, { voice: true, actor: owner }); }
           catch (error) {
             if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, await this.config.bots.permissions(found.id, "own"))} with the person to add it, then call this again`);
             throw error;
@@ -3496,7 +3517,7 @@ export class Builder {
             if (!found.released) throw new Error(`@${found.name} has no published version yet: publish_bot first (the person approves it), then add_all_channels`);
             if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels)");
             let after: Awaited<ReturnType<Bots["bind"]>>;
-            try { after = await this.config.bots.bind(found.id, args.guild, ALL_CHANNELS); }
+            try { after = await this.config.bots.bind(found.id, args.guild, ALL_CHANNELS, { actor: caller.owner }); }
             catch (error) {
               if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, await this.config.bots.permissions(found.id, "own"))} with the person to add it, then call this again`);
               throw error;
