@@ -32,7 +32,7 @@ camelRun's end-user credits meter every call and hold balances; camelBots sets a
 | Tenant free amounts | `builder` = `BUILDER_DAILY_USD`, `bot:*` = `AI_DAILY_USD`, both $1 in production | `EndUserCredits.allowances()`; `infra/terraform/variables.tf` |
 | Per-person amounts | camelRun per-person allowance overrides, written only by `EndUserCredits.applyAllowances` from `dailyAllowanceSql` | `src/app/credits.ts`, `src/app/creator-sql.ts` |
 | Pool | The person's camelRun balance, spent after the bucket's free amount at cost +75% (`CREDIT_MARKUP_BPS` 7,500); only `builder` and `bot:*` may spend it (`paidSettings()`) | `src/app/credits.ts`, `src/shared/paywall.ts` |
-| Bought | Discord packs (never expire) and the Plus plan (1,250 a month: a camelRun lot spent first that camelRun expires at the period's end), granted as camelRun ledger entries | `src/app/purchases.ts`, `docs/paid-credits.md` |
+| Bought | Discord packs (never expire) and the Plus plan (1,250 a month: a camelRun lot spent after the bucket's free amount and before packs' credits, that camelRun expires at the period's end), granted as camelRun ledger entries | `src/app/purchases.ts`, `docs/paid-credits.md` |
 | Rewarded | Referrals, earned rewards, codes; granted to the same balance within monthly program budgets (1,000,000 credits each); past those, they wait in camelBots for next month | `src/app/referrals.ts`, `src/app/rewards.ts`, `docs/referrals.md`, `docs/rewards.md` |
 | Out of credit | camelRun answers 402 `END_USER_CREDIT` or stops a run; camelBots shows the paywall, the low line (`builderFreeLow`) and the "used today's free AI" DM | `src/api/builder.ts`, `src/ops/owner-notices.ts` |
 

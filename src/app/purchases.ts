@@ -401,8 +401,8 @@ export class Purchases implements PaidCredits {
 
   /**
    * A plan month's 1,250 credits (key `discord-plan:<subscription>:<period start>`), once: a camelRun lot that expires at
-   * the period's end (`expiresAt`; 31 days from its start when Discord gives no end), spent before packs' credits by
-   * every bucket, and taken away by camelRun then (an `expiry` entry). A period already over (a month never granted while
+   * the period's end (`expiresAt`; 31 days from its start when Discord gives no end), spent after the bucket's free
+   * amount and before packs' credits, by every bucket, and taken away by camelRun then (an `expiry` entry). A period already over (a month never granted while
    * it ran) gets nothing: its credits would expire as they came. Earlier months not yet ended are marked ended.
    */
   private async grantMonth(s: Subscription, entitlement: PurchaseRow, start: string, end: string | null): Promise<void> {
@@ -436,7 +436,7 @@ export class Purchases implements PaidCredits {
     this.onPlan?.(s.user_id);
   }
 
-  /** What is left of a plan month, in camelRun's units: its lot's remaining, as camelRun keeps it (spent first, by AI and spends alike). */
+  /** What is left of a plan month, in camelRun's units: its lot's remaining, as camelRun keeps it (the first paid credit spent, by AI and spends alike; AI takes the day's free amount before it). */
   private async leftover(month: MonthRow, user?: EndUser): Promise<number> {
     const person = user ?? await this.options.credits.get(month.owner);
     return lotsOf(person).find(lot => lot.key === monthKey(month))?.remaining ?? 0;
@@ -590,7 +590,7 @@ export class Purchases implements PaidCredits {
 
   /**
    * Take `credits` from a person's balance, once per key (key as given; the same key again answers true and takes
-   * nothing more). It is a camelRun spend (the soonest expiring credits first: a Plus month's before packs'), refused
+   * nothing more). It is a camelRun spend (the soonest expiring credits first: a Plus month's before packs'; straight from the balance, as it is not AI), refused
    * whole when the balance less what calls in flight hold is short (409 INSUFFICIENT_BALANCE): then false, nothing taken
    * and nothing recorded, so the same key may be tried again later (once they have the credits). Spends before
    * 2026-11-03 were posted as refunds: their key again is camelRun's IDEMPOTENCY_CONFLICT, and was taken already.

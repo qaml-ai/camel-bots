@@ -130,7 +130,7 @@ export function backIn(now = Date.now()): string {
 export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">, { title: string; line: (now?: number) => string }> = {
   out: { title: "You're out of free AI for today", line: (now) => translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now)) }) },
   low: { title: "You've used most of today's free AI", line: (now) => translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now)) }) },
-  menu: { title: "Get more AI", line: () => translateText("You get free AI every day. Credits keep camel-builder and your bots going after it runs out.") },
+  menu: { title: "Get more AI", line: () => translateText("You get free AI every day, and it is always used first. Credits keep camel-builder and your bots going after it runs out.") },
   made_with: { title: "Take “Made with camelAI” off your bots", line: () => translateText("camelBot Plus takes it off up to 3 bots. Or use 100 credits a month for each bot.") },
 };
 
@@ -186,7 +186,7 @@ const PLUS: Offer = {
   points: [
     `${number(CREDIT_OFFERS.plan.credits)} credits every month. About ${aboutMessages(CREDIT_OFFERS.plan.credits)} messages.`,
     "Takes “Made with camelAI” off up to 3 of your bots",
-    "Renews each month. Unused credits end with the month.",
+    "Renews each month. Your free AI is used first. Unused credits end with the month.",
   ],
 };
 
