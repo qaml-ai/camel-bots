@@ -203,6 +203,12 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- tests/templates-character.test.ts, composition and memory behavior (run 41898657353, 2026-11-04):
+  its correctness check inherited the production typechecker's 15-second wall deadline while sharing the runner
+  with three other files. It now gets 60 seconds for a single check, without retries. The catalogue and the
+  character's separate cold/warm timing test continue to enforce performance budgets; production stays at 15 seconds.
+  Stopping the first typecheck worker for 17 seconds reproduced the old failure; the same pause passes now.
+
 - tests/rolling-deploy.test.ts (run 41898577287, 2026-11-04): its continuous 20-message/second producer
   outran execution on a slow runner and triggered intentional `bot_overloaded` shedding. It now keeps at most
   eight messages awaiting a reply while retaining the same rate ceiling, overlap, handoff and delivery checks.

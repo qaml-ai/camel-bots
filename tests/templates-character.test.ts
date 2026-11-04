@@ -647,7 +647,9 @@ export default defineModule({
 
 test("35, 38, 39: composed with others (a STOP never reaches it), notes through the bus, Memory off and the sweep, the panel", { skip, timeout: 120_000 }, async () => {
   const files = await bot([], ["moderation", "welcome", "leveling"], { probe: VOICE });
-  const checked = await checkBot(files, { pool });
+  // This checks the probe's types and warnings, not performance. Other files share the CI CPUs;
+  // the catalogue and the first test above enforce the cold/warm performance budgets separately.
+  const checked = await checkBot(files, { pool, wallMs: 60_000 });
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
   const rig = await TemplateRig.start(files, pool);
   try {
