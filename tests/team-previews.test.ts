@@ -229,11 +229,11 @@ test("only team owners and admins can use deployed secrets in previews, includin
     assert.deepEqual(denied.actions, []);
   }
   assert.equal(secretRequests.length, 0, "a member's code never sends either secret to an external service");
-  assert.equal((await call("ana", "PATCH", `/api/teams/${team.body.id}/members/${people.bo.id}`, { role: "admin" })).status, 200);
+  assert.equal((await call("ana", "PATCH", `/api/teams/${team.body.id}/members/${people.bo.id}`, { role: "admin" })).status, 204);
   for (const body of [usesKey, usesHostKey]) assert.equal((await trySource("bo", body)).outcome.ok, true);
   assert.equal(secretRequests[0]?.authorization, `Bearer ${key}`);
   assert.equal(secretRequests[1]?.serverKey, key);
-  assert.equal((await call("ana", "PATCH", `/api/teams/${team.body.id}/members/${people.bo.id}`, { role: "member" })).status, 200);
+  assert.equal((await call("ana", "PATCH", `/api/teams/${team.body.id}/members/${people.bo.id}`, { role: "member" })).status, 204);
   assert.match((await trySource("bo", usesHostKey)).outcome.error, /Only a team owner or admin/, "cached integration data still checks the current role");
   assert.equal(secretRequests.length, 2);
   assert.equal((await trySource("ana", usesKey)).outcome.ok, true);
