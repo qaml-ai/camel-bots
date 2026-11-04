@@ -259,6 +259,19 @@ test("a suspended implementation notifies its requester and its resumed result a
   assert.equal(camelRun.agent(asAna.agent)!.prompts.length,count);
 });
 
+test("a private release approval cannot publish code saved after the card was shown",async()=>{
+  const before=(await db.query("select saved_hash from app_bots where bot=$1",[sharedBot])).rows[0].saved_hash;
+  const input=camelRun.ask(sharedOwner,{requestId:"stale-release",kind:"approval",message:"Release reviewed code",detail:{tool:"publish_bot",arguments:{bot:sharedBot}},audience:[USERS.ana.id]});
+  const listed=await tool("pending_bot_inputs",{bot:sharedBot},asAna);assert.ok(listed.value.inputs.some((item:{id:string})=>item.id===input.id));
+  await db.query("update app_bots set saved_hash='changed-after-review' where bot=$1",[sharedBot]);
+  try {
+    const execute=await tool("publish_bot",{bot:sharedBot},{...teamIdentity("ana"),approval:{input:input.id,at:Date.now(),by:{from:USERS.ana.id}}} as Identity);
+    assert.equal(execute.error,true);assert.match(execute.value,/saved code changed/);
+    const response=(await (await mcp(await camelRun.runtime.request(tools,{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"answer_bot_input",arguments:{bot:sharedBot,input:input.id},inputResponses:{input_1:{action:"accept"}}}},asAna))).json()).result;
+    assert.equal(response.isError,true);assert.equal(input.state,"declined");
+  } finally {await db.query("update app_bots set saved_hash=$2 where bot=$1",[sharedBot,before]);}
+});
+
 test("migration detaches a legacy front whose mounted draft disagrees with its recorded focus",async()=>{
   const front=camelRun.agent(asAna.agent)!;
   front.mounts.push({volumeId:await draftVolume(sharedBot),path:"/bot",mode:"rw"});

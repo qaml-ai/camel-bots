@@ -1490,7 +1490,9 @@ export class Builder {
       const action=botToolAction(String(input.detail.tool??"").replace(/^bot__/,""));
       try { await requireBotAccess(this.config.db,user,bot,action); }
       catch { await this.answerInput(agent,input.id,{action:"decline"},{id:user}).catch(()=>{});continue; }
-      await this.config.db.query("insert into bot_owner_input_routes(input_id,bot,requester,agent,request_id) values($1,$2,$3,$4,$5) on conflict(input_id) do nothing",[input.id,bot,user,agent,input.requestId]);
+      const release=String(input.detail.tool??"").replace(/^bot__/,"")==="publish_bot" && input.detail.arguments?.version===undefined;
+      await this.config.db.query(`insert into bot_owner_input_routes(input_id,bot,requester,agent,request_id,release,saved_hash,saved_snapshot)
+        select $1,bot,$3,$4,$5,$6,saved_hash,saved_snapshot from app_bots where bot=$2 on conflict(input_id) do nothing`,[input.id,bot,user,agent,input.requestId,release]);
       answer.push(input);
     }
     return answer;
@@ -1499,6 +1501,16 @@ export class Builder {
   private async answerBotInput(user:string,bot:string,id:string,context:ToolContext) {
     const input=(await this.pendingBotInputs(user,bot)).find(item=>item.id===id);
     if(!input) return {done:true,pending:false};
+    const release=String(input.detail.tool??"").replace(/^bot__/,"")==="publish_bot" && input.detail.arguments?.version===undefined;
+    const checkRelease=async()=>{
+      if(!release) return;
+      try { await this.releaseApproval(user,bot,input.agent,input.id); }
+      catch(error) {
+        await this.answerInput(input.agent,input.id,{action:"decline",content:{reason:"The saved code changed; review it and request release again."}},{id:user});
+        throw error;
+      }
+    };
+    await checkRelease();
     let accepted=false, content:unknown;
     if(input.kind==="approval") accepted=await context.confirm(`${input.message}\n\n${input.detail.tool??"Action"}: ${JSON.stringify(input.detail.arguments??input.detail.argumentsPreview??{})}`);
     else if(input.kind==="url") accepted=await context.requireUrl(input.detail.url!,input.message);
@@ -1510,8 +1522,19 @@ export class Builder {
     }
     // Approval may arrive days later. Recheck both the current principal and this input's current requester.
     if(!(await this.pendingBotInputs(user,bot)).some(item=>item.id===id)) return {done:true,pending:false};
+    if(accepted) await checkRelease();
     await this.answerInput(input.agent,id,{action:accepted?"accept":"decline",...(content!==undefined?{content}:{})},{id:user});
     return {done:true,accepted};
+  }
+
+  /** A release approval authorizes exactly the saved sources shown when its private card was opened. */
+  private async releaseApproval(user:string,bot:string,agent:string,input:string|undefined) {
+    const row=(await this.config.db.query(`select r.saved_hash,r.saved_snapshot,b.saved_hash as current_hash
+      from bot_owner_input_routes r join app_bots b on b.bot=r.bot
+      where r.input_id=$1 and r.bot=$2 and r.requester=$3 and r.agent=$4 and r.release`,[input??"",bot,user,agent])).rows[0];
+    if(!row) throw new ApiError(409,"release_review_required","Open this release approval in your private builder before approving it.");
+    if(row.saved_hash!==row.current_hash) throw new ApiError(409,"saved_changed","The saved code changed after release was requested; review it and release again.");
+    return {hash:row.saved_hash as string|null,snapshot:row.saved_snapshot as string|null};
   }
 
   /**
@@ -2114,6 +2137,8 @@ export class Builder {
   /** A runtime completion, including a resumed input, belongs to the original implementation request. */
   private async implementationRequest(bot:string,notification:string) {
     const request=notification.startsWith("child_") ? notification.slice(6) : notification;
+    const direct=(await this.config.db.query("select * from bot_implementation_requests where bot=$1 and request_id=$2",[bot,request])).rows[0];
+    if(direct) return direct;
     const requests=(await this.config.db.query("select * from bot_implementation_requests where bot=$1",[bot])).rows;
     const routes=(await this.config.db.query("select agent,requester,request_id from bot_owner_input_routes where bot=$1",[bot])).rows;
     return requests.find(row=>{
@@ -2283,8 +2308,8 @@ export class Builder {
     const {agent,id}=await withBotOwnerLock(this.config.db,bot,async()=>{
     const agent=await this.ensureBotOwnerLocked(bot);
     const id=`owner_${randomBytes(16).toString("hex")}`;
-    const saved=(await this.config.db.query("select saved_hash from app_bots where bot=$1",[bot])).rows[0]?.saved_hash;
-    await this.config.db.query("insert into bot_owner_commands(id,bot,requester,agent,action,payload) values($1,$2,$3,$4,$5,$6::jsonb)",[id,bot,user,agent,action,JSON.stringify({...payload, expectedSavedHash:saved})]);
+    const saved=(await this.config.db.query("select saved_hash,saved_snapshot from app_bots where bot=$1",[bot])).rows[0];
+    await this.config.db.query("insert into bot_owner_commands(id,bot,requester,agent,action,payload) values($1,$2,$3,$4,$5,$6::jsonb)",[id,bot,user,agent,action,JSON.stringify({...payload, expectedSavedHash:saved?.saved_hash??null,expectedSavedSnapshot:saved?.saved_snapshot??null})]);
     return {agent,id};
     });
     // Never hold the admission lock while waiting on a turn that may itself delegate work.
@@ -2375,7 +2400,7 @@ export class Builder {
     else {
       const saved=(await this.config.db.query("select saved_hash from app_bots where bot=$1",[row.bot])).rows[0]?.saved_hash;
       if(row.payload.version===undefined && saved!==row.payload.expectedSavedHash) throw new ApiError(409,"saved_changed","The saved code changed after release was requested; review it and release again");
-      result=await this.config.bots.release(row.bot,row.payload.version as number|undefined,row.requester,undefined,row.payload.label as string|undefined);
+      result=await this.config.bots.release(row.bot,row.payload.version as number|undefined,row.requester,undefined,row.payload.label as string|undefined,row.payload.version===undefined?{hash:row.payload.expectedSavedHash,snapshot:row.payload.expectedSavedSnapshot}:undefined);
     }
     await this.config.db.query("update bot_owner_commands set result=$2::jsonb where id=$1",[id,JSON.stringify(result)]);
     return result;
@@ -3888,7 +3913,8 @@ export class Builder {
               let released;
               try {
                 if (heal && (heal.state !== "prompted" || heal.chatted || args.version !== undefined)) throw new Error("The owner returned or the heal changed its publish target");
-                released = await bots.release(found.id, args.version, caller.owner, heal?.version, args.label);
+                const reviewed=args.version===undefined && !heal ? await this.releaseApproval(caller.owner,found.id,caller.agent,context.identity?.approval?.input) : undefined;
+                released = await bots.release(found.id, args.version, caller.owner, heal?.version, args.label, reviewed);
               } catch (error) {
                 if (heal) await failHealPublish(this.config.db, heal.id, found.id, clipError(error, 200));
                 throw error;

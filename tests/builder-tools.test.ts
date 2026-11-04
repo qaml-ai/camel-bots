@@ -105,12 +105,17 @@ const rawTool = async (name: string, args: Record<string, unknown>, options: { a
   const params = { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}) };
   const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params };
   const as = options.as ?? asAna;
+  const approvalId=`in_${randomBytes(4).toString("hex")}`;
+  if(options.approvedBy && name==="publish_bot" && args.version===undefined) await db.query(`
+    insert into bot_owner_input_routes(input_id,bot,requester,agent,request_id,release,saved_hash,saved_snapshot)
+    select $1,bot,$2,$3,$4,true,saved_hash,saved_snapshot from app_bots where bot=$5`,
+    [approvalId,as.actor??as.subject,as.agent,options.request??"test-release",args.bot]);
   const request = options.approvedBy
     ? new Request(tools, {
       method: "POST", body: JSON.stringify(message),
       headers: {
         "content-type": "application/json", accept: "application/json, text/event-stream",
-        authorization: `Bearer ${await camelRun.runtime.token(as, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() }, ...(options.request ? { req: options.request } : {}) } })}`,
+        authorization: `Bearer ${await camelRun.runtime.token(as, tools, { claims: { approval: { input: approvalId, by: options.approvedBy, at: Date.now() }, ...(options.request ? { req: options.request } : {}) } })}`,
       },
     })
     : await camelRun.runtime.request(tools, message, as);
@@ -132,7 +137,7 @@ const tool = async (name: string, args: Record<string, unknown>, options: { as?:
     const value = { bot: found.bot as string, agent: found.agent as string, subject: found.owner as string };
     knownOwners.set(found.bot, value); knownOwners.set(found.name, value); if (typeof args.app === "string" && found.app === args.app) knownOwners.set(args.app, value);
   }
-  if (!found && args.app && !knownOwners.has(String(args.app))) return rawTool(name, args, options);
+  if (!found && args.app && (name !== "remove_app" || !knownOwners.has(String(args.app)))) return rawTool(name, args, options);
   const fallback = (await db.query("select b.bot,b.owner,w.agent from app_bots b join bot_workers w using(bot) where b.owner=$1 order by b.created_at limit 1", [front.subject])).rows[0];
   const bound = knownOwners.get(ref) ?? (!ref && typeof args.app === "string" ? knownOwners.get(args.app) : undefined) ?? (found ? knownOwners.get(found.bot) : undefined) ?? (fallback ? { bot: fallback.bot, subject: fallback.owner, agent: fallback.agent } : undefined);
   if (!bound) return rawTool(name, args, options);

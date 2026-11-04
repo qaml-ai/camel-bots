@@ -194,7 +194,7 @@ export class BotWorkers {
   async implementer(bot: string, owner: string, draft: VolumeHandle): Promise<string> {
     const definition = await (this.implementationDefinition ??= this.config.agents.runtime.upsertDefinition(`${workerDefinitionKey(this.config.publicUrl)}-code`, {
       name: "camel-bot-implementation", systemPrompt: workerInstructions(this.config.prompt, this.config.templates !== false),
-      fileTools: true, ...DATA_POLICY,
+      fileTools: true, ...{humanInput:{expiresInSeconds:86_400}}, ...DATA_POLICY,
       ...(this.config.model ? { model: this.config.model } : {}),
       ...(this.config.thinking ? { thinkingLevel: this.config.thinking } : {}),
       mcpServers: [{ name: "bot", url: this.config.toolsUrl, auth: { type: "runtime" }, exposure: "direct", audience: workerAudience(await this.config.tenantId(), this.config.publicUrl) }],

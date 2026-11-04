@@ -11,3 +11,7 @@ alter table bot_workers add column implementation_requester text references user
 alter table bot_authoring_requests add column files jsonb not null default '[]'::jsonb;
 
 alter table bot_implementation_requests add column delivered_requests text[] not null default '{}';
+
+alter table bot_owner_input_routes add column release boolean not null default false;
+alter table bot_owner_input_routes add column saved_hash text;
+alter table bot_owner_input_routes add column saved_snapshot text;
