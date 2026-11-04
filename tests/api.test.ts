@@ -1317,7 +1317,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
  * signed-in users. Nothing on it runs bot code: no v8-exec process starts, so tests on it run without v8-exec too.
  * `member`: how each user is in GUILD, as Discord's guild list says when asked (else its owner, with Administrator).
  */
-async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean; member?: (user: keyof typeof USERS) => { owner: boolean; permissions: bigint } } = {}) {
+async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean; databasePoolSize?: number; member?: (user: keyof typeof USERS) => { owner: boolean; permissions: bigint } } = {}) {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
   const v8 = new V8Exec({ prespawn: 0 });
@@ -1343,9 +1343,11 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
     return undefined;
   };
   const { pool } = await testDatabase();
+  const database = pool();
+  if (options.databasePoolSize !== undefined) database.options.max = options.databasePoolSize;
   const publicUrl = "https://bots.example";
   node = await createNode({
-    node: "apps-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: "apps-node", database, dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: "camelrun-key" },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -2027,14 +2029,17 @@ test("bot configuration: owner controls, durable notification failure, live snap
 });
 
 test("preview configuration rejects a draft changed while its save waits for the bot lock", { skip, timeout: 30_000 }, async t => {
-  const { call, create, ana, db, sourceRuntime } = await appsNode(t);
+  const { node, call, create, ana, db, sourceRuntime } = await appsNode(t, { databasePoolSize: 1 });
+  const previousTimeout = node.db.options.connectionTimeoutMillis;
+  node.db.options.connectionTimeoutMillis = 1_000;
+  t.after(() => { node.db.options.connectionTimeoutMillis = previousTimeout; });
   const bot = await create(ana, "config-race");
   const { Drafts } = await import("../src/api/drafts.ts");
   const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
   const volume = await drafts.volume(bot);
   const source = (maximum: number) => `export const manifest = { config: {
     count: { type: "number", label: "Count", default: 1, min: 0, max: ${maximum} }
-  } }; export default {};`;
+  } }; export default { async message() {} };`;
   await volume.write("bot.ts", source(10));
   const path = `/api/bots/${bot}/config?preview=true`;
   const initial = await call(ana, "GET", path);
@@ -2069,6 +2074,8 @@ test("preview configuration rejects a draft changed while its save waits for the
   assert.equal(fresh.body.revision, 0);
   assert.equal(fresh.body.values.count, 1);
   assert.notEqual(fresh.body.schemaVersion, initial.body.schemaVersion);
+  // A transaction must not borrow a second connection to resolve the draft volume. With a one-connection pool
+  // that would deadlock; the source recheck uses the handle resolved before the transaction instead.
   const saved = await call(ana, "PATCH", path, { revision: 0, schemaVersion: fresh.body.schemaVersion, values: { count: 4 } });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   assert.equal(saved.body.values.count, 4);
