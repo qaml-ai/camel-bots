@@ -589,7 +589,7 @@ test("an app deleted on Discord: list_apps marks it and doesn't count it; remove
   assert.match((await tool("remove_app", { app: gone.id }, { as: asBo, key: "rm-bo", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No (?:Discord app .* among this person's apps|such bot)/i);
   const removed = await tool("remove_app", { app: gone.id }, { key: "rm-1", approvedBy: byAna });
   assert.equal(removed.error, false, removed.value);
-  assert.deepEqual(removed.value.removed, { id: gone.id, name: "Gone App", status: "deleted" });
+  assert.deepEqual(removed.value.removed, { id: gone.id, name: "Gone App", status: "deleted" }, JSON.stringify(removed));
   assert.deepEqual([removed.value.bot.id, removed.value.bot.app, removed.value.max], [bot, null, MAX_APPS_PER_OWNER]);
   assert.equal(removed.value.aboutMe, undefined, "a deleted app has no About me left to change");
   // Called again with the same key: the same answer, not "no such app".

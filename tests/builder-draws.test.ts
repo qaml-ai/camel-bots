@@ -116,7 +116,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
 
   // A picture: camelRun draws a JPEG (asked for as one), written into the agent's workspace, at the path it answers.
   const drawn = (await call("draw_picture", { prompt: "A cheerful twenty-sided die, flat colours", kind: "picture" })).value;
-  assert.deepEqual(camelRun.images.at(-1), { prompt: "A cheerful twenty-sided die, flat colours", format: "jpeg", quality: "medium", size: "1024x1024", subject: USERS.ana.id, bucket: "builder", context: { builder: "user", agent: agentId } });
+  assert.deepEqual(camelRun.images.at(-1), { prompt: "A cheerful twenty-sided die, flat colours", format: "jpeg", quality: "medium", size: "1024x1024", subject: USERS.ana.id, bucket: "builder", context: { builder: "user", agent: agentId, actor: USERS.ana.id } });
   assert.match(drawn.path, /^\/workspace\/drawings\/[0-9a-f]{12}-picture\.jpg$/);
   assert.deepEqual([drawn.kind, drawn.drawnThisTurn, drawn.perTurn], ["picture", 1, DRAW_LIMITS.perTurn]);
   const file = camelRun.workspace(agentId).volume.files.get(drawn.path.slice("/workspace".length))!;

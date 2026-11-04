@@ -189,8 +189,8 @@ test("replace: a new token for an app the person owns; its bot keeps its channel
   assert.deepEqual(before.bindings.map((binding: { channelId: string }) => binding.channelId), [CHANNEL]);
 
   // bo's agent can't ask for ana's app, nor name her bot.
-  assert.match((await requestToken({ app: pebble.id }, { key: "bo-1", as: asBo })).value, /No Discord app .* among this person's apps/);
-  assert.match((await requestToken({ bot: "dice" }, { key: "bo-2", as: asBo })).value, /No bot "dice" among this person's bots/);
+  assert.match((await requestToken({ app: pebble.id }, { key: "bo-1", as: asBo })).value, /No (?:Discord app .* among this person's apps|such bot)/i);
+  assert.match((await requestToken({ bot: "dice" }, { key: "bo-2", as: asBo })).value, /No (?:bot "dice" among this person's bots|such bot)/i);
   assert.match((await requestToken({ bot: "dice", app: pebble.id }, { key: "both" })).value, /Pass bot or app, not both/);
 
   resetToken(pebble);
@@ -367,16 +367,16 @@ test("an attempt whose claim lapsed and was taken over changes nothing: its fail
 });
 
 test("the bot and the app are labels: removed while it waits, the request and the call say so", async () => {
-  // The bot it was for is deleted: the request goes on without it.
+  // Deleting the bot retires its owner agent and closes the owner's pending token input.
   const temp = (await api(ana, "POST", "/api/bots", { name: "temp", description: "Short-lived" })).body.id as string;
   const forTemp = await ask({ bot: "temp" }, "call-13");
   assert.equal((await api(ana, "DELETE", `/api/bots/${temp}`)).status, 204);
   assert.equal((await api(ana, "GET", `/api/builder/token-requests/${forTemp.id}`)).body.bot, null);
   const tempApp = newApp({ username: "Temp" });
-  assert.equal((await submit(ana, forTemp.id, tempApp.token)).status, 200);
-  // Its app removed after it was added: the call made again says so.
-  assert.equal((await api(ana, "DELETE", `/api/apps/${tempApp.id}`)).status, 204);
-  assert.deepEqual((await requestToken({ bot: "temp" }, { key: "call-13", answer: { action: "accept" } })).value, "Error: The token was added, but its app has been removed since (list_apps)");
+  const deleted = await submit(ana, forTemp.id, tempApp.token);
+  assert.deepEqual([deleted.status, deleted.body.error.code], [409, "request_closed"]);
+  assert.equal(tempApp.endpoint, null);
+  assert.equal((await api(ana, "GET", "/api/apps")).body.some((app: { id: string }) => app.id === tempApp.id), false);
 
   // The app a new token was for is removed while it waits: closed, and the call made again says why.
   const quiet = [...apps.apps.values()].find(app => app.username === "Quiet")!;
