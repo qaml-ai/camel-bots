@@ -26,7 +26,14 @@ records proof without adding a separate certification job. Given main's measured
 reusing every main tree would remove about 39% of that spend, plus savings from cancelled failed or superseded
 runs. Actual savings scale with the fraction of main trees that match a recorded successful run.
 
-Each sandbox consumer restores the source-keyed binary directly, building it on a cache miss; no artifact job gates tests.
+Each sandbox consumer restores its own binary directly; no artifact job gates tests. The `v8-exec-v3` keys
+separate OS, architecture, runner environment and repository. Binary keys hash the Rust sources (including
+embedded JS), Cargo manifest/lock, toolchain and build configuration. The camelRun key also includes its resolved
+checkout commit: leave `CAMELRUN_REF` unset to test floating `main` as a canary. Every new upstream commit
+runs `cargo build --release --locked`; compatible Cargo dependencies can still be reused. Cargo registry/target
+caches use the same repository/platform boundary and a lockfile/toolchain prefix. The action logs binary HIT/MISS,
+the upstream revision, and the matched Cargo key. It saves immediately after building: the old post-job save
+lost the second invocation's binary path, so camelRun kept rebuilding despite successful runs.
 The test Postgres containers use tmpfs and disable durability only for disposable test data. Root dependencies
 are cached by lockfile. Local tests still default to four concurrent files; `TEST_DATABASE_PER_FILE` enables
 `scripts/test-worker-database.ts`, which accepts only loopback database hosts.
@@ -35,7 +42,7 @@ are cached by lockfile. Local tests still default to four concurrent files; `TES
 |---|---|---|
 | test (1-2) | half of tests/*.test.ts each (`TEST_SHARD`, package.json, by file order), 16 files at once; each file gets its own database and role; test (1) also runs the root typecheck | ~1 min |
 | web | web/: openapi.gen.ts up to date, typecheck, unit tests, the build | 45 s |
-| camelrun | tests/camelrun-real.test.ts against camelRun's real server: qaml-ai/run checked out at the repository variable `CAMELRUN_REF` (set it to the commit production's camelRun runs; `main` without it), its own Postgres schema, a fake model. A node (end-user credits on, as always) runs a bot's agent turn, its tool, ctx.ai and the post-deploy smoke through it, each charged to the owner's bot bucket. Elsewhere the test skips without `CAMELRUN_CHECKOUT` | ~1 min |
+| camelrun | tests/camelrun-real.test.ts against camelRun's real server: qaml-ai/run checked out at floating `main` by default (`CAMELRUN_REF` can override it), its own Postgres schema, a fake model. A node (end-user credits on, as always) runs a bot's agent turn, its tool, ctx.ai and the post-deploy smoke through it, each charged to the owner's bot bucket. Elsewhere the test skips without `CAMELRUN_CHECKOUT` | ~1 min |
 | e2e | web/'s `@smoke` Playwright tests and the production-build checks, against a mock-mode build served by `vite preview`; the whole browser suite runs nightly (browser-regression.yml) | 1 min |
 | image | main only: builds the production image natively on an ARM64 runner and pushes it to ECR as `<sha:12>` | 1.3 min warm, 4 min cold |
 
@@ -81,6 +88,28 @@ TEST_CONCURRENCY=4 KEEP=1 scripts/devbox-test       # defaults 8 and 0; DEVBOX_H
 - The devbox also hosts camelRun's rig (`~/camelrun-ci`) and its soak loop; leave them alone.
 
 ## Timings
+
+### Job deadlines (2026-11-04)
+
+The last 30 CI runs (41836845094–41919351375) include cancelled hangs and failed tests. The p95 below uses
+successful jobs only, split by runner; it includes setup and cleanup, not queue time. Small samples, especially
+image/reuse, are not worst-case bounds. Test coverage and concurrency are unchanged.
+
+| job | Blacksmith p95 (samples) | GitHub-hosted p95 (samples) | timeout |
+|---|---|---|---|
+| test (1) | 2m41s (14) | 20m00s (11) | 8 min; 45 min on draft/fork PRs |
+| test (2) | 2m28s (14) | 21m37s (7) | 8 min; 45 min on draft/fork PRs |
+| camelrun | 1m58s (8) | 4m20s (12) | 10 min |
+| web | 44s (14) | 1m16s (15) | 4 min |
+| e2e | 53s (14) | 1m36s (14) | 5 min |
+| image | — | 1m30s (5, ARM64) | 10 min (also allows ~4 min cold builds) |
+| reuse | — | 8s (5) | 2 min |
+
+Draft/fork test shards genuinely need over 20 minutes at four concurrent files on `ubuntu-latest`; their deadline
+is deliberately larger than before. The normal sixteen-file Blacksmith shards now stop after eight minutes,
+and a hung camelRun canary stops after ten rather than thirty. The separate two-minute dependency-install
+step deadline remains. The current shard p95s differ by only 13 seconds, so no files were moved.
+
 
 From a push to the deploy finishing, as medians of recent main runs:
 

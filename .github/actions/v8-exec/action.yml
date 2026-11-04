@@ -4,21 +4,58 @@ inputs:
   directory:
     description: Sandbox source directory in the checked-out repository
     default: sandbox/v8-exec
+  namespace:
+    description: Keep each repository's binaries and Cargo targets separate
+    default: camel-bots
+  revision:
+    description: Resolved upstream commit; a new camelRun commit must build again
+    default: ''
 runs:
   using: composite
   steps:
-    - uses: actions/cache@v4
+    - id: keys
+      shell: bash
+      env:
+        PLATFORM: ${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}
+        NAMESPACE: ${{ inputs.namespace }}
+        REVISION: ${{ inputs.revision }}
+        SOURCES: ${{ hashFiles(format('{0}/Cargo.lock', inputs.directory), format('{0}/Cargo.toml', inputs.directory), format('{0}/rust-toolchain.toml', inputs.directory), format('{0}/build.rs', inputs.directory), format('{0}/.cargo/**', inputs.directory), format('{0}/src/**', inputs.directory)) }}
+        DEPENDENCIES: ${{ hashFiles(format('{0}/Cargo.lock', inputs.directory), format('{0}/rust-toolchain.toml', inputs.directory)) }}
+      run: |
+        test -n "$SOURCES" && test -n "$DEPENDENCIES"
+        prefix="v8-exec-v3-$PLATFORM-$NAMESPACE"
+        {
+          echo "binary=$prefix-binary-$SOURCES-$REVISION"
+          echo "cargo=$prefix-cargo-$DEPENDENCIES-$SOURCES-$REVISION"
+          echo "cargo-prefix=$prefix-cargo-$DEPENDENCIES-"
+        } >> "$GITHUB_OUTPUT"
+        echo "v8-exec: namespace=$NAMESPACE revision=${REVISION:-source-keyed} sources=$SOURCES"
+    - uses: actions/cache/restore@v4
       id: binary
       with:
         path: ${{ inputs.directory }}/target/release/v8-exec
-        key: v8-exec-binary-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.directory), format('{0}/Cargo.toml', inputs.directory), format('{0}/rust-toolchain.toml', inputs.directory), format('{0}/src/**', inputs.directory)) }}
+        key: ${{ steps.keys.outputs.binary }}
     - if: steps.binary.outputs.cache-hit != 'true'
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
+      id: cargo
       with:
         path: |
           ~/.cargo/registry
           ${{ inputs.directory }}/target
-        key: v8-exec-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.directory), format('{0}/rust-toolchain.toml', inputs.directory)) }}
+        key: ${{ steps.keys.outputs.cargo }}
+        restore-keys: ${{ steps.keys.outputs.cargo-prefix }}
+    - name: Report cache result
+      shell: bash
+      env:
+        NAMESPACE: ${{ inputs.namespace }}
+        BINARY_HIT: ${{ steps.binary.outputs.cache-hit }}
+        CARGO_MATCH: ${{ steps.cargo.outputs.cache-matched-key }}
+      run: |
+        if [[ "$BINARY_HIT" == true ]]; then
+          echo "v8-exec $NAMESPACE: binary cache HIT; skipping build"
+        else
+          echo "v8-exec $NAMESPACE: binary cache MISS; building (Cargo cache: ${CARGO_MATCH:-MISS})"
+        fi
     - if: steps.binary.outputs.cache-hit != 'true'
       shell: bash
       working-directory: ${{ inputs.directory }}
@@ -26,3 +63,17 @@ runs:
     - shell: bash
       working-directory: ${{ inputs.directory }}
       run: chmod +x target/release/v8-exec
+    # Save now, not in a post hook: this action runs twice with different inputs in
+    # the camelrun job. The old post save reported a missing path (#672 logs).
+    - if: steps.binary.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ inputs.directory }}/target/release/v8-exec
+        key: ${{ steps.keys.outputs.binary }}
+    - if: steps.binary.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ${{ inputs.directory }}/target
+        key: ${{ steps.keys.outputs.cargo }}
