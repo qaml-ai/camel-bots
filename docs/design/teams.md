@@ -97,6 +97,9 @@ and attachments for each person, while source and saved versions are shared.
 * **Bot-data prompt injection.** Files, logs, Discord content and tool results are data. The implementation has only
   bot-scoped tools; it cannot invite members, change roles or choose an arbitrary billing subject. Coordination tools
   validate the current owner and implementation agent IDs as well as request lineage.
+* **Preview secret extraction.** Members can edit and preview code, so their previews must not receive live bot
+  secrets or secret-backed host credentials. Only owner/admin previews may use them. Review shared draft changes
+  before running a privileged preview; a member can place untrusted code in that draft.
 * **Queued authority after removal.** Membership and visibility changes fence new work, drain old owner/worker agents
   and recheck authority at execution. A command bound to a removed agent is not transferable to its replacement.
 * **Two writers.** Provisioning and principal/policy changes share a Postgres advisory lock. The previous writer loses
