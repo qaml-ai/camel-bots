@@ -32,6 +32,9 @@ import { SettingsPanel } from "./settings";
 import { SwitchAppDialog } from "./switch-app";
 import { useAppServers } from "./use-app-servers";
 import { VersionsPanel } from "./versions";
+import { BotTeamSharing } from "../../bot/team-sharing";
+import { useTeam } from "@/api/team-queries";
+import { teamCanManage } from "@/pages/teams";
 
 import {T, useI18n} from "@/i18n";
 
@@ -78,6 +81,8 @@ export function DiscordBotPage({ botId }: { botId: string }) {
 function Page({ bot }: { bot: Bot }) {
   const { t: translateMessage } = useMessageTranslation();
   const { t, locale } = useI18n();
+  const team = useTeam(bot.teamId);
+  const canManage = !bot.teamId || (!!team.data && teamCanManage(team.data.team.role));
   useLive(bot.id);
   const search = useSearch({ from: "/bots/$botId" });
   const navigate = useNavigate({ from: "/bots/$botId" });
@@ -193,7 +198,8 @@ function Page({ bot }: { bot: Bot }) {
             <ChannelsPanel bot={bot} onAdd={() => setAdding(true)} />
           </TabsContent>
           <TabsContent value="settings">
-            <SettingsPanel
+            <BotTeamSharing bot={bot} />
+            {canManage ? <SettingsPanel
               bot={bot}
               onSwitchApp={() => setSwitching(true)}
               onInvite={() => {
@@ -201,7 +207,7 @@ function Page({ bot }: { bot: Bot }) {
                 setAdding(true);
               }}
               secret={search.secret}
-            />
+            /> : null}
           </TabsContent>
         </Tabs>
       </main>
@@ -242,6 +248,8 @@ function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
   const ready = commands > 0 || bot.releasedVersion !== null;
   const inDiscord = bot.bindings.length > 0 && bot.releasedVersion !== null;
   const { go, start } = useAddToDiscord(bot, onPick);
+  const team = useTeam(bot.teamId);
+  if (bot.teamId && (!team.data || !teamCanManage(team.data.team.role))) return <span className="text-xs text-muted-foreground">Team member · draft access</span>;
   const add = (
     <Button variant="blurple" size="sm" className="px-3.5" disabled={!ready || go.isPending} onClick={start}>
       {go.isPending ? <Loader2 className="animate-spin" /> : <Plug />}

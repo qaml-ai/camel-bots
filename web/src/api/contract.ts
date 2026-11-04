@@ -46,6 +46,23 @@ export interface BuilderChat {
 /** Everything the web app asks of the server; `real.ts` calls it, `mock.ts` imitates it. */
 export interface Api {
   mode: "mock" | "real";
+  teams(): Promise<import("./team-types").Team[]>;
+  createTeam(name: string): Promise<import("./team-types").Team>;
+  team(id: string): Promise<import("./team-types").TeamDetail>;
+  updateTeam(id: string, name: string): Promise<import("./team-types").Team>;
+  inviteTeam(id: string, input: { userId?: string; role: "admin" | "member" }): Promise<import("zod").infer<typeof import("./team-types").issuedTeamInviteSchema>>;
+  teamInvitation(token: string): Promise<import("zod").infer<typeof import("./team-types").teamInvitationSchema>>;
+  acceptTeamInvitation(token: string): Promise<import("./team-types").Team>;
+  revokeTeamInvitation(id: string, invitation: string): Promise<void>;
+  updateTeamMember(id: string, user: string, role: import("./team-types").TeamRole): Promise<void>;
+  removeTeamMember(id: string, user: string): Promise<void>;
+  moveBot(id: string, teamId: string | null): Promise<void>;
+  botVisibility(id: string): Promise<import("./team-types").BotVisibility>;
+  setBotVisibility(id: string, visibility: import("./team-types").BotVisibility): Promise<void>;
+  botAudit(id: string): Promise<import("./team-types").BotAudit>;
+  botAuthoring(id: string): Promise<import("./team-types").BotAuthoring>;
+  teamCredits(id: string): Promise<import("./team-types").TeamCredits>;
+  transferTeamCredits(id: string, credits: number, requestId: string): Promise<import("./team-types").TeamCredits>;
   creatorMe(): Promise<import("./types").CreatorMe>;
   checkCreatorCode(code: string): Promise<import("./types").CreatorCodeCheck>;
   applyCreator(input: import("./types").ApplyCreator): Promise<import("./types").CreatorMe>;

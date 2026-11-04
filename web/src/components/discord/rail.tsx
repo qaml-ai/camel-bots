@@ -14,6 +14,8 @@ import { BotPicture } from "./bot-picture";
 import { CamelMark } from "./camel-mark";
 import { useGetHelp } from "./use-get-help";
 import { useI18n } from "@/i18n";
+import { useSelectedTeam, useTeams } from "@/api/team-queries";
+import { TeamSwitcher } from "./team-switcher";
 
 // Its code loads when it first opens.
 const PaywallDialog = lazy(() => import("./paywall-dialog").then(module => ({ default: module.PaywallDialog })));
@@ -34,6 +36,9 @@ const icon =
 export function Rail({ me, className }: { me: Me; className?: string }) {
   const { t } = useI18n();
   const bots = useBots();
+  const selectedTeam = useSelectedTeam();
+  const teams = useTeams();
+  const activeTeam = teams.data?.some(team => team.id === selectedTeam) ? selectedTeam : null;
   const match = useMatchRoute();
   const home = !!match({ to: "/", ...onPage });
   const making = !!match({ to: "/new", ...onPage });
@@ -42,6 +47,7 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
   return (
     <nav aria-label={t("camel-builder and your bots")} className={cn("flex w-[72px] flex-none flex-col bg-background", className)}>
       <div className="flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto py-3 [scrollbar-width:none]">
+        <TeamSwitcher />
         <RailItem tip="camel-builder" sub="Make and change your bots" active={home}>
           <Link
             to="/"
@@ -61,7 +67,7 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
             </button>
           </RailItem>
         ) : null}
-        {bots.data?.map((bot) => <BotItem key={bot.id} bot={bot} active={!!match({ to: "/bots/$botId", params: { botId: bot.id }, ...onPage })} />)}
+        {bots.data?.filter(bot => (bot.teamId ?? null) === activeTeam).map((bot) => <BotItem key={bot.id} bot={bot} active={!!match({ to: "/bots/$botId", params: { botId: bot.id }, ...onPage })} />)}
         <RailItem tip="Make a new bot" active={making}>
           <Link
             to="/new"

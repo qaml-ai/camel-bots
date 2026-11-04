@@ -1,4 +1,5 @@
 import { waitForLanguageSave } from "@/i18n/preference-save";
+import { teamSchema, teamDetailSchema, issuedTeamInviteSchema, teamInvitationSchema, botVisibilitySchema, botAuditSchema, teamCreditsSchema, botAuthoringSchema } from "./team-types";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
@@ -42,6 +43,23 @@ const rowsOf = <T extends z.ZodType>(row: T) => z.object({ rows: z.array(row) })
 
 export const realApi: Api = {
   mode: "real",
+  teams: () => json(teamSchema.array(), "GET", "/api/teams"),
+  createTeam: (name) => json(teamSchema, "POST", "/api/teams", { name }),
+  team: (id) => json(teamDetailSchema, "GET", `/api/teams/${enc(id)}`),
+  updateTeam: (id, name) => json(teamSchema, "PATCH", `/api/teams/${enc(id)}`, { name }),
+  inviteTeam: (id, input) => json(issuedTeamInviteSchema, "POST", `/api/teams/${enc(id)}/invites`, input),
+  teamInvitation: (token) => json(teamInvitationSchema, "GET", `/api/team-invites/${enc(token)}`),
+  acceptTeamInvitation: (token) => json(teamSchema, "POST", `/api/team-invites/${enc(token)}/accept`, {}),
+  async revokeTeamInvitation(id, invitation) { await request("DELETE", `/api/teams/${enc(id)}/invites/${enc(invitation)}`); },
+  async updateTeamMember(id, user, role) { await request("PATCH", `/api/teams/${enc(id)}/members/${enc(user)}`, { role }); },
+  async removeTeamMember(id, user) { await request("DELETE", `/api/teams/${enc(id)}/members/${enc(user)}`); },
+  async moveBot(id, teamId) { await request("POST", `/api/bots/${enc(id)}/ownership`, { teamId }); },
+  botVisibility: (id) => json(botVisibilitySchema, "GET", `/api/bots/${enc(id)}/visibility`),
+  async setBotVisibility(id, visibility) { await request("PATCH", `/api/bots/${enc(id)}/visibility`, visibility); },
+  botAudit: (id) => json(botAuditSchema, "GET", `/api/bots/${enc(id)}/audit`),
+  botAuthoring: (id) => json(botAuthoringSchema, "GET", `/api/bots/${enc(id)}/authoring`),
+  teamCredits: (id) => json(teamCreditsSchema, "GET", `/api/teams/${enc(id)}/credits`),
+  transferTeamCredits: (id, credits, requestId) => json(teamCreditsSchema, "POST", `/api/teams/${enc(id)}/credits/transfers`, { credits, requestId }),
   creatorMe: () => json(creatorMeSchema, "GET", "/api/creators/me"),
   checkCreatorCode: (code) => json(creatorCodeCheckSchema, "GET", `/api/creators/code?code=${enc(code)}`),
   applyCreator: (input) => json(creatorMeSchema, "POST", "/api/creators/apply", input),

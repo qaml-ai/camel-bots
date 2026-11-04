@@ -3,6 +3,7 @@ import { startAddOnIds } from "@shared/create-flow-steps";
 import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
 import { mockRewards, mockRedeemCode } from "./rewards";
 import { mockCredits } from "./credits";
+import { mockTeams, emptyTeams } from "./teams";
 import { mockReferrals, mockReferralInvite, mockReferralsMode } from "./referrals";
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { labelProblem } from "@shared/version-label";
@@ -356,6 +357,7 @@ let termsFailNext = new URLSearchParams(window.location.search).get("mockTerms")
 export const paywallEvents: Parameters<Api["paywallEvent"]>[0][] = [];
 
 export const mockApi: Api = {
+  ...mockTeams(state.teamsData ??= emptyTeams(), () => ({ id: ME.id, name: ME.name }), () => state.bots.map(entry => entry.bot), () => save(state)),
   async paywallEvent(body) {
     paywallEvents.push(body);
     if (body.action === "buy" && body.product) mockPurchaseArrives(CREDIT_OFFERS[body.product].credits);

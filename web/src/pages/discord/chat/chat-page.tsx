@@ -26,6 +26,7 @@ import { BoxBar } from "./announcement-bar";
 import { Composer } from "./composer";
 import { TestPanel } from "./test-panel";
 import { useBuilderState, useUserChat } from "./use-user-chat";
+import { TeamContext } from "./team-context";
 
 import {T, useI18n} from "@/i18n";
 
@@ -265,6 +266,7 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
                <T source={"Try"} /></Button>
           ) : null}
         </header>
+        <TeamContext bot={panel} />
         <p aria-live="polite" className="sr-only">
           {asking ?? ""}
         </p>

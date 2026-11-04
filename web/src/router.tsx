@@ -21,6 +21,7 @@ import { chatUi } from "@/pages/discord/chat/chat-store";
 import { BotsFailed } from "@/pages/discord/bots-failed";
 import { PageError } from "@/pages/page-error";
 import { NotAllowed } from "@/pages/ops/not-allowed";
+import { TeamsPage, TeamPage, TeamInvitePage } from "@/pages/teams";
 import { api, type Me } from "@/api";
 import { keys, useBots, useMe } from "@/api/queries";
 import { tellBooted } from "@/lib/app-start";
@@ -398,8 +399,12 @@ const referralLanding = createRoute({
   component: function Invite() { return <ReferralLanding code={referralLanding.useParams().code} />; },
 });
 
+const teamsRoute = createRoute({ getParentRoute: () => root, path: "/teams", staticData: { shell: true }, component: () => <RequireMe>{() => <TeamsPage />}</RequireMe> });
+const teamRoute = createRoute({ getParentRoute: () => root, path: "/teams/$teamId", staticData: { shell: true }, component: function Team() { const { teamId } = teamRoute.useParams(); return <RequireMe>{me => <TeamPage id={teamId} me={me} />}</RequireMe>; } });
+const teamInviteRoute = createRoute({ getParentRoute: () => root, path: "/team-invites/$token", staticData: { shell: true }, component: function TeamInvitation() { const { token } = teamInviteRoute.useParams(); return <RequireMe>{() => <TeamInvitePage token={token} />}</RequireMe>; } });
+
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [teamsRoute, teamRoute, teamInviteRoute, freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall, mockCamelInstall] : [teamsRoute, teamRoute, teamInviteRoute, freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },
