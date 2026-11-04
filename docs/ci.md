@@ -97,17 +97,17 @@ image/reuse, are not worst-case bounds. Test coverage and concurrency are unchan
 
 | job | Blacksmith p95 (samples) | GitHub-hosted p95 (samples) | timeout |
 |---|---|---|---|
-| test (1) | 2m41s (14) | 20m00s (11) | 8 min; 45 min on draft/fork PRs |
-| test (2) | 2m28s (14) | 21m37s (7) | 8 min; 45 min on draft/fork PRs |
-| camelrun | 1m58s (8) | 4m20s (12) | 10 min |
+| test (1) | 2m41s (14) | 20m00s (11) | 12 min (8 min of p95-margin plus a cold v8-exec build of about 4 min); 45 min on draft/fork PRs |
+| test (2) | 2m28s (14) | 21m37s (7) | 12 min (8 min of p95-margin plus a cold v8-exec build of about 4 min); 45 min on draft/fork PRs |
+| camelrun | 1m58s (8) | 4m20s (12) | 12 min (allows a cold build) |
 | web | 44s (14) | 1m16s (15) | 4 min |
 | e2e | 53s (14) | 1m36s (14) | 5 min |
 | image | — | 1m30s (5, ARM64) | 10 min (also allows ~4 min cold builds) |
 | reuse | — | 8s (5) | 2 min |
 
 Draft/fork test shards genuinely need over 20 minutes at four concurrent files on `ubuntu-latest`; their deadline
-is deliberately larger than before. The normal sixteen-file Blacksmith shards now stop after eight minutes,
-and a hung camelRun canary stops after ten rather than thirty. The separate two-minute dependency-install
+is deliberately larger than before. The normal sixteen-file Blacksmith shards now stop after twelve minutes (a cold v8-exec build adds about four),
+and a hung camelRun canary stops after twelve rather than thirty. The separate two-minute dependency-install
 step deadline remains. The current shard p95s differ by only 13 seconds, so no files were moved.
 
 

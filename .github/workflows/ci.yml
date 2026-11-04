@@ -41,9 +41,9 @@ jobs:
       fail-fast: ${{ github.ref != 'refs/heads/main' }}
       matrix:
         include:
-          - { name: 'test (1)', kind: test, shard: 1, vcpus: 16, timeout: 8 }
-          - { name: 'test (2)', kind: test, shard: 2, vcpus: 16, timeout: 8 }
-          - { name: camelrun, kind: camelrun, vcpus: 16, timeout: 10 }
+          - { name: 'test (1)', kind: test, shard: 1, vcpus: 16, timeout: 12 }
+          - { name: 'test (2)', kind: test, shard: 2, vcpus: 16, timeout: 12 }
+          - { name: camelrun, kind: camelrun, vcpus: 16, timeout: 12 }
           - { name: web, kind: web, vcpus: 8, timeout: 4 }
           - { name: e2e, kind: e2e, vcpus: 8, timeout: 5 }
     env:
