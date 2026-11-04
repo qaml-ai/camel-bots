@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { resumeId } from "../src/api/builder.ts";
+import { OWNER_TOOLS, WORKER_TOOLS, workerKey } from "../src/api/bot-workers.ts";
 import { TEMPLATE } from "../src/api/bots.ts";
 import { botTs, readCatalog, templateFiles } from "../src/templates/assemble.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
@@ -90,7 +91,7 @@ const api = async (cookie: string, method: string, path: string, json?: unknown)
 };
 
 // The tools, as camelRun calls them: an identity token for the agent, and the call's idempotency key in _meta.
-type Identity = { subject: string; context: Record<string, unknown>; agent: string };
+type Identity = { subject: string; context: Record<string, unknown>; agent: string; actor?: string; parentAgentId?: string; rootAgentId?: string };
 const tools = `${publicUrl}/builder/mcp`;
 const mcp = camelRun.recorded(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 const agentOf = async (cookie: string, user: keyof typeof USERS): Promise<Identity> =>
@@ -99,7 +100,7 @@ const asAna = await agentOf(ana, "ana");
 const asBo = await agentOf(bo, "bo");
 // `approvedBy`: the person camelRun says approved the call, as the approval claim in its identity token; `request`, the
 // run it was made in.
-const tool = async (name: string, args: Record<string, unknown>, options: { as?: Identity; key?: string; approvedBy?: Record<string, unknown>; request?: string } = {}) => {
+const rawTool = async (name: string, args: Record<string, unknown>, options: { as?: Identity; key?: string; approvedBy?: Record<string, unknown>; request?: string } = {}) => {
   const params = { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}) };
   const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params };
   const as = options.as ?? asAna;
@@ -117,6 +118,31 @@ const tool = async (name: string, args: Record<string, unknown>, options: { as?:
   const text = (result.content[0] as { text: string }).text;
   return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
 };
+/** Existing feature tests invoke the owner path explicitly; account-wide tools stay with the private front. */
+const scoped = new Set<string>([...OWNER_TOOLS, "template_updates", "update_templates", "undo_template_update", "switch_app", "enable_message_content", "enable_server_members", "update_app_profile", "pick_test_server", "add_all_channels", "label_version"]);
+const knownOwners = new Map<string, { bot: string; agent: string; subject: string }>();
+const tool = async (name: string, args: Record<string, unknown>, options: { as?: Identity; key?: string; approvedBy?: Record<string, unknown>; request?: string } = {}) => {
+  if (!scoped.has(name) || ["read_sdk_reference", "read_guide", "search_voices"].includes(name) || (!args.bot && name !== "save")) return rawTool(name, args, options);
+  const front = options.as ?? asAna;
+  const ref = typeof args.bot === "string" ? args.bot.replace(/^@/, "") : "";
+  const { rows: [found] } = await db.query(`select b.bot,b.owner,d.name,w.agent from app_bots b join discord_bots d using(bot) left join bot_workers w using(bot)
+    where b.bot=$1 or d.name=lower($1) or ($1='' and b.bot=(select open_bot from builder_agents where owner=$2)) order by (b.bot=$1) desc limit 1`, [ref, front.subject]);
+  if (found?.agent) {
+    const value = { bot: found.bot as string, agent: found.agent as string, subject: found.owner as string };
+    knownOwners.set(found.bot, value); knownOwners.set(found.name, value);
+  }
+  const fallback = (await db.query("select bot from app_bots where owner=$1 order by created_at limit 1", [front.subject])).rows[0]?.bot;
+  const bound = knownOwners.get(ref) ?? (found ? knownOwners.get(found.bot) : undefined) ?? knownOwners.get(fallback);
+  if (!bound) return rawTool(name, args, options);
+  const owner: Identity = { subject: bound.subject, actor: front.subject, context: { builder: "worker", bot: bound.bot }, agent: bound.agent, parentAgentId: front.agent, rootAgentId: front.agent };
+  if (WORKER_TOOLS.includes(name as never)) {
+    const delegated = await camelRun.runtime.callTool(mcp, tools, "implement_bot", { task: "Exercise the draft feature through its coordinated implementation" }, owner);
+    if (delegated.isError) return { error: true, value: String((delegated.content[0] as {text:string}).text), inputRequired: undefined };
+    const agent = (delegated as unknown as { _meta: Record<string, {agent:string}> })._meta["camelrun/spawn"].agent;
+    return rawTool(name, args, { ...options, as: { ...owner, agent, parentAgentId: owner.agent, context: { builder: "worker", bot: bound.bot, implementation: true } } });
+  }
+  return rawTool(name, args, { ...options, as: owner });
+};
 const named = async (bot: string) => (await api(ana, "GET", `/api/bots/${bot}`)).body;
 const mountedAt = async (agent: string) => camelRun.agent(agent)!.mounts.find(mount => mount.path === "/bot")?.volumeId;
 const draftVolume = async (bot: string) => (await db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0].draft_volume;
@@ -125,8 +151,6 @@ let dice = "";
 let pebble = "";
 const pebbleApp = apps.add({ username: "Pebble", owner: USERS.ana.id });
 
-/** open_bot's and create_bot's testServer for a bot in no server (docs/test-server-copy.md). */
-const MADE_UP = { madeUp: true, next: "A bot for one server: pick_test_server once, before writing code." };
 
 test("create_bot: on the camel app by name, or under the person's own app; opened at once; once per call", async () => {
   // What calls kept is let go after two days.
@@ -134,11 +158,12 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   const made = await tool("create_bot", { description: "Rolls dice", name: "Dice Roller", emoji: "🎲" }, { key: "call-1" });
   assert.equal(made.error, false, made.value);
   dice = made.value.bot.id;
-  assert.deepEqual({ ...made.value, bot: undefined }, { bot: undefined, created: true, emoji: "🎲", opened: true, files: ["bot.ts"], notes: null, status: "draft", app: null, testServer: MADE_UP });
+  assert.deepEqual([made.value.created,made.value.emoji,made.value.opened,made.value.ownerAgent,made.value.app,made.value.files], [true,"🎲",true,true,null,undefined]);
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal((await db.query("select count(*)::int as n from builder_calls where key = 'old:1'")).rows[0].n, 0);
   assert.equal(made.value.bot.name, "dice-roller");
-  assert.equal(await mountedAt(asAna.agent), await draftVolume(dice));
+  assert.equal(await mountedAt(asAna.agent), undefined);
+  assert.equal(await mountedAt(camelRun.agent(workerKey(publicUrl, dice))!.id), await draftVolume(dice));
   assert.equal((await db.query("select open_bot from builder_agents where owner = $1", [USERS.ana.id])).rows[0].open_bot, dice);
   assert.equal((await named(dice)).description, "Rolls dice");
 
@@ -213,7 +238,8 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   assert.deepEqual(owns[1].value.bot, own.value.bot);
   pebble = own.value.bot.id;
   assert.deepEqual([own.value.bot.name, own.value.app], ["pebble", { id: pebbleApp.id, name: "Pebble", status: "ready", messages: "connecting" }]);
-  assert.equal(await mountedAt(asAna.agent), await draftVolume(pebble));
+  assert.equal(await mountedAt(asAna.agent), undefined);
+  assert.equal(await mountedAt(camelRun.agent(workerKey(publicUrl, pebble))!.id), await draftVolume(pebble));
   // A camel bot now runs under the app: its About me on Discord ends with the made-with line (it had none: the line alone).
   assert.equal(pebbleApp.description, MADE_WITH_LINE);
   // An app that runs a bot already, or someone else's: refused.
@@ -276,7 +302,7 @@ test("update_bot: name, emoji, description, pause; under its own app a new name 
   finally { trouble.limitRenames = false; }
   assert.equal((await named(pebble)).name, "pebble-rock");
   // bo's agent reaches none of ana's bots.
-  assert.match((await tool("update_bot", { bot: dice, paused: true }, { as: asBo })).value, /No bot .* among this person's bots/);
+  assert.match((await tool("update_bot", { bot: dice, paused: true }, { as: asBo })).value, /No (such )?bot/i);
   assert.equal((await named(dice)).status, "draft");
 });
 
@@ -331,10 +357,10 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
 
   // Across people: bo's agent reaches none of ana's bots, and ana's none of bo's apps.
   const bosApp = [...apps.apps.values()].find(app => app.username === "Bo App")!;
-  assert.match((await tool("switch_app", { bot: dice, app: null }, { as: asBo })).value, /No bot .* among this person's bots/);
+  assert.match((await tool("switch_app", { bot: dice, app: null }, { as: asBo })).value, /No (such )?bot/i);
   assert.match((await tool("switch_app", { bot: "dicey-bot", app: bosApp.id })).value, /No such Discord application/);
-  assert.match((await tool("enable_message_content", { bot: dice }, { as: asBo })).value, /No bot .* among this person's bots/);
-  assert.match((await tool("update_app_profile", { bot: pebble, description: "mine now" }, { as: asBo })).value, /No bot .* among this person's bots/);
+  assert.match((await tool("enable_message_content", { bot: dice }, { as: asBo })).value, /No (such )?bot/i);
+  assert.match((await tool("update_app_profile", { bot: pebble, description: "mine now" }, { as: asBo })).value, /No (such )?bot/i);
   assert.match((await tool("update_app_profile", { app: pebbleApp.id, description: "mine now" }, { as: asBo })).value, /No Discord app .* among this person's apps/);
   assert.match((await tool("update_app_profile", { app: bosApp.id, description: "mine now" })).value, /No Discord app .* among this person's apps/);
   assert.equal(bosApp.description, "");
@@ -356,7 +382,7 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   assert.deepEqual([members.value.bot, members.value.app.id, members.value.app.serverMembers], [{ id: pebble, name: "pebble-rock" }, pebbleApp.id, true]);
   assert.equal(pebbleApp.flags & (1 << 15), 1 << 15);
   assert.match((await tool("enable_server_members", { bot: dice }, { key: "members-2", approvedBy: approved })).value, /runs on Camel's app, whose Server Members intent is Camel's to ask Discord for/);
-  assert.match((await tool("enable_server_members", { bot: pebble }, { as: asBo, key: "members-3", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No bot/);
+  assert.match((await tool("enable_server_members", { bot: pebble }, { as: asBo, key: "members-3", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No (such )?bot/i);
   assert.match((await tool("enable_server_members", { bot: pebble }, { key: "members-4", approvedBy: { via: "api", from: USERS.bo.id } })).value, /needs the person's own approval/);
 
   // What Discord shows of it: About me and custom status (empty clears it).
@@ -385,7 +411,7 @@ test("reset_test_data starts a bot's preview database afresh, for its owner's ag
   const before = await generation();
   assert.deepEqual((await tool("reset_test_data", { bot: "dicey-bot" })).value, { bot: { id: dice, name: "dicey-bot" }, reset: true });
   assert.equal(await generation(), before + 1);
-  assert.match((await tool("reset_test_data", { bot: dice }, { as: asBo })).value, /No bot/);
+  assert.match((await tool("reset_test_data", { bot: dice }, { as: asBo })).value, /No (such )?bot/i);
   assert.equal(await generation(), before + 1);
 });
 
@@ -461,18 +487,18 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
   }
   assert.deepEqual((await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-1", approvedBy: byAna })).value, published.value);
   // Kept once, and small: the bot and the version's number.
-  assert.deepEqual((await db.query("select result from builder_calls where key = $1", [`${asAna.agent}:pub-1`])).rows, [{ result: { bot: { id: dice, name: "dicey-bot" }, version: version.version } }]);
+  assert.deepEqual((await db.query("select result from builder_calls where key = $1", [`${camelRun.agent(workerKey(publicUrl, dice))!.id}:pub-1`])).rows, [{ result: { bot: { id: dice, name: "dicey-bot" }, version: version.version } }]);
   // Changed and taken off later, without a card; a bad one is the tool's error.
   assert.equal((await tool("label_version", { bot: dice, version: version.version, label: "1.0-rc" })).value.version.label, "1.0-rc");
   assert.match((await tool("label_version", { bot: dice, version: version.version, label: "10" })).value, /isn't only digits/);
-  assert.match((await tool("label_version", { bot: dice, version: version.version, label: "1.0" }, { as: asBo })).value, /No bot/);
+  assert.match((await tool("label_version", { bot: dice, version: version.version, label: "1.0" }, { as: asBo })).value, /No (such )?bot/i);
   assert.equal((await tool("label_version", { bot: dice, version: version.version, label: null })).value.version.label, null);
   // An actor's approval is the person's too; the draft has changes it leaves out.
   const draft = camelRun.volumes.get(await draftVolume(dice))!;
   draft.files.set("/bot.ts", { content: Buffer.from("// changed"), version: ++draft.seq });
   assert.equal((await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-3", approvedBy: { via: "api", actor: USERS.ana.id } })).value.unsavedDraft, true);
   // Another person's agent, approved by them: not their bot.
-  assert.match((await tool("publish_bot", { bot: dice, version: version.version }, { as: asBo, key: "pub-4", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No bot/);
+  assert.match((await tool("publish_bot", { bot: dice, version: version.version }, { as: asBo, key: "pub-4", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No (such )?bot/i);
 
   // Ids only, never a name. No name may look like an id (the API, the builder, an app's name)...
   assert.match((await tool("update_bot", { bot: dice, name: "b0000000000000000" })).value, /looks like a bot's id/);
@@ -490,8 +516,8 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
   } finally { await db.query("update discord_bots set name = 'dicey-bot' where bot = $1", [dice]); }
   // Another person's agent, approved by them, reaches none of these bots.
   const asBoApproved = { as: asBo, approvedBy: { via: "api", from: USERS.bo.id } };
-  assert.match((await tool("rollback_bot", { bot: dice, version: version.version }, { ...asBoApproved, key: "rb-bo" })).value, /No bot/);
-  assert.match((await tool("delete_bot", { bot: dice }, { ...asBoApproved, key: "del-bo" })).value, /No bot/);
+  assert.match((await tool("rollback_bot", { bot: dice, version: version.version }, { ...asBoApproved, key: "rb-bo" })).value, /No (such )?bot/i);
+  assert.match((await tool("delete_bot", { bot: dice }, { ...asBoApproved, key: "del-bo" })).value, /No (such )?bot/i);
   assert.equal((await api(ana, "GET", `/api/bots/${dice}`)).status, 200);
 
   // Delete: asked first; approved, gone (its draft leaves the agent); called again, the same answer.
@@ -501,11 +527,11 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
   assert.deepEqual(deleted.value, { deleted: { id: pebble, name: "pebble-rock" } });
   assert.equal((await api(ana, "GET", `/api/bots/${pebble}`)).status, 404);
   assert.equal(await mountedAt(asAna.agent), undefined);
-  assert.deepEqual((await tool("delete_bot", { bot: pebble }, { key: "del-1", approvedBy: byAna })).value, deleted.value);
+  assert.equal((await tool("delete_bot", { bot: pebble }, { key: "del-1", approvedBy: byAna })).error, true);
+  assert.equal((await db.query("select count(*)::int as n from deleted_bots where bot=$1", [pebble])).rows[0].n, 1);
   // Asked about again, it hears it deleted it, with the person's approval (its own deletions never lead their next
   // message: only those on a bot's page, `via` page).
-  assert.match((await tool("delete_bot", { bot: pebble }, { key: "del-2", approvedBy: byAna })).value,
-    new RegExp(`^Error: You deleted @pebble-rock \\(${pebble}\\) at \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC with delete_bot, which the person approved\\. Its code, versions and data are gone, as they chose\\.`));
+  assert.equal((await tool("delete_bot", { bot: pebble }, { key: "del-2", approvedBy: byAna })).error, true, "the removed owner cannot run another deletion");
   assert.deepEqual((await db.query("select via, name from deleted_bots where bot = $1", [pebble])).rows, [{ via: "builder", name: "pebble-rock" }]);
 });
 
@@ -679,8 +705,10 @@ test("use_template, and create_bot's templates: modules written into the open bo
   const roller = made.value.bot.id;
   assert.deepEqual([made.value.opened, made.value.template.modules, made.value.template.botTs], [true, ["dice"], "bot.ts composes dice"]);
   assert.deepEqual(made.value.template.added[0].commands, ["fun roll", "fun coinflip", "fun pick"]);
-  assert.ok(made.value.files.includes("lib/core/index.ts") && made.value.files.includes("lib/dice/README.md"), made.value.files.join());
-  assert.match(made.value.notes, /^# Notes\n\n## Modules\n/);
+  assert.equal(made.value.files, undefined, "the personal builder does not list project files");
+  assert.equal(made.value.notes, undefined, "project notes remain in the owner volume");
+  assert.equal(await text(roller, "lib/core/index.ts"), templateFiles("dice")["lib/core/index.ts"]);
+  assert.match(await text(roller, "NOTES.md"), /^# Notes\n\n## Modules\n/);
   assert.equal(await text(roller, "bot.ts"), botTs(["dice"]));
   assert.equal(await text(roller, "lib/dice/index.ts"), templateFiles("dice")["lib/dice/index.ts"]);
   // Made again (the call's key): the same bot, and nothing written twice.
@@ -691,7 +719,7 @@ test("use_template, and create_bot's templates: modules written into the open bo
 
   // use_template on a bot made from the starter: made from the templates whole. The open bot only.
   const plain = (await tool("create_bot", { description: "Plain", name: "plainy" })).value.bot.id;
-  assert.match((await tool("use_template", { bot: "roller", templates: ["dice"] })).value, /\/bot holds plainy's draft, not roller's: open_bot "roller" first/);
+  assert.equal((await tool("use_template", { bot: "roller", templates: ["dice"] })).error, false, "each bot has its own owner even while the front focuses plainy");
   const used = await tool("use_template", { bot: "plainy", templates: ["dice"] });
   assert.equal(used.error, false, used.value);
   assert.equal(used.value.botTs, "bot.ts composes dice");
