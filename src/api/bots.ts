@@ -27,7 +27,7 @@ import type { Versions } from "../app/versions.ts";
 import { SECRET_LIMITS, SecretError, type BotSecrets, type SecretListing } from "../app/bot-secrets.ts";
 import { appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
-import type { Draft, Drafts } from "./drafts.ts";
+import { draftOf, type Draft, type Drafts } from "./drafts.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
@@ -843,6 +843,9 @@ export class Bots {
 
   async setConfig(user: string, bot: string, patch: ConfigPatch, preview = false) {
     const { previewGeneration } = await this.owned(user, bot);
+    // Resolve the handle before entering the transaction: Drafts.volume reads Postgres, so resolving it while
+    // holding a connection could exhaust the pool when several bots save their previews together.
+    const volume = preview ? await this.deps.drafts.volume(bot) : null;
     const draft = preview ? await this.previewConfigDeclaration(bot) : null;
     return new BotConfig(this.deps.db).update({
       bot, actor: user, scope: preview ? previewConfigScope(previewGeneration) : "live", patch,
@@ -852,7 +855,7 @@ export class Bots {
         if (current.preview_generation !== previewGeneration) throw new ApiError(409, "config_conflict", "Preview data was reset. Reload settings.");
         // Bundling stays outside the transaction. The draft can change while this write waits for the bot lock,
         // though: mounted-volume writes do not take that lock, so recheck the source after acquiring it.
-        const latest = await this.deps.drafts.read(bot);
+        const latest = draftOf((await volume!.readAll()).files);
         if (latest.problems.length || sourceHash(codeOf(latest.files)) !== draft.version) {
           throw new ApiError(409, "config_conflict", "The draft changed. Reload the settings and try again.");
         }
