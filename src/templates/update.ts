@@ -3,6 +3,7 @@ import { transaction } from "../db.ts";
 import type { Bots as BotsService } from "../api/bots.ts";
 import type { Drafts } from "../api/drafts.ts";
 import type { BotWorkers } from "../api/bot-workers.ts";
+import { requireBotAccess } from "../app/teams.ts";
 import { ApiError, notFound } from "../api/http.ts";
 import type { Versions } from "../app/versions.ts";
 import { readCatalog, templateFiles, TEMPLATES, type CatalogEntry } from "./assemble.ts";
@@ -175,6 +176,7 @@ export interface TemplateUpdatesOptions {
   env?: Record<string, string | undefined>;
   /** BotWorkers.holds knows about running, queued, and just-starting tasks. Without it, known workers wait. */
   workers?: Pick<BotWorkers, "holds">;
+  runAuto?: (bot: string) => Promise<ApplyResult>;
 }
 
 /** Called by the lease holder. No timer is installed here. */
@@ -205,7 +207,8 @@ export class TemplateUpdates {
 
   private async live(bot: string): Promise<LiveBot> {
     const { rows: [row] } = await this.options.db.query<LiveBot>(`
-      select b.bot, coalesce(d.name, b.bot) as name, b.owner, r.version, v.source_hash,
+      select b.bot, coalesce(d.name, b.bot) as name, coalesce(b.owner,
+        (select user_id from team_members where team_id=b.team_id and role='owner' order by created_at,user_id limit 1)) as owner, r.version, v.source_hash,
         b.saved_hash, b.saved_seq, b.saved_snapshot
       from app_bots b left join discord_bots d using (bot) left join bot_releases r using (bot)
       left join bot_versions v on v.bot = r.bot and v.version = r.version where b.bot = $1`, [bot]);
@@ -213,16 +216,16 @@ export class TemplateUpdates {
     return row;
   }
 
-  private async draftInProgress(live: LiveBot, mode: UpdateMode): Promise<boolean> {
+  private async draftInProgress(live: LiveBot, mode: UpdateMode, authoringAgent?: string): Promise<boolean> {
     if (!live.source_hash || live.saved_hash !== live.source_hash) return true;
     const { rows: [open] } = await this.options.db.query(`
       select exists(select 1 from builder_agents where open_bot = $1 and updated_at > now() - interval '30 minutes') as builder,
         exists(select 1 from bot_workers where bot = $1 and started_at is not null) as worker`, [live.bot]);
-    if ((mode === "auto" && open.builder) || (open.worker && (!this.options.workers || await this.options.workers.holds(live.bot)))) return true;
+    if ((mode === "auto" && open.builder && !authoringAgent) || (open.worker && (!this.options.workers || await this.options.workers.holds(live.bot, authoringAgent)))) return true;
     return this.options.drafts.unsaved(live.bot);
   }
 
-  private async load(bot: string, mode: UpdateMode): Promise<LoadedPlan> {
+  private async load(bot: string, mode: UpdateMode, authoringAgent?: string): Promise<LoadedPlan> {
     const live = await this.live(bot);
     const records = await readCopies(this.options.db, bot);
     const { rows: [decisions] } = await this.options.db.query(`select
@@ -239,7 +242,7 @@ export class TemplateUpdates {
     try {
       sources = live.version === null ? null : await this.options.drafts.version(bot, live.version);
       if (sources) {
-        draftInProgress = await this.draftInProgress(live, mode);
+        draftInProgress = await this.draftInProgress(live, mode, authoringAgent);
         // sourceHash excludes notes and scratch files. Their saved edits still belong to the owner.
         if (!draftInProgress) draftInProgress = !await this.options.drafts.savedMatchesVersion(bot, live.version!);
       }
@@ -294,10 +297,10 @@ export class TemplateUpdates {
     console.error(JSON.stringify({ type, bot, error: error instanceof Error ? error.message : String(error) }));
   }
 
-  private async stillClean(before: LiveBot, expectedVersion: number, mode: UpdateMode): Promise<boolean> {
+  private async stillClean(before: LiveBot, expectedVersion: number, mode: UpdateMode, authoringAgent?: string): Promise<boolean> {
     const now = await this.live(before.bot);
     return now.version === expectedVersion && now.saved_hash === before.saved_hash && now.saved_seq === before.saved_seq
-      && now.saved_snapshot === before.saved_snapshot && !await this.draftInProgress({ ...now, source_hash: before.source_hash }, mode);
+      && now.saved_snapshot === before.saved_snapshot && !await this.draftInProgress({ ...now, source_hash: before.source_hash }, mode, authoringAgent);
   }
 
   private async failed(plan: BotUpdatePlan, mode: UpdateMode, error: unknown): Promise<ApplyResult> {
@@ -310,11 +313,11 @@ export class TemplateUpdates {
     return this.record(plan, mode, status, reasonCode, reason, { problems: error instanceof ApiError ? error.problems ?? null : null });
   }
 
-  async apply(bot: string, options: { mode: UpdateMode; user?: string }): Promise<ApplyResult> {
+  async apply(bot: string, options: { mode: UpdateMode; user?: string; authoringAgent?: string }): Promise<ApplyResult> {
     return this.locked(bot, async (): Promise<ApplyResult> => {
-      const loaded = await this.load(bot, options.mode);
+      const loaded = await this.load(bot, options.mode, options.authoringAgent);
       const { plan, live, sources } = loaded;
-      if (options.mode === "request" && options.user !== live.owner) throw notFound(`No bot ${bot}`);
+      if (options.mode === "request") await requireBotAccess(this.options.db, options.user!, bot, "deploy");
       const nothing = (reasonCode: string, reason: string): ApplyResult => ({ plan, status: "nothing", reasonCode, reason });
       if (options.mode === "auto" && !this.enabled) return nothing("auto_off", "Automatic template updates are off.");
       if (options.mode === "auto" && plan.alreadyTried) return nothing("already_tried", "This templates version already has a decision. It will not be tried automatically again.");
@@ -341,7 +344,7 @@ export class TemplateUpdates {
           unchangedManifest: options.mode === "auto",
           beforePublish: async () => {
             if ((await this.options.versions.releasedMetadata(bot))?.version !== live.version) throw new ApiError(409, "changed_meanwhile", "The live version changed meanwhile; nothing was published.");
-            if (!await this.stillClean(live, live.version!, options.mode)) throw new ApiError(409, "draft_in_progress", "The draft changed during the check. Publish or discard it first.");
+            if (!await this.stillClean(live, live.version!, options.mode, options.authoringAgent)) throw new ApiError(409, "draft_in_progress", "The draft changed during the check. Publish or discard it first.");
           },
         });
       } catch (error) {
@@ -367,7 +370,7 @@ export class TemplateUpdates {
         await this.options.db.query("update template_updates set detail = detail || $2::jsonb where id = $1", [applied.row.id, JSON.stringify(applied.row.detail)]);
       };
       try {
-        const restored = await this.options.bots.restoreReleased(bot, released.version, () => this.stillClean(live, released.version, options.mode));
+        const restored = await this.options.bots.restoreReleased(bot, released.version, () => this.stillClean(live, released.version, options.mode, options.authoringAgent));
         if (!restored) {
           this.log("template_update_draft_left_alone", bot, "The draft changed meanwhile.");
           await stale({ draftLeftAlone: true });
@@ -387,16 +390,16 @@ export class TemplateUpdates {
       canUndo: row.to_version === plan.liveVersion && !plan.draftInProgress && plan.state !== "no_source" } : null;
   }
 
-  async undo(bot: string, user: string) {
+  async undo(bot: string, user: string, authoringAgent?: string) {
     return this.locked(bot, async () => {
       const live = await this.live(bot);
-      if (live.owner !== user) throw notFound(`No bot ${bot}`);
+      await requireBotAccess(this.options.db, user, bot, "deploy");
       const { rows: [row] } = await this.options.db.query<UpdateRow>("select * from template_updates where bot = $1 and status = 'applied' order by id desc limit 1", [bot]);
       if (!row) throw new ApiError(409, "no_template_update", "There is no applied template update to undo.");
       if (live.version !== row.to_version) throw new ApiError(409, "published_since", "You've published since; roll back from the versions list instead.");
       const clean = async () => {
         if ((await this.options.versions.releasedMetadata(bot))?.version !== row.to_version) throw new ApiError(409, "published_since", "You've published since; roll back from the versions list instead.");
-        if (!await this.stillClean(live, live.version!, "request")) throw new ApiError(409, "draft_in_progress", "The draft is in progress. Publish or discard it first.");
+        if (!await this.stillClean(live, live.version!, "request", authoringAgent)) throw new ApiError(409, "draft_in_progress", "The draft is in progress. Publish or discard it first.");
       };
       const sources = await this.options.drafts.version(bot, row.from_version!);
       if (!sources) throw new ApiError(409, "no_source", "The previous version's sources could not be read.");
@@ -407,7 +410,7 @@ export class TemplateUpdates {
       }
       await clean();
       const rolledBack = await this.options.bots.rollback(bot, row.from_version!, user, {
-        expectedVersion: row.to_version!, beforePublish: clean, restoreIf: version => this.stillClean(live, version, "request"),
+        expectedVersion: row.to_version!, beforePublish: clean, restoreIf: version => this.stillClean(live, version, "request", authoringAgent),
       });
       // Recognition follows the restored originals, so a later target can be a new decision.
       await transaction(this.options.db, async sql => {
@@ -438,7 +441,7 @@ export class TemplateUpdates {
     for (const row of rows) {
       let state = "error";
       try {
-        const result = await this.apply(row.bot, { mode: "auto" });
+        const result = await (this.options.runAuto ? this.options.runAuto(row.bot) : this.apply(row.bot, { mode: "auto" }));
         results.push(result);
         // Keep watching a stale draft even while live is current: its next publish can regress the fix.
         state = (result.plan.draftStale || result.row?.detail.draftStale) && result.reasonCode === "current"

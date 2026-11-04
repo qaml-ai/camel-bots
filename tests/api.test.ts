@@ -381,6 +381,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // as a save makes it: here, made directly with each change.
   const savedCode: Record<string, string> = { "bot.ts": TEMPLATE };
   const saveAs = async () => {
+    for (const path of volume.files.keys()) if (!Object.hasOwn(savedCode, path.slice(1))) volume.files.delete(path);
+    for (const [path, content] of Object.entries(savedCode)) volume.files.set(`/${path}`, { content: Buffer.from(content), version: ++volume.seq });
     const snapshot = camelRun.snapshot(draftVolume, savedCode);
     await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3 where bot = $1", [bot.id, snapshot, sourceHash(savedCode)]);
   };

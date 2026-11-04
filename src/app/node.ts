@@ -833,6 +833,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     });
     void builder.migrateBotOwners().catch(error => console.error(JSON.stringify({ type: "bot_owner_migration_failed", error: (error as Error).message })));
     templateUpdates = templateUpdatesOrOff({ db, bots, drafts, versions, workers: builder.workers,
+      runAuto: bot => builder!.ownerAutoTemplates(bot),
       enabled: () => config.templateUpdates?.enabled ?? autoUpdatesFromEnv(process.env) });
     if (templateUpdates) {
       templateUpdatesSweep = new TemplateUpdatesSweep({ updates: templateUpdates, ownership,
