@@ -3,6 +3,7 @@
 // each behind the person's approval. A drawing costs the person's day (camelRun's "builder" bucket, recorded as it is
 // drawn), at most DRAW_LIMITS.perTurn in one turn. A file over a look's 700 KB is refused in words the person can act on.
 // A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its API (tests/camelrun.ts).
+import { ownerToolRouter } from "./owner-tools.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -84,6 +85,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   assert.deepEqual([...camelRun.definitions.values()].find(definition => definition.fields.name === "camel-builder")!.fields.builtins, ["ask_user", "web_search", "web_fetch"]);
 
   const tools = `${publicUrl}/builder/mcp`;
+  const routed = ownerToolRouter(db, camelRun, base, tools);
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: agentId };
   let keys = 0;
   /** A tool call in run `run` (its request id), approved by `approvedBy` when given. */
@@ -92,7 +94,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
     const claims = { req: options.run ?? "run-1", ...(options.approvedBy ? { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } : {}) };
     const request = new Request(tools, {
       method: "POST", body: JSON.stringify(message),
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims })}` },
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(await routed(name, args, identity), tools, { claims })}` },
     });
     const result = (await (await fetch(`${options.at ?? base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
     if (result.resultType === "input_required") return { asked: true, value: null as any };

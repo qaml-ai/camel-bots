@@ -2,6 +2,7 @@
 // back), camel-builder knows names and asks with request_bot_secret's card (answered once the page saves it), and
 // deleting the bot deletes them. A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its API
 // (tests/camelrun.ts). The runtime's side (stand-ins, ctx.fetch) is in tests/runtime.test.ts.
+import { ownerToolRouter } from "./owner-tools.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -64,6 +65,7 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
     return undefined;
   };
   const { pool } = await testDatabase();
+  const db = pool();
   const vault = new LocalTokenVault(randomBytes(32));
   const store = new BotSecrets({ db: pool(), vault });
   node = await createNode({
@@ -84,6 +86,7 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
     return { status: response.status, body: response.status === 204 ? null : await response.json() };
   };
   const tools = `${publicUrl}/builder/mcp`;
+  const routed = ownerToolRouter(db, camelRun, base, tools);
   const mcp = camelRun.recorded(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
   const call = async (name: string, args: Record<string, unknown>, options: { key?: string; answer?: { action: "accept" | "decline" } } = {}) => {
@@ -91,7 +94,7 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
       jsonrpc: "2.0", id: 1, method: "tools/call",
       params: { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}), ...(options.answer ? { inputResponses: { input_1: options.answer } } : {}) },
     };
-    const result = (await (await mcp(await camelRun.runtime.request(tools, message, identity))).json()).result;
+    const result = (await (await mcp(await camelRun.runtime.request(tools, message, await routed(name, args, identity)))).json()).result;
     if (result.resultType === "input_required") return { asked: (result.inputRequests.input_1?.params ?? Object.values(result.inputRequests)[0]) as { url?: string; message: string }, value: null as any };
     const text = (result.content[0] as { text: string }).text;
     return { asked: null, value: result.isError ? text : JSON.parse(text) };
@@ -137,7 +140,7 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   const { asked } = await call("request_bot_secret", { bot, name: "TWITCH_CLIENT_SECRET" }, { key: "s-2" });
   assert.equal(asked?.url, `${publicUrl}/bots/${bot}?tab=settings&secret=TWITCH_CLIENT_SECRET`);
   assert.equal(asked?.message, "Add TWITCH_CLIENT_SECRET for @payments");
-  const input = camelRun.ask(identity.agent, { kind: "url", message: asked!.message, detail: { url: asked!.url!, origin: publicUrl }, audience: [USERS.ana.id] });
+  const input = camelRun.ask((await routed("request_bot_secret", { bot }, identity)).agent, { kind: "url", message: asked!.message, detail: { url: asked!.url!, origin: publicUrl }, audience: [USERS.ana.id] });
   // Another secret saved answers nothing; this one answers the card, as the owner, with nothing in it.
   assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/OTHER_KEY`, { value: "other-value" })).status, 200);
   assert.equal(input.state, "pending");

@@ -2,6 +2,7 @@
 // saved from a link with save_file (a test channel's file, a Discord attachment, any public https link) as the bytes they
 // are, and set as a bot's look from there. Its model here can't see pictures, so each is described by one that can, out
 // of the person's camel-builder budget. A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its API.
+import { ownerToolRouter } from "./owner-tools.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -120,6 +121,7 @@ test("pictures reach camel-builder as the bytes they are, described when its mod
 
   // save_file, as camel-builder calls it.
   const tools = `${publicUrl}/builder/mcp`;
+  const routed = ownerToolRouter(db, camelRun, base, tools);
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: agentId };
   let keys = 0;
   const call = async (name: string, args: Record<string, unknown>, approved = false) => {
@@ -127,7 +129,7 @@ test("pictures reach camel-builder as the bytes they are, described when its mod
     const claims = { req: "run-1", ...(approved ? { approval: { input: "in_1", by: { via: "api", from: USERS.ana.id }, at: Date.now() } } : {}) };
     const response = await fetch(`${base}/builder/mcp`, {
       method: "POST", body: JSON.stringify(message),
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims })}` },
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(await routed(name, args, identity), tools, { claims })}` },
     });
     const result = (await response.json()).result;
     const text = (result.content[0] as { text: string }).text;

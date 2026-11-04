@@ -3,6 +3,7 @@
 // sends it to the app, never to camelRun; the app connects it (or gives an app its new token) and answers the input as
 // the person; the call made again says what was connected. A real node on Postgres, with Discord (and its apps) faked at
 // its HTTP boundary and camelRun at its API (tests/camelrun.ts), whose `saw` checks no token ever reached it.
+import { ownerToolRouter } from "./owner-tools.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -82,6 +83,7 @@ const api = async (cookie: string, method: string, path: string, json?: unknown)
 // person answered, their answer (inputResponses).
 type Identity = { subject: string; context: Record<string, unknown>; agent: string };
 const tools = `${publicUrl}/builder/mcp`;
+  const routed = ownerToolRouter(db, camelRun, node.url, tools);
 const mcp = camelRun.recorded(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 const agentOf = async (cookie: string, user: keyof typeof USERS): Promise<Identity> =>
   ({ subject: USERS[user].id, context: { builder: "user" }, agent: (await api(cookie, "POST", "/api/builder/session")).body.agentId });
@@ -93,7 +95,7 @@ const requestToken = async (args: Record<string, unknown>, options: { key?: stri
     name: "request_bot_token", arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}),
     ...(options.answer ? { inputResponses: { input_1: options.answer } } : {}),
   };
-  const response = await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, options.as ?? asAna));
+  const response = await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, await routed("request_bot_token", args, options.as ?? asAna)));
   const result = (await response.json()).result;
   if (result.resultType === "input_required") return { asked: result.inputRequests.input_1.params as { mode: string; url: string; message: string } };
   const text = (result.content[0] as { text: string }).text;
@@ -105,7 +107,8 @@ const ask = async (args: Record<string, unknown>, key: string) => {
   assert.ok(asked, `${key} asked nothing`);
   const [, id] = /^https:\/\/bots\.example\/connect\/([A-Za-z0-9_-]{32})$/.exec(asked.url) ?? [];
   assert.ok(id, asked.url);
-  const input = camelRun.ask(asAna.agent, { kind: "url", message: asked.message, detail: { url: asked.url, origin: publicUrl }, audience: [USERS.ana.id] });
+  const requestAgent = (await db.query("select agent from builder_token_requests where id=$1", [id])).rows[0].agent;
+  const input = camelRun.ask(requestAgent, { kind: "url", message: asked.message, detail: { url: asked.url, origin: publicUrl }, audience: [USERS.ana.id] });
   return { id, asked, input };
 };
 const submit = (cookie: string, id: string, token: string) => api(cookie, "POST", `/api/builder/token-requests/${id}`, { token });

@@ -2,6 +2,7 @@
 // camel-builder's set_bot_profile: checked images, the public picture, a bot on Camel's app only, and removing its look
 // in Discord leaves its picture in Camel. A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its
 // API (tests/camelrun.ts).
+import { ownerToolRouter } from "./owner-tools.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -140,18 +141,20 @@ test("a bot's picture in Camel: its emoji's colour, an uploaded picture on Camel
   // while the bot has no look in Discord: there its emoji is drawn by the web app, so camel-builder leaves it to the
   // person (and won't take the picture away there either). Its picture stays one.
   const tools = `${publicUrl}/builder/mcp`;
+  const routed = ownerToolRouter(db, camelRun, base, tools);
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
   const call = async (name: string, args: Record<string, unknown>, options: { key?: string; approvedBy?: Record<string, unknown> } = {}) => {
     const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}) } };
+    const caller = await routed(name, args, identity);
     const request = options.approvedBy
       ? new Request(tools, {
         method: "POST", body: JSON.stringify(message),
         headers: {
           "content-type": "application/json", accept: "application/json, text/event-stream",
-          authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } })}`,
+          authorization: `Bearer ${await camelRun.runtime.token(caller, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } })}`,
         },
       })
-      : await camelRun.runtime.request(tools, message, identity);
+      : await camelRun.runtime.request(tools, message, caller);
     const result = (await (await fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
     const text = (result.content[0] as { text: string }).text;
     return result.isError ? text : JSON.parse(text);

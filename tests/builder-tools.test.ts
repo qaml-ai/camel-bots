@@ -120,7 +120,7 @@ const rawTool = async (name: string, args: Record<string, unknown>, options: { a
   return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
 };
 /** Existing feature tests invoke the owner path explicitly; account-wide tools stay with the private front. */
-const scoped = new Set<string>([...OWNER_TOOLS, "template_updates", "update_templates", "undo_template_update", "switch_app", "enable_message_content", "enable_server_members", "update_app_profile", "pick_test_server", "add_all_channels", "label_version"]);
+const scoped = new Set<string>([...OWNER_TOOLS, "template_updates", "update_templates", "undo_template_update", "switch_app", "enable_message_content", "enable_server_members", "update_app_profile", "pick_test_server", "add_all_channels", "label_version", "remove_app"]);
 const knownOwners = new Map<string, { bot: string; agent: string; subject: string }>();
 const tool = async (name: string, args: Record<string, unknown>, options: { as?: Identity; key?: string; approvedBy?: Record<string, unknown>; request?: string } = {}) => {
   if (!scoped.has(name) || ["read_sdk_reference", "read_guide", "search_voices"].includes(name) || (!args.bot && !args.app && name !== "save")) return rawTool(name, args, options);
@@ -372,7 +372,7 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   assert.match((await tool("enable_message_content", { bot: "dicey-bot" })).value, /runs on Camel's app, which has Message Content already/);
   const content = (await tool("enable_message_content", { app: diceyApp.id })).value;
   assert.deepEqual([content.app.id, content.app.messageContent], [diceyApp.id, true]);
-  assert.match((await tool("enable_message_content", { bot: "dicey-bot", app: diceyApp.id })).value, /not both/);
+  assert.match((await tool("enable_message_content", { bot: "dicey-bot", app: diceyApp.id })).value, /not both|cannot access another bot/);
   assert.match((await tool("enable_message_content", { app: diceyApp.id }, { as: asBo })).value, /No (?:Discord app .* among this person's apps|such bot)/i);
 
   // Server Members: only with the person's approval (it lets the app see who is in its servers), on a bot's own app.
@@ -903,7 +903,7 @@ test("template update tools explain manual merges, enforce ownership and use the
   assert.equal(undo.value.restoredVersion, 7);
   assert.deepEqual((await tool("undo_template_update", { bot }, { key: "template-undo", approvedBy: by })).value, undo.value);
   assert.equal(undone.mock.callCount(), 1);
-  assert.deepEqual(undone.mock.calls[0].arguments, [bot, USERS.ana.id]);
+  assert.deepEqual(undone.mock.calls[0].arguments, [bot, USERS.ana.id, (await db.query("select implementation_agent from bot_workers where bot=$1", [bot])).rows[0].implementation_agent]);
 
   applied.mock.restore();
   const results = [

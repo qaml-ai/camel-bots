@@ -56,7 +56,7 @@ const until = async (check: () => Promise<boolean>, ms = 10_000) => {
   throw new Error(`condition not met within ${ms} ms`);
 };
 const SOURCE = `
-  export const manifest = { commands: [{ name: "remember", description: "Remember" }, { name: "history", description: "History" }], agents: { helper: { instructions: "Help." } } };
+  export const manifest = { history: true, commands: [{ name: "remember", description: "Remember" }, { name: "history", description: "History" }], agents: { helper: { instructions: "Help." } } };
   export default {
     async command(event, ctx) {
       if (event.name === "history") {
