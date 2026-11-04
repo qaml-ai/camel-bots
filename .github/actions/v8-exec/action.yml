@@ -1,22 +1,28 @@
 name: V8 executable
 description: Restore the source-keyed sandbox executable, or build it on a cache miss.
+inputs:
+  directory:
+    description: Sandbox source directory in the checked-out repository
+    default: sandbox/v8-exec
 runs:
   using: composite
   steps:
     - uses: actions/cache@v4
       id: binary
       with:
-        path: sandbox/v8-exec/target/release/v8-exec
-        key: v8-exec-binary-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles('sandbox/v8-exec/Cargo.lock', 'sandbox/v8-exec/Cargo.toml', 'sandbox/v8-exec/rust-toolchain.toml', 'sandbox/v8-exec/src/**') }}
+        path: ${{ inputs.directory }}/target/release/v8-exec
+        key: v8-exec-binary-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.directory), format('{0}/Cargo.toml', inputs.directory), format('{0}/rust-toolchain.toml', inputs.directory), format('{0}/src/**', inputs.directory)) }}
     - if: steps.binary.outputs.cache-hit != 'true'
       uses: actions/cache@v4
       with:
         path: |
           ~/.cargo/registry
-          sandbox/v8-exec/target
-        key: v8-exec-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles('sandbox/v8-exec/Cargo.lock', 'sandbox/v8-exec/rust-toolchain.toml') }}
+          ${{ inputs.directory }}/target
+        key: v8-exec-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.directory), format('{0}/rust-toolchain.toml', inputs.directory)) }}
     - if: steps.binary.outputs.cache-hit != 'true'
       shell: bash
-      run: cd sandbox/v8-exec && cargo build --release --locked
+      working-directory: ${{ inputs.directory }}
+      run: cargo build --release --locked
     - shell: bash
-      run: chmod +x sandbox/v8-exec/target/release/v8-exec
+      working-directory: ${{ inputs.directory }}
+      run: chmod +x target/release/v8-exec

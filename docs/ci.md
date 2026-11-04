@@ -192,6 +192,15 @@ up to `AGENT_ANSWER_WAIT_MS` (60 s) for the agent turn's answer, and the test en
 returned. It now ends the turn while the preview waits, and takes under a second instead of 120 s. tests/app-voice.test.ts's
 `join()` waited 20 s for a voice op that a refused join never sends; it now stops once the command has replied.
 
+## Integration fixture failures
+
+- On 2026-11-04, main runs 41852202674 and 41882375191 reached the 30-minute job timeout in camelrun.
+  The tests had failed in their first seconds: camelRun's newer codemode protocol was given camel-bots' v8-exec
+  binary (`v8-exec takes one execute request`). CI now builds or restores each repository's binary separately;
+  the fixture starts camelRun with the binary from its checkout. `CAMELRUN_V8_EXEC` overrides that path for
+  testing a startup failure. The fixture registers cleanup before starting the server and drops its schema on a
+  failed start, so a failure exits with its diagnostic instead of leaving the fake model listening until timeout.
+
 ## Flaky tests fixed
 
 - web/src/api/mock/ops.test.ts and tests/discord-apps.test.ts (main runs 40047518351 and 40035225558,
