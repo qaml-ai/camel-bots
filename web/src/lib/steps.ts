@@ -98,6 +98,7 @@ export const STEPS: Record<string, Step> = {
     const found = (part.result?.text ?? "").split("\n").slice(1).filter(Boolean).length;
     return same("Saving your bot", "Saved your bot", found ? toFix(found) : "Didn't save");
   },
+  preview_ui: same("Testing the custom page", "Tested the custom page"),
   preview: (args, _part, words) => {
     const command = typeof args.command === "string" ? args.command.replace(/^\//, "") : null;
     if (command) {
