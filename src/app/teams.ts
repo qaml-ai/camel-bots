@@ -254,6 +254,7 @@ export class Teams {
     await db.query("insert into team_audit(id,team_id,bot,actor,action,detail) values($1,$2,$3,$4,$5,$6)", [randomUUID(), team, bot, actor, action, JSON.stringify(detail)]);
   }
   private async lock(sql: Sql, id: string) {
-    if (!(await sql.query("select id from teams where id=$1 for update", [id])).rowCount) throw notFound("No such team");
+    // Runtime tools may still append audit rows while being drained; their FK's key-share lock must not wait here.
+    if (!(await sql.query("select id from teams where id=$1 for no key update", [id])).rowCount) throw notFound("No such team");
   }
 }
