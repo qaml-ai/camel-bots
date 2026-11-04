@@ -275,8 +275,15 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   /** A bucket's day as camelRun says it: its allowance and what it spent (raw), and what the balance paid (charged, with the markup). */
   const bucketDay = (user: FakeEndUser, bucket: string) => {
     const allowance = allowanceOf(user, bucket);
-    const allowanceSpent = Math.min(allowance, user.spent[bucket] ?? 0);
-    return { bucket, allowance, allowanceSpent, paidSpent: Math.round(Math.max(0, (user.spent[bucket] ?? 0) - allowance) * (10_000 + credits.settings.markupBps) / 10_000), held: user.held[bucket] ?? 0, allowanceLeft: Math.max(0, allowance - (user.spent[bucket] ?? 0) - (user.held[bucket] ?? 0)) };
+    const today = new Date().toISOString().slice(0, 10);
+    const recorded = user.days.get(today)?.buckets.get(bucket);
+    const raw = user.ledger.filter(entry => entry.kind === "usage" && entry.bucket === bucket && new Date(entry.createdAt).toISOString().startsWith(today)).reduce((sum, entry) => sum + entry.raw, 0);
+    // A few older fixtures set `spent` directly. Real charges retain their free
+    // and paid split when an allowance changes, as end_user_days does.
+    const injected = (user.spent[bucket] ?? 0) !== raw;
+    const allowanceSpent = injected ? Math.min(allowance, user.spent[bucket] ?? 0) : recorded?.freeRaw ?? 0;
+    const paidSpent = injected ? Math.round(Math.max(0, (user.spent[bucket] ?? 0) - allowance) * (10_000 + credits.settings.markupBps) / 10_000) : recorded?.paidCharged ?? 0;
+    return { bucket, allowance, allowanceSpent, paidSpent, held: user.held[bucket] ?? 0, allowanceLeft: Math.max(0, allowance - allowanceSpent - (user.held[bucket] ?? 0)) };
   };
   const lotsView = (user: FakeEndUser) => {
     const live = user.lots.filter(lot => lot.remaining > 0).sort((a, b) => a.expiresAt - b.expiresAt);

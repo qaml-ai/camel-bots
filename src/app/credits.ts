@@ -35,6 +35,7 @@ import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 import { HEAL_BUCKET, HEAL_LIMITS } from "../ops/heal-verdict.ts";
 import { CREDIT_MARKUP_BPS } from "./credit-skus.ts";
+import { BotFreePools } from "./bot-free-pools.ts";
 
 export const BUILDER_BUCKET = "builder";
 export const botBucket = (bot: string) => `bot:${bot}`;
@@ -122,10 +123,19 @@ export class EndUserCredits {
   readonly options: CreditsOptions;
   readonly camelRun: CamelRun;
   readonly endUsers: EndUsers;
+  readonly botFreePools: BotFreePools;
   constructor(options: CreditsOptions) {
     this.options = options;
     this.camelRun = new CamelRun(options.camelRun);
     this.endUsers = new Agents(options.camelRun).endUsers;
+    this.botFreePools = new BotFreePools({
+      db: options.db, endUsers: this.endUsers,
+      buckets: bot => ({ botBucket: botBucket(bot), decideBucket: decideBucket(bot) }),
+      allowances: async subject => {
+        const result = await options.db.query(`select ${dailyAllowanceSql("u", "$2")} as bot from users u where id=$1`, [subject, options.botDailyUsd]);
+        return { bot: microUsd(Number(result.rows[0]?.bot ?? options.botDailyUsd)), decide: microUsd(options.decideDailyUsd ?? 0.25) };
+      },
+    });
   }
 
   /** The tenant's allowances, by bucket: today's free amounts, and none for any other bucket. */
@@ -160,6 +170,7 @@ export class EndUserCredits {
     }
     const teams = await this.options.db.query("select billing_subject from teams");
     for (const team of teams.rows) await this.applyTeamAllowances(team.billing_subject);
+    await this.botFreePools.refresh();
     // The tenant's allowances may have changed: bots marked out of credit try again.
     await creditResumed(this.options.db, "*");
     if (paused) console.error(JSON.stringify({ type: "end_user_credits_paused", reason: "the tenant's metering is off (PUT /v1/end-user-settings): no daily budgets hold" }));
