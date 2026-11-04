@@ -24,12 +24,15 @@ import type { EndUser, EndUserLedgerEntry } from "@camelai/run";
 import { BUILDER_BUCKET, botBucket, decideBucket, type EndUserCredits } from "./credits.ts";
 import { CREDIT_MICRO_USD } from "./credit-skus.ts";
 import { creditsOfCostUsd } from "../shared/paywall.ts";
+import { creditsForecast, type CreditsForecast } from "../shared/credits-forecast.ts";
 
 /** The web app's Credits page: where the Discord DMs that speak of credits send people. */
 export const creditsPageUrl = (publicUrl: string) => new URL("/credits", publicUrl).toString();
 
 /** Buckets camelRun reads in one GET /v1/end-users/{id}: camel-builder's, then each bot's and its decisions'. */
 const MAX_BUCKETS = 50;
+const TODAY_CACHE_MS = 30_000;
+const TODAY_CACHE_SIZE = 5_000;
 const HISTORY_KINDS = ["grant", "refund", "adjustment", "spend", "expiry"] as const;
 
 export type Resource = "agent" | "ai" | "images" | "voice" | "decide" | "builder" | "other";
@@ -42,6 +45,15 @@ export interface TodayPool { pool: string; freeCredits: number; usedCredits: num
 export interface SpendRow { at: string; pool: string; resource: Resource; credits: number }
 export interface DayRow { day: string; pool: string; freeCredits: number; paidCredits: number }
 export interface HistoryRow { id: string; at: string; kind: HistoryKind; credits: number; label: string | null }
+export interface CreditsToday {
+  day: string;
+  resetsAt: string;
+  balance: number | null;
+  pools: Omit<TodayPool, "decide">[];
+  pace: number | null;
+  forecast: CreditsForecast | null;
+  low: boolean;
+}
 export interface CreditLedgerView {
   balance: number | null;
   lots: Lot[] | null;
@@ -58,6 +70,17 @@ const freeCredits = (raw: number) => Math.round(creditsOfCostUsd(raw / 1e6) * 10
 /** Credits of paid spend (charged micro-USD). */
 const paidCredits = (charged: number) => Math.round(charged / CREDIT_MICRO_USD * 100) / 100;
 const iso = (ms: number) => new Date(ms).toISOString();
+
+const bucketsOf = (bots: { bot: string }[]) => [BUILDER_BUCKET, ...bots.flatMap(bot => [botBucket(bot.bot), decideBucket(bot.bot)])].slice(0, MAX_BUCKETS);
+
+/** Today's free spend includes the amounts held by calls in flight. */
+function freeOf(user: EndUser, bucket: string) {
+  const day = user.today.buckets.find(entry => entry.bucket === bucket);
+  if (!day) return null;
+  const left = freeCredits(day.allowanceLeft);
+  const total = freeCredits(day.allowance);
+  return { freeCredits: total, usedCredits: Math.max(0, Math.round((total - left) * 100) / 100), leftCredits: left, paidCredits: paidCredits(day.paidSpent) };
+}
 
 /** What an entry the person's credit moved by is, from the key camel-bots posted it under (src/app/purchases.ts, rewards, referrals, made-with-off). */
 export function historyKind(entry: Pick<EndUserLedgerEntry, "kind" | "key" | "metadata">): HistoryKind {
@@ -115,19 +138,59 @@ function poolOf(bucket: string | null | undefined, decides: ReadonlyMap<string, 
 export class CreditLedger {
   readonly db: pg.Pool;
   readonly credits: EndUserCredits;
+  private readonly todayCache = new Map<string, { until: number; value: Promise<CreditsToday> }>();
   constructor(options: { db: pg.Pool; credits: EndUserCredits }) {
     this.db = options.db;
     this.credits = options.credits;
   }
 
   /** The person's bots (deleted ones named by what camelRun still has), their agents, and their decisions' buckets. */
-  private async owned(owner: string) {
+  private async owned(owner: string, withAgents = true) {
     const { rows: bots } = await this.db.query<{ bot: string; name: string | null }>(
       "select b.bot, d.name from app_bots b left join discord_bots d on d.bot = b.bot where b.owner = $1 order by b.created_at", [owner]);
     const ids = bots.map(row => row.bot);
-    const { rows: agents } = ids.length ? await this.db.query<{ agent_id: string }>("select agent_id from bot_agents where bot = any($1)", [ids]) : { rows: [] };
+    const { rows: agents } = withAgents && ids.length ? await this.db.query<{ agent_id: string }>("select agent_id from bot_agents where bot = any($1)", [ids]) : { rows: [] };
     const decides = new Map(bots.map(row => [decideBucket(row.bot), botBucket(row.bot)]));
     return { bots, agents: new Set(agents.map(row => row.agent_id)), decides };
+  }
+
+  /** The rail, menu and low-credit DM share one read per owner for 30 seconds, never across midnight. */
+  today(owner: string, now = Date.now()): Promise<CreditsToday> {
+    const cached = this.todayCache.get(owner);
+    if (cached && cached.until > now) return cached.value;
+    const midnight = Math.floor(now / 86_400_000) * 86_400_000;
+    const entry = { until: Math.min(now + TODAY_CACHE_MS, midnight + 86_400_000), value: this.readToday(owner, now) };
+    this.todayCache.delete(owner);
+    this.todayCache.set(owner, entry);
+    if (this.todayCache.size > TODAY_CACHE_SIZE) this.todayCache.delete(this.todayCache.keys().next().value!);
+    void entry.value.catch(() => { if (this.todayCache.get(owner) === entry) this.todayCache.delete(owner); });
+    return entry.value;
+  }
+
+  private async readToday(owner: string, now: number): Promise<CreditsToday> {
+    const day = iso(now).slice(0, 10);
+    const midnight = Date.parse(`${day}T00:00:00Z`);
+    const resetsAt = iso(midnight + 86_400_000);
+    const from = Math.max(Math.floor((now - 2 * 3_600_000) / 3_600_000) * 3_600_000, midnight);
+    const { bots } = await this.owned(owner, false);
+    const buckets = bucketsOf(bots);
+    const [user, usage] = await Promise.all([
+      this.credits.get(owner, buckets).catch(() => null),
+      this.credits.camelRun.endUserUsage(owner, { from, to: now, step: "hour" }).catch(() => null),
+    ]);
+    // Missing data is unread, never a zero balance or a reassuring forecast.
+    if (!user || !usage || user.today.day !== day) return { day, resetsAt, balance: null, pools: [], pace: null, forecast: null, low: false };
+    const pools: CreditsToday["pools"] = [];
+    for (const pool of buckets) {
+      if (pool !== BUILDER_BUCKET && !pool.startsWith("bot:")) continue;
+      const free = freeOf(user, pool);
+      if (free) pools.push({ pool, ...free });
+    }
+    const balance = Math.floor(user.balance / CREDIT_MICRO_USD);
+    const paid = usage.rows.reduce((sum, row) => sum + row.paid, 0);
+    const pace = paidCredits(paid) / Math.max((now - from) / 3_600_000, 1 / 6);
+    const forecast = creditsForecast(balance, pace, midnight + 86_400_000, now);
+    return { day, resetsAt, balance, pools, pace, forecast, low: balance > 0 && forecast !== null && !forecast.lastsUntilReset };
   }
 
   /** Everything the Credits page shows. `before`: the history's next page (an entry id); `range`: the spend's window. */
@@ -141,7 +204,7 @@ export class CreditLedger {
       if (!pools.has(pool)) pools.set(pool, { id: pool, kind: "bot", name: "A deleted bot", deleted: true });
     };
 
-    const buckets = [BUILDER_BUCKET, ...bots.flatMap(bot => [botBucket(bot.bot), decideBucket(bot.bot)])].slice(0, MAX_BUCKETS);
+    const buckets = bucketsOf(bots);
     const [user, days, history, spend] = await Promise.all([
       this.credits.get(owner, buckets).catch(() => null),
       this.credits.days(owner, { limit: 31 }).catch(() => null),
@@ -161,14 +224,7 @@ export class CreditLedger {
     // Today, per pool: the free amount, used (spent and held by calls in flight) and left; and paid spend today.
     let today: CreditLedgerView["today"] = null;
     if (user) {
-      const bucketDay = (bucket: string) => user.today.buckets.find(entry => entry.bucket === bucket);
-      const free = (bucket: string) => {
-        const day = bucketDay(bucket);
-        if (!day) return null;
-        const left = freeCredits(day.allowanceLeft);
-        const total = freeCredits(day.allowance);
-        return { freeCredits: total, usedCredits: Math.max(0, Math.round((total - left) * 100) / 100), leftCredits: left, paidCredits: paidCredits(day.paidSpent) };
-      };
+      const free = (bucket: string) => freeOf(user, bucket);
       const rows: TodayPool[] = [];
       for (const pool of pools.values()) {
         const main = free(pool.id);

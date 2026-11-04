@@ -894,6 +894,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!config.rewards?.covered(user.id)) throw new ApiError(404, "not_found", "Rewards are not available.");
     return ok(S.RedeemedCode, await config.rewards.redeem(user.id, code));
   });
+  route("GET", "/api/credits/today", async (_request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!config.creditLedger) throw new ApiError(503, "credits_unavailable", "Credits can't be read here.");
+    return ok(S.CreditsToday, await config.creditLedger.today(user.id));
+  });
   route("GET", "/api/credits", async (request, _params, context) => {
     const { user } = signedIn(context);
     if (!config.creditLedger) throw new ApiError(503, "credits_unavailable", "Credits can't be read here.");
@@ -1531,11 +1536,12 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/api/ops/creators/{user}", summary: "Team-only creator decision, extension or video rejection (reject_video with video id and optional reason)", body: S.OpsCreator, response: S.CreatorMe },
   { method: "POST", path: "/api/rewards/redeem", summary: "Redeem a free-credit code; 10 attempts per signed-in user per minute", body: S.RedeemCode, response: S.RedeemedCode },
   { method: "GET", path: "/api/rewards", summary: "The signed-in user’s paid and waiting earned credits, monthly counts and recent servers", response: S.Rewards },
+  { method: "GET", path: "/api/credits/today", summary: "Today's free AI pools, shared credit balance and paid pace forecast until the reset; cached for 30 seconds", response: S.CreditsToday },
   { method: "GET", path: "/api/credits", summary: "The signed-in user's credit ledger, read from camelRun: paid balance and its lots, today's free pools, spend per pool and resource, the last 30 days, and the history of entries (newest first, paged)", query: { range: "day (default: per hour, the last 24 hours) or week (per day, the last 7)", before: "The previous page's history.next" }, response: S.CreditLedger },
   { method: "GET", path: "/api/referrals", summary: "The signed-in user's referral link, counts and display names", response: S.Referrals },
   { method: "GET", path: "/api/referrals/invite/{code}", summary: "Public invite lookup; 404 for an unknown, disabled or inactive link; 429 past 30 requests per client per minute", response: S.ReferralInvite },
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
-  { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals and preferredLocale (each only when given)", body: S.UpdateMe, response: S.Me },
+  { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals, notifyCreditsLow and preferredLocale (each only when given)", body: S.UpdateMe, response: S.Me },
   {
     method: "POST", path: "/api/me/terms", body: S.AgreeToTerms, response: S.Me,
     summary: "Agree to the Terms of Service and Privacy Policy as they are now (version: their date, src/shared/legal.ts), from the web app's dialog: the user's termsAgreed is then true. Again changes nothing (the first agreement stays). 409 terms_changed for any other version",

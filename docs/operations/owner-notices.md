@@ -310,6 +310,23 @@ such notice and `scripts/ops.ts notices` doesn't list them. Code: `deliverFreeAi
   paused schedules, not-added channels and placement reminders don't count it in their 6 hours. It goes last in the
   round but for the tips.
 
+## Credits running low (opt-in)
+
+`notify_credits_low` (`notifyCreditsLow` in GET/PATCH `/api/me`) defaults off. With paid credits on, an opted-in
+person gets a DM when their positive balance will run out before free AI resets. `deliverCreditsLow` uses the same
+cached `CreditLedger.today` view as GET `/api/credits/today`: paid spend in the last two hours, rounded back to the
+hour and clipped to UTC midnight, divided by the window's hours (at least ten minutes). Unread data sends nothing.
+
+- Candidates are checked at most every ten minutes (`credit_low_checks`, claimed before the read); known balances
+  at or below zero in `credit_holders` are skipped. `OWNER_NOTICES=off` stops the checks and delivery.
+- One attempt per person per UTC day, and no further attempt until the current balance exceeds the balance of the
+  last attempt. `credit_low_notices` records the day, balance in credits, channel, result, detail and time. It is
+  claimed `pending` under the user's lock before sending, with the opt-in rechecked. Attempts are not retried,
+  including unreachable DMs (Discord 50007/50278).
+- DM only, with `buyRow` and the existing fallback to plain text with a store link if Discord refuses the buttons.
+  It says how many credits remain, roughly how long they last, when free AI resets, and how to turn these DMs off
+  in Settings > Notifications. It neither waits on nor starts an owner quiet period.
+
 ## camel-builder hears it too
 
 DMs reach few own-app owners (camel shares no server with them) and many have no email, so camel-builder tells them

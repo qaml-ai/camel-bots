@@ -88,7 +88,7 @@ test("on the wire, email is the effective address (a string, or null) and emailS
   // either (tests/terms.test.ts).
   // communityCard and announcements: none of them has a live bot (tests/community-card.test.ts, tests/announcements.test.ts).
   // notifyTips: "Tips for getting my bots used" (src/ops/first-user-notices.ts), on by default.
-  const user = (name: string) => ({ id: USERS[name].id, name: USERS[name].global_name, avatarUrl: null, ops: false, rewards: true, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [], notifyTips: true, notifyReferrals: true, preferredLocale: null });
+  const user = (name: string) => ({ id: USERS[name].id, name: USERS[name].global_name, avatarUrl: null, ops: false, rewards: true, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [], notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, preferredLocale: null });
   assert.deepEqual(seen.discord, { ...user("ana"), email: "ana@example.com", emailSource: "discord", notifyOffline: true });
   assert.deepEqual(seen.none, { ...user("bo"), email: null, emailSource: null, notifyOffline: true });
   // Discord's, but not verified: none.
@@ -104,7 +104,7 @@ test("production's page (8654006) reads every answer: email is the address it sh
   for (const [kind, body] of Object.entries(seen)) {
     const read = productionMe.safeParse(body);
     assert.ok(read.success, `${kind}: ${read.error?.message}`);
-    const { emailSource, termsAgreed, termsChanged, communityCard, announcements, notifyTips, notifyReferrals, preferredLocale, rewards: _rewards, ...before } = body;
+    const { emailSource, termsAgreed, termsChanged, communityCard, announcements, notifyTips, notifyReferrals, notifyCreditsLow, preferredLocale, rewards: _rewards, ...before } = body;
     assert.equal(notifyTips, true, kind);
     assert.equal(preferredLocale, null, kind);
     assert.ok(emailSource === null || emailSource === "discord" || emailSource === "added", kind);
@@ -140,6 +140,6 @@ test("baseline: production's own answer (email a string, no emailSource) reads w
   // As 8654006's node answers GET /api/me: the new node's answer is the same with emailSource, termsAgreed, termsChanged, communityCard, announcements and notifyTips added.
   const production = { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", notifyOffline: true, ops: false };
   assert.deepEqual(productionMe.parse(production), production);
-  const { emailSource: _, termsAgreed: __, termsChanged: ______, communityCard: ___, announcements: ____, notifyTips: _____, notifyReferrals: _______, preferredLocale: _________, rewards: ________, ...now } = seen.discord;
+  const { emailSource: _, termsAgreed: __, termsChanged: ______, communityCard: ___, announcements: ____, notifyTips: _____, notifyReferrals: _______, notifyCreditsLow: _creditsLow, preferredLocale: _________, rewards: ________, ...now } = seen.discord;
   assert.deepEqual(now, production);
 });

@@ -114,6 +114,15 @@ test("lots: the plan's credits that expire first, said with their date", async (
   assert.deepEqual(view.expiring, { credits: 300, at: new Date(expires).toISOString() });
 });
 
+test("today's light view has the ledger's exact balance and free and paid pool amounts", async () => {
+  const now = Date.now();
+  const [full, today] = await Promise.all([ledger.view("ana", { now }), ledger.today("ana", now)]);
+  assert.equal(today.balance, full.balance);
+  assert.equal(today.day, full.today!.day);
+  assert.equal(today.resetsAt, full.today!.resetsAt);
+  assert.deepEqual(today.pools, full.today!.pools.map(({ decide, ...pool }) => pool));
+});
+
 test("spend is camelRun's sums, whatever the number of calls: one read, nothing cut off", async () => {
   const now = Date.now();
   for (let i = 0; i < 3_005; i++) camelRun.charge("bo", "bot:b9", 1_000, now - 1_000, "response");
