@@ -30,9 +30,12 @@ test("configuration controls save, hide dependent fields, reset defaults and iso
   await config.getByRole("button", { name: "Save settings", exact: true }).click();
   await expect(config.getByRole("alert")).toContainText("Enter a number");
   // Reset must also discard unsaved edits when the server is already at its defaults (same revision).
+  const beforeReset = await page.evaluate(async () => (window as unknown as MockWindow).api.botConfig("bot_mochi"));
   await config.getByRole("button", { name: "Reset all settings to defaults", exact: true }).click();
   await expect(config.getByLabel("Cooldown (seconds)", { exact: true })).toHaveValue("30");
   await expect(config.getByRole("alert")).toHaveCount(0);
   await expect(config.getByRole("button", { name: "Save settings", exact: true })).toBeDisabled();
+  const afterReset = await page.evaluate(async () => (window as unknown as MockWindow).api.botConfig("bot_mochi"));
+  expect(afterReset.revision).toBe(beforeReset.revision);
   await page.screenshot({ path: "/tmp/bot-config-settings.png", fullPage: true });
 });
