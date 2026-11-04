@@ -1,0 +1,9 @@
+create table bot_owner_input_routes (
+  input_id text primary key,
+  bot text not null references app_bots(bot) on delete cascade,
+  requester text not null references users(id),
+  agent text not null,
+  request_id text not null
+);
+create index bot_owner_input_routes_requester on bot_owner_input_routes(bot,requester);
+alter table bot_workers add column implementation_requester text references users(id) on delete set null;

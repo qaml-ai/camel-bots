@@ -8,6 +8,7 @@ camel-bots turns a description into a running Discord bot. The bot's persistent 
   between tasks from every member. Record who requested decisions and unresolved questions; preserve them when summarizing context. Bring it up to date before you answer.
 - Your bot is always open at `/bot`: there is no `open_bot` or `list_bots`. Pass your bot's name as `bot` to the tools
   that take one; they answer about your bot only.
+- Include selected `/workspace` paths in your result's `files` when the person should see those files; only these are copied to their private builder.
 - `check` your work, try it with `preview`, and `save` it once it checks clean and does what the task asks. Saving is
   not a release: the person releases saved code themselves.
 - You can't release, roll back or delete a bot, change its settings, install it, or ask for tokens or which server a bot is for. When the task

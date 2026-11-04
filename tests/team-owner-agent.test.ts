@@ -196,3 +196,40 @@ test("owner commands preserve the API status and code of application errors",asy
   assert.equal(refused.status,404,JSON.stringify(refused.body));
   assert.equal(refused.body.error.code,"not_found");assert.match(refused.body.error.message,/No version 999/);
 });
+
+test("owner approvals are shown only in the requesting member's private builder",async()=>{
+  const approval=camelRun.ask(sharedOwner,{requestId:"member-approval",kind:"approval",message:"Release the reviewed code",detail:{tool:"publish_bot",arguments:{bot:sharedBot}},audience:[USERS.ana.id]});
+  assert.deepEqual((await tool("pending_bot_inputs",{bot:sharedBot},asBo)).value.inputs,[]);
+  const listed=await tool("pending_bot_inputs",{bot:sharedBot},asAna);
+  assert.equal(listed.value.inputs[0].id,approval.id);
+  const params={name:"answer_bot_input",arguments:{bot:sharedBot,input:approval.id},_meta:{"agent-runtime/idempotencyKey":"proxy-approval"}};
+  const asked=(await (await mcp(await camelRun.runtime.request(tools,{jsonrpc:"2.0",id:1,method:"tools/call",params},asAna))).json()).result;
+  assert.equal(asked.resultType,"input_required");assert.equal(approval.state,"pending");
+  const answered=(await (await mcp(await camelRun.runtime.request(tools,{jsonrpc:"2.0",id:1,method:"tools/call",params:{...params,inputResponses:{input_1:{action:"accept"}}}},asAna))).json()).result;
+  assert.equal(answered.isError,undefined,JSON.stringify(answered));assert.equal(approval.state,"answered");
+  assert.equal((approval.answer?.by.from as {id:string}).id,USERS.ana.id);
+  const denied=camelRun.ask(sharedOwner,{requestId:"member-denied",kind:"approval",message:"Release code",detail:{tool:"publish_bot",arguments:{bot:sharedBot}},audience:[USERS.bo.id]});
+  assert.deepEqual((await tool("pending_bot_inputs",{bot:sharedBot},asBo)).value.inputs,[]);assert.equal(denied.state,"declined");
+});
+
+test("only selected files cross between a private builder and the bot's implementation",async()=>{
+  const front=camelRun.volumes.get(camelRun.agent(asAna.agent)!.mounts.find(m=>m.path==="/workspace")!.volumeId)!;
+  front.files.set("/selected.txt",{content:Buffer.from("selected attachment"),version:++front.seq});
+  front.files.set("/private.txt",{content:Buffer.from("private conversation notes"),version:++front.seq});
+  const handed=await tool("work_on_bot",{bot:sharedBot,task:"Use the selected attachment",files:["/workspace/selected.txt"]},asAna,"selected-files");
+  assert.equal(handed.error,false,handed.value);
+  const started=await tool("implement_bot",{task:"Use the selected attachment"},teamIdentity("ana"),"selected-file-output");
+  assert.equal(started.error,false,started.value);implementation=started.result._meta["camelrun/spawn"].agent;
+  const child=camelRun.volumes.get(camelRun.agent(implementation)!.mounts.find(m=>m.path==="/workspace")!.volumeId)!;
+  assert.ok([...child.files.values()].some(f=>f.content.toString()==="selected attachment"));
+  assert.equal([...child.files.values()].some(f=>f.content.toString()==="private conversation notes"),false);
+  child.files.set("/report.txt",{content:Buffer.from("selected result"),version:++child.seq});
+  const delivered=await tool("deliver_result",{summary:"Report ready",files:["/workspace/report.txt"]},{subject:`team:${teamId}`,agent:sharedOwner,context:{builder:"worker",bot:sharedBot},requestId:"child_spawn_selected-file-output"} as Identity);
+  assert.equal(delivered.error,false,delivered.value);assert.ok([...front.files.values()].some(f=>f.content.toString()==="selected result"));
+});
+
+test("implementation images charge the fixed team subject",async()=>{
+  camelRun.endUser(`team:${teamId}`).balance=10_000_000;
+  const drawn=await tool("draw_picture",{kind:"picture",prompt:"An abstract orange robot icon"},{...teamIdentity("ana"),agent:implementation,parentAgentId:sharedOwner,context:{builder:"worker",bot:sharedBot,implementation:true}});
+  assert.equal(drawn.error,false,drawn.value);assert.equal(camelRun.images.at(-1).subject,`team:${teamId}`);
+});

@@ -523,6 +523,7 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  * their approval in the identity token): what can't be undone.
  */
 const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "update_templates", "undo_template_update", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"] as const;
+const botToolAction = (name: string): BotAction => name === "delete_bot" ? "delete" : ["publish_bot","rollback_bot","request_install","add_channel","add_all_channels","uninstall","post_hello","update_templates","undo_template_update"].includes(name) ? "deploy" : ["update_bot","set_bot_profile","request_bot_secret","request_bot_token","request_client_secret","remove_app","switch_app","enable_message_content","enable_server_members","update_app_profile","set_app_pictures"].includes(name) ? "settings" : ["preview","implement_bot","draw_picture"].includes(name) ? "spend" : ["check","save","use_template","reset_test_data","label_version","pick_test_server"].includes(name) ? "edit" : "read";
 /**
  * draw_picture: what it draws (a JPEG: a picture at medium quality, about 200 KB and 1.3¢; a banner at low, as Discord
  * shows one at about 600×240, where medium comes within 50 KB of a look's 700 KB; low comes out smaller, and camelRun
@@ -1107,11 +1108,20 @@ export class Builder {
     if (path === undefined) return undefined;
     if (path === "none") return null;
     let read: Uint8Array;
-    try { read = (await this.agentFile(agent, path, maxBytes)).data; }
+    let sourceAgent=agent;
+    try {
+      try { read = (await this.agentFile(sourceAgent,path,maxBytes)).data; }
+      catch(error) {
+        const child=path.startsWith("/workspace/") && (error as Error).message.includes("no such file")
+          ? (await this.config.db.query("select implementation_agent from bot_workers where agent=$1",[agent])).rows[0]?.implementation_agent : null;
+        if(!child) throw error;
+        sourceAgent=child;read=(await this.agentFile(sourceAgent,path,maxBytes)).data;
+      }
+    }
     catch (error) {
       if (!(error as { tooLarge?: boolean }).tooLarge) throw error;
       const limit = `${Math.floor(maxBytes / 1024)} KB`;
-      if (path.startsWith(`${WORKSPACE}/${DRAW_LIMITS.folder}/`)) throw new Error(`This drawing is over ${limit}: ${await this.drawnLow(agent, path) ? "draw a simpler one with draw_picture (fewer details come out smaller)" : "draw it again with draw_picture and quality \"low\", which comes out smaller"}`);
+      if (path.startsWith(`${WORKSPACE}/${DRAW_LIMITS.folder}/`)) throw new Error(`This drawing is over ${limit}: ${await this.drawnLow(sourceAgent, path) ? "draw a simpler one with draw_picture (fewer details come out smaller)" : "draw it again with draw_picture and quality \"low\", which comes out smaller"}`);
       const what = kind === "picture" ? "That picture" : "That banner";
       // Settings, which shrink it to fit: on Camel's app, Picture (the one place for its picture) or Look in Discord (its
       // banner); under its own app, Picture and banner.
@@ -1132,7 +1142,7 @@ export class Builder {
    * (resumed runs are the same turn). A drawing camelRun refused or failed (not billed) gives its slot back; one billed
    * keeps it, whatever happens after.
    */
-  private async drawPicture(caller: { owner: string; agent: string }, args: { prompt: string; kind: "picture" | "banner"; quality?: "low" | "medium" | undefined }, context: ToolContext) {
+  private async drawPicture(caller: { owner: string; agent: string; subject?:string }, args: { prompt: string; kind: "picture" | "banner"; quality?: "low" | "medium" | undefined }, context: ToolContext) {
     const prompt = args.prompt.trim().slice(0, DRAW_LIMITS.promptCharacters);
     if (!prompt) throw new Error("Say what to draw: a prompt");
     const quality = args.quality ?? DRAW_LIMITS.quality[args.kind];
@@ -1208,13 +1218,13 @@ export class Builder {
    * day's row and the call's, before anything else can fail); written into the workspace; kept for its call, as done or
    * as failed, so a retry gets the same answer.
    */
-  private async drawClaimed(caller: { owner: string; agent: string }, args: { prompt: string; kind: "picture" | "banner"; quality: "low" | "medium" }, key: string, claim: string, drawing: number, estimate: number) {
+  private async drawClaimed(caller: { owner: string; agent: string; subject?:string }, args: { prompt: string; kind: "picture" | "banner"; quality: "low" | "medium" }, key: string, claim: string, drawing: number, estimate: number) {
     const { db } = this.config;
     let made;
     try {
       made = await this.agents.images.generate(args.prompt, {
         format: DRAW_LIMITS.format, quality: args.quality, size: DRAW_SIZES[args.kind],
-        subject: caller.owner, context: { builder: "user", agent: caller.agent }, signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
+        subject: caller.subject ?? caller.owner, context: { builder: caller.subject?.startsWith("team:") ? "worker" : "user", agent: caller.agent, actor:caller.owner }, signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
         bucket: BUILDER_BUCKET,
       });
     } catch (error) {
@@ -1241,7 +1251,7 @@ export class Builder {
     for (let attempt = 1; ; attempt++) {
       try {
         await transaction(db, async sql => {
-          if (costUsd > 0) {
+          if (costUsd > 0 && (!caller.subject || caller.subject===caller.owner)) {
             await sql.query(`
               insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
               on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [caller.owner, costUsd]);
@@ -1462,6 +1472,46 @@ export class Builder {
     return await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(agent)}/inputs/${encodeURIComponent(input)}`, { ...answer, from }, INPUTS_CALL_MS, "answer the agent's question") as { input: AgentInput };
   }
 
+  /** Only the initiating human sees an owner's input; the shared stream and history stay private. */
+  private async pendingBotInputs(user: string, bot: string): Promise<AgentInput[]> {
+    await requireBotAccess(this.config.db,user,bot,"read");
+    const binding=(await this.config.db.query("select agent,implementation_agent from bot_workers where bot=$1",[bot])).rows[0];
+    if(!binding) return [];
+    const routes=(await this.config.db.query("select input_id,agent,request_id from bot_owner_input_routes where bot=$1 and requester=$2",[bot,user])).rows;
+    const implementations=(await this.config.db.query("select request_id from bot_implementation_requests where bot=$1 and requester=$2",[bot,user])).rows;
+    const answer:AgentInput[]=[];
+    for(const agent of [binding.agent,binding.implementation_agent].filter(Boolean)) for(const input of await this.pendingInputs(agent)) {
+      const audience=input.responders?.audience;
+      const mine=audience?.length ? audience.includes(user) : routes.some(route=>route.agent===agent && (route.input_id===input.id || resumeId(route.request_id)===input.requestId))
+        || implementations.some(row=>[row.request_id,`child_${row.request_id}`,resumeId(row.request_id),resumeId(`child_${row.request_id}`)].includes(input.requestId));
+      if(!mine) continue;
+      const action=botToolAction(String(input.detail.tool??"").replace(/^bot__/,""));
+      try { await requireBotAccess(this.config.db,user,bot,action); }
+      catch { await this.answerInput(agent,input.id,{action:"decline"},{id:user}).catch(()=>{});continue; }
+      await this.config.db.query("insert into bot_owner_input_routes(input_id,bot,requester,agent,request_id) values($1,$2,$3,$4,$5) on conflict(input_id) do nothing",[input.id,bot,user,agent,input.requestId]);
+      answer.push(input);
+    }
+    return answer;
+  }
+
+  private async answerBotInput(user:string,bot:string,id:string,context:ToolContext) {
+    const input=(await this.pendingBotInputs(user,bot)).find(item=>item.id===id);
+    if(!input) return {done:true,pending:false};
+    let accepted=false, content:unknown;
+    if(input.kind==="approval") accepted=await context.confirm(`${input.message}\n\n${input.detail.tool??"Action"}: ${JSON.stringify(input.detail.arguments??input.detail.argumentsPreview??{})}`);
+    else if(input.kind==="url") accepted=await context.requireUrl(input.detail.url!,input.message);
+    else if(input.kind==="form") {content=await context.ask(input.message,input.detail.requestedSchema??{type:"object",properties:{}});accepted=content!==undefined;}
+    else {
+      const questions=input.detail.questions??[];
+      const values=await context.ask(input.message,{type:"object",properties:Object.fromEntries(questions.map(q=>[q.question,q.multiSelect ? {type:"array",items:{type:"string"}} : {type:"string"}])),required:questions.map(q=>q.question)});
+      accepted=values!==undefined;content=values===undefined?undefined:{answers:values};
+    }
+    // Approval may arrive days later. Recheck both the current principal and this input's current requester.
+    if(!(await this.pendingBotInputs(user,bot)).some(item=>item.id===id)) return {done:true,pending:false};
+    await this.answerInput(input.agent,id,{action:accepted?"accept":"decline",...(content!==undefined?{content}:{})},{id:user});
+    return {done:true,accepted};
+  }
+
   /**
    * An approval camel-builder asked for about a bot the person doesn't have (an id it made up, or one deleted since):
    * declined at once, with why, so it looks the bot up (list_bots) and asks again, rather than the person facing a card
@@ -1473,7 +1523,7 @@ export class Builder {
     const bot = (input.detail.arguments as { bot?: unknown } | undefined)?.bot;
     const tool = String(input.detail.tool ?? "").replace(/^bot__/, "");
     if (typeof bot !== "string" || !(APPROVED_TOOLS as readonly string[]).includes(tool)) return false;
-    if ((await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [bot, owner])).rowCount) return false;
+    if ((await this.config.db.query(`select 1 from app_bots b where bot = $1 and ${botVisibleSql("b", "$2")}`, [bot, owner])).rowCount) return false;
     const [gone] = await this.deleted(owner, bot);
     try {
       await this.answerInput(input.agent, input.id, { action: "decline", content: { reason: unknownBotReason(bot, gone && deletedNote(gone)) } }, { id: owner });
@@ -1534,7 +1584,7 @@ export class Builder {
    * drawings are). Null when it can't be said (no such model, the day's budget used, the run failed, a picture over
    * 5 MB): the person is then told to describe it.
    */
-  async describePicture(owner: string, picture: { name: string; contentType: string } & ({ data: Uint8Array } | { url: string; size?: number })): Promise<string | null> {
+  async describePicture(owner: string, picture: { name: string; contentType: string } & ({ data: Uint8Array } | { url: string; size?: number }), subject = owner): Promise<string | null> {
     if (("data" in picture ? picture.data.byteLength : picture.size ?? 0) > PICTURE_LIMITS.bytes) return null;
     const model = await this.describer();
     if (!model) return null;
@@ -1544,11 +1594,11 @@ export class Builder {
       const run = await this.agents.run({
         input: DESCRIBE_PROMPT, files: [{ ...("data" in picture ? { data: picture.data } : { url: picture.url }), name: picture.name, contentType: picture.contentType }],
         model, codeMode: false, spendLimit: { usd: PICTURE_LIMITS.usd }, runLimits: { maxSeconds: PICTURE_LIMITS.seconds }, throwOnError: false, ...DATA_POLICY,
-        subject: owner, bucket: BUILDER_BUCKET,
+        subject, bucket: BUILDER_BUCKET,
         signal: AbortSignal.timeout((PICTURE_LIMITS.seconds + 10) * 1000),
       });
       const cost = Number(run.usage?.costUsd ?? 0);
-      if (cost > 0) {
+      if (cost > 0 && subject === owner) {
         await db.query(`
           insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
           on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [owner, cost]);
@@ -1572,6 +1622,12 @@ export class Builder {
     const inVolume = [...(mount.subpath ? [mount.subpath.replace(/^\/+|\/+$/g, "")] : []), folder, safe].join("/");
     await this.agents.runtime.volume(mount.volumeId).write(inVolume, data, { contentType });
     return `${WORKSPACE}/${folder}/${safe}`;
+  }
+
+  private async copyWorkspaceFile(from:string,to:string,path:string):Promise<string> {
+    if(!path.startsWith("/workspace/")) throw new Error("Only explicitly selected workspace files can be shared");
+    const file=await this.agentFile(from,path,PICTURE_LIMITS.fileBytes);
+    return this.intoWorkspace(to,"shared",path.split("/").at(-1)??"file",file.data,file.contentType);
   }
 
   /**
@@ -1619,7 +1675,7 @@ export class Builder {
    * fetched under the bots' outbound policy. What it is, and for a picture whether it fits a look, and, for a model that
    * can't see it, what it shows.
    */
-  private async saveFile(actor: { owner: string; agent: string }, args: { url: string; name?: string | undefined }) {
+  private async saveFile(actor: { owner: string; agent: string; subject?: string }, args: { url: string; name?: string | undefined }) {
     const url = args.url.trim();
     let file: { name: string; contentType: string; data: Uint8Array };
     const preview = await this.config.bots.previewFileOf(actor.owner, url);
@@ -1640,7 +1696,7 @@ export class Builder {
     const look = !picture ? {} : file.data.byteLength > PROFILE_LIMITS.imageBytes
       ? { look: `Too large for a look (over ${sizeText(PROFILE_LIMITS.imageBytes)}): the person uploads it in the bot's Settings, which shrink it to fit` }
       : contentType === "image/webp" ? { look: "A WebP: set_app_pictures takes it; set_bot_profile needs a PNG, JPEG or GIF" } : { look: "Fits a look: pass this path to set_bot_profile or set_app_pictures" };
-    const shows = picture && !await this.seesImages() ? await this.describePicture(actor.owner, { name, contentType, data: file.data }) : null;
+    const shows = picture && !await this.seesImages() ? await this.describePicture(actor.owner, { name, contentType, data: file.data }, actor.subject) : null;
     return { path, name, contentType, kb: Math.ceil(file.data.byteLength / 1024), ...look, ...(shows ? { shows } : picture && !await this.seesImages() ? { shows: "(couldn't be described: ask the person what it shows)" } : {}) };
   }
 
@@ -1655,7 +1711,7 @@ export class Builder {
    */
   async session(owner: string) {
     const agentId = await this.ensureAgent(owner);
-    const { token, expiresAt } = await this.agents.runtime.browserToken(agentId, { ttlSeconds: 900, redact: ["usage.cost"] });
+    const { token, expiresAt } = await this.agents.runtime.browserToken(agentId, { ttlSeconds: 900, redact: ["usage.cost"],scopes:["events","state","history","inputs"] });
     return { agentId, token, expiresAt, endpoint: CHAT_PATH };
   }
 
@@ -1939,7 +1995,7 @@ export class Builder {
       // A worker gets the tools about its draft only (WORKER_TOOLS).
       const workerTools = Object.fromEntries(WORKER_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
       const ownerTools = Object.fromEntries(OWNER_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
-      const frontTools = Object.fromEntries(Object.entries(tools).filter(([name]) => !OWNER_TOOLS.includes(name as never) || ["search_voices", "read_sdk_reference", "read_guide","enable_message_content","update_app_profile","set_app_pictures"].includes(name)));
+      const frontTools = Object.fromEntries(Object.entries(tools).filter(([name]) => !OWNER_TOOLS.includes(name as never) || ["search_voices", "read_sdk_reference", "read_guide","draw_picture","save_file","request_bot_token","request_client_secret","remove_app","enable_message_content","update_app_profile","set_app_pictures"].includes(name)));
       // A self-healing attempt's worker, the ones that read and check only (HEAL_TOOLS).
       const healTools = Object.fromEntries(HEAL_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
       return serveTools(identity => identity.context?.builder === "worker" ? identity.context.heal === true ? healTools : identity.context.implementation === true ? workerTools : ownerTools : frontTools, {
@@ -1954,16 +2010,17 @@ export class Builder {
 
   /** Recheck current membership at every tool boundary, including after approval. */
   private authorizeTools<T extends Record<string, { execute: (args: any, context: ToolContext) => unknown }>>(tools: T): T {
-    const actionFor = (name: string): BotAction => name === "delete_bot" ? "delete" : ["publish_bot","rollback_bot","request_install","add_channel","add_all_channels","uninstall","post_hello","update_templates","undo_template_update"].includes(name) ? "deploy" : ["update_bot","set_bot_profile","request_bot_secret","switch_app","enable_message_content","enable_server_members","update_app_profile","set_app_pictures"].includes(name) ? "settings" : name === "preview" || name === "implement_bot" ? "spend" : ["check","save","use_template","reset_test_data","label_version","pick_test_server"].includes(name) ? "edit" : "read";
+    const actionFor = botToolAction;
     return Object.fromEntries(Object.entries(tools).map(([name, definition]) => [name, { ...definition, execute: async (args: any, context: ToolContext) => {
       if (name !== "apply_owner_command" && context.identity?.context?.builder === "worker" && context.identity.context.heal !== true) {
         const caller = await this.actor(context.identity);
         const access=await requireBotAccess(this.config.db,caller.owner,caller.bot!,actionFor(name));
-        if (["list_installs","enable_message_content","update_app_profile","set_app_pictures"].includes(name)) args={...args,bot:caller.bot};
+        if(context.identity.context.implementation) await this.config.db.query("update bot_workers set implementation_requester=$2 where bot=$1",[caller.bot,caller.owner]);
         if (args?.app !== undefined && name !== "switch_app") {
           const app=(await this.config.db.query("select app from discord_bots where bot=$1",[caller.bot])).rows[0]?.app;
           if(args.app!==app) throw new Error("This owner agent cannot access another bot's Discord app");
         }
+        if (["list_installs","enable_message_content","update_app_profile","set_app_pictures"].includes(name)) args={...args,bot:caller.bot,app:undefined};
         if (args?.bot && (await this.botFor(caller.owner,String(args.bot))).id !== caller.bot) throw new Error("This agent can work on its own bot only");
         // The coordinator stays responsive. Even a malicious prompt cannot make it write beside its code child.
         if (!context.identity.context.implementation && ["use_template","check","save","preview","rollback_bot","reset_test_data","update_templates","undo_template_update"].includes(name)) {
@@ -1978,7 +2035,7 @@ export class Builder {
         }
         return result;
       }
-      if (context.identity?.context?.builder === "user" && args?.bot && !["open_bot","work_on_bot","create_bot","report_issue"].includes(name)) throw new Error("Send bot work through work_on_bot; the personal builder has no bot mutation tools");
+      if (context.identity?.context?.builder === "user" && args?.bot && !["open_bot","work_on_bot","create_bot","report_issue","pending_bot_inputs","answer_bot_input"].includes(name)) throw new Error("Send bot work through work_on_bot; the personal builder has no bot mutation tools");
       if (context.identity?.context?.builder === "user" && args?.app && ["enable_message_content","update_app_profile","set_app_pictures","remove_app","request_client_secret"].includes(name)
         && (await this.config.db.query("select 1 from discord_bots d join app_bots b using(bot) where d.app=$1",[args.app])).rowCount) {
         throw new Error("This app runs a bot; send its changes through work_on_bot");
@@ -2258,6 +2315,7 @@ export class Builder {
       return (await this.config.db.query("select result from bot_owner_commands where id=$1",[id])).rows[0]?.result;
     }
     let result: unknown;
+    await this.config.db.query("update bot_workers set implementation_requester=$2 where bot=$1",[row.bot,row.requester]);
     if(row.action==="tool") {
       const payload=row.payload;
       if(!["use_template","check","save","preview","rollback_bot","reset_test_data","update_templates","undo_template_update"].includes(payload.name)) throw new Error("Unknown owner tool command");
@@ -2292,9 +2350,10 @@ export class Builder {
 
   async ownerWork(bot: string, user: string) {
     await requireBotAccess(this.config.db,user,bot,"read");
-    const { rows: [row] } = await this.config.db.query(`select w.agent,w.implementation_agent,w.requester,u.name from bot_workers w left join users u on u.id=w.requester where w.bot=$1`,[bot]);
-    return { botId: bot, requesterId: row?.requester ?? null, requesterName: row?.name ?? null,
-      state: row && (await this.workers.busy(row.agent) || row.implementation_agent && await this.workers.busy(row.implementation_agent)) ? "running" as const : "idle" as const };
+    const { rows: [row] } = await this.config.db.query(`select w.agent,w.implementation_agent,w.requester,w.implementation_requester,u.name,i.name as implementation_name from bot_workers w left join users u on u.id=w.requester left join users i on i.id=w.implementation_requester where w.bot=$1`,[bot]);
+    const implementing=!!row?.implementation_agent && await this.workers.busy(row.implementation_agent);
+    return { botId: bot, requesterId: (implementing ? row?.implementation_requester : row?.requester) ?? null, requesterName: (implementing ? row?.implementation_name : row?.name) ?? null,
+      state: row && (implementing || await this.workers.busy(row.agent)) ? "running" as const : "idle" as const };
   }
 
   /**
@@ -2330,19 +2389,24 @@ export class Builder {
    * leaves camel-builder's /bot, so only the worker edits its draft. Made again (the same call's key), the call is the
    * same task, not a second.
    */
-  private async workOnBot(caller: { owner: string; agent: string }, args: { bot: string; task: string }, context: ToolContext) {
+  private async workOnBot(caller: { owner: string; agent: string }, args: { bot: string; task: string;files?:string[] }, context: ToolContext) {
     const task = args.task.trim();
     if (!task || PLACEHOLDER_TASK.test(task)) throw new Error("task: give the person's complete request, not a placeholder");
     const found = await this.botFor(caller.owner, args.bot);
     return withBotOwnerLock(this.config.db,found.id,async()=>{
     const principal = await requireBotAccess(this.config.db,caller.owner,found.id,"spend");
     const worker = await this.ensureBotOwnerLocked(found.id);
+    const files:string[]=[];
+    if(args.files?.length) {
+      const implementation=await this.workers.implementer(found.id,principal.subject,await this.drafts.volume(found.id));
+      for(const file of args.files) files.push(await this.copyWorkspaceFile(caller.agent,implementation,file));
+    }
     const key = `${caller.agent}:${context.idempotencyKey}`;
     await this.config.db.query(`insert into bot_authoring_requests(id,bot,requester,parent_agent,billing_subject,task)
       values($1,$2,$3,$4,$5,$6) on conflict(id) do nothing`,[key,found.id,caller.owner,caller.agent,principal.subject,task]);
     const busy = await this.workers.busy(worker);
     await this.config.db.query("update bot_workers set requester=case when $4 then requester else $2 end,call_key=$3,started_at=now() where bot=$1",[found.id,caller.owner,key,busy]);
-    return spawnAgent({ agent: worker, task: `Your bot: ${found.name} (pass bot: "${found.id}").\n\n${task}`, name: workerName(found.name), output: WORKER_OUTPUT });
+    return spawnAgent({ agent: worker, task: `Your bot: ${found.name} (pass bot: "${found.id}").\n\n${task}${files.length?`\n\nSelected files in your implementation agent's workspace: ${JSON.stringify(files)}`:""}`, name: workerName(found.name), output: WORKER_OUTPUT });
     });
   }
 
@@ -2931,6 +2995,16 @@ export class Builder {
       }),
     } : {};
     return {
+      pending_bot_inputs: tool({
+        description:"When a bot owner waits for input, list only this person's pending approval cards, questions and setup pages; never read the shared owner conversation.",
+        input:schema.Object({bot}),
+        execute:async(args,context)=>{const caller=await this.caller(context.identity);const found=await this.botFor(caller.owner,args.bot);return {bot:found,inputs:await this.pendingBotInputs(caller.owner,found.id)};},
+      }),
+      answer_bot_input: tool({
+        description:"Show this person's pending bot input as a private approval card, form or setup page, then forward their answer to the owner agent; call with an id from pending_bot_inputs.",
+        input:schema.Object({bot,input:schema.String()}),
+        execute:async(args,context)=>{const caller=await this.caller(context.identity);const found=await this.botFor(caller.owner,args.bot);return this.answerBotInput(caller.owner,found.id,args.input,context);},
+      }),
       apply_owner_command: tool({ description:"Run this authenticated HTTP command; command ids and payloads come only from the application.",input:schema.Object({command:schema.String()}),timeoutMs:120_000,execute:async(args,context)=>this.applyOwnerCommand(context,args.command) }),
       sender_context: tool({
         description: "The server-verified sender, current permissions and paying principal for this bot request.", input: schema.Object({}),
@@ -2953,8 +3027,8 @@ export class Builder {
         }),
       }),
       deliver_result: tool({
-        description: "Send this implementation completion to the private builder that requested it; never choose a recipient.",
-        input: schema.Object({summary:schema.String(),checks:schema.Optional(schema.String()),saved:schema.Optional(schema.Boolean()),questions:schema.Optional(schema.Array(schema.String()))}),
+        description: "Send this implementation completion to the private builder that requested it; never choose a recipient. Include the implementation's selected files so the person can present them privately.",
+        input: schema.Object({summary:schema.String(),checks:schema.Optional(schema.String()),saved:schema.Optional(schema.Boolean()),questions:schema.Optional(schema.Array(schema.String())),files:schema.Optional(schema.Array(schema.String()))}),
         execute: async (args,context) => {
           const caller=await this.actor(context.identity); const request=context.identity?.requestId;
           if(context.identity?.context.implementation || !request?.startsWith("child_")) throw new Error("Only an implementation completion can be delivered");
@@ -2963,7 +3037,9 @@ export class Builder {
           if(row.delivered_at) return {delivered:true};
           const delivery=`owner_result_${createHash("sha256").update(row.request_id).digest("hex").slice(0,40)}`;
           const bot=(await this.botFor(caller.owner,caller.bot!));
-          await new CamelRun(this.config.camelRun).prompt(row.front_agent,{requestId:delivery,from:{id:caller.owner,name:`@${bot.name} result`},text:`<bot-result bot="${bot.id}">\n${JSON.stringify(args)}\n</bot-result>`});
+          const files:string[]=[];
+          for(const file of args.files??[]) files.push(await this.copyWorkspaceFile(row.implementation_agent,row.front_agent,file));
+          await new CamelRun(this.config.camelRun).prompt(row.front_agent,{requestId:delivery,from:{id:caller.owner,name:`@${bot.name} result`},text:`<bot-result bot="${bot.id}">\n${JSON.stringify({...args,files})}\n</bot-result>`});
           await db.query("update bot_implementation_requests set delivered_at=now() where request_id=$1",[row.request_id]);
           return {delivered:true};
         },
@@ -3013,8 +3089,8 @@ export class Builder {
         },
       }),
       work_on_bot: tool({
-        description: "Send a complete bot request to its persistent owner agent. Its answer returns as a notification; requests from every member share the same owner and draft. Include only context needed for this task, never the private conversation.",
-        input: schema.Object({ bot, task: schema.String({ description: "What to do, in full: what the person asked, and what you know that it needs" }) }),
+        description: "Send a complete bot request to its persistent owner agent. Its answer returns as a notification; requests from every member share the same owner and draft. Include only context needed for this task, never the private conversation. If it waits for input, use pending_bot_inputs and answer_bot_input to show this person's private card.",
+        input: schema.Object({ bot, task: schema.String({ description: "What to do, in full: what the person asked, and what you know that it needs" }),files:schema.Optional(schema.Array(schema.String({description:"Explicitly selected /workspace paths to share with this bot's implementation agent"}))) }),
         execute: async (args, context) => this.workOnBot(await this.caller(context.identity), args, context),
       }),
       // In parts: camelRun cuts a tool's result at 32,000 characters, and the whole .d.ts is twice that (src/api/sdk-reference.ts).
@@ -3397,10 +3473,10 @@ export class Builder {
           name: schema.Optional(schema.String({ description: "A name for it (default: the link's)", maxLength: 100 })),
         }),
         timeoutMs: 90_000,
-        execute: async (args, context) => this.saveFile(await this.caller(context.identity), args),
+        execute: async (args, context) => this.saveFile({...await this.caller(context.identity),subject:context.identity?.subject}, args),
       }),
       draw_picture: tool({
-        description: `Draw a bot's picture (\`kind: "picture"\`, square) or banner (\`"banner"\`, wide: Discord shows about 5:2 of it, so keep what matters in the middle) from a \`prompt\`: a JPEG in your workspace, small enough for its look. Show it to the person with present_file, then set it by its \`path\` (set_bot_profile on the camel app, set_app_pictures under its own app). Each costs about 1¢ of the person's daily budget; ${DRAW_LIMITS.perTurn} at most in one turn. A banner is drawn at \`quality: "low"\`, a picture at "medium"; "low" draws a smaller file (for one too large to set). Never other bots' logos, real people, brands or Discord's marks.`,
+        description: `Draw a bot's picture (\`kind: "picture"\`, square) or banner (\`"banner"\`, wide: Discord shows about 5:2 of it, so keep what matters in the middle) from a \`prompt\`: a JPEG in your workspace, small enough for its look. Show it to the person with present_file, then set it by its \`path\` (set_bot_profile on the camel app, set_app_pictures under its own app). Each costs about 1¢ of the paying account's credits; ${DRAW_LIMITS.perTurn} at most in one turn. A banner is drawn at \`quality: "low"\`, a picture at "medium"; "low" draws a smaller file (for one too large to set). Never other bots' logos, real people, brands or Discord's marks.`,
         input: schema.Object({
           prompt: schema.String({ description: "What to draw, in words", maxLength: DRAW_LIMITS.promptCharacters }),
           kind: schema.Union([schema.Literal("picture"), schema.Literal("banner")]),
@@ -3409,7 +3485,7 @@ export class Builder {
         // camelRun honours a remote tool's own deadline (120 s at most): a picture takes about 10 s, a complex one longer
         // (past that, the drawing goes on here and is charged; camelRun's retry of the call answers it).
         timeoutMs: 120_000,
-        execute: async (args, context) => this.drawPicture(await this.caller(context.identity), args, context),
+        execute: async (args, context) => this.drawPicture({...await this.caller(context.identity),subject:context.identity?.subject}, args, context),
       }),
       set_bot_profile: tool({
         description: `Give a bot on the camel app its own look in its Discord servers: \`displayName\`, \`bio\` (it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me${this.config.bioTest ? ` (in 1 in 5 servers, a test, "${BIO_TEST_LINE}" instead)` : ""}${this.config.madeWithOff ? ", unless its owner took it off in the bot's Settings" : ""}: never write that line; too long, shorten it and show the person), and a picture (\`avatar\`) and \`banner\` from files: a PNG, JPEG or GIF under /workspace (the person's attachments, or one you drew with draw_picture) or /bot, 700 KB at most; "none" removes one; \`clear\` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); \`servers\` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, set_app_pictures, update_app_profile and update_bot change its look instead.`,
