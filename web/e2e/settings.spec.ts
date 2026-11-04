@@ -113,6 +113,10 @@ for (const close of ["Escape", "Close settings"]) {
     await expect(settings(page)).toHaveCount(0);
     await expect(rail(page)).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "camel-builder", exact: true })).toBeVisible();
+    // Home took Settings' place: Back leaves, without opening Settings again.
+    await page.goBack();
+    await expect(page).not.toHaveURL(/\/settings/);
+    await expect(settings(page)).toHaveCount(0);
   });
 }
 

@@ -76,10 +76,10 @@ function useWide() {
 }
 
 /**
- * Settings (docs/discord-ui.md), over the page they were on. On a wide screen a large panel: the sections on the left
- * and the open one on the right, with Close (Escape, or a click beside it) back to where they were. On a phone it's
- * full screen: /settings is the list and each section is a screen of its own with a back arrow. `section`: none is My
- * account on a wide screen.
+ * Settings (docs/discord-ui.md), over the page they were on: the sections on the left and the open one on the right,
+ * with Close (Escape, or a click beside it) back to where they were. From 1024px wide a large panel, narrower full
+ * screen. On a phone /settings is the list and each section is a screen of its own with a back arrow. `section`: none
+ * is My account on a wide screen.
  */
 export function SettingsPage({ me, section }: { me: Me; section: SettingsSection | undefined }) {
   const { t } = useI18n();
@@ -92,11 +92,12 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
   // What had the focus as it opened, where it goes back to. The account menu's item is gone by then: its button instead.
   const [opener] = useState(() => document.activeElement);
 
-  // Back to the page they opened it from, or camel-builder when they came straight here (a link in a DM).
+  // Back to the page they opened it from, or camel-builder when they came straight here (a link in a DM), in its place:
+  // Back from there doesn't open Settings again.
   const close = () => {
     const index = (window.history.state as { __TSR_index?: number } | null)?.__TSR_index ?? 0;
     if (index > 0) router.history.back();
-    else void navigate({ to: "/" });
+    else void navigate({ to: "/", replace: true });
   };
 
   const title = open ? groups.flatMap((group) => group.items).find((item) => item.section === open)?.label : t("Settings");
@@ -106,7 +107,7 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
   return (
     <Dialog open onOpenChange={(next) => !next && close()}>
       <DialogPortal>
-        <DialogOverlay className="bg-black/60 motion-reduce:animate-none max-md:hidden" />
+        <DialogOverlay className="bg-black/75 motion-reduce:animate-none max-lg:hidden" />
         <DialogPrimitive.Content
           aria-label={t("Settings")}
           aria-modal
@@ -120,7 +121,8 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
             const menu = opener?.closest("[role=menu]");
             ((menu ? document.getElementById(menu.getAttribute("aria-labelledby") ?? "") : opener) as HTMLElement | null)?.focus();
           }}
-          className="fixed inset-0 z-50 flex overflow-hidden bg-background outline-none animate-in duration-200 fade-in-0 zoom-in-[1.02] motion-reduce:animate-none md:m-auto md:h-[min(860px,calc(100dvh-48px))] md:w-[min(1120px,calc(100vw-48px))] md:rounded-xl md:border md:border-input md:shadow-[0_24px_64px_rgb(0_0_0/0.7)] md:zoom-in-95"
+          // Full screen below 1024px, where a panel would leave only slivers of the page around it.
+          className="fixed inset-0 z-50 flex overflow-hidden bg-background outline-none animate-in duration-200 fade-in-0 zoom-in-[1.02] motion-reduce:animate-none lg:m-auto lg:h-[min(860px,calc(100dvh-48px))] lg:w-[min(1120px,calc(100vw-48px))] lg:rounded-xl lg:border lg:border-input lg:shadow-[0_24px_64px_rgb(0_0_0/0.7)] lg:zoom-in-95"
         >
           {/* A wide screen: the sections down the left. */}
           <aside className="w-[248px] flex-none overflow-y-auto bg-card [scrollbar-width:thin] max-md:hidden">
@@ -140,12 +142,13 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
                 onBack={() => (fromList ? router.history.back() : void navigate({ ...settingsLink(undefined), replace: true }))}
                 className="md:hidden"
               />
-              <main className="w-full max-w-[740px] min-w-0 flex-1 px-10 pt-7 pb-20 max-md:px-4 max-md:pt-4 max-md:pb-10">
-                <h1 className="mb-5 text-xl leading-6 font-semibold text-dc-strong max-md:hidden">{title}</h1>
+              {/* The title, the sidebar's first heading and the close share one line, 42px down (the close's middle). */}
+              <main className="w-full max-w-[740px] min-w-0 flex-1 px-10 pt-6 pb-20 max-md:px-4 max-md:pt-4 max-md:pb-10">
+                <h1 className="mb-3 text-xl leading-9 font-semibold text-dc-strong max-md:hidden">{title}</h1>
                 <Section section={open} me={me} />
               </main>
-              {/* In the panel's corner, in a column of its own: the section never runs under it. */}
-              <div className="sticky top-0 ml-auto flex-none pt-7 pr-6 pl-2 max-md:hidden">
+              {/* In the corner, in a column of its own: the section never runs under it. */}
+              <div className="sticky top-0 ml-auto flex-none pt-6 pr-6 pl-2 max-md:hidden">
                 <CloseButton onClose={close} />
               </div>
             </div>
@@ -199,7 +202,7 @@ function Sidebar({ groups, open }: { groups: { title: string; items: Item[] }[];
   const { t } = useI18n();
   const signOut = useSignOut();
   return (
-    <nav aria-label={t("Settings")} className="flex flex-col px-3 pt-7 pb-6">
+    <nav aria-label={t("Settings")} className="flex flex-col px-3 pt-[34px] pb-6">
       {groups.map((group) => (
         <div key={group.title} className="grid gap-0.5">
           <h2 className="px-2.5 pb-1.5 text-xs font-bold tracking-[0.02em] text-muted-foreground uppercase">{group.title}</h2>
