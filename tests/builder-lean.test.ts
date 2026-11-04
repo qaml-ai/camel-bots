@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { definitionKey } from "../src/api/builder.ts";
-import { workerDefinitionKey, workerKey } from "../src/api/bot-workers.ts";
+import { OWNER_INSTRUCTIONS, workerDefinitionKey, workerKey } from "../src/api/bot-workers.ts";
 import { LEAN_BUILDER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS, guideIndex, readGuide } from "../src/api/guides.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -48,7 +48,7 @@ after(async () => {
 const cookie = await signIn(node.url, "ana");
 const session = await (await fetch(`${node.url}/api/builder/session`, { method: "POST", headers: { cookie, "x-requested-with": "fetch", origin: publicUrl } })).json() as { agentId: string };
 
-type Identity = { subject: string; context: Record<string, unknown>; agent: string; parentAgentId?: string; rootAgentId?: string };
+type Identity = { subject: string; context: Record<string, unknown>; agent: string; actor?: string; parentAgentId?: string; rootAgentId?: string };
 const asAna: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
 const tools = `${publicUrl}/builder/mcp`;
 const mcp = (request: Request) => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
@@ -66,6 +66,14 @@ const writeDraft = async (bot: string, content: string) => {
 };
 
 let bot = "";
+let implementation: Identity;
+const prepareImplementation = async () => {
+  const owner = camelRun.agent(workerKey(publicUrl, bot))!;
+  const identity: Identity = { subject: ANA.id, actor: ANA.id, agent: owner.id, context: { builder: "worker", bot }, parentAgentId: asAna.agent, rootAgentId: asAna.agent };
+  const started = await tool("implement_bot", { task: "Check and save the draft" }, identity);
+  assert.equal(started.error, false, started.text);
+  implementation = { ...identity, agent: started.result._meta["camelrun/spawn"].agent, parentAgentId: owner.id, context: { builder: "worker", bot, implementation: true } };
+};
 
 test("lean: camel-builder's definition has the lean prompt, and its tools read_guide", async () => {
   assert.equal(camelRun.definitions.get(definitionKey(publicUrl))!.fields.systemPrompt, LEAN_BUILDER_INSTRUCTIONS);
@@ -80,6 +88,7 @@ test("lean: check and save warn about the draft's code, with the rule's text, an
   const made = await tool("create_bot", { description: "Answers questions", name: "asker" });
   assert.equal(made.error, false, made.text);
   bot = JSON.parse(made.text).bot.id;
+  await prepareImplementation();
   await writeDraft(bot, `import type { Bot } from "camel-bots";
 export default {
   async message(event, ctx) {
@@ -88,12 +97,12 @@ export default {
   },
 } satisfies Bot;
 `);
-  const checked = JSON.parse((await tool("check", { bot: "asker" })).text);
+  const checked = JSON.parse((await tool("check", { bot: "asker" }, implementation)).text);
   assert.deepEqual(checked.problems, []);
   assert.equal(checked.warnings.length, 2, checked.warnings.join("\n"));
   assert.match(checked.warnings[0], /^bot\.ts:3: The `message` handler answers without checking `event\.message\.mentionsBot`/);
   assert.match(checked.warnings[1], /^bot\.ts:4: Table asked needs a PRIMARY KEY/);
-  const saved = await tool("save", {});
+  const saved = await tool("save", {}, implementation);
   assert.equal(saved.error, false, saved.text);
   assert.match(saved.text, /mentionsBot/);
 
@@ -108,15 +117,17 @@ export default {
   },
 } satisfies Bot;
 `);
-  assert.equal(JSON.parse((await tool("check", { bot: "asker" })).text).warnings, undefined);
+  assert.equal(JSON.parse((await tool("check", { bot: "asker" }, implementation)).text).warnings, undefined);
 });
 
 test("lean: a worker's definition has the lean worker prompt, and read_guide answers it with the code topics' index", { skip: skipV8 }, async () => {
   const handed = await tool("work_on_bot", { bot: "asker", task: "Add a /ask command" });
   assert.equal(handed.error, false, handed.text);
   const worker = camelRun.agent(workerKey(publicUrl, bot))!;
-  assert.equal(camelRun.definitions.get(workerDefinitionKey(publicUrl))!.fields.systemPrompt, LEAN_WORKER_INSTRUCTIONS);
-  const asWorker: Identity = { subject: ANA.id, context: { builder: "worker", bot }, agent: worker.id, parentAgentId: asAna.agent, rootAgentId: asAna.agent };
+  assert.equal(camelRun.definitions.get(workerDefinitionKey(publicUrl))!.fields.systemPrompt, OWNER_INSTRUCTIONS);
+  assert.equal(camelRun.definitions.get(`${workerDefinitionKey(publicUrl)}-code`)!.fields.systemPrompt, LEAN_WORKER_INSTRUCTIONS);
+  const asWorker: Identity = implementation;
+  assert.equal(asWorker.parentAgentId, worker.id);
   assert.ok((await listed(asWorker)).includes("read_guide"));
   assert.equal((await tool("read_guide", { topic: "settings" }, asWorker)).text, readGuide("settings"));
   assert.equal((await tool("read_guide", { topic: "?" }, asWorker)).text, `No guide "?". Topics:\n${guideIndex("worker")}\n`);

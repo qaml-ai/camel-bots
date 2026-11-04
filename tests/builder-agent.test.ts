@@ -100,7 +100,7 @@ const botTool = async (bot: { id: string; name: string }, name: string, args: Re
   const identity: Identity = { subject: USERS.ana.id, actor: USERS.ana.id, agent: owner.id, context: { builder: "worker", bot: bot.id }, parentAgentId: agentId, rootAgentId: agentId };
   const result = await camelRun.runtime.callTool(mcp, tools, "implement_bot", { task: "Exercise the bot draft in this integration test" }, identity);
   assert.notEqual(result.isError, true, JSON.stringify(result));
-  const implementation = (result._meta?.["camelrun/spawn"] as { agent: string }).agent;
+  const implementation = ((result as unknown as { _meta: Record<string, { agent: string }> })._meta["camelrun/spawn"]).agent;
   return toolOf(() => ({ ...identity, agent: implementation, parentAgentId: owner.id, context: { builder: "worker", bot: bot.id, implementation: true } }))(name, args);
 };
 
