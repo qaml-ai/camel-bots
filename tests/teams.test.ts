@@ -163,6 +163,19 @@ test("concurrent owner departures cannot strand a team; admins cannot promote th
   await assert.rejects(f.db.query("delete from team_members where team_id=$1", [f.team.id]), /needs at least one owner/);
 });
 
+test("the database checks both teams when an owner membership is moved directly", async () => {
+  const f = await fixture();
+  const destination = await f.teams.create(f.users.bob, "Destination");
+  const move = () => f.db.query("update team_members set team_id=$2 where team_id=$1 and user_id=$3", [f.team.id, destination.id, f.users.alice]);
+  await assert.rejects(move(), /needs at least one owner/);
+  assert.equal((await f.teams.requireTeam(f.users.alice, f.team.id)).role, "owner");
+  await f.invite(f.users.bob, "admin");
+  await f.teams.setRole(f.users.alice, f.team.id, f.users.bob, "owner");
+  await move();
+  assert.equal((await f.teams.requireTeam(f.users.bob, f.team.id)).role, "owner");
+  assert.equal((await f.teams.requireTeam(f.users.alice, destination.id)).role, "owner");
+});
+
 test("policy changes can drain an in-flight worker while its audit insert references the team", async () => {
   const f = await fixture(); await f.invite(f.users.bob);
   let audited = false;

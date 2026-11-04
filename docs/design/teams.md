@@ -14,10 +14,12 @@ not for continuing access after a move.
 | Read, edit, preview, spend team credits on bot work | Yes | Yes | Yes |
 | Release, undo a release, settings, installation | No | Yes | Yes |
 | Invite people, rename team, change bot visibility | No | Yes | Yes |
+| Invite admins or promote members to admin | No | Yes | Yes |
 | Change another admin or appoint an owner | No | No | Yes |
 | Delete or move a bot out of the team | No | No | Yes |
 
-An admin can manage ordinary members. Anyone can leave, except the last owner. The last-owner invariant has a database
+An admin can manage ordinary members, including promoting them to admin. Once promoted, only an owner can change
+that other admin's role or remove them. Anyone can leave, except the last owner. The last-owner invariant has a database
 constraint as well as application checks. Moving a personal bot into a team requires ownership of the bot and owner or
 admin membership in the destination. Moving it out makes the acting team owner its personal owner. Roles, membership
 and visibility are checked again by tools when they execute, not just when a request enters a queue.
@@ -29,8 +31,9 @@ stays personal. App attachment and credential changes share an additional lock, 
 into a new team attachment. Install callbacks recheck current membership and app attachment after Discord responds.
 
 Invitations have random 256-bit tokens, stored only as SHA-256 hashes. A link is single-use and expires after seven days
-by default. A Discord-specific invite also requires the accepting session's Discord ID to match. Demoting or removing
-an inviter revokes their pending invitations. An invitation cannot promote an existing member. Tokens are returned
+by default. A Discord-specific invite also requires the accepting session's Discord ID to match. Removing an inviter
+or demoting them to member revokes their pending invitations; an owner demoted to admin retains invitation authority.
+An invitation cannot promote an existing member. Tokens are returned
 only when creating an invite and are not included in audit details.
 
 ## Credits

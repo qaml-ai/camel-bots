@@ -22,16 +22,20 @@ create index team_members_user on team_members(user_id,team_id);
 
 -- Deferred so creating a team and its first owner is one transaction. It also protects user deletion.
 create function team_has_owner() returns trigger language plpgsql as $$
-declare checked_team text;
+declare checked_team text; checked_teams text[];
 begin
-  if tg_table_name = 'teams' then checked_team := new.id;
-  elsif tg_op = 'DELETE' then checked_team := old.team_id;
-  else checked_team := new.team_id;
+  if tg_table_name = 'teams' then checked_teams := array[new.id];
+  elsif tg_op = 'DELETE' then checked_teams := array[old.team_id];
+  elsif tg_op = 'UPDATE' then checked_teams := array[old.team_id,new.team_id];
+  else checked_teams := array[new.team_id];
   end if;
-  if exists(select 1 from teams where id=checked_team)
-    and not exists(select 1 from team_members where team_id=checked_team and role='owner') then
-    raise exception 'A team needs at least one owner' using errcode='23514';
-  end if;
+  for checked_team in select distinct unnest(checked_teams) order by 1 loop
+    -- Serialize direct SQL membership changes too, including moves between teams.
+    perform 1 from teams where id=checked_team for no key update;
+    if found and not exists(select 1 from team_members where team_id=checked_team and role='owner') then
+      raise exception 'A team needs at least one owner' using errcode='23514';
+    end if;
+  end loop;
   return null;
 end;
 $$;
