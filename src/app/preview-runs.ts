@@ -209,10 +209,10 @@ export class PreviewRuns {
    * The bot's runs written after `after` (a rev; 0 for all kept), in the order they were written, and the rev to ask
    * after next. With `waitMs`, waits that long for one when there are none yet (until `signal` aborts).
    */
-  async since(bot: string, after: number, options: { waitMs?: number; signal?: AbortSignal } = {}): Promise<{ runs: PreviewRun[]; rev: number }> {
+  async since(bot: string, after: number, options: { waitMs?: number; signal?: AbortSignal; owner?: string } = {}): Promise<{ runs: PreviewRun[]; rev: number }> {
     const deadline = Date.now() + (options.waitMs ?? 0);
     for (;;) {
-      const { rows } = await this.db.query(`select ${COLUMNS} from preview_runs where bot = $1 and rev > $2 order by rev limit $3`, [bot, after, PREVIEW_KEEP]);
+      const { rows } = await this.db.query(`select ${COLUMNS} from preview_runs where bot = $1 and rev > $2 and ($4::text is null or owner=$4) order by rev limit $3`, [bot, after, PREVIEW_KEEP, options.owner ?? null]);
       if (rows.length || Date.now() >= deadline || options.signal?.aborted) {
         const runs = rows.map(runOf);
         return { runs, rev: runs.length ? Math.max(after, ...runs.map(run => run.rev)) : after };

@@ -1,3 +1,4 @@
+import { requireBotAccess, botVisibleSql, type BotAction } from "../app/teams.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { forgetTestServerBot } from "../app/test-server-counts.ts";
 import { posix } from "node:path";
@@ -686,9 +687,11 @@ export class Bots {
   }
 
   /** The bot, when `user` owns it; else not found (whether or not it exists). */
-  async owned(user: string, bot: string): Promise<{ bot: string; previewGeneration: number }> {
-    const { rows } = await this.deps.db.query("select bot, preview_generation from app_bots where bot = $1 and owner = $2", [bot, user]);
-    if (!rows[0]) throw notFound("No such bot");
+  async owned(user: string, bot: string, action: BotAction = "read"): Promise<{ bot: string; previewGeneration: number }> {
+    const access = await requireBotAccess(this.deps.db, user, bot, action);
+    const { rows } = access.isTeam
+      ? await this.deps.db.query("insert into team_previews(bot,owner) values($1,$2) on conflict(bot,owner) do update set owner=excluded.owner returning generation as preview_generation", [bot, user])
+      : await this.deps.db.query("select preview_generation from app_bots where bot=$1", [bot]);
     return { bot, previewGeneration: rows[0].preview_generation };
   }
 
@@ -696,7 +699,7 @@ export class Bots {
     const { rows } = await this.deps.db.query(`
       -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
       with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
-      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.voice, r.version, b.updated_at,
+      select b.bot, b.team_id, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.voice, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         -- When it was last used, and how often in the last 24 hours (LAST_USED_SQL): not what it ignored, nor most failures.
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
@@ -712,7 +715,7 @@ export class Bots {
         sl.limits as safety_limits, sl.set_by as safety_set_by, sl.set_at as safety_set_at
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot) left join bot_safety_limits sl using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
-      where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
+      where ${botVisibleSql("b", "$1")} and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
     const { rows: bindings } = await this.deps.db.query(`
       select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels, g.all_auto, g.all_joined
@@ -723,7 +726,7 @@ export class Bots {
     const notAdded = await this.notAdded(ids);
     const { rows: schedulePauses } = await this.deps.db.query("select bot, name, reason, failures, paused_at from bot_schedule_pauses where bot = any($1) and resumed_at is null order by paused_at, name", [ids]);
     return rows.map(row => ({
-      id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
+      id: row.bot, teamId: row.team_id, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
       // Its uploaded picture, on Camel's app (under its own app, the app's picture is its).
       picture: row.app_id ? null : pictureUrl(row.bot, row.picture_hash),
       status: row.paused ? "paused" : row.version === null ? "draft" : row.last_ok === false ? "error" : "live",
@@ -812,7 +815,7 @@ export class Bots {
    * nothing charged.
    */
   async setMadeWith(user: string, bot: string, shown: boolean, expect?: MadeWithPrice) {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "spend");
     if (!this.deps.madeWith) throw new ApiError(503, "credits_unavailable", "Taking off “Made with camelAI” isn't offered on this server yet.");
     try { await this.deps.madeWith.set(user, bot, shown, expect); }
     catch (error) {
@@ -833,7 +836,7 @@ export class Bots {
 
   /** Add a secret, or give one a new value; what's wrong with it is a 400 (or a 409 past the count). */
   async setSecret(user: string, bot: string, name: string, value: string): Promise<SecretListing> {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "settings");
     try { return await this.secretsOn().set(bot, name, value); }
     catch (error) {
       if (error instanceof SecretError) throw new ApiError(error.code === "too_many" ? 409 : 400, error.code, error.message);
@@ -842,7 +845,7 @@ export class Bots {
   }
 
   async removeSecret(user: string, bot: string, name: string): Promise<void> {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "settings");
     if (!(await this.secretsOn().remove(bot, name))) throw notFound(`${bot} has no secret ${name}`);
   }
 
@@ -914,7 +917,7 @@ export class Bots {
    * choice, the latest: an emoji or a colour picked without a picture replaces an uploaded one.
    */
   async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; resumeSchedule?: string; voice?: string }) {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "settings");
     const voice = input.voice === undefined ? undefined : botVoice(input.voice)?.id;
     if (input.voice !== undefined && !voice) throw badRequest(`voice: one of ${VOICE_LIST}`);
     if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
@@ -956,7 +959,7 @@ export class Bots {
    * defaults, the bot is back on them. The host reads them at its next event's first moderation action.
    */
   async setSafetyLimits(user: string, bot: string, input: SafetyLimits) {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "settings");
     const problem = safetyLimitsProblem(input, Boolean((await this.deps.admin.directory.bot(bot))?.app));
     if (problem) throw badRequest(problem);
     const limits = safetyLimitsChanged(input) ? { moderationPerMinute: input.moderationPerMinute, queue: input.queue, breaker: { ...input.breaker } } : null;
@@ -992,7 +995,7 @@ export class Bots {
 
   /** Change its profile (only on Camel's app: under its own app, the app's profile is its own everywhere). */
   async saveServerProfile(user: string, bot: string, input: ProfileInput | null) {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "settings");
     if ((await this.deps.admin.directory.bot(bot))?.app) {
       throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
     }
@@ -1013,7 +1016,7 @@ export class Bots {
    * deleted_bots, with `via` (its page, or camel-builder's delete_bot), for its owner's camel-builder (`deleted`).
    */
   async remove(user: string, bot: string, via: DeletedBot["via"]) {
-    const { previewGeneration } = await this.owned(user, bot);
+    const { previewGeneration } = await this.owned(user, bot, "delete");
     // Noted first, before the bot leaves camel-builder's /bot and its list: a turn under way that looks for it then hears
     // who deleted it, not "No bot". A note can't fail the delete. A delete that fails while the bot's profile is still
     // there (camel-builder still finds it) takes its note back; asked again, it notes it again.
@@ -1091,7 +1094,7 @@ export class Bots {
    * app (null), where it keeps the name it has.
    */
   async move(user: string, bot: string, app: string | null) {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "settings");
     const left = (await this.deps.admin.directory.bot(bot))?.app ?? null;
     if (app) {
       const record = await this.apps().owned(user, app).catch(error => { throw this.conflict(error); });
@@ -1456,14 +1459,14 @@ export class Bots {
    * transcript for its speech handler); `options` are ctx.voice.join's (voice, style, pauseMs…).
    */
   async startVoiceTest(user: { id: string; name: string }, bot: string, given: unknown = {}) {
-    await this.owned(user.id, bot);
+    await this.owned(user.id, bot, "spend");
     if (!this.deps.voice) throw new ApiError(404, "voice_off", "Voice isn't on here");
     const bundled = await this.bundle(bot);
     if (!bundled.ok) throw badRequest(`The saved code does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
     if (!bundled.manifest.listen) throw badRequest("The bot isn't in voice channels: its manifest needs `listen: true`");
     const options = (() => { try { return joinOptions(given); } catch (error) { throw badRequest((error as Error).message); } })();
     const name = (await this.deps.admin.directory.bot(bot))?.name ?? bot;
-    const { previewGeneration } = await this.owned(user.id, bot);
+    const { previewGeneration } = await this.owned(user.id, bot, "spend");
     try {
       return await this.deps.voice.startTest({ bot, owner: user.id, name, options, wakeWords: bundled.manifest.wakeWords ?? [], manifest: bundled.manifest, preview: { generation: previewGeneration, code: "saved" } });
     } catch (error) {
@@ -1493,7 +1496,7 @@ export class Bots {
    * and streamed back as WAV, kept nowhere. VOICE_PREVIEW_LIMITS.perHour a user, counted when asked (failed ones too).
    */
   async voicePreview(user: string, bot: string, input: { voice: string; text?: string }, signal?: AbortSignal) {
-    await this.owned(user, bot);
+    await this.owned(user, bot, "spend");
     if (!this.deps.voice) throw new ApiError(404, "voice_off", "Voice isn't on here");
     if (!botVoice(input.voice)) throw badRequest(`voice: one of ${VOICE_LIST}`);
     const text = (input.text ?? "").trim();
@@ -1520,7 +1523,7 @@ export class Bots {
   }
 
   async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule } = {}): Promise<PreviewRun & { requires?: string[] }> {
-    const { previewGeneration } = await this.owned(user.id, bot);
+    const { previewGeneration } = await this.owned(user.id, bot, "spend");
     const copied = await this.deps.copies?.read(user.id, bot).catch(() => null);
     const copy = copied?.copy ?? null;
     const guild = copy?.guild ?? PREVIEW_GUILD;
@@ -1951,7 +1954,8 @@ export class Bots {
    */
   async previewAgentEvent(event: AgentEvent, preview: PreviewTurn, costUsd: number): Promise<Dispatched> {
     const { bot } = event;
-    const { rows } = await this.deps.db.query("select preview_generation from app_bots where bot = $1 and owner = $2", [bot, preview.owner]);
+    const owned = await this.owned(preview.owner, bot).catch(() => null);
+    const rows = owned ? [{ preview_generation: owned.previewGeneration }] : [];
     const streamed = (await this.runs.get(bot, preview.run))?.actions ?? [];
     const end = (outcome: EventOutcome, actions: PreviewAction[] = [], cost = 0) => this.runs.finish(bot, preview.run, outcome, [...streamed, ...actions], costUsd + cost);
     const failed = async (reason: string, error: string): Promise<Dispatched> => {
@@ -1983,7 +1987,9 @@ export class Bots {
    */
   async previewTool(input: { bot: string; preview: Omit<PreviewTurn, "run">; name: string; args: Record<string, unknown>; call: ToolEvent["call"] }): Promise<PreviewRun> {
     const { bot, preview } = input;
-    const { rows } = await this.deps.db.query("select b.preview_generation, u.id, u.name from app_bots b join users u on u.id = b.owner where b.bot = $1 and b.owner = $2", [bot, preview.owner]);
+    const owned = await this.owned(preview.owner, bot, "spend");
+    const { rows: users } = await this.deps.db.query("select id,name from users where id=$1", [preview.owner]);
+    const rows = users.map(user => ({ ...user, preview_generation: owned.previewGeneration }));
     if (!rows[0]) throw notFound("No such bot");
     if (rows[0].preview_generation !== preview.generation) throw new ApiError(409, "preview_reset", "The test data was reset since this agent started");
     const draft = preview.code === "draft" ? await this.deps.drafts.read(bot) : undefined;
@@ -2128,13 +2134,17 @@ export class Bots {
   /** The test channel's runs written after `after` (a rev), waiting up to `waitMs` for one. */
   async previewRuns(user: string, bot: string, after: number, options: { waitMs?: number; signal?: AbortSignal } = {}) {
     await this.owned(user, bot);
-    return this.runs.since(bot, after, options);
+    return this.runs.since(bot, after, { ...options, owner: user });
   }
 
   /** A fresh preview database: later previews start from an empty one. The reset shows in the test channel. */
   async resetPreview(user: string, bot: string, actor: PreviewActor = "person"): Promise<PreviewRun> {
-    await this.owned(user, bot);
-    const { rows: [{ previous }] } = await this.deps.db.query("update app_bots set preview_generation = preview_generation + 1 where bot = $1 returning preview_generation - 1 as previous", [bot]);
+    await this.owned(user, bot, "edit");
+    const { rows: [{ team_id }] } = await this.deps.db.query("select team_id from app_bots where bot=$1", [bot]);
+    const before = await this.owned(user, bot, "edit");
+    const previous = before.previewGeneration;
+    if (team_id) await this.deps.db.query("update team_previews set generation=nextval('team_preview_generation') where bot=$1 and owner=$2", [bot,user]);
+    else await this.deps.db.query("update app_bots set preview_generation=preview_generation+1 where bot=$1", [bot]);
     // The old generation is never opened again: delete its storage. Failing that, the reset still holds.
     await this.deps.dispatcher.destroy(previewStore(bot, previous)).catch(error => console.error(JSON.stringify({ type: "preview_destroy_failed", bot, generation: previous, error: (error as Error).message })));
     await this.deps.onPreviewReset?.(bot, previous).catch(error => console.error(JSON.stringify({ type: "preview_agents_reset_failed", bot, generation: previous, error: (error as Error).message })));
@@ -2191,6 +2201,7 @@ export class Bots {
    * taken one releases nothing). A heal also checks its scope and live base.
    */
   async release(bot: string, version?: number, user?: string, healBase?: number, label?: string) {
+    if (user) await requireBotAccess(this.deps.db, user, bot, "deploy");
     let number = version;
     let warnings: string[];
     if (label !== undefined) await this.checkLabel(bot, label, version);

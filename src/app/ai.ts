@@ -309,7 +309,7 @@ export class CamelRunAi implements Ai {
       if (!preview.owner) throw new HostError("AI is not available in previews here");
       return {
         bot,
-        credit: { subject: preview.owner, bucket: BUILDER_BUCKET },
+        credit: { subject: (await botCreditNow(db, bot)).credit.subject, bucket: BUILDER_BUCKET },
         record: async usd => {
           if (!(usd > 0)) return;
           spent?.(usd);

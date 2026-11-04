@@ -48,6 +48,8 @@ export interface OwnershipTransition { bot: string; actor: string; from: BotPrin
 export interface TeamsOptions {
   /** Drain the current writer and replace its immutable billing identity before publishing the new principal. */
   beforeMove?: (transition: OwnershipTransition) => Promise<void>;
+  afterMove?: (transition: OwnershipTransition) => Promise<void>;
+  beforePolicyChange?: (change: { team: string; bots: string[] }) => Promise<void>;
 }
 
 /** Membership, scope and money authority come from these rows, never from an agent's conversation. */
@@ -175,6 +177,8 @@ export class Teams {
         const owners = await sql.query("select user_id from team_members where team_id=$1 and role='owner'", [id]);
         if (owners.rowCount === 1) throw new ApiError(409, "last_team_owner", "Make another member an owner before leaving or changing your role");
       }
+      const affected = (await sql.query<{ bot: string }>("select bot from app_bots where team_id=$1 order by bot", [id])).rows.map(row => row.bot);
+      await this.options.beforePolicyChange?.({ team: id, bots: affected });
       if (role) await sql.query("update team_members set role=$3 where team_id=$1 and user_id=$2", [id, member, role]);
       else {
         await sql.query("delete from team_bot_members where user_id=$2 and bot in (select bot from app_bots where team_id=$1)", [id, member]);
@@ -188,7 +192,8 @@ export class Teams {
   }
 
   async moveBot(user: string, bot: string, teamId: string | null): Promise<BotPrincipal> {
-    return transaction(this.db, async sql => {
+    let transition: OwnershipTransition | undefined;
+    const moved = await transaction(this.db, async sql => {
       // Team locks precede the bot lock, matching visibility and membership mutations.
       const before = await botPrincipal(sql, bot);
       for (const id of [...new Set([before.teamId, teamId].filter((id): id is string => id !== null))].sort()) await this.lock(sql, id);
@@ -198,12 +203,15 @@ export class Teams {
       if (teamId === from.teamId) return from;
       const team = teamId ? await this.requireTeam(user, teamId, true, sql) : null;
       const to: BotPrincipal = { bot, owner: team ? null : user, teamId, subject: team?.billingSubject ?? user, isTeam: team !== null };
-      await this.options.beforeMove?.({ bot, actor: user, from, to });
+      transition = { bot, actor: user, from, to };
+      await this.options.beforeMove?.(transition);
       await sql.query("update app_bots set owner=$2,team_id=$3,team_visibility='team',updated_at=now() where bot=$1", [bot, to.owner, teamId]);
       await sql.query("delete from team_bot_members where bot=$1", [bot]);
       await this.record(sql, teamId ?? from.teamId, bot, user, "bot.moved", { from: from.subject, to: to.subject });
       return to;
     });
+    if (transition) await this.options.afterMove?.(transition);
+    return moved;
   }
 
   async visibility(user: string, bot: string) {
@@ -225,6 +233,7 @@ export class Teams {
       const ids = [...new Set(members)];
       const existing = await sql.query("select user_id from team_members where team_id=$1 and user_id=any($2::text[])", [access.teamId, ids]);
       if (existing.rowCount !== ids.length) throw badRequest("Every selected person must belong to the team");
+      await this.options.beforePolicyChange?.({ team: access.teamId!, bots: [bot] });
       await sql.query("update app_bots set team_visibility=$2 where bot=$1", [bot, visibility]);
       await sql.query("delete from team_bot_members where bot=$1", [bot]);
       await sql.query("insert into team_bot_members(bot,user_id) select $1,unnest($2::text[])", [bot, ids]);

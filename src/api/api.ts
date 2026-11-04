@@ -1,3 +1,5 @@
+import type { Teams } from "../app/teams.ts";
+import { registerTeamRoutes, TEAM_API_ROUTES, type TeamCreditRoutes } from "./teams.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
 import { CREATORS, CREATOR_DAILY_CREDITS } from "../shared/creators.ts";
 import { CREATOR_ANNOUNCEMENT } from "../shared/announcements.ts";
@@ -48,6 +50,8 @@ import * as S from "./schemas.ts";
 import { TIPS_STOP_PATH, helloChannelOf, tipsUserOf, type FirstUsers } from "./first-users.ts";
 
 export interface ApiConfig {
+  teams?: Teams;
+  teamCredits?: TeamCreditRoutes;
   journey?: import("../journey/journey.ts").BotJourney;
   auth: Auth;
   bots: Bots;
@@ -254,6 +258,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   const routes: Route<Context>[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, path, handler });
+  if (config.teams) registerTeamRoutes(route, signedIn, config.teams, config.teamCredits);
+  route("GET", "/api/bots/:id/authoring", async (_r, p, c) => {
+    const { session } = await owned(c, p);
+    return json(await builder().ownerWork(p.id, session.user.id));
+  });
 
   /**
    * A sign-in with Discord starting: to Discord's page, with the cookie that marks this browser as the one it started
@@ -1487,7 +1496,22 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         const found = match(request.method, path);
         if (!found) throw notFound();
         if ("allowed" in found) return json({ error: { code: "method_not_allowed", message: `Use ${found.allowed.join(" or ")}` } }, 405, { allow: found.allowed.join(", ") });
-        return await found.route.handler(request, found.params, context);
+        if (config.teams && /^\/api\/bots\/[^/]+(?:\/|$)/.test(path) && found.params.id) {
+          const user = signedIn(context).user.id;
+          const suffix = path.replace(/^\/api\/bots\/[^/]+/, "");
+          const action = !mutation(request.method) ? (suffix.startsWith("/secrets") ? "settings" : "read")
+            : request.method === "DELETE" && !suffix ? "delete"
+            : /(?:^\/(release|rollback|bindings|install|hello)|\/rollback$)/.test(suffix) ? "deploy"
+            : /^\/(preview|check|versions)/.test(suffix) ? "edit" : "settings";
+          await config.teams.requireBot(user, found.params.id, action);
+        }
+        const response = await found.route.handler(request, found.params, context);
+        if (config.teams && mutation(request.method) && response.ok && found.params.id && path.startsWith("/api/bots/")) {
+          const principal = await config.teams.principal(found.params.id).catch(() => null);
+          await config.teams.record(config.teams.db, principal?.teamId ?? null, found.params.id, signedIn(context).user.id,
+            `${request.method.toLowerCase()}:${found.route.path}`, {});
+        }
+        return response;
       };
       // A read is asked again when the database connection failed (a failover, a restart): the API's GETs change
       // nothing. /auth/ and the add pages' GETs are not reads (an OAuth code works once).
@@ -1523,6 +1547,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
+  ...TEAM_API_ROUTES,
+  { method: "GET", path: "/api/bots/{id}/authoring", summary: "The current shared bot requester, without private builder history" },
   { method: "GET", path: "/api/creators/me", summary: "Creator eligibility, application, limits, growth and 10 newest videos", response: S.CreatorMe },
   { method: "GET", path: "/api/creators/code", summary: "Check a creator code while typing; 30 a minute per user", query: { code: "The creator code to check; trimmed and upper-cased" }, response: S.CreatorCodeCheck },
   { method: "POST", path: "/api/creators/apply", summary: "Apply for a creator account or edit a pending application; 10 attempts per user per minute", body: S.ApplyCreator, response: S.CreatorMe },

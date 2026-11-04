@@ -57,7 +57,7 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
     const agent = identity.context?.agent, key = identity.context?.key, code = identity.context?.code;
     const generation = Number(identity.context?.preview);
     if (typeof agent !== "string" || typeof key !== "string" || (code !== "saved" && code !== "draft") || !Number.isInteger(generation)) return failure("This agent is not one of this bot's");
-    const { rows } = await db.query("select owner from app_bots where bot = $1", [bot]);
+    const { rows } = await db.query("select coalesce((select billing_subject from teams where id=app_bots.team_id),owner) as owner from app_bots where bot = $1", [bot]);
     const tools = await previewTools(bot, identity.agent);
     if (!rows[0] || identity.subject !== rows[0].owner || !tools || !config.previewTool) return failure("This agent is not one of this bot's");
     if (!tools.some(tool => tool.name === name)) return failure(`This agent has no tool ${name}`);
@@ -65,7 +65,7 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
     let run: PreviewRun;
     try {
       run = await config.previewTool({
-        bot, preview: { owner: rows[0].owner, generation, code, actor: turn?.preview?.actor ?? "person" }, name, args: args ?? {},
+        bot, preview: { owner: turn?.preview?.owner ?? rows[0].owner, generation, code, actor: turn?.preview?.actor ?? "person" }, name, args: args ?? {},
         call: { id: context.idempotencyKey, agent: { name: agent, key }, turn: turn?.id ?? null },
       });
     } catch (error) {
@@ -92,7 +92,7 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
       const agent = identity?.context?.agent, key = identity?.context?.key;
       if (!identity || identity.context?.bot !== bot || typeof agent !== "string" || typeof key !== "string") return failure("This agent is not one of this bot's");
       const { rows } = await db.query(`
-        select b.owner, b.paused, exists (select 1 from bot_agents a where a.bot = $1 and a.agent_id = $2) as known
+        select coalesce((select billing_subject from teams where id=b.team_id), b.owner) as owner, b.paused, exists (select 1 from bot_agents a where a.bot = $1 and a.agent_id = $2) as known
         from (select $1::text as bot) q left join app_bots b on b.bot = q.bot`, [bot, identity.agent]);
       const owner = rows[0]?.owner ?? `bot:${bot}`;
       if (identity.subject !== owner || !rows[0]?.known) return failure("This agent is not one of this bot's");

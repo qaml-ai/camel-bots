@@ -242,6 +242,11 @@ export class CamelRun {
     return (await this.call<{ entry: EndUserLedgerEntry; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/entries`, { body }))!;
   }
 
+  /** Both account entries and lot movements commit together in camelRun. */
+  async transferCredits(id: string, body: { to: string; amount: number; key: string; description?: string }): Promise<{ debit: EndUserLedgerEntry; credits: EndUserLedgerEntry[]; replayed: boolean }> {
+    return (await this.call<{ debit: EndUserLedgerEntry; credits: EndUserLedgerEntry[]; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/transfers`, { body }))!;
+  }
+
   /** Mark part of an end user's credit that never expires as a lot that does (POST /v1/end-users/:id/lots): no balance moves; once per key. */
   async markLot(id: string, body: { key: string; amount: number; expiresAt: number }): Promise<{ lot: EndUserLot; replayed: boolean }> {
     return (await this.call<{ lot: EndUserLot; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/lots`, { body }))!;

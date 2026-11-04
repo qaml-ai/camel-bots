@@ -1,3 +1,4 @@
+import { botPrincipal } from "./teams.ts";
 /**
  * Bots talking in voice channels (VOICE=on; camelRun's docs/guides/voice-calls.md). camelRun holds the call itself:
  * the voice WebSocket, the audio, Discord's end-to-end encryption, and its realtime brain (brain: "realtime", a
@@ -670,7 +671,7 @@ export class VoiceCalls {
     const voice = options.voice ?? input.manifest.voiceCharacter ?? await savedVoice(db, input.bot);
     const selectedVoice = sessionVoice(voice);
     const common = {
-      subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true }, metadata: { preview: true, botId: input.bot }, emptySeconds: 300, maxMinutes: 30,
+      subject: (await botPrincipal(db, input.bot)).subject, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true }, metadata: { preview: true, botId: input.bot }, emptySeconds: 300, maxMinutes: 30,
       ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}),
       prompt: transcriptionPrompt(input.name, input.wakeWords, options.vocabulary),
     };
@@ -711,7 +712,7 @@ export class VoiceCalls {
   async previewVoice(input: { bot: string; owner: string; voice: string; text: string; signal?: AbortSignal }): Promise<{ audio: ReadableStream<Uint8Array>; contentType: string }> {
     try {
       return await this.#camelRun.speech({
-        text: input.text, voice: callVoice(input.voice), subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true },
+        text: input.text, voice: callVoice(input.voice), subject: (await botPrincipal(this.#options.db, input.bot)).subject, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true },
       }, input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)]) : undefined);
     } catch (error) {
       const { status, code } = error as CamelRunError;
