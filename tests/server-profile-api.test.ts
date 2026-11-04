@@ -72,6 +72,7 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
     serverProfilesTickMs: 3600_000,
   });
   const base = node.url;
+  camelRun.serveTools(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const signIn = (user: keyof typeof USERS) => signInAt(base, user);
   const [ana, bo] = [await signIn("ana"), await signIn("bo")];
   const api = async (cookie: string, method: string, path: string, json?: unknown) => {

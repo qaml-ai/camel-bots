@@ -67,6 +67,7 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   });
   const base = node.url;
+  camelRun.serveTools(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const go = async (path: string, cookie?: string) => (await fetch(`${base}${path}`, { redirect: "manual", headers: cookie ? { cookie } : {} })).headers.get("location")!;
   /** Sign in from `start` (a sign-in link), answering Discord as `user`: the session, and where it went after. */
   const signIn = async (user: keyof typeof USERS, start = "/auth/discord") => {

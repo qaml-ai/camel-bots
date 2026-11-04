@@ -192,6 +192,7 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   });
   const notices = node.ownerNotices!;
   const base = node.url;
+  camelRun.serveTools(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Dice Goblins', true)", [GUILD]);
   const cookies = Object.fromEntries(await Promise.all(Object.keys(USERS).map(async name => [name, await signIn(base, name)]))) as Record<Name, string>;
   const api = async (name: Name, method: string, path: string, json?: unknown) => {

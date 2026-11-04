@@ -67,6 +67,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     apps: { vault: new LocalTokenVault(randomBytes(32)) },
   });
   const base = node.url;
+  camelRun.serveTools(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const signIn = (user: keyof typeof USERS) => signInAt(base, user);
   const [ana, bo] = [await signIn("ana"), await signIn("bo")];
   const api = async (cookie: string, method: string, path: string, json?: unknown) => {

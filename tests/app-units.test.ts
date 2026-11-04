@@ -440,8 +440,9 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, each naming it
     await ai.run("d", { prompt: "hi" });
     assert.deepEqual([runs.at(-1)!.body.subject, runs.at(-1)!.body.bucket], ["xan", "bot:d"]);
 
-    // A preview's come out of its owner's camel-builder bucket, never the bot's.
+    // A personal bot's previews come out of its owner's camel-builder bucket, never the bot's.
     await db.query("insert into users (id, name) values ('ana', 'Ana')");
+    await db.query("insert into app_bots (bot, owner) values ('c', 'ana')");
     const previews = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, previewDailyUsd: 10 });
     const heard: number[] = [];
     const preview = { bot: "c", preview: { owner: "ana" }, spent: (usd: number) => heard.push(usd) };

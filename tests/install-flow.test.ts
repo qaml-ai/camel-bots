@@ -94,6 +94,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
     apps: { vault: new LocalTokenVault(randomBytes(32)) },
   });
   const base = node.url;
+  camelRun.serveTools(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 
   // `/camel` is registered as the node starts, as a global command.
   await until(() => globalCommands.length === 1);

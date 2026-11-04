@@ -54,6 +54,7 @@ const node = await createNode({
   // As production (VOICE=on) and the eval's node: without it a voice bot's join and speech fail in a preview, "VOICE isn't on".
   voice: { webhookSecret: "eval-voice" },
 });
+camelRun.serveTools(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 after(async () => {
   await node.crash().catch(() => {});
   v8.close();
