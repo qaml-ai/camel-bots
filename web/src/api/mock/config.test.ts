@@ -61,6 +61,8 @@ test("resetting preview data clears preview config and keeps live overrides", as
 
   await api.resetPreview("bot_mochi");
 
+  await expect(api.setBotConfig("bot_mochi", { revision: 0, schemaVersion: preview.schemaVersion, values: { greeting: "Stale edit" } }, true))
+    .rejects.toMatchObject({ status: 409, code: "config_conflict" });
   expect(await api.botConfig("bot_mochi", true)).toMatchObject({ revision: 0, values: { greeting: "Hello!" } });
   expect(await api.botConfig("bot_mochi", true, guild)).toMatchObject({ revision: 0, values: { greeting: "Hello!" }, overrides: {} });
   expect(await api.botConfig("bot_mochi")).toMatchObject({ revision: 1, values: { greeting: "Live greeting" } });

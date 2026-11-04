@@ -30,6 +30,7 @@ import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits"
 
 type ConfigState = Pick<BotConfigView, "schema" | "revision" | "schemaVersion"> & { overrides: ConfigOverrides };
 const configViews = new Map<string, ConfigState>();
+const configGenerations = new Map<string, number>();
 const exampleConfig: ConfigSchema = {
   enabled: { type: "boolean", scope: "guild", label: "Enabled", default: true },
   greeting: { type: "text", scope: "guild", label: "Greeting", default: "Hello!", multiline: true, group: "Messages", showIf: { key: "enabled", equals: true } },
@@ -116,7 +117,7 @@ function configRow(id: string, preview: boolean, guild: string | null = null): C
   const key = configKey(id, preview, guild);
   let row = configViews.get(key);
   if (!row) {
-    row = { schema: id === "bot_mochi" ? exampleConfig : {}, overrides: {}, revision: 0, schemaVersion: preview ? "preview" : "1" };
+    row = { schema: id === "bot_mochi" ? exampleConfig : {}, overrides: {}, revision: 0, schemaVersion: preview ? `preview:${configGenerations.get(id) ?? 0}` : "1" };
     configViews.set(key, row);
   }
   return row;
@@ -749,6 +750,7 @@ export const mockApi: Api = {
   async resetPreview(id) {
     await latency();
     find(id).testData = {};
+    configGenerations.set(id, (configGenerations.get(id) ?? 0) + 1);
     for (const key of configViews.keys()) if (key.startsWith(`${id}:true:`)) configViews.delete(key);
     save(state);
     mockRuns.reset(id, "person");
