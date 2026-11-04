@@ -169,6 +169,8 @@ test("only the owner starts implementation, and only that coordinated agent rece
   assert.deepEqual(code.body.context, { builder: "worker", bot: dice, implementation: true });
   assert.equal(code.body.subject, USERS.ana.id);
   assert.equal(mountedAt(code.id), await draftVolume(dice));
+  assert.equal(camelRun.agent(diceWorker)!.mounts.find(mount => mount.path === "/bot")?.mode, "ro");
+  assert.equal(code.mounts.find(mount => mount.path === "/bot")?.mode, "rw");
   const implementation = asImplementation(dice, code.id, diceWorker);
   assert.deepEqual(await listed(implementation), [...WORKER_TOOLS].sort());
   assert.equal(camelRun.definitions.get(`${workerDefinitionKey(publicUrl)}-code`)!.fields.fileTools, true);

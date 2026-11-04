@@ -1,5 +1,6 @@
 /** Call bot features as the persistent owner or its real coordinated code child, as the personal builder does. */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import type { Db } from "../src/db.ts";
 import { OWNER_TOOLS, WORKER_TOOLS } from "../src/api/bot-workers.ts";
 import type { FakeCamelRun } from "./camelrun.ts";
@@ -24,7 +25,7 @@ export function ownerToolRouter(db: Db, camelRun: FakeCamelRun, base: string, to
     const key = `${bot.bot}:${front.agent}`;
     const prior = children.get(key);
     if (prior && camelRun.agent(prior.agent)) return prior;
-    const work = await camelRun.runtime.callTool(endpoint, tools, "implement_bot", { task: "Exercise the requested bot feature" }, owner);
+    const work = await camelRun.runtime.callTool(endpoint, tools, "implement_bot", { task: "Exercise the requested bot feature" }, owner, { idempotencyKey: randomUUID() });
     assert.ok(work && !work.isError, JSON.stringify(work));
     const agent = (work as unknown as { _meta: Record<string, { agent: string }> })._meta["camelrun/spawn"].agent;
     const child = { ...owner, agent, parentAgentId: owner.agent, context: { builder: "worker", bot: bot.bot, implementation: true } };
@@ -42,7 +43,7 @@ export async function shareToolPictures(db: Db, camelRun: FakeCamelRun, base: st
     where b.owner=$2 and (b.bot=$1 or d.name=lower($1) or ($1='' and d.app=$3)) order by (b.bot=$1) desc limit 1`, [ref, front.subject, args.app ?? null]);
   if (!bot) return args;
   const result = await camelRun.runtime.callTool(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit), tools,
-    "work_on_bot", { bot: bot.bot, task: "Apply the person's selected picture files to this bot", files: fields.map(field => args[field]) }, front);
+    "work_on_bot", { bot: bot.bot, task: "Apply the person's selected picture files to this bot", files: fields.map(field => args[field]) }, front, { idempotencyKey: randomUUID() });
   assert.ok(result && !result.isError, JSON.stringify(result));
   const task = (result as unknown as { _meta: { "camelrun/spawn": { task: string } } })._meta["camelrun/spawn"].task;
   const marker = "Selected files in your implementation agent's workspace: ";
