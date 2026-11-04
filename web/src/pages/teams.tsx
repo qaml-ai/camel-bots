@@ -8,6 +8,7 @@ import { selectTeam, useRefreshTeams, useTeam, useTeamCredits, useTeams } from "
 import { errorText } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { teamCanEditMember } from "@/lib/team-permissions";
 
 const control = "h-9 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring";
 export const teamCanManage = (role: TeamRole) => role === "owner" || role === "admin";
@@ -45,7 +46,7 @@ export function TeamPage({ id, me }: { id: string; me: Me }) {
     {managing ? <TeamName detail={detail} busy={busy} run={run} /> : null}
     <TeamBalance id={id} />
     <TeamSection title="Members"><ul className="divide-y divide-input">{detail.members.map(person => {
-      const editable = managing && (detail.team.role === "owner" || person.role !== "owner");
+      const editable = teamCanEditMember(detail.team.role, person.role, person.userId === me.id);
       return <li key={person.userId} className="flex flex-wrap items-center gap-3 py-3"><div className="min-w-40 flex-1"><p className="font-medium">{person.name}{person.userId === me.id ? " (you)" : ""}</p><p className="text-xs text-muted-foreground">Discord {person.userId}</p></div>
         {editable ? <select aria-label={`Role for ${person.name}`} className={control} disabled={busy} value={person.role} onChange={event => void run(() => api.updateTeamMember(id, person.userId, event.target.value as TeamRole))}>{detail.team.role === "owner" ? <option value="owner">Owner</option> : null}<option value="admin">Admin</option><option value="member">Member</option></select> : <span className="text-sm capitalize">{person.role}</span>}
         {editable || person.userId === me.id ? <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(async () => { await api.removeTeamMember(id, person.userId); if (person.userId === me.id) { selectTeam(null); void navigate({ to: "/teams" }); } })}>{person.userId === me.id ? "Leave team" : "Remove"}</Button> : null}

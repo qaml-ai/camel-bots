@@ -56,12 +56,13 @@ export function mockTeams(data: MockTeams, user: () => { id: string; name: strin
     async updateTeamMember(id, who, role: TeamRole) {
       manage(id, role === "owner"); const entry = find(id), person = entry.members.find(item => item.userId === who);
       if (!person) throw missing();
-      if (person.role === "owner") manage(id, true);
+      if (person.role === "owner" || (person.role === "admin" && who !== user().id)) manage(id, true);
       if (person.role === "owner" && role !== "owner" && entry.members.filter(item => item.role === "owner").length === 1) throw new ApiError(409, "last_owner", "Choose another owner before removing the last owner.");
       person.role = role; save();
     },
     async removeTeamMember(id, who) {
       if (who !== user().id) manage(id); const person = find(id).members.find(item => item.userId === who);
+      if (person?.role === "owner" || (person?.role === "admin" && who !== user().id)) manage(id, true);
       if (person?.role === "owner" && find(id).members.filter(item => item.role === "owner").length === 1) throw new ApiError(409, "last_owner", "Choose another owner before leaving.");
       find(id).members = find(id).members.filter(item => item.userId !== who); save();
     },

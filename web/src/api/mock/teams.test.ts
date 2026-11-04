@@ -53,6 +53,22 @@ test("ownership and visibility are recorded, and a member cannot move a bot", as
   await expect(api.moveBot("bot_one", null)).rejects.toMatchObject({ status: 403 });
 });
 
+test("an admin cannot change or remove another admin, but can demote or remove themselves", async () => {
+  const { api, as } = fixture();
+  const team = await api.createTeam("Writers");
+  const bob = await api.inviteTeam(team.id, { userId: "100000000000000002", role: "admin" });
+  const carol = await api.inviteTeam(team.id, { userId: "100000000000000003", role: "admin" });
+  as("100000000000000002", "Bob"); await api.acceptTeamInvitation(bob.token);
+  as("100000000000000003", "Carol"); await api.acceptTeamInvitation(carol.token);
+  await expect(api.updateTeamMember(team.id, "100000000000000002", "member")).rejects.toMatchObject({ status: 403 });
+  await expect(api.removeTeamMember(team.id, "100000000000000002")).rejects.toMatchObject({ status: 403 });
+  await expect(api.removeTeamMember(team.id, "100000000000000001")).rejects.toMatchObject({ status: 403 });
+  await api.updateTeamMember(team.id, "100000000000000003", "member");
+  expect((await api.team(team.id)).team.role).toBe("member");
+  as("100000000000000002", "Bob"); await api.removeTeamMember(team.id, "100000000000000002");
+  expect(await api.teams()).toEqual([]);
+});
+
 test("retrying a submitted transfer keeps one entry and rejects a changed amount", async () => {
   const { api } = fixture(); const team = await api.createTeam("Writers");
   await api.transferTeamCredits(team.id, 200, "request-one");
