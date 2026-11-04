@@ -1,4 +1,5 @@
 import type { UiContext } from "../shared/bot-ui.ts";
+import { MAX_FRAME_BYTES } from "../runtime/sandbox-wire.ts";
 
 /** The browser preview is a fixed page, not a browser or shell exposed to the builder. */
 export type UiViewport = { width: number; height: number };
@@ -33,14 +34,23 @@ export type BrowserResponse = { type: "call"; id: number; method: string; args: 
 // These bounds cover browser CPU, screenshots and IPC. A failed bound tells the builder how to simplify the run.
 export const UI_BROWSER_LIMITS = Object.freeze({ wallMs: 30_000, steps: 20, calls: 100, jsonBytes: 32 * 1024, screenshotBytes: 600 * 1024, resultBytes: 1024 * 1024 - 32 * 1024 });
 
+/** Leave space in the framed request for context, actions and fixed metadata. Used by both compiler and runner. */
+export function uiBrowserArtifactProblem(html: string, csp: string): string | null {
+  if (typeof html !== "string" || Buffer.byteLength(html) > 2 * 1024 * 1024) return "The browser page must fit within 2 MiB; simplify its assets";
+  if (typeof csp !== "string" || csp.length > 16_384 || /[\r\n]/.test(csp)) return "Invalid browser content policy";
+  if (Buffer.byteLength(JSON.stringify({ html, csp })) > MAX_FRAME_BYTES - 256 * 1024) return "The encoded browser page is too large for the preview transport; simplify its assets";
+  return null;
+}
+
 export function checkJson(value: unknown): void {
   const json = JSON.stringify(value);
   if (json === undefined || Buffer.byteLength(json) > UI_BROWSER_LIMITS.jsonBytes) throw new Error("The browser call must contain JSON within 32 KiB; request fewer fields");
 }
 
 export function checkBrowserInput(input: UiBrowserInput): void {
-  if (!input || typeof input.html !== "string" || Buffer.byteLength(input.html) > 2 * 1024 * 1024) throw new Error("The browser page must fit within 2 MiB; simplify its assets");
-  if (typeof input.csp !== "string" || input.csp.length > 16_384 || /[\r\n]/.test(input.csp)) throw new Error("Invalid browser content policy");
+  if (!input) throw new Error("Invalid browser preview");
+  const artifactProblem = uiBrowserArtifactProblem(input.html, input.csp);
+  if (artifactProblem) throw new Error(artifactProblem);
   if (typeof input.nonce !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(input.nonce)) throw new Error("Invalid browser nonce");
   for (const origin of [input.appOrigin, input.assetOrigin]) {
     const url = new URL(origin);
@@ -62,6 +72,7 @@ export function checkBrowserInput(input: UiBrowserInput): void {
       if (step.type === "assert" && ((step.text !== undefined && (typeof step.text !== "string" || step.text.length > 8192)) || (step.visible !== undefined && typeof step.visible !== "boolean"))) throw new Error("Invalid browser assertion");
     }
   }
+  if (Buffer.byteLength(JSON.stringify({ type: "render", input })) > MAX_FRAME_BYTES) throw new Error("The browser preview exceeds the transport limit; use fewer steps or smaller assets");
 }
 
 export function browserError(error: unknown, code = "preview_failed"): UiBrowserError {

@@ -143,7 +143,7 @@ async function render(input: UiBrowserInput): Promise<UiBrowserResult> {
   await page.exposeBinding("__camelPreviewCall", async (source, message: unknown) => {
     if (source.frame !== page.mainFrame()) throw new Error("Only the trusted preview parent may call the host");
     const value = message as { id?: unknown; type?: unknown; method?: unknown; args?: unknown };
-    if (!value || value.type !== "call" || typeof value.method !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(value.method) || typeof value.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(value.id)
+    if (!value || value.type !== "call" || typeof value.method !== "string" || !/^[A-Za-z][A-Za-z0-9_]*$/.test(value.method) || typeof value.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(value.id)
       || Object.keys(value).some(key => !["id", "type", "method", "args"].includes(key)) || !input.context.methods.includes(value.method)) throw new Error("Invalid or undeclared browser call");
     checkJson(value.args);
     if (++nextCall > UI_BROWSER_LIMITS.calls) throw new Error("Too many calls in one preview; split it into shorter runs");
@@ -179,6 +179,13 @@ async function render(input: UiBrowserInput): Promise<UiBrowserResult> {
         result.assertions.push({ index, selector: step.selector, passed: visible === (step.visible ?? true) && (step.text === undefined || actual === step.text), actual: actual.slice(0, 1000) });
       } catch (error) { result.assertions.push({ index, selector: step.selector, passed: false, error: browserError(error).message }); }
     }
+  }
+  // A click's asynchronous handler may still be awaiting its RPC. Give those replies and the resulting render a
+  // chance to settle before closing the descriptor; otherwise a click-only test would cancel its own write.
+  let quietSince = Date.now();
+  while (pending.size || Date.now() - quietSince < 50) {
+    if (pending.size) quietSince = Date.now();
+    await new Promise(resolve => setTimeout(resolve, 20));
   }
   const screenshot = await page.screenshot({ type: "png", timeout: 3000 });
   if (screenshot.length > UI_BROWSER_LIMITS.screenshotBytes) throw new Error("The screenshot exceeded 600 KiB; use a smaller viewport so it fits the builder tool result");

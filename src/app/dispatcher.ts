@@ -576,7 +576,7 @@ export class Dispatcher {
    * them, to find it delivered already, and the bot's queue grew with every round of retries.
    */
   private runOnce(event: BotEvent, place?: Place): Promise<Dispatched> {
-    const delivery = event.kind === "tool" ? undefined : event.delivery;
+    const delivery = "delivery" in event ? event.delivery : undefined;
     if (!delivery) return this.runHere(event, place);
     const key = `${event.bot}\n${delivery}`;
     const running = this.delivering.get(key);
@@ -693,7 +693,7 @@ export class Dispatcher {
     this.noteWait(event, Date.now() - asked, waiting);
     // A delivery (an inbox key, an agent turn's) runs its handler once: the bot's database records it as the event
     // commits (BotDatabase.commitEvent), and events of a bot run one at a time, so a retry finds it once the first has.
-    const delivery = event.kind === "tool" ? undefined : event.delivery;
+    const delivery = "delivery" in event ? event.delivery : undefined;
     if (delivery) {
       let seen: boolean;
       try { seen = await database.delivered(delivery); }

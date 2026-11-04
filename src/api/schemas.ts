@@ -435,7 +435,7 @@ export const BotUiDescriptor = z.object({
   context: z.object({ bot: z.object({ id: z.string(), name: z.string() }), user: z.object({ id: snowflake, name: z.string(), isOwner: z.literal(true) }),
     guild: z.object({ id: snowflake, name: z.string() }).nullable(), preview: z.literal(true), methods: z.array(z.string()) }),
 }).meta({ id: "BotUiDescriptor" });
-export const BotUiCall = z.strictObject({ id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/), method: z.string().min(1).max(64), args: z.unknown() }).meta({ id: "BotUiCall" });
+export const BotUiCall = z.strictObject({ id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/), method: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/), args: z.unknown() }).meta({ id: "BotUiCall" });
 export const BotUiResult = z.object({ result: z.unknown(), run: z.number().int() }).meta({ id: "BotUiResult" });
 /** A server the test channel could copy (docs/test-server-copy.md, src/app/server-copy.ts CopyChoice). */
 export const CopyChoice = z.object({

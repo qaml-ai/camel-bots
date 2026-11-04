@@ -53,12 +53,15 @@ function fixture() {
   const prepared = local.prepareCommit()!;
   local.finishCommit(prepared);
   let external = 0;
+  const sql: BotHost["sql"] = {
+    exec: async (sql, params) => local.exec(sql, params), query: async (sql, params) => local.query(sql, params),
+    begin: async () => local.beginTransaction(), commit: async depth => local.commitTransaction(depth), rollback: async depth => local.rollbackTransaction(depth),
+  };
   const host = {
-    sql: { exec: async (sql, params) => local.exec(sql, params), query: async (sql, params) => local.query(sql, params),
-      begin: async () => local.beginTransaction(), commit: async depth => local.commitTransaction(depth), rollback: async depth => local.rollbackTransaction(depth) },
+    sql,
     discord: {}, log: () => {}, fetch: async () => { external++; throw new Error("external host reached"); },
     config: async () => ({ enabled: true }),
-  } as BotHost;
+  } as unknown as BotHost;
   return { local, host, external: () => external, close: () => { local.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
 

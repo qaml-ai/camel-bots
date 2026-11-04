@@ -16,7 +16,7 @@ adds the first custom-page preview slice. It does not publish custom pages or ad
 - A descriptor pins the HTML/CSP, source hash, RPC contract, backend script, preview generation,
   selected server and owner. It expires after 15 minutes. Its artifact-only grant gives no API
   access. Calls use the parent's authenticated, same-origin API and a nonce-bound MessageChannel.
-- Only owners can open pages or call declared `scope: "bot" | "guild"` methods, including owners
+- Only owners can create page previews or call declared `scope: "bot" | "guild"` methods, including owners
   who are outside the server. Guild calls use the selected copied/default preview server and
   resolve `ctx.config` for that guild; bot calls use bot-wide configuration. SQL/kv remain one
   preview database, so authors namespace their own guild data.

@@ -34,7 +34,7 @@ export async function renderUi(input: UiBrowserInput, call: (method: string, arg
         finish(undefined, result);
       } else if (message?.type === "error") finish(new Error(message.error?.message ?? "Browser preview failed"));
       else if (message?.type === "call") {
-        if (!Number.isSafeInteger(message.id) || calls.has(message.id) || calls.size >= UI_BROWSER_LIMITS.calls || typeof message.method !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(message.method)) return finish(new Error("Invalid browser RPC request"));
+        if (!Number.isSafeInteger(message.id) || calls.has(message.id) || calls.size >= UI_BROWSER_LIMITS.calls || typeof message.method !== "string" || !/^[A-Za-z][A-Za-z0-9_]*$/.test(message.method)) return finish(new Error("Invalid browser RPC request"));
         try { checkJson(message.args); } catch (error) { return finish(error as Error); }
         calls.add(message.id);
         void Promise.resolve().then(() => call(message.method, message.args)).then(result => {

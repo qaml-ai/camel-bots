@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Confined, sandboxDir } from "../src/runtime/sandbox.ts";
 import { renderUi } from "../src/ui/browser.ts";
-import { checkBrowserInput, type UiBrowserInput } from "../src/ui/browser-protocol.ts";
+import { checkBrowserInput, uiBrowserArtifactProblem, type UiBrowserInput } from "../src/ui/browser-protocol.ts";
 import { buildBotUi, type BotUiBuildManifest } from "../src/runtime/ui-build.ts";
 
 const appOrigin = "https://app.preview.invalid", assetOrigin = "https://assets.preview.invalid";
@@ -27,6 +27,8 @@ test("browser input accepts only bounded fixed-origin preview actions and fails 
   assert.throws(() => checkBrowserInput({ ...base, steps: [{ type: "navigate", url: "https://example.com" }] as never }), /step/);
   assert.throws(() => checkBrowserInput({ ...base, viewport: { width: 9999, height: 9999 } }), /viewport/);
   assert.throws(() => checkBrowserInput({ ...base, context: { ...base.context, bot: { id: "bot", name: "x".repeat(33_000) } } }), /32 KiB/);
+  assert.match(uiBrowserArtifactProblem('"'.repeat(2 * 1024 * 1024 - 100), base.csp)!, /encoded/);
+  assert.throws(() => checkBrowserInput({ ...base, html: "\\".repeat(1_900_000), steps: Array.from({ length: 20 }, () => ({ type: "type", selector: "input", text: "界".repeat(8192) })) }), /transport/);
   if (!sandboxDir()) await assert.rejects(renderUi(base, async () => null), /isolated browser image/);
 });
 
@@ -51,6 +53,7 @@ test("a real opaque preview frame uses the trusted parent RPC bridge, renders in
   `;
   const base = input(script, `<output id=identity></output><span id=ready hidden>Ready</span><output id=count>0</output><input id=name><button id=add>Add</button><button id=denied>Denied</button><output id=error></output><output id=boundary></output><output id=network></output><output id=direct></output>`);
   const calls: Array<{ method: string; args: unknown }> = [];
+  let increments = 0, completed = 0;
   const result = await renderUi({ ...base, steps: [
     { type: "assert", selector: "#ready", text: "Ready" },
     { type: "type", selector: "#name", text: "Ada" },
@@ -64,12 +67,16 @@ test("a real opaque preview frame uses the trusted parent RPC bridge, renders in
     { type: "assert", selector: "#error", text: "Method forbidden" },
     { type: "viewport", width: 390, height: 844 },
     { type: "assert", selector: "#count", text: "wrong on purpose" },
+    { type: "click", selector: "#add" },
   ] }, async (method, args) => {
     calls.push({ method, args });
     if (method === "forbidden") throw new Error("Method forbidden");
+    if (++increments === 2) await new Promise(resolve => setTimeout(resolve, 150));
+    completed++;
     return 1;
   });
-  assert.deepEqual(calls, [{ method: "increment", args: { name: "Ada" } }, { method: "forbidden", args: {} }]);
+  assert.deepEqual(calls, [{ method: "increment", args: { name: "Ada" } }, { method: "forbidden", args: {} }, { method: "increment", args: { name: "Ada" } }]);
+  assert.equal(completed, 2, "the final click's RPC must settle before the browser returns");
   assert.ok(result.assertions.slice(0, -1).every(assertion => assertion.passed), JSON.stringify(result.assertions));
   assert.equal(result.assertions.at(-1)?.passed, false);
   assert.deepEqual(result.rpcErrors, [{ method: "forbidden", code: "call_failed", message: "Method forbidden" }]);

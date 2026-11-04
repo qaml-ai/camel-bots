@@ -121,6 +121,18 @@ process.exit(1);`,
   });
 });
 
+test("compiled pages fit the runner's raw and JSON-encoded transport limits", async () => {
+  const images = {
+    "ui/index.html": '<main>Images</main>' + '<img src="./logo.svg">'.repeat(10),
+    "ui/logo.svg": '<svg xmlns="http://www.w3.org/2000/svg"><!--' + "x".repeat(200_000) + '--></svg>',
+  };
+  await assert.rejects(builds.build(images, manifest, appOrigin), /browser page must fit within 2 MiB/);
+  // The source and generated CSS fit their raw bounds; escaping each backslash for IPC doubles its transport size.
+  const styles = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`ui/style${index}.css`, `.style${index}::after{content:"${index}${"\\\\".repeat(125_000)}"}`]));
+  const encoded = { ...styles, "ui/index.html": Array.from({ length: 8 }, (_, index) => `<link rel="stylesheet" href="./style${index}.css">`).join("") };
+  await assert.rejects(builds.build(encoded, manifest, appOrigin), /encoded browser page is too large/);
+});
+
 test("the worker deadline keeps the app event loop responsive and shutdown rejects queued builds", async () => {
   const bounded = new UiBuilds({ workers: 1, wallMs: 100 });
   let served = false;

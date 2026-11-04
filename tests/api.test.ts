@@ -146,7 +146,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     node: "api-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
-    web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test", ...(options.ui ? { botUi: {} } : {}) },
+    web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
     apps: { vault: new LocalTokenVault(randomBytes(32)) },
     // Voice on (VOICE=on), as in production: previews of speech say what a talking bot would speak.
     voice: { webhookSecret: `whsec_${Buffer.from("api test").toString("base64")}` },

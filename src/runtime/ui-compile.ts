@@ -5,11 +5,12 @@ import { dirname, posix, resolve, sep } from "node:path";
 import { build, version as esbuildVersion, type Loader, type Plugin } from "esbuild";
 import { parse, serialize, defaultTreeAdapter as tree, html, type DefaultTreeAdapterMap } from "parse5";
 import ts from "typescript";
-import { BUNDLE_LIMITS, BundleError, type Problem } from "./build.ts";
+import { BundleError, type Problem } from "./build.ts";
 import { checkUiProjectSize, type BotUiArtifact, type BotUiBuildManifest } from "./ui-build.ts";
 import { botUiClientSource } from "./ui-client.ts";
 import { checkBotUiTypes } from "./ui-typecheck.ts";
 import { rpcMethodProblem } from "../shared/bot-ui.ts";
+import { uiBrowserArtifactProblem } from "../ui/browser-protocol.ts";
 
 type Node = DefaultTreeAdapterMap["node"];
 type Element = DefaultTreeAdapterMap["element"];
@@ -129,7 +130,7 @@ export async function compileBotUi(sources: Record<string, string>, manifest: Bo
     if (!roots.some(root => found.startsWith(root + sep))) throw new Error("The UI cannot import that platform file");
     return found;
   };
-  const entries = new Map([...styles.map((path, index) => [`style:${index}`, path]), ...scripts.map((path, index) => [`script:${index}`, path])]);
+  const entries = new Map([...styles.map((path, index) => [`style:${index}`, path] as const), ...scripts.map((path, index) => [`script:${index}`, path] as const)]);
   const resolveOwn = (path: string) => ["", ".ts", ".tsx", ".js", ".jsx", ".mts", ".mjs", ".json", "/index.ts", "/index.tsx", "/index.js"].map(extension => path + extension).find(candidate => Object.hasOwn(browserSources, candidate));
   const plugin: Plugin = { name: "camel-ui-files", setup(builder) {
     builder.onResolve({ filter: /.*/ }, args => {
@@ -174,7 +175,7 @@ export async function compileBotUi(sources: Record<string, string>, manifest: Bo
     const errors = (error as { errors?: Array<{ text: string; location?: { file: string; line: number } | null }> }).errors;
     if (!errors) throw error;
     throw new BundleError("The bot UI does not build", errors.slice(0, 20).map(({ text: message, location }) => {
-      const path = location?.file.replace(/^ui:/, ""), mapped = path && inline.get(path);
+      const path = location?.file.replace(/^ui:/, ""), mapped = path ? inline.get(path) : undefined;
       return { message, ...(path ? { file: mapped?.file ?? path, line: (location?.line ?? 1) + (mapped?.line ?? 1) - 1 } : {}) };
     }));
   }
@@ -191,8 +192,9 @@ export async function compileBotUi(sources: Record<string, string>, manifest: Bo
   const readBlocks = (node: Node) => { if (element(node)) { if (Object.hasOwn(blocks, node.tagName)) blocks[node.tagName]!.push(text(node)); for (const child of node.childNodes) readBlocks(child); } };
   for (const node of reparsed.childNodes) readBlocks(node);
   if (blocks.script!.length !== 1 || blocks.script![0] !== script || blocks.style!.join("") !== css) throw new BundleError("Unsafe inline UI block", [{ file: entry, message: "The generated script or stylesheet contains an HTML closing-tag sequence; rewrite that literal" }]);
-  if (Buffer.byteLength(htmlText) > BUNDLE_LIMITS.scriptBytes) throw new BundleError("The UI is too large", [{ message: `The built page must fit ${BUNDLE_LIMITS.scriptBytes} bytes` }]);
   const csp = `sandbox allow-scripts; default-src 'none'; script-src ${integrity(script)}; style-src ${css ? integrity(css) : "'none'"}; img-src data:; font-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${appOrigin}`;
+  const artifactProblem = uiBrowserArtifactProblem(htmlText, csp);
+  if (artifactProblem) throw new BundleError("The UI is too large", [{ message: artifactProblem }]);
   const contractHash = digest(canonical(manifest.rpc ?? {}));
   return { html: htmlText, csp, hash: digest(canonical({ html: htmlText, csp, buildVersion: UI_BUILD_VERSION, contractHash })), sourceHash: uiSourceHash(sources), contractHash, buildVersion: UI_BUILD_VERSION, bytes: Buffer.byteLength(htmlText) };
 }
