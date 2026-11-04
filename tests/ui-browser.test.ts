@@ -146,13 +146,15 @@ test("the compiled pinned React artifact connects, calls a declared method and b
       { type: "assert", selector: "#identity", text: "owner:guild:true" },
       { type: "click", selector: "#add" },
       { type: "assert", selector: "#count", text: "2" },
-      { type: "click", selector: "#navigate" },
-      { type: "assert", selector: "#count", text: "2" },
     ] }, async (method, args) => { calls.push({ method, args }); return 2; });
   assert.deepEqual(calls, [{ method: "increment", args: { amount: 2 } }]);
   assert.ok(result.assertions.every(assertion => assertion.passed), JSON.stringify(result.assertions));
-  assert.ok(result.console.some(line => /frame-src|Content Security Policy/i.test(line.text)), JSON.stringify(result.console));
   if (process.env.UI_BROWSER_SCREENSHOT) await writeFile(process.env.UI_BROWSER_SCREENSHOT, Buffer.from(result.screenshot, "base64"), { mode: 0o600 });
+  await assert.rejects(renderUi({ ...input(), html: artifact.html, csp: artifact.csp,
+    context: { ...input().context, methods: ["increment"] }, steps: [
+      { type: "assert", selector: "#identity", text: "owner:guild:true" },
+      { type: "click", selector: "#navigate" },
+    ] }, async () => { throw new Error("Navigation must not make a bot call"); }), /navigate away from its preview/);
 });
 
 test("cancelling a page with an infinite script kills the browser outside its event loop", { skip: !enabled, timeout: 15_000 }, async () => {

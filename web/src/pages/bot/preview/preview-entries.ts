@@ -228,6 +228,20 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
     }
     const request = run.request;
     if (!request) continue;
+    // A page method returns to the iframe, so a successful call does not need to send a Discord message.
+    if (request.kind === "rpc" || request.kind === "ui") {
+      const name = request.kind === "rpc" ? `Custom page method ${request.method ?? "unknown"}` : "Custom page test";
+      const status = !run.outcome ? "is running…" : run.outcome.ok ? "finished." : `failed: ${run.outcome.error ?? run.outcome.reason ?? "Unknown error"}`;
+      out.push({ id: `${run.seq}`, at: run.at, author: "system", byBuilder, code: run.code ?? undefined,
+        ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}), ...(!run.outcome ? { pending: true } : {}), message: { content: `${name} ${status}` } });
+      apply(run, run.actions ?? [], entry => {
+        const full = { ...entry, byBuilder };
+        out.push(full);
+        if (full.messageId) byMessage.set(full.messageId, full);
+        return full;
+      }, undefined, undefined);
+      continue;
+    }
     // A tool call (by the bot's agent, or camel-builder): a line of its own, with what went wrong.
     if (request.kind === "tool") {
       const who = request.agent ? translateText("The {value1} agent", { value1: String(request.agent) }) : byBuilder ? "camel-builder" : "You";

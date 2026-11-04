@@ -822,7 +822,7 @@ export const checkSchema = z.object({
   ok: z.boolean(),
   manifest: manifestSchema.optional(),
   /** When it bundles: which handlers it has. A `message` handler may read ordinary messages (Message Content). */
-  handlers: z.array(z.enum(["configChanged", "message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"])).optional(),
+  handlers: z.array(z.enum(["configChanged", "rpc", "message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"])).optional(),
   problems: z.array(z.object({ file: z.string().optional(), line: z.number().optional(), message: z.string() })),
 });
 export type CheckResult = z.output<typeof checkSchema>;
@@ -941,7 +941,9 @@ export const previewRunSchema = z.object({
   request: z
     .object({
       /** agent: an agent turn's answer, streamed while it runs, then what the bot's agent handler did. */
-      kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch", "webhook", "erlc", "feed"]),
+      kind: z.enum(["message", "command", "interaction", "tool", "rpc", "ui", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch", "webhook", "erlc", "feed"]),
+      /** The declared method called by a custom page. Arguments and results stay out of preview history. */
+      method: z.string().optional(),
       /** reaction: its emoji; reaction: add or remove, member: join or leave. */
       emoji: z.string().optional(),
       action: z.enum(["add", "remove", "join", "leave", "move", "online", "offline"]).optional(),

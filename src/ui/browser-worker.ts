@@ -134,9 +134,11 @@ async function render(input: UiBrowserInput): Promise<UiBrowserResult> {
   page.on("pageerror", error => log("error", error.message));
   page.on("download", download => { void download.cancel(); });
   let uiFrame: Frame | null = null;
+  let navigationError: Error | undefined;
   page.on("framenavigated", frame => {
     if (frame === uiFrame && frame.url().split("#")[0] !== assetBase) {
       log("error", "The bot page tried to navigate away from its preview");
+      navigationError = new Error("The bot page tried to navigate away from its preview");
       void page.close();
     }
   });
@@ -164,8 +166,8 @@ async function render(input: UiBrowserInput): Promise<UiBrowserResult> {
   for (const [index, step] of (input.steps ?? []).entries()) {
     if (step.type === "viewport") { await page.setViewportSize({ width: step.width, height: step.height }); continue; }
     const locator = uiFrame.locator(step.selector);
-    if (step.type === "click") await locator.click({ timeout: 2000 });
-    else if (step.type === "type") await locator.fill(step.text, { timeout: 2000 });
+    if (step.type === "click") await locator.click({ timeout: 2000 }).catch(error => { throw navigationError ?? error; });
+    else if (step.type === "type") await locator.fill(step.text, { timeout: 2000 }).catch(error => { throw navigationError ?? error; });
     else {
       try {
         await locator.waitFor({ state: step.visible === false ? "hidden" : "visible", timeout: 2000 });
@@ -187,7 +189,8 @@ async function render(input: UiBrowserInput): Promise<UiBrowserResult> {
     if (pending.size) quietSince = Date.now();
     await new Promise(resolve => setTimeout(resolve, 20));
   }
-  const screenshot = await page.screenshot({ type: "png", timeout: 3000 });
+  if (navigationError) throw navigationError;
+  const screenshot = await page.screenshot({ type: "png", timeout: 3000 }).catch(error => { throw navigationError ?? error; });
   if (screenshot.length > UI_BROWSER_LIMITS.screenshotBytes) throw new Error("The screenshot exceeded 600 KiB; use a smaller viewport so it fits the builder tool result");
   result.screenshot = screenshot.toString("base64");
   if (Buffer.byteLength(JSON.stringify(result)) > UI_BROWSER_LIMITS.resultBytes) throw new Error("The browser result exceeded the builder tool limit; use a smaller viewport or fewer steps");

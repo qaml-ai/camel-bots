@@ -9,6 +9,17 @@ const run = (patch: Partial<PreviewRun>): PreviewRun => ({
   seq: ++seq, rev: seq, at: 1_000 + seq, actor: "person", kind: "run", code: "saved", clientId: null, request: null, outcome: ok, actions: [], costUsd: 0, ...patch,
 });
 
+it("shows custom page calls and browser checks without claiming they owed a Discord reply", () => {
+  const call = run({ code: "draft", request: { kind: "rpc", method: "increment" } });
+  const browser = run({ actor: "builder", code: "draft", request: { kind: "ui" }, outcome: null, actions: null });
+  expect(previewEntries([call, browser], [], words)).toMatchObject([
+    { author: "system", code: "draft", message: { content: "Custom page method increment finished." } },
+    { author: "system", byBuilder: true, code: "draft", pending: true, message: { content: "Custom page test is running…" } },
+  ]);
+  const failed = run({ request: { kind: "rpc", method: "count" }, outcome: { ok: false, wallMs: 1, logs: [], reason: "request", error: "Preview changed" } });
+  expect(previewEntries([failed], [], words)).toMatchObject([{ author: "system", message: { content: "Custom page method count failed: Preview changed" } }]);
+});
+
 it("draws each run: what was asked, what the bot answered, and which code ran", () => {
   const roll = run({ costUsd: 0.0132, request: { kind: "command", command: "roll" }, actions: [{ type: "reply", id: "11", message: { content: "🎲 4", components: [{ type: "row", components: [{ type: "button", customId: "again", label: "Roll again" }] }] } }] });
   const said = run({ request: { kind: "message", content: "mochi, hi", messageId: "20", mentionsBot: true }, actions: [{ type: "react", emoji: "👋", messageId: "20" }, { type: "reply", id: "21", message: { content: "hey" } }] });
