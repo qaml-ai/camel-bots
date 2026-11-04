@@ -62,7 +62,7 @@ export class BotConfig {
   async update(options: {
     bot: string; actor: string; scope: string; patch: ConfigPatch; guild?: string;
     // Called under the bot lock. Live schemas also hold a lock on the release pointer until commit.
-    declaration: (sql: Sql) => Promise<{ schema: ConfigSchema; version: string; notify: boolean }>;
+    declaration: (sql: Sql) => Promise<{ schema: ConfigSchema; version: string; notify: boolean; activeGuilds?: string[] }>;
   }): Promise<BotConfigView> {
     const { bot, actor, scope, guild, declaration } = options;
     const patch = ConfigPatchSchema.parse(options.patch);
@@ -70,7 +70,7 @@ export class BotConfig {
     return transaction(this.db, async sql => {
       const owned = await sql.query("select bot from app_bots where bot = $1 and owner = $2 for update", [bot, actor]);
       if (!owned.rows.length) throw new ApiError(404, "not_found", "No such bot");
-      const { schema, version, notify } = await declaration(sql);
+      const { schema, version, notify, activeGuilds } = await declaration(sql);
       await sql.query("insert into bot_config (bot, scope) values ($1, $2) on conflict do nothing", [bot, scope]);
       const { rows: [base] } = await sql.query<ConfigRow>("select overrides, revision from bot_config where bot = $1 and scope = $2 for update", [bot, scope]);
       let row = base!;
@@ -97,7 +97,9 @@ export class BotConfig {
       const resolved = resolveConfigLayers(schema, guild ? base!.overrides : overrides, guild ? overrides : undefined, false);
       let tooLarge = configValuesTooLarge(resolved.values) || configValuesTooLarge(overrides);
       if (!guild && !tooLarge) {
-        const { rows } = await sql.query<{ overrides: ConfigOverrides }>("select overrides from bot_guild_config where bot = $1 and scope = $2", [bot, scope]);
+        // Dormant live servers, and preview servers other than the selected one, do not constrain today's defaults.
+        const applicable = activeGuilds ?? (scope === "live" ? (await configGuilds(sql, bot, true)).map(choice => choice.id) : undefined);
+        const { rows } = await sql.query<{ overrides: ConfigOverrides }>("select overrides from bot_guild_config where bot = $1 and scope = $2 and ($3::text[] is null or guild = any($3::text[]))", [bot, scope, applicable ?? null]);
         tooLarge = rows.some(row => configValuesTooLarge(resolveConfigLayers(schema, overrides, row.overrides, false).values));
       }
       if (tooLarge) {
