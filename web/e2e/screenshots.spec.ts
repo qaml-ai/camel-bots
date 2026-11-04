@@ -191,7 +191,7 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole("menu")).toContainText("Signed in with Discord");
     await shot(page, "account-menu-no-email", width);
     await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
-    const settings = page.getByRole("region", { name: "Settings", exact: true });
+    const settings = page.getByRole("dialog", { name: "Settings", exact: true });
     const settingsNav = settings.getByRole("navigation", { name: "Settings", exact: true });
     if (mobile) {
       await expect(settings.getByRole("heading", { level: 1, name: "Settings", exact: true })).toBeVisible();

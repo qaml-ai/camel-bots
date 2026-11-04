@@ -23,7 +23,7 @@ test("dark only, with Discord's colours, even over a choice from the old UI", as
   await page.getByRole("button", { name: "Rowan: your account" }).click();
   await expect(page.getByRole("menuitem")).toHaveText(["Settings", "Sign out"]);
   await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toBeVisible();
   // Moving account controls to Settings must not bring back a theme or UI choice.
   await expect(page.getByRole("navigation", { name: "Settings", exact: true }).getByRole("link")).toHaveText([
     "My account", "Notifications", "Language", /^Get help in our Discord/, "Privacy", "Terms",

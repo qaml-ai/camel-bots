@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 test.use({ viewport: { width: 390, height: 844 } });
 
 const rail = (page: Page) => page.getByRole("navigation", { name: "camel-builder and your bots" });
-const settings = (page: Page) => page.getByRole("region", { name: "Settings", exact: true });
+const settings = (page: Page) => page.getByRole("dialog", { name: "Settings", exact: true });
 const list = (page: Page) => settings(page).getByRole("navigation", { name: "Settings", exact: true });
 // The shared section also has a screen-reader heading; the phone's visible title comes first, in its header.
 const title = (page: Page, name: string) => settings(page).getByRole("heading", { level: 1, name, exact: true }).first();

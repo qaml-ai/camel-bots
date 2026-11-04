@@ -1,8 +1,9 @@
-import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
+import { Link, linkOptions, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { ArrowLeft, Bell, ChevronRight, Coins, ExternalLink, Languages, LifeBuoy, LogOut, UserRound, X } from "lucide-react";
-import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Dialog as DialogPrimitive } from "radix-ui";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import type { Me } from "@/api";
-import { PaywallHost } from "@/components/discord/rail";
+import { Dialog, DialogOverlay, DialogPortal } from "@/components/ui/dialog";
 import { useSignOut } from "@/components/user-menu";
 import { localeNames, useI18n } from "@/i18n";
 import { CAMELAI_INVITE } from "@/lib/help";
@@ -14,6 +15,19 @@ import { AccountSection, LanguageSection, NotificationsSection } from "./section
 
 export const SETTINGS_SECTIONS = ["account", "credits", "notifications", "language"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
+/**
+ * Opens Settings at `section` (none: My account on a wide screen, the list on a phone) over the page they're on, for a
+ * Link or navigate: the root's `settings` search param says it's open (router.tsx), and the address shows
+ * /settings/<section> (route masking). The page under it keeps its place: no scroll to the top.
+ */
+export const settingsLink = (section: SettingsSection | undefined) =>
+  linkOptions({
+    to: ".",
+    search: (prev: Record<string, unknown>) => ({ ...prev, settings: section ?? ("" as const) }),
+    mask: { to: "/settings/{-$section}", params: { section } },
+    resetScroll: false,
+  });
 
 /** `value`: what a phone's list row shows before its chevron (the language, the credits held), as Discord mobile's do. */
 type Item = { section: SettingsSection; label: string; icon: ComponentType<{ className?: string }>; value?: string };
@@ -62,19 +76,21 @@ function useWide() {
 }
 
 /**
- * Settings (docs/discord-ui.md), full screen over the rail as Discord's User Settings are: the sections on the left and
- * the open one on the right, with Close (Escape) back to where they were. On a phone, /settings is the list and each
- * section is a screen of its own with a back arrow. `section`: none is My account on a wide screen.
+ * Settings (docs/discord-ui.md), over the page they were on. On a wide screen a large panel: the sections on the left
+ * and the open one on the right, with Close (Escape, or a click beside it) back to where they were. On a phone it's
+ * full screen: /settings is the list and each section is a screen of its own with a back arrow. `section`: none is My
+ * account on a wide screen.
  */
 export function SettingsPage({ me, section }: { me: Me; section: SettingsSection | undefined }) {
   const { t } = useI18n();
   const router = useRouter();
   const navigate = useNavigate();
   const isWide = useWide();
-  const layer = useRef<HTMLDivElement>(null);
   const groups = useGroups(me);
   const open = section === "credits" && !me.credits ? "account" : (section ?? (isWide ? "account" : undefined));
   const fromList = useRouterState({ select: (state) => state.location.state.fromList === true });
+  // What had the focus as it opened, where it goes back to. The account menu's item is gone by then: its button instead.
+  const [opener] = useState(() => document.activeElement);
 
   // Back to the page they opened it from, or camel-builder when they came straight here (a link in a DM).
   const close = () => {
@@ -82,73 +98,61 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
     if (index > 0) router.history.back();
     else void navigate({ to: "/" });
   };
-  const closeRef = useRef(close);
-  closeRef.current = close;
-
-  // Escape closes it, as in Discord, unless a dialog or menu over it took the key.
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const target = event.target as Node | null;
-      if (target !== document.body && !layer.current?.contains(target)) return;
-      closeRef.current();
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, []);
-
-  // Opened from the account menu, whose avatar went with the rail: the layer has the focus, so Tab starts in it.
-  useEffect(() => layer.current?.focus({ preventScroll: true }), []);
-
-  // The page under it doesn't scroll while it's open.
-  useEffect(() => {
-    const overflow = document.documentElement.style.overflow;
-    document.documentElement.style.overflow = "hidden";
-    return () => {
-      document.documentElement.style.overflow = overflow;
-    };
-  }, []);
 
   const title = open ? groups.flatMap((group) => group.items).find((item) => item.section === open)?.label : t("Settings");
 
+  // Radix's dialog: the page under it doesn't scroll, the focus stays in it, and Escape closes it unless a dialog or menu
+  // over it took the key.
   return (
-    <div
-      ref={layer}
-      role="region"
-      aria-label={t("Settings")}
-      tabIndex={-1}
-      className="fixed inset-0 z-30 flex outline-none animate-in bg-background duration-200 fade-in-0 zoom-in-[1.02] motion-reduce:animate-none"
-    >
-      {/* A wide screen: the sidebar, right-aligned in its half as Discord's is. */}
-      <aside className="flex flex-[1_0_248px] justify-end overflow-y-auto bg-card [scrollbar-width:thin] max-md:hidden">
-        <Sidebar groups={groups} open={open} />
-      </aside>
-      {/* A phone without a section: the list. */}
-      {!open ? (
-        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto md:hidden">
-          <PhoneHeader title={t("Settings")} back={t("Close settings")} onBack={close} />
-          <PhoneList groups={groups} />
-        </div>
-      ) : (
-        <div className="flex min-w-0 flex-[1_1_800px] items-start overflow-y-auto [scrollbar-gutter:stable] max-md:flex-col">
-          <PhoneHeader
-            title={title ?? ""}
-            back={t("Back to settings")}
-            onBack={() => (fromList ? router.history.back() : void navigate({ to: "/settings/{-$section}", params: { section: undefined }, replace: true }))}
-            className="md:hidden"
-          />
-          <main className="w-full max-w-[740px] min-w-0 flex-1 px-10 pt-[60px] pb-20 max-md:px-4 max-md:pt-4 max-md:pb-10">
-            <h1 className="mb-5 text-xl leading-6 font-semibold text-dc-strong max-md:hidden">{title}</h1>
-            <Section section={open} me={me} />
-          </main>
-          <div className="sticky top-0 flex-none pt-[60px] pr-[21px] pl-2 max-md:hidden">
-            <CloseButton onClose={close} />
-          </div>
-        </div>
-      )}
-      {/* The rail, which holds it elsewhere, is under this: Credits' Buy credits opens it here. */}
-      <PaywallHost />
-    </div>
+    <Dialog open onOpenChange={(next) => !next && close()}>
+      <DialogPortal>
+        <DialogOverlay className="bg-black/60 motion-reduce:animate-none max-md:hidden" />
+        <DialogPrimitive.Content
+          aria-label={t("Settings")}
+          aria-modal
+          // The panel takes the focus, so Tab starts in it.
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            (event.currentTarget as HTMLElement | null)?.focus();
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const menu = opener?.closest("[role=menu]");
+            ((menu ? document.getElementById(menu.getAttribute("aria-labelledby") ?? "") : opener) as HTMLElement | null)?.focus();
+          }}
+          className="fixed inset-0 z-50 flex overflow-hidden bg-background outline-none animate-in duration-200 fade-in-0 zoom-in-[1.02] motion-reduce:animate-none md:m-auto md:h-[min(860px,calc(100dvh-48px))] md:w-[min(1120px,calc(100vw-48px))] md:rounded-xl md:border md:border-input md:shadow-[0_24px_64px_rgb(0_0_0/0.7)] md:zoom-in-95"
+        >
+          {/* A wide screen: the sections down the left. */}
+          <aside className="w-[248px] flex-none overflow-y-auto bg-card [scrollbar-width:thin] max-md:hidden">
+            <Sidebar groups={groups} open={open} />
+          </aside>
+          {/* A phone without a section: the list. */}
+          {!open ? (
+            <div className="flex min-w-0 flex-1 flex-col overflow-y-auto md:hidden">
+              <PhoneHeader title={t("Settings")} back={t("Close settings")} onBack={close} />
+              <PhoneList groups={groups} />
+            </div>
+          ) : (
+            <div className="flex min-w-0 flex-1 items-start overflow-y-auto [scrollbar-gutter:stable] max-md:flex-col">
+              <PhoneHeader
+                title={title ?? ""}
+                back={t("Back to settings")}
+                onBack={() => (fromList ? router.history.back() : void navigate({ ...settingsLink(undefined), replace: true }))}
+                className="md:hidden"
+              />
+              <main className="w-full max-w-[740px] min-w-0 flex-1 px-10 pt-7 pb-20 max-md:px-4 max-md:pt-4 max-md:pb-10">
+                <h1 className="mb-5 text-xl leading-6 font-semibold text-dc-strong max-md:hidden">{title}</h1>
+                <Section section={open} me={me} />
+              </main>
+              {/* In the panel's corner, in a column of its own: the section never runs under it. */}
+              <div className="sticky top-0 ml-auto flex-none pt-7 pr-6 pl-2 max-md:hidden">
+                <CloseButton onClose={close} />
+              </div>
+            </div>
+          )}
+        </DialogPrimitive.Content>
+      </DialogPortal>
+    </Dialog>
   );
 }
 
@@ -195,15 +199,14 @@ function Sidebar({ groups, open }: { groups: { title: string; items: Item[] }[];
   const { t } = useI18n();
   const signOut = useSignOut();
   return (
-    <nav aria-label={t("Settings")} className="flex w-[248px] flex-col py-[60px] pr-1.5 pl-5">
+    <nav aria-label={t("Settings")} className="flex flex-col px-3 pt-7 pb-6">
       {groups.map((group) => (
         <div key={group.title} className="grid gap-0.5">
           <h2 className="px-2.5 pb-1.5 text-xs font-bold tracking-[0.02em] text-muted-foreground uppercase">{group.title}</h2>
           {group.items.map((item) => (
             <Link
               key={item.section}
-              to="/settings/{-$section}"
-              params={{ section: item.section }}
+              {...settingsLink(item.section)}
               replace
               aria-current={item.section === open ? "page" : undefined}
               className={itemClass(item.section === open)}
@@ -274,7 +277,7 @@ function PhoneList({ groups }: { groups: { title: string; items: Item[] }[] }) {
       {groups.map((group) => (
         <PhoneGroup key={group.title} title={group.title}>
           {group.items.map((item) => (
-            <Link key={item.section} to="/settings/{-$section}" params={{ section: item.section }} state={{ fromList: true }} className={phoneRow}>
+            <Link key={item.section} {...settingsLink(item.section)} state={{ fromList: true }} className={phoneRow}>
               <item.icon aria-hidden className="size-5 flex-none text-muted-foreground" />
               <span className="min-w-0 flex-1">{item.label}</span>
               {item.value ? <span className="flex-none text-[15px] font-normal text-muted-foreground">{item.value}</span> : null}

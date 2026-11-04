@@ -353,7 +353,7 @@ test("before the first bot there's no rail: /new has its own quiet Get help, whi
 
 test("My account's Add email opens Your email and updates the account and notification hint", async ({ page }) => {
   await page.goto("/settings/account?mock=seeded&fast&mockEmail=none");
-  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
   const sidebar = settings.getByRole("navigation", { name: "Settings", exact: true });
   await sidebar.getByRole("link", { name: "Notifications", exact: true }).click();
   await expect(settings.getByRole("switch", { name: "Tell me when a bot has a problem" })).toHaveAccessibleDescription("A DM from camelBot.");
@@ -380,7 +380,7 @@ test("My account's Add email opens Your email and updates the account and notifi
 test("My account's Change opens the Discord email, and Escape returns focus to Change", async ({ page }) => {
   // Discord's: Change, from the dialog.
   await page.goto("/settings/account?mock=seeded&fast&mockEmail=discord");
-  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
   const change = settings.getByRole("button", { name: "Change", exact: true });
   await expect(settings.getByRole("region", { name: "Your Discord account" })).toContainText("rowan@example.com");
   await change.click();
