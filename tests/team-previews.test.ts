@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { createNode } from "../src/app/index.ts";
 import { LocalTokenVault } from "../src/discord/vault.ts";
 import { bundleBot, V8Exec } from "../src/runtime/index.ts";
+import { EventSecrets } from "../src/runtime/secrets.ts";
 import { PreviewSchedules } from "../src/app/preview-schedules.ts";
 import { PreviewRuns, previewLayout, previewMessageChannel, previewSent } from "../src/app/preview-runs.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -219,7 +220,7 @@ test("only team owners and admins can use deployed secrets in previews, includin
     return result.body;
   };
   const usesKey = `await ctx.fetch(${JSON.stringify(secretApiUrl)}, { headers: { authorization: "Bearer " + ctx.secrets.ERLC_SERVER_KEY } }); await ctx.reply("sent");`;
-  const usesHostKey = `const server = await ctx.roblox.erlc(); await ctx.reply(server.server.name);`;
+  const usesHostKey = `const server = await ctx.roblox.erlc().server(); await ctx.reply(server.name);`;
   assert.equal((await trySource("bo", `await ctx.reply("a preview without keys");`)).outcome.ok, true);
   for (const body of [usesKey, usesHostKey]) {
     const denied = await trySource("bo", body);
@@ -237,4 +238,22 @@ test("only team owners and admins can use deployed secrets in previews, includin
   assert.equal(secretRequests.length, 2);
   assert.equal((await trySource("ana", usesKey)).outcome.ok, true);
   assert.equal(secretRequests.length, 3, "the team owner can still test with the deployed credentials");
+});
+
+test("a secret cached in one event still checks permission on each fetch and HMAC use", async () => {
+  let allowed = true;
+  let opened = 0;
+  const secrets = new EventSecrets({
+    names: async () => ["API_KEY"],
+    values: async () => { opened++; return { API_KEY: "test-value" }; },
+    authorize: async () => { if (!allowed) throw new Error("preview secret permission changed"); },
+  });
+  const { API_KEY } = await secrets.load();
+  assert.equal((await secrets.fill({ url: "https://api.example", headers: { authorization: API_KEY! } })).headers?.authorization, "test-value");
+  assert.equal(await secrets.key(API_KEY!), "test-value");
+  assert.equal(opened, 1, "both uses share the event's opened value");
+  allowed = false;
+  await assert.rejects(secrets.fill({ url: "https://api.example", headers: { authorization: API_KEY! } }), /permission changed/);
+  await assert.rejects(secrets.key(API_KEY!), /permission changed/);
+  assert.deepEqual(await secrets.fill({ url: "https://public.example" }), { url: "https://public.example" }, "ordinary requests need no secret permission");
 });
