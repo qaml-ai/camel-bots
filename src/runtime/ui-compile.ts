@@ -130,7 +130,7 @@ export async function compileBotUi(sources: Record<string, string>, manifest: Bo
     if (!roots.some(root => found.startsWith(root + sep))) throw new Error("The UI cannot import that platform file");
     return found;
   };
-  const entries = new Map([...styles.map((path, index) => [`style:${index}`, path] as const), ...scripts.map((path, index) => [`script:${index}`, path] as const)]);
+  const entries = new Map<string, string>([...styles.map((path, index) => [`style:${index}`, path] as const), ...scripts.map((path, index) => [`script:${index}`, path] as const)]);
   const resolveOwn = (path: string) => ["", ".ts", ".tsx", ".js", ".jsx", ".mts", ".mjs", ".json", "/index.ts", "/index.tsx", "/index.js"].map(extension => path + extension).find(candidate => Object.hasOwn(browserSources, candidate));
   const plugin: Plugin = { name: "camel-ui-files", setup(builder) {
     builder.onResolve({ filter: /.*/ }, args => {

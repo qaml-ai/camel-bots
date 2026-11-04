@@ -185,7 +185,7 @@ export class BotUi {
       async (method, args) => (await this.call(person, bot, descriptor.id, { id: randomUUID(), method, args }, "builder", controller.signal)).result, { signal: controller.signal });
       const passed = result.assertions.every(assertion => assertion.passed) && !result.rpcErrors.length && !result.console.some(line => line.type === "error");
       recorded = true;
-      await this.deps.runs.finish(bot, run, { ok: passed, ...(!passed ? { reason: "code", error: "Custom page assertions or calls failed" } : {}), wallMs: 0,
+      await this.deps.runs.finish(bot, run, { ok: passed, ...(!passed ? { reason: "code", error: "The custom page reported an assertion, RPC, or console error" } : {}), wallMs: 0,
         logs: result.console.map(line => ({ level: line.type === "error" ? "error" as const : "info" as const, message: line.text, at: Date.now() })) }, []);
       return { ...result, run };
     } catch (error) {
