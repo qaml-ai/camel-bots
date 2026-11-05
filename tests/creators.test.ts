@@ -25,6 +25,7 @@ import { microOfCredits } from "../src/app/credit-skus.ts";
 import { Builder, creditsNote, userAgentKey } from "../src/api/builder.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest } from "./discord/fakes.ts";
+import { DiscordRest } from "../src/discord/rest.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const { pool } = await testDatabase(), db = pool();
@@ -405,7 +406,7 @@ test("ending and ended notices claim before send, honour opt-out and follow each
   assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.ending(new Date(START.getTime() + CREATORS.weekDays * DAY), "https://bots.example/creators"));
   assert.equal(f.messages.filter(m => m.text.includes("end on")).length, 1);
   f.time(new Date(START.getTime() + CREATORS.weekDays * DAY)); await f.service.round(); await f.service.round();
-  assert.equal(f.messages.filter(m => m.text.includes("ended today")).length, 1);
+  assert.equal(f.messages.filter(m => m.text.includes("Creator role ended")).length, 1);
   await f.service.addVideo(f.user, "https://youtu.be/week-two");
   f.time(new Date(START.getTime() + (2 * CREATORS.weekDays - 2) * DAY)); await f.service.round(); await f.service.round();
   assert.equal(f.messages.filter(m => m.text.includes("end on")).length, 2);
@@ -414,7 +415,7 @@ test("ending and ended notices claim before send, honour opt-out and follow each
   await f.service.addVideo(f.user, "https://youtu.be/week-three");
   f.time(new Date(START.getTime() + (3 * CREATORS.weekDays - 2) * DAY)); await f.service.round();
   await db.query("update users set notify_referrals=true where id=$1", [f.user]); await f.service.round();
-  assert.equal(f.messages.filter(m => m.text.includes("ended today")).length, 1);
+  assert.equal(f.messages.filter(m => m.text.includes("Creator role ended")).length, 1);
   assert.equal(f.messages.filter(m => m.text.includes("end on")).length, 2);
   let attempts = 0;
   f.service.options.notices!.dm = async () => { attempts++; throw new Error("DM closed"); };
@@ -1067,4 +1068,112 @@ test("apply schema accepts profiles or a legacy URL and bounds rows before dedup
   assert.equal((await api.call("/api/creators/apply", { ...base, profiles: Array(11).fill(profile) })).status, 400);
   assert.equal((await api.call("/api/creators/apply", { ...base, profiles: [{ platform: "unknown", handle: "sky" }] })).status, 400);
   assert.equal((await api.call("/api/creators/apply", { ...base, profiles: [{ platform: "tiktok", handle: "s".repeat(301) }] })).status, 400);
+});
+
+const GUILD = "1223823540038668450", ROLE = "1300000000000000001";
+/** The camelAI Discord as far as the Creator role goes: its roles, and each member's roles (absent: not in it). */
+async function roleServer(t: { after: (fn: () => Promise<void>) => void }, members: Map<string, string[]>, roles = [{ id: "5", name: "Mods" }, { id: ROLE, name: "creator" }]) {
+  const discord = await new FakeRest().start(); t.after(() => discord.stop());
+  const refuse = new Set<string>();
+  discord.handler = req => {
+    if (req.method === "GET" && req.path === `/guilds/${GUILD}/roles`) return { body: roles };
+    const match = /^\/guilds\/(\d+)\/members\/(\d+)(?:\/roles\/(\d+))?$/.exec(req.path);
+    if (!match || match[1] !== GUILD) throw new Error(`Unexpected Discord request: ${req.method} ${req.path}`);
+    if (refuse.has(req.method)) return { status: 403, body: { code: 50013, message: "Missing Permissions" } };
+    const [, , user, role] = match, has = members.get(user);
+    if (!has) return { status: 404, body: { code: 10007, message: "Unknown Member" } };
+    if (req.method === "GET") return { body: { roles: [...has] } };
+    if (req.method === "PUT") { if (!has.includes(role)) has.push(role); return { status: 204 }; }
+    if (req.method === "DELETE") { members.set(user, has.filter(id => id !== role)); return { status: 204 }; }
+    throw new Error(`Unexpected Discord request: ${req.method} ${req.path}`);
+  };
+  return { discord, refuse, role: { rest: new DiscordRest({ token: "t", baseUrl: discord.url, maxRetries: 0 }), guild: GUILD, name: "Creator" } };
+}
+
+test("the Creator role follows the limits: on at approval, off at the minute check after the date, back with a new video", async t => {
+  const members = new Map<string, string[]>(), server = await roleServer(t, members);
+  const f = await fixture({ role: server.role });
+  members.set(f.user, ["5"]);
+  await f.approve();
+  assert.deepEqual(members.get(f.user), ["5", ROLE]);
+  assert.equal((await creatorRow(f.user)).discord_role, "on");
+  assert.equal(f.messages.at(-1)!.text, CREATOR_COPY.approved((await creatorRow(f.user)).active_until, "SKY", "https://bots.example/creators"));
+  assert.match(f.messages.at(-1)!.text, /discord\.gg\//);
+  await f.service.expire();
+  assert.deepEqual(members.get(f.user), ["5", ROLE], "nothing ends before the date");
+  // A minute past the date, the minute check (no round) takes the limits and the role, and sends the ended DM.
+  f.time(new Date((await creatorRow(f.user)).active_until.getTime() + 60_000));
+  await f.service.expire();
+  const ended = await creatorRow(f.user);
+  assert.equal(ended.limits_on, false); assert.equal(ended.discord_role, null);
+  assert.deepEqual(members.get(f.user), ["5"]);
+  assert.equal(f.messages.at(-1)!.text, CREATOR_COPY.ended("SKY", "https://bots.example/creators"));
+  const [requests, messages] = [server.discord.requests.length, f.messages.length];
+  await f.service.expire(); await f.service.round();
+  assert.equal(server.discord.requests.length, requests, "nothing left to take"); assert.equal(f.messages.length, messages, "one ended DM");
+  // A new video gives both back at once.
+  await f.service.addVideo(f.user, "https://youtu.be/back");
+  assert.deepEqual(members.get(f.user), ["5", ROLE]); assert.equal((await creatorRow(f.user)).limits_on, true);
+});
+
+test("the Creator role reaches people who join later or lose it, and goes at once on removal", async t => {
+  const members = new Map<string, string[]>(), server = await roleServer(t, members);
+  const f = await fixture({ role: server.role });
+  await f.approve();
+  assert.equal((await creatorRow(f.user)).discord_role, "not_in_server");
+  members.set(f.user, []);
+  await f.service.round();
+  assert.deepEqual(members.get(f.user), [ROLE]); assert.equal((await creatorRow(f.user)).discord_role, "on");
+  members.set(f.user, []);
+  await f.service.round();
+  assert.deepEqual(members.get(f.user), [ROLE], "the round gives back a role taken by hand or lost by leaving");
+  await f.service.remove(f.user, { author: "Miguel" });
+  assert.deepEqual(members.get(f.user), []); assert.equal((await creatorRow(f.user)).discord_role, null);
+});
+
+test("a refused role removal stays on and is tried again the next minute", async t => {
+  const members = new Map<string, string[]>(), server = await roleServer(t, members);
+  const logs: string[] = [];
+  t.mock.method(console, "error", (line: string) => { logs.push(String(line)); });
+  const f = await fixture({ role: server.role });
+  members.set(f.user, []);
+  await f.approve();
+  server.refuse.add("DELETE");
+  f.time(new Date((await creatorRow(f.user)).active_until.getTime() + 1));
+  await f.service.expire();
+  assert.equal((await creatorRow(f.user)).discord_role, "on"); assert.deepEqual(members.get(f.user), [ROLE]);
+  assert.equal((await creatorRow(f.user)).limits_on, false, "the limits end whatever Discord says");
+  assert.ok(logs.some(line => line.includes("creator_role_failed")));
+  server.refuse.clear();
+  await f.service.expire();
+  assert.equal((await creatorRow(f.user)).discord_role, null); assert.deepEqual(members.get(f.user), []);
+});
+
+test("without a Creator role in the server, limits still run and nothing is given", async t => {
+  const members = new Map<string, string[]>(), server = await roleServer(t, members, [{ id: "5", name: "Mods" }]);
+  const logs: string[] = [];
+  t.mock.method(console, "error", (line: string) => { logs.push(String(line)); });
+  const f = await fixture({ role: server.role });
+  members.set(f.user, []);
+  await f.approve();
+  const row = await creatorRow(f.user);
+  assert.equal(row.limits_on, true); assert.equal(row.discord_role, null); assert.deepEqual(members.get(f.user), []);
+  assert.ok(logs.some(line => line.includes("creator_role_missing")));
+});
+
+test("the round waits for a minute check in progress, and a minute check during a round is skipped", async () => {
+  const f = await fixture();
+  const calls: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const expire = f.service.expire.bind(f.service), round = f.service.round.bind(f.service);
+  f.service.expire = async () => { calls.push("expire"); await gate; await expire(); calls.push("expired"); };
+  f.service.round = async () => { calls.push("round"); await round(); };
+  const expiring = f.service.runExpiry(), running = f.service.run();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(calls, ["expire"]);
+  release(); await Promise.all([expiring, running]);
+  assert.deepEqual(calls, ["expire", "expired", "round"]);
+  const during = f.service.run(); assert.equal(f.service.runExpiry(), during); await during;
+  assert.equal(calls.filter(call => call === "expire").length, 1);
 });

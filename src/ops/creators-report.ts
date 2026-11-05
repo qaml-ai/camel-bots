@@ -33,6 +33,7 @@ export async function creatorsReport(db: Db, team: string[], now = new Date()) {
   const accounts = rows.filter(r => r.status === "approved" || r.status === "removed");
   const creators = accounts.map(r => ({ id: r.user_id as string, name: r.name as string, status: (r.status === "approved" && r.active_until <= now ? "ended" : r.status) as string, code: r.code as string,
     approved_at: r.status === "approved" ? iso(r.decided_at) : null, active_until: iso(r.active_until), limits_on: r.limits_on as boolean,
+    discord_role: (r.discord_role ?? "off") as "on" | "not_in_server" | "off",
     views: r.views as number, signups: r.signups as number, messaged: r.messaged as number, makers: r.makers as number,
     profiles: r.profiles as Array<Pick<CreatorProfile, "platform" | "handle" | "url">>,
     videos: r.videos as number, last_video_at: iso(r.last_video_at),
