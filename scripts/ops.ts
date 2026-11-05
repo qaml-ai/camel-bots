@@ -26,7 +26,7 @@
 //   scripts/ops.ts reward unblock <user>                      resume earning and paying (a write)
 //   scripts/ops.ts referrals [--days 30] [--user <id|name>]   referral grants, budget and review flags
 //   scripts/ops.ts creators                                creator applications, growth and AI cost
-//   scripts/ops.ts creator approve|decline|extend|remove|reject-video  operator decisions (writes)
+//   scripts/ops.ts creator approve|decline|extend|remove|approve-video|reject-video  operator decisions (--note TEXT on application and video decisions) (writes)
 //   scripts/ops.ts reward code new <CODE> [--credits 50] [--uses 1000] [--days 14] [--note ...]
 //   scripts/ops.ts reward code list                         uses, expiry and disabled codes
 //   scripts/ops.ts reward code disable <CODE>                stop redemptions (a write)
@@ -87,7 +87,7 @@ const fromDraft = flag("draft") !== undefined;
 const apply = flag("apply") !== undefined;
 const days = flag("days");
 const user = flag("user");
-const creatorCode = flag("code"), creatorReason = flag("reason");
+const creatorCode = flag("code"), creatorReason = reason;
 const codeCredits = flag("credits"), codeUses = flag("uses"), codeNote = flag("note");
 const attempts = flag("attempts") !== undefined;
 const show = flag("show");
@@ -293,17 +293,19 @@ const commands: Record<string, () => Promise<void> | void> = {
     const result = await get("creators");
     if (asJson) return void console.log(JSON.stringify(result, null, 2));
     const compact = compactCreatorsReport(result);
-    kv(compact.summary); table("pending creator applications", compact.pending); table("creators", compact.creators); table("recent creator videos", compact.recent_videos);
+    kv(compact.summary); table("pending creator applications", compact.pending); table("declined creator applications", compact.declined);
+    table("waiting creator videos", compact.waiting_videos); table("creators", compact.creators); table("recent creator videos", compact.recent_videos);
   },
   async creator() {
     const [action, user, ...extra] = rest;
-    if (!["approve", "decline", "remove", "extend", "reject-video"].includes(action) || !user
-      || (action === "extend" || action === "reject-video" ? extra.length !== 1 : action !== "remove" && extra.length > 0))
-      die("usage: scripts/ops.ts creator approve <user> [--code CODE] | decline <user> [--reason not_about_camelbot|not_found|other] | extend <user> <days> | remove <user> [reason...] | reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other]");
-    const result = await get("creators", { method: "POST", body: { action: action === "reject-video" ? "reject_video" : action, user, author: author(),
+    if (!["approve", "decline", "remove", "extend", "approve-video", "reject-video"].includes(action) || !user
+      || (action === "extend" || action === "approve-video" || action === "reject-video" ? extra.length !== 1 : action !== "remove" && extra.length > 0))
+      die("usage: scripts/ops.ts creator approve <user> [--code CODE] [--note TEXT] | decline <user> [--reason not_about_camelbot|not_found|other] [--note TEXT] | extend <user> <days> | remove <user> [reason...] | approve-video <user> <videoId> [--note TEXT] | reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other] [--note TEXT]");
+    const result = await get("creators", { method: "POST", body: { action: action.replace("-", "_"), user, author: author(),
       ...(creatorCode !== undefined ? { code: creatorCode } : {}),
       ...(action === "extend" ? { days: Number(extra[0]) } : {}),
-      ...(action === "reject-video" ? { video: extra[0] } : {}),
+      ...(action === "reject-video" || action === "approve-video" ? { video: extra[0] } : {}),
+      ...(codeNote !== undefined ? { note: codeNote } : {}),
       ...(action === "remove" ? { reason: extra.join(" ") } : creatorReason !== undefined ? { reason: creatorReason } : {}) } });
     return asJson ? console.log(JSON.stringify(result, null, 2)) : kv(result);
   },

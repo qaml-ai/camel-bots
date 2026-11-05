@@ -1,5 +1,5 @@
-import { expect, test, vi } from "vitest";
-import { CREATOR_STATUSES, CREATOR_DAILY_CREDITS } from "@shared/creators";
+import { afterEach, expect, test, vi } from "vitest";
+import { CREATORS, CREATOR_STATUSES, CREATOR_DAILY_CREDITS, CREATOR_NOTE_MAX, discordProfileUrl } from "@shared/creators";
 import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import { CREATOR_ANNOUNCEMENT } from "@shared/announcements";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "../types";
@@ -8,6 +8,8 @@ import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVi
 import { mockMeResponse } from "./help";
 import { mockRedeemCode } from "./rewards";
 import { mockReferralInvite } from "./referrals";
+
+afterEach(() => vi.useRealTimers());
 
 test("all creator states parse; locked is absent on Me and approved has the shared allowance and fixture stats", () => {
   const state = seedState("seeded");
@@ -81,40 +83,198 @@ test("ops decisions update the target and report without changing the signed-in 
   }
 });
 
-test("videos renew ended limits without stacking, refuse duplicates and retain only ten newest in status", () => {
+test("videos wait for approval before renewing ended limits, refuse duplicates and retain only ten newest in status", () => {
   vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-02T12:00:00Z"));
   try {
     const state = seedState("seeded"); state.creatorStatus = "ended";
     expect(mockCreatorMe(state).videos.some(v => v.rejected)).toBe(true);
+    const activeUntil = mockCreatorMe(state).activeUntil;
     const input = { url: "https://youtu.be/new" };
     const first = mockAddCreatorVideo(state, input);
-    expect(first.status).toBe("approved"); expect(first.activeUntil).toBe("2026-11-09T12:00:00.000Z");
-    expect(mockAddCreatorVideo(state, { url: "https://youtu.be/second" }).activeUntil).toBe(first.activeUntil);
+    expect(first.status).toBe("ended"); expect(first.activeUntil).toBe(activeUntil);
+    expect(first.videos[0]).toMatchObject({ state: "waiting", rejected: false, note: null });
+    expect(() => mockAddCreatorVideo(state, { url: "https://youtu.be/second" })).toThrow(expect.objectContaining({
+      status: 409, code: "video_waiting", message: "Your last video is still waiting for us. You can add the next one once we've watched it.",
+    }));
+    const approved = mockOpsCreator(state, "self", { action: "approve_video", video: first.videos[0].id, note: " Thanks!\r\n\r\n\r\nA clear walkthrough. " });
+    expect(creatorMeSchema.parse(approved)).toMatchObject({ status: "approved", activeUntil: "2026-11-09T12:00:00.000Z" });
+    expect(approved.videos[0]).toMatchObject({ state: "approved", note: "Thanks!\n\nA clear walkthrough." });
     expect(() => mockAddCreatorVideo(state, { url: "http://www.youtube.com/watch/?v=new&tracking=x" })).toThrow(expect.objectContaining({ code: "video_used" }));
     expect(() => mockAddCreatorVideo(state, { url: "https://youtu.be/sky-rejected" })).toThrow(expect.objectContaining({ code: "video_used" }));
     expect(() => mockAddCreatorVideo(state, { url: "bad" })).toThrow(expect.objectContaining({ code: "bad_video_url" }));
-    for (let i = 0; i < 10; i++) mockAddCreatorVideo(state, { url: `https://example.org/${i}` });
+    for (let i = 0; i < 10; i++) {
+      const next = mockAddCreatorVideo(state, { url: `https://example.org/${i}` });
+      expect(next.activeUntil).toBe(approved.activeUntil);
+      expect(mockOpsCreator(state, "self", { action: "approve_video", video: next.videos[0].id }).activeUntil).toBe(approved.activeUntil);
+    }
     expect(mockCreatorMe(state).videos).toHaveLength(10);
     expect(() => mockAddCreatorVideo(state, input)).toThrow(expect.objectContaining({ code: "video_used" }));
     vi.setSystemTime(new Date("2026-11-12T12:00:00Z"));
     expect(mockCreatorMe(state).status).toBe("ended");
-    expect(mockAddCreatorVideo(state, { url: "https://youtu.be/return" }).activeUntil).toBe("2026-11-19T12:00:00.000Z");
+    const returning = mockAddCreatorVideo(state, { url: "https://youtu.be/return" });
+    expect(returning.status).toBe("ended"); expect(returning.activeUntil).toBe(approved.activeUntil);
+    expect(mockOpsCreator(state, "self", { action: "approve_video", video: returning.videos[0].id }).activeUntil).toBe("2026-11-19T12:00:00.000Z");
   } finally { vi.useRealTimers(); }
 });
 
 test("ops rejection updates video counts and expiry and forbids repeats or another creator's video", () => {
   const state = seedState("seeded"); state.creatorStatus = "offer";
-  const approved = mockOpsCreator(state, "creator-pending", { action: "approve" });
+  const approved = mockOpsCreator(state, "creator-pending", { action: "approve", note: " Welcome to the program! " });
   expect(approved.videos).toHaveLength(1);
+  expect(approved.videos[0]).toMatchObject({ state: "approved", note: "Welcome to the program!" });
   expect(() => mockOpsCreator(state, "creator-ended", { action: "reject_video", video: approved.videos[0].id })).toThrow(expect.objectContaining({ code: "creator_state" }));
-  const rejected = mockOpsCreator(state, "creator-pending", { action: "reject_video", video: approved.videos[0].id, reason: "not_new" });
-  expect(rejected.status).toBe("ended"); expect(rejected.videos[0]).toMatchObject({ rejected: true, reason: "not_new" });
+  const rejected = mockOpsCreator(state, "creator-pending", { action: "reject_video", video: approved.videos[0].id, reason: "not_new", note: " Please add a new video. " });
+  expect(rejected.status).toBe("ended"); expect(rejected.videos[0]).toMatchObject({ state: "rejected", rejected: true, reason: "not_new", note: "Please add a new video." });
   expect(state.opsCreators?.creators.find(c => c.id === "creator-pending")).toMatchObject({ videos: 0, last_video_at: null });
-  expect(state.opsCreators?.recent_videos[0].rejected).toBe(true);
+  expect(state.opsCreators?.recent_videos[0]).toMatchObject({ state: "rejected", reason: "not_new", note: "Please add a new video.", decided_by: "Mock team" });
   expect(opsCreatorsSchema.parse(state.opsCreators).summary.ended).toBe(2);
   expect(() => mockOpsCreator(state, "creator-pending", { action: "reject_video", video: approved.videos[0].id })).toThrow(expect.objectContaining({ code: "creator_state" }));
   expect(() => mockApplyCreator(state, { socialUrl: "https://example.org/profile", videoUrl: "https://youtu.be/camelbot", code: "NEW", disclosure: true })).toThrow(expect.objectContaining({ code: "video_used" }));
   expect(() => mockOpsCreator(state, "creator-pending", { action: "reject_video", video: "9999" })).toThrow(expect.objectContaining({ code: "not_found" }));
+});
+
+test("ops fixtures include ordered waiting videos, approved comparisons, held limits and Discord people", () => {
+  const report = opsCreatorsSchema.parse(mockOpsCreators());
+  expect(report.summary).toMatchObject({ pending: 1, videos_waiting: 2, declined: 1, active: 2, ended: 1, removed: 0 });
+  expect(report.waiting_videos.map(v => v.added_at)).toEqual(report.waiting_videos.map(v => v.added_at).sort());
+  const sky = report.waiting_videos.find(v => v.creator === "creator-sky")!;
+  expect(sky).toMatchObject({ held: false, username: "sky", discord_url: null });
+  expect(sky.previous.map(v => v.id)).toEqual(["4", "1"]);
+  for (const previous of sky.previous) expect(report.recent_videos.find(v => v.id === previous.id)?.state).toBe("approved");
+  const held = report.creators.find(c => c.held)!;
+  expect(held).toMatchObject({ status: "approved", waiting: true, limits_on: true });
+  expect(Date.parse(held.active_until!)).toBeLessThan(Date.now());
+  expect(held.username).toBeTruthy(); expect(held.discord_url).toBe(discordProfileUrl(held.id));
+  expect(report.waiting_videos.find(v => v.creator === held.id)).toMatchObject({ held: true, discord_url: held.discord_url });
+  expect(report.declined[0]).toMatchObject({ reason: "not_about_camelbot", decided_by: "Mock team" });
+  expect(report.declined[0].note).toBeTruthy(); expect(report.declined[0].discord_url).toBeTruthy();
+  for (const state of ["approved", "rejected"] as const) {
+    expect(report.recent_videos.find(v => v.state === state && v.note)).toMatchObject({ decided_by: "Mock team" });
+  }
+  const state = seedState("seeded"); state.creatorStatus = "approved";
+  expect(mockCreatorMe(state).videos.find(v => v.state === "approved" && v.note)).toBeDefined();
+  expect(mockCreatorMe(state).videos.find(v => v.state === "rejected" && v.note)).toBeDefined();
+});
+
+test("a video submitted before expiry holds signed-in limits until the team decides", () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-02T12:00:00Z"));
+  const state = seedState("seeded"); state.creatorStatus = "approved";
+  const activeUntil = mockCreatorMe(state).activeUntil;
+  const waiting = mockAddCreatorVideo(state, { url: "https://youtu.be/hold" });
+  expect(waiting.activeUntil).toBe(activeUntil);
+  vi.setSystemTime(new Date("2026-11-08T12:00:00Z"));
+  expect(mockCreatorMe(state)).toMatchObject({ status: "approved", activeUntil });
+  const atDeadline = structuredClone(state);
+  atDeadline.creatorVideos!.find(v => v.id === waiting.videos[0].id)!.addedAt = activeUntil!;
+  expect(mockCreatorMe(atDeadline).status).toBe("ended");
+  expect(() => mockAddCreatorVideo(state, { url: "https://youtu.be/too-soon" })).toThrow(expect.objectContaining({ code: "video_waiting" }));
+  const rejected = mockOpsCreator(state, "self", { action: "reject_video", video: waiting.videos[0].id, reason: "not_found", note: " Make the video public and try again. " });
+  expect(rejected).toMatchObject({ status: "ended", activeUntil });
+  expect(rejected.videos[0]).toMatchObject({ state: "rejected", reason: "not_found", note: "Make the video public and try again." });
+  expect(state.opsCreators?.creators.find(c => c.id === "self")).toMatchObject({ status: "ended", held: false, waiting: false });
+  expect(mockAddCreatorVideo(state, { url: "https://youtu.be/try-again" })).toMatchObject({ status: "ended", activeUntil });
+});
+
+test("ops approvals release the hold, record the decision, and require the creator's waiting video", () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-02T12:00:00Z"));
+  const state = seedState("seeded"); state.creatorStatus = "offer"; state.opsCreators = mockOpsCreators();
+  const held = state.opsCreators.waiting_videos.find(v => v.held)!;
+  expect(() => mockOpsCreator(state, "creator-sky", { action: "approve_video", video: held.id })).toThrow(expect.objectContaining({ code: "creator_state" }));
+  expect(() => mockOpsCreator(state, held.creator, { action: "approve_video", video: "missing" })).toThrow(expect.objectContaining({ code: "not_found" }));
+  for (const video of ["4", "3"]) {
+    expect(() => mockOpsCreator(state, "creator-sky", { action: "approve_video", video })).toThrow(expect.objectContaining({ code: "creator_state" }));
+  }
+  const approved = mockOpsCreator(state, held.creator, { action: "approve_video", video: held.id, note: " Thanks for waiting! " });
+  expect(approved).toMatchObject({ status: "approved", activeUntil: "2026-11-09T12:00:00.000Z" });
+  const report = opsCreatorsSchema.parse(state.opsCreators);
+  expect(report.creators.find(c => c.id === held.creator)).toMatchObject({ held: false, waiting: false, videos: 2, limits_on: true });
+  expect(report.recent_videos.find(v => v.id === held.id)).toMatchObject({ state: "approved", reason: null, note: "Thanks for waiting!", decided_at: "2026-11-02T12:00:00.000Z", decided_by: "Mock team" });
+  expect(report.waiting_videos.map(v => v.id)).not.toContain(held.id);
+  expect(report.summary.videos_waiting).toBe(1);
+  expect(() => mockOpsCreator(state, held.creator, { action: "approve_video", video: held.id })).toThrow(expect.objectContaining({ code: "creator_state" }));
+  mockOpsCreator(state, "creator-sky", { action: "remove" });
+  expect(() => mockOpsCreator(state, "creator-sky", { action: "approve_video", video: "7" })).toThrow(expect.objectContaining({ code: "creator_state" }));
+  expect(state.opsCreators.summary.videos_waiting).toBe(0);
+});
+
+test("approval preserves a longer extension and waiting rejection never shortens it", () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-02T12:00:00Z"));
+  const state = seedState("seeded"); state.creatorStatus = "approved";
+  state.creator = { ...mockCreatorMe(state), activeUntil: "2026-12-01T12:00:00.000Z" };
+  const waiting = mockAddCreatorVideo(state, { url: "https://youtu.be/extended" });
+  expect(mockOpsCreator(state, "self", { action: "approve_video", video: waiting.videos[0].id }).activeUntil).toBe("2026-12-01T12:00:00.000Z");
+  const second = mockAddCreatorVideo(state, { url: "https://youtu.be/extended-rejected" });
+  expect(mockOpsCreator(state, "self", { action: "reject_video", video: second.videos[0].id }).activeUntil).toBe("2026-12-01T12:00:00.000Z");
+  expect(state.opsCreators?.creators.find(c => c.id === "self")).toMatchObject({ status: "approved", waiting: false, videos: 3 });
+});
+
+test("rejecting approved videos uses the remaining approval time and excludes newer waiting videos", () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-02T12:00:00Z"));
+  const state = seedState("seeded"); state.creatorStatus = "ended";
+  const first = mockAddCreatorVideo(state, { url: "https://youtu.be/first-approved" }).videos[0];
+  vi.setSystemTime(new Date("2026-11-04T12:00:00Z"));
+  const firstApproval = mockOpsCreator(state, "self", { action: "approve_video", video: first.id });
+  expect(firstApproval.activeUntil).toBe("2026-11-11T12:00:00.000Z");
+  const second = mockAddCreatorVideo(state, { url: "https://youtu.be/second-approved" }).videos[0];
+  vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
+  mockOpsCreator(state, "self", { action: "approve_video", video: second.id });
+  vi.setSystemTime(new Date("2026-11-10T12:00:00Z"));
+  const waiting = mockAddCreatorVideo(state, { url: "https://youtu.be/still-waiting" }).videos[0];
+  const rejected = mockOpsCreator(state, "self", { action: "reject_video", video: second.id, reason: "not_about_camelbot" });
+  expect(rejected.activeUntil).toBe(firstApproval.activeUntil);
+  expect(state.opsCreators?.waiting_videos.find(v => v.id === waiting.id)?.previous.map(v => v.id)).toEqual([first.id, "103", "101"]);
+  vi.setSystemTime(new Date("2026-11-12T12:00:00Z"));
+  expect(mockCreatorMe(state).status).toBe("approved");
+  mockOpsCreator(state, "creator-ended", { action: "extend", days: CREATORS.weekDays });
+  expect(state.opsCreators?.creators.find(c => c.id === "self")).toMatchObject({ status: "approved", held: true, waiting: true });
+  const olderRejected = mockOpsCreator(state, "self", { action: "reject_video", video: first.id });
+  expect(olderRejected).toMatchObject({ status: "ended", activeUntil: "2026-11-01T12:00:00.000Z" });
+  expect(state.opsCreators?.waiting_videos.find(v => v.id === waiting.id)).toMatchObject({ held: false });
+});
+
+test("waiting videos remain reviewable after they age out of recent videos", () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-02T12:00:00Z"));
+  const state = seedState("seeded"); state.creatorStatus = "offer"; state.opsCreators = mockOpsCreators();
+  const waiting = state.opsCreators.waiting_videos.find(v => v.held)!;
+  waiting.added_at = "2026-10-01T12:00:00.000Z";
+  waiting.previous[0].added_at = "2026-09-25T12:00:00.000Z";
+  const oldIds = [waiting.id, ...waiting.previous.map(v => v.id)];
+  state.opsCreators.recent_videos = state.opsCreators.recent_videos.filter(v => !oldIds.includes(v.id));
+  const approved = mockOpsCreator(state, waiting.creator, { action: "approve_video", video: waiting.id });
+  expect(approved.videos.find(v => v.id === waiting.id)).toMatchObject({ state: "approved" });
+  expect(approved.activeUntil).toBe("2026-11-09T12:00:00.000Z");
+  expect(state.opsCreators.summary.videos_waiting).toBe(1);
+});
+
+test("application notes are normalized, kept in declined decisions, and cleared on approval or reapplication", () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-02T12:00:00Z"));
+  const state = seedState("seeded"); state.creatorStatus = "offer";
+  const declined = mockOpsCreator(state, "creator-pending", { action: "decline", reason: "not_found", note: " Please make it public.\r\n\r\n\r\nThen apply again. " });
+  expect(declined).toMatchObject({ status: "declined", declineReason: "not_found", declineNote: "Please make it public.\n\nThen apply again." });
+  const report = opsCreatorsSchema.parse(state.opsCreators);
+  expect(report.summary).toMatchObject({ pending: 0, declined: 2 });
+  expect(report.declined[0]).toMatchObject({ id: "creator-pending", username: "mira", discord_url: null, reason: "not_found", note: declined.declineNote,
+    decided_at: "2026-11-02T12:00:00.000Z", decided_by: "Mock team" });
+  expect(mockOpsCreator(state, "creator-pending", { action: "approve", note: " \r\n " })).toMatchObject({ status: "approved", declineReason: null, declineNote: null, videos: [expect.objectContaining({ state: "approved", note: null })] });
+  expect(state.opsCreators?.declined.map(c => c.id)).not.toContain("creator-pending");
+  expect(state.opsCreators?.summary.declined).toBe(1);
+  state.creator = declined; state.creatorStatus = "declined";
+  expect(mockApplyCreator(state, { profiles: [{ platform: "youtube", handle: "new-rowan" }], videoUrl: "https://youtu.be/new-application", code: "ROWAN", disclosure: true }))
+    .toMatchObject({ status: "pending", declineReason: null, declineNote: null });
+});
+
+test.each(["approve", "decline", "approve_video", "reject_video"] as const)("%s refuses long notes before recording a decision", action => {
+  const state = seedState("seeded"); state.creatorStatus = "offer"; state.opsCreators = mockOpsCreators();
+  const user = action.endsWith("_video") ? "creator-sky" : "creator-pending";
+  const before = structuredClone(state.opsCreators);
+  expect(() => mockOpsCreator(state, user, { action, video: "7", note: "x".repeat(CREATOR_NOTE_MAX + 1) }))
+    .toThrow(expect.objectContaining({ status: 400, code: "bad_note" }));
+  expect(state.opsCreatorAccounts).toBeUndefined();
+  expect(state.opsCreators).toEqual(before);
+  expect(() => mockOpsCreator(state, user, { action, video: "7", note: " ".repeat(CREATOR_NOTE_MAX + 1) }))
+    .toThrow(expect.objectContaining({ status: 400, code: "bad_note" }));
+  const updated = mockOpsCreator(state, user, { action, video: "7", note: "x".repeat(CREATOR_NOTE_MAX) });
+  expect(action === "decline" ? updated.declineNote : updated.videos[0].note).toBe("x".repeat(CREATOR_NOTE_MAX));
 });
 
 test("unapproved mock creators cannot add videos and approvals cannot be reapplied or withdrawn", () => {
@@ -145,7 +305,9 @@ test("mock applications share profile parsing, dedupe claims, replace edits and 
   const edited = mockApplyCreator(state, { ...base, profiles: [profiles[0]] });
   state.creator = { ...edited, status: "approved", activeUntil: new Date().toISOString() };
   expect(() => mockAddCreatorVideo(state, { url: "https://tiktok.com/@other/video/2" })).toThrow(expect.objectContaining({ code: "video_not_yours" }));
-  expect(mockAddCreatorVideo(state, { url: "https://tiktok.com/@rowan/video/2" }).videos[0]).toMatchObject({ author: "rowan", authorCheck: "link" });
+  const weekly = mockAddCreatorVideo(state, { url: "https://tiktok.com/@rowan/video/2" });
+  expect(weekly.videos[0]).toMatchObject({ author: "rowan", authorCheck: "link" });
+  mockOpsCreator(state, "self", { action: "approve_video", video: weekly.videos[0].id });
   expect(mockAddCreatorVideo(state, { url: "https://youtu.be/unchecked" }).videos[0]).toMatchObject({ author: null, authorCheck: "unchecked" });
 });
 
@@ -157,10 +319,10 @@ test("mock YouTube aliases accept known owners as unchecked, including mixed han
         ...(handle ? [{ platform: "youtube" as const, handle }] : [])];
       const applied = mockApplyCreator(state, { profiles, videoUrl: "https://youtube.com/@rowan/shorts/app", code: "ROWAN", disclosure: true });
       state.creator = { ...applied, status: "approved", activeUntil: new Date().toISOString() };
-      expect(mockAddCreatorVideo(state, { url: "https://youtube.com/@rowan/shorts/week" }).videos[0])
-        .toMatchObject({ author: "rowan", authorCheck: "unchecked" });
       expect(() => mockAddCreatorVideo(state, { url: "https://tiktok.com/@rowan/video/1" }))
         .toThrow(expect.objectContaining({ code: "video_not_yours" }));
+      expect(mockAddCreatorVideo(state, { url: "https://youtube.com/@rowan/shorts/week" }).videos[0])
+        .toMatchObject({ author: "rowan", authorCheck: "unchecked" });
     }
   }
 });

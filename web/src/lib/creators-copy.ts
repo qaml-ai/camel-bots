@@ -17,27 +17,30 @@ export const CREATOR_WORDS = {
     lead: "Post a video about camelBot each week and get much higher limits. You don't need a big following.",
   },
   tiles: [
-    { credits: DAILY, what: "a day for camel-builder", note: `Everyone else gets ${EVERYONE}` },
-    { credits: DAILY, what: "a day for each bot", note: `Everyone else gets ${EVERYONE}` },
+    { credits: DAILY, what: "a day for camel-builder", note: `Everyone else gets ${EVERYONE}`, ended: `You get ${EVERYONE} for now` },
+    { credits: DAILY, what: "a day for each bot", note: `Everyone else gets ${EVERYONE}`, ended: `You get ${EVERYONE} for now` },
   ],
   how: {
     title: "How it works",
     steps: [
       "Post a video about camelBot, anywhere people watch videos.",
       "Apply here with the link. We watch every video and tell you in a DM from camelBot.",
-      `Your higher limits last ${CREATORS.weekDays} days from your newest video. Add a new one each week to keep them.`,
+      `Once you're in, add a new video each week. We watch each one, and approving it keeps your higher limits on for ${CREATORS.weekDays} more days.`,
     ],
   },
+  /** Each idea a short title and one line, as rows: the titles are what someone skims. */
   ideas: {
     title: "Need a video idea?",
     list: [
-      "Make a bot on camera. Describe it in one sentence, then show it working in your server.",
-      "Prank your friends. Make a bot that roasts them or joins voice chat, and film what happens.",
-      "Let viewers choose. Ask what you should make next, then make it in your next video.",
+      { title: "Make a bot on camera", line: "Describe it in one sentence, then show it working in your server." },
+      { title: "Prank your friends", line: "Make a bot that roasts them or joins voice chat, and film what happens." },
+      { title: "Let viewers choose", line: "Ask what you should make next, then make it in your next video." },
     ],
     every: "In every video",
-    say: (link: string) => `Say your link out loud. People can type it, even where you can't post one: "Go to ${link} for ${REFERRAL_CREDITS} free credits."`,
-    sponsored: "Say it's sponsored. Add #ad, or say you get free credits for posting.",
+    say: { title: "Say your link out loud", line: "People can type it, even where you can't post one." },
+    /** The words to say, quoted under "Say your link out loud". */
+    quote: (link: string) => `Go to ${link} for ${REFERRAL_CREDITS} free credits.`,
+    sponsored: { title: "Say it's sponsored", line: "Add #ad, or say you get free credits for posting." },
   },
   form: {
     title: "Apply",
@@ -77,6 +80,8 @@ export const CREATOR_WORDS = {
     } as Record<string, string>,
   },
   declined: { title: "We couldn't approve your last application", again: "Post another video and apply again." },
+  /** Above the team's own words with a decision. */
+  note: "From the team",
   pending: {
     title: "We got your application",
     lead: "We watch every video. camelBot will DM you with the answer, and it'll show here too.",
@@ -88,6 +93,8 @@ export const CREATOR_WORDS = {
     withdraw: "Withdraw",
     withdrawing: "Withdrawing...",
     withdrawFailed: "Couldn't withdraw it. Try again.",
+    /** Before withdrawing, which can't be taken back: their code and profiles go free and their place in line goes. */
+    confirm: { title: "Withdraw your application?", line: "Your code and profiles will be free for others to take." },
     editTitle: "Change your application",
     save: "Save changes",
     cancel: "Cancel",
@@ -95,14 +102,20 @@ export const CREATOR_WORDS = {
   approved: {
     title: "You're a creator",
     lead: (date: string) => `Your higher limits run until ${date}. Add your next video by then to keep them.`,
+    waiting: (date: string) => `Your higher limits run until ${date}. We're watching your new video, and camelBot will DM you when we're done.`,
+    /** Past their date, with a video added before it: limits stay on until we decide. */
+    held: "We're watching your new video. Your higher limits stay on until we're done, and camelBot will DM you.",
   },
   ended: {
     title: "Your higher limits ended",
-    lead: "Add a new video to turn them back on for a week. Your code still works.",
+    lead: "Add a new video. Once we approve it, your higher limits are back on for a week. Your code still works.",
+    waiting: "We're watching your new video. Once we approve it, your higher limits are back on for a week.",
   },
   code: {
     title: "Your code",
     line: `Only new accounts can use it, in their first ${CREATORS.codeWindowDays} days. They get ${REFERRAL_CREDITS} free credits. They type it on the free credits page, or use your link.`,
+    /** The button's word, as Discord's invite box has it; the full names below are what a screen reader hears. */
+    button: "Copy",
     copy: "Copy code",
     copyLink: "Copy link",
     copied: "Copied",
@@ -117,16 +130,25 @@ export const CREATOR_WORDS = {
   },
   videos: {
     title: "Your videos",
-    line: `Each video keeps your higher limits on for ${CREATORS.weekDays} days from when you add it. Adding several at once doesn't add more days.`,
+    line: `Each approved video keeps your higher limits on for ${CREATORS.weekDays} more days.`,
+    /** Only while their limits run with nothing waiting: then "before your date" is something they can still do. */
+    early: "Add your next one before your date and your limits stay on while we watch it.",
     label: "Link to your new video",
-    hint: "tiktok.com/@yourname/video/...",
+    hint: "Paste your video's link",
     add: "Add video",
+    /** In place of the form while a video waits: one at a time. */
+    oneAtATime: "You can add your next video once we've watched this one.",
+    older: (n: number) => `Show ${n} older videos`,
+    fewer: "Show fewer",
     adding: "Adding...",
-    notCounted: "Not counted.",
+    waiting: "Waiting",
+    approved: "Approved",
+    notCounted: "Not counted",
     failed: "Couldn't add that. Try again.",
     refused: {
       bad_video_url: "That link doesn't look right. Copy the video's link and paste it here.",
       video_used: "That video is already in. Post a new one.",
+      video_waiting: "Your last video is still waiting for us. You can add the next one once we've watched it.",
       creator_state: "Refresh the page and try again.",
       rate_limited: "Too many tries. Wait a minute and try again.",
     } as Record<string, string>,
@@ -143,8 +165,9 @@ export const CREATOR_WORDS = {
     },
     declined: { title: "Your creator application", line: "We couldn't approve your last one. Post another video and apply again.", button: "Apply again" },
     pending: { title: "Your creator application", line: "We're watching your video. camelBot will DM you with the answer.", button: "See my application" },
-    approved: { title: "You're a creator", tag: `${DAILY} a day`, line: (code: string, date: string) => `Your code is ${code}. Your higher limits run until ${date}.`, button: "Add a video" },
-    ended: { title: "Your creator limits ended", line: "Add a new video to turn them back on for a week.", button: "Add a video" },
+    approved: { title: "You're a creator", tag: `${DAILY} a day`, line: (code: string, date: string) => `Your code is ${code}. Your higher limits run until ${date}.`,
+      held: (code: string) => `Your code is ${code}. We're watching your new video.`, button: "Add a video" },
+    ended: { title: "Your creator limits ended", line: "Add a new video. Once we approve it, your higher limits are back on for a week.", button: "Add a video" },
   },
   /** The paywall's one line, in place of the bots' line, for someone who can apply. */
   paywall: { line: `Make videos? Creators get ${DAILY} free credits a day.`, all: "See how" },
@@ -166,9 +189,10 @@ export function useCreatorCopy() {
     ...tile,
     what: t(tile.what),
     note: t("Everyone else gets {credits}", { credits: number(Math.round(creditsOfCostUsd(1))) }),
+    ended: t("You get {credits} for now", { credits: number(Math.round(creditsOfCostUsd(1))) }),
   }));
-  words.how.steps[2] = t("Your higher limits last {days} days from your newest video. Add a new one each week to keep them.", { days: number(CREATORS.weekDays) });
-  words.ideas.say = link => t("Say your link out loud. People can type it, even where you can't post one: \"Go to {link} for {credits} free credits.\"", { link, credits: number(REFERRAL_CREDITS) });
+  words.how.steps[2] = t("Once you're in, add a new video each week. We watch each one, and approving it keeps your higher limits on for {days} more days.", { days: number(CREATORS.weekDays) });
+  words.ideas.quote = link => t("Go to {link} for {credits} free credits.", { link, credits: number(REFERRAL_CREDITS) });
   words.form.platformLabel = n => t("App for profile {n}", { n });
   words.form.handleLabel = n => t("Profile {n}", { n });
   words.form.removeProfile = n => t("Remove profile {n}", { n });
@@ -177,13 +201,16 @@ export function useCreatorCopy() {
   words.form.codeTaken = code => t("Someone already has {code}.", { code });
   words.form.useCode = code => t("Use {code}", { code });
   words.approved.lead = date => t("Your higher limits run until {date}. Add your next video by then to keep them.", { date });
+  words.approved.waiting = date => t("Your higher limits run until {date}. We're watching your new video, and camelBot will DM you when we're done.", { date });
   words.code.line = t("Only new accounts can use it, in their first {days} days. They get {credits} free credits. They type it on the free credits page, or use your link.", { days: number(CREATORS.codeWindowDays), credits: number(REFERRAL_CREDITS) });
   words.numbers.invites = t("You still earn invite credits too. {credits} when someone signs up, up to 10 a month, and {botCredits} when they publish a bot, with no limit.", { credits: number(REFERRAL_CREDITS), botCredits: number(REWARDS.friend_bot.credits) });
-  words.videos.line = t("Each video keeps your higher limits on for {days} days from when you add it. Adding several at once doesn't add more days.", { days: number(CREATORS.weekDays) });
+  words.videos.line = t("Each approved video keeps your higher limits on for {days} more days.", { days: number(CREATORS.weekDays) });
+  words.videos.older = n => t("Show {n} older videos", { n: number(n) });
   words.card.offer.tag = t("{credits} a day", { credits: number(DAILY) });
   words.card.offer.line = t("Post a video about camelBot each week and get {credits} credits a day for camel-builder and for each bot. You don't need a big following.", { credits: number(DAILY) });
   words.card.approved.tag = t("{credits} a day", { credits: number(DAILY) });
   words.card.approved.line = (code, date) => t("Your code is {code}. Your higher limits run until {date}.", { code, date });
+  words.card.approved.held = code => t("Your code is {code}. We're watching your new video.", { code });
   words.paywall.line = t("Make videos? Creators get {credits} free credits a day.", { credits: number(DAILY) });
   return words;
 }

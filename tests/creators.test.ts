@@ -2,21 +2,22 @@ import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Creators, type CreatorsOptions } from "../src/app/creators.ts";
+import { creatorActiveSql, CREATOR_STATUS_SQL, dailyAllowanceSql } from "../src/app/creator-sql.ts";
 import { EndUserCredits } from "../src/app/credits.ts";
 import { BotAgents } from "../src/app/agents.ts";
 import { PreviewRuns } from "../src/app/preview-runs.ts";
 import type { BotEvent } from "../src/types.ts";
 import { botDailyUsd } from "../src/app/ai.ts";
 import { Referrals } from "../src/app/referrals.ts";
-import { CREATORS, CREATOR_COPY, CREATOR_DAILY_CREDITS, RESERVED_CREATOR_CODES, creatorVideoKey } from "../src/shared/creators.ts";
+import { CREATORS, CREATOR_COPY, CREATOR_DAILY_CREDITS, CREATOR_NOTE_MAX, RESERVED_CREATOR_CODES, creatorVideoKey, discordProfileUrl } from "../src/shared/creators.ts";
 import { REFERRAL_CREDITS } from "../src/shared/referral-copy.ts";
 import { CREATOR_ANNOUNCEMENT, announcementsFor } from "../src/shared/announcements.ts";
 import { announcements } from "../src/api/announcements.ts";
 import { Auth } from "../src/api/auth.ts";
 import { ApiError } from "../src/api/http.ts";
 import { createApi, type ApiConfig } from "../src/api/api.ts";
-import { creatorApplicationEmail } from "../src/api/help-emails.ts";
-import { creatorsReport } from "../src/ops/creators-report.ts";
+import { creatorApplicationEmail, creatorVideoEmail } from "../src/api/help-emails.ts";
+import { creatorsReport, compactCreatorsReport } from "../src/ops/creators-report.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { opsTools } from "../src/ops/mcp.ts";
 import { READ_TOKEN_EXCLUDED } from "../src/ops/read-tokens.ts";
@@ -42,9 +43,9 @@ beforeEach(async () => {
   await db.query("truncate users, app_bots, bot_versions, ops_events, reward_codes cascade");
   takeLimitHits();
 });
-async function person(options: { age?: number; days?: number; live?: boolean; created?: Date; name?: string } = {}) {
+async function person(options: { age?: number; days?: number; live?: boolean; created?: Date; name?: string; username?: string } = {}) {
   const id = snowflake(options.age ?? 100);
-  await db.query("insert into users(id,name,created_at) values($1,$2,$3)", [id, options.name ?? "Sky", options.created ?? START]);
+  await db.query("insert into users(id,name,created_at,username) values($1,$2,$3,$4)", [id, options.name ?? "Sky", options.created ?? START, options.username ?? null]);
   for (let i = 0; i < (options.days ?? 0); i++) await db.query("insert into user_days(owner,day) values($1,$2)", [id, new Date(START.getTime() - i * DAY).toISOString().slice(0, 10)]);
   if (options.live) await bot(id);
   return id;
@@ -65,12 +66,16 @@ async function fixture(options: Partial<CreatorsOptions> = {}) {
   const user = await person({ days: 3, live: true });
   const apply = () => service.apply(user, input);
   const approve = async () => { await apply(); await service.approve(user, { author: "Miguel" }); };
+  const addApprovedVideo = async (url: string) => {
+    const added = await service.addVideo(user, url);
+    return service.approveVideo(user, { video: added.videos[0].id, author: "Miguel" });
+  };
   const maker = async (changes: { age?: number; claimed?: Date; state?: string; code?: string } = {}) => {
     const friend = await person({ age: changes.age, live: true });
     await db.query("insert into referrals(friend,referrer,code,claimed_at,state,friend_deferred) values($1,$2,$3,$4,$5,false)", [friend, user, changes.code ?? "SKY", changes.claimed ?? now, changes.state ?? "qualified"]);
     return friend;
   };
-  return { service, referrals, user, messages, applied, apply, approve, maker, time: (value: Date) => { now = value; } };
+  return { service, referrals, user, messages, applied, apply, approve, addApprovedVideo, maker, time: (value: Date) => { now = value; } };
 }
 
 test("offer needs a published bot and three active days; coverage hides it", async () => {
@@ -174,6 +179,7 @@ test("links work as people type them, without https:// or www.", async () => {
   await f.service.approve(f.user, { author: "Miguel" });
   const status = await f.service.addVideo(f.user, "www.tiktok.com/@sky/video/2");
   assert.equal(status.videos[0].url, "https://www.tiktok.com/@sky/video/2");
+  await f.service.approveVideo(f.user, { video: status.videos[0].id, author: "Miguel" });
   await expectError(f.service.addVideo(f.user, "https://www.youtube.com/watch?v=camel"), "video_used", 409);
 });
 
@@ -232,14 +238,14 @@ test("a lost approval answer and failed removal leave a retry mark that clears b
   assert.equal((await creatorRow(f.user)).limits_dirty, false);
 });
 
-test("startup after expiry records limits off, so a new video posts creator allowances again", async () => {
+test("startup after expiry records limits off, so approving a video posts creator allowances again", async () => {
   const f = await fixture(); await f.approve();
   await db.query("update creators set active_until=$2 where user_id=$1", [f.user, new Date(START.getTime() - DAY)]);
   await credits.configure();
   assert.deepEqual(camelRun.endUser(f.user).allowances, {});
   assert.equal((await creatorRow(f.user)).limits_on, false);
   assert.equal((await creatorRow(f.user)).limits_dirty, false);
-  await f.service.addVideo(f.user, "https://youtu.be/return");
+  await f.addApprovedVideo("https://youtu.be/return");
   assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000, "bot:*": 5_000_000 });
   assert.equal((await creatorRow(f.user)).limits_on, true);
 });
@@ -289,7 +295,7 @@ test("void and pre-application referrals do not count; old invite links do; youn
   assert.equal((await f.service.status(f.user)).stats.makers, 1);
 });
 
-test("expiry restores the owner's budget, and a video after expiry restores creator allowances", async () => {
+test("expiry restores the owner's budget, and approving a video after expiry restores creator allowances", async () => {
   const f = await fixture();
   await db.query("update users set ai_daily_usd=2 where id=$1", [f.user]); await f.approve();
   f.time(new Date(START.getTime() + (CREATORS.weekDays + 1) * DAY)); await f.service.round();
@@ -299,7 +305,7 @@ test("expiry restores the owner's budget, and a video after expiry restores crea
   await f.maker(); await f.service.round();
   assert.equal((await creatorRow(f.user)).limits_on, false, "makers do not restart limits");
   await expectError(f.apply(), "already_applied", 409);
-  await f.service.addVideo(f.user, "https://youtu.be/returned");
+  await f.addApprovedVideo("https://youtu.be/returned");
   assert.equal((await creatorRow(f.user)).limits_on, true);
   assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000, "bot:*": 5_000_000 });
   assert.equal((await creatorRow(f.user)).active_until.getTime(), START.getTime() + (2 * CREATORS.weekDays + 1) * DAY);
@@ -407,12 +413,12 @@ test("ending and ended notices claim before send, honour opt-out and follow each
   assert.equal(f.messages.filter(m => m.text.includes("end on")).length, 1);
   f.time(new Date(START.getTime() + CREATORS.weekDays * DAY)); await f.service.round(); await f.service.round();
   assert.equal(f.messages.filter(m => m.text.includes("camelCreator role ended")).length, 1);
-  await f.service.addVideo(f.user, "https://youtu.be/week-two");
+  await f.addApprovedVideo("https://youtu.be/week-two");
   f.time(new Date(START.getTime() + (2 * CREATORS.weekDays - 2) * DAY)); await f.service.round(); await f.service.round();
   assert.equal(f.messages.filter(m => m.text.includes("end on")).length, 2);
   await db.query("update users set notify_referrals=false where id=$1", [f.user]);
   f.time(new Date(START.getTime() + 2 * CREATORS.weekDays * DAY)); await f.service.round();
-  await f.service.addVideo(f.user, "https://youtu.be/week-three");
+  await f.addApprovedVideo("https://youtu.be/week-three");
   f.time(new Date(START.getTime() + (3 * CREATORS.weekDays - 2) * DAY)); await f.service.round();
   await db.query("update users set notify_referrals=true where id=$1", [f.user]); await f.service.round();
   assert.equal(f.messages.filter(m => m.text.includes("camelCreator role ended")).length, 1);
@@ -420,10 +426,10 @@ test("ending and ended notices claim before send, honour opt-out and follow each
   let attempts = 0;
   f.service.options.notices!.dm = async () => { attempts++; throw new Error("DM closed"); };
   f.time(new Date(START.getTime() + 3 * CREATORS.weekDays * DAY)); await f.service.round(); await f.service.round(); assert.equal(attempts, 1);
-  await f.service.addVideo(f.user, "https://youtu.be/week-four");
+  await f.addApprovedVideo("https://youtu.be/week-four");
   const until = (await creatorRow(f.user)).active_until;
-  f.time(new Date(until.getTime() - CREATORS.endingNoticeDays * DAY)); await f.service.round(); await f.service.round(); assert.equal(attempts, 2);
-  f.time(until); await f.service.round(); await f.service.round(); assert.equal(attempts, 3);
+  f.time(new Date(until.getTime() - CREATORS.endingNoticeDays * DAY)); await f.service.round(); await f.service.round(); assert.equal(attempts, 3);
+  f.time(until); await f.service.round(); await f.service.round(); assert.equal(attempts, 4);
 });
 
 test("off and uncovered rounds leave days, allowances and notices alone", async () => {
@@ -541,7 +547,7 @@ test("creator status without a configured creator service returns a valid disabl
   const response = (await handle(new Request("https://bots.example/api/creators/me")))!;
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { enabled: false, status: "locked", activeDays: 0, needDays: CREATORS.minActiveDays, live: false,
-    code: null, link: null, socialUrl: null, videoUrl: null, appliedAt: null, activeUntil: null, declineReason: null, suggestedCode: null,
+    code: null, link: null, socialUrl: null, videoUrl: null, appliedAt: null, activeUntil: null, declineReason: null, declineNote: null, suggestedCode: null,
     profiles: [], videos: [], stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: CREATOR_DAILY_CREDITS });
 });
 
@@ -570,7 +576,7 @@ test("API contract: creator state is optional on me, application rate, team writ
 test("team emails are escaped, failures never undo applications; builder wording limits unsolicited offers", async () => {
   const f = await fixture({ onApplied: async () => { throw new Error("email offline"); } });
   assert.equal((await f.apply()).status, "pending");
-  const email = creatorApplicationEmail({ ...input, name: "Sky\r\n<header>" }, "https://bots.example");
+  const email = creatorApplicationEmail({ ...input, id: f.user, username: "sky", name: "Sky\r\n<header>" }, "https://bots.example");
   assert.equal(email.subject, "New creator application: Sky <header>"); assert.ok(email.text.includes("https://bots.example/ops?tab=creators"));
   assert.ok(!email.html.includes("<header>"));
   const note = creditsNote("app", { builderUsd: 1, botUsd: 1 }, true, true);
@@ -688,9 +694,10 @@ test("approval records the application video once and starts one week from appro
   const status = await f.service.approve(f.user, { author: "Miguel" });
   assert.equal(status.activeUntil, new Date(now.getTime() + CREATORS.weekDays * DAY).toISOString());
   assert.equal(status.videoUrl, input.videoUrl);
-  assert.deepEqual(status.videos, [{ id: status.videos[0].id, url: input.videoUrl, addedAt: now.toISOString(), rejected: false, reason: null, author: null, authorCheck: "unchecked" }]);
+  assert.deepEqual(status.videos, [{ id: status.videos[0].id, url: input.videoUrl, addedAt: now.toISOString(), rejected: false, state: "approved", note: null, reason: null, author: null, authorCheck: "unchecked" }]);
   const video = (await db.query("select * from creator_videos where creator=$1", [f.user])).rows[0];
   assert.equal(video.url_key, "youtube.com/watch?v=camel");
+  assert.equal(video.approved_at.getTime(), now.getTime()); assert.equal(video.approved_by, "Miguel");
   await f.service.remove(f.user, { author: "Miguel" });
   const removed = await creatorRow(f.user), messages = f.messages.length;
   const events = (await db.query("select * from ops_events where subject=$1", [f.user])).rows;
@@ -705,24 +712,28 @@ test("approval records the application video once and starts one week from appro
   assert.equal((await db.query("select * from creator_videos where creator=$1", [f.user])).rowCount, 1);
 });
 
-test("new videos extend to a week from now without stacking or shortening an extension", async () => {
+test("approving videos starts a week from approval without stacking or shortening an extension", async () => {
   const f = await fixture(); await f.approve();
   f.time(new Date(START.getTime() + 3 * DAY));
-  const first = await f.service.addVideo(f.user, "https://youtu.be/day-three");
-  assert.equal(first.activeUntil, new Date(START.getTime() + 10 * DAY).toISOString());
-  const second = await f.service.addVideo(f.user, "https://youtu.be/day-three-second");
+  const added = await f.service.addVideo(f.user, "https://youtu.be/day-three");
+  assert.equal(added.activeUntil, new Date(START.getTime() + 7 * DAY).toISOString());
+  f.time(new Date(START.getTime() + 4 * DAY));
+  const first = await f.service.approveVideo(f.user, { video: added.videos[0].id, author: "Miguel" });
+  assert.equal(first.activeUntil, new Date(START.getTime() + 11 * DAY).toISOString());
+  assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.videoApproved(new Date(first.activeUntil!), "https://bots.example/creators"));
+  const second = await f.addApprovedVideo("https://youtu.be/day-four-second");
   assert.equal(second.activeUntil, first.activeUntil);
-  assert.deepEqual(second.videos.map(v => v.url), ["https://youtu.be/day-three-second", "https://youtu.be/day-three", input.videoUrl]);
+  assert.deepEqual(second.videos.map(v => v.url), ["https://youtu.be/day-four-second", "https://youtu.be/day-three", input.videoUrl]);
   await f.service.extend(f.user, { days: 50, author: "Miguel" });
   const extended = (await creatorRow(f.user)).active_until.toISOString();
-  assert.equal((await f.service.addVideo(f.user, "https://youtu.be/day-three-third")).activeUntil, extended);
-  for (let i = 0; i < 10; i++) await f.service.addVideo(f.user, `https://example.org/video/${i}`);
+  assert.equal((await f.addApprovedVideo("https://youtu.be/day-four-third")).activeUntil, extended);
+  for (let i = 0; i < 10; i++) await f.addApprovedVideo(`https://example.org/video/${i}`);
   const status = await f.service.status(f.user);
   assert.equal(status.videos.length, 10); assert.equal(status.videos[0].url, "https://example.org/video/9");
   assert.equal((await db.query("select * from creator_videos where creator=$1", [f.user])).rowCount, 14);
 });
 
-test("adding a video after expiry reconciles committed active status immediately", async t => {
+test("approving a video after expiry reconciles committed active status immediately", async t => {
   const f = await fixture(); await f.approve();
   const now = new Date(START.getTime() + 9 * DAY); f.time(now); await f.service.round();
   assert.equal((await creatorRow(f.user)).limits_on, false);
@@ -733,7 +744,9 @@ test("adding a video after expiry reconciles committed active status immediately
     assert.equal((await db.query("select 1 from creator_videos where url_key='youtube.com/watch?v=back'")).rowCount, 1);
     return apply(user, at);
   });
-  assert.equal((await f.service.addVideo(f.user, "https://youtu.be/back")).status, "approved");
+  const added = await f.service.addVideo(f.user, "https://youtu.be/back");
+  assert.equal(added.status, "ended"); assert.equal(called.mock.callCount(), 0);
+  assert.equal((await f.service.approveVideo(f.user, { video: added.videos[0].id, author: "Miguel" })).status, "approved");
   assert.equal(called.mock.callCount(), 1);
   assert.equal((await creatorRow(f.user)).limits_on, true);
 });
@@ -799,17 +812,17 @@ test("pending edits keep their queue date, refresh disclosure, check codes and s
 test("rejecting newest videos moves expiry back, records the decision and DMs despite opt-out", async () => {
   const f = await fixture(); await f.approve();
   f.time(new Date(START.getTime() + 3 * DAY));
-  const added = await f.service.addVideo(f.user, "https://youtu.be/newest");
+  const added = await f.addApprovedVideo("https://youtu.be/newest");
   await db.query("update users set notify_referrals=false where id=$1", [f.user]);
   const video = added.videos[0];
   const status = await f.service.rejectVideo(f.user, { video: video.id, reason: "not_new", author: "Miguel" });
   assert.equal(status.activeUntil, new Date(START.getTime() + CREATORS.weekDays * DAY).toISOString());
   assert.equal(status.videos[0].rejected, true); assert.equal(status.videos[0].reason, "not_new");
-  assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.videoRejected(video.url, "not_new", "https://bots.example/creators"));
+  assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.videoRejected(video.url, "not_new", new Date(status.activeUntil!), "https://bots.example/creators"));
   const row = (await db.query("select * from creator_videos where id=$1", [video.id])).rows[0];
   assert.equal(row.rejected_by, "Miguel"); assert.equal(row.rejected_at.getTime(), START.getTime() + 3 * DAY);
   const event = (await db.query("select subject,detail from ops_events where kind='creator_video_rejected'")).rows[0];
-  assert.deepEqual(event, { subject: f.user, detail: { author: "Miguel", video: video.id, url: video.url, reason: "not_new", activeUntil: status.activeUntil } });
+  assert.deepEqual(event, { subject: f.user, detail: { author: "Miguel", video: video.id, url: video.url, reason: "not_new", note: null, activeUntil: status.activeUntil } });
   await expectError(f.service.rejectVideo(f.user, { video: video.id, author: "Miguel" }), "creator_state", 409);
   const ended = await f.service.rejectVideo(f.user, { video: added.videos[1].id, author: "Miguel" });
   assert.equal(ended.activeUntil, new Date(START.getTime() + 3 * DAY).toISOString());
@@ -820,11 +833,11 @@ test("rejecting newest videos moves expiry back, records the decision and DMs de
 test("rejecting an old video does not shorten the current week and rejection never extends a date", async () => {
   const f = await fixture(); await f.approve();
   f.time(new Date(START.getTime() + 3 * DAY));
-  const status = await f.service.addVideo(f.user, "https://youtu.be/valid");
+  const status = await f.addApprovedVideo("https://youtu.be/valid");
   assert.equal((await f.service.rejectVideo(f.user, { video: status.videos[1].id, author: "Miguel" })).activeUntil, status.activeUntil);
   await f.service.extend(f.user, { days: 30, author: "Miguel" });
   const extended = (await creatorRow(f.user)).active_until;
-  const another = await f.service.addVideo(f.user, "https://youtu.be/another");
+  const another = await f.addApprovedVideo("https://youtu.be/another");
   const rejected = await f.service.rejectVideo(f.user, { video: another.videos[0].id, author: "Miguel" });
   assert.ok(Date.parse(rejected.activeUntil!) <= extended.getTime());
   assert.equal(rejected.activeUntil, status.activeUntil);
@@ -885,10 +898,15 @@ test("ops video counts exclude rejected videos and recent videos include all dec
   assert.equal(report.creators[0].videos, 1); assert.equal(report.creators[0].last_video_at, START.toISOString());
   assert.deepEqual(report.recent_videos.map(v => [v.url, v.rejected]), [["https://youtu.be/report", true], [input.videoUrl, false]]);
   assert.equal(report.recent_videos[0].creator, f.user); assert.equal(report.recent_videos[0].code, "SKY");
-  assert.equal((await creatorsReport(db, [], new Date(START.getTime() + 16 * DAY))).recent_videos.length, 0);
+  assert.deepEqual(report.creators[0].history.map(h => [h.url, h.state, h.reason]), [["https://youtu.be/report", "rejected", "other"], [input.videoUrl, "approved", null]]);
+  const later = await creatorsReport(db, [], new Date(START.getTime() + 16 * DAY));
+  assert.equal(later.recent_videos.length, 0);
+  assert.equal(later.creators[0].history.length, 2, "a creator's own history outlasts the 14-day list");
   await db.query(`insert into creator_videos(creator,url,url_key,added_at)
     select $1, 'https://example.org/' || n, 'example.org/' || n, $2 from generate_series(1,205) n`, [f.user, START]);
-  assert.equal((await creatorsReport(db, [], START)).recent_videos.length, 200);
+  const many = await creatorsReport(db, [], START);
+  assert.equal(many.recent_videos.length, 200);
+  assert.equal(many.creators[0].history.length, 5); assert.equal(many.creators[0].history[0].url, "https://youtu.be/report"); assert.equal(many.creators[0].history[1].url, "https://example.org/205");
 });
 
 test("profile claims accept one to three, collapse duplicates and blanks, and replace pending claims in order", async () => {
@@ -990,6 +1008,7 @@ test("YouTube and TikTok oEmbed authors match claims before taking transaction l
   for (const url of ["https://youtu.be/new", "https://youtube.com/shorts/newer", "https://vm.tiktok.com/short", "https://vt.tiktok.com/short", "https://tiktok.com/t/short"]) {
     const state = await f.service.addVideo(f.user, url);
     assert.equal(state.videos[0].author, "sky"); assert.equal(state.videos[0].authorCheck, "lookup");
+    await f.service.approveVideo(f.user, { video: state.videos[0].id, author: "Miguel" });
   }
   assert.equal(requested[0].origin + requested[0].pathname, "https://www.youtube.com/oembed");
   assert.equal(requested[0].searchParams.get("format"), "json");
@@ -1019,6 +1038,7 @@ test("YouTube alias claims accept known application and weekly authors as unchec
     for (const url of [`https://youtu.be/alias-week-${index}`, `https://youtube.com/@${author}/shorts/alias-week-${index}`]) {
       const added = await f.service.addVideo(f.user, url);
       assert.equal(added.videos[0].author, author); assert.equal(added.videos[0].authorCheck, "unchecked");
+      await f.service.approveVideo(f.user, { video: added.videos[0].id, author: "Miguel" });
     }
     await expectError(f.service.addVideo(f.user, `https://tiktok.com/@${author}/video/1`), "video_not_yours", 400);
   }
@@ -1037,6 +1057,7 @@ test("failed lookups and non-handle authors are accepted and stored as unchecked
     const service = new Creators({ ...f.service.options, fetch });
     const state = await service.addVideo(f.user, `https://youtu.be/unchecked-${index}`);
     assert.equal(state.videos[0].author, null); assert.equal(state.videos[0].authorCheck, "unchecked");
+    await service.approveVideo(f.user, { video: state.videos[0].id, author: "Miguel" });
   }
   const app = await creatorRow(f.user);
   assert.equal(app.video_author, null); assert.equal(app.video_check, "unchecked");
@@ -1090,7 +1111,7 @@ async function roleServer(t: { after: (fn: () => Promise<void>) => void }, membe
   return { discord, refuse, role: { rest: new DiscordRest({ token: "t", baseUrl: discord.url, maxRetries: 0 }), guild: GUILD, name: "camelCreator" } };
 }
 
-test("the camelCreator role follows the limits: on at approval, off at the minute check after the date, back with a new video", async t => {
+test("the camelCreator role follows the limits: on at approval, off at the minute check after the date, back with an approved video", async t => {
   const members = new Map<string, string[]>(), server = await roleServer(t, members);
   const f = await fixture({ role: server.role });
   members.set(f.user, ["5"]);
@@ -1111,8 +1132,8 @@ test("the camelCreator role follows the limits: on at approval, off at the minut
   const [requests, messages] = [server.discord.requests.length, f.messages.length];
   await f.service.expire(); await f.service.round();
   assert.equal(server.discord.requests.length, requests, "nothing left to take"); assert.equal(f.messages.length, messages, "one ended DM");
-  // A new video gives both back at once.
-  await f.service.addVideo(f.user, "https://youtu.be/back");
+  // The video waits until approval before giving both back.
+  await f.addApprovedVideo("https://youtu.be/back");
   assert.deepEqual(members.get(f.user), ["5", ROLE]); assert.equal((await creatorRow(f.user)).limits_on, true);
 });
 
@@ -1176,4 +1197,369 @@ test("the round waits for a minute check in progress, and a minute check during 
   assert.deepEqual(calls, ["expire", "expired", "round"]);
   const during = f.service.run(); assert.equal(f.service.runExpiry(), during); await during;
   assert.equal(calls.filter(call => call === "expire").length, 1);
+});
+
+test("weekly videos wait without moving the date, email after commit, and allow only one waiting video", async () => {
+  const emails: Array<Parameters<NonNullable<CreatorsOptions["onVideo"]>>[0]> = [];
+  const f = await fixture({ onVideo: async video => {
+    assert.equal((await db.query("select approved_at from creator_videos where id=$1", [video.id])).rows[0].approved_at, null);
+    emails.push(video);
+  } });
+  await db.query("update users set username='sky' where id=$1", [f.user]);
+  await f.approve();
+  const before = await creatorRow(f.user);
+  f.time(new Date(START.getTime() + DAY));
+  const added = await f.service.addVideo(f.user, "https://youtu.be/waiting");
+  assert.equal(added.activeUntil, before.active_until.toISOString());
+  assert.equal(added.videos[0].state, "waiting"); assert.equal(added.videos[0].note, null); assert.equal(added.videos[0].rejected, false);
+  assert.equal(f.messages.length, 1);
+  assert.deepEqual(emails, [{ id: added.videos[0].id, creator: f.user, name: "Sky", username: "sky", url: "https://youtu.be/waiting", previousUrl: input.videoUrl }]);
+  await expectError(f.service.addVideo(f.user, "https://youtu.be/second"), "video_waiting", 409);
+  assert.equal(emails.length, 1); assert.ok(takeLimitHits().some(h => h.limit === "creator_video_waiting"));
+  await f.service.rejectVideo(f.user, { video: added.videos[0].id, author: "Miguel" });
+  const results = await Promise.allSettled([f.service.addVideo(f.user, "https://youtu.be/race-a"), f.service.addVideo(f.user, "https://youtu.be/race-b")]);
+  assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+  assert.equal((results.find(r => r.status === "rejected") as PromiseRejectedResult).reason.code, "video_waiting");
+  assert.equal(emails.length, 2);
+});
+
+test("video approval stores its author and note, records an event and DMs despite opt-out", async () => {
+  const f = await fixture(); await f.approve();
+  f.time(new Date(START.getTime() + DAY));
+  const added = await f.service.addVideo(f.user, "https://youtu.be/review");
+  await db.query("update users set notify_referrals=false where id=$1", [f.user]);
+  const now = new Date(START.getTime() + 3 * DAY); f.time(now);
+  const state = await f.service.approveVideo(f.user, { video: added.videos[0].id, note: "  Thanks for showing the setup!\r\n\r\n\r\nKeep it up.  ", author: "Reviewer" });
+  const note = "Thanks for showing the setup!\n\nKeep it up.", video = state.videos[0];
+  assert.equal(video.state, "approved"); assert.equal(video.note, note);
+  assert.equal(state.activeUntil, new Date(now.getTime() + CREATORS.weekDays * DAY).toISOString());
+  assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.videoApproved(new Date(state.activeUntil!), "https://bots.example/creators", note));
+  const row = (await db.query("select approved_at,approved_by,note from creator_videos where id=$1", [video.id])).rows[0];
+  assert.deepEqual(row, { approved_at: now, approved_by: "Reviewer", note });
+  assert.deepEqual((await db.query("select subject,detail from ops_events where kind='creator_video_approved'")).rows, [
+    { subject: f.user, detail: { author: "Reviewer", video: video.id, url: video.url, note, activeUntil: state.activeUntil } },
+  ]);
+});
+
+test("video approvals require a waiting video of an approved creator and validate ids", async () => {
+  const f = await fixture(); await f.approve();
+  const original = (await f.service.status(f.user)).videos[0];
+  const waiting = (await f.service.addVideo(f.user, "https://youtu.be/review")).videos[0];
+  for (const video of ["", "0", "-1", "x", "1.5", "9223372036854775808"]) {
+    await expectError(f.service.approveVideo(f.user, { video, author: "Miguel" }), "bad_video", 400);
+    await expectError(f.service.rejectVideo(f.user, { video, author: "Miguel" }), "bad_video", 400);
+  }
+  await expectError(f.service.approveVideo(f.user, { video: "9223372036854775807", author: "Miguel" }), "not_found", 404);
+  await expectError(f.service.approveVideo(f.user, { video: original.id, author: "Miguel" }), "creator_state", 409);
+  const other = await person();
+  await f.service.apply(other, { ...input, code: "OTHER", socialUrl: "https://tiktok.com/@other", videoUrl: "https://youtu.be/other" });
+  await expectError(f.service.approveVideo(other, { video: waiting.id, author: "Miguel" }), "creator_state", 409);
+  await f.service.approve(other, { author: "Miguel" });
+  await expectError(f.service.approveVideo(other, { video: waiting.id, author: "Miguel" }), "creator_state", 409);
+  await f.service.rejectVideo(f.user, { video: waiting.id, author: "Miguel" });
+  await expectError(f.service.approveVideo(f.user, { video: waiting.id, author: "Miguel" }), "creator_state", 409);
+  const next = (await f.service.addVideo(f.user, "https://youtu.be/next")).videos[0];
+  await f.service.remove(f.user, { author: "Miguel" });
+  await expectError(f.service.approveVideo(f.user, { video: next.id, author: "Miguel" }), "creator_state", 409);
+  assert.equal((await db.query("select 1 from ops_events where kind='creator_video_approved'")).rowCount, 0);
+});
+
+test("an on-time waiting video holds allowances, status and role, suppresses notices and starts a new week on approval", async t => {
+  const members = new Map<string, string[]>(), server = await roleServer(t, members);
+  const f = await fixture({ role: server.role }); members.set(f.user, []); await f.approve();
+  const until = (await creatorRow(f.user)).active_until;
+  f.time(new Date(until.getTime() - 1));
+  const added = await f.service.addVideo(f.user, "https://youtu.be/on-time");
+  await f.service.round(); assert.equal(f.messages.length, 1, "no ending reminder while waiting");
+  const now = new Date(until.getTime() + 5 * DAY); f.time(now);
+  const requests = server.discord.requests.length;
+  await f.service.expire();
+  assert.equal(server.discord.requests.length, requests, "the minute check leaves held creators alone");
+  await f.service.round();
+  const row = await creatorRow(f.user);
+  assert.equal(row.limits_on, true); assert.equal(row.discord_role, "on"); assert.equal(row.ended_notified_for, null);
+  assert.deepEqual(members.get(f.user), [ROLE]); assert.equal(f.messages.length, 1);
+  assert.equal((await f.service.status(f.user)).status, "approved");
+  const sql = (await db.query(`select ${creatorActiveSql("users.id", "$2")} as active,
+    ${CREATOR_STATUS_SQL.replaceAll("now()", "$2::timestamptz")}, ${dailyAllowanceSql("users", "1", "bot", "$2")} as daily from users where id=$1`, [f.user, now])).rows[0];
+  assert.equal(sql.active, true); assert.equal(sql.creator, "approved"); assert.equal(Number(sql.daily), 5);
+  await credits.applyAllowances(f.user, now);
+  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000, "bot:*": 5_000_000 });
+  const report = await creatorsReport(db, [], now);
+  assert.equal(report.creators[0].status, "approved"); assert.equal(report.creators[0].held, true); assert.equal(report.creators[0].waiting, true);
+  assert.equal(report.waiting_videos[0].held, true); assert.equal(report.summary.active, 1); assert.equal(report.summary.ended, 0);
+  const approved = await f.service.approveVideo(f.user, { video: added.videos[0].id, author: "Miguel" });
+  assert.equal(approved.activeUntil, new Date(now.getTime() + CREATORS.weekDays * DAY).toISOString());
+  assert.equal((await creatorsReport(db, [], now)).creators[0].held, false);
+  assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.videoApproved(new Date(approved.activeUntil!), "https://bots.example/creators"));
+});
+
+test("rejecting a held video ends limits and the role at once, with one decision DM and no second ended notice", async t => {
+  const members = new Map<string, string[]>(), server = await roleServer(t, members);
+  const f = await fixture({ role: server.role }); members.set(f.user, []); await f.approve();
+  f.time(new Date(START.getTime() + 6 * DAY));
+  const added = await f.service.addVideo(f.user, "https://youtu.be/held");
+  f.time(new Date(START.getTime() + 8 * DAY));
+  const rejected = await f.service.rejectVideo(f.user, { video: added.videos[0].id, reason: "not_found", note: "Please make it public.", author: "Miguel" });
+  assert.equal(rejected.status, "ended"); assert.equal(rejected.activeUntil, added.activeUntil);
+  assert.equal(rejected.videos[0].state, "rejected"); assert.equal(rejected.videos[0].note, "Please make it public.");
+  assert.deepEqual(camelRun.endUser(f.user).allowances, {}); assert.deepEqual(members.get(f.user), []);
+  assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.videoRejected(added.videos[0].url, "not_found", "ended", "https://bots.example/creators", "Please make it public."));
+  assert.equal((await creatorRow(f.user)).ended_notified_for.toISOString(), added.activeUntil);
+  const count = f.messages.length; await f.service.expire(); await f.service.round(); assert.equal(f.messages.length, count);
+});
+
+test("videos added at or after the date hold nothing and limits return only on approval", async () => {
+  const f = await fixture(); await f.approve();
+  const until = (await creatorRow(f.user)).active_until;
+  for (const offset of [0, DAY]) {
+    const now = new Date(until.getTime() + offset); f.time(now);
+    const added = await f.service.addVideo(f.user, `https://youtu.be/late-${offset}`);
+    assert.equal(added.status, "ended"); assert.equal(added.activeUntil, until.toISOString());
+    assert.equal((await db.query(`select ${creatorActiveSql("$1", "$2")} as active`, [f.user, now])).rows[0].active, false);
+    await f.service.expire(); assert.equal((await creatorRow(f.user)).limits_on, false);
+    const report = await creatorsReport(db, [], now);
+    assert.equal(report.summary.ended, 1); assert.equal(report.creators[0].held, false); assert.equal(report.waiting_videos[0].held, false);
+    if (offset === 0) {
+      // Their limits had already ended: the DM doesn't say this video ended them.
+      await f.service.rejectVideo(f.user, { video: added.videos[0].id, author: "Miguel" });
+      assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.videoRejected(added.videos[0].url, "other", "off", "https://bots.example/creators"));
+      assert.ok(!f.messages.at(-1)?.text.includes("so your creator limits"));
+    } else {
+      const approved = await f.service.approveVideo(f.user, { video: added.videos[0].id, author: "Miguel" });
+      assert.equal(approved.status, "approved"); assert.equal((await creatorRow(f.user)).limits_on, true);
+    }
+  }
+});
+
+test("rejecting waiting videos preserves an extension and claims an ending reminder when its date is near", async () => {
+  const f = await fixture(); await f.approve();
+  f.time(new Date(START.getTime() + DAY));
+  const added = await f.service.addVideo(f.user, "https://youtu.be/waiting");
+  const extended = await f.service.extend(f.user, { days: 7, author: "Miguel" });
+  const rejected = await f.service.rejectVideo(f.user, { video: added.videos[0].id, note: "Show how you made the bot.", author: "Miguel" });
+  assert.equal(rejected.activeUntil, extended.activeUntil);
+  assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.videoRejected(added.videos[0].url, "other", new Date(extended.activeUntil!), "https://bots.example/creators", "Show how you made the bot."));
+  assert.ok(!f.messages.at(-1)?.text.includes("right fit")); assert.equal((await creatorRow(f.user)).ending_notified_for, null);
+  f.time(new Date(Date.parse(extended.activeUntil!) - CREATORS.endingNoticeDays * DAY));
+  const next = await f.service.addVideo(f.user, "https://youtu.be/near-date");
+  await f.service.rejectVideo(f.user, { video: next.videos[0].id, author: "Miguel" });
+  assert.equal((await creatorRow(f.user)).ending_notified_for.toISOString(), extended.activeUntil);
+  const count = f.messages.length; await f.service.round(); assert.equal(f.messages.length, count);
+});
+
+test("rejecting an approved video rolls back to the last approval date, not its submission date", async () => {
+  const f = await fixture(); await f.approve();
+  f.time(new Date(START.getTime() + DAY));
+  const first = await f.service.addVideo(f.user, "https://youtu.be/first");
+  f.time(new Date(START.getTime() + 3 * DAY));
+  await f.service.approveVideo(f.user, { video: first.videos[0].id, author: "Miguel" });
+  f.time(new Date(START.getTime() + 9 * DAY));
+  const second = await f.addApprovedVideo("https://youtu.be/second");
+  const rejected = await f.service.rejectVideo(f.user, { video: second.videos[0].id, author: "Miguel" });
+  const until = new Date(START.getTime() + 10 * DAY);
+  assert.equal(rejected.activeUntil, until.toISOString());
+  assert.equal((await creatorRow(f.user)).ending_notified_for.toISOString(), until.toISOString());
+  assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.videoRejected(second.videos[0].url, "other", until, "https://bots.example/creators"));
+});
+
+test("rejecting an approved video while another holds limits sends no next deadline", async () => {
+  const f = await fixture(); await f.approve();
+  f.time(new Date(START.getTime() + DAY));
+  const approved = await f.addApprovedVideo("https://youtu.be/approved");
+  f.time(new Date(START.getTime() + 2 * DAY));
+  await f.service.addVideo(f.user, "https://youtu.be/waiting");
+  f.time(new Date(START.getTime() + 9 * DAY));
+  const rejected = await f.service.rejectVideo(f.user, { video: approved.videos[0].id, author: "Miguel" });
+  assert.equal(rejected.status, "approved"); assert.equal((await creatorRow(f.user)).limits_on, true);
+  assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.videoRejected(approved.videos[0].url, "other", null, "https://bots.example/creators"));
+  const count = f.messages.length; await f.service.expire(); await f.service.round(); assert.equal(f.messages.length, count);
+});
+
+test("application notes are stored, sent, cleared on reapply, and left alone by extensions and removal", async () => {
+  let application: Parameters<NonNullable<CreatorsOptions["onApplied"]>>[0] | undefined;
+  const f = await fixture({ onApplied: async value => { application = value; } });
+  await db.query("update users set username='sky' where id=$1", [f.user]);
+  await f.apply(); assert.equal(application?.username, "sky");
+  const declined = await f.service.decline(f.user, { note: "  Please show the bot working.  ", author: "Miguel" });
+  const note = "Please show the bot working.";
+  assert.equal(declined.declineNote, note); assert.equal((await creatorRow(f.user)).decision_note, note);
+  assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.declined("other", "https://bots.example/creators", note));
+  assert.ok(!f.messages.at(-1)?.text.includes("right fit"));
+  assert.equal((await db.query("select detail from ops_events where kind='creator_declined'")).rows[0].detail.note, note);
+  const reapplied = await f.apply(); assert.equal(reapplied.declineNote, null); assert.equal(reapplied.declineReason, null);
+  assert.equal((await creatorRow(f.user)).decision_note, null);
+  const approved = await f.service.approve(f.user, { note: "Welcome!", author: "Miguel" });
+  assert.equal(approved.declineNote, null); assert.equal((await creatorRow(f.user)).decision_note, "Welcome!");
+  assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.approved(new Date(approved.activeUntil!), "SKY", "https://bots.example/creators", "Welcome!"));
+  assert.equal((await db.query("select detail from ops_events where kind='creator_approved'")).rows[0].detail.note, "Welcome!");
+  await f.service.extend(f.user, { days: 7, author: "Miguel" }); assert.equal((await creatorRow(f.user)).decision_note, "Welcome!");
+  await f.service.remove(f.user, { author: "Miguel" }); assert.equal((await creatorRow(f.user)).decision_note, "Welcome!");
+});
+
+test("all decisions reject oversized notes before a transaction and whitespace is no note", async t => {
+  const f = await fixture(); await f.apply();
+  const connects = t.mock.method(db, "connect"), note = "x".repeat(CREATOR_NOTE_MAX + 1);
+  await expectError(f.service.approve(f.user, { note, author: "Miguel" }), "bad_note", 400);
+  await expectError(f.service.decline(f.user, { note, author: "Miguel" }), "bad_note", 400);
+  await expectError(f.service.approveVideo(f.user, { video: "1", note, author: "Miguel" }), "bad_note", 400);
+  await expectError(f.service.rejectVideo(f.user, { video: "1", note, author: "Miguel" }), "bad_note", 400);
+  assert.equal(connects.mock.callCount(), 0); connects.mock.restore();
+  const declined = await f.service.decline(f.user, { note: " \r\n\t ", author: "Miguel" });
+  assert.equal(declined.declineNote, null); assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.declined("other", "https://bots.example/creators"));
+  await f.apply(); const approved = await f.service.approve(f.user, { note: " \n ", author: "Miguel" });
+  assert.equal((await creatorRow(f.user)).decision_note, null);
+  assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.approved(new Date(approved.activeUntil!), "SKY", "https://bots.example/creators"));
+  const added = await f.service.addVideo(f.user, "https://youtu.be/blank-note");
+  const video = await f.service.approveVideo(f.user, { video: added.videos[0].id, note: " \n ", author: "Miguel" });
+  assert.equal(video.videos[0].note, null); assert.ok(!f.messages.at(-1)?.text.includes("A note"));
+  const rejected = await f.service.rejectVideo(f.user, { video: added.videos[0].id, note: " \n ", author: "Miguel" });
+  assert.equal(rejected.videos[0].note, null); assert.ok(!f.messages.at(-1)?.text.includes("A note"));
+});
+
+test("reports show declined applications, waiting comparisons, decisions and Discord identities", async () => {
+  const f = await fixture();
+  await db.query("update users set username='sky' where id=$1", [f.user]);
+  await f.approve();
+  for (let day = 1; day <= 4; day++) {
+    f.time(new Date(START.getTime() + day * DAY));
+    await f.addApprovedVideo(`https://youtu.be/approved-${day}`);
+  }
+  const fourth = (await f.service.status(f.user)).videos[0];
+  await f.service.rejectVideo(f.user, { video: fourth.id, reason: "not_new", note: "Already used.", author: "Reviewer" });
+  const pending = await person({ username: "pending" }), declined = await person({ username: "declined" });
+  for (const [user, code] of [[pending, "PENDING"], [declined, "DECLINED"]]) {
+    await f.service.apply(user, { ...input, code, socialUrl: `https://tiktok.com/@${code}`, videoUrl: `https://youtu.be/${code}` });
+  }
+  await f.service.decline(declined, { reason: "not_found", note: "Make it public.", author: "Reviewer" });
+  const waiting = await f.service.addVideo(f.user, "https://youtu.be/waiting");
+  const now = new Date(START.getTime() + 20 * DAY), report = await creatorsReport(db, [], now);
+  assert.equal(report.summary.declined, 1); assert.equal(report.summary.videos_waiting, 1); assert.equal(report.summary.pending, 1);
+  assert.equal(report.summary.active, 1); assert.equal(report.summary.ended, 0);
+  assert.equal(report.pending[0].username, "pending"); assert.equal(report.pending[0].discord_url, discordProfileUrl(pending));
+  assert.deepEqual(report.declined[0], { id: declined, name: "Sky", username: "declined", discord_url: discordProfileUrl(declined),
+    applied_at: new Date(START.getTime() + 4 * DAY).toISOString(), decided_at: new Date(START.getTime() + 4 * DAY).toISOString(),
+    decided_by: "Reviewer", reason: "not_found", note: "Make it public.", code: "DECLINED", video_url: "https://youtu.be/DECLINED",
+    profiles: [{ platform: "tiktok", handle: "DECLINED", url: "https://www.tiktok.com/@DECLINED" }], video_author: null, video_check: "unchecked" });
+  assert.equal(report.creators[0].username, "sky"); assert.equal(report.creators[0].discord_url, discordProfileUrl(f.user));
+  assert.equal(report.creators[0].videos, 4); assert.equal(report.creators[0].last_video_at, new Date(START.getTime() + 3 * DAY).toISOString());
+  assert.equal(report.recent_videos.length, 0, "old videos leave recent history but stay in the review queue");
+  const review = report.waiting_videos[0];
+  assert.equal(review.id, waiting.videos[0].id); assert.equal(review.held, true); assert.equal(review.username, "sky");
+  assert.equal(review.discord_url, discordProfileUrl(f.user)); assert.equal(review.active_until, waiting.activeUntil);
+  assert.deepEqual(review.previous.map(p => p.url), [3, 2, 1].map(day => `https://youtu.be/approved-${day}`));
+  assert.ok(review.previous.every(p => typeof p.id === "string" && p.added_at.endsWith("Z")));
+  const compact = compactCreatorsReport(report);
+  assert.equal(compact.declined[0].profiles, "tiktok @DECLINED"); assert.equal(compact.declined[0].video_owner, "owner not checked");
+  assert.equal(compact.waiting_videos[0].previous, review.previous.map(p => p.url).join(", "));
+  assert.equal(compact.waiting_videos[0].owner, "owner not checked");
+  const recent = (await creatorsReport(db, [], new Date(START.getTime() + 4 * DAY))).recent_videos;
+  assert.equal(recent[0].state, "waiting"); assert.equal(recent[0].decided_at, null); assert.equal(recent[0].decided_by, null);
+  assert.equal(recent[1].state, "rejected"); assert.equal(recent[1].reason, "not_new"); assert.equal(recent[1].note, "Already used.");
+  assert.equal(recent[1].decided_by, "Reviewer"); assert.equal(recent[1].decided_at, new Date(START.getTime() + 4 * DAY).toISOString());
+  assert.equal(recent[2].state, "approved"); assert.equal(recent[2].decided_by, "Miguel");
+  assert.equal(recent[0].username, "sky"); assert.equal(recent[0].discord_url, discordProfileUrl(f.user));
+});
+
+test("review queues are ordered and capped while summary counts include every row", async () => {
+  const f = await fixture(); await f.approve();
+  await db.query(`insert into creator_videos(creator,url,url_key,added_at)
+    select $1, 'https://example.org/' || n, 'example.org/' || n, $2::timestamptz + n * interval '1 minute' from generate_series(1,205) n`, [f.user, START]);
+  await db.query("insert into users(id,name) select 'declined-' || n, 'Declined' from generate_series(1,205) n");
+  await db.query(`insert into creators(user_id,status,code,social_url,video_url,disclosure_agreed_at,decided_at)
+    select 'declined-' || n,'declined','DECLINED' || n,'https://example.org','https://example.org',now(),$1::timestamptz + n * interval '1 minute'
+    from generate_series(1,205) n`, [START]);
+  const report = await creatorsReport(db, [], START);
+  assert.equal(report.waiting_videos.length, 200); assert.equal(report.summary.videos_waiting, 205);
+  assert.equal(report.waiting_videos[0].url, "https://example.org/1"); assert.equal(report.waiting_videos.at(-1)?.url, "https://example.org/200");
+  assert.equal(report.declined.length, 200); assert.equal(report.summary.declined, 205);
+  assert.equal(report.declined[0].id, "declined-205"); assert.equal(report.declined.at(-1)?.id, "declined-6");
+  assert.equal(report.declined[0].discord_url, null); assert.equal(report.declined[0].username, null); assert.equal(report.declined[0].reason, "other");
+  await f.service.remove(f.user, { author: "Miguel" });
+  const removed = await creatorsReport(db, [], START);
+  assert.equal(removed.waiting_videos.length, 0); assert.equal(removed.summary.videos_waiting, 0);
+});
+
+test("team emails include escaped Discord identities and weekly comparisons, and failed mail leaves videos waiting", async () => {
+  const f = await fixture({ onVideo: async () => { throw new Error("email offline"); } });
+  const account = { id: f.user, name: "Sky\r\n<header>", username: "sky<handle>" };
+  const application = creatorApplicationEmail({ ...account, ...input }, "https://bots.example");
+  assert.ok(application.text.includes(`Discord: @sky<handle> (https://discord.com/users/${f.user})`));
+  assert.ok(application.html.includes("@sky&lt;handle&gt;")); assert.ok(!application.html.includes("<handle>"));
+  assert.ok(application.text.indexOf("Discord:") < application.text.indexOf("Social profile:"));
+  const email = creatorVideoEmail({ ...account, url: "https://example.org/video?a=1&b=2", previousUrl: input.videoUrl }, "https://bots.example");
+  assert.equal(email.subject, "New creator video: Sky <header>"); assert.ok(!email.html.includes("<header>"));
+  assert.ok(email.html.includes("?a=1&amp;b=2")); assert.ok(email.html.includes(`href="https://discord.com/users/${f.user}"`));
+  assert.ok(email.text.includes(`Last approved video: ${input.videoUrl}`)); assert.ok(email.text.includes("Review: https://bots.example/ops?tab=creators"));
+  const noPrevious = creatorVideoEmail({ ...account, username: null, url: input.videoUrl, previousUrl: null }, "https://bots.example");
+  assert.ok(noPrevious.text.includes(`Discord: https://discord.com/users/${f.user}`)); assert.ok(!noPrevious.text.includes("Last approved video"));
+  assert.ok(!creatorVideoEmail({ ...account, id: "pw_test", url: input.videoUrl, previousUrl: null }, "https://bots.example").text.includes("Discord:"));
+  assert.ok(!creatorApplicationEmail({ ...account, ...input, id: "pw_test" }, "https://bots.example").text.includes("Discord:"));
+  await f.approve();
+  assert.equal((await f.service.addVideo(f.user, "https://youtu.be/email-failed")).videos[0].state, "waiting");
+});
+
+test("both ops APIs accept video approval and decision notes and reject missing ids or oversized notes", async () => {
+  const f = await fixture(), api = apiFor(f), ops = opsHandler({ db, token: "test-token", creators: f.service });
+  const operator = async (body: object) => (await ops(new Request("https://test/ops/creators", { method: "POST", headers: { authorization: "Bearer test-token" },
+    body: JSON.stringify({ user: f.user, author: "Operator", ...body }) })))!;
+  const web = (body: object) => api.call(`/api/ops/creators/${f.user}`, body);
+  for (const [index, decide] of [web, operator].entries()) {
+    if (index === 0) {
+      await f.apply();
+      assert.equal((await decide({ action: "decline", note: "Show the bot." })).status, 200);
+      assert.equal((await creatorRow(f.user)).decision_note, "Show the bot.");
+      await f.apply();
+      assert.equal((await decide({ action: "approve", note: "Welcome." })).status, 200);
+      assert.equal((await creatorRow(f.user)).decision_note, "Welcome.");
+    }
+    const added = await f.service.addVideo(f.user, `https://youtu.be/api-${index}`), video = added.videos[0].id;
+    assert.equal((await decide({ action: "approve_video" })).status, 400);
+    assert.equal((await decide({ action: "approve_video", video, note: "x".repeat(CREATOR_NOTE_MAX + 1) })).status, 400);
+    const approved = await decide({ action: "approve_video", video, note: "Good walkthrough." });
+    assert.equal(approved.status, 200); assert.equal((await approved.json()).videos[0].note, "Good walkthrough.");
+    assert.equal((await decide({ action: "reject_video", video, reason: "other", note: "That link changed." })).status, 200);
+    const row = (await db.query("select approved_by,rejected_by,note from creator_videos where id=$1", [video])).rows[0];
+    assert.deepEqual(row, { approved_by: index ? "Operator" : "Miguel", rejected_by: index ? "Operator" : "Miguel", note: "That link changed." });
+  }
+});
+
+test("creator reminders log only notices that were sent", async t => {
+  const logs: string[] = []; t.mock.method(console, "log", (...args: unknown[]) => { logs.push(args.join(" ")); });
+  const f = await fixture(); await f.approve();
+  f.time(new Date(START.getTime() + 5 * DAY)); await f.service.round(); await f.service.round();
+  f.time(new Date(START.getTime() + 7 * DAY)); await f.service.expire();
+  assert.deepEqual(logs.filter(s => s.includes('"type":"creator_notice"')).map(s => JSON.parse(s)), [
+    { type: "creator_notice", owner: f.user, kind: "ending" }, { type: "creator_notice", owner: f.user, kind: "ended" },
+  ]);
+  await f.addApprovedVideo("https://youtu.be/next");
+  f.service.options.notices!.dm = async () => { throw new Error("DM closed"); };
+  f.time(new Date(START.getTime() + 12 * DAY)); await f.service.round();
+  assert.equal(logs.filter(s => s.includes('"type":"creator_notice"')).length, 2);
+});
+
+for (const withRole of [false, true]) test(`a hold committed while ${withRole ? "the role check waits" : "notices wait"} on the creator lock is seen`, async t => {
+  const members = new Map<string, string[]>(), server = withRole ? await roleServer(t, members) : null;
+  // Allowance posts may still be pending; role and notice checks must read the hold after taking the lock too.
+  const f = await fixture({ credits: { applyAllowances: async () => {} }, ...(server ? { role: server.role } : {}) });
+  members.set(f.user, []); await f.approve();
+  const client = await db.connect();
+  let work: Promise<void> | undefined;
+  try {
+    await client.query("begin");
+    await client.query("select user_id from creators where user_id=$1 for update", [f.user]);
+    const { rows: [{ pid }] } = await client.query("select pg_backend_pid() as pid");
+    await client.query(`insert into creator_videos(creator,url,url_key,added_at) values($1,'https://youtu.be/hold','hold',$2)`, [f.user, new Date(START.getTime() + 6 * DAY)]);
+    f.time(new Date(START.getTime() + 8 * DAY));
+    work = f.service.round();
+    const deadline = Date.now() + 5_000;
+    while (!(await db.query("select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))", [pid])).rowCount) {
+      assert.ok(Date.now() < deadline, "the check should reach the locked row");
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    await client.query("commit");
+  } finally { await client.query("rollback"); client.release(); await work; }
+  if (withRole) assert.deepEqual(members.get(f.user), [ROLE]);
+  assert.equal(f.messages.length, 1, "only the application's approval DM");
+  assert.equal((await creatorRow(f.user)).ended_notified_for, null);
 });

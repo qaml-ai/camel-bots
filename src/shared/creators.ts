@@ -16,13 +16,13 @@ export const CREATORS = {
   /** Free AI a UTC day while a creator's limits run, at cost: camel-builder, and each bot. Everyone else has $1 of each. */
   builderDailyUsd: 5,
   botDailyUsd: 5,
-  /** Limits run this long after a creator's newest video: from approval for the video they applied with. Videos don't stack. */
+  /** Limits run this long after the team approves a video: the application's, then each weekly one. Videos don't stack. */
   weekDays: 7,
   /** How long after signing up someone can still type a creator's code. */
   codeWindowDays: 14,
   /** A person from a creator's code only counts as a maker with a Discord account at least this old when they claimed it. */
   makerAccountAgeDays: 7,
-  /** The DM that limits are ending, this many days before: time to film this week's video. */
+  /** The DM that limits are ending, this many days before: time to film this week's video. Not sent while a video waits for the team. */
   endingNoticeDays: 2,
 };
 /**
@@ -128,14 +128,39 @@ export const DECLINE_WORDS: Record<VideoReason, string> = {
   other: "It wasn't the right fit this time.",
 };
 
+/** A weekly video: waiting for the team, approved (it started a week) or not counted. */
+export const VIDEO_STATES = ["waiting", "approved", "rejected"] as const;
+export type VideoState = typeof VIDEO_STATES[number];
+/** The longest note the team can add to a decision DM. The longest DM with one stays under Discord's 2,000 characters. */
+export const CREATOR_NOTE_MAX = 1000;
+/** A note as the team typed it, without blank runs or edges; null when there's nothing to send. */
+export function creatorNote(input: string | null | undefined): string | null {
+  const note = (input ?? "").replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return note || null;
+}
+/** A person's Discord profile, for the team to find them: null for ids that aren't Discord's (test users). */
+export const discordProfileUrl = (id: string) => /^\d{17,20}$/.test(id) ? `https://discord.com/users/${id}` : null;
+
 const day = (date: Date) => date.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+/** The team's own words, last: Discord quotes everything after ">>> ". */
+const withNote = (text: string, note?: string | null) => note ? `${text}\n**A note from the team:**\n>>> ${note}` : text;
+/** The listed reason, unless it's "other" and the team wrote their own. */
+const because = (reason: VideoReason, note?: string | null) => reason === "other" && note ? "" : `${DECLINE_WORDS[reason]} `;
 /** camelBot's DMs to creators. A new maker has no DM here: the invite program's 50 credits already sends one. */
 export const CREATOR_COPY = {
-  approved: (until: Date, code: string, link: string) => `**You're a camelBot creator!** For the next week you get ${CREATOR_DAILY_CREDITS} free credits a day for camel-builder and ${CREATOR_DAILY_CREDITS} for each bot, and the camelCreator role in the camelAI Discord. Add your next video by ${day(until)} to keep them. Your code is **${code}**. ${link}\nJoin the camelAI Discord to get your role and post your videos there: ${CREATOR_ROLE.invite}`,
-  declined: (reason: DeclineReason, link: string) => `**We couldn't approve your creator application yet.** ${DECLINE_WORDS[reason]} You can post another video and apply again. ${link}`,
+  approved: (until: Date, code: string, link: string, note?: string | null) => withNote(`**You're a camelBot creator!** For the next week you get ${CREATOR_DAILY_CREDITS} free credits a day for camel-builder and ${CREATOR_DAILY_CREDITS} for each bot, and the camelCreator role in the camelAI Discord. Add your next video by ${day(until)} to keep them. Your code is **${code}**. ${link}\nJoin the camelAI Discord to get your role and post your videos there: ${CREATOR_ROLE.invite}`, note),
+  declined: (reason: DeclineReason, link: string, note?: string | null) => withNote(`**We couldn't approve your creator application yet.** ${because(reason, note)}You can post another video and apply again. ${link}`, note),
   ending: (until: Date, link: string) => `**Your creator limits and camelCreator role end on ${day(until)}.** Add your next video by then to keep them. ${link}`,
-  ended: (code: string, link: string) => `**Your creator limits and camelCreator role ended.** Add a new video to get them back right away. Your code ${code} still works. ${link}`,
-  /** The video in angle brackets: a link without Discord's preview. */
-  videoRejected: (video: string, reason: VideoReason, link: string) => `**We couldn't count one of your videos.** ${DECLINE_WORDS[reason]} <${video}> Add another one to keep your creator limits and camelCreator role. ${link}`,
+  ended: (code: string, link: string) => `**Your creator limits and camelCreator role ended.** Add a new video and they come back once we approve it. Your code ${code} still works. ${link}`,
+  videoApproved: (until: Date, link: string, note?: string | null) => withNote(`**We approved your video!** Your creator limits and camelCreator role now run until ${day(until)}. Add your next video by then to keep them. ${link}`, note),
+  /**
+   * The video in angle brackets: a link without Discord's preview. next: the date to add another by while limits still
+   * run, "ended" when this ended them, "off" when they had already ended, or null when a newer video is waiting and
+   * there's nothing to ask.
+   */
+  videoRejected: (video: string, reason: VideoReason, next: Date | "ended" | "off" | null, link: string, note?: string | null) => withNote(next === "ended"
+    ? `**We couldn't count your video, so your creator limits and camelCreator role have ended.** ${because(reason, note)}<${video}> Add a new one to get them back. ${link}`
+    : `**We couldn't count your video.** ${because(reason, note)}<${video}>${next === "off" ? " Add a new one to get your creator limits and camelCreator role back."
+      : next ? ` Add another by ${day(next)} to keep your creator limits and camelCreator role.` : ""} ${link}`, note),
   removed: "**Your creator account has ended.** Your code won't work any more, and the camelCreator role is gone. Use Get help if that looks wrong.",
 };

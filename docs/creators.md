@@ -14,20 +14,40 @@ The code is `src/app/creators.ts`, the numbers and DMs `src/shared/creators.ts`.
    agreement to say the video is sponsored. There is no follower minimum. While pending, they can edit or withdraw
    the application. Edits keep its place in the queue and do not send another team email.
 3. **Review.** The team approves or declines on `/ops` (Creators tab) or with `scripts/ops.ts creator`. Each application
-   emails the team. Nothing is approved by itself: approvals are what bound the program's cost.
+   emails the team, with the applicant's Discord profile. Nothing is approved by itself: approvals are what bound the
+   program's cost. A decision can carry a note, the team's own words, which camelBot's DM quotes after its own.
 4. **Limits.** While a creator's limits run, they get $5 of free AI a UTC day (875 credits) for camel-builder and $5 for
    each bot, 5× everyone's $1.
 5. **Weekly videos.** Approval records the application video and starts 7 days of higher limits. An approved creator
-   adds a new video link and it counts at once, with no review wait. The date becomes the later of its current value
-   and 7 days from now. Videos do not stack: several added at once cannot bank weeks. A DM warns 2 days before the date.
-6. **After limits end.** The code keeps working. Adding a new video turns limits back on for 7 days, with no new
-   application. Only `creator remove` stops a code.
+   adds a new video link and it waits for the team, like an application (founder, 2026-11-05: to give feedback each
+   week and turn down a video that repeats the last one). Each new video emails the team. Approving it sets the date to
+   the later of its current value and 7 days from the approval, so videos do not stack. A DM warns 2 days before the
+   date, unless a video is already waiting. See [Weekly videos](#weekly-videos).
+6. **After limits end.** The code keeps working. Adding a new video turns limits back on for 7 days once the team
+   approves it, with no new application. Only `creator remove` stops a code.
 7. **The camelCreator role.** While limits run, the creator has the camelCreator role in the camelAI Discord. It goes when
    they end: losing it is meant to be felt (founder, 2026-11-05). See [Discord role](#discord-role).
 
-The team spot-checks videos and can reject one. Its week no longer counts: the date moves back to the earlier of
-its current value and the newest non-rejected video's added date plus 7 days (now if none remain). This never extends
-the date. Rejected links stay recorded and cannot be used again by anyone.
+## Weekly videos
+
+A weekly video is waiting (`creator_videos.approved_at` and `rejected_at` both null), approved or not counted.
+
+- **One waits at a time.** A second while one waits is refused (`video_waiting`): extra videos never added days, and
+  each one is the team's time. The creator page says to add the next once we've watched it.
+- **The hold.** A video added before the date keeps limits and the role on past the date until the team decides, so
+  someone on time never loses either because we were slow. No ending or ended DM goes while it waits. A video added
+  after the date holds nothing: limits come back when it's approved. The hold has no time limit: a review left for a
+  week costs at most a week of creator limits.
+- **Approve.** The date becomes the later of its current value and 7 days from now. camelBot DMs the new date.
+- **Don't count.** Works on a waiting video, and on an approved one found wrong later. Not counting a waiting video
+  never moves the date (so a team extension stays). Not counting an approved one moves the date back to the earlier of
+  its current value and the newest remaining approved video's approval plus 7 days (now if none remain). It never
+  extends the date. The DM says the next date to add one by, or that limits ended. Rejected links stay recorded and
+  cannot be used again by anyone.
+
+"One rule for limits on" is `creatorLimitsOnSql` in `src/app/creator-sql.ts`: approved, and the date is ahead or a
+video added before it waits. Allowances, the role, the minute check, `/api/creators/me` and the report all use it.
+Videos added before 2026-11-05's change counted when added; the migration marks them approved at that time.
 
 Video keys ignore the scheme, a leading `www.` or `m.`, trailing path slashes, fragments and tracking queries.
 YouTube watch links keep only `v`; `youtu.be` and YouTube shorts links use the same key as the watch link.
@@ -61,9 +81,9 @@ impostor to free their claims. The author handle and check are kept with the app
 
 The camelCreator role in the camelAI Discord (`CREATOR_ROLE` in `src/shared/creators.ts`) follows the limits exactly:
 
-- **On** when someone is approved, adds a new video or is extended, at once, through the shared camel app.
-- **Off** when their date passes, within a minute, or when they are removed or a rejected video pulls the date back,
-  at once.
+- **On** when someone is approved, has a video approved or is extended, at once, through the shared camel app.
+- **Off** when their date passes (and no video added before it waits), within a minute, or when they are removed or a
+  video not counted pulls the date back or ends a hold, at once.
 - Someone whose limits run but who isn't in the server is marked `not_in_server`. Each 15-minute round looks again, so
   the role arrives within 15 minutes of joining. The round also gives it back to anyone who lost it (left and rejoined,
   or had it taken by hand).
@@ -106,7 +126,9 @@ link becomes the code's. The old link still works.
 | Who sees the offer | 3 active days and a published bot | Founder's "come back more than once". 444 people on 2026-11-02. Soft: anyone can apply at `/creators` |
 | Creator free AI | $5 a day for camel-builder, $5 for each bot | 5× is felt at once and rarely reached. With $50 and $5 limits, the heaviest person in 14 days used $39 in all ($2.80 a day) |
 | Each new video (`weekDays`) | 7 days | One new video a week keeps the higher limits; videos do not stack |
-| Ending DM (`endingNoticeDays`) | 2 days before | Time to post the next video |
+| Ending DM (`endingNoticeDays`) | 2 days before, every 15-minute round | Time to post the next video. Not sent while one waits |
+| Videos waiting at once | 1 | Extra videos never added days; each is the team's time |
+| A note with a decision (`CREATOR_NOTE_MAX`) | 1,000 characters | The longest DM with one stays under Discord's 2,000 |
 | Typing a code | 14 days after sign-up | Typed codes are for new accounts |
 | Makers count | Discord account 7+ days old | As rewards.ts: a small barrier to alts, silent |
 | Number of creators | None | Approvals are the control. The Creators tab shows AI spent and cost per maker |
@@ -131,10 +153,14 @@ and opens `/creators` gets the same page and form.
 - camel-builder knows of it and mentions it only if they ask about making videos or promoting camelBot. It is told not
   to bring it up.
 
-There is no mass DM. DMs go to applicants and creators only: approved, declined, video rejected, ending, ended and removed.
-The approved DM links the camelAI Discord for the role; ending, ended, video rejected and removed say the role goes too.
-Ending and ended respect "Free credit updates" (`users.notify_referrals`); decisions always send. Ending and ended
-notices are claimed before sending and keyed by `active_until`, so each week's date gets its own notice.
+There is no mass DM. DMs go to applicants and creators only: approved, declined, video approved, video not counted,
+ending, ended and removed. The approved DM links the camelAI Discord for the role; ending, ended, video not counted and
+removed say the role goes too. Approved, declined, video approved and video not counted quote the team's note last,
+under "A note from the team:". With the reason "other" and a note, the note replaces the reason's words.
+Ending and ended respect "Free credit updates" (`users.notify_referrals`, on unless they turn it off); decisions always
+send. Ending and ended notices are claimed before sending and keyed by `active_until`, so each week's date gets its own
+notice. Each sent is logged as `creator_notice` with its kind. A video not counted claims the ended notice when it ends
+limits, and the ending notice when the date is within 2 days: its own DM already says so.
 
 ## Disclosure
 
@@ -150,8 +176,9 @@ count anything of value. So the form asks them to agree to say the video is spon
 | no row, qualified | | `offer` |
 | `pending` | null | `pending`: can edit profiles or withdraw to free them |
 | `declined` | null | `declined`: keeps profile claims; can apply again, with `declineReason` |
-| `approved` | future | `approved`: can add a new video |
-| `approved` | past | `ended`: a new video turns limits back on; no new application |
+| `approved` | future | `approved`: can add a new video (one waiting at a time) |
+| `approved` | past, a video added before it waiting | `approved`: limits held until the team decides |
+| `approved` | past | `ended`: a new video turns limits back on once approved; no new application |
 | `removed` | | `removed`: final; the code stops and profiles are freed; can't apply, be approved or extended again |
 
 `limits_on` says whether the last confirmed allowance post was for an active creator. `limits_dirty` is committed
@@ -166,32 +193,42 @@ and the creator row and sends both buckets, so a team-set budget above $5 stays 
 ## Operations
 
 `scripts/ops.ts creators`, `/ops/creators`, the ops MCP's `creators` tool and the `/ops` Creators tab (not on read
-tokens) show pending applications and every creator: claimed profiles, code, date, camelCreator role (`discord_role`: on, not_in_server or off), link views, sign-ups, sign-ups who messaged, makers,
-non-rejected video count (`videos`), newest non-rejected video date (`last_video_at`), AI spent in 30 days, and
-`idle_friends` at 5 or more sign-ups most of whom never messaged. The summary has the totals and
-`usd_per_maker`. The `recent_videos` list shows videos added in the last 14 days, newest first, at most 200:
-`id`, `creator`, `name`, `code`, `url`, `added_at`, `rejected`, `author`, `author_check`. Pending applications also show
-`video_author` and `video_check`. The CLI and MCP show `by @handle (link)` or `(lookup)`, or `owner not checked`.
-Use these to spot-check new videos.
+tokens) show:
+
+- `pending` applications and `waiting_videos` (every waiting video, oldest first, with the creator's date, `held`, and
+  `previous`: their last 3 approved videos, to compare). These are what the team answers.
+- `creators`: claimed profiles, code, date, `held`, `waiting`, camelCreator role (`discord_role`: on, not_in_server or
+  off), link views, sign-ups, sign-ups who messaged, makers, approved video count (`videos`), newest approved video date
+  (`last_video_at`), `history` (their last 5 videos of any state, with reason and note: the tab opens a creator's row to these), AI spent in 30 days, and `idle_friends` at 5 or more sign-ups most of whom never messaged.
+- `recent_videos`: videos added in the last 14 days, newest first, at most 200, with `state`, `reason`, `note`,
+  `decided_at` and `decided_by`.
+- `declined`: every declined application, newest first, with `reason`, `note`, `decided_at` and `decided_by`.
+- The summary: totals, `videos_waiting`, `declined` and `usd_per_maker`.
+
+Every person has `username` (their Discord @name) and `discord_url` (`https://discord.com/users/<id>`), to find them in
+Discord. The team emails carry the same. Applications and videos show `video_author`/`author` and their check: the CLI
+and MCP show `by @handle (link)` or `(lookup)`, or `owner not checked`.
 
 Writes, on the operator's word only, each an ops event with the author:
 
-- `scripts/ops.ts creator approve <user> [--code CODE]`: refuses removed accounts
-- `scripts/ops.ts creator decline <user> [--reason not_about_camelbot|not_found|other]`
+- `scripts/ops.ts creator approve <user> [--code CODE] [--note TEXT]`: refuses removed accounts
+- `scripts/ops.ts creator decline <user> [--reason not_about_camelbot|not_found|other] [--note TEXT]`
 - `scripts/ops.ts creator extend <user> <days>`: adds days from the later of now and the current date; refuses removed accounts
 - `scripts/ops.ts creator remove <user> [reason...]`: final; frees their profile claims
-- `scripts/ops.ts creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other]`: defaults to `other`
+- `scripts/ops.ts creator approve-video <user> <videoId> [--note TEXT]`: a waiting video of an approved creator
+- `scripts/ops.ts creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other] [--note TEXT]`: defaults to `other`
 
-The operator API writes at `POST /ops/creators` with `{ user, action, author, code?, reason?, days?, video? }` and the operator token.
-`user` is an id or unambiguous name. The web uses `POST /api/ops/creators/:user` with `{ action, code?, reason?, days?, video? }`;
-it requires a team session and takes the author from it. Actions are `approve`, `decline`, `remove`, `extend` and
-`reject_video` (with a video id string).
+The operator API writes at `POST /ops/creators` with `{ user, action, author, code?, reason?, days?, video?, note? }` and the operator token.
+`user` is an id or unambiguous name. The web uses `POST /api/ops/creators/:user` with `{ action, code?, reason?, days?, video?, note? }`;
+it requires a team session and takes the author from it. Actions are `approve`, `decline`, `remove`, `extend`,
+`approve_video` and `reject_video` (both with a video id string). `note` goes with approve, decline and both video
+actions, and is kept: `creators.decision_note`, `creator_videos.note`.
 Both return the creator's current account shape. Reads are `GET /ops/creators` and `GET /api/ops/creators` (team only).
 
 People read their application and 10 newest videos at `GET /api/creators/me`. They apply or edit a pending application
 at `POST /api/creators/apply`, withdraw it at `DELETE /api/creators/apply`, and add a video at
 `POST /api/creators/videos` with `{ url }`. Applying and adding videos each allow 10 attempts per user per minute.
-Approved creators, including those whose limits ended, cannot apply again. Declined applicants can reapply with a
+A video added while one waits answers `video_waiting`. Approved creators, including those whose limits ended, cannot apply again. Declined applicants can reapply with a
 fresh queue date and team email. Withdrawal deletes only a pending application and returns their eligibility state.
 
 Codes share a transaction lock with referral and reward code creation, so simultaneous claims across tables cannot

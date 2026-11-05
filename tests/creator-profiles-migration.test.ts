@@ -137,16 +137,19 @@ test("profile and owner writes work against the migrated schema, including rollb
   assert.equal(report.recent_videos[0].author, "sky"); assert.equal(report.recent_videos[0].author_check, "link");
   assert.equal(compactCreatorsReport(report).creators[0].profiles, "youtube @sky, tiktok @sky");
   assert.equal(compactCreatorsReport(report).recent_videos[0].owner, "by @sky (link)");
+  await service.approveVideo("one", { video: added.videos[0].id, author: "Team" });
   for (const [index, result] of [new Error("offline"), { author_url: "https://youtube.com/channel/UCabc" }, null].entries()) {
     lookup = result;
     const status = await service.addVideo("one", `https://youtu.be/unchecked-${index}`);
     assert.equal(status.videos[0].author, null); assert.equal(status.videos[0].authorCheck, "unchecked");
+    await service.approveVideo("one", { video: status.videos[0].id, author: "Team" });
   }
   lookup = { author_unique_id: "sky" };
   const short = await service.addVideo("one", "https://vm.tiktok.com/short");
   assert.equal(short.videos[0].author, "sky"); assert.equal(short.videos[0].authorCheck, "lookup");
   lookup = { author_unique_id: "other" };
   await assert.rejects(service.addVideo("one", "https://vt.tiktok.com/mismatch"), { code: "video_not_yours" });
+  await service.approveVideo("one", { video: short.videos[0].id, author: "Team" });
   const timeout = new Creators({ ...service.options, fetch: async () => new Promise<Response>(() => {}) });
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const work = timeout.addVideo("one", "https://youtu.be/timeout");
@@ -157,4 +160,25 @@ test("profile and owner writes work against the migrated schema, including rollb
   await service.apply("two", { ...input, videoUrl: "https://example.org/new", code: "OTHER" });
   await service.withdraw("two");
   assert.equal((await db.query("select * from creator_profiles")).rowCount, 0);
+});
+
+test("video review migration backfills only non-rejected videos and leaves new submissions waiting", async t => {
+  const db = new PGlite(); t.after(() => db.close());
+  await db.exec("create table users(id text primary key)");
+  await db.exec(readFileSync(new URL("../migrations/202611020049_creators.sql", import.meta.url), "utf8"));
+  await db.exec(`insert into users values('one');
+    insert into creators(user_id,status,code,social_url,video_url,disclosure_agreed_at)
+      values('one','approved','ONE','https://example.org','https://example.org/video',now());
+    insert into creator_videos(creator,url,url_key,added_at,rejected_at) values
+      ('one','https://example.org/approved','approved','2026-11-01T00:00:00Z',null),
+      ('one','https://example.org/rejected','rejected','2026-11-02T00:00:00Z','2026-11-03T00:00:00Z');`);
+  await db.exec(readFileSync(new URL("../migrations/202611051835_creator_video_review.sql", import.meta.url), "utf8"));
+  const { rows } = await db.query("select url_key,approved_at,approved_by,note from creator_videos order by id");
+  assert.deepEqual(rows, [
+    { url_key: "approved", approved_at: new Date("2026-11-01T00:00:00Z"), approved_by: null, note: null },
+    { url_key: "rejected", approved_at: null, approved_by: null, note: null },
+  ]);
+  await db.exec("insert into creator_videos(creator,url,url_key) values('one','https://example.org/new','new')");
+  assert.deepEqual((await db.query("select url_key from creator_videos where approved_at is null and rejected_at is null")).rows, [{ url_key: "new" }]);
+  assert.deepEqual((await db.query("select decision_note from creators")).rows, [{ decision_note: null }]);
 });

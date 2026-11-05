@@ -3,7 +3,7 @@ import { PreviewServer } from "./preview-server.ts";
 import { TestServerCounts } from "./test-server-counts.ts";
 import { Creators } from "./creators.ts";
 import { CREATOR_ROLE, DEFAULT_CREATORS_MODE, type CreatorsMode } from "../shared/creators.ts";
-import { creatorApplicationEmail } from "../api/help-emails.ts";
+import { creatorApplicationEmail, creatorVideoEmail } from "../api/help-emails.ts";
 import { ownerNoticeDm } from "../ops/owner-notices.ts";
 import { inviteCommand } from "../discord/camel/invite.ts";
 import { BuilderHealer } from "../ops/heal-builder.ts";
@@ -513,6 +513,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       const to = (config.help?.to ?? HELP_TO_DEFAULT).split(",").map(value => value.trim()).filter(Boolean);
       if (!mailer || !from || !to.length || !config.web) return;
       await mailer.send({ from: `camel bots <${from}>`, to, ...creatorApplicationEmail(application, config.web.publicUrl) }, AbortSignal.timeout(15_000));
+    },
+    onVideo: async video => {
+      const { mailer, from } = config.issueReports ?? {};
+      const to = (config.help?.to ?? HELP_TO_DEFAULT).split(",").map(value => value.trim()).filter(Boolean);
+      if (!mailer || !from || !to.length || !config.web) return;
+      await mailer.send({ from: `camel bots <${from}>`, to, ...creatorVideoEmail({ ...video, id: video.creator }, config.web.publicUrl) }, AbortSignal.timeout(15_000));
     },
   });
   const creditsSetup = config.camelRun.configureCredits !== false ? startCredits(credits, config.web?.publicUrl, db, config.node) : undefined;
