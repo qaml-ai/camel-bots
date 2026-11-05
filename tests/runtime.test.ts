@@ -2004,6 +2004,11 @@ test("bundling checks the tools export and the manifest's agents", { skip, timeo
   await refused(`export const tools = { Lookup: { description: "x", input: { type: "object" }, run() {} } }; ${handlers}`, /tools\.Lookup: a tool's name/);
   await refused(`export const tools = { lookup: { description: "x", input: { type: "object" } } }; ${handlers}`, /must be an object with a run function/);
   await refused(`export const tools = { lookup: { description: "x", input: { type: "object" }, timeoutMs: 999999, run() {} } }; ${handlers}`, /timeoutMs/);
+  // A tool's line for while it runs: kept, trimmed; one line of 80 characters at most.
+  const working = await version(`export const tools = { lookup: { description: "Find", input: { type: "object" }, working: " 🎨 Desenhando… ", run() {} } }; ${handlers}`);
+  assert.equal(working.manifest.tools?.[0]?.working, "🎨 Desenhando…");
+  await refused(`export const tools = { lookup: { description: "x", input: { type: "object" }, working: "one\\ntwo", run() {} } }; ${handlers}`, /tools\.lookup\.working: one line/);
+  await refused(`export const tools = { lookup: { description: "x", input: { type: "object" }, working: "${"a".repeat(81)}", run() {} } }; ${handlers}`, /tools\.lookup\.working/);
   await refused(`export const manifest = { tools: [] }; ${handlers}`, /Invalid manifest/);
 });
 

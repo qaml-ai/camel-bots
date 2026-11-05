@@ -148,6 +148,7 @@ const ToolSpecSchema = z.strictObject({
     .refine(input => Buffer.byteLength(JSON.stringify(input)) <= AGENT_LIMITS.toolSchemaBytes, `at most ${AGENT_LIMITS.toolSchemaBytes} bytes of JSON`),
   timeoutMs: z.number().int().min(1_000).max(AGENT_LIMITS.toolTimeoutMs.max).optional(),
   cpuMs: z.number().int().min(1).max(EVENT_LIMITS.max.cpuMs).optional(),
+  working: z.string().trim().min(1).max(80).regex(/^[^\r\n]*$/, "one line").optional(),
 });
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 

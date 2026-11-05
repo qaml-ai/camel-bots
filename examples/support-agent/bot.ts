@@ -34,6 +34,7 @@ export const tools = {
     description: "Find one of Acme's orders by its number (like A-1001): what it is, its status, and when it should arrive",
     input: { type: "object", properties: { order: { type: "string", description: "The order number" } }, required: ["order"] },
     timeoutMs: 10_000,
+    working: "📦 looking up the order",
     async run(args: { order: string }, ctx) {
       await ctx.sql.exec("create table if not exists orders (id text primary key not null, item text not null, status text not null, eta text)");
       for (const order of ORDERS) await ctx.sql.exec("insert or ignore into orders values (?, ?, ?, ?)", order.id, order.item, order.status, order.eta);

@@ -129,8 +129,10 @@ function streamNote(end: TurnEnd, images = false): { text: string; note: string 
   return { text: end.text || (images ? "" : "(no answer)"), note: "" };
 }
 
-/** A tool call as a stream's status line. */
-export function toolStatus(name: string, args: unknown): string {
+/** A tool call as a stream's status line: a bot tool's own `working` line when it has one (by its name, without `bot__`). */
+export function toolStatus(name: string, args: unknown, working?: Record<string, string>): string {
+  const own = name.startsWith("bot__") ? working?.[name.slice(5)] : undefined;
+  if (own) return own;
   if (name === "web_search") return "🔎 searching the web";
   if (name === "web_fetch") {
     try { return `🌐 reading ${new URL(String((args as { url?: unknown })?.url)).host}`; } catch { return "🌐 reading a page"; }
@@ -155,6 +157,11 @@ export class TurnText {
   status = "";
   get text() { return this.current || this.last; }
 
+  /** The bot's tools' own status lines (StreamState.working). */
+  private readonly working?: Record<string, string>;
+
+  constructor(working?: Record<string, string>) { this.working = working; }
+
   take(event: any) {
     switch (event?.type) {
       case "message_start":
@@ -173,7 +180,7 @@ export class TurnText {
         }
         break;
       case "tool_execution_start":
-        this.status = toolStatus(String(event.toolName ?? ""), event.args);
+        this.status = toolStatus(String(event.toolName ?? ""), event.args, this.working);
         break;
       case "tool_execution_end":
         this.status = "";
@@ -309,7 +316,7 @@ export class Turns {
     const { camelRun } = this.options.agents;
     const stream = await this.stream(row);
     stream?.start();
-    const folded = new TurnText();
+    const folded = new TurnText(row.stream?.working);
     let cursor: string | null = null;
     let record: RequestRecord | undefined;
     let checked = Date.now();

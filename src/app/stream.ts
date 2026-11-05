@@ -65,6 +65,8 @@ export interface StreamState {
   attached?: boolean;
   /** The images it could fetch, and so showed (by path): one that couldn't be isn't shown. */
   shown?: string[];
+  /** The agent's tools' own lines for while they run (BotToolSpec.working), by tool name, as the turn started. */
+  working?: Record<string, string>;
 }
 
 export interface TurnStreamOptions {

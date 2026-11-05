@@ -1688,6 +1688,11 @@ declare module "camel-bots" {
     timeoutMs?: number;
     /** CPU ms: 5,000 by default, 10,000 at most. */
     cpuMs?: number;
+    /**
+     * What a streamed answer shows while this tool runs, in the bot's language: one line of 80 characters at most,
+     * like "🎨 Desenhando…". Without it the line is "🛠 " and the tool's name.
+     */
+    working?: string;
     /** Returns JSON for the model (64 KB at most); a throw is the call's error. */
     run(args: Args, ctx: Ctx, call: ToolCall): Promise<unknown> | unknown;
   }

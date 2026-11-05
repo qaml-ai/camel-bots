@@ -138,6 +138,7 @@ export const tools = {
     description: "Find an order by its number: status, items, and when it ships",
     input: { type: "object", properties: { order: { type: "string", description: "The order number, like A-1234" } }, required: ["order"] },
     timeoutMs: 20_000,   // optional: 30 s by default, 120 s at most
+    working: "📦 looking up the order",   // optional: the stream's line while it runs
     async run(args: { order: string }, ctx, call) {
       const [row] = await ctx.sql.query("select status, items, ships_at from orders where id = ?", args.order);
       return row ?? { error: `No order ${args.order}` };
@@ -153,6 +154,8 @@ export const tools = {
   most), wall time its `timeoutMs`. `call` is `{ id, agent: { name, key }, turn, user, channel, guild }`: `id` is the
   same for every attempt of one call (key side effects by it), and the rest is the turn's (`turn` null when none runs). `ctx.reply` throws (a tool call
   answers the model, not Discord).
+- `working` (one line, 80 characters at most) is what a streamed answer shows while the tool runs, written in the
+  bot's language; without it, `🛠 lookup_order`. The turn keeps its tools' lines from when it started.
 - What it returns (JSON, 64 KB at most) is the result the model reads; what it throws, the model reads as the call's
   error. Its logs go to the bot's logs.
 - A tool event holds the bot's database like any event, so a slow tool delays the bot's other events: keep tools
@@ -241,8 +244,8 @@ is for display. The watcher asks for it when it sees the turn's `response` frame
   follow-up message (`message_reference` to the first; a follow-up through the interaction webhook for commands). A
   split inside a code block closes the fence and reopens it in the next message. At most 10 messages a turn (about
   19,000 characters); the rest is cut, with a note to say so.
-- While a built-in or bot tool runs, a last line says so (`-# 🔎 searching the web`, `-# 🛠 lookup_order`), dropped when
-  text resumes.
+- While a built-in or bot tool runs, a last line says so (`-# 🔎 searching the web`, `-# 🛠 lookup_order`, or a bot
+  tool's own `working` line), dropped when text resumes.
 - The final edit writes the outcome's whole text (so dropped deltas never show). A turn that stopped early adds a
   subtext line (`-# stopped: this answer reached its time limit`); a failed turn with no text shows one short line
   (`The bot's AI budget for today is used; it resets at midnight UTC.`). Allowed mentions are none: the model can

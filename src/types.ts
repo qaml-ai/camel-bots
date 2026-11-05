@@ -1458,6 +1458,8 @@ export interface BotToolSpec {
   input: Record<string, unknown>;
   timeoutMs?: number;
   cpuMs?: number;
+  /** The line a streamed answer shows while it runs, in the bot's language ("🎨 Desenhando…"); else "🛠 <name>". */
+  working?: string;
 }
 
 /** A form: 1-5 fields (text included). */

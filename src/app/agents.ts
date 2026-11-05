@@ -180,6 +180,12 @@ export type VoiceAgent = { agent: string | null; instructions: string | null; ab
 /** What a voice call's agent is told about the requests its voice sends. */
 const VOICE_NOTE = "You also answer for the bot's voice in Discord voice calls: those requests say so. Do the work they need with your tools first, then answer in a few plain spoken sentences (no markdown, lists, links or emoji): your reply is read aloud.";
 
+/** The `working` lines of an agent's tools, by name: what its streamed answer shows while one runs. None: undefined. */
+export function toolWorking(manifest: BotManifest, config: BotAgentConfig): Record<string, string> | undefined {
+  const lines = (manifest.tools ?? []).filter(tool => tool.working && (!config.tools || config.tools.includes(tool.name))).map(tool => [tool.name, tool.working!] as const);
+  return lines.length ? Object.fromEntries(lines) : undefined;
+}
+
 /**
  * A voice call's agent (ask_agent): the bot's first declared agent with web search added, so a call can look things up
  * however the bot's text agents are set up; a bot without agents gets one that answers for it, with web search and its
@@ -523,6 +529,8 @@ export class BotAgents {
     credit: { bucket: string; used: string; since?: number };
     /** The chain depth of its messages, when a bot's message started it (src/discord/hear-bots.ts). */
     chain?: number;
+    /** Its tools' own lines for while they run (toolWorking), kept with its stream. */
+    working?: Record<string, string>;
   }): Promise<string> {
     const { db } = this.options;
     const { bot, name, key, agentId, origin, target, interaction, files, preview } = turn;
@@ -538,7 +546,7 @@ export class BotAgents {
         insert into bot_agent_turns (id, bot, name, key, agent_id, state, guild, channel, user_id, user_name, data, stream, interaction_token, interaction_app, budget_usd, lease_node, lease_until, preview, speak, chain)
         values ($1, $2, $3, $4, $5, 'running', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now() + $16 * interval '1 millisecond', $17, $18, $19)`,
         [id, bot, name, key, agentId, origin.guild, origin.channel, origin.user?.id ?? null, origin.user?.name ?? null, JSON.stringify(turn.data),
-          target ? JSON.stringify({ target, messages: [] }) : null, interaction?.token ?? null, interaction?.applicationId ?? null, spend, this.options.node, TURN_LIMITS.leaseMs,
+          target ? JSON.stringify({ target, messages: [], ...(turn.working ? { working: turn.working } : {}) }) : null, interaction?.token ?? null, interaction?.applicationId ?? null, spend, this.options.node, TURN_LIMITS.leaseMs,
           preview ? JSON.stringify(preview) : null, false, turn.chain && turn.chain > 1 ? turn.chain : null]);
       return false;
     });
@@ -688,7 +696,7 @@ export class BotAgents {
     const text = await this.heard(bot, request.text, options.audio ?? []);
     const turn = await this.start({
       bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
-      credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd), since }, chain: sendDepth(event),
+      credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd), since }, chain: sendDepth(event), working: toolWorking(manifest, config),
       onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
     });
     return { turn };
@@ -774,7 +782,7 @@ export class BotAgents {
       const turn = await this.start({
         bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
         preview: { ...preview, run },
-        credit: { bucket: BUILDER_BUCKET, used: previewBudgetUsed(daily) },
+        credit: { bucket: BUILDER_BUCKET, used: previewBudgetUsed(daily) }, working: toolWorking(manifest, config),
         onRefused: async status => { if (status === 404) await this.options.db.query("delete from preview_agents where agent_id = $1", [agentId]); },
       });
       await this.options.db.query("update preview_runs set request = request || jsonb_build_object('turn', $3::text) where bot = $1 and seq = $2", [bot, run, turn]);
