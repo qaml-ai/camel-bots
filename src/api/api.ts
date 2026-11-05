@@ -833,7 +833,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { user } = signedIn(context);
     return ok(S.CreatorMe, config.creators ? await config.creators.status(user.id) : {
       enabled: false, status: "locked", activeDays: 0, needDays: CREATORS.minActiveDays, live: false,
-      code: null, link: null, socialUrl: null, videoUrl: null, appliedAt: null, activeUntil: null, declineReason: null, suggestedCode: null,
+      code: null, link: null, socialUrl: null, videoUrl: null, appliedAt: null, activeUntil: null, declineReason: null, declineNote: null, suggestedCode: null,
       profiles: [], videos: [],
       stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: CREATOR_DAILY_CREDITS,
     });
@@ -1534,8 +1534,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/creators/code", summary: "Check a creator code while typing; 30 a minute per user", query: { code: "The creator code to check; trimmed and upper-cased" }, response: S.CreatorCodeCheck },
   { method: "POST", path: "/api/creators/apply", summary: "Apply for a creator account or edit a pending application; 10 attempts per user per minute", body: S.ApplyCreator, response: S.CreatorMe },
   { method: "DELETE", path: "/api/creators/apply", summary: "Withdraw a pending creator application", response: S.CreatorMe },
-  { method: "POST", path: "/api/creators/videos", summary: "Add a new creator video for a week of higher limits; videos do not stack; 10 attempts per user per minute", body: S.AddCreatorVideo, response: S.CreatorMe },
-  { method: "POST", path: "/api/ops/creators/{user}", summary: "Team-only creator decision, extension or video rejection (reject_video with video id and optional reason)", body: S.OpsCreator, response: S.CreatorMe },
+  { method: "POST", path: "/api/creators/videos", summary: "Submit a new creator video for team review; approval starts a week of higher limits; 10 attempts per user per minute", body: S.AddCreatorVideo, response: S.CreatorMe },
+  { method: "POST", path: "/api/ops/creators/{user}", summary: "Team-only creator decision or extension; approve_video and reject_video need a video id; application and video decisions accept an optional note, rejections an optional reason", body: S.OpsCreator, response: S.CreatorMe },
   { method: "POST", path: "/api/rewards/redeem", summary: "Redeem a free-credit code; 10 attempts per signed-in user per minute", body: S.RedeemCode, response: S.RedeemedCode },
   { method: "GET", path: "/api/rewards", summary: "The signed-in user’s paid and waiting earned credits, monthly counts and recent servers", response: S.Rewards },
   { method: "GET", path: "/api/credits/today", summary: "Today's free AI pools, shared credit balance and paid pace forecast until the reset; cached for 30 seconds", query: { fresh: "1 to bypass the cache and refresh this owner's entry after a purchase; omit to use the cache" }, response: S.CreditsToday },

@@ -139,7 +139,7 @@
     },
     "/api/creators/videos": {
       "post": {
-        "summary": "Add a new creator video for a week of higher limits; videos do not stack; 10 attempts per user per minute",
+        "summary": "Submit a new creator video for team review; approval starts a week of higher limits; 10 attempts per user per minute",
         "operationId": "postApiCreatorsVideos",
         "requestBody": {
           "required": true,
@@ -177,7 +177,7 @@
     },
     "/api/ops/creators/{user}": {
       "post": {
-        "summary": "Team-only creator decision, extension or video rejection (reject_video with video id and optional reason)",
+        "summary": "Team-only creator decision or extension; approve_video and reject_video need a video id; application and video decisions accept an optional note, rejections an optional reason",
         "operationId": "postApiOpsCreatorsBy_user",
         "parameters": [
           {
@@ -10036,6 +10036,10 @@
               "other"
             ]
           },
+          "declineNote": {
+            "nullable": true,
+            "type": "string"
+          },
           "suggestedCode": {
             "nullable": true,
             "type": "string"
@@ -10086,6 +10090,18 @@
                 "rejected": {
                   "type": "boolean"
                 },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "waiting",
+                    "approved",
+                    "rejected"
+                  ]
+                },
+                "note": {
+                  "nullable": true,
+                  "type": "string"
+                },
                 "reason": {
                   "nullable": true,
                   "type": "string",
@@ -10114,6 +10130,8 @@
                 "url",
                 "addedAt",
                 "rejected",
+                "state",
+                "note",
                 "reason",
                 "author",
                 "authorCheck"
@@ -10164,6 +10182,7 @@
           "appliedAt",
           "activeUntil",
           "declineReason",
+          "declineNote",
           "suggestedCode",
           "profiles",
           "videos",
@@ -10270,7 +10289,8 @@
               "decline",
               "remove",
               "extend",
-              "reject_video"
+              "reject_video",
+              "approve_video"
             ]
           },
           "code": {
@@ -10280,6 +10300,10 @@
             "type": "string"
           },
           "reason": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "note": {
             "type": "string",
             "maxLength": 1000
           },

@@ -1,4 +1,4 @@
-import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, DECLINE_REASONS, VIDEO_REASONS } from "@shared/creators";
+import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, DECLINE_REASONS, VIDEO_REASONS, VIDEO_STATES } from "@shared/creators";
 import { z } from "zod";
 import { DEFAULT_VOICE, type VoiceCharacter } from "@shared/voices";
 import { ANNOUNCEMENTS, type Announcement } from "@shared/announcements";
@@ -1353,28 +1353,44 @@ export const creatorMeSchema = z.object({
   enabled: z.boolean(), status: z.enum(CREATOR_STATUSES), activeDays: z.number().int(), needDays: z.number().int(), live: z.boolean(),
   code: z.string().nullable(), link: z.string().nullable(), socialUrl: z.string().nullable(), videoUrl: z.string().nullable(),
   appliedAt: z.string().nullable(), activeUntil: z.string().nullable(), declineReason: z.enum(DECLINE_REASONS).nullable(), suggestedCode: z.string().nullable(),
+  // A node from before video review, during a deploy, sends no note or state: every video it has counted.
+  declineNote: z.string().nullable().default(null),
   profiles: z.array(z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() })),
   videos: z.array(z.object({ id: z.string(), url: z.string(), addedAt: z.string(), rejected: z.boolean(), reason: z.enum(VIDEO_REASONS).nullable(),
+    state: z.enum(VIDEO_STATES).optional(), note: z.string().nullable().default(null),
     author: z.string().nullable(), authorCheck: z.enum(VIDEO_AUTHOR_CHECKS) })),
   stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), dailyCredits: z.number().int(),
 });
 export type CreatorMe = z.infer<typeof creatorMeSchema>;
+/** A video's review state, also from a node that sent none. */
+export const videoState = (video: CreatorMe["videos"][number]) => video.state ?? (video.rejected ? "rejected" : "approved");
 export const creatorCodeCheckSchema = z.object({
   code: z.string(), available: z.boolean(), reason: z.enum(["bad_code", "taken"]).nullable(), suggestion: z.string().nullable(),
 });
 export type CreatorCodeCheck = z.infer<typeof creatorCodeCheckSchema>;
 export type ApplyCreator = import("./openapi.gen").components["schemas"]["ApplyCreator"];
 export interface AddCreatorVideo { url: string }
-export interface OpsCreator { action: "approve" | "decline" | "remove" | "extend" | "reject_video"; code?: string; reason?: string; days?: number; video?: string }
+export interface OpsCreator { action: "approve" | "decline" | "remove" | "extend" | "reject_video" | "approve_video"; code?: string; reason?: string; days?: number; video?: string; note?: string }
+/** Who someone is in Discord: their @name and a link to their profile (null for test users). */
+const discordPerson = { username: z.string().nullable(), discord_url: z.string().nullable() };
+const opsVideoLink = z.object({ id: z.string(), url: z.string(), added_at: z.string() });
 export const opsCreatorsSchema = z.object({
-  summary: z.object({ pending: z.number(), active: z.number(), ended: z.number(), removed: z.number(), signups_30d: z.number(), makers_30d: z.number(), ai_usd_30d: z.number(), usd_per_maker_30d: z.number().nullable() }),
-  pending: z.array(z.object({ id: z.string(), name: z.string(), applied_at: z.string(), code: z.string(), social_url: z.string(), video_url: z.string(),
+  summary: z.object({ pending: z.number(), videos_waiting: z.number(), declined: z.number(), active: z.number(), ended: z.number(), removed: z.number(), signups_30d: z.number(), makers_30d: z.number(), ai_usd_30d: z.number(), usd_per_maker_30d: z.number().nullable() }),
+  pending: z.array(z.object({ id: z.string(), name: z.string(), ...discordPerson, applied_at: z.string(), code: z.string(), social_url: z.string(), video_url: z.string(),
     profiles: creatorMeSchema.shape.profiles, video_author: z.string().nullable(), video_check: z.enum(VIDEO_AUTHOR_CHECKS), joined: z.string(),
     active_days: z.number(), live_bots: z.number(), people_reached_7d: z.number(), discord_account_days: z.number().nullable(), team: z.boolean() })),
-  creators: z.array(z.object({ id: z.string(), name: z.string(), status: z.string(), code: z.string(), approved_at: at, active_until: at, limits_on: z.boolean(),
-    profiles: creatorMeSchema.shape.profiles, videos: z.number(), last_video_at: at,
+  declined: z.array(z.object({ id: z.string(), name: z.string(), ...discordPerson, applied_at: z.string(), decided_at: at, decided_by: z.string().nullable(),
+    reason: z.enum(DECLINE_REASONS), note: z.string().nullable(), code: z.string(), video_url: z.string(), profiles: creatorMeSchema.shape.profiles,
+    video_author: z.string().nullable(), video_check: z.enum(VIDEO_AUTHOR_CHECKS) })),
+  creators: z.array(z.object({ id: z.string(), name: z.string(), ...discordPerson, status: z.string(), code: z.string(), approved_at: at, active_until: at, limits_on: z.boolean(),
+    held: z.boolean(), waiting: z.boolean(), profiles: creatorMeSchema.shape.profiles, videos: z.number(), last_video_at: at,
+    // Their last few videos, newest first, with what we decided and told them.
+    history: z.array(z.object({ id: z.string(), url: z.string(), added_at: z.string(), state: z.enum(VIDEO_STATES), reason: z.enum(VIDEO_REASONS).nullable(), note: z.string().nullable() })).default([]),
     views: z.number(), signups: z.number(), messaged: z.number(), makers: z.number(), ai_usd_30d: z.number(), flags: z.array(z.string()), team: z.boolean() })),
-  recent_videos: z.array(z.object({ id: z.string(), creator: z.string(), name: z.string(), code: z.string(), url: z.string(), added_at: z.string(), rejected: z.boolean(),
+  waiting_videos: z.array(z.object({ id: z.string(), creator: z.string(), name: z.string(), ...discordPerson, code: z.string(), url: z.string(), added_at: z.string(),
+    author: z.string().nullable(), author_check: z.enum(VIDEO_AUTHOR_CHECKS), active_until: at, held: z.boolean(), previous: z.array(opsVideoLink) })),
+  recent_videos: z.array(z.object({ id: z.string(), creator: z.string(), name: z.string(), ...discordPerson, code: z.string(), url: z.string(), added_at: z.string(), rejected: z.boolean(),
+    state: z.enum(VIDEO_STATES), reason: z.enum(VIDEO_REASONS).nullable(), note: z.string().nullable(), decided_at: at, decided_by: z.string().nullable(),
     author: z.string().nullable(), author_check: z.enum(VIDEO_AUTHOR_CHECKS) })),
 });
 export type OpsCreators = z.infer<typeof opsCreatorsSchema>;
@@ -1382,3 +1398,5 @@ export type OpsCreatorAction = OpsCreator;
 export type OpsCreatorApplication = OpsCreators["pending"][number];
 export type OpsCreatorRow = OpsCreators["creators"][number];
 export type OpsCreatorVideo = OpsCreators["recent_videos"][number];
+export type OpsCreatorWaitingVideo = OpsCreators["waiting_videos"][number];
+export type OpsCreatorDeclined = OpsCreators["declined"][number];

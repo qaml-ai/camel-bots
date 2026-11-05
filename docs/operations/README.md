@@ -202,7 +202,7 @@ has changed in production, so a mistaken apply is undone by applying the previou
 
 ## Budgets and limits
 
-Creator accounts get higher builder and bot allowances while active; the greater of the tenant default, the owner's bot budget and the creator allowance applies. Approve, decline, extend, remove or reject a video (`scripts/ops.ts creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other]`) only on the operator's word; see [creators](../creators.md).
+Creator accounts get higher builder and bot allowances while active; the greater of the tenant default, the owner's bot budget and the creator allowance applies. Approve, decline, extend, remove, approve a video (`scripts/ops.ts creator approve-video <user> <videoId> [--note TEXT]`) or reject one (`scripts/ops.ts creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other] [--note TEXT]`) only on the operator's word. Application approvals and declines also accept `--note TEXT`; see [creators](../creators.md).
 
 | Limit | Default | Where | Reviewed: date, why it exists, hits at last review |
 |---|---|---|---|

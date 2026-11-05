@@ -1,3 +1,4 @@
+import { discordProfileUrl } from "../shared/creators.ts";
 import { escapeHtml } from "./http.ts";
 import type { HELP_BLOCKING, HELP_TOPICS } from "./schemas.ts";
 import { COLORS, button, codeBlock, embed, heading, note, paragraph, strong, subheading, userEmail } from "./user-email.ts";
@@ -287,8 +288,19 @@ export function emailCodeEmail(code: string, publicUrl?: string): Email {
 }
 
 /** A new application, to the team only. User-supplied links are escaped like Get help's. */
-export function creatorApplicationEmail(application: { name: string; socialUrl: string; videoUrl: string }, publicUrl: string): Email {
+export function creatorApplicationEmail(application: { id: string; name: string; username: string | null; socialUrl: string; videoUrl: string }, publicUrl: string): Email {
   const subject = `New creator application: ${oneLine(application.name)}`;
-  const rows: Rows = [["Social profile", link(application.socialUrl)], ["Video", link(application.videoUrl)], ["Review", link(new URL("/ops?tab=creators", publicUrl).toString())]];
+  const discord = discordProfileUrl(application.id), username = application.username ? `@${application.username}` : null;
+  const rows: Rows = [["Discord", discord ? { ...link(discord, username ?? discord), text: username ? `${username} (${discord})` : discord } : null], ["Social profile", link(application.socialUrl)], ["Video", link(application.videoUrl)], ["Review", link(new URL("/ops?tab=creators", publicUrl).toString())]];
+  return { subject, text: `${subject}\n\n${textRows(rows)}\n`, html: page(subject, subject, htmlRows(rows)) };
+}
+
+/** A weekly video waiting for review, to the team only. */
+export function creatorVideoEmail(video: { id: string; name: string; username: string | null; url: string; previousUrl: string | null }, publicUrl: string): Email {
+  const subject = `New creator video: ${oneLine(video.name)}`;
+  const discord = discordProfileUrl(video.id), username = video.username ? `@${video.username}` : null;
+  const rows: Rows = [["Discord", discord ? { ...link(discord, username ?? discord), text: username ? `${username} (${discord})` : discord } : null],
+    ["Video", link(video.url)], ["Last approved video", video.previousUrl ? link(video.previousUrl) : null],
+    ["Review", link(new URL("/ops?tab=creators", publicUrl).toString())]];
   return { subject, text: `${subject}\n\n${textRows(rows)}\n`, html: page(subject, subject, htmlRows(rows)) };
 }

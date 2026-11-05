@@ -99,7 +99,10 @@ function CreatorWay() {
   if (status === "approved") {
     return (
       <Way icon={Video} title={words.approved.title} tag={words.approved.tag}>
-        {creator?.code && creator.activeUntil ? <p>{words.approved.line(creator.code, date(creator.activeUntil, { month: "long", day: "numeric", timeZone: "UTC" }))}</p> : null}
+        {creator?.code && creator.activeUntil ? (
+          // Past their date while a video waits for us, their limits stay on: no date to show.
+          <p>{Date.parse(creator.activeUntil) > Date.now() ? words.approved.line(creator.code, date(creator.activeUntil, { month: "long", day: "numeric", timeZone: "UTC" })) : words.approved.held(creator.code)}</p>
+        ) : null}
         {go(words.approved.button)}
       </Way>
     );

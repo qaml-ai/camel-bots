@@ -1,4 +1,4 @@
-import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, DECLINE_REASONS, VIDEO_REASONS } from "../shared/creators.ts";
+import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, VIDEO_STATES, CREATOR_NOTE_MAX, DECLINE_REASONS, VIDEO_REASONS } from "../shared/creators.ts";
 import { z } from "zod";
 import { CREDIT_PRODUCTS, PAYWALL_ACTIONS, PAYWALL_TRIGGERS } from "../shared/paywall.ts";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
@@ -752,9 +752,9 @@ export const RedeemedCode = z.object({ credits: z.number().int(), waiting: z.boo
 export const CreatorMe = z.object({
   enabled: z.boolean(), status: z.enum(CREATOR_STATUSES), activeDays: z.number().int(), needDays: z.number().int(), live: z.boolean(),
   code: z.string().nullable(), link: z.string().nullable(), socialUrl: z.string().nullable(), videoUrl: z.string().nullable(),
-  appliedAt: z.string().nullable(), activeUntil: z.string().nullable(), declineReason: z.enum(DECLINE_REASONS).nullable(), suggestedCode: z.string().nullable(),
+  appliedAt: z.string().nullable(), activeUntil: z.string().nullable(), declineReason: z.enum(DECLINE_REASONS).nullable(), declineNote: z.string().nullable(), suggestedCode: z.string().nullable(),
   profiles: z.array(z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() })),
-  videos: z.array(z.object({ id: z.string(), url: z.string(), addedAt: z.string(), rejected: z.boolean(), reason: z.enum(VIDEO_REASONS).nullable(),
+  videos: z.array(z.object({ id: z.string(), url: z.string(), addedAt: z.string(), rejected: z.boolean(), state: z.enum(VIDEO_STATES), note: z.string().nullable(), reason: z.enum(VIDEO_REASONS).nullable(),
     author: z.string().nullable(), authorCheck: z.enum(VIDEO_AUTHOR_CHECKS) })),
   stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), dailyCredits: z.number().int(),
 }).meta({ id: "CreatorMe" });
@@ -766,6 +766,6 @@ export const ApplyCreator = z.object({
   socialUrl: z.string().optional(), videoUrl: z.string(), code: z.string(), disclosure: z.boolean(),
 }).refine(input => input.profiles !== undefined || input.socialUrl !== undefined, { message: "Add 1 to 3 profiles." }).meta({ id: "ApplyCreator" });
 export const AddCreatorVideo = z.object({ url: z.string() }).meta({ id: "AddCreatorVideo" });
-export const OpsCreator = z.object({ action: z.enum(["approve", "decline", "remove", "extend", "reject_video"]), code: z.string().optional(), video: z.string().optional(),
-  reason: z.string().max(1000).optional(), days: z.number().int().positive().optional(),
+export const OpsCreator = z.object({ action: z.enum(["approve", "decline", "remove", "extend", "reject_video", "approve_video"]), code: z.string().optional(), video: z.string().optional(),
+  reason: z.string().max(1000).optional(), note: z.string().max(CREATOR_NOTE_MAX).optional(), days: z.number().int().positive().optional(),
 }).meta({ id: "OpsCreator" });

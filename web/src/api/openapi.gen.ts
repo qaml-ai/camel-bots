@@ -65,7 +65,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add a new creator video for a week of higher limits; videos do not stack; 10 attempts per user per minute */
+        /** Submit a new creator video for team review; approval starts a week of higher limits; 10 attempts per user per minute */
         post: operations["postApiCreatorsVideos"];
         delete?: never;
         options?: never;
@@ -82,7 +82,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Team-only creator decision, extension or video rejection (reject_video with video id and optional reason) */
+        /** Team-only creator decision or extension; approve_video and reject_video need a video id; application and video decisions accept an optional note, rejections an optional reason */
         post: operations["postApiOpsCreatorsBy_user"];
         delete?: never;
         options?: never;
@@ -3204,6 +3204,7 @@ export interface components {
             activeUntil: string | null;
             /** @enum {string|null} */
             declineReason: "not_about_camelbot" | "not_found" | "other" | null;
+            declineNote: string | null;
             suggestedCode: string | null;
             profiles: {
                 /** @enum {string} */
@@ -3216,6 +3217,9 @@ export interface components {
                 url: string;
                 addedAt: string;
                 rejected: boolean;
+                /** @enum {string} */
+                state: "waiting" | "approved" | "rejected";
+                note: string | null;
                 /** @enum {string|null} */
                 reason: "not_about_camelbot" | "not_found" | "other" | "not_new" | null;
                 author: string | null;
@@ -3252,10 +3256,11 @@ export interface components {
         };
         OpsCreator: {
             /** @enum {string} */
-            action: "approve" | "decline" | "remove" | "extend" | "reject_video";
+            action: "approve" | "decline" | "remove" | "extend" | "reject_video" | "approve_video";
             code?: string;
             video?: string;
             reason?: string;
+            note?: string;
             days?: number;
         };
     };

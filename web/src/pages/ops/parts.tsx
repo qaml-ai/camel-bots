@@ -225,6 +225,11 @@ export interface ColumnDef<T> {
   /** Not a sort key. */
   fixed?: boolean;
   cell: (row: T) => ReactNode;
+  /**
+   * The first column of a table whose rows open: under the row's open button, outside it, in line with its text. For
+   * what a button can't hold, as a link.
+   */
+  after?: (row: T) => ReactNode;
 }
 
 export interface TableState {
@@ -332,13 +337,16 @@ export function Table<T extends { id: string }>(props: {
                         )}
                       >
                         {index === 0 && props.expand ? (
-                          <button
-                            type="button" aria-expanded={opened} aria-controls={detail} onClick={() => toggle(row.id)}
-                            className={cn("inline-flex items-start gap-1 rounded text-left", FOCUS)}
-                          >
-                            <ChevronRight aria-hidden className={cn("mt-px size-3.5 shrink-0 text-dc-faint transition-transform", opened && "rotate-90 text-foreground")} />
-                            <span>{column.cell(row)}</span>
-                          </button>
+                          <>
+                            <button
+                              type="button" aria-expanded={opened} aria-controls={detail} onClick={() => toggle(row.id)}
+                              className={cn("inline-flex items-start gap-1 rounded text-left", FOCUS)}
+                            >
+                              <ChevronRight aria-hidden className={cn("mt-px size-3.5 shrink-0 text-dc-faint transition-transform", opened && "rotate-90 text-foreground")} />
+                              <span>{column.cell(row)}</span>
+                            </button>
+                            {column.after ? <div className="mt-0.5 pl-[1.125rem]">{column.after(row)}</div> : null}
+                          </>
                         ) : (
                           column.cell(row)
                         )}

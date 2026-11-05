@@ -1,19 +1,22 @@
-import { Check, Copy, ExternalLink, Lightbulb, Send, Ticket, TrendingUp, Video, X } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
-import { ApiError, type CreatorMe } from "@/api";
+import { ChevronDown, ExternalLink, X } from "lucide-react";
+import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
+import { ApiError, videoState, type CreatorMe } from "@/api";
 import { useAddCreatorVideo, useApplyCreator, useCreatorCodeCheck, useCreatorMe, useWithdrawCreator } from "@/api/queries";
-import { Way } from "@/pages/free-credits";
+import { modalContent, modalFooter } from "@/components/discord/modal";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { useCreatorCopy } from "@/lib/creators-copy";
 import { useI18n } from "@/i18n";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
-import { CREATORS, CREATOR_PLATFORMS, CREATOR_PLATFORM_NAMES, DECLINE_WORDS, creatorProfile, type CreatorPlatform, type DeclineReason } from "@shared/creators";
+import { cn } from "@/lib/utils";
+import { BOX, CARD_TITLE, Card, Checkbox, EYEBROW, LINK, Quote, ROWS, RowText, Section, Select, StatusTag } from "@/pages/creators/parts";
+import { CREATORS, CREATOR_PLATFORMS, CREATOR_PLATFORM_NAMES, DECLINE_WORDS, creatorProfile, type CreatorPlatform, type DeclineReason, type VideoState as State } from "@shared/creators";
 
 /**
  * The creator program (docs/creators.md): what it is and the form, for anyone who opens it; then their application, or
  * their code, numbers and date. Everything else about it is one line somewhere else that leads here, once they qualify.
+ * Drawn as Discord draws its settings (creators/parts.tsx): small capitals over each group, cards with hairline rows.
  */
 export function CreatorsPage() {
   const words = useCreatorCopy();
@@ -25,15 +28,25 @@ export function CreatorsPage() {
 
 export function CreatorsView({ creator }: { creator: CreatorMe }) {
   const words = useCreatorCopy();
-  const { t, date } = useI18n();
+  const { date } = useI18n();
   if (!creator.enabled) return <main className="p-6">{words.closed}</main>;
   const { status } = creator;
   if (status === "removed") return <Page title={words.removed.title} lead={words.removed.line} />;
   if (status === "pending") return <Pending creator={creator} />;
   if (status === "approved" || status === "ended") {
+    // A video waiting for us: past their date, it holds their limits on until we decide.
+    const waiting = creator.videos.some((video) => videoState(video) === "waiting");
+    const until = date(creator.activeUntil!, { month: "long", day: "numeric", timeZone: "UTC" });
+    // The date is the one fact that matters here: it stands out from the sentence around it.
+    const dated = (sentence: (date: string) => string) => {
+      const [before, after] = sentence("\u0000").split("\u0000");
+      return <>{before}<span className="font-semibold whitespace-nowrap text-dc-strong">{until}</span>{after}</>;
+    };
+    const lead = status === "ended" ? (waiting ? words.ended.waiting : words.ended.lead)
+      : !waiting ? dated(words.approved.lead) : Date.parse(creator.activeUntil!) > Date.now() ? dated(words.approved.waiting) : words.approved.held;
     return (
-      <Page title={words[status].title} lead={status === "approved" ? words.approved.lead(date(creator.activeUntil!, { month: "long", day: "numeric", timeZone: "UTC" })) : words.ended.lead}>
-        {status === "approved" ? <Tiles /> : null}
+      <Page title={words[status].title} lead={lead}>
+        <Tiles off={status === "ended"} />
         <Videos creator={creator} />
         <YourCode code={creator.code!} link={creator.link!} />
         <Numbers creator={creator} />
@@ -41,55 +54,92 @@ export function CreatorsView({ creator }: { creator: CreatorMe }) {
       </Page>
     );
   }
+  return <Offer creator={creator} />;
+}
+
+/**
+ * The offer, and the same again after a decline. The code in the form is theirs to change, and the words to say in "In
+ * every video" follow it as they type, so the link they'd say is the one they're applying with.
+ */
+function Offer({ creator }: { creator: CreatorMe }) {
+  const words = useCreatorCopy();
+  const [code, setCode] = useState(creator.code ?? creator.suggestedCode ?? "");
   return (
-    <Page title={words.offer.title} lead={words.offer.lead}>
-      {status === "declined" ? (
-        <section className="rounded-lg border border-input bg-card p-3.5 text-[13px] leading-[18px] text-dc-text">
-          <h2 className="text-sm font-semibold text-dc-strong">{words.declined.title}</h2>
-          <p className="mt-0.5">{creator.declineReason ? `${t(DECLINE_WORDS[creator.declineReason as DeclineReason])} ` : ""}{words.declined.again}</p>
-        </section>
-      ) : null}
+    // After a decline, the notice comes before the button, so "Post another video and apply again" leads into it.
+    <Page title={words.offer.title} lead={words.offer.lead} notice={creator.status === "declined" ? <Declined creator={creator} /> : null} action={<ToApply />}>
       <Tiles />
-      <Way icon={TrendingUp} title={words.how.title}>
-        <ol className="grid list-outside list-decimal gap-1 pl-4">{words.how.steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
-      </Way>
-      <Ideas code={creator.suggestedCode ?? words.form.codeHint} />
-      <Apply creator={creator} />
+      <How />
+      <Ideas code={code || words.form.codeHint} />
+      <Apply creator={creator} code={code} onCode={setCode} />
     </Page>
   );
 }
 
-function Page({ title, lead, children }: { title: string; lead: string; children?: ReactNode }) {
+function Page({ title, lead, notice, action, children }: { title: string; lead: ReactNode; notice?: ReactNode; action?: ReactNode; children?: ReactNode }) {
   const copy = useCreatorCopy();
   return (
-    <main className="mx-auto grid w-full max-w-[640px] content-start gap-3 px-6 py-10 max-md:px-4 max-md:py-6">
-      <header className="grid gap-1 pb-1">
-        <h1 className="text-2xl leading-tight font-semibold text-dc-strong">{title}</h1>
-        <p className="text-sm text-muted-foreground">{lead}</p>
+    <main className="mx-auto grid w-full max-w-[640px] content-start gap-8 px-6 pt-10 pb-14 max-md:gap-7 max-md:px-4 max-md:pt-6 max-md:pb-10">
+      <header className="-mb-3 grid gap-1.5">
+        <h1 className="text-2xl leading-[30px] font-semibold text-dc-strong">{title}</h1>
+        <p className="text-base leading-[22px] text-dc-subtle">{lead}</p>
+        {notice ? <div className="pt-3">{notice}</div> : null}
+        {action ? <div className={notice ? "pt-2" : "pt-2.5"}>{action}</div> : null}
       </header>
       {children}
-      <footer className="pt-1 text-xs text-muted-foreground">
+      <footer className="text-xs leading-4 text-muted-foreground">
         {copy.footer}{" "}
-        <a className="text-dc-link hover:underline" href={REFERRAL_TERMS_URL} target="_blank" rel="noreferrer">{copy.terms}</a>
+        <a className={LINK} href={REFERRAL_TERMS_URL} target="_blank" rel="noreferrer">{copy.terms}</a>
       </footer>
     </main>
   );
 }
 
-/** What the limits are, side by side: the whole offer in two numbers. */
-function Tiles() {
+/**
+ * What a creator gets: the number big, as the offer. Greyed while it isn't theirs (applied and waiting, or their limits
+ * ended), with what they get for now.
+ */
+function Tiles({ off = false }: { off?: boolean }) {
   const { t, number } = useI18n();
   const copy = useCreatorCopy();
+  // "{credits} credits" in their language, with the number set apart from the word around it.
+  const [before, after] = t("{credits} credits", { credits: "\u0000" }).split("\u0000");
   return (
-    <section className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-      {copy.tiles.map((tile) => (
-        <div key={tile.what} className="grid gap-0.5 rounded-lg border border-brand/30 bg-brand/10 p-3.5">
-          <p className="text-[13px] leading-[18px] text-dc-text">{t("{credits} credits", { credits: number(tile.credits) })}</p>
-          <p className="text-[13px] leading-[18px] text-dc-text">{tile.what}</p>
-          <p className="text-xs text-muted-foreground">{tile.note}</p>
-        </div>
-      ))}
-    </section>
+    // Side by side; one over the other where two would squeeze their words onto three lines.
+    <div className="@container">
+      <div className="grid grid-cols-2 gap-3 @max-[440px]:grid-cols-1 @max-[440px]:gap-2">
+        {copy.tiles.map((tile) => (
+          <Card key={tile.what} className="grid content-start gap-1 px-4 pt-3.5 pb-4 @max-[440px]:pt-3 @max-[440px]:pb-3.5">
+            <p className="flex flex-wrap items-baseline gap-x-1.5">
+              {before ? <span className="text-base font-semibold text-dc-text">{before}</span> : null}
+              <span className={cn("text-[32px] leading-10 font-bold tracking-[-0.01em] tabular-nums @max-[440px]:text-[28px] @max-[440px]:leading-9", off ? "text-muted-foreground" : "text-dc-strong")}>{number(tile.credits)}</span>
+              {after ? <span className={cn("text-base font-semibold", off ? "text-muted-foreground" : "text-dc-text")}>{after.trim()}</span> : null}
+            </p>
+            <p className="text-sm leading-[18px] text-dc-text">{tile.what}</p>
+            <p className="pt-0.5 text-xs leading-4 text-muted-foreground">{off ? tile.ended : tile.note}</p>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The three steps, numbered as Discord numbers a setup's steps: a grey disc, then the words. */
+function How() {
+  const copy = useCreatorCopy();
+  const { number } = useI18n();
+  return (
+    <Section title={copy.how.title}>
+      <Card>
+        <ol className={ROWS}>
+          {copy.how.steps.map((step, i) => (
+            <li key={i} className="flex items-start gap-3 px-4 py-3">
+              <span aria-hidden className="grid size-6 flex-none place-items-center rounded-full bg-secondary text-xs font-bold text-dc-strong tabular-nums">{number(i + 1)}</span>
+              <span className="pt-0.5 text-sm leading-5 text-dc-text">{step}</span>
+            </li>
+          ))}
+        </ol>
+      </Card>
+    </Section>
   );
 }
 
@@ -99,23 +149,47 @@ const linkOf = (code: string) => `${window.location.host}/r/${code}`;
 /** Most people who see the offer haven't posted yet, and these are what gets them started: never folded away. */
 function Ideas({ code }: { code: string }) {
   const copy = useCreatorCopy();
+  // The words to say, with the link in them set apart: it's the part they need to get right.
+  const [before, after] = copy.ideas.quote("\u0000").split("\u0000");
   return (
-    <Way icon={Lightbulb} title={copy.ideas.title}>
-      <ul className="grid list-outside list-disc gap-1 pl-4">
-        {copy.ideas.list.map((idea) => <li key={idea}>{idea}</li>)}
-      </ul>
-      <h3 className="pt-1 font-semibold text-dc-strong">{copy.ideas.every}</h3>
-      <ul className="grid list-outside list-disc gap-1 pl-4">
-        <li>{copy.ideas.say(linkOf(code))}</li>
-        <li>{copy.ideas.sponsored}</li>
-      </ul>
-    </Way>
+    <>
+      <Section title={copy.ideas.title}>
+        <Card>
+          <ul className={ROWS}>
+            {copy.ideas.list.map((idea) => <li key={idea.title} className="px-4 py-3"><RowText title={idea.title} line={idea.line} /></li>)}
+          </ul>
+        </Card>
+      </Section>
+      <Section title={copy.ideas.every}>
+        <Card>
+          <ul className={ROWS}>
+            <li className="px-4 py-3">
+              <RowText title={copy.ideas.say.title} line={copy.ideas.say.line}>
+                <Quote className="mt-2">
+                  <p className="text-sm leading-5 wrap-anywhere text-dc-text">{before}<span className="font-semibold text-dc-strong">{linkOf(code)}</span>{after}</p>
+                </Quote>
+              </RowText>
+            </li>
+            <li className="px-4 py-3"><RowText title={copy.ideas.sponsored.title} line={copy.ideas.sponsored.line} /></li>
+          </ul>
+        </Card>
+      </Section>
+    </>
   );
 }
 
-const FIELD = "grid gap-1";
+/** A form field: Discord's small capitals over the box, and its help under it. */
+function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-2">
+      <label htmlFor={id} className={EYEBROW}>{label}</label>
+      {children}
+    </div>
+  );
+}
+
 /** Link boxes take a link as people type it, "tiktok.com/@name" included: the server adds https://. A url box would refuse it. */
-const LINK = { type: "text", inputMode: "url", autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
+const LINK_BOX = { type: "text", inputMode: "url", autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
 
 /** The code as typed, once typing pauses: one check per pause, not per letter. */
 function useSettled(value: string, ms = 400) {
@@ -134,11 +208,11 @@ function CodeCheck({ code, onUse }: { code: string; onUse: (code: string) => voi
   const answer = useCreatorCodeCheck(settled).data;
   // An answer for a code they've since changed would mislead.
   if (!answer || answer.code !== code) return null;
-  if (answer.available) return <p aria-live="polite" className="text-xs text-dc-green-text">{copy.form.codeFree(code)}</p>;
+  if (answer.available) return <p aria-live="polite" className="text-sm leading-5 text-dc-green-text">{copy.form.codeFree(code)}</p>;
   return (
-    <p aria-live="polite" className="text-xs text-dc-red-text">
+    <p aria-live="polite" className="text-sm leading-5 text-dc-red-soft">
       {answer.reason === "taken" ? copy.form.codeTaken(code) : copy.form.refused.bad_code}
-      {answer.suggestion ? <>{" "}<button type="button" className="text-dc-link hover:underline" onClick={() => onUse(answer.suggestion!)}>{copy.form.useCode(answer.suggestion)}</button></> : null}
+      {answer.suggestion ? <>{" "}<button type="button" className={cn(LINK, "font-medium")} onClick={() => onUse(answer.suggestion!)}>{copy.form.useCode(answer.suggestion)}</button></> : null}
     </p>
   );
 }
@@ -147,10 +221,14 @@ const NAMED = ["profile_taken", "video_not_yours"];
 const refusedWords = (error: unknown, words: Record<string, string>, failed: string) =>
   error instanceof ApiError ? words[error.code] ?? (NAMED.includes(error.code) ? error.message : failed) : failed;
 
+/** A refusal, in Discord's red for words. */
+function Refused({ children }: { children: ReactNode }) {
+  return <p role="alert" className="text-sm leading-5 text-dc-red-soft">{children}</p>;
+}
+
 type ProfileRow = { platform: CreatorPlatform; handle: string };
 /** Handles are typed, not links: no url keyboard, and no capitals or corrections added to them. */
 const HANDLE = { type: "text", autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
-const SELECT = "h-9 flex-none rounded-md border border-input bg-transparent px-2 text-base text-dc-text shadow-xs outline-none focus-visible:border-ring md:text-sm dark:bg-input/30";
 
 /** Where they post: an app and an @name for each, up to three. A pasted link sets the app itself once they leave the box. */
 function Profiles({ rows, onChange }: { rows: ProfileRow[]; onChange: (rows: ProfileRow[]) => void }) {
@@ -162,14 +240,13 @@ function Profiles({ rows, onChange }: { rows: ProfileRow[]; onChange: (rows: Pro
     if (parsed && parsed.platform !== row.platform) set(index, { platform: parsed.platform });
   };
   return (
-    <fieldset className={FIELD}>
-      <legend className="pb-1 text-sm leading-none font-medium">{copy.form.profiles}</legend>
-      <p className="text-xs text-muted-foreground">{copy.form.profilesHelp}</p>
+    <fieldset aria-describedby="creator-profiles-help" className="grid gap-2">
+      <legend className={cn(EYEBROW, "pb-2")}>{copy.form.profiles}</legend>
       {rows.map((row, index) => (
         <div key={index} className="flex gap-2">
-          <select aria-label={copy.form.platformLabel(index + 1)} className={SELECT} value={row.platform} onChange={(event) => set(index, { platform: event.target.value as CreatorPlatform })}>
+          <Select aria-label={copy.form.platformLabel(index + 1)} className="w-[132px] max-sm:w-[116px]" value={row.platform} onChange={(event) => set(index, { platform: event.target.value as CreatorPlatform })}>
             {CREATOR_PLATFORMS.map((platform) => <option key={platform} value={platform}>{platform === "other" ? t(CREATOR_PLATFORM_NAMES[platform]) : CREATOR_PLATFORM_NAMES[platform]}</option>)}
-          </select>
+          </Select>
           <Input
             {...HANDLE}
             aria-label={copy.form.handleLabel(index + 1)}
@@ -177,17 +254,18 @@ function Profiles({ rows, onChange }: { rows: ProfileRow[]; onChange: (rows: Pro
             value={row.handle}
             onChange={(event) => set(index, { handle: event.target.value })}
             onBlur={() => settle(index)}
-            className="min-w-0 flex-1"
+            className={cn(BOX, "min-w-0 flex-1")}
           />
           {rows.length > 1 ? (
-            <Button type="button" variant="ghost" size="icon" aria-label={copy.form.removeProfile(index + 1)} onClick={() => onChange(rows.filter((_, at) => at !== index))}>
-              <X aria-hidden />
+            <Button type="button" variant="ghost" size="icon" className="size-10 flex-none rounded-lg text-dc-subtle hover:text-dc-strong" aria-label={copy.form.removeProfile(index + 1)} onClick={() => onChange(rows.filter((_, at) => at !== index))}>
+              <X aria-hidden className="size-5" />
             </Button>
           ) : null}
         </div>
       ))}
+      <p id="creator-profiles-help" className="text-sm leading-5 text-dc-subtle">{copy.form.profilesHelp}</p>
       {rows.length < CREATORS.maxProfiles ? (
-        <button type="button" className="justify-self-start text-[13px] text-dc-link hover:underline" onClick={() => onChange([...rows, { platform: rows.at(-1)?.platform ?? "tiktok", handle: "" }])}>{copy.form.addProfile}</button>
+        <button type="button" className={cn(LINK, "justify-self-start pt-0.5 text-sm font-medium")} onClick={() => onChange([...rows, { platform: rows.at(-1)?.platform ?? "tiktok", handle: "" }])}>{copy.form.addProfile}</button>
       ) : null}
     </fieldset>
   );
@@ -197,14 +275,18 @@ function Profiles({ rows, onChange }: { rows: ProfileRow[]; onChange: (rows: Pro
 const profileRows = (creator: CreatorMe): ProfileRow[] =>
   creator.profiles.length ? creator.profiles.map(({ platform, handle, url }) => ({ platform, handle: platform === "other" || handle.includes("/") ? url : `@${handle}` })) : [{ platform: "tiktok", handle: "" }];
 
-/** The form, to apply or, with onDone, to change an application still waiting: the same request either way. */
-function Apply({ creator, onDone }: { creator: CreatorMe; onDone?: () => void }) {
+/**
+ * The form, to apply or, with onDone, to change an application still waiting: the same request either way. The offer
+ * passes its code in (code, onCode), so the page's words to say follow it; changing an application keeps its own.
+ */
+function Apply({ creator, onDone, code: shared, onCode }: { creator: CreatorMe; onDone?: () => void; code?: string; onCode?: (code: string) => void }) {
   const copy = useCreatorCopy();
   const apply = useApplyCreator();
   const editing = !!onDone;
   const [profiles, setProfiles] = useState(() => profileRows(creator));
   const [videoUrl, setVideo] = useState(editing ? creator.videoUrl ?? "" : "");
-  const [code, setCode] = useState(creator.code ?? creator.suggestedCode ?? "");
+  const [own, setOwn] = useState(creator.code ?? creator.suggestedCode ?? "");
+  const code = shared ?? own, setCode = onCode ?? setOwn;
   const [disclosure, setDisclosure] = useState(editing);
   const filled = profiles.filter((row) => row.handle.trim());
   const ready = filled.length && videoUrl.trim() && code.length >= 3 && disclosure;
@@ -213,49 +295,83 @@ function Apply({ creator, onDone }: { creator: CreatorMe; onDone?: () => void })
     if (ready) apply.mutate({ profiles: filled.map((row) => ({ platform: row.platform, handle: row.handle.trim() })), videoUrl: videoUrl.trim(), code, disclosure }, { onSuccess: onDone });
   };
   return (
-    <Way lead icon={Send} title={editing ? copy.pending.sent : copy.form.title}>
-      <form onSubmit={submit} className="grid gap-3">
-        <Profiles rows={profiles} onChange={(rows) => { setProfiles(rows); apply.reset(); }} />
-        <div className={FIELD}>
-          <Label htmlFor="creator-video">{copy.form.video}</Label>
-          <Input id="creator-video" {...LINK} autoComplete="off" placeholder={copy.form.videoHint} value={videoUrl} onChange={(event) => setVideo(event.target.value)} />
-        </div>
-        <div className={FIELD}>
-          <Label htmlFor="creator-code">{copy.form.code}</Label>
-          <Input
-            id="creator-code"
-            autoCapitalize="characters"
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={20}
-            placeholder={copy.form.codeHint}
-            value={code}
-            aria-describedby="creator-code-help"
-            onChange={(event) => setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
-          />
-          <p id="creator-code-help" className="text-xs text-muted-foreground wrap-anywhere">{copy.form.codeHelp(linkOf(code || copy.form.codeHint))}</p>
-          <CodeCheck code={code} onUse={setCode} />
-        </div>
-        <label className="flex items-start gap-2">
-          <input type="checkbox" className="mt-0.5 size-4 flex-none accent-brand" checked={disclosure} onChange={(event) => setDisclosure(event.target.checked)} />
-          <span>{copy.form.sponsored}</span>
-        </label>
-        {apply.error ? <p role="alert" className="text-dc-red-text">{refusedWords(apply.error, copy.form.refused, copy.form.failed)}</p> : null}
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="blurple" disabled={!ready || apply.isPending}>{apply.isPending ? copy.form.sending : editing ? copy.pending.save : copy.form.send}</Button>
-          {editing ? <Button type="button" variant="grey" onClick={onDone}>{copy.pending.cancel}</Button> : null}
-        </div>
-      </form>
-    </Way>
+    <section aria-labelledby={APPLY}>
+      <Card className="grid gap-5 p-4">
+        {/*
+          Where the header's Apply button lands: focus comes here, not into a box, so no keyboard pops up on a phone. A
+          heading isn't a control, so no ring: a screen reader still starts reading here.
+        */}
+        <h2 id={APPLY} tabIndex={-1} className={cn(CARD_TITLE, "scroll-mt-8 outline-none")}>{editing ? copy.pending.sent : copy.form.title}</h2>
+        <form onSubmit={submit} className="grid gap-6">
+          <Profiles rows={profiles} onChange={(rows) => { setProfiles(rows); apply.reset(); }} />
+          <Field id="creator-video" label={copy.form.video}>
+            <Input id="creator-video" {...LINK_BOX} autoComplete="off" placeholder={copy.form.videoHint} value={videoUrl} onChange={(event) => setVideo(event.target.value)} className={BOX} />
+          </Field>
+          <Field id="creator-code" label={copy.form.code}>
+            <Input
+              id="creator-code"
+              autoCapitalize="characters"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={20}
+              placeholder={copy.form.codeHint}
+              value={code}
+              aria-describedby="creator-code-help"
+              onChange={(event) => setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+              className={cn(BOX, "font-semibold tracking-[0.04em] placeholder:font-normal placeholder:tracking-normal")}
+            />
+            <p id="creator-code-help" className="text-sm leading-5 wrap-anywhere text-dc-subtle">{copy.form.codeHelp(linkOf(code || copy.form.codeHint))}</p>
+            <CodeCheck code={code} onUse={setCode} />
+          </Field>
+          <Checkbox checked={disclosure} onChange={setDisclosure}>{copy.form.sponsored}</Checkbox>
+          {apply.error ? <Refused>{refusedWords(apply.error, copy.form.refused, copy.form.failed)}</Refused> : null}
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" variant="blurple" className="h-10 min-w-24 rounded-lg px-5" disabled={!ready || apply.isPending}>{apply.isPending ? copy.form.sending : editing ? copy.pending.save : copy.form.send}</Button>
+            {editing ? <Button type="button" variant="grey" className="h-10 min-w-24 rounded-lg px-5" onClick={onDone}>{copy.pending.cancel}</Button> : null}
+          </div>
+        </form>
+      </Card>
+    </section>
   );
 }
 
-function SentLink({ label, url }: { label: string; url: string }) {
+/** The form's heading, which the header's Apply button takes them to. */
+const APPLY = "creator-apply";
+
+/** The offer's main button, at the top as Discord's Nitro and Boost pages have theirs: it takes them down to the form. */
+function ToApply() {
+  const copy = useCreatorCopy();
+  const go = () => {
+    const title = document.getElementById(APPLY);
+    if (!title) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    title.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" });
+    title.focus({ preventScroll: true });
+  };
+  return <Button type="button" variant="blurple" className="h-10 min-w-24 rounded-lg px-5" onClick={go}>{copy.form.title}</Button>;
+}
+
+/**
+ * A link out, as Discord shows one: link blue, the arrow saying it opens elsewhere. It wraps rather than cut, and its
+ * last letter and the arrow never part, so the arrow can't fall to a line of its own.
+ */
+function OutLink({ url, text, className }: { url: string; text: string; className?: string }) {
+  const letters = Array.from(text), last = letters.pop() ?? "";
   return (
-    <p className="grid gap-0.5">
-      <span className="text-muted-foreground">{label}</span>
-      <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 wrap-anywhere text-dc-link hover:underline">{url}<ExternalLink aria-hidden className="size-3 flex-none" /></a>
-    </p>
+    <a href={url} target="_blank" rel="noreferrer" className={cn(LINK, "max-w-full justify-self-start wrap-anywhere", className)}>
+      {letters.join("")}
+      <span className="whitespace-nowrap">{last}<ExternalLink aria-hidden className="ml-1 inline size-3.5 align-[-0.15em]" /></span>
+    </a>
+  );
+}
+
+/** One thing they sent, as Discord's account card lists one: small capitals, then the value. */
+function Sent({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-1">
+      <dt className={EYEBROW}>{label}</dt>
+      <dd className="grid gap-1 text-base leading-5 text-dc-text">{children}</dd>
+    </div>
   );
 }
 
@@ -264,116 +380,233 @@ function Pending({ creator }: { creator: CreatorMe }) {
   const copy = useCreatorCopy();
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
-  const withdraw = useWithdrawCreator();
+  const sent = useId();
   if (editing) return <Page title={copy.pending.editTitle} lead={copy.pending.lead}><Apply creator={creator} onDone={() => setEditing(false)} /></Page>;
   return (
     <Page title={copy.pending.title} lead={copy.pending.lead}>
-      <Way icon={Video} title={copy.pending.sent}>
-        {creator.videoUrl ? <SentLink label={copy.pending.video} url={creator.videoUrl} /> : null}
-        {creator.profiles.length ? (
-          <div className="grid gap-0.5">
-            <span className="text-muted-foreground">{copy.pending.profiles}</span>
-            {creator.profiles.map((profile) => (
-              <a key={profile.url} href={profile.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 wrap-anywhere text-dc-link hover:underline">
-                {profile.platform === "other" ? t(CREATOR_PLATFORM_NAMES[profile.platform]) : CREATOR_PLATFORM_NAMES[profile.platform]} {profile.platform === "other" ? profile.url : `@${profile.handle}`}
-                <ExternalLink aria-hidden className="size-3 flex-none" />
-              </a>
-            ))}
+      <Tiles off />
+      <section aria-labelledby={sent}>
+        <Card>
+          <div className="grid gap-4 p-4">
+            <h2 id={sent} className={CARD_TITLE}>{copy.pending.sent}</h2>
+            <dl className="grid gap-5">
+            {creator.videoUrl ? <Sent label={copy.pending.video}><OutLink url={creator.videoUrl} text={shortLink(creator.videoUrl)} /></Sent> : null}
+            {creator.profiles.length ? (
+              <Sent label={copy.pending.profiles}>
+                {creator.profiles.map((profile) => (
+                  <OutLink key={profile.url} url={profile.url} text={profile.platform === "other" ? `${t(CREATOR_PLATFORM_NAMES.other)} ${profile.url}` : `${CREATOR_PLATFORM_NAMES[profile.platform]} @${profile.handle}`} />
+                ))}
+              </Sent>
+            ) : null}
+            {creator.code ? <Sent label={copy.pending.code}><span className="font-semibold tracking-[0.04em] text-dc-strong">{creator.code}</span></Sent> : null}
+            </dl>
           </div>
-        ) : null}
-        {creator.code ? <p className="grid gap-0.5"><span className="text-muted-foreground">{copy.pending.code}</span><span className="font-semibold">{creator.code}</span></p> : null}
-        <div className="flex flex-wrap gap-2 pt-1">
-          <Button type="button" variant="grey" onClick={() => { withdraw.reset(); setEditing(true); }}>{copy.pending.change}</Button>
-          <Button type="button" variant="grey" disabled={withdraw.isPending} onClick={() => withdraw.mutate()}>{withdraw.isPending ? copy.pending.withdrawing : copy.pending.withdraw}</Button>
-        </div>
-        {withdraw.error ? <p role="alert" className="text-dc-red-text">{copy.pending.withdrawFailed}</p> : null}
-      </Way>
+          <div className="flex flex-wrap gap-2 border-t border-border px-4 py-3">
+            <Button type="button" variant="grey" size="sm" className="rounded-lg px-4" onClick={() => setEditing(true)}>{copy.pending.change}</Button>
+            <Withdraw />
+          </div>
+        </Card>
+      </section>
     </Page>
   );
 }
 
-/** The weekly part: add this week's video, and see which ones counted. */
+/**
+ * Withdrawing, which can't be taken back: Discord's red text button, then its confirm modal, since their code and
+ * profiles go free for others and their place in line goes. The modal stays open while it works, says so there if it
+ * fails, and gives focus back to the button when it closes.
+ */
+function Withdraw() {
+  const copy = useCreatorCopy();
+  const withdraw = useWithdrawCreator();
+  const [open, setOpen] = useState(false);
+  return (
+    <AlertDialog open={open} onOpenChange={(next) => { if (withdraw.isPending) return; withdraw.reset(); setOpen(next); }}>
+      <AlertDialogTrigger asChild>
+        <Button type="button" variant="text-link" size="sm" className="rounded-lg px-3 text-dc-red-text">{copy.pending.withdraw}</Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent className={cn(modalContent(false), "data-[size=default]:sm:max-w-[440px]")}>
+        <div className="grid gap-3 px-6 pt-[22px] pb-6 max-sm:px-4 max-sm:pt-5 max-sm:pb-5">
+          <AlertDialogTitle className="text-xl leading-tight font-semibold text-dc-strong">{copy.pending.confirm.title}</AlertDialogTitle>
+          <AlertDialogDescription className="text-base leading-[22px] text-dc-text">{copy.pending.confirm.line}</AlertDialogDescription>
+          {withdraw.error ? <Refused>{copy.pending.withdrawFailed}</Refused> : null}
+        </div>
+        <div className={modalFooter}>
+          <AlertDialogCancel variant="grey" disabled={withdraw.isPending}>{copy.pending.cancel}</AlertDialogCancel>
+          <Button type="button" variant="danger" disabled={withdraw.isPending} onClick={() => withdraw.mutate()}>{withdraw.isPending ? copy.pending.withdrawing : copy.pending.withdraw}</Button>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** A declined application, as Discord's danger notice: a red-edged box with its round icon, then why and the team's words. */
+function Declined({ creator }: { creator: CreatorMe }) {
+  const copy = useCreatorCopy();
+  const { t } = useI18n();
+  const reason = creator.declineReason && !(creator.declineReason === "other" && creator.declineNote) ? `${t(DECLINE_WORDS[creator.declineReason as DeclineReason])} ` : "";
+  return (
+    <section aria-label={copy.declined.title} className="flex gap-3 rounded-lg border border-dc-red-text/70 bg-dc-red-text/10 px-4 py-3.5">
+      <span aria-hidden className="mt-px grid size-5 flex-none place-items-center rounded-full bg-dc-red-text">
+        <X className="size-3 text-black" strokeWidth={4} />
+      </span>
+      <div className="grid min-w-0 gap-1.5">
+        <h2 className="text-base leading-5 font-semibold text-dc-strong">{copy.declined.title}</h2>
+        <p className="text-sm leading-5 text-dc-text">{reason}{copy.declined.again}</p>
+        {creator.declineNote ? <TeamNote note={creator.declineNote} className="mt-1" /> : null}
+      </div>
+    </section>
+  );
+}
+
+/** The team's own words with a decision, in a Discord quote under who they're from. Their words aren't translated. */
+function TeamNote({ note, className }: { note: string; className?: string }) {
+  const copy = useCreatorCopy();
+  return (
+    <Quote className={className}>
+      <span className="text-xs leading-4 font-semibold text-dc-subtle">{copy.note}</span>
+      <p className="text-sm leading-5 whitespace-pre-line wrap-anywhere text-dc-text">{note}</p>
+    </Quote>
+  );
+}
+
+/** A video's link as people read it: no https or www, cut to the line. */
+const shortLink = (url: string) => url.replace(/^https?:\/\//, "").replace(/^www\./, "");
+
+/** Videos shown before "Show older videos": the newest, where the news is. */
+const NEWEST = 3;
+
+/** The weekly part: add this week's video, and see what we thought of each. */
 function Videos({ creator }: { creator: CreatorMe }) {
   const copy = useCreatorCopy();
   const { t, date } = useI18n();
   const add = useAddCreatorVideo();
   const [url, setUrl] = useState("");
+  const [all, setAll] = useState(false);
   const words = copy.videos;
+  // One video waits at a time: until we've watched it, there's nothing to add.
+  const waiting = creator.videos.some((video) => videoState(video) === "waiting");
+  // One more than the newest isn't worth a click: show them all.
+  const folds = creator.videos.length > NEWEST + 1;
+  const shown = all || !folds ? creator.videos : creator.videos.slice(0, NEWEST);
+  const running = creator.status === "approved" && !!creator.activeUntil && Date.parse(creator.activeUntil) > Date.now();
+  const tags: Record<State, string> = { approved: words.approved, rejected: words.notCounted, waiting: words.waiting };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (url.trim()) add.mutate({ url: url.trim() }, { onSuccess: () => setUrl("") });
   };
 
   return (
-    <Way lead icon={Video} title={words.title}>
-      <p>{words.line}</p>
-      <form onSubmit={submit} className="flex gap-2 max-sm:flex-col">
-        <Input
-          {...LINK}
-          autoComplete="off"
-          aria-label={words.label}
-          placeholder={words.hint}
-          value={url}
-          onChange={(event) => { setUrl(event.target.value); add.reset(); }}
-          className="min-w-0 flex-1"
-        />
-        <Button type="submit" variant="blurple" disabled={!url.trim() || add.isPending}>{add.isPending ? words.adding : words.add}</Button>
-      </form>
-      {add.error ? <p role="alert" className="text-dc-red-text">{refusedWords(add.error, words.refused, words.failed)}</p> : null}
-      {creator.videos.length ? (
-        <ul className="divide-y divide-input">
-          {creator.videos.map((video) => (
-            <li key={video.id} className="grid gap-0.5 py-2">
-              <a href={video.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 wrap-anywhere text-dc-link hover:underline">{video.url}<ExternalLink aria-hidden className="size-3 flex-none" /></a>
-              <span className="text-muted-foreground">
-                {date(video.addedAt, { month: "long", day: "numeric", timeZone: "UTC" })}
-                {video.rejected ? ` · ${words.notCounted} ${t(DECLINE_WORDS[video.reason ?? "other"])}` : ""}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </Way>
+    <Section title={words.title} line={`${words.line}${running && !waiting ? ` ${words.early}` : ""}`}>
+      <Card className={ROWS}>
+        <div className="grid gap-2 px-4 py-3">
+          {waiting ? (
+            // In place of the box while a video waits: one at a time.
+            <p className="text-sm leading-5 text-dc-subtle">{words.oneAtATime}</p>
+          ) : (
+            // Discord's add-a-friend box: the button sits inside the box. Where there's no room, the box stands alone
+            // and the button goes under it, full width.
+            <form onSubmit={submit} className="@container">
+              <div className="flex items-center gap-2 rounded-lg border border-input bg-dc-field py-1 pr-1 pl-3 transition-colors focus-within:border-brand @max-[360px]:flex-col @max-[360px]:items-stretch @max-[360px]:border-0 @max-[360px]:bg-transparent @max-[360px]:p-0">
+                <input
+                  {...LINK_BOX}
+                  autoComplete="off"
+                  aria-label={words.label}
+                  placeholder={words.hint}
+                  value={url}
+                  onChange={(event) => { setUrl(event.target.value); add.reset(); }}
+                  className="h-8 min-w-0 flex-1 bg-transparent text-base text-dc-text outline-none placeholder:text-muted-foreground @max-[360px]:h-10 @max-[360px]:flex-none @max-[360px]:rounded-lg @max-[360px]:border @max-[360px]:border-input @max-[360px]:bg-dc-field @max-[360px]:px-3 @max-[360px]:transition-colors @max-[360px]:focus:border-brand"
+                />
+                <Button type="submit" variant="blurple" size="sm" className="min-w-24 rounded-md px-4 @max-[360px]:h-10 @max-[360px]:rounded-lg" disabled={!url.trim() || add.isPending}>{add.isPending ? words.adding : words.add}</Button>
+              </div>
+            </form>
+          )}
+          {add.error ? <Refused>{refusedWords(add.error, words.refused, words.failed)}</Refused> : null}
+        </div>
+        {creator.videos.length ? (
+          <ul className={ROWS}>
+            {shown.map((video) => {
+              const state = videoState(video);
+              return (
+                <li key={video.id} className="@container grid gap-2 px-4 py-3">
+                  {/* The tag at the end of the link's line; on a phone, before the date, so the link keeps the width. */}
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 @max-[400px]:grid-cols-[auto_minmax(0,1fr)] @max-[400px]:items-center @max-[400px]:gap-x-2 @max-[400px]:gap-y-1">
+                    <OutLink url={video.url} text={shortLink(video.url)} className="col-start-1 row-start-1 text-sm leading-5 font-medium @max-[400px]:col-span-2" />
+                    <span className="col-start-1 row-start-2 text-xs leading-4 text-muted-foreground @max-[400px]:col-start-2">{date(video.addedAt, { month: "long", day: "numeric", timeZone: "UTC" })}</span>
+                    <span className="col-start-2 row-start-1 flex pt-0.5 @max-[400px]:col-start-1 @max-[400px]:row-start-2 @max-[400px]:pt-0"><StatusTag state={state}>{tags[state]}</StatusTag></span>
+                  </div>
+                  {state === "rejected" && !(video.reason === "other" && video.note) ? <p className="text-sm leading-5 text-dc-text">{t(DECLINE_WORDS[video.reason ?? "other"])}</p> : null}
+                  {video.note ? <TeamNote note={video.note} /> : null}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        {folds ? (
+          <div className="px-4 py-2.5">
+            <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className={cn(LINK, "flex items-center gap-1 text-sm font-medium")}>
+              {all ? words.fewer : words.older(creator.videos.length - NEWEST)}
+              <ChevronDown aria-hidden className={cn("size-4 transition-transform", all && "rotate-180")} />
+            </button>
+          </div>
+        ) : null}
+      </Card>
+    </Section>
   );
 }
 
-function CopyButton({ value, label }: { value: string; label: string }) {
+/** A thing to copy, as Discord's invite box offers one: the value, and a button that turns green once it's copied. */
+function CopyRow({ value, label, children }: { value: string; label: string; children: ReactNode }) {
   const copy = useCreatorCopy();
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (state !== "copied") return;
+    const timer = setTimeout(() => setState("idle"), 2000);
+    return () => clearTimeout(timer);
+  }, [state]);
   return (
-    <>
-      <Button
-        type="button"
-        variant="grey"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(value);
-            setState("copied");
-          } catch {
-            setState("failed");
-          }
-        }}
-      >
-        {state === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}
-        {state === "copied" ? copy.code.copied : label}
-      </Button>
-      {state === "failed" ? <span role="alert" className="basis-full text-dc-red-text">{copy.code.copyFailed}</span> : null}
-    </>
+    <div className="grid gap-1.5 px-4 py-3">
+      {/* The button always at the end of the row; a long value wraps beside it rather than being cut. */}
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1 wrap-anywhere">{children}</div>
+        <Button
+          type="button"
+          variant={state === "copied" ? "green" : "grey"}
+          size="sm"
+          aria-label={state === "copied" ? undefined : label}
+          className="min-w-[76px] flex-none rounded-lg px-3"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(value);
+              setState("copied");
+            } catch {
+              setState("failed");
+            }
+          }}
+        >
+          {state === "copied" ? copy.code.copied : copy.code.button}
+        </Button>
+      </div>
+      {state === "failed" ? <Refused>{copy.code.copyFailed}</Refused> : null}
+    </div>
   );
+}
+
+/** Their link beside its button: smaller on a phone, and when it can't fit, it breaks before the code, never inside it. */
+function BreakableLink({ link }: { link: string }) {
+  const at = link.lastIndexOf("/") + 1;
+  return <span className="text-base leading-5 text-dc-text @max-[400px]:text-sm">{link.slice(0, at)}<wbr />{link.slice(at)}</span>;
 }
 
 function YourCode({ code, link }: { code: string; link: string }) {
   const copy = useCreatorCopy();
   return (
-    <Way icon={Ticket} title={copy.code.title}>
-      <p className="text-2xl leading-8 font-semibold tracking-wide wrap-anywhere text-dc-strong">{code}</p>
-      <p className="wrap-anywhere text-dc-text">{link}</p>
-      <p>{copy.code.line}</p>
-      <div className="flex flex-wrap gap-2">
-        <CopyButton value={code} label={copy.code.copy} />
-        <CopyButton value={link} label={copy.code.copyLink} />
-      </div>
-    </Way>
+    <Section title={copy.code.title} footnote={copy.code.line}>
+      <Card className={cn(ROWS, "@container")}>
+        <CopyRow value={code} label={copy.code.copy}><span className="text-xl leading-7 font-bold tracking-[0.06em] text-dc-strong">{code}</span></CopyRow>
+        <CopyRow value={link} label={copy.code.copyLink}><BreakableLink link={shortLink(link)} /></CopyRow>
+      </Card>
+    </Section>
   );
 }
 
@@ -386,16 +619,18 @@ function Numbers({ creator }: { creator: CreatorMe }) {
     { label: copy.numbers.makers, value: creator.stats.makers },
   ];
   return (
-    <Way icon={TrendingUp} title={copy.numbers.title}>
-      <dl className="grid grid-cols-3 gap-2">
-        {figures.map((figure) => (
-          <div key={figure.label} className="grid content-start gap-0.5 rounded-md bg-dc-field px-3 py-2">
-            <dd className="text-xl leading-6 font-semibold text-dc-strong tabular-nums">{number(figure.value)}</dd>
-            <dt className="text-xs text-muted-foreground">{figure.label}</dt>
-          </div>
-        ))}
-      </dl>
-      <p className="text-muted-foreground">{copy.numbers.invites}</p>
-    </Way>
+    <Section title={copy.numbers.title} footnote={copy.numbers.invites}>
+      {/* Three across; on a phone, rows with the number at the end, as Discord's mobile settings show a value. */}
+      <Card className="@container">
+        <dl className="grid grid-cols-3 divide-x divide-border @max-[400px]:grid-cols-1 @max-[400px]:divide-x-0 @max-[400px]:divide-y">
+          {figures.map((figure) => (
+            <div key={figure.label} className="flex flex-col-reverse justify-end gap-0.5 px-4 py-3 @max-[400px]:flex-row @max-[400px]:items-center @max-[400px]:justify-between">
+              <dt className="text-sm leading-5 text-dc-subtle">{figure.label}</dt>
+              <dd className="text-2xl leading-8 font-bold text-dc-strong tabular-nums @max-[400px]:text-lg @max-[400px]:leading-6">{number(figure.value)}</dd>
+            </div>
+          ))}
+        </dl>
+      </Card>
+    </Section>
   );
 }
