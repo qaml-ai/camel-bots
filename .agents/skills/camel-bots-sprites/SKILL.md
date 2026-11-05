@@ -16,7 +16,7 @@ scripts/sprite-test HEAD npm run typecheck               # any command, in the c
 scripts/sprite-test HEAD npm run build                   # build, build:native, build:v8-exec, bench:*
 scripts/sprite-test HEAD node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/api.test.ts
 scripts/sprite-test HEAD bash -lc 'npm run -s typecheck && npm run -s build'   # a stage of several commands
-scripts/sprite-test --dirty HEAD npm run build           # tracked changes you have not committed
+scripts/sprite-test --dirty HEAD npm run build           # the working tree, uncommitted (untracked included)
 scripts/sprite-test --status                             # who holds which sprite, and the commit each has
 scripts/sprite-test --stats                              # leases, their ages, the commits the pool holds
 scripts/sprite-test --grow 4                             # create and warm four more pool sprites
@@ -27,8 +27,7 @@ scripts/sprite-test --warm                               # prepare every free sp
 A run gets the tree from `git archive` (never the working directory: `.env.local` and ignored files stay on the laptop),
 then Node 22 first on the path (under Node 23 and later `node:sqlite` breaks a test), Postgres reset with `fsync` off and
 `TEST_DATABASE_URL` exported (so the database tests run), `npm ci` when `package-lock.json` changed, and a v8-exec and
-SQLite-guard rebuild when their sources changed. `--dirty` sends tracked changes as a temporary commit; untracked files
-do not travel. `SPRITE_SHARDS` sets the shards (default 6), `SPRITE_NAME` pins sprites, `SPRITE_POOL` the pool size
+SQLite-guard rebuild when their sources changed. `--dirty` sends the working tree as a temporary commit: staged, unstaged and untracked files (`.gitignore` still applies), without touching your index. `SPRITE_SHARDS` sets the shards (default 6), `SPRITE_NAME` pins sprites, `SPRITE_POOL` the pool size
 (default 32).
 
 Fan out by starting several and waiting — each leases its own sprite:

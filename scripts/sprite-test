@@ -335,13 +335,18 @@ ref=${1:-HEAD}; shift || true
 (( ! warm )) || set --
 (( ! (warm && dirty) )) || { echo "== --dirty runs a command; it has nothing to send with --warm" >&2; exit 2; }
 if (( dirty )); then
-  # The working tree as it is, without committing it: `git stash create` writes a commit of the tracked changes (staged
-  # and unstaged) and no ref, so the run gets exactly what `git diff` would show. Untracked files are not in it: `git
-  # add` a new file first. No changes means the ref is what there is to send.
-  sha=$(git stash create) || sha=
-  if [[ -z $sha ]]; then
-    echo "== --dirty: no tracked changes beyond $ref to send (git add a new file first)" >&2
-    sha=$(git rev-parse --verify "$ref^{commit}")
+  # The working tree as it is, without committing it or touching the real index: a temporary index takes the working tree
+  # (`git add -A`, so new files come too and .gitignore still applies), and `commit-tree` writes one commit and no ref.
+  # No changed tree means the ref is what there is to send.
+  index=$(mktemp -u "${TMPDIR:-/tmp}/sprite-test-index.XXXXXX"); rm -f "$index"
+  GIT_INDEX_FILE=$index git read-tree "$ref"; GIT_INDEX_FILE=$index git add -A || { rm -f "$index"; exit 1; }
+  tree=$(GIT_INDEX_FILE=$index git write-tree); rm -f "$index"
+  if [[ $tree = $(git rev-parse "$ref^{tree}") ]]; then
+    echo "== --dirty: nothing differs from $ref (staged, unstaged or untracked), so that is what runs"
+    sha=$(git rev-parse "$ref")
+  else
+    ident=(); [[ -n $(git config user.name || true) ]] || ident+=(-c user.name=ops-mcp); [[ -n $(git config user.email || true) ]] || ident+=(-c user.email=ops@localhost)
+    sha=$(git "${ident[@]}" commit-tree "$tree" -p "$(git rev-parse "$ref")" -m "dry: working tree at $(date -u +%Y-%m-%dT%H:%M:%SZ)")
   fi
 else
   sha=$(git rev-parse --verify "$ref^{commit}")

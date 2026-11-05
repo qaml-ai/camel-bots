@@ -40,7 +40,7 @@ CI-equivalent pass goes to the devbox.
 
 ```sh
 scripts/sprite-test                                     # npm test at HEAD: 6 shards, about 3.5 minutes
-scripts/sprite-test HEAD npm run typecheck               # any command, at a ref; --dirty for tracked changes not committed
+scripts/sprite-test HEAD npm run typecheck               # any command, at a ref; --dirty for the working tree, uncommitted
 scripts/sprite-test --status --stats --grow 4 --reap 30
 scripts/devbox-test                                     # CI's test and web checks on camel-devbox, about 7 minutes
 scripts/devbox-test --targeted tests/api.test.ts        # chosen files
