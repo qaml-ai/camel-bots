@@ -44,6 +44,13 @@ every existing one is busy. To add one ahead of time, `sprite create -o camelai 
 `SPRITE_NAME=bots-pool-33 scripts/sprite-test --warm` (a new sprite sets itself up once: Node 22, packages, Postgres,
 v8-exec).
 
+**Never mount a sprite's filesystem.** Measured on the pools: sshfs costs one round trip per file (22.9 ms for a 1 KB
+read), so `grep -r` over 300 files takes 8.2 s against 0.004 s natively; worse, when the tunnel dies a mount returns
+**empty listings and `ENOENT` for files that exist**, and a write reports success and vanishes. Copy the tree and run the
+work natively, which is what this script does: rsync over `sprite proxy --ssh` (no sshd, no keys, no macFUSE), a tar
+stream if rsync fails. `--fetch` brings results back the same way, about 8 MB/s; `sprite file push`/`pull` is for one hot
+file only, at about 60 ms a file, and needs rsync 3.x. `sprite info`'s `Status` is noisy; a real `exec` is the probe.
+
 Checks that need Docker or the devbox's services stay there, and so does the CI-equivalent run: `scripts/devbox-test`
 ([docs/ci.md](../../../docs/ci.md#devbox-tests)). Leases, waiting, exit codes (75 no sprite free, 69 contact lost, 137
 killed) and the sync/retry machinery: the header of `scripts/sprite-test`; the cross-repo rules are

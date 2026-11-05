@@ -9,6 +9,7 @@
 #   scripts/sprite-test --stats                           # the pool at a glance: leases, their ages, the commits it holds
 #   scripts/sprite-test --grow 4                          # create and warm four more pool sprites (a sleeping one is free)
 #   scripts/sprite-test --reap [days]                     # sprites nothing has used in that many days (default 14); deletes nothing
+#   scripts/sprite-test --fetch bots-pool-4 ~/runs/<id>.log ./run.log   # bring a result back with rsync, not `file pull`
 #
 # The pool is bots-pool-1..SPRITE_POOL (default 32) in the Fly org SPRITE_ORG (default camelai: `sprite login -o camelai`).
 # Each sprite keeps a checkout in ~/bots with node_modules and the v8-exec build, Node 22 (under Node 23 and later
@@ -292,6 +293,18 @@ if [[ ${1:-} == --status ]]; then
   exit 0
 fi
 
+if [[ ${1:-} == --fetch ]]; then
+  name=${2:-}; from=${3:-}; to=${4:-}
+  { [[ -n $name && -n $from ]] && grep -qx "$name" <<<"$(sprite list -o "$org" 2>/dev/null)" ; } || {
+    echo "== --fetch takes a sprite and a path: --fetch bots-pool-4 '~/runs/<id>.log' ./run.log" >&2; exit 2; }
+  [[ -n $to ]] || to=./$(basename "${from%/}")
+  # rsync, not `sprite file pull`: 60 ms a file there, about 8 MB/s here.
+  limit 600 rsync -az --timeout=20 -e "$ssh_cmd" "sprite@$name:${from#~/}" "$to" || {
+    echo "== could not fetch $name:$from (a path must be relative to the sprite's home: ~/runs/...)" >&2; exit 1; }
+  echo "== fetched $name:$from to $to"
+  exit 0
+fi
+
 if [[ ${1:-} == --stats ]]; then
   list=$(sprite list -o "$org" 2>/dev/null || true)
   echo "== the pool: $(printf '%s\n' "$list" | grep -c "^$prefix") $prefix* sprites (SPRITE_POOL=$pool)"
@@ -316,6 +329,7 @@ if [[ ${1:-} == --grow ]]; then
   for i in $(seq $(( max + 1 )) $(( max + n ))); do
     name=$prefix$i; made+=("$name"); echo "== creating $name"
     sprite create -o "$org" --skip-console "$name" >/dev/null 2>&1 || true
+    grep -qx "$name" <<<"$(sprite list -o "$org" 2>/dev/null)" || { echo "== $name did not appear in the pool; stopping" >&2; exit 1; }
   done
   # Prepare them now, so the next runs start at once (a first run sets a sprite up: Node 22, packages, Postgres, v8-exec).
   echo "== warming ${made[*]}"
@@ -484,7 +498,7 @@ worker() { # <slot index>: sync, start the job, follow it. Writes the exit statu
     # retry took a second): each try gets 2 minutes, and a whole tree to a new sprite takes under 30 s.
     how=
     for try in 1 2 3; do
-      if limit 120 rsync -a --delete --stats --timeout=20 --exclude=node_modules/ --exclude=/sandbox/v8-exec/target/ --exclude=/native/sqlite-guard/build/ -e "$ssh_cmd" "$tree/" "sprite@$name:bots/" > "$tmp/rsync.$k" 2>&1; then
+      if limit 120 rsync -az --delete --stats --timeout=20 --exclude=node_modules/ --exclude=/sandbox/v8-exec/target/ --exclude=/native/sqlite-guard/build/ -e "$ssh_cmd" "$tree/" "sprite@$name:bots/" > "$tmp/rsync.$k" 2>&1; then
         how=rsync; ! grep -q 'transferred file size: 0 B' "$tmp/rsync.$k" || how="in sync (checked by rsync)"; break
       fi
       grep -v 'bind: warning' "$tmp/rsync.$k" | tail -2; (( try == 3 )) || sleep $(( try * 10 ))
