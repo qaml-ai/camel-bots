@@ -22,7 +22,7 @@ The code is `src/app/creators.ts`, the numbers and DMs `src/shared/creators.ts`.
    and 7 days from now. Videos do not stack: several added at once cannot bank weeks. A DM warns 2 days before the date.
 6. **After limits end.** The code keeps working. Adding a new video turns limits back on for 7 days, with no new
    application. Only `creator remove` stops a code.
-7. **The Creator role.** While limits run, the creator has the Creator role in the camelAI Discord. It goes when
+7. **The camelCreator role.** While limits run, the creator has the camelCreator role in the camelAI Discord. It goes when
    they end: losing it is meant to be felt (founder, 2026-11-05). See [Discord role](#discord-role).
 
 The team spot-checks videos and can reject one. Its week no longer counts: the date moves back to the earlier of
@@ -59,7 +59,7 @@ impostor to free their claims. The author handle and check are kept with the app
 
 ## Discord role
 
-The Creator role in the camelAI Discord (`CREATOR_ROLE` in `src/shared/creators.ts`) follows the limits exactly:
+The camelCreator role in the camelAI Discord (`CREATOR_ROLE` in `src/shared/creators.ts`) follows the limits exactly:
 
 - **On** when someone is approved, adds a new video or is extended, at once, through the shared camel app.
 - **Off** when their date passes, within a minute, or when they are removed or a rejected video pulls the date back,
@@ -68,13 +68,13 @@ The Creator role in the camelAI Discord (`CREATOR_ROLE` in `src/shared/creators.
   the role arrives within 15 minutes of joining. The round also gives it back to anyone who lost it (left and rejoined,
   or had it taken by hand).
 
-camelBot finds the role by name ("Creator", case aside) and keeps its id for 10 minutes. Nothing happens until it
+camelBot finds the role by name ("camelCreator", case aside) and keeps its id for 10 minutes. Nothing happens until it
 exists. Setup, in Discord:
 
-1. Make a role named Creator. Put it below camelBot's role (Discord lets an app give only roles under its own) and make
+1. Make a role named camelCreator. Put it below camelBot's role (Discord lets an app give only roles under its own) and make
    sure camelBot has Manage Roles.
 2. Make a forum channel for creators' videos. For @everyone: View Channel and Send Messages in Posts on, Create Posts
-   off. For Creator: Create Posts on. Discord enforces this itself; no bot moderates the channel.
+   off. For camelCreator: Create Posts on. Discord enforces this itself; no bot moderates the channel.
 
 `creators.discord_role` keeps what camelBot last did: null (not given by us), `on`, or `not_in_server`. A role the team
 gives by hand to someone who isn't a creator is left alone. The role's changes are logged as `creator_role`; failures
@@ -166,7 +166,7 @@ and the creator row and sends both buckets, so a team-set budget above $5 stays 
 ## Operations
 
 `scripts/ops.ts creators`, `/ops/creators`, the ops MCP's `creators` tool and the `/ops` Creators tab (not on read
-tokens) show pending applications and every creator: claimed profiles, code, date, Creator role (`discord_role`: on, not_in_server or off), link views, sign-ups, sign-ups who messaged, makers,
+tokens) show pending applications and every creator: claimed profiles, code, date, camelCreator role (`discord_role`: on, not_in_server or off), link views, sign-ups, sign-ups who messaged, makers,
 non-rejected video count (`videos`), newest non-rejected video date (`last_video_at`), AI spent in 30 days, and
 `idle_friends` at 5 or more sign-ups most of whom never messaged. The summary has the totals and
 `usd_per_maker`. The `recent_videos` list shows videos added in the last 14 days, newest first, at most 200:

@@ -406,7 +406,7 @@ test("ending and ended notices claim before send, honour opt-out and follow each
   assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.ending(new Date(START.getTime() + CREATORS.weekDays * DAY), "https://bots.example/creators"));
   assert.equal(f.messages.filter(m => m.text.includes("end on")).length, 1);
   f.time(new Date(START.getTime() + CREATORS.weekDays * DAY)); await f.service.round(); await f.service.round();
-  assert.equal(f.messages.filter(m => m.text.includes("Creator role ended")).length, 1);
+  assert.equal(f.messages.filter(m => m.text.includes("camelCreator role ended")).length, 1);
   await f.service.addVideo(f.user, "https://youtu.be/week-two");
   f.time(new Date(START.getTime() + (2 * CREATORS.weekDays - 2) * DAY)); await f.service.round(); await f.service.round();
   assert.equal(f.messages.filter(m => m.text.includes("end on")).length, 2);
@@ -415,7 +415,7 @@ test("ending and ended notices claim before send, honour opt-out and follow each
   await f.service.addVideo(f.user, "https://youtu.be/week-three");
   f.time(new Date(START.getTime() + (3 * CREATORS.weekDays - 2) * DAY)); await f.service.round();
   await db.query("update users set notify_referrals=true where id=$1", [f.user]); await f.service.round();
-  assert.equal(f.messages.filter(m => m.text.includes("Creator role ended")).length, 1);
+  assert.equal(f.messages.filter(m => m.text.includes("camelCreator role ended")).length, 1);
   assert.equal(f.messages.filter(m => m.text.includes("end on")).length, 2);
   let attempts = 0;
   f.service.options.notices!.dm = async () => { attempts++; throw new Error("DM closed"); };
@@ -1071,8 +1071,8 @@ test("apply schema accepts profiles or a legacy URL and bounds rows before dedup
 });
 
 const GUILD = "1223823540038668450", ROLE = "1300000000000000001";
-/** The camelAI Discord as far as the Creator role goes: its roles, and each member's roles (absent: not in it). */
-async function roleServer(t: { after: (fn: () => Promise<void>) => void }, members: Map<string, string[]>, roles = [{ id: "5", name: "Mods" }, { id: ROLE, name: "creator" }]) {
+/** The camelAI Discord as far as the camelCreator role goes: its roles, and each member's roles (absent: not in it). */
+async function roleServer(t: { after: (fn: () => Promise<void>) => void }, members: Map<string, string[]>, roles = [{ id: "5", name: "Mods" }, { id: ROLE, name: "camelcreator" }]) {
   const discord = await new FakeRest().start(); t.after(() => discord.stop());
   const refuse = new Set<string>();
   discord.handler = req => {
@@ -1087,10 +1087,10 @@ async function roleServer(t: { after: (fn: () => Promise<void>) => void }, membe
     if (req.method === "DELETE") { members.set(user, has.filter(id => id !== role)); return { status: 204 }; }
     throw new Error(`Unexpected Discord request: ${req.method} ${req.path}`);
   };
-  return { discord, refuse, role: { rest: new DiscordRest({ token: "t", baseUrl: discord.url, maxRetries: 0 }), guild: GUILD, name: "Creator" } };
+  return { discord, refuse, role: { rest: new DiscordRest({ token: "t", baseUrl: discord.url, maxRetries: 0 }), guild: GUILD, name: "camelCreator" } };
 }
 
-test("the Creator role follows the limits: on at approval, off at the minute check after the date, back with a new video", async t => {
+test("the camelCreator role follows the limits: on at approval, off at the minute check after the date, back with a new video", async t => {
   const members = new Map<string, string[]>(), server = await roleServer(t, members);
   const f = await fixture({ role: server.role });
   members.set(f.user, ["5"]);
@@ -1116,7 +1116,7 @@ test("the Creator role follows the limits: on at approval, off at the minute che
   assert.deepEqual(members.get(f.user), ["5", ROLE]); assert.equal((await creatorRow(f.user)).limits_on, true);
 });
 
-test("the Creator role reaches people who join later or lose it, and goes at once on removal", async t => {
+test("the camelCreator role reaches people who join later or lose it, and goes at once on removal", async t => {
   const members = new Map<string, string[]>(), server = await roleServer(t, members);
   const f = await fixture({ role: server.role });
   await f.approve();
@@ -1149,8 +1149,8 @@ test("a refused role removal stays on and is tried again the next minute", async
   assert.equal((await creatorRow(f.user)).discord_role, null); assert.deepEqual(members.get(f.user), []);
 });
 
-test("without a Creator role in the server, limits still run and nothing is given", async t => {
-  const members = new Map<string, string[]>(), server = await roleServer(t, members, [{ id: "5", name: "Mods" }]);
+test("without a camelCreator role in the server, limits still run and nothing is given", async t => {
+  const members = new Map<string, string[]>(), server = await roleServer(t, members, [{ id: "5", name: "Mods" }, { id: "6", name: "Creator" }]);
   const logs: string[] = [];
   t.mock.method(console, "error", (line: string) => { logs.push(String(line)); });
   const f = await fixture({ role: server.role });

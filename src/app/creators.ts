@@ -18,14 +18,14 @@ export interface CreatorsOptions {
   db: Db; credits: Pick<EndUserCredits, "applyAllowances">; mode: CreatorsMode; team: string[]; now?: () => Date; ownership?: Ownership;
   fetch?: typeof fetch;
   notices?: { publicUrl: string; dm: (user: string, text: string) => Promise<void> };
-  /** The Creator role (CREATOR_ROLE): its server and name, through the shared camel app. Absent: no role. */
+  /** The camelCreator role (CREATOR_ROLE): its server and name, through the shared camel app. Absent: no role. */
   role?: { rest: Pick<DiscordRest, "get" | "put" | "delete">; guild: string; name: string };
   onApplied?: (application: { id: string; name: string; socialUrl: string; videoUrl: string }) => Promise<void>;
 }
 const DAY = 86_400_000;
 /** The full round (makers, every creator, notices), and the check between rounds that ends limits and roles on time. */
 const ROUND_MS = 15 * 60_000, EXPIRY_MS = 60_000;
-/** How long the Creator role's id (or that there is none) is kept before asking Discord again. */
+/** How long the camelCreator role's id (or that there is none) is kept before asking Discord again. */
 const ROLE_LOOKUP_MS = 10 * 60_000;
 /** Discord's Unknown Member and Unknown Role. */
 const discordCode = (error: unknown, code: number) => error instanceof DiscordApiError && error.code === code;
@@ -312,7 +312,7 @@ export class Creators {
     await this.reconcileRole(user);
   }
   /**
-   * The Creator role follows the limits: given while they run, taken when they end or the account is removed. The row
+   * The camelCreator role follows the limits: given while they run, taken when they end or the account is removed. The row
    * stays locked while Discord answers, so a new video and an ending never cross. Someone whose limits run but who
    * isn't in the server is marked `not_in_server` and looked for again each round: they may join later. Each round also
    * gives it back to someone who lost it (left and rejoined, or had it taken by hand).
@@ -351,7 +351,7 @@ export class Creators {
       });
     } catch (error) { console.error(JSON.stringify({ type: "creator_role_failed", owner: user, error: clip(error) })); }
   }
-  /** The Creator role's id, found by name (case aside); null, and logged, when the server has none. */
+  /** The camelCreator role's id, found by name (case aside); null, and logged, when the server has none. */
   private async creatorRole(): Promise<string | null> {
     const role = this.options.role!;
     if (this.roleFound && Date.now() - this.roleFound.at < ROLE_LOOKUP_MS) return this.roleFound.id;
