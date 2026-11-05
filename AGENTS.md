@@ -34,57 +34,21 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
 
 ## Build and test
 
-**Nothing heavier than editing runs on the laptop**: suites, typecheck, builds and the web checks go to the team's
-Sprites pool, several jobs at once, and the CI-equivalent pass goes to the devbox (shared with other agents). From a
-worktree with everything committed:
+**Nothing heavier than editing runs on the laptop**: suites, `npm run typecheck`, builds, `npm ci`, `build:native`,
+`build:v8-exec`, benchmarks and anything over about 30 seconds go to the team's sprites pool, several jobs at once; the
+CI-equivalent pass goes to the devbox.
 
 ```sh
-scripts/sprite-test                                    # npm test at HEAD as 6 shards on 6 sprites, about 3.5 minutes
-scripts/sprite-test origin/fix/x                       # npm test at a ref
-scripts/sprite-test HEAD npm run typecheck              # any command, in the checkout at that commit
-scripts/sprite-test HEAD node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/api.test.ts
-scripts/sprite-test --dirty HEAD npm run build          # tracked changes you have not committed
-scripts/sprite-test --status                            # who holds which sprite, and the commit each has
-scripts/sprite-test --warm                              # prepare every free sprite at HEAD, so the next runs start at once
-
+scripts/sprite-test                                     # npm test at HEAD: 6 shards, about 3.5 minutes
+scripts/sprite-test HEAD npm run typecheck               # any command, at a ref; --dirty for tracked changes not committed
+scripts/sprite-test --status --stats --grow 4 --reap 30
 scripts/devbox-test                                     # CI's test and web checks on camel-devbox, about 7 minutes
 scripts/devbox-test --targeted tests/api.test.ts        # chosen files
 ```
 
-Send to the sprites: the full suite, chosen test files, `npm run typecheck`, `npm run build` and the web build, `npm ci`,
-`build:native`, `build:v8-exec`, benchmarks, and anything over about 30 seconds or that wants several cores. Each
-invocation leases its own sprite(s) through the shared coordinator and releases them at the end, so fan out by starting
-several and waiting on them:
-
-```sh
-scripts/sprite-test HEAD npm run typecheck &
-scripts/sprite-test HEAD npm run build &
-scripts/sprite-test HEAD node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/api.test.ts &
-wait
-```
-
-A run gets the committed tree at the ref (`git archive`: never the working directory, so `.env.local` and ignored files
-stay here), Node 22, Postgres (durability off, 1000 connections, as CI) and `TEST_DATABASE_URL` set, so the Postgres
-tests run; `node_modules` and the v8-exec build stay on the sprite and are rebuilt only when they changed. `--dirty`
-sends the tracked changes you have not committed as a temporary commit. Exit 75 means every sprite was busy; the
-`camel-bots-sprites` skill and the header of `scripts/sprite-test` have the leases, the settings and the exit codes.
-
-Sprites are cheap and a sleeping one costs nothing, so the pool grows when the work does: `SPRITE_POOL` (default 32)
-is how many `bots-pool-N` a run may use, and a run creates the next one itself when every existing sprite is busy. Add
-one ahead of time, and warm it, so it is ready when you want it:
-
-```sh
-sprite create -o camelai --skip-console bots-pool-33
-SPRITE_POOL=33 scripts/sprite-test --warm
-```
-
-A new sprite sets itself up on its first run — Node 22, packages, Postgres, node_modules and the v8-exec build, a few
-minutes once. Never queue jobs, or serialise them, to keep the pool small.
-
-The devbox is still the CI-equivalent run: it tests HEAD in its own checkout, unpushed commits included, with the web
-checks, and streams the output with the run's status. Run it in the background: a full run comes close to a 10-minute
-tool timeout. Options and how it works: [docs/ci.md](docs/ci.md#devbox-tests). If Tailscale asks for a browser sign-in,
-stop and ask Miguel. Sprites cannot run a check that needs Docker or the devbox's services: those stay there.
+A sleeping sprite costs nothing, so the pool grows when the work does. The how-to — what a run prepares on the sprite,
+fan-out patterns, leases, exit codes, and what stays on the devbox (Docker, the web checks) — is the
+`camel-bots-sprites` skill; the sync and retry internals are the header of `scripts/sprite-test`.
 
 Iterating locally, or running everything when no sprite or devbox can be had, needs Node 22 (as CI; under Node 23
 node:sqlite breaks a test), a C compiler and Rust.
