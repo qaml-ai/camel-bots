@@ -63,6 +63,19 @@ What not to do: don't split a single test file across sprites (a full `npm test`
 the same job out ten ways, and don't leave a job running to "have a machine ready". A single file is seconds once the
 sprite has the commit; a full suite is about 3.5 minutes.
 
+The pool grows when the work does: it is `bots-pool-1..SPRITE_POOL` (default 32), a sleeping sprite costs nothing, and a
+run creates the next pool sprite itself when every existing one is busy. So raise it rather than queue, and add one ahead
+of time when you know the work is coming:
+
+```sh
+sprite create -o camelai --skip-console bots-pool-33
+SPRITE_POOL=33 scripts/sprite-test --warm     # prepares every free sprite at HEAD, the new one included
+```
+
+A new sprite sets itself up on its first run — Node 22, packages, Postgres, node_modules and the v8-exec build, a few
+minutes once. `--warm` prepares the sprites that exist; it does not create them. Don't serialise jobs to keep the pool
+small.
+
 Checks that need Docker or the devbox's services stay on the devbox (or CI): sprites have neither.
 
 ## Leases, waiting and exit codes

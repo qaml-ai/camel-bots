@@ -69,6 +69,18 @@ tests run; `node_modules` and the v8-exec build stay on the sprite and are rebui
 sends the tracked changes you have not committed as a temporary commit. Exit 75 means every sprite was busy; the
 `camel-bots-sprites` skill and the header of `scripts/sprite-test` have the leases, the settings and the exit codes.
 
+Sprites are cheap and a sleeping one costs nothing, so the pool grows when the work does: `SPRITE_POOL` (default 32)
+is how many `bots-pool-N` a run may use, and a run creates the next one itself when every existing sprite is busy. Add
+one ahead of time, and warm it, so it is ready when you want it:
+
+```sh
+sprite create -o camelai --skip-console bots-pool-33
+SPRITE_POOL=33 scripts/sprite-test --warm
+```
+
+A new sprite sets itself up on its first run — Node 22, packages, Postgres, node_modules and the v8-exec build, a few
+minutes once. Never queue jobs, or serialise them, to keep the pool small.
+
 The devbox is still the CI-equivalent run: it tests HEAD in its own checkout, unpushed commits included, with the web
 checks, and streams the output with the run's status. Run it in the background: a full run comes close to a 10-minute
 tool timeout. Options and how it works: [docs/ci.md](docs/ci.md#devbox-tests). If Tailscale asks for a browser sign-in,
