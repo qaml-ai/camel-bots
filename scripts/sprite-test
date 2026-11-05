@@ -3,6 +3,7 @@
 #   scripts/sprite-test                                   # npm test at HEAD, as 6 shards on 6 sprites at once (SPRITE_SHARDS)
 #   scripts/sprite-test origin/fix/x                      # npm test at a ref
 #   scripts/sprite-test HEAD node --experimental-strip-types --test tests/api.test.ts   # any command, in the checkout
+#   scripts/sprite-test --dirty HEAD npm run build          # the working tree's tracked changes, as a temporary commit
 #   scripts/sprite-test --warm [ref]                      # prepare every free sprite in the pool not yet at <ref>, ready for runs
 #   scripts/sprite-test --status                          # the leases, and the commit each sprite has
 #
@@ -266,10 +267,31 @@ if [[ ${1:-} == --status ]]; then
   exit 0
 fi
 
-warm=0; [[ ${1:-} != --warm ]] || { warm=1; shift; }
+warm=0 dirty=0
+while [[ ${1:-} == --* ]]; do
+  case $1 in
+    --warm) warm=1 ;;
+    --dirty) dirty=1 ;;
+    *) break ;;
+  esac
+  shift
+done
 ref=${1:-HEAD}; shift || true
 (( ! warm )) || set --
-sha=$(git rev-parse --verify "$ref^{commit}"); short=$(git rev-parse --short "$sha")
+(( ! (warm && dirty) )) || { echo "== --dirty runs a command; it has nothing to send with --warm" >&2; exit 2; }
+if (( dirty )); then
+  # The working tree as it is, without committing it: `git stash create` writes a commit of the tracked changes (staged
+  # and unstaged) and no ref, so the run gets exactly what `git diff` would show. Untracked files are not in it: `git
+  # add` a new file first. No changes means the ref is what there is to send.
+  sha=$(git stash create) || sha=
+  if [[ -z $sha ]]; then
+    echo "== --dirty: no tracked changes beyond $ref to send (git add a new file first)" >&2
+    sha=$(git rev-parse --verify "$ref^{commit}")
+  fi
+else
+  sha=$(git rev-parse --verify "$ref^{commit}")
+fi
+short=$(git rev-parse --short "$sha")
 lock=$(git rev-parse "$sha:package-lock.json"); v8=$(git rev-parse "$sha:sandbox/v8-exec"); fp=$sha:$lock:$v8
 run=$(date +%Y%m%d-%H%M%S)-$$; owner=$(whoami)@$(hostname -s)/$run
 # One command per slot. npm test (no command) runs as SPRITE_SHARDS shards at once (default 6, 4 test files at a time
