@@ -212,6 +212,14 @@ test("how a turn reads: its end from the request's record, its text and status f
   text.snapshot({ messages: [{ role: "assistant", content: [{ type: "text", text: "Earlier" }] }], partial: { role: "assistant", content: [{ type: "text", text: "Now writ" }] } });
   assert.equal(text.text, "Now writ");
   assert.deepEqual(["web_search", "codemode", "js_exec", "grep", "bot__lookup_order"].map(name => toolStatus(name, {})), ["🔎 searching the web", "⚙️ running code", "⚙️ running code", "📄 working with files", "🛠 lookup_order"]);
+  // A bot tool's own line, in the bot's words; a built-in of the same name keeps ours, and a tool without one shows its name.
+  const working = { picture: "🎨 Desenhando…", web_search: "not this" };
+  assert.deepEqual(["bot__picture", "web_search", "bot__roll"].map(name => toolStatus(name, {}, working)), ["🎨 Desenhando…", "🔎 searching the web", "🛠 roll"]);
+  const drawing = new TurnText(working);
+  drawing.take({ type: "tool_execution_start", toolName: "bot__picture", args: { prompt: "a peach" } });
+  assert.equal(drawing.status, "🎨 Desenhando…");
+  drawing.take({ type: "tool_execution_end", toolName: "bot__picture" });
+  assert.equal(drawing.status, "");
 });
 
 test("contextTokens reaches the definition only when set; an omitted cap keeps a live definition's body and revision", { skip, timeout: 120_000 }, async () => {
@@ -270,12 +278,16 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
   // shows it (at most 5 s: past that the assertion below says it never showed), not for a fixed time.
   const toolResults: unknown[] = [];
   const searchShown = () => rest.find("PATCH", /^\/channels\/200000000000000001\/messages\//).some(edit => /-# 🔎 searching the web/.test(edit.body.content));
+  const workingShown = () => rest.find("PATCH", /^\/channels\/200000000000000001\/messages\//).some(edit => /-# 📦 looking up the order/.test(edit.body.content));
   camelRun.state.script = async turn => {
     await turn.say("Let me check that order.");
     await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 5_000);
     turn.emit({ type: "tool_execution_start", toolCallId: "w1", toolName: "web_search", args: { query: "corne keyboard" } });
     await until(searchShown, 5_000).catch(() => {});
     turn.emit({ type: "tool_execution_end", toolCallId: "w1", toolName: "web_search", result: {}, isError: false });
+    // The bot's tool shows its own `working` line, kept with the turn when it started, until an edit shows it.
+    turn.emit({ type: "tool_execution_start", toolCallId: "l0", toolName: "bot__lookup_order", args: {} });
+    await until(workingShown, 5_000).catch(() => {});
     toolResults.push(await turn.callTool("lookup_order", { order: "a-1001" }));
     const answer = `Order A-1001 (Corne keyboard kit) has shipped and should arrive on 2026-10-12. ${"More detail. ".repeat(200)}`;
     await turn.say(answer, 6);
@@ -316,6 +328,9 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
   assert.ok(rest.find("POST", `/channels/${CHANNEL}/typing`).length >= 1);
   const edits = rest.find("PATCH", /^\/channels\/200000000000000001\/messages\//);
   assert.ok(edits.some(edit => /-# 🔎 searching the web/.test(edit.body.content)), "the web search showed");
+  assert.ok(edits.some(edit => /-# 📦 looking up the order/.test(edit.body.content)), "the tool's own line showed");
+  assert.ok(!edits.some(edit => /🛠 lookup_order/.test(edit.body.content)), "never its bare name");
+  assert.deepEqual(rows[0].stream.working, { lookup_order: "📦 looking up the order" });
   const contents = await env.shown(rows[0].id, posts);
   assert.ok(contents.every(content => content.length <= 2_000));
   assert.equal(contents.join(" ").replace(/\s+/g, " ").trim(), rows[0].outcome.text.replace(/\s+/g, " ").trim());

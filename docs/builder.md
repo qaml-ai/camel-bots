@@ -154,3 +154,6 @@ with history, the bot's tools, web search and streamed answers. After previewing
   either, answer from the `agent` handler (no `ctx.reply`). It throws when the AI budget is used or 4 turns run.
 - A tool's `run` is an event of its own (30 s of its own, as a handler's; `timeoutMs` up to 120,000) without `reply`, returning JSON; key side
   effects by `call.id`. Agents idle 30 days are deleted.
+- A tool that takes more than a few seconds (an image, AI, a slow site) gets `working`: one short line in the bot's
+  language that its streamed answer shows while it runs (`working: "🎨 Desenhando…"`). Without it, people see
+  `🛠 <tool name>` alone, which reads like the bot's answer.

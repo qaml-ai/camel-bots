@@ -504,7 +504,7 @@
     const described = {};
     for (const [name, spec] of Object.entries(tools)) {
       if (!spec || typeof spec !== "object" || typeof spec.run !== "function") return { invalid: `tools.${name} must be an object with a run function` };
-      described[name] = { description: spec.description, input: spec.input, timeoutMs: spec.timeoutMs, cpuMs: spec.cpuMs };
+      described[name] = { description: spec.description, input: spec.input, timeoutMs: spec.timeoutMs, cpuMs: spec.cpuMs, working: spec.working };
     }
     return described;
   };
