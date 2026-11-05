@@ -2,7 +2,7 @@ import { PgServerCopies, type ServerCopies } from "./server-copy.ts";
 import { PreviewServer } from "./preview-server.ts";
 import { TestServerCounts } from "./test-server-counts.ts";
 import { Creators } from "./creators.ts";
-import { DEFAULT_CREATORS_MODE, type CreatorsMode } from "../shared/creators.ts";
+import { CREATOR_ROLE, DEFAULT_CREATORS_MODE, type CreatorsMode } from "../shared/creators.ts";
 import { creatorApplicationEmail } from "../api/help-emails.ts";
 import { ownerNoticeDm } from "../ops/owner-notices.ts";
 import { inviteCommand } from "../discord/camel/invite.ts";
@@ -506,6 +506,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const rewards = new Rewards({ db, credits, ownership, ...(config.rewards ?? DEFAULT_REWARDS), team: config.ops?.mcpUsers ?? OPS_MCP_USERS,
     ...(config.web ? { notices: { publicUrl: config.web.publicUrl, dm: (user, text) => ownerNoticeDm(rest, user, text) } } : {}) });
   const creators = new Creators({ db, credits, ownership, mode: config.creators?.mode ?? DEFAULT_CREATORS_MODE, team: config.ops?.mcpUsers ?? OPS_MCP_USERS,
+    role: { rest, guild: CREATOR_ROLE.guild, name: CREATOR_ROLE.name },
     ...(config.web ? { notices: { publicUrl: config.web.publicUrl, dm: (user, text) => ownerNoticeDm(rest, user, text) } } : {}),
     onApplied: async application => {
       const { mailer, from } = config.issueReports ?? {};

@@ -1,6 +1,7 @@
 /** Creator accounts (docs/creators.md): approvals, weekly videos, allowances and claimed-before-send DMs. */
 import { transaction, type Db, type Sql } from "../db.ts";
 import { isSnowflake, snowflakeTime } from "../discord/api.ts";
+import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import { ApiError } from "../api/http.ts";
 import { FIRST_LIVE_SQL } from "../api/community-card.ts";
 import { clip } from "../ops/events.ts";
@@ -17,9 +18,17 @@ export interface CreatorsOptions {
   db: Db; credits: Pick<EndUserCredits, "applyAllowances">; mode: CreatorsMode; team: string[]; now?: () => Date; ownership?: Ownership;
   fetch?: typeof fetch;
   notices?: { publicUrl: string; dm: (user: string, text: string) => Promise<void> };
+  /** The camelCreator role (CREATOR_ROLE): its server and name, through the shared camel app. Absent: no role. */
+  role?: { rest: Pick<DiscordRest, "get" | "put" | "delete">; guild: string; name: string };
   onApplied?: (application: { id: string; name: string; socialUrl: string; videoUrl: string }) => Promise<void>;
 }
 const DAY = 86_400_000;
+/** The full round (makers, every creator, notices), and the check between rounds that ends limits and roles on time. */
+const ROUND_MS = 15 * 60_000, EXPIRY_MS = 60_000;
+/** How long the camelCreator role's id (or that there is none) is kept before asking Discord again. */
+const ROLE_LOOKUP_MS = 10 * 60_000;
+/** Discord's Unknown Member and Unknown Role. */
+const discordCode = (error: unknown, code: number) => error instanceof DiscordApiError && error.code === code;
 const iso = (date: Date | null | undefined) => date?.toISOString() ?? null;
 export const validCreatorCode = (code: string) => CREATOR_CODE.test(code) && !RESERVED_CREATOR_CODES.includes(code);
 /** All code writers take this lock before checking the other tables. The unique indexes settle same-table races. */
@@ -55,8 +64,11 @@ const validateUrl = (value: string, kind: "social" | "video") => {
 export class Creators {
   readonly options: CreatorsOptions;
   private timer?: ReturnType<typeof setInterval>;
+  private expiryTimer?: ReturnType<typeof setInterval>;
   private running?: Promise<void>;
+  private expiring?: Promise<void>;
   private lease?: Claim;
+  private roleFound?: { id: string | null; at: number };
   constructor(options: CreatorsOptions) { this.options = options; }
   private now() { return this.options.now?.() ?? new Date(); }
   private async videoOwner(url: string): Promise<VideoOwner> {
@@ -292,11 +304,73 @@ export class Creators {
     if (!this.covered(user)) return;
     try {
       const { rows: [row] } = await this.options.db.query("select * from creators where user_id=$1", [user]);
-      if (!row) return;
-      const now = this.now(), active = row.status === "approved" && row.active_until > now;
-      if (row.limits_on === active && !row.limits_dirty) return;
-      await this.options.credits.applyAllowances(user, now);
+      if (row) {
+        const now = this.now(), active = row.status === "approved" && row.active_until > now;
+        if (row.limits_on !== active || row.limits_dirty) await this.options.credits.applyAllowances(user, now);
+      }
     } catch (error) { console.error(JSON.stringify({ type: "creator_limits_failed", owner: user, error: clip(error) })); }
+    await this.reconcileRole(user);
+  }
+  /**
+   * The camelCreator role follows the limits: given while they run, taken when they end or the account is removed. The row
+   * stays locked while Discord answers, so a new video and an ending never cross. Someone whose limits run but who
+   * isn't in the server is marked `not_in_server` and looked for again each round: they may join later. Each round also
+   * gives it back to someone who lost it (left and rejoined, or had it taken by hand).
+   */
+  private async reconcileRole(user: string) {
+    const role = this.options.role;
+    if (!role || !isSnowflake(user)) return;
+    try {
+      await transaction(this.options.db, async sql => {
+        const { rows: [row] } = await sql.query("select status, active_until, discord_role from creators where user_id=$1 for update", [user]);
+        if (!row) return;
+        const active = row.status === "approved" && row.active_until > this.now();
+        if (!active && row.discord_role === null) return;
+        let state: "on" | "not_in_server" | null = null;
+        if (active || row.discord_role === "on") {
+          const id = await this.creatorRole();
+          if (!id) return;
+          const member = `/guilds/${role.guild}/members/${user}`;
+          try {
+            if (active) {
+              const found = await role.rest.get<{ roles?: string[] }>(member).catch(error => { if (discordCode(error, 10007)) return null; throw error; });
+              if (found && !found.roles?.includes(id)) await role.rest.put(`${member}/roles/${id}`, { reason: "camelBot creator: their limits run" });
+              state = found ? "on" : "not_in_server";
+            } else {
+              await role.rest.delete(`${member}/roles/${id}`, { reason: "camelBot creator: their limits ended" })
+                .catch(error => { if (!discordCode(error, 10007)) throw error; });
+            }
+          } catch (error) {
+            if (discordCode(error, 10011)) this.roleFound = undefined;
+            throw error;
+          }
+        }
+        if (state === row.discord_role) return;
+        await sql.query("update creators set discord_role=$2 where user_id=$1", [user, state]);
+        console.log(JSON.stringify({ type: "creator_role", owner: user, role: state ?? "off" }));
+      });
+    } catch (error) { console.error(JSON.stringify({ type: "creator_role_failed", owner: user, error: clip(error) })); }
+  }
+  /** The camelCreator role's id, found by name (case aside); null, and logged, when the server has none. */
+  private async creatorRole(): Promise<string | null> {
+    const role = this.options.role!;
+    if (this.roleFound && Date.now() - this.roleFound.at < ROLE_LOOKUP_MS) return this.roleFound.id;
+    const roles = await role.rest.get<Array<{ id: string; name: string }>>(`/guilds/${role.guild}/roles`);
+    const id = roles.find(r => r.name.toLowerCase() === role.name.toLowerCase())?.id ?? null;
+    if (!id) console.error(JSON.stringify({ type: "creator_role_missing", guild: role.guild, name: role.name }));
+    this.roleFound = { id, at: Date.now() };
+    return id;
+  }
+  /**
+   * Between rounds, every minute: creators whose limits or role are still on after their date (or removal) lose them,
+   * and get the ended DM. A new video turns both back on at once (addVideo).
+   */
+  async expire(): Promise<void> {
+    if (this.options.mode === "off") return;
+    const { rows } = await this.options.db.query(`select user_id from creators
+      where (limits_on or discord_role is not null) and not (status='approved' and active_until > $1) order by user_id`, [this.now()]);
+    for (const row of rows) await this.reconcile(row.user_id);
+    if (rows.length) await this.sendNotices(rows.map(row => row.user_id as string));
   }
   async round(): Promise<void> {
     if (this.options.mode === "off") return;
@@ -318,7 +392,7 @@ export class Creators {
           [referral.friend, creator.user_id, counted, now]);
       });
     }
-    const { rows } = await db.query("select user_id from creators where status='approved' or limits_on or limits_dirty order by user_id");
+    const { rows } = await db.query("select user_id from creators where status='approved' or limits_on or limits_dirty or discord_role is not null order by user_id");
     for (const row of rows) await this.reconcile(row.user_id);
     await this.sendNotices();
   }
@@ -326,10 +400,10 @@ export class Creators {
     try { await this.options.notices?.dm(user, text); }
     catch (error) { console.error(JSON.stringify({ type: "creator_notice_failed", owner: user, channel: "dm", error: clip(error) })); }
   }
-  private async sendNotices() {
+  private async sendNotices(only?: string[]) {
     if (!this.options.notices) return;
     const { db } = this.options;
-    const { rows } = await db.query("select user_id from creators where status='approved' order by user_id");
+    const { rows } = await db.query("select user_id from creators where status='approved' and ($1::text[] is null or user_id = any($1)) order by user_id", [only ?? null]);
     for (const { user_id: user } of rows) {
       if (!this.covered(user)) continue;
       const messages = await transaction(db, async sql => {
@@ -347,20 +421,35 @@ export class Creators {
       for (const message of messages) await this.dm(user, message);
     }
   }
-  start(): void { this.timer ??= setInterval(() => { void this.run(); }, 15 * 60_000); this.timer.unref(); }
-  stop(): void { clearInterval(this.timer); this.timer = undefined; }
-  async settled(): Promise<void> { await this.running; }
+  start(): void {
+    this.timer ??= setInterval(() => { void this.run(); }, ROUND_MS); this.timer.unref();
+    this.expiryTimer ??= setInterval(() => { void this.runExpiry(); }, EXPIRY_MS); this.expiryTimer.unref();
+  }
+  stop(): void { clearInterval(this.timer); clearInterval(this.expiryTimer); this.timer = this.expiryTimer = undefined; }
+  async settled(): Promise<void> { await this.running; await this.expiring; }
+  /** The round, after any minute check in progress: the two never run at once on a node. */
   run(): Promise<void> {
     return this.running ??= (async () => {
-      const ownership = this.options.ownership;
-      if (ownership && (!this.lease || !ownership.holds(this.lease))) {
-        const taken = await ownership.acquire("credits:creators");
-        if (!("claim" in taken)) return;
-        this.lease = taken.claim;
-      }
-      await this.round();
+      await this.expiring;
+      if (await this.leads()) await this.round();
     })().catch(error => { console.error(JSON.stringify({ type: "creator_round_failed", error: clip(error) })); })
       .finally(() => { this.running = undefined; });
+  }
+  /** The minute check, on the round's lease; skipped while a round runs, which looks at everyone. */
+  runExpiry(): Promise<void> {
+    if (this.running) return this.running;
+    return this.expiring ??= (async () => {
+      if (await this.leads()) await this.expire();
+    })().catch(error => { console.error(JSON.stringify({ type: "creator_expiry_failed", error: clip(error) })); })
+      .finally(() => { this.expiring = undefined; });
+  }
+  private async leads(): Promise<boolean> {
+    const ownership = this.options.ownership;
+    if (!ownership || this.lease && ownership.holds(this.lease)) return true;
+    const taken = await ownership.acquire("credits:creators");
+    if (!("claim" in taken)) return false;
+    this.lease = taken.claim;
+    return true;
   }
 }
 

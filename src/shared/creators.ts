@@ -25,6 +25,11 @@ export const CREATORS = {
   /** The DM that limits are ending, this many days before: time to film this week's video. */
   endingNoticeDays: 2,
 };
+/**
+ * The camelCreator role in the camelAI Discord (docs/creators.md#discord-role): on while a creator's limits run, off when they
+ * end. camelBot finds the role by its name, case aside, so the team makes and places it in Discord.
+ */
+export const CREATOR_ROLE = { guild: "1223823540038668450", name: "camelCreator", invite: "https://discord.gg/7aMc7s9V3h" };
 /** What the limits read as, in credits (a free day for everyone else is 175). */
 export const CREATOR_DAILY_CREDITS = Math.round(creditsOfCostUsd(CREATORS.builderDailyUsd));
 
@@ -126,11 +131,11 @@ export const DECLINE_WORDS: Record<VideoReason, string> = {
 const day = (date: Date) => date.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 /** camelBot's DMs to creators. A new maker has no DM here: the invite program's 50 credits already sends one. */
 export const CREATOR_COPY = {
-  approved: (until: Date, code: string, link: string) => `**You're a camelBot creator!** For the next week you get ${CREATOR_DAILY_CREDITS} free credits a day for camel-builder and ${CREATOR_DAILY_CREDITS} for each bot. Add your next video by ${day(until)} to keep them. Your code is **${code}**. ${link}`,
+  approved: (until: Date, code: string, link: string) => `**You're a camelBot creator!** For the next week you get ${CREATOR_DAILY_CREDITS} free credits a day for camel-builder and ${CREATOR_DAILY_CREDITS} for each bot, and the camelCreator role in the camelAI Discord. Add your next video by ${day(until)} to keep them. Your code is **${code}**. ${link}\nJoin the camelAI Discord to get your role and post your videos there: ${CREATOR_ROLE.invite}`,
   declined: (reason: DeclineReason, link: string) => `**We couldn't approve your creator application yet.** ${DECLINE_WORDS[reason]} You can post another video and apply again. ${link}`,
-  ending: (until: Date, link: string) => `**Your creator limits end on ${day(until)}.** Add your next video by then to keep them. ${link}`,
-  ended: (code: string, link: string) => `**Your creator limits ended today.** Add a new video to turn them back on. Your code ${code} still works. ${link}`,
+  ending: (until: Date, link: string) => `**Your creator limits and camelCreator role end on ${day(until)}.** Add your next video by then to keep them. ${link}`,
+  ended: (code: string, link: string) => `**Your creator limits and camelCreator role ended.** Add a new video to get them back right away. Your code ${code} still works. ${link}`,
   /** The video in angle brackets: a link without Discord's preview. */
-  videoRejected: (video: string, reason: VideoReason, link: string) => `**We couldn't count one of your videos.** ${DECLINE_WORDS[reason]} <${video}> Add another one to keep your creator limits. ${link}`,
-  removed: "**Your creator account has ended.** Your code won't work any more. Use Get help if that looks wrong.",
+  videoRejected: (video: string, reason: VideoReason, link: string) => `**We couldn't count one of your videos.** ${DECLINE_WORDS[reason]} <${video}> Add another one to keep your creator limits and camelCreator role. ${link}`,
+  removed: "**Your creator account has ended.** Your code won't work any more, and the camelCreator role is gone. Use Get help if that looks wrong.",
 };
