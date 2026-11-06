@@ -63,7 +63,7 @@ propagates the failure. The script leaves rollback to ECS and never retries the 
 
 `scripts/sprite-test` runs its Postgres in Docker, as CI does (`postgres:16-alpine`, a tmpfs data directory, durability
 off, 1000 connections, a fresh container per run on port 55432), and a check that needs a container can use the same
-daemon. The setup is the shared sprite-test core's (`~/.agents/skills/sprites/scripts/sprite-test-core.sh`,
+daemon. The setup is the sprite-test core's (`scripts/sprite-test-core.sh`,
 `docker_up`), the same on camelRun's pool; it runs once per sprite and again whenever its configuration changes.
 
 A Sprite is a microVM without systemd whose root is already an overlay, its root has no `CAP_SYS_PTRACE`, and its kernel

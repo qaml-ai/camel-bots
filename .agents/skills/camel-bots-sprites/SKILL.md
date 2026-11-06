@@ -35,10 +35,10 @@ never secrets (`.env*`, `.dev.vars*`, keys, `*.tfvars`, credentials files: it li
 sets the shards (default 6), `SPRITE_NAME` pins sprites, `SPRITE_POOL` the pool size (default 33);
 `scripts/sprite-test --help` lists the rest.
 
-`scripts/sprite-test` is only this repo's configuration: the machinery is the shared core in the sprites skill
-(`~/.agents/skills/sprites/scripts/sprite-test-core.sh`), which agent-runtime runs too. Change the machinery there, for
-both repos; if this repo starts relying on a new core feature, name it in `sprite_requires`, so an older core stops with
-a clear error (`scripts/sprite-test --check-core`, and `tests/sprite-test.test.ts` where a core is installed).
+`scripts/sprite-test` is only this repo's configuration: the machinery is `scripts/sprite-test-core.sh`, a copy of the
+core agent-runtime keeps at the same path. Change the machinery in both repos, keeping the copies the same;
+if this repo starts relying on a new core feature, name it in `sprite_requires`, so a core without it stops with
+a clear error (`scripts/sprite-test --check-core`, and `tests/sprite-test.test.ts`).
 
 Fan out by starting several and waiting — each leases its own sprite:
 
