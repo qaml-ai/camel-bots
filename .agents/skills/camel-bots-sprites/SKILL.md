@@ -7,7 +7,8 @@ description: Run camel-bots tests, typecheck, builds and any other heavy work on
 
 `scripts/sprite-test [ref] [command...]` sends the committed tree at a ref to a leased sprite and runs a command there.
 The laptop keeps reading, editing and the loop you are driving; suites, typecheck, builds and anything over about 30
-seconds go here, and the CI-equivalent pass to the devbox.
+seconds go here. The pool is the only remote door: the devbox was retired on 2026-11-05, and Docker runs on a
+sprite (host networking only), so a container-dependent check is no reason to keep a machine.
 
 ```sh
 scripts/sprite-test                                     # npm test at HEAD: 6 shards on 6 sprites, about 3.5 minutes
@@ -51,8 +52,11 @@ work natively, which is what this script does: rsync over `sprite proxy --ssh` (
 stream if rsync fails. `--fetch` brings results back the same way, about 8 MB/s; `sprite file push`/`pull` is for one hot
 file only, at about 60 ms a file, and needs rsync 3.x. `sprite info`'s `Status` is noisy; a real `exec` is the probe.
 
-Checks that need Docker or the devbox's services stay there, and so does the CI-equivalent run: `scripts/devbox-test`
-([docs/ci.md](../../../docs/ci.md#devbox-tests)). Leases, waiting, exit codes (75 no sprite free, 69 contact lost, 137
-killed) and the sync/retry machinery: the header of `scripts/sprite-test`; the cross-repo rules are
-`~/.agents/skills/sprites/SKILL.md`. A shard's failures in at most 3 files are rerun alone, and a file that passes then
-is flaky: fix it, don't rerun until green.
+Docker runs on a sprite, with three limits: `--network host` on every container (a plain `docker run` hangs rather than
+fails), no `docker exec` into a container whose init dropped privileges (probe over TCP), and no resource limits. A
+Postgres container on a tmpfs data directory halved a full run: 10 minutes and no failures, against 18 minutes and 9 load
+flakes before it. [docs/ci.md](../../../docs/ci.md) has the install and the numbers.
+
+Leases, waiting, exit codes (75 no sprite free, 69 contact lost, 137 killed) and the sync/retry machinery: the header of
+`scripts/sprite-test`; the cross-repo rules are `~/.agents/skills/sprites/SKILL.md`. A shard's failures in at most 3
+files are rerun alone, and a file that passes then is flaky: fix it, don't rerun until green.

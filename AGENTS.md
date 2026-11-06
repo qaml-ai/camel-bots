@@ -35,31 +35,32 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
 ## Build and test
 
 **Nothing heavier than editing runs on the laptop**: suites, `npm run typecheck`, builds, `npm ci`, `build:native`,
-`build:v8-exec`, benchmarks and anything over about 30 seconds go to the team's sprites pool, several jobs at once; the
-CI-equivalent pass goes to the devbox.
+`build:v8-exec`, benchmarks and anything over about 30 seconds go to the team's sprites pool, several jobs at once. The
+pool is the only remote door: `camel-devbox` was retired on 2026-11-05 (its disk snapshot,
+`vm-miguel-f8as-v7-os-btrfs-1tb-snap-20261105`, is the rollback), and Docker runs on a sprite, so a check that needs a
+container no longer means a separate machine (host networking only, no `docker exec` into a non-root container:
+[docs/ci.md](docs/ci.md), "Docker on a sprite").
 
 ```sh
 scripts/sprite-test                                     # npm test at HEAD: 6 shards, about 3.5 minutes
 scripts/sprite-test HEAD npm run typecheck               # any command, at a ref; --dirty for the working tree, uncommitted
 scripts/sprite-test --status --stats --grow 4 --reap 30
 scripts/sprite-test --fetch bots-pool-4 ~/runs/<id>.log ./run.log   # a result back
-scripts/devbox-test                                     # CI's test and web checks on camel-devbox, about 7 minutes
-scripts/devbox-test --targeted tests/api.test.ts        # chosen files
 ```
 
 A sleeping sprite costs nothing, so the pool grows when the work does. The how-to — what a run prepares on the sprite,
-fan-out patterns, leases, exit codes, and what stays on the devbox (Docker, the web checks) — is the
-`camel-bots-sprites` skill; the sync and retry internals are the header of `scripts/sprite-test`.
+fan-out patterns, leases, exit codes — is the `camel-bots-sprites` skill; the sync and retry internals are the header of
+`scripts/sprite-test`.
 
-Iterating locally, or running everything when no sprite or devbox can be had, needs Node 22 (as CI; under Node 23
-node:sqlite breaks a test), a C compiler and Rust.
+Iterating locally, or running everything when no sprite can be had, needs Node 22 (as CI; under Node 23 node:sqlite
+breaks a test), a C compiler and Rust.
 
 ```sh
 npm ci
 npm run build:native        # the SQLite guard; `npm test` runs it first anyway
 npm run build:v8-exec       # once (Rust); without it the v8-exec tests skip locally
 npm run typecheck
-npm test                    # every tests/*.test.ts, four files at a time; prefer the devbox
+npm test                    # every tests/*.test.ts, four files at a time; prefer the pool
 ```
 
 - **Postgres for tests**: `TEST_DATABASE_URL`, default `postgres://postgres:test@127.0.0.1:55432/postgres`. Start one
@@ -82,7 +83,7 @@ npm test                    # every tests/*.test.ts, four files at a time; prefe
 - A flaky test is fixed, not rerun until green: [docs/ci.md](docs/ci.md#when-main-is-red).
 - **CI costs money; spend it once.** Every push runs the whole matrix on paid runners, and at times CI has cost more
   than the AI it tests. So:
-  - Run the files your change touches locally first (above), plus `npm run typecheck`. Run `scripts/devbox-test`
+  - Run the files your change touches on the pool first, plus `npm run typecheck`, and a full `scripts/sprite-test`
     before you push a change that reaches widely.
   - Push when the change is ready: batch fixes into one push, never push to "see what CI says", and rebase once
     rather than on every main commit.
