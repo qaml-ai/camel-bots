@@ -50,8 +50,8 @@ scripts/sprite-test --fetch bots-pool-4 ~/runs/<id>.log ./run.log   # a result b
 
 A sleeping sprite costs nothing, so the pool grows when the work does. The how-to — what a run prepares on the sprite,
 fan-out patterns, leases, exit codes — is the `camel-bots-sprites` skill. `scripts/sprite-test` is only this repo's
-configuration; the machinery (sync, retries, Docker, Postgres) is the shared core in the sprites skill
-(`~/.agents/skills/sprites/scripts/sprite-test-core.sh`), which agent-runtime runs too: `scripts/sprite-test --help`.
+configuration; the machinery (sync, retries, Docker, Postgres) is `scripts/sprite-test-core.sh`, a copy of the core
+agent-runtime keeps at the same path (change both): `scripts/sprite-test --help`.
 
 Iterating locally, or running everything when no sprite can be had, needs Node 22 (as CI; under Node 23 node:sqlite
 breaks a test), a C compiler and Rust.
