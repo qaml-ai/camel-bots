@@ -30,7 +30,7 @@ A run gets the tree from `git archive` (never the working directory: `.env.local
 then Node 22 first on the path (under Node 23 and later `node:sqlite` breaks a test), Postgres reset with `fsync` off and
 `TEST_DATABASE_URL` exported (so the database tests run), `npm ci` when `package-lock.json` changed, and a v8-exec and
 SQLite-guard rebuild when their sources changed. `--dirty` sends the working tree as a temporary commit: staged, unstaged and untracked files (`.gitignore` still applies), without touching your index. `SPRITE_SHARDS` sets the shards (default 6), `SPRITE_NAME` pins sprites, `SPRITE_POOL` the pool size
-(default 32).
+(default 33).
 
 Fan out by starting several and waiting — each leases its own sprite:
 
