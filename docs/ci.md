@@ -59,33 +59,63 @@ After the smoke and gateway drain checks, it requires ECS to complete the reques
 success. A circuit-breaker rollback at either revision check exits 1 and emits an Actions error annotation; Deploy
 propagates the failure. The script leaves rollback to ECS and never retries the failed revision.
 
-## Devbox tests
+## Docker on a sprite
 
-`scripts/devbox-test` runs a worktree's HEAD on `camel-devbox`; [AGENTS.md](../AGENTS.md#build-and-test) says when.
+This is the reference for a check that needs a container. Note that `scripts/sprite-test` does not use Docker: its
+Postgres comes from the Ubuntu package. It matters that Docker works here because the devbox was the only machine that
+had it, and a container-dependent check was the reason to keep one.
 
-```sh
-scripts/devbox-test                                 # CI's test and web checks
-scripts/devbox-test --targeted tests/api.test.ts    # chosen files
-scripts/devbox-test npm run typecheck               # any command, in the checkout
-TEST_CONCURRENCY=4 KEEP=1 scripts/devbox-test       # defaults 8 and 0; DEVBOX_HOST defaults to camel-devbox
-```
+A Sprite is a microVM without systemd whose root is already an overlay, so Docker is installed but configured around it.
+Once per sprite (`~/.docker` marks it): `docker.io`, `docker-compose-v2` and `crun` from Ubuntu, then
+`/etc/docker/daemon.json` with
 
-- It refuses a worktree with uncommitted or untracked files, then pushes HEAD over SSH to `~/camelbots-ci/repo.git`
-  as `refs/devbox/<run id>`. That repository is a clone of GitHub, so only the commits it lacks travel. Nothing goes
-  to GitHub and no secrets go to the devbox.
-- [scripts/devbox/ci-run](../scripts/devbox/ci-run) runs there, detached from the SSH session, in a fresh checkout
-  under `~/camelbots-ci/runs/<run id>` with its own `npm ci`, native build and v8-exec. Like CI's cache, it reuses a
-  v8-exec built from identical sources (`~/camelbots-ci/v8-exec/`), else builds it in the checkout. Postgres is a
-  `postgres:16-alpine` container on a free loopback port with CI's settings. The environment is CI's, except that the
-  test concurrency defaults to 8 rather than 16 because the box is shared. Any number of runs can overlap.
-- The default command is `.github/actions/ci-test` with both shards in one run, then `ci-web`. The camelRun
-  integration and Playwright jobs run only in CI.
-- Output streams to the terminal and `~/camelbots-ci/runs/<run id>.log`, and the wrapper exits with the run's status.
-  If the connection drops, the run carries on and the wrapper prints how to follow it; Ctrl-C or killing the wrapper
-  stops it.
-- A run removes its checkout, ref and Postgres when it ends; `KEEP=1` keeps them for debugging. Each run also removes
-  anything a killed or kept run left more than 12 hours ago, and logs and cached binaries unused for 14 days.
-- The devbox also hosts camelRun's rig (`~/camelrun-ci`) and its soak loop; leave them alone.
+- `"storage-driver": "overlay2"` and `"features": {"containerd-snapshotter": false}` — the Sprite mounts a dedicated
+ext4 at `/var/lib/docker`, while the image store Docker 29 prefers (`/var/lib/containerd`) would sit on the overlay root
+and fail with `overlayfs: maximum fs stacking depth exceeded`;
+- `"default-runtime": "crun-nocg"`, a `crun` run with `--cgroup-manager=disabled` — inside a Sprite `/sys/fs/cgroup` is a
+namespaced *threaded* cgroup holding the Sprite's own processes, so runc cannot make a child cgroup for a container;
+- `"bridge": "none"`, `"iptables": false`, `"ip6tables": false`, `"live-restore": true`, and Docker's `local` log
+driver.
+
+The daemon is a Sprite service, because there is no systemd to run one:
+`sprite-env services create docker --cmd /usr/bin/sudo --args /usr/bin/dockerd`. It starts at boot, restarts on crash,
+and `sprite-env services list` / `restart docker` manage it. `sudo docker info` should report `Storage Driver: overlay2`
+and `Default Runtime: crun-nocg`. Every pool sprite currently has it, pre-pulled with `postgres:16-alpine`, so nothing
+has to install it per run.
+
+What a Sprite costs Docker — all of it measured on a pool sprite (Ubuntu 26.04.1, kernel 6.12.115-fly, Docker 29.1.3,
+crun 1.21, 8 vCPU):
+
+- **Always `--network host` on the container.** There is no bridge, and a `docker run` without it does not fail: it
+  hangs, and `docker rm -f` of the stuck container hangs too. `-p` cannot work, and containers share the host's stack.
+- **No `docker exec` into a container whose init dropped privileges.** The Sprite's root has no `CAP_SYS_PTRACE`, so
+  `setns` fails with `OCI runtime exec failed: fail startup`; the `postgres` image runs as uid 999, so probe readiness
+  over TCP (`pg_isready -h 127.0.0.1`) instead of with `docker exec`.
+- **No resource limits.** With cgroups disabled `--memory` and `--pids-limit` are accepted and ignored.
+- **`docker build` needs buildx and `--network host`.** The Ubuntu package ships no buildx, and without it the legacy
+  builder hangs; once installed, `RUN` steps fail with `network bridge not found` unless the build uses `--network host`.
+- **`/var/lib/docker` is an nbd-backed ext4**: about 28 MB/s of synced writes against about 1.2 GB/s on the Sprite's
+  own overlay, so image pulls and layer writes are the slow part. A database's data directory belongs on
+  `--tmpfs /var/lib/postgresql/data` (docker mounts it for you, no `CAP_SYS_ADMIN` needed inside).
+- Speeds that are *not* a problem: `docker ps` 25-40 ms, a cached container start 0.7-0.9 s, `postgres:16-alpine`
+  accepting connections about 2 s after `docker run`, pulling that image about 11 s, and container CPU identical to the
+  Sprite's own.
+- A checkpoint restore does not roll back images (`/var/lib/docker` is a separate volume); pull them again.
+
+## Devbox tests (retired)
+
+`camel-devbox` was an Azure VM (`vm-miguel-f8as-v7`, `Standard_E16as_v7`, 1 TB) that ran the full pass over SSH. It was
+retired on 2026-11-05 once the sprites pool could run the same work:
+
+- `scripts/devbox-test` and `scripts/devbox/ci-run` are deleted; `scripts/sprite-test` is the full pass now, as shards
+  across six sprites (the `camel-bots-sprites` skill).
+- The four self-hosted runners `camel-devbox-ci-1..4` (org `qaml-ai`) were stopped, disabled and deregistered, so
+  nothing can queue onto a machine that is not there.
+- camelRun's rig there (`~/camelrun-ci`, a 10-minute soak loop) was stopped, and the whole disk is kept as the snapshot
+  `vm-miguel-f8as-v7-os-btrfs-1tb-snap-20261105` in `rg-miguel-f8as-tailscale`. The VM, its disks, NIC, public IP, NSG
+  and VNET are gone, and it is logged out of Tailscale.
+- Anything still pointing at it is stale: `DEVBOX_HOST`, the `devbox`/`camel-devbox` entry in a personal `~/.ssh/config`,
+  and the `ocdev`/`devbox-herdr` shell helpers.
 
 ## Timings
 
@@ -461,10 +491,12 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 CI no longer reads `CI_RUNNER_LABELS`; its test, camelrun, web and e2e jobs use Blacksmith except on draft and fork PRs.
 The native ARM64 image build and production deploy retain their existing GitHub-hosted runners.
-The former Azure pool is documented below for administration; using it again requires a workflow change.
+The former Azure pool is documented below for administration. **It no longer exists:** the machine went on 2026-11-04/05
+([Devbox tests](#devbox-tests-retired)), its four runners were deregistered from org `qaml-ai`, and coming back would mean a new
+Azure VM, a Tailscale node, Docker on it ("Docker on a sprite" above shows why that is not free) and a workflow change.
 
-The Azure setup uses `CI_RUNNER_LABELS=["self-hosted","Linux","X64","azure-ci"]` with four organization-scoped
-runners on `camel-devbox`: `camel-devbox-ci-1` through `camel-devbox-ci-4`. Their accounts are `camel-ci-1` through
+The Azure setup used `CI_RUNNER_LABELS=["self-hosted","Linux","X64","azure-ci"]` with four organization-scoped
+runners on `camel-devbox`: `camel-devbox-ci-1` through `camel-devbox-ci-4`. Their accounts were `camel-ci-1` through
 `camel-ci-4`, with installations in `/home/camel-ci-{1,2,3,4}/actions-runner`. Each runs as an enabled systemd service
 (`actions.runner.qaml-ai.camel-devbox-ci-{1,2,3,4}.service`). All share `camel-bots-ci.slice`, limited to
 8 vCPUs and 24 GiB; each service is limited to 2 vCPUs and 6 GiB. Its parent `camel.slice` has CPUWeight=300
