@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # sprite-test [ref] [command...]: run camel-bots tests at <ref> on sprites (sprites.dev, Fly.io) leased from a shared pool.
-#   scripts/sprite-test                                   # npm test at HEAD, as 6 shards on 6 sprites at once (SPRITE_SHARDS)
-#   scripts/sprite-test origin/fix/x                      # npm test at a ref
-#   scripts/sprite-test HEAD node --experimental-strip-types --test tests/api.test.ts   # any command, in the checkout
+#   scripts/sprite-test                                   # CI's pass at HEAD: unit suite sharded, plus root typecheck, reuse tests, web checks on shard 1
+#   scripts/sprite-test origin/fix/x                      # the same pass at a ref
+#   scripts/sprite-test --targeted tests/api.test.ts       # chosen test files at HEAD
+#   scripts/sprite-test HEAD npm run typecheck             # any command, in the checkout
 #   scripts/sprite-test --dirty HEAD npm run build          # the working tree's tracked changes, as a temporary commit
 #   scripts/sprite-test --warm [ref]                      # prepare every free sprite in the pool not yet at <ref>, ready for runs
 #   scripts/sprite-test --status                          # the leases, and the commit each sprite has
@@ -11,11 +12,11 @@
 #   scripts/sprite-test --reap [days]                     # sprites nothing has used in that many days (default 14); deletes nothing
 #   scripts/sprite-test --fetch bots-pool-4 ~/runs/<id>.log ./run.log   # bring a result back with rsync, not `file pull`
 #
-# The pool is bots-pool-1..SPRITE_POOL (default 32) in the Fly org SPRITE_ORG (default camelai: `sprite login -o camelai`).
+# The pool is bots-pool-1..SPRITE_POOL (default 33) in the Fly org SPRITE_ORG (default camelai: `sprite login -o camelai`).
 # Each sprite keeps a checkout in ~/bots with node_modules and the v8-exec build, Node 22 (under Node 23 and later
-# node:sqlite breaks a test) and Postgres with 1000 connections. A sleeping sprite costs nothing and wakes on the next
+# node:sqlite breaks a test) and Docker with a Postgres image pre-pulled. A sleeping sprite costs nothing and wakes on the next
 # exec, so a warm pool is free to keep. A pool sprite that does not exist yet is created when every existing one is busy,
-# and sets itself up on its first run (packages, Node 22, Postgres: a few minutes, once).
+# and sets itself up on its first run (packages, Node 22, Docker: a few minutes, once).
 #
 # Leases. A coordinator sprite (SPRITE_COORDINATOR, default rt-coordinator, shared with camelRun's pool: leases are kept
 # by sprite name; created when missing, it holds no test setup) keeps one lease file under flock, and every lease
@@ -37,7 +38,7 @@
 # as a tar stream instead.
 #
 # The job starts detached (nohup setsid) from one short exec, so neither that exec ending nor a dropped poll ends it. It
-# resets Postgres (no databases left from earlier runs; durability off and 1000 connections, as CI), runs npm ci when
+# starts a fresh Postgres container (tmpfs data, durability off and 1000 connections, as CI), runs npm ci when
 # package-lock.json changed, builds v8-exec when sandbox/v8-exec changed and the SQLite guard (build:native), then runs
 # the command with TEST_DATABASE_URL set (without it the Postgres tests skip) into ~/runs/<id>.log and writes
 # ~/runs/<id>.exit. Every minute it refreshes ~/lease and renews a Sprites task: a sprite pauses a few seconds after its
@@ -56,7 +57,7 @@
 # contact was lost (the job carries on; its log and status stay in ~/runs on the sprite); 137 when the job was killed or
 # died.
 set -euo pipefail
-org=${SPRITE_ORG:-camelai}; pool=${SPRITE_POOL:-32}; stale_s=${SPRITE_LEASE_STALE:-300}; coordinator=${SPRITE_COORDINATOR:-rt-coordinator}
+org=${SPRITE_ORG:-camelai}; pool=${SPRITE_POOL:-33}; stale_s=${SPRITE_LEASE_STALE:-300}; coordinator=${SPRITE_COORDINATOR:-rt-coordinator}
 wait_s=$(( ${SPRITE_WAIT_MINUTES:-30} * 60 )); lost_s=$(( ${SPRITE_LOST_MINUTES:-10} * 60 ))
 cd "$(git rev-parse --show-toplevel)"
 
@@ -212,13 +213,13 @@ trap 'echo "== stopped"; [ -z "$cmd" ] || kill -TERM "$cmd" 2>/dev/null; finish 
 # and is renewed every minute, with the lock, until the job ends.
 (while :; do touch -c ~/lease; $api curl -X PUT /v1/tasks/sprite-test -d '{"expire":"5m"}' >/dev/null 2>&1; sleep 60; done) & hold=$!
 # Node 22 first (see the header); TEST_DATABASE_URL, or the Postgres tests skip.
-export PATH=$HOME/.node22/bin:$PATH TERM=dumb TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/postgres
-# Once per sprite (~/.setup marks it done): packages for the v8-exec and SQLite guard builds, Node 22, Postgres.
+export PATH=$HOME/.node22/bin:$PATH TERM=dumb TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres
+# Once per sprite (~/.setup marks it done): packages for the v8-exec and SQLite guard builds, Node 22.
 setup() (
   set -e
-  echo '== setting up this sprite: packages, Node 22, Postgres'
+  echo '== setting up this sprite: packages and Node 22 (Postgres comes from a container, prepare)'
   sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql gcc libc6-dev libseccomp-dev libsqlite3-dev xz-utils >/dev/null 2>&1
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gcc libc6-dev libseccomp-dev libsqlite3-dev xz-utils >/dev/null 2>&1
   t=$(mktemp -d); cd "$t"
   curl -fsSLO https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt
   file=$(awk 'index($2, "-linux-x64.tar.xz") { print $2 }' SHASUMS256.txt)
@@ -226,8 +227,6 @@ setup() (
   grep " $file\$" SHASUMS256.txt | sha256sum -c --quiet
   mkdir -p ~/.node22 && tar xJf "$file" -C ~/.node22 --strip-components=1
   cd ~ && rm -rf "$t"
-  sudo service postgresql start >/dev/null
-  sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'test'"
   sync; touch ~/.setup
 )
 prepare() {
@@ -235,29 +234,47 @@ prepare() {
   # The base image's ~/.bashrc binds keys even when not interactive, so every `bash -l` warns on stderr (and tests that
   # read a login shell's stderr fail): bind only in interactive shells.
   sed -i "s/^bind '/[[ \$- == *i* ]] \&\& bind '/" ~/.bashrc
-  # The cluster lives on /tmp, the sprite's local disk: the root file system syncs about 7x slower, and per-file databases
-  # on it timed tests out. With fsync off a crash or restart can leave a cluster that won't start, or one
-  # that starts and then hangs (a DROP DATABASE waited 17 minutes on a checkpoint that could not flush). Its data is
-  # disposable, so make a new one whenever the sprite has booted since it was made, without starting the old one.
-  boot=$(cat /proc/sys/kernel/random/boot_id)
-  [ "$(cat /tmp/pgdata.boot 2>/dev/null)" != "$boot" ] || sudo service postgresql start >/dev/null 2>&1 || true
-  if [ "$(cat /tmp/pgdata.boot 2>/dev/null)" != "$boot" ] || [ "$(sudo -u postgres psql -Atqc 'SHOW data_directory' 2>/dev/null)" != /tmp/pgdata ]; then
-    echo '== making a Postgres cluster in /tmp/pgdata'
-    # Killed, not stopped: a damaged cluster's shutdown checkpoint can hang too.
-    sudo pkill -9 -x postgres 2>/dev/null; sleep 0.5
-    # The version comes from the installed server, not pg_lsclusters: a job stopped between the drop and the create
-    # leaves no cluster to list, and every later run then failed to make one (camelRun's rt-pool-16).
-    v=$(ls /usr/lib/postgresql | sort -V | tail -1); sudo pg_dropcluster "$v" main --stop >/dev/null 2>&1; sudo rm -rf /tmp/pgdata
-    sudo pg_createcluster -d /tmp/pgdata --locale=C.UTF-8 "$v" main >/dev/null 2>&1
-    sudo service postgresql start >/dev/null 2>&1 || true
-    for _ in 1 2 3 4 5 6 7 8 9 10; do sudo -u postgres psql -Atqc 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
-    sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'test'" || { echo '== Postgres would not start'; return 1; }
-    echo "$boot" > /tmp/pgdata.boot
+  # Postgres comes from a container, as CI runs it (.github/actions/test-postgres): a fresh database per run, a tmpfs
+  # data directory (which halved a full run and removed the load flakes, the sprite's disk being much slower), and CI's
+  # flags. Docker is installed once per sprite: the sprite's cgroups cannot host runc as-is, so dockerd runs with crun
+  # and cgroups disabled and keeps its image store on the sprite's own ext4 volume — the numbers and the limits are in
+  # docs/ci.md, "Docker on a sprite". A plain `docker run` (no --network host) hangs inside a sprite, never fails fast.
+  if [ ! -f ~/.docker ]; then
+    echo '== installing Docker on this sprite (once)'
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose-v2 crun >/dev/null 2>&1 || { echo '== apt could not install Docker'; return 1; }
+    sudo tee /etc/docker/daemon.json >/dev/null <<'DOCKER_JSON'
+{
+  "features": { "containerd-snapshotter": false },
+  "storage-driver": "overlay2",
+  "default-runtime": "crun-nocg",
+  "runtimes": { "crun-nocg": { "path": "/usr/bin/crun", "runtimeArgs": ["--cgroup-manager=disabled"] } },
+  "bridge": "none",
+  "iptables": false,
+  "ip6tables": false,
+  "live-restore": true,
+  "log-driver": "local",
+  "log-opts": { "max-size": "10m", "max-file": "3" }
+}
+DOCKER_JSON
+    sudo usermod -aG docker "$(id -un)"
+    sprite-env services get docker >/dev/null 2>&1 \
+      || sprite-env services create docker --cmd /usr/bin/sudo --args /usr/bin/dockerd --no-stream >/dev/null 2>&1
+    for _ in $(seq 60); do sudo docker info >/dev/null 2>&1 && break; sleep 1; done
+    sudo docker info >/dev/null 2>&1 || { echo '== Docker did not start'; return 1; }
+    sudo docker pull -q postgres:16-alpine >/dev/null 2>&1 || true
+    touch ~/.docker
   fi
-  # As CI runs it (.github/actions/test-postgres): durability off, or per-file databases are slow enough to time tests out.
-  sudo -u postgres psql -qc 'ALTER SYSTEM SET fsync=off' -c 'ALTER SYSTEM SET synchronous_commit=off' -c 'ALTER SYSTEM SET full_page_writes=off' -c 'ALTER SYSTEM SET max_connections=1000' >/dev/null
-  if [ "$(sudo -u postgres psql -Atqc 'SHOW max_connections')" = 1000 ]; then sudo -u postgres psql -qc 'SELECT pg_reload_conf()' >/dev/null; else sudo service postgresql restart >/dev/null; fi
-  for db in $(sudo -u postgres psql -Atqc "SELECT datname FROM pg_database WHERE datname NOT IN ('postgres', 'template0', 'template1')"); do sudo -u postgres dropdb --force "$db"; done
+  # One fresh Postgres per run. `sudo docker`, because the group added above only applies at the next login.
+  sudo docker rm -f camelbots-pg >/dev/null 2>&1 || true
+  sudo docker run -d --name camelbots-pg --network host --tmpfs /var/lib/postgresql/data \
+    -e POSTGRES_PASSWORD=test -e POSTGRES_DB=postgres -e PGPORT=55432 \
+    postgres:16-alpine -p 55432 -c max_connections=1000 -c fsync=off \
+    -c synchronous_commit=off -c full_page_writes=off >/dev/null || { echo '== the Postgres container did not start'; return 1; }
+  # Readiness over TCP: `docker exec` into a container whose init dropped privileges fails in a sprite (no CAP_SYS_PTRACE).
+  # timeout -k: a wedged client must not hold the run.
+  for _ in $(seq 60); do timeout -k 2 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/55432' 2>/dev/null && break; sleep 1; done
+  timeout -k 2 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/55432' 2>/dev/null \
+    || { echo '== the Postgres container is not accepting connections on 55432'; sudo docker logs --tail 20 camelbots-pg 2>&1 | tail -5; return 1; }
   [ "$(cat ~/.lock 2>/dev/null)" = "$lock" ] || { echo '== npm ci (package-lock.json changed)'; npm ci --silent --no-audit --no-fund && sync && echo "$lock" > ~/.lock; } || return 1
   [ "$(cat ~/.v8 2>/dev/null)" = "$v8" ] || { echo '== building v8-exec (sandbox/v8-exec changed)'; npm run -s build:v8-exec >/dev/null && sync && echo "$v8" > ~/.v8; } || return 1
   npm run -s build:native >/dev/null || { echo '== build:native failed'; return 1; }
@@ -341,6 +358,11 @@ while [[ ${1:-} == --* ]]; do
   case $1 in
     --warm) warm=1 ;;
     --dirty) dirty=1 ;;
+    --targeted)
+      shift
+      (( $# )) || { echo 'usage: scripts/sprite-test --targeted tests/a.test.ts [tests/b.test.ts ...]' >&2; exit 2; }
+      set -- HEAD node --experimental-strip-types --disable-warning=ExperimentalWarning --test "$@"
+      break ;;
     *) break ;;
   esac
   shift
@@ -382,7 +404,7 @@ job_for() { # <slot> <lease> <id>: the job script, base64
   if (( warm )); then cmd=true
   elif (( ${#args[@]} )); then cmd=$(printf '%q ' "${args[@]}")
   elif (( slots > 1 )); then cmd="env TEST_DATABASE_PER_FILE=true TEST_CONCURRENCY=4 TEST_SHARD=$1/$slots npm test"
-  else cmd="env TEST_DATABASE_PER_FILE=true TEST_CONCURRENCY=6 npm test"; fi
+  else cmd="bash scripts/sprite-checks $1 $slots"; fi
   printf 'id=%q lease=%q lock=%q v8=%q hours=%q\nset -- %s\n%s\n' "$3" "$2" "$lock" "$v8" "${SPRITE_RUN_HOURS:-2}" "$cmd" "$JOB" | base64 | tr -d '\n'
 }
 

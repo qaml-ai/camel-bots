@@ -42,8 +42,8 @@ container no longer means a separate machine (host networking only, no `docker e
 [docs/ci.md](docs/ci.md), "Docker on a sprite").
 
 ```sh
-scripts/sprite-test                                     # npm test at HEAD: 6 shards, about 3.5 minutes
-scripts/sprite-test HEAD npm run typecheck               # any command, at a ref; --dirty for the working tree, uncommitted
+scripts/sprite-test                                     # the pass CI runs: npm test in 6 shards, plus root typecheck, reuse tests and web checks on shard 1
+scripts/sprite-test --targeted tests/api.test.ts         # chosen test files; any command works too: HEAD npm run typecheck
 scripts/sprite-test --status --stats --grow 4 --reap 30
 scripts/sprite-test --fetch bots-pool-4 ~/runs/<id>.log ./run.log   # a result back
 ```

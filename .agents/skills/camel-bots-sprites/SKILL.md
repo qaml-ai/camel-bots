@@ -11,8 +11,9 @@ seconds go here. The pool is the only remote door: the devbox was retired on 202
 sprite (host networking only), so a container-dependent check is no reason to keep a machine.
 
 ```sh
-scripts/sprite-test                                     # npm test at HEAD: 6 shards on 6 sprites, about 3.5 minutes
-scripts/sprite-test origin/fix/x                        # npm test at a ref
+scripts/sprite-test                                     # CI's pass at HEAD: unit suite sharded 6 ways, plus root typecheck, reuse tests and web checks on shard 1
+scripts/sprite-test origin/fix/x                        # the same pass at a ref
+scripts/sprite-test --targeted tests/api.test.ts         # chosen test files
 scripts/sprite-test HEAD npm run typecheck               # any command, in the checkout at that commit
 scripts/sprite-test HEAD npm run build                   # build, build:native, build:v8-exec, bench:*
 scripts/sprite-test HEAD node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/api.test.ts
@@ -29,7 +30,7 @@ A run gets the tree from `git archive` (never the working directory: `.env.local
 then Node 22 first on the path (under Node 23 and later `node:sqlite` breaks a test), Postgres reset with `fsync` off and
 `TEST_DATABASE_URL` exported (so the database tests run), `npm ci` when `package-lock.json` changed, and a v8-exec and
 SQLite-guard rebuild when their sources changed. `--dirty` sends the working tree as a temporary commit: staged, unstaged and untracked files (`.gitignore` still applies), without touching your index. `SPRITE_SHARDS` sets the shards (default 6), `SPRITE_NAME` pins sprites, `SPRITE_POOL` the pool size
-(default 32).
+(default 33).
 
 Fan out by starting several and waiting — each leases its own sprite:
 
