@@ -38,7 +38,7 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
 `build:v8-exec`, benchmarks and anything over about 30 seconds go to the team's sprites pool, several jobs at once. The
 pool is the only remote door: `camel-devbox` was retired on 2026-11-05 (its disk snapshot,
 `vm-miguel-f8as-v7-os-btrfs-1tb-snap-20261105`, is the rollback), and Docker runs on a sprite, so a check that needs a
-container no longer means a separate machine (host networking only, no `docker exec` into a non-root container:
+container no longer means a separate machine (no `docker exec` into a non-root container:
 [docs/ci.md](docs/ci.md), "Docker on a sprite").
 
 ```sh
@@ -49,8 +49,9 @@ scripts/sprite-test --fetch bots-pool-4 ~/runs/<id>.log ./run.log   # a result b
 ```
 
 A sleeping sprite costs nothing, so the pool grows when the work does. The how-to — what a run prepares on the sprite,
-fan-out patterns, leases, exit codes — is the `camel-bots-sprites` skill; the sync and retry internals are the header of
-`scripts/sprite-test`.
+fan-out patterns, leases, exit codes — is the `camel-bots-sprites` skill. `scripts/sprite-test` is only this repo's
+configuration; the machinery (sync, retries, Docker, Postgres) is the shared core in the sprites skill
+(`~/.agents/skills/sprites/scripts/sprite-test-core.sh`), which agent-runtime runs too: `scripts/sprite-test --help`.
 
 Iterating locally, or running everything when no sprite can be had, needs Node 22 (as CI; under Node 23 node:sqlite
 breaks a test), a C compiler and Rust.
