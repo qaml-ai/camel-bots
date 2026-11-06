@@ -11,8 +11,9 @@ seconds go here. The pool is the only remote door: the devbox was retired on 202
 sprite (host networking only), so a container-dependent check is no reason to keep a machine.
 
 ```sh
-scripts/sprite-test                                     # npm test at HEAD: 6 shards on 6 sprites, about 3.5 minutes
-scripts/sprite-test origin/fix/x                        # npm test at a ref
+scripts/sprite-test                                     # CI's pass at HEAD: unit suite sharded 6 ways, plus root typecheck, reuse tests and web checks on shard 1
+scripts/sprite-test origin/fix/x                        # the same pass at a ref
+scripts/sprite-test --targeted tests/api.test.ts         # chosen test files
 scripts/sprite-test HEAD npm run typecheck               # any command, in the checkout at that commit
 scripts/sprite-test HEAD npm run build                   # build, build:native, build:v8-exec, bench:*
 scripts/sprite-test HEAD node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/api.test.ts

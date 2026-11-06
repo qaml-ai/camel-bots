@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Default sprite-test job: .github/actions/ci-test and ci-web, with unit tests sharded.
+set -euo pipefail
+shard=${1:?shard number}; shards=${2:?shard count}
+export CI=1 TEST_DATABASE_PER_FILE=true TEST_CONCURRENCY=4 TEST_SHARD=$shard/$shards
+npm test
+if (( shard == 1 )); then
+  node --test scripts/ci-reuse.test.cjs
+  npm run typecheck
+  cd web
+  npm ci --no-audit --no-fund
+  # The synced tree has no .git directory. Compare the committed file directly.
+  generated=$(mktemp)
+  trap 'rm -f "$generated"' EXIT
+  cp src/api/openapi.gen.ts "$generated"
+  npm run gen:api
+  if ! cmp -s "$generated" src/api/openapi.gen.ts; then
+    echo 'web/src/api/openapi.gen.ts is stale; regenerate and commit it.' >&2
+    exit 1
+  fi
+  npm test
+  npm run build
+fi
