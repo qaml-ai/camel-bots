@@ -61,45 +61,46 @@ propagates the failure. The script leaves rollback to ECS and never retries the 
 
 ## Docker on a sprite
 
-This is the reference for a check that needs a container. Note that `scripts/sprite-test` does not use Docker: its
-Postgres comes from the Ubuntu package. It matters that Docker works here because the devbox was the only machine that
-had it, and a container-dependent check was the reason to keep one.
+`scripts/sprite-test` runs its Postgres in Docker, as CI does (`postgres:16-alpine`, a tmpfs data directory, durability
+off, 1000 connections, a fresh container per run on port 55432), and a check that needs a container can use the same
+daemon. The setup is the shared sprite-test core's (`~/.agents/skills/sprites/scripts/sprite-test-core.sh`,
+`docker_up`), the same on camelRun's pool; it runs once per sprite and again whenever its configuration changes.
 
-A Sprite is a microVM without systemd whose root is already an overlay, so Docker is installed but configured around it.
-Once per sprite (`~/.docker` marks it): `docker.io`, `docker-compose-v2` and `crun` from Ubuntu, then
-`/etc/docker/daemon.json` with
+A Sprite is a microVM without systemd whose root is already an overlay, its root has no `CAP_SYS_PTRACE`, and its kernel
+has no `xt_socket`. So:
 
-- `"storage-driver": "overlay2"` and `"features": {"containerd-snapshotter": false}` — the Sprite mounts a dedicated
-ext4 at `/var/lib/docker`, while the image store Docker 29 prefers (`/var/lib/containerd`) would sit on the overlay root
-and fail with `overlayfs: maximum fs stacking depth exceeded`;
-- `"default-runtime": "crun-nocg"`, a `crun` run with `--cgroup-manager=disabled` — inside a Sprite `/sys/fs/cgroup` is a
-namespaced *threaded* cgroup holding the Sprite's own processes, so runc cannot make a child cgroup for a container;
-- `"bridge": "none"`, `"iptables": false`, `"ip6tables": false`, `"live-restore": true`, and Docker's `local` log
-driver.
+- Docker is Ubuntu's `docker.io` and `docker-buildx`, the daemon a Sprite service
+  (`sprite-env services create docker --cmd /usr/bin/sudo --args /usr/bin/dockerd`: it starts at boot and restarts on a
+  crash; `sprite-env services list` shows it), and the socket in the sprite user's group, so no `sudo docker`.
+- `"storage-driver": "overlay2"` and `"features": {"containerd-snapshotter": false}`: the Sprite mounts a dedicated ext4
+  at `/var/lib/docker`, while the image store Docker 29 prefers (`/var/lib/containerd`) would sit on the overlay root and
+  fail with `overlayfs: maximum fs stacking depth exceeded`.
+- The runtime is **runc 1.1.15** (from its release, checksum-checked), behind a wrapper whose `start` returns once the
+  container's process runs. Measured on 2026-11-06 with plain, bridge and `--network container:<id>` containers:
+  Ubuntu's runc 1.4 (and 1.2, 1.3) cannot start a container in another's network namespace (`open
+  /proc/<pid>/ns/mnt: permission denied`); crun with `--cgroup-manager=disabled`, which this repo used until then, starts
+  those but hangs every bridge container in `Created`; runc 1.1 runs both. Until a container's process starts, its init
+  is not dumpable, so an exec in that window fails; the wrapper closes it.
+- The default **bridge works**: `-p`/`-P`, outbound traffic, and `docker build` with `RUN` steps. Host networking works
+  too, and the Postgres container uses it.
 
-The daemon is a Sprite service, because there is no systemd to run one:
-`sprite-env services create docker --cmd /usr/bin/sudo --args /usr/bin/dockerd`. It starts at boot, restarts on crash,
-and `sprite-env services list` / `restart docker` manage it. `sudo docker info` should report `Storage Driver: overlay2`
-and `Default Runtime: crun-nocg`. Every pool sprite currently has it, pre-pulled with `postgres:16-alpine`, so nothing
-has to install it per run.
+What still does not work, all for want of `CAP_SYS_PTRACE`:
 
-What a Sprite costs Docker — all of it measured on a pool sprite (Ubuntu 26.04.1, kernel 6.12.115-fly, Docker 29.1.3,
-crun 1.21, 8 vCPU):
+- **No `docker exec` into a container whose process is not root**: `setns` fails (`error executing setns process`). The
+  `postgres` image's server runs as uid 70, so probe readiness over TCP, never with `docker exec`.
+- **A bridge container whose image starts as non-root** (`USER`, `-u`) does not start (`bind-mount /proc/<pid>/ns/net
+  -> /var/run/docker/netns/...: permission denied`); use `--network host` for one. Images that start as root and drop
+  privileges, like `postgres`, are fine.
+- **No resource limits** that bite: the Sprite's cgroup is threaded, so `--memory` and `--pids-limit` do not hold.
+- **No iptables `-m socket`** inside a container (no `xt_socket`).
 
-- **Always `--network host` on the container.** There is no bridge, and a `docker run` without it does not fail: it
-  hangs, and `docker rm -f` of the stuck container hangs too. `-p` cannot work, and containers share the host's stack.
-- **No `docker exec` into a container whose init dropped privileges.** The Sprite's root has no `CAP_SYS_PTRACE`, so
-  `setns` fails with `OCI runtime exec failed: fail startup`; the `postgres` image runs as uid 999, so probe readiness
-  over TCP (`pg_isready -h 127.0.0.1`) instead of with `docker exec`.
-- **No resource limits.** With cgroups disabled `--memory` and `--pids-limit` are accepted and ignored.
-- **`docker build` needs buildx and `--network host`.** The Ubuntu package ships no buildx, and without it the legacy
-  builder hangs; once installed, `RUN` steps fail with `network bridge not found` unless the build uses `--network host`.
-- **`/var/lib/docker` is an nbd-backed ext4**: about 28 MB/s of synced writes against about 1.2 GB/s on the Sprite's
-  own overlay, so image pulls and layer writes are the slow part. A database's data directory belongs on
-  `--tmpfs /var/lib/postgresql/data` (docker mounts it for you, no `CAP_SYS_ADMIN` needed inside).
-- Speeds that are *not* a problem: `docker ps` 25-40 ms, a cached container start 0.7-0.9 s, `postgres:16-alpine`
-  accepting connections about 2 s after `docker run`, pulling that image about 11 s, and container CPU identical to the
-  Sprite's own.
+What it costs, measured on a pool sprite (Ubuntu 26.04.1, kernel 6.12.115-fly, Docker 29.1.3, 8 vCPU):
+
+- **`/var/lib/docker` is an nbd-backed ext4**: about 28 MB/s of synced writes against about 1.2 GB/s on the Sprite's own
+  overlay, so image pulls and layer writes are the slow part, and a database's data directory belongs on
+  `--tmpfs /var/lib/postgresql/data`.
+- Not a problem: `docker ps` 25-40 ms, a container start 0.4-0.8 s, `postgres:16-alpine` accepting connections about
+  2 s after `docker run`, pulling that image about 11 s, container CPU identical to the Sprite's own.
 - A checkpoint restore does not roll back images (`/var/lib/docker` is a separate volume); pull them again.
 
 ## Devbox tests (retired)
