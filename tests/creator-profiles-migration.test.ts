@@ -91,9 +91,10 @@ test("profile and owner writes work against the migrated schema, including rollb
   const query = async (sql: string, params?: unknown[]) => {
     if (sql === "begin") inTransaction = true;
     if (sql === "commit" || sql === "rollback") inTransaction = false;
-    if (hideClaim && sql.startsWith("select platform,handle from creator_profiles")) return { rows: [], rowCount: 0 };
+    if (hideClaim && sql.startsWith("select platform,handle,url from creator_profiles")) return { rows: [], rowCount: 0 };
     const result = params ? await pg.query(sql, params) : (await pg.exec(sql)).at(-1)!;
-    return { rows: result.rows, rowCount: result.affectedRows };
+    // pg's rowCount counts a select's rows; PGlite's affectedRows is 0 for one.
+    return { rows: result.rows, rowCount: result.rows.length || result.affectedRows };
   };
   const db = { query, connect: async () => ({ query, release() {} }) } as unknown as import("../src/db.ts").Db;
   await migrate(db);
@@ -127,13 +128,13 @@ test("profile and owner writes work against the migrated schema, including rollb
   await service.apply("one", input);
   const approved = await service.approve("one", { author: "Team" });
   assert.equal(approved.videos[0].author, "sky"); assert.equal(approved.videos[0].authorCheck, "lookup");
-  await assert.rejects(service.addVideo("one", "https://tiktok.com/@other/video/1"), { code: "video_not_yours" });
+  await assert.rejects(service.addVideo("one", "https://tiktok.com/@other/video/1"), { code: "video_new_profile" });
   lookup = { author_url: "https://www.youtube.com/@other" };
-  await assert.rejects(service.addVideo("one", "https://youtu.be/other"), { code: "video_not_yours" });
+  await assert.rejects(service.addVideo("one", "https://youtu.be/other"), { code: "video_new_profile" });
   const added = await service.addVideo("one", "https://tiktok.com/@sky/video/2");
   assert.equal(added.videos[0].authorCheck, "link");
   const report = await creatorsReport(db, []);
-  assert.deepEqual(report.creators[0].profiles, applied.profiles);
+  assert.deepEqual(report.creators[0].profiles, applied.profiles.map(p => ({ ...p, waiting: false })));
   assert.equal(report.recent_videos[0].author, "sky"); assert.equal(report.recent_videos[0].author_check, "link");
   assert.equal(compactCreatorsReport(report).creators[0].profiles, "youtube @sky, tiktok @sky");
   assert.equal(compactCreatorsReport(report).recent_videos[0].owner, "by @sky (link)");
@@ -148,8 +149,9 @@ test("profile and owner writes work against the migrated schema, including rollb
   const short = await service.addVideo("one", "https://vm.tiktok.com/short");
   assert.equal(short.videos[0].author, "sky"); assert.equal(short.videos[0].authorCheck, "lookup");
   lookup = { author_unique_id: "other" };
-  await assert.rejects(service.addVideo("one", "https://vt.tiktok.com/mismatch"), { code: "video_not_yours" });
+  await assert.rejects(service.addVideo("one", "https://vt.tiktok.com/mismatch"), { code: "video_waiting" });
   await service.approveVideo("one", { video: short.videos[0].id, author: "Team" });
+  await assert.rejects(service.addVideo("one", "https://vt.tiktok.com/mismatch"), { code: "video_new_profile" });
   const timeout = new Creators({ ...service.options, fetch: async () => new Promise<Response>(() => {}) });
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const work = timeout.addVideo("one", "https://youtu.be/timeout");

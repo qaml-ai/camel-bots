@@ -694,7 +694,7 @@ test("approval records the application video once and starts one week from appro
   const status = await f.service.approve(f.user, { author: "Miguel" });
   assert.equal(status.activeUntil, new Date(now.getTime() + CREATORS.weekDays * DAY).toISOString());
   assert.equal(status.videoUrl, input.videoUrl);
-  assert.deepEqual(status.videos, [{ id: status.videos[0].id, url: input.videoUrl, addedAt: now.toISOString(), rejected: false, state: "approved", note: null, reason: null, author: null, authorCheck: "unchecked" }]);
+  assert.deepEqual(status.videos, [{ id: status.videos[0].id, url: input.videoUrl, addedAt: now.toISOString(), rejected: false, state: "approved", note: null, reason: null, author: null, authorCheck: "unchecked", newProfile: null }]);
   const video = (await db.query("select * from creator_videos where creator=$1", [f.user])).rows[0];
   assert.equal(video.url_key, "youtube.com/watch?v=camel");
   assert.equal(video.approved_at.getTime(), now.getTime()); assert.equal(video.approved_by, "Miguel");
@@ -822,7 +822,7 @@ test("rejecting newest videos moves expiry back, records the decision and DMs de
   const row = (await db.query("select * from creator_videos where id=$1", [video.id])).rows[0];
   assert.equal(row.rejected_by, "Miguel"); assert.equal(row.rejected_at.getTime(), START.getTime() + 3 * DAY);
   const event = (await db.query("select subject,detail from ops_events where kind='creator_video_rejected'")).rows[0];
-  assert.deepEqual(event, { subject: f.user, detail: { author: "Miguel", video: video.id, url: video.url, reason: "not_new", note: null, activeUntil: status.activeUntil } });
+  assert.deepEqual(event, { subject: f.user, detail: { author: "Miguel", video: video.id, url: video.url, reason: "not_new", note: null, freed_profile: null, activeUntil: status.activeUntil } });
   await expectError(f.service.rejectVideo(f.user, { video: video.id, author: "Miguel" }), "creator_state", 409);
   const ended = await f.service.rejectVideo(f.user, { video: added.videos[1].id, author: "Miguel" });
   assert.equal(ended.activeUntil, new Date(START.getTime() + 3 * DAY).toISOString());
@@ -979,12 +979,12 @@ test("known link authors must match claims on applications and weekly videos and
   assert.deepEqual(pending.profiles, applied.profiles); assert.equal(pending.video_author, "SKY"); assert.equal(pending.video_check, "link");
   const approved = await f.service.approve(f.user, { author: "Miguel" });
   assert.equal(approved.videos[0].author, "SKY"); assert.equal(approved.videos[0].authorCheck, "link");
-  await expectError(f.service.addVideo(f.user, "tiktok.com/@other/video/2"), "video_not_yours", 400);
+  await expectError(f.service.addVideo(f.user, "tiktok.com/@other/video/2"), "video_new_profile", 409);
   assert.equal((await f.service.status(f.user)).activeUntil, approved.activeUntil);
   const added = await f.service.addVideo(f.user, "tiktok.com/@sky/video/2");
   assert.equal(added.videos[0].author, "sky"); assert.equal(added.videos[0].authorCheck, "link");
   const report = await creatorsReport(db, [], START);
-  assert.deepEqual(report.creators[0].profiles, applied.profiles);
+  assert.deepEqual(report.creators[0].profiles, applied.profiles.map(p => ({ ...p, waiting: false })));
   assert.equal(report.recent_videos[0].author, "sky"); assert.equal(report.recent_videos[0].author_check, "link");
 });
 
@@ -1015,7 +1015,7 @@ test("YouTube and TikTok oEmbed authors match claims before taking transaction l
   assert.equal(requested.at(-1)!.origin + requested.at(-1)!.pathname, "https://www.tiktok.com/oembed");
   author = "other";
   await assert.rejects(f.service.addVideo(f.user, "https://youtu.be/mismatch"),
-    (error: unknown) => error instanceof ApiError && error.code === "video_not_yours" && error.message === "That video is from @other on YouTube, not one of your profiles.");
+    (error: unknown) => error instanceof ApiError && error.code === "video_new_profile" && error.message === "That video is from @other on YouTube. Add it to your profiles to use it.");
   const other = await person({ days: 3, live: true });
   await expectError(f.service.apply(other, { ...input, code: "OTHER", profiles, videoUrl: "https://youtu.be/mismatch" }), "video_not_yours", 400);
 });
@@ -1040,7 +1040,7 @@ test("YouTube alias claims accept known application and weekly authors as unchec
       assert.equal(added.videos[0].author, author); assert.equal(added.videos[0].authorCheck, "unchecked");
       await f.service.approveVideo(f.user, { video: added.videos[0].id, author: "Miguel" });
     }
-    await expectError(f.service.addVideo(f.user, `https://tiktok.com/@${author}/video/1`), "video_not_yours", 400);
+    await expectError(f.service.addVideo(f.user, `https://tiktok.com/@${author}/video/1`), "video_new_profile", 409);
   }
 });
 
@@ -1213,7 +1213,7 @@ test("weekly videos wait without moving the date, email after commit, and allow 
   assert.equal(added.activeUntil, before.active_until.toISOString());
   assert.equal(added.videos[0].state, "waiting"); assert.equal(added.videos[0].note, null); assert.equal(added.videos[0].rejected, false);
   assert.equal(f.messages.length, 1);
-  assert.deepEqual(emails, [{ id: added.videos[0].id, creator: f.user, name: "Sky", username: "sky", url: "https://youtu.be/waiting", previousUrl: input.videoUrl }]);
+  assert.deepEqual(emails, [{ id: added.videos[0].id, creator: f.user, name: "Sky", username: "sky", url: "https://youtu.be/waiting", previousUrl: input.videoUrl, newProfile: null }]);
   await expectError(f.service.addVideo(f.user, "https://youtu.be/second"), "video_waiting", 409);
   assert.equal(emails.length, 1); assert.ok(takeLimitHits().some(h => h.limit === "creator_video_waiting"));
   await f.service.rejectVideo(f.user, { video: added.videos[0].id, author: "Miguel" });
@@ -1562,4 +1562,215 @@ for (const withRole of [false, true]) test(`a hold committed while ${withRole ? 
   if (withRole) assert.deepEqual(members.get(f.user), [ROLE]);
   assert.equal(f.messages.length, 1, "only the application's approval DM");
   assert.equal((await creatorRow(f.user)).ended_notified_for, null);
+});
+
+test("new video profiles ask for confirmation without writes or email, then claim with the video", async t => {
+  const emails: Array<Parameters<NonNullable<CreatorsOptions["onVideo"]>>[0]> = [], logs: string[] = [];
+  t.mock.method(console, "log", (line: string) => { logs.push(line); });
+  const f = await fixture({ onVideo: async video => {
+    const saved = (await db.query("select new_profile from creator_videos where id=$1", [video.id])).rows[0];
+    assert.equal(saved.new_profile, "youtube:sky_clips");
+    assert.equal((await db.query("select user_id from creator_profiles where key=$1", [saved.new_profile])).rows[0].user_id, f.user);
+    emails.push(video);
+  } });
+  await f.approve();
+  const service = new Creators({ ...f.service.options, fetch: async () => Response.json({ author_url: "https://youtube.com/@Wath_Clips" }) });
+  const api = apiFor({ ...f, service }), url = "https://youtu.be/new-account";
+  const profile = { platform: "youtube", handle: "Wath_Clips", url: "https://www.youtube.com/@Wath_Clips" };
+  const before = await f.service.status(f.user);
+  for (const confirmed of [undefined, "youtube:different"]) {
+    const response = await api.call("/api/creators/videos", { url, profile: confirmed });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: { code: "video_new_profile", profile,
+      message: "That video is from @Wath_Clips on YouTube. Add it to your profiles to use it." } });
+    assert.deepEqual(await f.service.status(f.user), before);
+    assert.equal((await db.query("select * from creator_profiles")).rowCount, 1);
+    assert.equal((await db.query("select * from creator_videos")).rowCount, 1);
+    assert.equal(emails.length, 0); assert.equal(logs.length, 0);
+  }
+  const response = await api.call("/api/creators/videos", { url, profile: "youtube:sky_clips" });
+  assert.equal(response.status, 200);
+  const added = await response.json(), id = added.videos[0].id;
+  assert.ok(added.profiles.some((p: typeof profile) => p.handle === "Wath_Clips"));
+  assert.equal(added.videos[0].authorCheck, "lookup");
+  const claim = (await db.query("select * from creator_profiles where key='youtube:sky_clips'")).rows[0];
+  assert.equal(claim.added_at.getTime(), START.getTime()); assert.equal(claim.url, profile.url);
+  assert.equal(emails.length, 1); assert.deepEqual(emails[0].newProfile, profile);
+  assert.deepEqual(logs.map(line => JSON.parse(line)), [{ type: "creator_profile_added", owner: f.user, key: "youtube:sky_clips", video: id }]);
+  const email = creatorVideoEmail({ ...emails[0], id: f.user }, "https://bots.example");
+  assert.ok(email.text.includes("New profile: @Wath_Clips on YouTube https://www.youtube.com/@Wath_Clips. Check it's the same person."));
+  assert.ok(email.html.includes("New profile"));
+});
+
+test("video profile claims refuse another person's claim with the detected profile", async () => {
+  const f = await fixture(); await f.approve();
+  const other = await person();
+  await f.service.apply(other, { ...input, code: "OTHER", socialUrl: "https://tiktok.com/@someoneelse", videoUrl: "https://example.org/other" });
+  const api = apiFor(f), profile = { platform: "tiktok", handle: "SomeoneElse", url: "https://www.tiktok.com/@SomeoneElse" };
+  for (const status of ["pending", "declined", "approved"] as const) {
+    if (status === "declined") await f.service.decline(other, { author: "Reviewer" });
+    if (status === "approved") await f.service.approve(other, { author: "Reviewer" });
+    for (const confirmed of [undefined, "tiktok:someoneelse"]) {
+      const response = await api.call("/api/creators/videos", { url: "https://tiktok.com/@SomeoneElse/video/new", profile: confirmed });
+      assert.equal(response.status, 409);
+      const error = (await response.json()).error;
+      assert.equal(error.code, "profile_taken"); assert.deepEqual(error.profile, profile);
+      assert.equal((await f.service.status(f.user)).videos.length, 1);
+    }
+  }
+});
+
+test("a unique profile race returns profile_taken and rolls back the video", async t => {
+  let emails = 0;
+  const f = await fixture({ onVideo: async () => { emails++; } }); await f.approve();
+  const other = await person();
+  await f.service.apply(other, { ...input, code: "OTHER", socialUrl: "https://tiktok.com/@other", videoUrl: "https://example.org/other" });
+  const raceDb = pool(), connect = raceDb.connect.bind(raceDb);
+  t.mock.method(raceDb, "connect", async () => {
+    const client = await connect(), query = client.query.bind(client);
+    t.mock.method(client, "query", async (sql: string, values?: unknown[]) => {
+      if (sql.startsWith("insert into creator_profiles")) {
+        // Another user claims after our pre-check, so the actual unique index decides the race.
+        await db.query("insert into creator_profiles(user_id,platform,handle,url,key) values($1,'tiktok','Race','https://www.tiktok.com/@Race','tiktok:race')", [other]);
+      }
+      return query(sql, values);
+    });
+    return client;
+  });
+  const service = new Creators({ ...f.service.options, db: raceDb });
+  await assert.rejects(service.addVideo(f.user, "https://tiktok.com/@Race/video/1", "tiktok:race"), (error: unknown) => {
+    assert.ok(error instanceof ApiError); assert.equal(error.code, "profile_taken"); assert.equal(error.status, 409);
+    assert.deepEqual(error.profile, { platform: "tiktok", handle: "Race", url: "https://www.tiktok.com/@Race" }); return true;
+  });
+  assert.equal((await db.query("select user_id from creator_profiles where key='tiktok:race'")).rows[0].user_id, other);
+  assert.equal((await f.service.status(f.user)).profiles.length, 1);
+  assert.equal((await f.service.status(f.user)).videos.length, 1); assert.equal(emails, 0);
+});
+
+test("creator state, waiting videos and used videos precede the new profile question", async () => {
+  const f = await fixture(), url = "https://tiktok.com/@NewProfile/video/used";
+  await expectError(f.service.addVideo(f.user, url), "creator_state", 409);
+  await f.approve();
+  await expectError(new Creators({ ...f.service.options, mode: "off" }).addVideo(f.user, url), "creator_state", 409);
+  const other = await person();
+  await f.service.apply(other, { ...input, code: "OTHER", socialUrl: "https://tiktok.com/@NewProfile", videoUrl: url });
+  await f.service.approve(other, { author: "Reviewer" });
+  const added = await f.service.addVideo(f.user, "https://youtu.be/waiting");
+  await expectError(f.service.addVideo(f.user, url), "video_waiting", 409);
+  await expectError(f.service.addVideo(f.user, "https://tiktok.com/@Unclaimed/video/1"), "video_waiting", 409);
+  await f.service.rejectVideo(f.user, { video: added.videos[0].id, author: "Reviewer" });
+  await f.service.remove(other, { author: "Reviewer" });
+  await expectError(f.service.addVideo(f.user, url), "video_used", 409);
+  assert.equal((await f.service.status(f.user)).profiles.length, 1);
+});
+
+test("a confirmed profile with a failed lookup adds an unchecked video without claiming", async () => {
+  const f = await fixture(); await f.approve();
+  const added = await f.service.addVideo(f.user, "https://youtu.be/unavailable", "youtube:sky_clips");
+  assert.equal(added.profiles.length, 1);
+  assert.equal(added.videos[0].author, null); assert.equal(added.videos[0].authorCheck, "unchecked");
+  assert.equal((await db.query("select new_profile from creator_videos where id=$1", [added.videos[0].id])).rows[0].new_profile, null);
+});
+
+test("Don't count frees a waiting video's profile and records the event and log", async t => {
+  const logs: string[] = [];
+  t.mock.method(console, "log", (line: string) => { logs.push(line); });
+  const f = await fixture(); await f.approve();
+  const added = await f.service.addVideo(f.user, "https://tiktok.com/@NewProfile/video/1", "tiktok:newprofile"), id = added.videos[0].id;
+  const rejected = await f.service.rejectVideo(f.user, { video: id, reason: "not_new", author: "Reviewer" });
+  assert.deepEqual(rejected.profiles.map(p => p.handle), ["sky"]);
+  const event = (await db.query("select detail from ops_events where kind='creator_video_rejected'")).rows[0].detail;
+  assert.equal(event.freed_profile, "tiktok:newprofile");
+  assert.deepEqual(JSON.parse(logs.at(-1)!), { type: "creator_profile_freed", owner: f.user, key: "tiktok:newprofile", video: id });
+  const report = await creatorsReport(db, [], START);
+  assert.equal(report.recent_videos[0].new_profile?.handle, "NewProfile", "history keeps the profile after it is freed");
+});
+
+test("approval keeps a new profile; only not_yours frees it after approval", async () => {
+  const f = await fixture(); await f.approve();
+  for (const reason of ["not_new", "not_yours"] as const) {
+    const handle = `New_${reason}`, key = `tiktok:${handle.toLowerCase()}`;
+    const added = await f.service.addVideo(f.user, `https://tiktok.com/@${handle}/video/1`, key), id = added.videos[0].id;
+    const approved = await f.service.approveVideo(f.user, { video: id, author: "Reviewer" });
+    assert.ok(approved.profiles.some(p => p.handle === handle));
+    const rejected = await f.service.rejectVideo(f.user, { video: id, reason, author: "Reviewer" });
+    assert.equal(rejected.profiles.some(p => p.handle === handle), reason !== "not_yours");
+    const event = (await db.query("select detail from ops_events where kind='creator_video_rejected' and detail->>'video'=$1", [id])).rows[0].detail;
+    assert.equal(event.freed_profile, reason === "not_yours" ? key : null);
+  }
+  assert.ok(f.messages.at(-1)!.text.includes("We couldn't tell that account is yours."));
+});
+
+test("applications include profiles on ownership and taken errors and reject not_yours as a decline reason", async () => {
+  const f = await fixture(), api = apiFor(f);
+  const mismatch = await api.call("/api/creators/apply", { ...input, videoUrl: "https://tiktok.com/@Other/video/1" });
+  assert.equal(mismatch.status, 400);
+  assert.deepEqual((await mismatch.json()).error, { code: "video_not_yours", message: "That video is from @Other on TikTok, not one of your profiles.",
+    profile: { platform: "tiktok", handle: "Other", url: "https://www.tiktok.com/@Other" } });
+  await f.apply();
+  await expectError(f.service.decline(f.user, { author: "Reviewer", reason: "not_yours" as never }), "bad_reason", 400);
+  api.signIn(await person());
+  const taken = await api.call("/api/creators/apply", { ...input, code: "OTHER", videoUrl: "https://tiktok.com/@SKY/video/application" });
+  assert.equal(taken.status, 409);
+  assert.deepEqual((await taken.json()).error.profile, { platform: "tiktok", handle: "SKY", url: "https://www.tiktok.com/@SKY" });
+});
+
+test("reports show new profiles and waiting claims, and approval clears waiting", async () => {
+  const f = await fixture(); await f.approve();
+  const added = await f.service.addVideo(f.user, "https://youtube.com/@NewChannel/shorts/1", "youtube:newchannel"), id = added.videos[0].id;
+  const profile = { platform: "youtube", handle: "NewChannel", url: "https://www.youtube.com/@NewChannel" };
+  const report = await creatorsReport(db, [], START);
+  assert.deepEqual(report.waiting_videos[0].new_profile, profile);
+  assert.deepEqual(report.recent_videos[0].new_profile, profile);
+  assert.deepEqual(report.creators[0].history[0].new_profile, profile);
+  assert.deepEqual(report.creators[0].profiles.find(p => p.handle === "NewChannel"), { ...profile, waiting: true });
+  assert.equal(report.creators[0].profiles.find(p => p.handle === "sky")!.waiting, false);
+  assert.equal(report.recent_videos[1].new_profile, null); assert.equal(report.creators[0].history[1].new_profile, null);
+  const compact = compactCreatorsReport(report), text = "new profile @NewChannel on YouTube (https://www.youtube.com/@NewChannel)";
+  assert.equal(compact.waiting_videos[0].new_profile, text); assert.equal(compact.recent_videos[0].new_profile, text);
+  assert.ok(compact.creators[0].history.includes(text));
+  await f.service.approveVideo(f.user, { video: id, author: "Reviewer" });
+  const after = await creatorsReport(db, [], START);
+  assert.equal(after.waiting_videos.length, 0); assert.ok(after.creators[0].profiles.every(p => !p.waiting));
+  assert.deepEqual(after.recent_videos[0].new_profile, profile);
+});
+
+test("video confirmation is loosely bounded and approved creators can exceed three profiles after expiry", async () => {
+  const f = await fixture(); await f.approve(); f.time(new Date(START.getTime() + 8 * DAY));
+  assert.equal((await f.service.status(f.user)).status, "ended");
+  const api = apiFor(f), url = "https://tiktok.com/@second/video/1";
+  for (const profile of ["x".repeat(121), 42]) assert.equal((await api.call("/api/creators/videos", { url, profile })).status, 400);
+  for (const profile of ["", "x".repeat(120)]) assert.equal((await api.call("/api/creators/videos", { url, profile })).status, 409);
+  for (const handle of ["second", "third", "fourth"]) {
+    const response = await api.call("/api/creators/videos", { url: `https://tiktok.com/@${handle}/video/1`, profile: `tiktok:${handle}` });
+    assert.equal(response.status, 200);
+    await f.service.approveVideo(f.user, { video: (await response.json()).videos[0].id, author: "Reviewer" });
+  }
+  assert.equal((await f.service.status(f.user)).profiles.length, 4);
+});
+
+test("a video URL race rolls back its new profile and sends no email", async t => {
+  let emails = 0;
+  const logs: string[] = [];
+  t.mock.method(console, "log", (line: string) => { logs.push(line); });
+  const f = await fixture({ onVideo: async () => { emails++; } }); await f.approve();
+  const other = await person();
+  await f.service.apply(other, { ...input, code: "OTHER", socialUrl: "https://tiktok.com/@other", videoUrl: "https://example.org/other" });
+  const raceDb = pool(), connect = raceDb.connect.bind(raceDb);
+  const url = "https://tiktok.com/@NewProfile/video/race";
+  t.mock.method(raceDb, "connect", async () => {
+    const client = await connect(), query = client.query.bind(client);
+    t.mock.method(client, "query", async (sql: string, values?: unknown[]) => {
+      if (sql.startsWith("insert into creator_videos")) {
+        await db.query("insert into creator_videos(creator,url,url_key,added_at) values($1,$2,$3,$4)", [other, url, creatorVideoKey(url), START]);
+      }
+      return query(sql, values);
+    });
+    return client;
+  });
+  const service = new Creators({ ...f.service.options, db: raceDb });
+  await expectError(service.addVideo(f.user, url, "tiktok:newprofile"), "video_used", 409);
+  assert.equal((await db.query("select * from creator_profiles where key='tiktok:newprofile'")).rowCount, 0);
+  assert.equal((await f.service.status(f.user)).videos.length, 1);
+  assert.equal(emails, 0); assert.equal(logs.length, 0);
 });

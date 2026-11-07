@@ -868,7 +868,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
     }
     if (!config.creators) throw new ApiError(409, "creator_state", "You need an approved creator account to add videos.");
-    return ok(S.CreatorMe, await config.creators.addVideo(user.id, (await body(request, S.AddCreatorVideo)).url));
+    const input = await body(request, S.AddCreatorVideo);
+    return ok(S.CreatorMe, await config.creators.addVideo(user.id, input.url, input.profile));
   });
   route("POST", "/api/ops/creators/:user", async (request, params, context) => {
     teamMember(context);

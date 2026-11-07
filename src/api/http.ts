@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { CreatorPlatform } from "../shared/creators.ts";
 
 /** An error the API answers with: `{ error: { code, message } }` and its status. */
 export class ApiError extends Error {
@@ -8,13 +9,15 @@ export class ApiError extends Error {
   readonly problems?: Array<{ file?: string; line?: number; message: string }>;
   /** A 429's or 503's whole seconds until asking again works: the Retry-After header and `error.retryAfter`. */
   readonly retryAfter?: number;
-  constructor(status: number, code: string, message: string, problems?: Array<{ file?: string; line?: number; message: string }>, retryAfter?: number) {
+  readonly profile?: { platform: CreatorPlatform; handle: string; url: string };
+  constructor(status: number, code: string, message: string, problems?: Array<{ file?: string; line?: number; message: string }>, retryAfter?: number, profile?: ApiError["profile"]) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     if (problems) this.problems = problems;
     if (retryAfter !== undefined) this.retryAfter = retryAfter;
+    if (profile) this.profile = profile;
   }
 }
 
@@ -30,7 +33,7 @@ export const json = (body: unknown, status = 200, headers: Record<string, string
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 
 export const errorResponse = (error: ApiError) => json(
-  { error: { code: error.code, message: error.message, ...(error.problems ? { problems: error.problems } : {}), ...(error.retryAfter !== undefined ? { retryAfter: error.retryAfter } : {}) } },
+  { error: { code: error.code, message: error.message, ...(error.problems ? { problems: error.problems } : {}), ...(error.retryAfter !== undefined ? { retryAfter: error.retryAfter } : {}), ...(error.profile ? { profile: error.profile } : {}) } },
   error.status, error.retryAfter !== undefined ? { "retry-after": String(error.retryAfter) } : {},
 );
 

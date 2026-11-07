@@ -22,11 +22,11 @@ async function request(method: string, path: string, body?: unknown, signal?: Ab
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body), signal });
   if (!response.ok) {
-    const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string; retryAfter?: number } };
+    const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string; retryAfter?: number; profile?: unknown } };
     const error = typeof value.error === "object" ? value.error : { message: value.error };
     // A 429 says when to ask again: in its body, or (from a proxy) only its Retry-After header.
     const retryAfter = typeof error?.retryAfter === "number" ? error.retryAfter : Number(response.headers.get("retry-after")) || undefined;
-    throw new ApiError(response.status, error?.code ?? `http_${response.status}`, error?.message ?? "Something went wrong. Try again.", retryAfter);
+    throw new ApiError(response.status, error?.code ?? `http_${response.status}`, error?.message ?? "Something went wrong. Try again.", retryAfter, error?.profile);
   }
   return response;
 }

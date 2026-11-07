@@ -3,6 +3,12 @@ import { ApiError, videoState, type AddCreatorVideo, type ApplyCreator, type Cre
 import { save, type MockState } from "./db";
 
 const DAY = 86_400_000;
+const profileDetails = ({ platform, handle, url }: CreatorMe["profiles"][number]) => ({ platform, handle, url });
+const profileTaken = (profile: CreatorMe["profiles"][number], account?: ReturnType<typeof videoAccount>) => {
+  const detected = account && creatorProfile(account.platform, account.handle);
+  const details = detected && detected.key === creatorProfile(profile.platform, profile.url)?.key ? detected : profile;
+  return new ApiError(409, "profile_taken", `Someone else already claimed @${profile.handle} on ${CREATOR_PLATFORM_NAMES[profile.platform]}. Use Get help if it's yours.`, undefined, profileDetails(details));
+};
 const creatorState = () => new ApiError(409, "creator_state", "That action is not available.");
 const validateUrl = (value: string, kind: "social" | "video") => {
   const link = creatorLink(value);
@@ -30,14 +36,19 @@ export function mockCreatorCodeCheck(state: MockState, input: string): CreatorCo
   return { code, available: false, reason: "taken", suggestion: candidates.find(candidate => validCode(candidate) && !codeTaken(state, candidate)) ?? null };
 }
 type MockVideo = NonNullable<MockState["creatorVideos"]>[number];
+const newProfile = (video: MockVideo) => {
+  if (!video.newProfileKey || !video.author) return null;
+  const profile = creatorProfile(video.newProfileKey.split(":", 1)[0] as CreatorProfile["platform"], video.author);
+  return profile ? profileDetails(profile) : null;
+};
 function reportVideos(report: OpsCreators): MockVideo[] {
   const all: MockVideo[] = report.recent_videos.map(v => ({ id: v.id, creator: v.creator,
     url: v.url, addedAt: v.added_at, author: v.author, authorCheck: v.author_check, rejected: v.rejected, state: v.state,
-    reason: v.reason, note: v.note, decidedAt: v.decided_at, decidedBy: v.decided_by }));
+    reason: v.reason, note: v.note, newProfileKey: v.new_profile ? creatorProfile(v.new_profile.platform, v.new_profile.url)!.key : null, decidedAt: v.decided_at, decidedBy: v.decided_by }));
   // A waiting video and its comparisons can be older than the recent list's fourteen days.
   for (const video of report.waiting_videos) {
     if (!all.some(v => v.id === video.id)) all.push({ id: video.id, creator: video.creator, url: video.url, addedAt: video.added_at,
-      author: video.author, authorCheck: video.author_check, state: "waiting", rejected: false, reason: null, note: null });
+      newProfileKey: video.new_profile ? creatorProfile(video.new_profile.platform, video.new_profile.url)!.key : null, author: video.author, authorCheck: video.author_check, state: "waiting", rejected: false, reason: null, note: null });
     for (const previous of video.previous) if (!all.some(v => v.id === previous.id)) all.push({ id: previous.id, creator: video.creator,
       url: previous.url, addedAt: previous.added_at, author: null, authorCheck: "unchecked", state: "approved", rejected: false, reason: null, note: null });
   }
@@ -56,7 +67,7 @@ function checkVideo(state: MockState, url: string) {
 }
 const videoList = (state: MockState, user: string) => videos(state).filter(v => v.creator === user)
   .sort((a, b) => b.addedAt.localeCompare(a.addedAt) || Number(b.id) - Number(a.id)).slice(0, 10)
-  .map(({ creator: _creator, decidedAt: _at, decidedBy: _by, ...video }) => video);
+  .map(({ creator: _creator, newProfileKey: _key, decidedAt: _at, decidedBy: _by, ...video }) => ({ ...video, newProfile: newProfile({ newProfileKey: _key, author: video.author } as MockVideo) }));
 const held = (activeUntil: string | null, list: CreatorMe["videos"], now: number) => activeUntil !== null
   && Date.parse(activeUntil) <= now && list.some(v => videoState(v) === "waiting" && Date.parse(v.addedAt) < Date.parse(activeUntil));
 function currentStatus(current: CreatorMe, list = current.videos, now = Date.now()): CreatorMe {
@@ -71,10 +82,11 @@ function refreshReport(report: OpsCreators, all: MockVideo[], now: number) {
     row.waiting = list.some(v => videoState(v) === "waiting");
     if (reviewable) row.status = Date.parse(row.active_until!) > now || row.held ? "approved" : "ended";
     row.limits_on = row.status === "approved";
+    row.profiles = row.profiles.map(p => ({ ...p, waiting: list.some(v => videoState(v) === "waiting" && v.newProfileKey === creatorProfile(p.platform, p.url)?.key) }));
     row.videos = approved.length;
     row.last_video_at = approved.map(v => v.addedAt).sort().at(-1) ?? null;
     row.history = [...list].sort((a, b) => b.addedAt.localeCompare(a.addedAt) || Number(b.id) - Number(a.id)).slice(0, 5)
-      .map(v => ({ id: v.id, url: v.url, added_at: v.addedAt, state: videoState(v), reason: v.reason, note: v.note }));
+      .map(v => ({ id: v.id, url: v.url, added_at: v.addedAt, state: videoState(v), reason: v.reason, note: v.note, new_profile: newProfile(v) }));
   }
   report.waiting_videos = all.filter(v => videoState(v) === "waiting")
     .sort((a, b) => a.addedAt.localeCompare(b.addedAt) || Number(a.id) - Number(b.id)).flatMap(v => {
@@ -84,7 +96,7 @@ function refreshReport(report: OpsCreators, all: MockVideo[], now: number) {
         .sort((a, b) => b.addedAt.localeCompare(a.addedAt) || Number(b.id) - Number(a.id)).slice(0, 3)
         .map(p => ({ id: p.id, url: p.url, added_at: p.addedAt }));
       return [{ id: v.id, creator: v.creator, name: row.name, username: row.username, discord_url: discordProfileUrl(v.creator), code: row.code,
-        url: v.url, added_at: v.addedAt, author: v.author, author_check: v.authorCheck, active_until: row.active_until, held: row.held, previous }];
+        url: v.url, added_at: v.addedAt, new_profile: newProfile(v), author: v.author, author_check: v.authorCheck, active_until: row.active_until, held: row.held, previous }];
     });
   report.recent_videos = all.filter(v => report.creators.some(c => c.id === v.creator) && Date.parse(v.addedAt) >= now - 14 * DAY)
     .sort((a, b) => b.addedAt.localeCompare(a.addedAt) || Number(b.id) - Number(a.id)).slice(0, 200).map(v => {
@@ -93,7 +105,7 @@ function refreshReport(report: OpsCreators, all: MockVideo[], now: number) {
       return { id: v.id, creator: v.creator, name: row.name, username: row.username, discord_url: discordProfileUrl(v.creator), code: row.code,
         url: v.url, added_at: v.addedAt, rejected: state === "rejected", state, reason: v.reason, note: v.note,
         decided_at: v.decidedAt ?? (state === "waiting" ? null : v.addedAt), decided_by: state === "waiting" ? null : v.decidedBy ?? "Mock team",
-        author: v.author, author_check: v.authorCheck };
+        new_profile: newProfile(v), author: v.author, author_check: v.authorCheck };
     });
   report.declined.sort((a, b) => (b.decided_at ?? "").localeCompare(a.decided_at ?? ""));
   Object.assign(report.summary, { pending: report.pending.length, videos_waiting: report.waiting_videos.length, declined: report.declined.length,
@@ -106,17 +118,17 @@ function videoOwner(url: string, profiles: CreatorMe["profiles"]) {
   const claims = profiles.filter(p => p.platform === account.platform);
   if (claims.some(p => p.handle.includes("/"))) return { author: account.handle, authorCheck: "unchecked" as const };
   if (!claims.some(p => creatorProfile(p.platform, p.url)?.key === `${account.platform}:${account.handle.toLowerCase()}`))
-    throw new ApiError(400, "video_not_yours", `That video is from @${account.handle} on ${CREATOR_PLATFORM_NAMES[account.platform]}, not one of your profiles.`);
+    throw new ApiError(400, "video_not_yours", `That video is from @${account.handle} on ${CREATOR_PLATFORM_NAMES[account.platform]}, not one of your profiles.`, undefined, profileDetails(creatorProfile(account.platform, account.handle)!));
   return { author: account.handle, authorCheck: "link" as const };
 }
 function claimedProfiles(state: MockState): CreatorMe["profiles"] {
   const report = state.opsCreators ?? mockOpsCreators();
-  return [...report.pending, ...report.declined, ...report.creators].filter(c => !state.opsCreatorAccounts?.[c.id]).flatMap(c => c.profiles)
-    .concat(Object.values(state.opsCreatorAccounts ?? {}).flatMap(c => c.profiles));
+  return [...report.pending, ...report.declined, ...report.creators].filter(c => c.id !== "self" && !state.opsCreatorAccounts?.[c.id]).flatMap(c => c.profiles)
+    .concat(Object.entries(state.opsCreatorAccounts ?? {}).filter(([id]) => id !== "self").flatMap(([, c]) => c.profiles));
 }
-function recordVideo(state: MockState, user: string, url: string, now: number, profiles: CreatorMe["profiles"], stateOfVideo: "waiting" | "approved", note: string | null = null) {
+function recordVideo(state: MockState, user: string, url: string, now: number, profiles: CreatorMe["profiles"], stateOfVideo: "waiting" | "approved", note: string | null = null, addedProfile: string | null = null) {
   const all = videos(state), id = String(Math.max(0, ...all.map(v => Number(v.id))) + 1);
-  all.push({ id, creator: user, url, ...videoOwner(url, profiles), addedAt: new Date(now).toISOString(), rejected: false, reason: null,
+  all.push({ id, creator: user, url, newProfileKey: addedProfile, ...videoOwner(url, profiles), addedAt: new Date(now).toISOString(), rejected: false, reason: null,
     state: stateOfVideo, note, decidedAt: stateOfVideo === "approved" ? new Date(now).toISOString() : null, decidedBy: stateOfVideo === "approved" ? "Mock team" : null });
 }
 export function mockCreatorMe(state: MockState): CreatorMe {
@@ -177,7 +189,7 @@ export function mockApplyCreator(state: MockState, input: ApplyCreator): Creator
   const code = creatorCode(input.code); checkCode(state, code);
   if (!input.disclosure) throw new ApiError(400, "no_disclosure", "Agree to disclose sponsorship.");
   const taken = claimedProfiles(state).find(p => profiles.some(claim => claim.key === creatorProfile(p.platform, p.url)?.key));
-  if (taken) throw new ApiError(409, "profile_taken", `Someone else already claimed @${taken.handle} on ${CREATOR_PLATFORM_NAMES[taken.platform]}. Use Get help if it's yours.`);
+  if (taken) throw profileTaken(taken, videoAccount(videoUrl));
   state.creator = { ...current, code, socialUrl, videoUrl, profiles: profiles.map(({ key: _key, ...p }) => p), status: "pending",
     appliedAt: current.status === "pending" ? current.appliedAt : new Date().toISOString(), declineReason: null, declineNote: null };
   state.creatorStatus = "pending"; save(state); return structuredClone(state.creator);
@@ -189,14 +201,31 @@ export function mockWithdrawCreator(state: MockState): CreatorMe {
 export function mockAddCreatorVideo(state: MockState, input: AddCreatorVideo): CreatorMe {
   const current = mockCreatorMe(state);
   if (!["approved", "ended"].includes(current.status)) throw creatorState();
-  const url = validateUrl(input.url, "video"); videoOwner(url, current.profiles);
+  const url = validateUrl(input.url, "video");
   if (current.videos.some(v => videoState(v) === "waiting") || state.creatorVideos?.some(v => v.creator === "self" && videoState(v) === "waiting"))
     throw new ApiError(409, "video_waiting", "Your last video is still waiting for us. You can add the next one once we've watched it.");
-  rememberVideos(state, "self", current); checkVideo(state, url);
-  const now = Date.now(); recordVideo(state, "self", url, now, current.profiles, "waiting");
+  if ([...(state.creatorVideos ?? reportVideos(state.opsCreators ?? mockOpsCreators())), ...current.videos].some(v => creatorVideoKey(v.url) === creatorVideoKey(url)))
+    throw new ApiError(409, "video_used", "That video has already been added. Add a new one.");
+  const account = videoAccount(url), claims = current.profiles.filter(p => p.platform === account?.platform);
+  let addedProfile: string | null = null;
+  if (account && !claims.some(p => p.handle.includes("/") || creatorProfile(p.platform, p.url)?.key === `${account.platform}:${account.handle.toLowerCase()}`)) {
+    const profile = creatorProfile(account.platform, account.handle)!;
+    if (claimedProfiles(state).some(p => creatorProfile(p.platform, p.url)?.key === profile.key)) throw profileTaken(profileDetails(profile));
+    if (input.profile !== profile.key) throw new ApiError(409, "video_new_profile",
+      `That video is from @${profile.handle} on ${CREATOR_PLATFORM_NAMES[profile.platform]}. Add it to your profiles to use it.`, undefined, profileDetails(profile));
+    current.profiles.push(profileDetails(profile));
+    addedProfile = profile.key;
+  }
+  rememberVideos(state, "self", current);
+  const now = Date.now(); recordVideo(state, "self", url, now, current.profiles, "waiting", null, addedProfile);
   state.creator = currentStatus({ ...current, videos: videoList(state, "self") });
   state.creatorStatus = state.creator.status;
-  if (state.opsCreators) refreshReport(state.opsCreators, videos(state), now);
+  if (state.opsCreatorAccounts?.self) state.opsCreatorAccounts.self = state.creator;
+  if (state.opsCreators) {
+    const row = state.opsCreators.creators.find(c => c.id === "self");
+    if (row) row.profiles = current.profiles.map(p => ({ ...p, waiting: false }));
+    refreshReport(state.opsCreators, videos(state), now);
+  }
   save(state); return structuredClone(state.creator);
 }
 export function mockOpsCreator(state: MockState, user: string, input: OpsCreator): CreatorMe {
@@ -231,6 +260,8 @@ export function mockOpsCreator(state: MockState, user: string, input: OpsCreator
     if (!video) throw new ApiError(404, "not_found", "Creator video not found.");
     const previousState = videoState(video), approving = input.action === "approve_video";
     if (video.creator !== user || (approving ? previousState !== "waiting" || !["approved", "ended"].includes(current.status) : previousState === "rejected")) throw creatorState();
+    if (!approving && video.newProfileKey && (previousState === "waiting" || reason === "not_yours"))
+      current.profiles = current.profiles.filter(p => creatorProfile(p.platform, p.url)?.key !== video.newProfileKey);
     video.state = approving ? "approved" : "rejected"; video.rejected = !approving;
     video.reason = approving ? null : reason as typeof VIDEO_REASONS[number]; video.note = note;
     video.decidedAt = new Date(now).toISOString(); video.decidedBy = "Mock team";
@@ -265,7 +296,7 @@ export function mockOpsCreator(state: MockState, user: string, input: OpsCreator
       code: updated.code!, video_url: updated.videoUrl!, profiles: updated.profiles, video_author: owner.author, video_check: owner.authorCheck });
   }
   if (!["declined", "pending"].includes(updated.status)) {
-    const next = { id: user, profiles: updated.profiles, name: person?.name ?? user, username: person?.username ?? null, discord_url: discordProfileUrl(user), status: updated.status, code: updated.code!,
+    const next = { id: user, profiles: updated.profiles.map(p => ({ ...p, waiting: false })), name: person?.name ?? user, username: person?.username ?? null, discord_url: discordProfileUrl(user), status: updated.status, code: updated.code!,
       approved_at: input.action === "approve" ? new Date(now).toISOString() : row?.approved_at ?? null,
       active_until: updated.activeUntil, limits_on: updated.status === "approved", held: false, waiting: false, views: row?.views ?? 0, signups: row?.signups ?? 0,
       videos: 0, last_video_at: null, history: [],
@@ -284,13 +315,13 @@ export function mockOpsCreators(): OpsCreators {
       video_url: "https://www.youtube.com/watch?v=camelbot", joined: at(-20), active_days: 8, live_bots: 2, people_reached_7d: 18, discord_account_days: 560, team: false }],
     declined: [{ id: jun, name: "Jun", ...person(jun, "jun.makes"), applied_at: at(-4), decided_at: at(-3), decided_by: "Mock team", reason: "not_about_camelbot",
       note: "Please show the bot you made with camelBot and how people use it.", code: "JUN", video_url: "https://www.youtube.com/watch?v=jun-application",
-      profiles: [{ platform: "youtube", handle: "jun", url: "https://www.youtube.com/@jun" }], video_author: null, video_check: "unchecked" }],
+      profiles: [{ platform: "youtube", handle: "jun", url: "https://www.youtube.com/@jun" }, { platform: "tiktok", handle: "someoneelse", url: "https://www.tiktok.com/@someoneelse" }], video_author: null, video_check: "unchecked" }],
     creators: [
-      { id: "creator-sky", name: "Sky", ...person("creator-sky", "sky"), held: false, waiting: true, profiles: [{ platform: "youtube", handle: "sky", url: "https://www.youtube.com/@sky" }], status: "approved", code: "SKY", approved_at: at(-12), active_until: at(5), limits_on: true, views: 41, history: [],
+      { id: "creator-sky", name: "Sky", ...person("creator-sky", "sky"), held: false, waiting: true, profiles: [{ waiting: false, platform: "youtube", handle: "sky", url: "https://www.youtube.com/@sky" }], status: "approved", code: "SKY", approved_at: at(-12), active_until: at(5), limits_on: true, views: 41, history: [],
         videos: 2, last_video_at: at(-2), signups: 6, messaged: 4, makers: 2, ai_usd_30d: 18.4, flags: [], team: false },
-      { id: "creator-ended", name: "Quill", ...person("creator-ended", "quill"), held: false, waiting: false, profiles: [{ platform: "youtube", handle: "quill", url: "https://www.youtube.com/@quill" }], status: "ended", code: "QUILL", approved_at: at(-35), active_until: at(-5), limits_on: false, views: 23, history: [],
+      { id: "creator-ended", name: "Quill", ...person("creator-ended", "quill"), held: false, waiting: false, profiles: [{ waiting: false, platform: "youtube", handle: "quill", url: "https://www.youtube.com/@quill" }], status: "ended", code: "QUILL", approved_at: at(-35), active_until: at(-5), limits_on: false, views: 23, history: [],
         videos: 1, last_video_at: at(-12), signups: 3, messaged: 1, makers: 0, ai_usd_30d: 6.4, flags: ["team"], team: true },
-      { id: nova, name: "Nova", ...person(nova, "nova.builds"), held: true, waiting: true, profiles: [{ platform: "youtube", handle: "nova", url: "https://www.youtube.com/@nova" }],
+      { id: nova, name: "Nova", ...person(nova, "nova.builds"), held: true, waiting: true, profiles: [{ waiting: false, platform: "youtube", handle: "nova", url: "https://www.youtube.com/@nova" }],
         status: "approved", code: "NOVA", approved_at: at(-8), active_until: at(-1), limits_on: true, views: 0, videos: 1, last_video_at: at(-8), signups: 0, history: [],
         messaged: 0, makers: 0, ai_usd_30d: 0, flags: [], team: false },
     ], waiting_videos: [], recent_videos: [] };
@@ -326,7 +357,7 @@ function busyVideos(report: OpsCreators, now: number): MockVideo[] {
     const creator = String(1500000000000000000n + BigInt(i)), handle = name.toLowerCase();
     const weeks = 1 + (i % 6), ended = i % 7 === 3, holding = i % 9 === 4;
     report.creators.push({ id: creator, name, username: `${handle}.makes`, discord_url: discordProfileUrl(creator), held: false, waiting: false,
-      profiles: [{ platform: i % 2 ? "tiktok" : "youtube", handle, url: i % 2 ? `https://www.tiktok.com/@${handle}` : `https://www.youtube.com/@${handle}` }],
+      profiles: [{ waiting: false, platform: i % 2 ? "tiktok" : "youtube", handle, url: i % 2 ? `https://www.tiktok.com/@${handle}` : `https://www.youtube.com/@${handle}` }],
       status: "approved", code: name.toUpperCase() + (i % 3 ? "" : "TV"), approved_at: at(-7 * weeks - 1), active_until: at(ended ? -3 : holding ? -0.5 : 1 + (i % 6)),
       limits_on: true, views: (i * 37) % 400, videos: 0, last_video_at: null, history: [], signups: (i * 7) % 30, messaged: (i * 5) % 20, makers: i % 6,
       ai_usd_30d: Math.round(((i * 13) % 90) * 10) / 100, flags: i % 11 === 5 ? ["idle_friends"] : [], team: false });

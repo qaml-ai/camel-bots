@@ -210,7 +210,7 @@ function Decide({ yes, no, menu, reasons, effects, busy, onYes, onNo }: {
             <DropdownMenuSeparator />
             {ordered(reasons).map((reason) => (
               <DropdownMenuItem key={reason} onSelect={() => onNo(reason, typed)}>
-                {reason === "other" && typed ? "Other. Send just my note." : DECLINE_WORDS[reason]}
+                {reason === "other" && typed ? "Other. Send just my note." : reason === "not_yours" ? "That account isn't theirs" : DECLINE_WORDS[reason]}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -365,7 +365,7 @@ function Undo({ row }: { row: OpsCreatorVideo }) {
           <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">Undo it. Their date moves back to a week after their approval before this one, which can end their limits now. camelBot DMs them this reason:</DropdownMenuLabel>
           <DropdownMenuSeparator />
           {ordered(VIDEO_REASONS).map((reason) => (
-            <DropdownMenuItem key={reason} onSelect={() => act.mutate({ user: row.creator, action: "reject_video", video: row.id, reason, done: `Undid the approval of ${row.name}'s video.` })}>{DECLINE_WORDS[reason]}</DropdownMenuItem>
+            <DropdownMenuItem key={reason} onSelect={() => act.mutate({ user: row.creator, action: "reject_video", video: row.id, reason, done: `Undid the approval of ${row.name}'s video.` })}>{reason === "not_yours" ? "That account isn't theirs" : DECLINE_WORDS[reason]}</DropdownMenuItem>
           ))}
         </DropdownMenuContent>
       </DropdownMenu>

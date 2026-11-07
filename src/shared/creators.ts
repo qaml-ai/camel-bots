@@ -87,6 +87,13 @@ export function creatorProfile(platform: CreatorPlatform, input: string): Creato
   return { platform, handle, url, key: `${platform}:${handle.toLowerCase()}` };
 }
 
+/** The profile a video added (its `new_profile` key), named as the video's author spelled it; null when it added none. */
+export function videoNewProfile(key: string | null, author: string | null): Pick<CreatorProfile, "platform" | "handle" | "url"> | null {
+  if (!key || !author) return null;
+  const profile = creatorProfile(key.split(":", 1)[0] as CreatorPlatform, author);
+  return profile ? { platform: profile.platform, handle: profile.handle, url: profile.url } : null;
+}
+
 /** Only accounts named in the video URL itself; short links and watch IDs need a lookup. */
 export function videoAccount(value: string): { platform: CreatorPlatform; handle: string } | null {
   const link = creatorLink(value);
@@ -118,13 +125,14 @@ export const CREATOR_STATUSES = ["locked", "offer", "pending", "approved", "ende
 export type CreatorStatus = (typeof CREATOR_STATUSES)[number];
 export const DECLINE_REASONS = ["not_about_camelbot", "not_found", "other"] as const;
 export type DeclineReason = (typeof DECLINE_REASONS)[number];
-/** Why the team didn't count a creator's weekly video: an application's reasons, and one that only fits a later video. */
-export const VIDEO_REASONS = [...DECLINE_REASONS, "not_new"] as const;
+/** Why the team didn't count a creator's weekly video. */
+export const VIDEO_REASONS = [...DECLINE_REASONS, "not_new", "not_yours"] as const;
 export type VideoReason = (typeof VIDEO_REASONS)[number];
 export const DECLINE_WORDS: Record<VideoReason, string> = {
   not_about_camelbot: "That video isn't about camelBot.",
   not_found: "We couldn't open that video. Check that it's public.",
   not_new: "That isn't a new video.",
+  not_yours: "We couldn't tell that account is yours. Say your code in the video next time so we know it's you.",
   other: "It wasn't the right fit this time.",
 };
 

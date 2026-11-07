@@ -1573,6 +1573,12 @@ export interface components {
                 retryAfter?: number;
                 /** @description not_added: Discord's screen that adds the bot's app to that server */
                 addUrl?: string;
+                profile?: {
+                    /** @enum {string} */
+                    platform: "tiktok" | "youtube" | "instagram" | "x" | "other";
+                    handle: string;
+                    url: string;
+                };
             };
         };
         Me: {
@@ -3221,10 +3227,16 @@ export interface components {
                 state: "waiting" | "approved" | "rejected";
                 note: string | null;
                 /** @enum {string|null} */
-                reason: "not_about_camelbot" | "not_found" | "other" | "not_new" | null;
+                reason: "not_about_camelbot" | "not_found" | "other" | "not_new" | "not_yours" | null;
                 author: string | null;
                 /** @enum {string} */
                 authorCheck: "link" | "lookup" | "unchecked";
+                newProfile: {
+                    /** @enum {string} */
+                    platform: "tiktok" | "youtube" | "instagram" | "x" | "other";
+                    handle: string;
+                    url: string;
+                } | null;
             }[];
             stats: {
                 views: number;
@@ -3253,6 +3265,7 @@ export interface components {
         };
         AddCreatorVideo: {
             url: string;
+            profile?: string;
         };
         OpsCreator: {
             /** @enum {string} */

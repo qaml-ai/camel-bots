@@ -4507,6 +4507,32 @@
               "addUrl": {
                 "description": "not_added: Discord's screen that adds the bot's app to that server",
                 "type": "string"
+              },
+              "profile": {
+                "type": "object",
+                "properties": {
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "tiktok",
+                      "youtube",
+                      "instagram",
+                      "x",
+                      "other"
+                    ]
+                  },
+                  "handle": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "platform",
+                  "handle",
+                  "url"
+                ]
               }
             },
             "required": [
@@ -10109,7 +10135,8 @@
                     "not_about_camelbot",
                     "not_found",
                     "other",
-                    "not_new"
+                    "not_new",
+                    "not_yours"
                   ]
                 },
                 "author": {
@@ -10123,6 +10150,33 @@
                     "lookup",
                     "unchecked"
                   ]
+                },
+                "newProfile": {
+                  "nullable": true,
+                  "type": "object",
+                  "properties": {
+                    "platform": {
+                      "type": "string",
+                      "enum": [
+                        "tiktok",
+                        "youtube",
+                        "instagram",
+                        "x",
+                        "other"
+                      ]
+                    },
+                    "handle": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "platform",
+                    "handle",
+                    "url"
+                  ]
                 }
               },
               "required": [
@@ -10134,7 +10188,8 @@
                 "note",
                 "reason",
                 "author",
-                "authorCheck"
+                "authorCheck",
+                "newProfile"
               ]
             }
           },
@@ -10273,6 +10328,10 @@
         "properties": {
           "url": {
             "type": "string"
+          },
+          "profile": {
+            "type": "string",
+            "maxLength": 120
           }
         },
         "required": [
