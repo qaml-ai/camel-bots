@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, type Guild, type ServerBot } from "@/api";
+import { api, type Guild, type ConfigurableBot } from "@/api";
 import { errorText, keys, useGuilds } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { ConfigForm } from "@/pages/discord/bot/config";
@@ -16,7 +16,7 @@ const rowClass = "flex w-full items-center gap-3 rounded-md px-2 py-2 text-left 
  */
 export function ServersSection() {
   const [guild, setGuild] = useState<Pick<Guild, "id" | "name"> | null>(null);
-  const [bot, setBot] = useState<ServerBot | null>(null);
+  const [bot, setBot] = useState<ConfigurableBot | null>(null);
   if (guild && bot) return <BotServerSettings guild={guild} bot={bot} onBack={() => setBot(null)} />;
   if (guild) return <ServerBotList guild={guild} onBack={() => setGuild(null)} onOpen={setBot} />;
   return <ServerList onOpen={setGuild} />;
@@ -45,7 +45,7 @@ function ServerList({ onOpen }: { onOpen: (guild: Guild) => void }) {
   );
 }
 
-export function ServerBotList({ guild, onBack, onOpen }: { guild: Pick<Guild, "id" | "name">; onBack: () => void; onOpen: (bot: ServerBot) => void }) {
+export function ServerBotList({ guild, onBack, onOpen }: { guild: Pick<Guild, "id" | "name">; onBack: () => void; onOpen: (bot: ConfigurableBot) => void }) {
   const bots = useQuery({ queryKey: keys.serverBots(guild.id), queryFn: () => api.serverBots(guild.id), retry: false });
   return (
     <section aria-label={`Bots in ${guild.name}`} className="grid gap-2">
@@ -70,7 +70,7 @@ export function ServerBotList({ guild, onBack, onOpen }: { guild: Pick<Guild, "i
   );
 }
 
-export function BotServerSettings({ guild, bot, onBack }: { guild: Pick<Guild, "id" | "name">; bot: ServerBot; onBack: () => void }) {
+export function BotServerSettings({ guild, bot, onBack }: { guild: Pick<Guild, "id" | "name">; bot: ConfigurableBot; onBack: () => void }) {
   const cacheKey = keys.serverSettings(guild.id, bot.id);
   const settings = useQuery({ queryKey: cacheKey, queryFn: () => api.serverBotSettings(guild.id, bot.id), retry: false, refetchOnWindowFocus: false });
   const [dirty, setDirty] = useState(false);
