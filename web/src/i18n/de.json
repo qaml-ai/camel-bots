@@ -2818,5 +2818,6 @@
   "{bot} in {server}": "{bot} in {server}",
   "Discard unsaved settings?": "Nicht gespeicherte Einstellungen verwerfen?",
   "These settings affect only this server. Other servers and DMs keep using the bot's defaults.": "Diese Einstellungen gelten nur für diesen Server. Andere Server und DMs nutzen weiter die Standardwerte des Bots.",
-  "Loading settings…": "Einstellungen werden geladen…"
+  "Loading settings…": "Einstellungen werden geladen…",
+  "Too large for {servers}: they use the bot defaults until you shorten these values.": "Zu groß für {servers}: Sie nutzen die Bot-Standardwerte, bis du diese Werte kürzt."
 }

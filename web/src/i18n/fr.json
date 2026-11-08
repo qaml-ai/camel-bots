@@ -2818,5 +2818,6 @@
   "{bot} in {server}": "{bot} dans {server}",
   "Discard unsaved settings?": "Abandonner les modifications non enregistrées ?",
   "These settings affect only this server. Other servers and DMs keep using the bot's defaults.": "Ces paramètres ne concernent que ce serveur. Les autres serveurs et les MP gardent les valeurs par défaut du bot.",
-  "Loading settings…": "Chargement des paramètres…"
+  "Loading settings…": "Chargement des paramètres…",
+  "Too large for {servers}: they use the bot defaults until you shorten these values.": "Trop volumineux pour {servers} : ils utilisent les valeurs par défaut du bot jusqu'à ce que vous raccourcissiez ces valeurs."
 }

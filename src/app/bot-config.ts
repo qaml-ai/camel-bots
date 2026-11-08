@@ -1,7 +1,7 @@
 import { ConfigPatchSchema } from "../runtime/config-schema.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotManifest, ConfigChangedEvent } from "../types.ts";
-import { configValueProblem, configValuesTooLarge, isServerField, resolveConfigLayers, type BotConfigView, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
+import { configValueProblem, configValuesTooLarge, isServerField, resolveConfigLayers, type BotConfigView, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type ConfigValues } from "../shared/bot-config.ts";
 import { ApiError, badRequest } from "../api/http.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 
@@ -45,13 +45,41 @@ export interface ConfigActor { kind: "camel" | "discord"; id: string; rights: "o
 
 type ConfigRow = { overrides: ConfigOverrides; revision: number };
 const emptyRow = (): ConfigRow => ({ overrides: {}, revision: 0 });
+/** A values map of the schema's server fields only: what a manager may see and change. */
+const serverOnly = (schema: ConfigSchema, values: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(values).filter(([name]) => schema[name] && isServerField(schema[name]!)));
+/** The keys whose value differs between two resolved snapshots (a key only one side has counts too). */
+const changedBetween = (before: ConfigValues, after: ConfigValues) =>
+  [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(name => before[name] !== after[name]);
+
+/**
+ * Queue a configChanged event (src/app/inbox.ts) under `prefix:${revision}`, as every event_inbox row is keyed, unless the
+ * same (bot, scope, guild) has one no node has taken yet: then that row takes the merged change instead, its earliest
+ * `oldValues` with this save's values, revision and actor, so a manager flipping a field makes the owner's bot run once
+ * rather than once per save. `for update`: a node claiming the row at the same moment (its sweep's `skip locked`) gets
+ * one side or the other, never half a row; if it claimed it first, the WHERE no longer matches and a new row goes in.
+ */
+async function queueConfigChanged(sql: Sql, prefix: string, event: ConfigChangedEvent): Promise<void> {
+  const { rows: [waiting] } = await sql.query<{ key: string; events: ConfigChangedEvent[] }>(`select key, events from event_inbox
+    where key like $1 and done_at is null and node is null and session is null order by created_at, key limit 1 for update`,
+    [`${prefix.replace(/[\\%_]/g, match => `\\${match}`)}:%`]);
+  const previous = waiting?.events.length === 1 ? waiting.events[0] : undefined;
+  if (!waiting || previous?.kind !== "configChanged" || previous.bot !== event.bot || previous.scope !== event.scope || previous.guild !== event.guild) {
+    await sql.query("insert into event_inbox (key, events) values ($1, $2)", [`${prefix}:${event.revision}`, JSON.stringify([event])]);
+    return;
+  }
+  const merged: ConfigChangedEvent = { ...event, oldValues: previous.oldValues, changedKeys: changedBetween(previous.oldValues, event.newValues) };
+  if (!merged.changedKeys.length) { await sql.query("delete from event_inbox where key = $1", [waiting.key]); return; }
+  await sql.query("update event_inbox set events = $2 where key = $1", [waiting.key, JSON.stringify([merged])]);
+}
+
 function view(schema: ConfigSchema, schemaVersion: string, base: ConfigRow, layer?: ConfigRow, guild?: string): BotConfigView {
   const resolved = resolveConfigLayers(schema, base.overrides, layer?.overrides);
   const names = Object.keys(schema).filter(name => !guild || isServerField(schema[name]!));
   const project = <T>(values: Record<string, T>) => Object.fromEntries(names.filter(name => Object.hasOwn(values, name)).map(name => [name, values[name]!])) as Record<string, T>;
   return { schema: project(schema), ...resolved, values: project(resolved.values), overrides: project(resolved.overrides),
     inheritedValues: project(resolved.inheritedValues), sources: project(resolved.sources), resetKeys: resolved.resetKeys.filter(name => names.includes(name)),
-    revision: layer?.revision ?? base.revision, baseRevision: base.revision, schemaVersion, guild: guild ?? null, guilds: [] };
+    revision: layer?.revision ?? base.revision, baseRevision: base.revision, schemaVersion, guild: guild ?? null, guilds: [], overflowingGuilds: [] };
 }
 
 export class BotConfig {
@@ -126,16 +154,22 @@ export class BotConfig {
         overrides[name] = { type: field.type, value };
       }
       const resolved = resolveConfigLayers(schema, guild ? base!.overrides : overrides, guild ? overrides : undefined, false);
-      let tooLarge = configValuesTooLarge(resolved.values) || configValuesTooLarge(overrides);
-      if (!guild && !tooLarge) {
-        // Dormant live servers, and preview servers other than the selected one, do not constrain today's defaults.
-        const applicable = activeGuilds ?? (scope === "live" ? (await configGuilds(sql, bot, true)).map(choice => choice.id) : undefined);
-        const { rows } = await sql.query<{ overrides: ConfigOverrides }>("select overrides from bot_guild_config where bot = $1 and scope = $2 and ($3::text[] is null or guild = any($3::text[]))", [bot, scope, applicable ?? null]);
-        tooLarge = rows.some(row => configValuesTooLarge(resolveConfigLayers(schema, overrides, row.overrides, false).values));
-      }
-      if (tooLarge) {
+      // A manager's check counts server fields only: bot-only values are the owner's, and a refusal must not tell the
+      // manager how large they are. The owner's saves count every value, as they always have.
+      const manager = actor.rights === "manager";
+      if (configValuesTooLarge(manager ? serverOnly(schema, resolved.values) : resolved.values) || configValuesTooLarge(manager ? serverOnly(schema, overrides) : overrides)) {
         limitHit("bot_config_bytes", bot, null, 32 * 1024);
         throw badRequest("Configuration must fit 32 KiB including its server overrides. Shorten values or reset unused overrides; keep documents in bot storage.");
+      }
+      // A bot-wide save is not refused because a server's merge would overflow: that would let a manager block the
+      // owner. The servers that would overflow are named in the view instead, and reads of them fall back
+      // (resolveConfigLayers bounds the fallback) so their events still run.
+      let overflowingGuilds: string[] = [];
+      if (!guild) {
+        // Dormant live servers, and preview servers other than the selected one, do not constrain today's defaults.
+        const applicable = activeGuilds ?? (scope === "live" ? (await configGuilds(sql, bot, true)).map(choice => choice.id) : undefined);
+        const { rows } = await sql.query<{ guild: string; overrides: ConfigOverrides }>("select guild, overrides from bot_guild_config where bot = $1 and scope = $2 and ($3::text[] is null or guild = any($3::text[])) order by guild", [bot, scope, applicable ?? null]);
+        overflowingGuilds = rows.filter(row => configValuesTooLarge(resolveConfigLayers(schema, overrides, row.overrides, false).values)).map(row => row.guild);
       }
       const changedKeys = Object.keys(schema).filter(name => before[name] !== resolved.values[name]);
       if (JSON.stringify(overrides) === JSON.stringify(row.overrides)) return view(schema, version, base!, guild ? row : undefined, guild);
@@ -152,10 +186,10 @@ export class BotConfig {
       if (notify && changedKeys.length) {
         const event: ConfigChangedEvent = { kind: "configChanged", bot, guild: guild ?? null, scope: guild ? "guild" : "bot", baseRevision: guild ? base!.revision : revision,
           channel: null, user: { id: actor.id, name: "" }, actor: { ...actor }, at: Date.now(), revision, oldValues: before, newValues: resolved.values, changedKeys };
-        await sql.query("insert into event_inbox (key, events) values ($1, $2)", [`config:${bot}:${scope}:${guild ?? "bot"}:${revision}`, JSON.stringify([event])]);
+        await queueConfigChanged(sql, `config:${bot}:${scope}:${guild ?? "bot"}`, event);
       }
       const next = { overrides, revision };
-      return view(schema, version, guild ? base! : next, guild ? next : undefined, guild);
+      return { ...view(schema, version, guild ? base! : next, guild ? next : undefined, guild), overflowingGuilds };
     });
   }
 }

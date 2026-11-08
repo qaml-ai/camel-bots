@@ -2312,11 +2312,17 @@ test("server managers read and change one server's settings of a bot installed t
   let discordDown = false, boElsewhere = false;
   let onGuilds: (() => Promise<void>) | null = null;
   const original = discord.handler;
+  // A server Bo manages that has no bot at all: only Discord's list names it.
+  const QUIET_GUILD = "100000000000000009";
   discord.handler = async request => {
     if (request.path === "/users/@me/guilds") {
       if (discordDown) return { status: 500, body: { message: "Internal Server Error" } };
       if (onGuilds) await onGuilds();
       if (boElsewhere && request.headers.authorization === "Bearer token-bo") return { body: [{ id: OTHER_GUILD, name: "Other", icon: null, owner: true, permissions: "0" }] };
+      if (request.headers.authorization === "Bearer token-bo") {
+        const answer = await original(request) as { body: unknown[] };
+        return { body: [...answer.body, { id: QUIET_GUILD, name: "Quiet server", icon: null, owner: true, permissions: "0" }] };
+      }
     }
     return original(request);
   };
@@ -2373,6 +2379,11 @@ test("server managers read and change one server's settings of a bot installed t
     assert.equal((await call(boCookie, "GET", route)).status, 404, route);
   }
   assert.equal((await call(boCookie, "PATCH", `/api/bots/${bot}/config?guild=${GUILD}`, { values: { greeting: "x" }, revision: 1, baseRevision: 0, schemaVersion: view.body.schemaVersion })).status, 404);
+
+  // A managed server with no bot installed is named from Discord's list, not by its id.
+  const quiet = await call(boCookie, "GET", `/api/servers/${QUIET_GUILD}/bots`);
+  assert.equal(quiet.status, 200, JSON.stringify(quiet.body));
+  assert.deepEqual(quiet.body, { guild: { id: QUIET_GUILD, name: "Quiet server" }, bots: [] });
 
   // A bot not installed in this server is a 404 whoever asks; one in a server Bo doesn't manage is a 403.
   assert.deepEqual(code(await call(boCookie, "GET", path(GUILD, away))), [404, "not_found"]);

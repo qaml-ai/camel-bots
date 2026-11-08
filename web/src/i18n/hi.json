@@ -2818,5 +2818,6 @@
   "{bot} in {server}": "{server} में {bot}",
   "Discard unsaved settings?": "बिना सेव की गई सेटिंग्स हटाएँ?",
   "These settings affect only this server. Other servers and DMs keep using the bot's defaults.": "ये सेटिंग्स सिर्फ़ इस सर्वर पर लागू होती हैं। दूसरे सर्वर और DM बॉट के डिफ़ॉल्ट इस्तेमाल करते रहेंगे।",
-  "Loading settings…": "सेटिंग्स लोड हो रही हैं…"
+  "Loading settings…": "सेटिंग्स लोड हो रही हैं…",
+  "Too large for {servers}: they use the bot defaults until you shorten these values.": "{servers} के लिए बहुत बड़ा: जब तक आप इन मानों को छोटा नहीं करते, वे बॉट के डिफ़ॉल्ट मान इस्तेमाल करते हैं।"
 }

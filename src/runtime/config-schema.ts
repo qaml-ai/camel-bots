@@ -43,6 +43,7 @@ export const BotConfigViewSchema = z.object({
   guild: z.string().nullable(), guilds: z.array(z.object({ id: z.string(), name: z.string() })),
   overrides: z.record(z.string(), ConfigValueSchema), inheritedValues: z.record(z.string(), ConfigValueSchema),
   sources: z.record(z.string(), z.enum(["default", "bot", "guild"])), baseRevision: z.number().int().nonnegative(),
+  overflowingGuilds: z.array(z.string()),
 });
 export type BotConfigView = z.infer<typeof BotConfigViewSchema>;
 export const ConfigPatchSchema = z.strictObject({

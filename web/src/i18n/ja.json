@@ -2818,5 +2818,6 @@
   "{bot} in {server}": "{server} の {bot}",
   "Discard unsaved settings?": "保存していない設定を破棄しますか？",
   "These settings affect only this server. Other servers and DMs keep using the bot's defaults.": "この設定はこのサーバーにだけ適用されます。ほかのサーバーと DM では、ボットの既定値がそのまま使われます。",
-  "Loading settings…": "設定を読み込み中…"
+  "Loading settings…": "設定を読み込み中…",
+  "Too large for {servers}: they use the bot defaults until you shorten these values.": "{servers} には大きすぎます: 値を短くするまで、ボットの既定値を使います。"
 }

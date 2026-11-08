@@ -49,8 +49,13 @@ export class GuildAccess {
   async rights(session: Session, bot: string, guild: string): Promise<GuildRights> {
     const { rows: [row] } = await this.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
     if (!row) return "none";
-    if (row.owner === session.user.id) return "owner";
-    if (!(await configGuilds(this.db, bot)).some(choice => choice.id === guild)) return "none";
+    return this.#rightsAmong(session, row.owner, await configGuilds(this.db, bot), guild);
+  }
+
+  /** `rights` with what the caller already read: one bot owner, one list of the bot's servers, no second query. */
+  async #rightsAmong(session: Session, owner: string, installed: Array<{ id: string }>, guild: string): Promise<GuildRights> {
+    if (!installed.some(choice => choice.id === guild)) return "none";
+    if (owner === session.user.id) return "owner";
     return (await this.managedGuilds(session)).some(managed => managed.id === guild) ? "manager" : "none";
   }
 
@@ -61,11 +66,13 @@ export class GuildAccess {
    */
   async authorize(session: Session, bot: string, guild: string): Promise<{ actor: ConfigActor; guildName: string }> {
     if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
-    const installed = (await configGuilds(this.db, bot)).find(choice => choice.id === guild);
-    if (!installed) throw notFound("No such bot in that server");
-    const rights = await this.rights(session, bot, guild);
+    const { rows: [row] } = await this.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
+    const installed = row ? await configGuilds(this.db, bot) : [];
+    const choice = installed.find(candidate => candidate.id === guild);
+    if (!row || !choice) throw notFound("No such bot in that server");
+    const rights = await this.#rightsAmong(session, row.owner, installed, guild);
     if (rights === "none") throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
-    return { actor: { kind: "camel", id: session.user.id, rights }, guildName: installed.name };
+    return { actor: { kind: "camel", id: session.user.id, rights }, guildName: choice.name };
   }
 
   /**
@@ -76,17 +83,17 @@ export class GuildAccess {
     if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
     const installed = await installedBots(this.db, guild);
     const owned = installed.filter(entry => entry.owner === session.user.id);
-    // Discord is asked unless every bot there is theirs anyway.
-    const manages = owned.length === installed.length && owned.length > 0 ? false : (await this.managedGuilds(session)).some(managed => managed.id === guild);
-    const visible = manages ? installed : owned;
-    if (!manages && !visible.length) throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
+    // Discord is asked unless every bot there is theirs anyway; it names the server when no bot is installed.
+    const managing = owned.length === installed.length && owned.length > 0 ? undefined : (await this.managedGuilds(session)).find(managed => managed.id === guild);
+    const visible = managing ? installed : owned;
+    if (!managing && !visible.length) throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
     const { rows } = await this.db.query<{ bot: string; name: string; avatar_emoji: string | null; config: ConfigSchema | null }>(`
       select o.bot, d.name, o.avatar_emoji, v.manifest->'config' as config
       from app_bots o join discord_bots d on d.bot = o.bot
       left join bot_releases r on r.bot = o.bot left join bot_versions v on v.bot = r.bot and v.version = r.version
       where o.bot = any($1) order by d.name, o.bot`, [visible.map(entry => entry.bot)]);
     return {
-      guild: { id: guild, name: installed[0]?.guildName ?? guild },
+      guild: { id: guild, name: installed[0]?.guildName ?? managing?.name ?? guild },
       bots: rows.map(row => ({
         id: row.bot, name: row.name, avatarEmoji: row.avatar_emoji,
         rights: visible.find(entry => entry.bot === row.bot)!.owner === session.user.id ? "owner" : "manager",

@@ -3048,6 +3048,7 @@ export interface components {
                 [key: string]: "default" | "bot" | "guild";
             };
             baseRevision: number;
+            overflowingGuilds: string[];
         };
         SetBotConfig: {
             resetAll?: boolean;

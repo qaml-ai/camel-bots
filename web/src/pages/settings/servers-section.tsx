@@ -49,7 +49,7 @@ function ServerList({ onOpen }: { onOpen: (guild: Guild) => void }) {
 
 export function ServerBotList({ guild, onBack, onOpen }: { guild: Pick<Guild, "id" | "name">; onBack: () => void; onOpen: (bot: ConfigurableBot) => void }) {
   const { t } = useI18n();
-  const bots = useQuery({ queryKey: keys.serverBots(guild.id), queryFn: () => api.serverBots(guild.id), retry: false });
+  const bots = useQuery({ queryKey: keys.serverBots(guild.id), queryFn: () => api.serverBots(guild.id), retry: false, refetchOnWindowFocus: false });
   return (
     <section aria-label={t("Bots in {server}", { server: guild.name })} className="grid gap-2">
       <Button variant="ghost" className="justify-self-start" onClick={onBack}><ChevronLeft className="size-4" aria-hidden />{t("Servers")}</Button>
