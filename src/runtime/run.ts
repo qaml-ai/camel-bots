@@ -125,8 +125,14 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     ...options.limits, wallMs: Math.min(options.limits?.wallMs ?? PAGE_LIMITS.wallMs, PAGE_LIMITS.wallMs),
     waitingWallMs: Math.min(options.limits?.waitingWallMs ?? PAGE_LIMITS.wallMs, PAGE_LIMITS.wallMs),
   } : options.limits);
-  const clock = options.clock ?? new EventClock({ wallMs: limits.wallMs, maxMs: limits.waitingWallMs });
+  const clock = options.clock ?? new EventClock({ wallMs: limits.wallMs, maxMs: limits.waitingWallMs,
+    ...(event.kind === "page" ? { deadline: event.at + PAGE_LIMITS.wallMs, mayWait: () => false } : {}),
+  });
   clock.start();
+  if (event.kind === "page" && clock.end() <= Date.now()) {
+    clock.finish();
+    return { ok: false, reason: "page_call_expired", error: "The page call expired before its handler could run", wallMs: 0, logs: [] };
+  }
   // A page call runs only what pageProblem lets through, checked here again whatever the caller checked.
   let page: PageHandlerSpec | undefined;
   if (event.kind === "page") {

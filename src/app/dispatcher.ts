@@ -283,7 +283,6 @@ export function toolLimits(manifest: BotManifest, name: string) {
 
 /** When a page call gives up: PAGE_LIMITS.wallMs from when the server made it, its wait for the bot's turn included. */
 const pageDeadline = (event: PageEvent) => event.at + PAGE_LIMITS.wallMs;
-const pageRemaining = (event: PageEvent) => Math.max(1, Math.min(PAGE_LIMITS.wallMs, pageDeadline(event) - Date.now()));
 
 /** A page's data call: run read-only (LocalDatabase.begin) and rolled back, never committed. */
 const pageRead = (event: BotEvent) => event.kind === "page" && event.op === "data";
@@ -321,8 +320,26 @@ export async function pageClaim(database: BotDatabase, version: Pick<BotVersion,
     // Nothing ran. If the record landed after all, a retry finds it started: outcome_unknown, never a second run.
     return answer({ ok: false, reason: "host", error: `The call could not be recorded, so it did not run: ${(error as Error).message}` });
   }
-  await database.beginEvent("barrier");
+  try { await database.beginEvent("barrier", { deadline: pageDeadline(event) }); }
+  catch (error) {
+    if (!(error instanceof TurnExpired)) throw error;
+    // The claim is durable, but the method never ran. Keep a definite failure for retries.
+    const outcome: EventOutcome = {
+      ok: false, reason: "page_call_expired", error: "The page call expired while waiting for the bot's turn; the method did not run", wallMs: 0, logs: [],
+    };
+    // We did not acquire a turn: abortEvent would abort the event ahead of us.
+    await recordPageFailure(database, claimed, outcome);
+    return { outcome };
+  }
   return { claimed };
+}
+
+/** Record a failure in its own turn; the caller must not hold an open event. */
+async function recordPageFailure(database: BotDatabase, claimed: PageCallRecord, outcome: EventOutcome): Promise<void> {
+  try {
+    await database.beginEvent("barrier");
+    await database.commitEvent({ page: { ...claimed, state: "failed", result: (outcome.error ?? "The method failed").slice(0, 2000) } });
+  } catch (error) { console.error(JSON.stringify({ type: "page_call_record_failed", bot: database.bot, error: (error as Error).message })); }
 }
 
 /**
@@ -344,10 +361,7 @@ export async function pageFinish(database: BotDatabase, claimed: PageCallRecord,
     }
   }
   database.abortEvent();
-  try {
-    await database.beginEvent("barrier");
-    await database.commitEvent({ page: { ...claimed, state: "failed", result: (outcome.error ?? "The method failed").slice(0, 2000) } });
-  } catch (error) { console.error(JSON.stringify({ type: "page_call_record_failed", bot: database.bot, error: (error as Error).message })); }
+  await recordPageFailure(database, claimed, outcome);
   return { outcome, worked };
 }
 
@@ -701,8 +715,9 @@ export class Dispatcher {
     // Discord calls do on a rate limit: a flood's events go by at the usual pace. So does any event on a draining node,
     // which Fargate stops 120 s after the drain began.
     const clock = new EventClock({
-      wallMs: event.kind === "tool" ? toolLimits(version.manifest, event.name).wallMs : event.kind === "page" ? pageRemaining(event) : EVENT_LIMITS.defaults.wallMs,
-      maxMs: event.kind === "page" ? pageRemaining(event) : EVENT_LIMITS.defaults.waitingWallMs,
+      wallMs: event.kind === "tool" ? toolLimits(version.manifest, event.name).wallMs : event.kind === "page" ? PAGE_LIMITS.wallMs : EVENT_LIMITS.defaults.wallMs,
+      maxMs: event.kind === "page" ? PAGE_LIMITS.wallMs : EVENT_LIMITS.defaults.waitingWallMs,
+      ...(event.kind === "page" ? { deadline: pageDeadline(event) } : {}),
       mayWait: () => event.kind !== "page" && !this.draining && (eventLane(event) !== "background" || database.backlog < BACKLOGGED),
     });
     const moderationWaitMs = () => moderationWaitAllowed(database.backlog, database.waitingIn("background"));

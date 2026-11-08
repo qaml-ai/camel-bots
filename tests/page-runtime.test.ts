@@ -6,6 +6,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { bundleBot, runEvent, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { PAGE_LIMITS } from "../src/shared/bot-ui.ts";
 import { READ_TOOLS, TOOL_NAMES } from "../src/runtime/run.ts";
 import { pageEvent, type PageViewer } from "../src/app/page-calls.ts";
 import type { BotDatabase } from "../src/storage/index.ts";
@@ -270,4 +271,13 @@ test("results: plain JSON within the limit, matching a declared output", { skip,
   assert.match((await call("data", "typed", { bad: true })).error!, /declared output/);
   assert.match((await call("data", "big")).error!, /at most 64000/);
   assert.match((await call("data", "dated")).error!, /plain JSON/);
+});
+
+
+test("a page call that used its deadline before runEvent never starts the handler", { skip }, async () => {
+  const { call, notes } = await setup();
+  const expired = await call("method", "reset", {}, owner, event => ({ ...event, at: Date.now() - PAGE_LIMITS.wallMs - 1 }));
+  assert.equal(expired.reason, "page_call_expired");
+  assert.match(expired.error!, /expired before its handler/);
+  assert.deepEqual(await notes(), ["first"]);
 });

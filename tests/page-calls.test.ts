@@ -225,6 +225,35 @@ test("a page call's turn expires at its deadline while it waits; the bot's next 
   assert.equal(eventLane(method("call-lane-2")), "barrier");
 });
 
+test("a method expiring in its second wait keeps a failed claim so retry is definite", async t => {
+  const { db, run } = await cluster();
+  const call = method("call-expired-second");
+  await db.beginEvent("barrier");
+  const begin = db.beginEvent.bind(db);
+  let first = true;
+  t.mock.method(db, "beginEvent", async (...[lane, options]: Parameters<BotDatabase["beginEvent"]>) => {
+    if (first) {
+      first = false;
+      assert.equal(lane, "barrier");
+      assert.equal(options?.deadline, call.at + PAGE_LIMITS.wallMs);
+      throw new TurnExpired();
+    }
+    return begin(lane, options);
+  });
+  const abort = t.mock.method(db, "abortEvent");
+  const claim = await pageClaim(db, version, call);
+  assert.equal(abort.mock.callCount(), 0, "an expired waiter does not own the running event");
+  assert.ok("outcome" in claim);
+  assert.equal(claim.outcome.reason, "page_call_expired");
+  assert.match(claim.outcome.error!, /expired.*did not run/);
+  let ran = false;
+  const retry = await run(db, call, async () => { ran = true; return ok(null); });
+  assert.equal(ran, false);
+  assert.equal(retry.replayed, true);
+  assert.equal(retry.reason, "code");
+  assert.match(retry.error!, /expired.*did not run/);
+});
+
 // End to end: the dispatcher's runHere, with a released version, v8-exec and Discord faked at REST.
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const APP = "500000000000000001";
