@@ -128,3 +128,51 @@ test("server settings inherit defaults, isolate overrides and keep separate prev
   await expect(greeting).toHaveValue("Preview server welcome");
   await page.screenshot({ path: "/tmp/bot-guild-config-settings.png", fullPage: true });
 });
+
+test("channel and role pickers, durations and time zones save per server; outside a server an id is pasted and checked", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=looks&fast&tab=settings");
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  const config = page.getByRole("region", { name: "Configuration", exact: true });
+  const save = config.getByRole("button", { name: "Save settings", exact: true });
+  // Bot defaults: no server, so no channel or role to choose.
+  await expect(config.getByText("Channels are chosen per server: choose a server above.").first()).toBeVisible();
+  await config.getByLabel("Configuration server", { exact: true }).selectOption({ label: "Cozy Corner" });
+
+  const announce = config.getByRole("listbox", { name: "Choices for Announcement channel", exact: true });
+  // Only the kinds it takes: text and announcement channels, not the voice channel or the forum.
+  await expect(announce.getByRole("option")).toHaveText([/^The channel the command ran in$/, /^#general/, /^#bot-playground/, /^#memes/, /^#announcementsInfo · announcement$/]);
+  await announce.getByRole("option", { name: /#announcements/ }).click();
+  const watched = config.getByRole("listbox", { name: "Choices for Watched channels", exact: true });
+  await config.getByLabel("Watched channels", { exact: true }).fill("lou");
+  await watched.getByRole("option", { name: /#Lounge/ }).click();
+  await config.getByLabel("Watched channels", { exact: true }).fill("");
+  await watched.getByRole("option", { name: /#memes/ }).click();
+  const ping = config.getByRole("listbox", { name: "Choices for Roles to ping", exact: true });
+  await ping.getByRole("option", { name: "@Mods" }).click();
+  await ping.getByRole("option", { name: "@Regulars" }).click();
+  await config.getByLabel("Override Reminder every for this server", { exact: true }).check();
+  await config.getByLabel("Reminder every", { exact: true }).fill("2h 30m");
+  await expect(config.getByText("Reads as 2h 30m.")).toBeVisible();
+  await config.getByLabel("Override Time zone for this server", { exact: true }).check();
+  await config.getByLabel("Time zone", { exact: true }).fill("tokyo");
+  await save.click();
+  await expect(save).toBeDisabled();
+  const saved = await page.evaluate(async () => (window as unknown as MockWindow).api.botConfig("bot_mochi", false, "900000000000000001"));
+  expect(saved.values).toMatchObject({ announceChannel: "910000000000000004", watchedChannels: ["910000000000000011", "910000000000000003"], pingRoles: ["915000000000000001", "915000000000000002"], reminderEvery: 9_000_000, zone: "Asia/Tokyo" });
+  await expect(config.getByRole("list", { name: "Chosen for Watched channels" }).getByRole("listitem")).toHaveText(["#Lounge", "#memes"]);
+  await config.getByRole("button", { name: "Remove #Lounge", exact: true }).click();
+  await save.click();
+  await expect(save).toBeDisabled();
+
+  await page.goto("/bots/bot_mochi?mock=looks&fast&tab=settings&mockPickers=outside");
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  await config.getByLabel("Configuration server", { exact: true }).selectOption({ label: "Cozy Corner" });
+  // Outside the server: no list, and a box to paste an id, which the save checks (the mock forgets settings on a reload).
+  await expect(config.getByText("Join this server in Discord to browse its channels and roles.", { exact: false }).first()).toBeVisible();
+  await expect(config.getByRole("listbox")).toHaveCount(0);
+  await config.getByLabel("Helper role", { exact: true }).fill("<@&925000000000000001>");
+  await config.getByLabel("Helper role", { exact: true }).locator("xpath=following-sibling::button[1]").click();
+  await save.click();
+  await expect(config.getByRole("alert")).toContainText("isn't a role of that server");
+  await page.screenshot({ path: "/tmp/bot-config-pickers.png", fullPage: true });
+});

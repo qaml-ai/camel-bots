@@ -1,6 +1,7 @@
 import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, VIDEO_STATES, CREATOR_NOTE_MAX, DECLINE_REASONS, VIDEO_REASONS } from "../shared/creators.ts";
 import { z } from "zod";
 import { BotConfigViewSchema, ConfigPatchSchema, ConfigSchemaSchema } from "../runtime/config-schema.ts";
+import { CONFIG_CHANNEL_KINDS } from "../shared/bot-config.ts";
 import { CREDIT_PRODUCTS, PAYWALL_ACTIONS, PAYWALL_TRIGGERS } from "../shared/paywall.ts";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { CREATE_FLOW_STEPS, START_SCREEN_SLUG } from "../shared/create-flow-steps.ts";
@@ -618,6 +619,13 @@ export const ConfigurableBot = z.object({
   hasServerSettings: z.boolean().describe("Whether its released manifest has server fields (config fields without scope \"bot\")"),
 }).meta({ id: "ConfigurableBot" });
 export const ServerBots = z.object({ guild: z.object({ id: snowflake, name: z.string() }), bots: z.array(ConfigurableBot) }).meta({ id: "ServerBots" });
+export const ConfigChannel = z.object({
+  id: snowflake, name: z.string(), kind: z.enum(CONFIG_CHANNEL_KINDS), category: z.string().nullable().describe("Its category's name"),
+}).meta({ id: "ConfigChannel" });
+export const ConfigRole = z.object({ id: snowflake, name: z.string(), color: z.number().int().describe("0: no colour") }).meta({ id: "ConfigRole" });
+export const ConfigChannels = z.object({ channels: z.array(ConfigChannel) }).meta({ id: "ConfigChannels" });
+export const ConfigRoles = z.object({ roles: z.array(ConfigRole) }).meta({ id: "ConfigRoles" });
+export const ConfigTargets = z.object({ channels: z.array(ConfigChannel), roles: z.array(ConfigRole) }).meta({ id: "ConfigTargets" });
 export const BotSecret = z.object({
   name: z.string().describe("As the bot's code reads it: ctx.secrets.NAME"),
   updatedAt: z.string().describe("When its value was last set"),

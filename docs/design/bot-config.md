@@ -214,7 +214,9 @@ authorized listing rather than embedding that installation flow. Channel options
 channel-kind filter. Show only candidates the bot can access and the caller is entitled to discover;
 the existing channel permission calculation is a foundation, not proof of the caller's visibility.
 Owners outside a server can edit non-picker values but must join that server to browse its channels
-or members. Role and member lists must follow the same discovery policy.
+or members. Role and member lists must follow the same discovery policy. Decided 2026-11-08: a server's managers (owner,
+Administrator or Manage Server) may list every channel the bot can see there, private ones included (names only), as
+MEE6's and Carl-bot's dashboards do.
 
 Use paginated search for users, with targeted membership lookup for a selected id; do not dump or
 assume a complete member cache. Use the bot's directory/cache where complete, then Discord REST
