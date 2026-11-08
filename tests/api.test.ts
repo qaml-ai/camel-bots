@@ -2252,15 +2252,20 @@ test("owner server configuration resolves each event guild, preserves access out
     assert.ok(logs.some(log => log.kind === "message" && log.guild === guild && log.greeting === expected && log.ownerNote === "owner value"), `${guild ?? "DM"} resolves ${expected}`);
   }
   const deadline = Date.now() + 5_000;
+  const heard = (changes: Array<Record<string, unknown>>) => [
+    changes.some(log => log.scope === "bot" && log.guild === null && log.greeting === "base"),
+    // A second save of the same server before its queued row ran merges into it (tests/bot-config.test.ts): the bot
+    // hears the latest value, with the earliest snapshot's old values.
+    changes.some(log => log.scope === "guild" && log.guild === GUILD && log.baseRevision === 1 && log.greeting === "latest"),
+    changes.some(log => log.scope === "guild" && log.guild === OTHER_GUILD && log.greeting === "second"),
+  ];
   let changes: Array<Record<string, unknown>> = [];
   do {
     changes = (await db.query("select message from bot_logs where bot=$1 and message like '{%'", [bot])).rows.map(row => JSON.parse(row.message)).filter(log => log.kind === "configChanged");
-    if (changes.length >= 4) break;
+    if (heard(changes).every(Boolean)) break;
     await new Promise(resolve => setTimeout(resolve, 20));
   } while (Date.now() < deadline);
-  assert.ok(changes.some(log => log.scope === "bot" && log.guild === null && log.greeting === "base"));
-  assert.ok(changes.some(log => log.scope === "guild" && log.guild === GUILD && log.baseRevision === 1 && log.greeting === "first"), "queued notification keeps its saved snapshot after a later edit");
-  assert.ok(changes.some(log => log.scope === "guild" && log.guild === OTHER_GUILD && log.greeting === "second"));
+  assert.deepEqual(heard(changes), [true, true, true]);
   assert.equal((await db.query("select count(*)::int n from bot_events where bot=$1 and kind='configChanged' and not ok", [bot])).rows[0].n, 0);
 
   await db.query("update discord_guilds set installed=false where guild=$1", [GUILD]);

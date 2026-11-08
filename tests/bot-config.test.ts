@@ -89,7 +89,8 @@ test("settings writes are atomic, audited, isolated from previews, and conflict 
   assert.equal((await store.snapshot("config-bot", "preview:1", schema)).greeting, "preview");
   assert.equal((await store.snapshot("config-bot", "live", schema)).greeting, "hello");
   assert.equal((await store.snapshot("config-bot", "preview:2", schema)).greeting, "hello");
-  assert.equal((await db.query("select count(*)::int as n from event_inbox")).rows[0].n, 2, "preview adds no live notification");
+  assert.equal((await db.query("select count(*)::int as n from event_inbox")).rows[0].n, 0,
+    "the revert collapsed the queued change, and preview adds no live notification");
   await db.query("delete from app_bots where bot='config-bot'");
   assert.equal((await db.query("select count(*)::int as n from bot_config_audit")).rows[0].n, 0);
   assert.equal((await db.query("select count(*)::int as n from bot_config")).rows[0].n, 0);
@@ -231,13 +232,13 @@ test("the combined server snapshot stays bounded for both default and server edi
   await write({ d: "d".repeat(8000) }, 0, guild, 1);
   // A server's merge overflowing never refuses the owner's defaults (a manager of that server could block the owner):
   // the save stands, names the server, and reads of it fall back to what fits, so its events still run.
-  const overflowed = await write({ e: "e".repeat(8000) }, 1);
-  assert.deepEqual([overflowed.revision, overflowed.values.e, overflowed.overflowingGuilds], [2, "e".repeat(8000), [guild]]);
+  const overflowed = await write({ e: "e".repeat(2000) }, 1);
+  assert.deepEqual([overflowed.revision, overflowed.values.e, overflowed.overflowingGuilds], [2, "e".repeat(2000), [guild]]);
   assert.deepEqual((await store.read("bounded-config", "live", fields, "1")).overflowingGuilds, [], "a read names none");
   await assert.rejects(write({ e: "e".repeat(1000) }, 1, guild, 2), /32 KiB/i, "a guild edit must include the inherited bytes");
   const forEvents = await store.snapshot("bounded-config", "live", fields, guild);
   assert.equal(forEvents.d, "", "the server's own override is what falls back first");
-  assert.equal(forEvents.e, "e".repeat(8000), "valid bot values are retained");
+  assert.equal(forEvents.e, "e".repeat(2000), "valid bot values are retained");
   assert.ok(Buffer.byteLength(JSON.stringify(forEvents)) <= 32 * 1024);
   assert.ok((await store.read("bounded-config", "live", fields, "1", guild)).resetKeys.includes("d"));
   const changed: ConfigSchema = { ...fields, e: { type: "text", label: "e", default: "e".repeat(1000), scope: "guild" } };
@@ -337,7 +338,7 @@ test("configChanged notifications still waiting merge into one, are left alone o
   assert.equal(rows.length, 1, "a second save before delivery replaces the waiting event, not adds one");
   assert.equal(rows[0].key, `config:queued:live:${guild}:1`, "the waiting row keeps the key it was written under");
   assert.deepEqual([rows[0].events[0].oldValues, rows[0].events[0].newValues], [{ greeting: "hello", count: 1 }, { greeting: "first", count: 7 }]);
-  assert.deepEqual([rows[0].events[0].revision, rows[0].events[0].changedKeys], [2, ["greeting", "count"]]);
+  assert.deepEqual([rows[0].events[0].revision, [...rows[0].events[0].changedKeys].sort()], [2, ["count", "greeting"]]);
   assert.deepEqual(rows[0].events[0].actor, manager, "the latest save's actor");
 
   // A node claimed it (its sweep set node and session): the next save is its own event, as today.
@@ -379,7 +380,9 @@ test("a manager's size check counts server fields only, so bot-only values can't
   const greeting = "g".repeat(3000);
   await assert.rejects(save({ greeting }, OWNER, guild, 0, 1), /32 KiB/i, "the owner's check counts every value");
   const saved = await save({ greeting }, manager, guild, 0, 1);
-  assert.deepEqual([saved.values], [{ greeting }], "the manager's counts this server's fields alone");
+  assert.deepEqual([saved.revision, saved.resetKeys], [1, ["greeting"]], "the manager's save stands though the merged snapshot still doesn't fit");
+  const { rows: [stored] } = await db.query("select overrides from bot_guild_config where bot = 'measured' and guild = $1", [guild]);
+  assert.equal(stored.overrides.greeting.value, greeting, "the server value is saved");
   const merged = await store.snapshot("measured", "live", fields, guild);
   assert.equal(merged.greeting, "hello", "the merge that doesn't fit falls back, as reads always have");
   assert.ok(Buffer.byteLength(JSON.stringify(merged)) <= 32 * 1024);
