@@ -1,3 +1,5 @@
+import { PageRoutes, PageCallInput, PageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageScope } from "./page-routes.ts";
+import { pageImage } from "./page-image.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
 import { CREATORS, CREATOR_DAILY_CREDITS } from "../shared/creators.ts";
 import { CREATOR_ANNOUNCEMENT } from "../shared/announcements.ts";
@@ -103,8 +105,10 @@ export interface ApiConfig {
   /** Test channels' counts (src/app/test-server-counts.ts): the web picker's picks and events. Absent, nothing is counted. */
   testServers?: TestServerCounter;
   creators?: Creators;
-  /** Server managers' access to bots' server settings (src/api/guild-access.ts): absent, /api/servers routes answer 503. */
+  /** Server settings and page viewers (src/api/guild-access.ts): absent, those routes answer 503. */
   guildAccess?: GuildAccess;
+  pagesEnabled?: boolean;
+  pageImageHost?: string;
 }
 
 /** How long /api/me waits for a person's wallet (camelRun's balance) before answering without it. */
@@ -136,7 +140,7 @@ type Handler = (request: Request, params: Params, context: Context) => Promise<R
 /**
  * The web app's server side (PLAN.md section 4): sign-in, the user's guilds, their bots and everything about them, and
  * the builder. JSON under /api, errors as `{ error: { code, message } }`; openapi.json describes it (scripts/openapi.ts).
- * Every /api/bots/:id route answers only the bot's owner (anyone else gets a 404). Mutations need an
+ * Bot management routes answer only the owner (otherwise 404); page routes also admit authorized server viewers. Mutations need an
  * `X-Requested-With` header, and an `Origin`, when sent, of the app's own (CSRF).
  */
 export function createApi(config: ApiConfig): (request: Request) => Promise<Response | null> {
@@ -1194,6 +1198,21 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.BotConfig, await bots.setConfig(session.user.id, params.id, patch, preview, guild, inServer));
   });
 
+  const pages = config.guildAccess ? new PageRoutes(bots, config.guildAccess) : null;
+  const pageApi = () => {
+    if (config.pagesEnabled === false) throw notFound("Pages are disabled");
+    if (!pages) throw new ApiError(503, "pages_unavailable", "Pages are not configured on this server");
+    return pages;
+  };
+  route("GET", "/api/bots/:id/pages", async (request, params, context) => json(await pageApi().list(signedIn(context), params.id, pageScope(request))));
+  route("POST", "/api/bots/:id/pages/data", async (request, params, context) => json(await pageApi().data(signedIn(context), params.id, await body(request, PageDataInput))));
+  route("POST", "/api/bots/:id/pages/call", async (request, params, context) => json(await pageApi().call(signedIn(context), params.id, await body(request, PageCallInput))));
+  route("GET", "/api/bots/:id/pages/:page", async (request, params, context) => json(await pageApi().tree(signedIn(context), params.id, params.page, pageScope(request))));
+  route("GET", "/api/pages/img", async request => {
+    if (config.pagesEnabled === false) throw notFound("Pages are disabled");
+    return pageImage(request, config.pageImageHost);
+  });
+
   // Its secrets (ctx.secrets): names only ever come back; a value goes in and is sealed.
   route("GET", "/api/bots/:id/secrets", async (_request, params, context) => ok(S.BotSecrets, await bots.secrets(signedIn(context).user.id, params.id)));
   route("PUT", "/api/bots/:id/secrets/:name", async (request, params, context) => {
@@ -1663,6 +1682,11 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "DELETE", path: "/api/bots/{id}/profile", summary: "Remove its profile: its servers show camelBot's own look (or another camel bot's there). Its picture in Camel stays", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers, known_name when it's a popular bot's or Discord's own). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
+  { method: "GET", path: "/api/bots/{id}/pages", summary: "Accessible pages in an installed guild or the owner's draft preview", query: { guild: "Installed server id; optional in preview", preview: "true for isolated draft" }, response: PageSummary.array() },
+  { method: "GET", path: "/api/bots/{id}/pages/{page}", summary: "Viewer-pruned page tree, version and resolved config", query: { guild: "Installed server id; optional in preview", preview: "true for isolated draft" }, response: PageView },
+  { method: "POST", path: "/api/bots/{id}/pages/data", summary: "Read-only page data; each fetch is authorized and answered separately", body: PageDataInput, response: PageDataResult.array() },
+  { method: "POST", path: "/api/bots/{id}/pages/call", summary: "Page method with fresh authorization and transactional call-id dedupe", body: PageCallInput, response: PageCallResult },
+  { method: "GET", path: "/api/pages/img", summary: "Bounded image proxy for allowed HTTPS hosts, without forwarded credentials", query: { u: "Allowed image URL" }, produces: "image/*" },
   { method: "GET", path: "/api/bots/{id}/config", summary: "Owner settings from the live manifest, or current draft with preview=true; values are independent of releases", response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
   { method: "GET", path: "/api/bots/{id}/config/preview-targets", summary: "The test server's channels and roles (made-up, or the copied server's), for the Preview settings' pickers. Owner only", response: S.ConfigTargets },
   { method: "PATCH", path: "/api/bots/{id}/config", summary: "Set owner settings without a release; null resets a value. 409 config_conflict means reload settings. preview=true changes isolated preview values", body: S.SetBotConfig, response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },

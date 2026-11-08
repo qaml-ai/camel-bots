@@ -212,8 +212,8 @@ export default (
   - a page source can be up to 64 KiB;
   - a tree can be up to 64 KiB of JSON, 600 nodes and nesting depth 24;
   - a page can have up to 30 distinct data fetches;
-  - a data result can be up to 256 KiB. This raises #677's 32 KiB `RPC_LIMITS.jsonBytes` so a 200-row table fits.
-    Size it from real use in the pilot.
+  - a data result can be up to 64,000 JSON characters, as P2 implements. The earlier 256 KiB proposal is superseded:
+    v8-exec has 128,000 output characters for logs and the result together. Chunked returns can come later.
 - **Errors the builder sees.** These use the `{ path, line, message }` shape already used for problems
   (builder.ts:2641). Each message says what to do next, for example:
   - `ui/index.tsx:14: "rank" isn't a field of bot.data("top") (fields: user_id, points); add it to the data's output or use one of those`
@@ -582,3 +582,33 @@ Server settings opens the released pages with a fixed server and the viewer’s 
 The list uses `hasPage` for pages accessible to that viewer, including generated Settings pages.
 The generated page has `guildAdmin` access; Settings nodes use the server settings APIs.
 Discord Activities are on hold; this surface adds no Activity integration.
+
+### P4 wire contract
+
+The web routes are implemented in `src/api/page-routes.ts` and registered in `src/api/api.ts`. Lists and data batches
+are plain arrays; a tree is `{tree, version, config, warnings?}`; a successful call is `{ok:true, result}`. The
+`claude/pages-p5` client's route shapes match. Its `PAGE_IMAGE_HOSTS` currently lists only the two Discord hosts;
+add the configured `PAGES_IMAGE_HOST` there when using object-store URLs. `guild:null` is accepted only for previews, where it selects the test
+server. A live request must choose an installed server. Preview versions are numeric fingerprints of the source and
+preview generation, rather than live release numbers. Errors use the existing API envelope; batch errors carry
+`status`, `code`, `message` and optional `retryAfterMs` individually.
+
+The P4 request explicitly admits verified ordinary server members on web pages, extending §3's Activity-only member
+rule. They receive only `member` pages, nodes and handlers. Managers still need Manage Server and an installed bot;
+an owner may be outside the selected server. The request and the executor both check access, including before replay
+of a method result. The executor's internal session identity is stripped before crossing into the sandbox.
+
+`format="user"` is resolved server-side, through the bot's Discord host. Lookups share a 100-id budget across a
+viewer's data batches for the same bot, server and version for 60 seconds. Unresolved ids remain ids. Config values
+are resolved for the selected server; only keys referenced by the pruned tree are sent. Data and row bindings remain
+references for the trusted renderer to resolve, including hidden tabs' lazy data loads.
+
+`PAGES_ENABLED=false` disables these routes, including the image proxy. It defaults on in development and tests (and
+unless explicitly disabled in production). `PAGES_IMAGE_HOST` identifies the operator's exact object-store image
+hostname; no wildcard hosts or URL credentials are accepted. Today `ctx.images` returns bytes, so uploading those
+images to a URL remains the bot's existing file path. SVG images are rejected as active content; supported sniffed
+formats are PNG, JPEG, GIF, WebP and AVIF. Activities remain on hold; SSE belongs to P7.
+
+P2's result limit supersedes the earlier 256 KiB proposal: a page data or method result is at most 64,000 JSON
+characters, matching tools. v8-exec allows 128,000 output characters for the result and logs together. P4 keeps
+those limits and rejects 70,000-character results. Chunked returns are deferred.

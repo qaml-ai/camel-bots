@@ -392,8 +392,6 @@ export class Dispatcher {
   private readonly untrimmed = new Map<string, number>();
   /** Deliveries running here or waiting their bot's turn, by bot and delivery (`runOnce`). */
   private readonly delivering = new Map<string, Promise<Dispatched>>();
-  /** Page calls waiting or running here, by bot (live) or preview store (`pageQueue`). */
-  private readonly pageCalls = new Map<string, number>();
   /** When each bot's long wait for its turn was last logged (TURN_WAIT_LOG_MS). */
   private readonly waitLogged = new Map<string, number>();
   /** When each bot's backlogged turn was last logged. */
@@ -458,6 +456,29 @@ export class Dispatcher {
       // Its sender retries it (src/app/inbox.ts): an interaction keeps its "thinking…" until then, or until `giveUp`.
       console.error(JSON.stringify({ type: "event_not_run", bot: event.bot, kind: event.kind, reason: (error as Error).message }));
       return { ran: false, reason: (error as Error).message, retry: true };
+    }
+  }
+
+  /** Resolve a displayed user through the bot's own Discord host (and its installation). */
+  async pageMember(event: PageEvent, manifest: BotManifest, user: string): Promise<string | null> {
+    if (event.call.preview) return Object.values(PREVIEW_PEOPLE).find(person => person.id === user)?.name ?? null;
+    const clock = new EventClock({ wallMs: 10_000 });
+    const { host } = await this.discordHost(event, manifest, [], clock);
+    return (await host.fetchMember(event.guild, user))?.name ?? null;
+  }
+
+  /** Set by the page API on every web node; called after queueing, before dedupe or bot code. */
+  authorizePage?: (event: PageEvent) => Promise<void>;
+
+  private async pageAuthorization(event: PageEvent): Promise<EventOutcome | null> {
+    if (!event.pageAuth) return null;
+    try {
+      if (!this.authorizePage) throw new Error("Page authorization unavailable");
+      await this.authorizePage(event);
+      return null;
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      return { ok: false, reason: code === "version_changed" ? code : "page_forbidden", error: "You no longer have access; reload the page", wallMs: 0, logs: [] };
     }
   }
 
@@ -659,11 +680,6 @@ export class Dispatcher {
    * them, to find it delivered already, and the bot's queue grew with every round of retries.
    */
   private runOnce(event: BotEvent, place?: Place): Promise<Dispatched> {
-    if (event.kind === "page") {
-      const queued = this.pageQueue(event.bot);
-      if (!queued) { place?.go(); return Promise.resolve({ ran: false, reason: "page_calls_queued" }); }
-      return this.runHere(event, place).finally(queued);
-    }
     const delivery = "delivery" in event ? event.delivery : undefined;
     if (!delivery) return this.runHere(event, place);
     const key = `${event.bot}\n${delivery}`;
@@ -785,6 +801,10 @@ export class Dispatcher {
       if (error instanceof TurnExpired) return { ran: false, reason: "page_call_expired" };
       throw error;
     }
+    if (event.kind === "page") {
+      const denied = await this.pageAuthorization(event);
+      if (denied) { database.abortEvent(); return { ran: true, node: this.options.node, outcome: denied }; }
+    }
     const turnStarted = performance.now();
     this.noteWait(event, Date.now() - asked, waiting);
     // A delivery (an inbox key, an agent turn's) runs its handler once: the bot's database records it as the event
@@ -796,6 +816,12 @@ export class Dispatcher {
       const claim = await pageClaim(database, version, event);
       if ("outcome" in claim) return { ran: true, node: this.options.node, outcome: claim.outcome };
       claimed = claim.claimed;
+      // Claiming commits then joins the queue a second time. Rights may have changed during that wait too.
+      const denied = await this.pageAuthorization(event);
+      if (denied) {
+        const finished = await pageFinish(database, claimed, denied, false);
+        return { ran: true, node: this.options.node, outcome: finished.outcome };
+      }
     }
     if (delivery) {
       let seen: boolean;
@@ -1043,31 +1069,8 @@ export class Dispatcher {
     };
   }
 
-  /**
-   * Take a place among `bot`'s page calls waiting or running here (PAGE_LIMITS.queuedPerBot): its release, or null when
-   * they are all taken (a limit hit; the page says to try again).
-   */
-  private pageQueue(bot: string): (() => void) | null {
-    const queued = this.pageCalls.get(bot) ?? 0;
-    if (queued >= PAGE_LIMITS.queuedPerBot) {
-      limitHit("page_calls_queued", bot, null, PAGE_LIMITS.queuedPerBot);
-      return null;
-    }
-    this.pageCalls.set(bot, queued + 1);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const left = (this.pageCalls.get(bot) ?? 1) - 1;
-      if (left > 0) this.pageCalls.set(bot, left); else this.pageCalls.delete(bot);
-    };
-  }
-
   private async previewHere(request: PreviewRequest): Promise<PreviewResult> {
-    if (request.event.kind !== "page") return this.previewRun(request);
-    const queued = this.pageQueue(request.store);
-    if (!queued) return { outcome: { ok: false, reason: "page_calls_queued", error: "Too many page calls are waiting for this bot: try again shortly", wallMs: 0, logs: [] }, actions: [], costUsd: 0 };
-    try { return await this.previewRun(request); } finally { queued(); }
+    return this.previewRun(request);
   }
 
   private async previewRun(request: PreviewRequest): Promise<PreviewResult> {
@@ -1281,12 +1284,21 @@ export class Dispatcher {
       if (error instanceof TurnExpired) return { outcome: { ok: false, reason: "page_call_expired", error: error.message, wallMs: 0, logs: [] }, actions: [], costUsd: 0 };
       throw error;
     }
+    if (event.kind === "page") {
+      const denied = await this.pageAuthorization(event);
+      if (denied) { database.abortEvent(); return { outcome: denied, actions: [], costUsd: 0 }; }
+    }
     // A page method runs once per call id in a preview too, against the preview's database.
     let claimed: PageCallRecord | undefined;
     if (event.kind === "page" && event.op === "method") {
       const claim = await pageClaim(database, request, event);
       if ("outcome" in claim) return { outcome: claim.outcome, actions: [], costUsd: 0 };
       claimed = claim.claimed;
+      const denied = await this.pageAuthorization(event);
+      if (denied) {
+        const finished = await pageFinish(database, claimed, denied, false);
+        return { outcome: finished.outcome, actions: [], costUsd: 0 };
+      }
     }
     let outcome: EventOutcome;
     try {

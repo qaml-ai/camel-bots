@@ -523,6 +523,8 @@ export interface PageEvent {
   /** `call.user`, for what reads any event's user (bot_events); bots get only `call`. */
   user: { id: string; name: string };
   op: "data" | "method"; name: string; args: Json; call: PageCall; version?: number;
+  /** Internal session identity for a fresh authorization after queueing. Never exposed to bot code. */
+  pageAuth?: { session: string; version: number };
 }
 export type { PageAccess, PageCall, PageRights, BotUi, PageHandlerSpec, JsonSchema } from "./shared/bot-ui.ts";
 

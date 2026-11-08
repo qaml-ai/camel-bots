@@ -1,0 +1,173 @@
+import { formatPageUsers, formatPageTreeUsers, type PageUserNames } from "./page-users.ts";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { pageEvent } from "../app/page-calls.ts";
+import { limitHit } from "../ops/limit-hits.ts";
+import { PAGE_CALL_ID, PAGE_NAME } from "../shared/bot-ui.ts";
+import { mayAccess, prunePage, resolveValue, type PageTree } from "../shared/pages/tree.ts";
+import type { Session } from "./auth.ts";
+import type { Bots } from "./bots.ts";
+import type { GuildAccess } from "./guild-access.ts";
+import { ApiError, badRequest, notFound } from "./http.ts";
+import { compilePages } from "./pages.ts";
+
+const scope = z.object({ guild: z.string().nullable(), preview: z.boolean() });
+const args = z.record(z.string(), z.unknown());
+const name = z.string().regex(PAGE_NAME);
+export const PageDataInput = scope.extend({ version: z.number().int(), fetches: z.array(z.object({ name, args })).max(30) }).meta({ id: "PageDataInput" });
+export const PageCallInput = scope.extend({ version: z.number().int(), id: z.string().regex(PAGE_CALL_ID), method: name, args }).meta({ id: "PageCallInput" });
+type Scope = z.infer<typeof scope>;
+
+/** Per viewer and bot, token bucket: 300/minute, burst 60. Idle entries expire; no per-bot limit. */
+export class PageGuard {
+  private readonly buckets = new Map<string, { tokens: number; at: number }>();
+  take(bot: string, user: string, count = 1, now = Date.now()) {
+    for (const [key, bucket] of this.buckets) if (now - bucket.at > 60_000) this.buckets.delete(key);
+    const key = JSON.stringify([bot, user]);
+    const before = this.buckets.get(key) ?? { tokens: 60, at: now };
+    const tokens = Math.min(60, before.tokens + Math.max(0, now - before.at) / 200);
+    this.buckets.set(key, { tokens: Math.max(0, tokens - (tokens >= count ? count : 0)), at: now });
+    if (tokens >= count) return;
+    const retryAfterMs = Math.ceil((count - tokens) * 200);
+    limitHit("page_viewer_calls", bot, user, 300);
+    throw Object.assign(new ApiError(429, "page_rate_limited", "Too many updates; try again shortly", undefined, Math.ceil(retryAfterMs / 1000)), { retryAfterMs });
+  }
+}
+
+export class PageRoutes {
+  private readonly guard = new PageGuard();
+  private readonly names = new Map<string, { at: number; values: PageUserNames }>();
+  private userNames(session: Session, bot: string, scope: Scope, version: number): PageUserNames {
+    const now = Date.now();
+    for (const [key, entry] of this.names) if (now - entry.at > 60_000) this.names.delete(key);
+    const key = JSON.stringify([session.user.id, bot, scope.guild, scope.preview, version]);
+    if (!this.names.has(key)) this.names.set(key, { at: now, values: new Map() });
+    return this.names.get(key)!.values;
+  }
+  private readonly bots: Bots;
+  private readonly access: GuildAccess;
+  constructor(bots: Bots, access: GuildAccess) {
+    this.bots = bots; this.access = access;
+    bots.setPageAuthorizer(async event => {
+      const session: Session = { id: event.pageAuth!.session, user: { ...event.call.user, avatarUrl: null } };
+      const current = await this.load(session, event.bot, { guild: event.guild, preview: event.call.preview });
+      if (current.build.version !== event.pageAuth!.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
+      const spec = (event.op === "data" ? current.build.manifest.ui?.data : current.build.manifest.ui?.methods)?.[event.name];
+      if (!spec || !mayAccess(current.level, spec.access)) throw new ApiError(403, "page_forbidden", "You no longer have access");
+      event.call.rights = current.rights;
+    });
+  }
+
+  private async load(session: Session, bot: string, scope: Scope) {
+    // Authorize before reading source/config. A preview is always the owner's isolated test server.
+    const actor = scope.preview ? (await this.bots.owned(session.user.id, bot), null)
+      : await this.access.pageRights(session, bot, scope.guild ?? "");
+    const build = await this.bots.pageBuild(session.user.id, bot, scope.preview, scope.guild);
+    const rights = actor?.rights ?? "owner";
+    const level: "owner" | "guildAdmin" | "member" = rights === "manager" ? "guildAdmin" : rights;
+    const access = {
+      data: Object.fromEntries(Object.entries(build.manifest.ui?.data ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),
+      methods: Object.fromEntries(Object.entries(build.manifest.ui?.methods ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),
+    };
+    const pages = (build.pages ?? compilePages({}, build.manifest).pages)
+      .map(tree => prunePage(tree, level, access)).filter((tree): tree is PageTree => tree !== null);
+    return { build, rights, level, pages, guild: actor?.guild ?? build.guild };
+  }
+
+  async list(session: Session, bot: string, scope: Scope) {
+    this.guard.take(bot, session.user.id);
+    const { pages, build } = await this.load(session, bot, scope);
+    return Promise.all(pages.map(async tree => {
+      const data: unknown[] = [];
+      if ("data" in tree.title) {
+        const fetch = tree.data[tree.title.data];
+        const args = Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, resolveValue(value, { config: build.config })]));
+        this.guard.take(bot, session.user.id);
+        data[tree.title.data] = await this.run(session, bot, scope, build.version, "data", fetch.name, args, randomUUID());
+      }
+      return { id: tree.id, title: String(resolveValue(tree.title, { config: build.config, data }) ?? "—") };
+    }));
+  }
+
+  async tree(session: Session, bot: string, page: string, scope: Scope) {
+    this.guard.take(bot, session.user.id);
+    const { pages, build, rights, guild } = await this.load(session, bot, scope);
+    const tree = pages.find(tree => tree.id === page);
+    if (!tree) throw notFound("No such page");
+    // Recompute config keys from surviving nodes, so pruned names and values never cross the wire.
+    const keys = new Set<string>();
+    const visit = (value: unknown): void => {
+      if (!value || typeof value !== "object" || "lit" in value) return;
+      if ("config" in value && typeof value.config === "string") keys.add(value.config);
+      for (const entry of Object.values(value)) visit(entry);
+    };
+    visit(tree.root); visit(tree.data);
+    const event = pageEvent({ bot, op: "data", name: "user", args: {}, callId: randomUUID() }, { user: session.user, rights, guild, surface: "web", preview: scope.preview });
+    const shown = await formatPageTreeUsers(tree, build.config, this.userNames(session, bot, scope, build.version), id => this.bots.pageMember(event, build.manifest, id));
+    return { tree: { ...shown, configKeys: [...keys] }, version: build.version,
+      config: Object.fromEntries([...keys].map(key => [key, build.config[key]])),
+      ...(scope.preview && "warnings" in build ? { warnings: build.warnings } : {}) };
+  }
+
+  private async run(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map()) {
+    const loaded = await this.load(session, bot, scope);
+    if (version !== loaded.build.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
+    const spec = (op === "data" ? loaded.build.manifest.ui?.data : loaded.build.manifest.ui?.methods)?.[name];
+    if (!spec || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
+    // A fresh check after loading/compiling and immediately before submitting every call, including dedupe retries.
+    if (!scope.preview) {
+      const current = await this.access.pageRights(session, bot, loaded.guild.id);
+      if (!mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
+      loaded.rights = current.rights;
+    } else await this.bots.owned(session.user.id, bot);
+    const event = pageEvent({ bot, op, name, args, callId: id, version }, {
+      user: { id: session.user.id, name: session.user.name }, rights: loaded.rights,
+      guild: loaded.guild, surface: "web", preview: scope.preview,
+    });
+    event.pageAuth = { session: session.id, version };
+    const start = Date.now();
+    let outcome;
+    try { outcome = await this.bots.runPage(bot, session.user.id, loaded.build, event); }
+    catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ApiError(503, op === "method" ? "outcome_unknown" : "page_unavailable", op === "method" ? "The answer was lost. Retry with the same call id." : "Couldn't load this. Try again");
+    }
+    console.info(JSON.stringify({ type: "page_call", bot, method: name, rights: event.call.rights, durationMs: Date.now() - start,
+      bytes: Buffer.byteLength(JSON.stringify(outcome.result ?? null)), outcome: outcome.ok ? "ok" : outcome.reason }));
+    if (!outcome.ok) throw new ApiError(outcome.reason === "outcome_unknown" || outcome.reason === "version_changed" ? 409 : outcome.reason === "page_forbidden" ? 403 : 400, outcome.reason ?? "page_failed",
+      event.call.rights === "owner" ? outcome.error ?? "Couldn't load this. Try again" : "Couldn't load this. Try again");
+    return op === "data" ? formatPageUsers(loaded.pages, name, outcome.result ?? null, names, id => this.bots.pageMember(event, loaded.build.manifest, id)) : outcome.result ?? null;
+  }
+
+  async data(session: Session, bot: string, input: z.infer<typeof PageDataInput>) {
+    this.guard.take(bot, session.user.id, input.fetches.length);
+    const names = this.userNames(session, bot, input, input.version);
+    return Promise.all(input.fetches.map(async fetch => {
+      try { return { ok: true as const, value: await this.run(session, bot, input, input.version, "data", fetch.name, fetch.args, randomUUID(), names) }; }
+      catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        return { ok: false as const, error: { status: error.status, code: error.code, message: error.message,
+          ...(error.retryAfter ? { retryAfterMs: error.retryAfter * 1000 } : {}) } };
+      }
+    }));
+  }
+  async call(session: Session, bot: string, input: z.infer<typeof PageCallInput>) {
+    this.guard.take(bot, session.user.id);
+    return { ok: true, result: await this.run(session, bot, input, input.version, "method", input.method, input.args, input.id) };
+  }
+}
+
+export function pageScope(request: Request): Scope {
+  const query = new URL(request.url).searchParams;
+  const preview = query.get("preview");
+  if (preview !== null && preview !== "true" && preview !== "false") throw badRequest("preview must be true or false");
+  return { guild: query.get("guild") || null, preview: preview === "true" };
+}
+
+export const PageSummary = z.object({ id: z.string(), title: z.string() }).meta({ id: "PageSummary" });
+export const PageView = z.object({ tree: z.unknown(), version: z.number(), config: z.record(z.string(), z.unknown()), warnings: z.array(z.string()).optional() }).meta({ id: "PageView" });
+export const PageDataResult = z.union([
+  z.object({ ok: z.literal(true), value: z.unknown() }),
+  z.object({ ok: z.literal(false), error: z.object({ status: z.number(), code: z.string(), message: z.string(), retryAfterMs: z.number().optional() }) }),
+]).meta({ id: "PageDataResult" });
+export const PageCallResult = z.object({ ok: z.literal(true), result: z.unknown().optional() }).meta({ id: "PageCallResult" });

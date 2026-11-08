@@ -324,13 +324,6 @@ test("on a node: a method runs once per call id, a throwing one keeps none of it
   // A call made more than 30 s ago never runs.
   const expired = await node.dispatcher.dispatch({ ...call("method", "add", { v: "late" }, "node-call-4"), at: Date.now() - PAGE_LIMITS.wallMs - 1 });
   assert.deepEqual(expired, { ran: false, reason: "page_call_expired" });
-  // At most PAGE_LIMITS.queuedPerBot of a bot's page calls wait at once; past it, refused at once.
-  const queue = (node.dispatcher as unknown as { pageQueue(bot: string): (() => void) | null }).pageQueue.bind(node.dispatcher);
-  const held = Array.from({ length: PAGE_LIMITS.queuedPerBot }, () => queue("pages"));
-  assert.ok(held.every(Boolean));
-  assert.deepEqual(await node.dispatcher.dispatch(call("data", "notes", {}, "node-read-6")), { ran: false, reason: "page_calls_queued" });
-  for (const release of held) release!();
-  assert.deepEqual((await dispatch(call("data", "notes", {}, "node-read-7"))).result, ["one"]);
   // Methods are recorded; successful reads are not, and nothing recorded holds a viewer's args.
   const { rows } = await node.db.query("select e.kind, e.name, e.ok, p.payload from bot_events e left join bot_event_payloads p on p.event_id = e.id where e.bot = 'pages' order by e.id");
   // add (ran), add (threw), sneaky (a failed read); the replays and good reads aren't.

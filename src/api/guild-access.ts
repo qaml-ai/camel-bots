@@ -95,6 +95,20 @@ export class GuildAccess {
     catch (error) { throw failClosed(error); }
   }
 
+  /** Pages admit ordinary members only to explicitly member-access handlers. No Discord failure grants access. */
+  async pageRights(session: Session, bot: string, guild: string) {
+    if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
+    const { rows: [row] } = await this.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
+    const installed = row ? await configGuilds(this.db, bot) : [];
+    const choice = installed.find(entry => entry.id === guild);
+    if (!row || !choice) throw notFound("No such bot in that server");
+    if (row.owner === session.user.id) return { rights: "owner" as const, guild: choice };
+    const guilds = await this.memberGuilds(session) as ListedGuild[];
+    const member = guilds.find(entry => entry.id === guild);
+    if (!member) throw new ApiError(403, "page_forbidden", "You no longer have access");
+    return { rights: managesGuild(member) ? "manager" as const : "member" as const, guild: choice };
+  }
+
   /** The person's rights over `bot` in `guild`. Asks Discord only for someone who isn't the owner, while the bot is installed there. */
   async rights(session: Session, bot: string, guild: string): Promise<GuildRights> {
     const { rows: [row] } = await this.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);

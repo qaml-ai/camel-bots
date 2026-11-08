@@ -9,6 +9,7 @@ export class ApiError extends Error {
   readonly problems?: Array<{ file?: string; line?: number; message: string }>;
   /** A 429's or 503's whole seconds until asking again works: the Retry-After header and `error.retryAfter`. */
   readonly retryAfter?: number;
+  readonly retryAfterMs?: number;
   readonly profile?: { platform: CreatorPlatform; handle: string; url: string };
   constructor(status: number, code: string, message: string, problems?: Array<{ file?: string; line?: number; message: string }>, retryAfter?: number, profile?: ApiError["profile"]) {
     super(message);
@@ -33,7 +34,7 @@ export const json = (body: unknown, status = 200, headers: Record<string, string
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 
 export const errorResponse = (error: ApiError) => json(
-  { error: { code: error.code, message: error.message, ...(error.problems ? { problems: error.problems } : {}), ...(error.retryAfter !== undefined ? { retryAfter: error.retryAfter } : {}), ...(error.profile ? { profile: error.profile } : {}) } },
+  { error: { code: error.code, message: error.message, ...(error.problems ? { problems: error.problems } : {}), ...(error.retryAfter !== undefined ? { retryAfter: error.retryAfter } : {}), ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : {}), ...(error.profile ? { profile: error.profile } : {}) } },
   error.status, error.retryAfter !== undefined ? { "retry-after": String(error.retryAfter) } : {},
 );
 

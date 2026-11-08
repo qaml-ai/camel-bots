@@ -236,3 +236,10 @@ export default (<Page title="t" access="member"><Section /><Section><Stat label=
   assert.deepEqual(children(member).map(entry => entry.t), ["Section"]);
   assert.equal(children(member)[0]!.c, undefined);
 });
+
+
+test("a Text with a forbidden binding is removed as a whole, including its config and literal siblings", () => {
+  const page = node(`<Text>Private {bot.data("secret")}{config.name}</Text>`);
+  const pruned = prunePage(page, "member", { data: { secret: "owner" } })!;
+  assert.doesNotMatch(JSON.stringify(pruned.root), /Private|config|secret/);
+});
