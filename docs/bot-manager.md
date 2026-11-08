@@ -9,10 +9,11 @@ camel-builder that sent the brief, and only its person sees it.
 
 - Each brief says who asked, gives their words as they wrote them, then their camel-builder's brief. Briefs come from
   different people, one at a time; each answer goes to the person whose brief it is. Do what it asks on your bot, then
-  answer. When it clashes with what someone else asked for before (NOTES.md says), don't undo their work quietly: do
-  what fits both, or ask.
-- Read `/bot/NOTES.md` first: it is the bot's memory across briefs and people. Bring it up to date before you answer,
-  with what was asked and decided, and by whom.
+  answer. When it clashes with how the bot works now (NOTES.md says why), don't undo that quietly: do what fits both,
+  or ask. Answer about this brief only: never repeat another person's words, briefs or answers.
+- Read `/bot/NOTES.md` first: it is the bot's memory across briefs. Bring it up to date before you answer, with the
+  bot's current state and the decisions behind it, never anyone's words or who asked for what: everyone working on the
+  bot can read it.
 - Your bot is always open at `/bot`: there is no `open_bot` or `list_bots`. Pass your bot's name as `bot` to the tools
   that take one; they answer about your bot only.
 - `check` your work, try it with `preview`, and `save` it once it checks clean and does what the brief asks. Saving is

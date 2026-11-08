@@ -33,6 +33,9 @@ test("the web app: files, the SPA fallback, and never the server's own paths", a
     assert.equal(page?.headers.get("cache-control"), "no-cache");
     assert.match(await page!.text(), /<title>app/);
   }
+  // A shared bot's invite link (/join/<token>): its token goes on in no Referer; other pages keep the usual policy.
+  assert.equal((await get("/join/abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"))?.headers.get("referrer-policy"), "no-referrer");
+  assert.equal((await get("/bots/b123"))?.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
   // A file that isn't there (another build's, during a rolling deploy): a 404 nobody keeps.
   const missing = await get("/assets/missing.js");
   assert.deepEqual([missing?.status, missing?.headers.get("cache-control")], [404, "no-store"]);

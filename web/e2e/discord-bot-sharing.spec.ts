@@ -9,7 +9,11 @@ test("Settings → Sharing: share it, make an invite link, see who works on it, 
   await page.goto("/bots/bot_mochi?mock=seeded&fast");
   await page.getByRole("tab", { name: "Settings" }).click();
   const panel = page.getByRole("tabpanel");
+  // Before sharing, and before its invite link: what sharing lets people do with its secrets and data.
+  const trust = "People you share this bot with can change its code, and their code can use the bot's secrets and its data. Only share it with people you trust.";
+  await expect(panel.getByText(trust)).toBeVisible();
   await panel.getByRole("button", { name: "Share this bot" }).click();
+  await expect(panel.getByText(trust)).toBeVisible();
   await expect(panel.getByText("People with the invite link can join.", { exact: false })).toBeVisible();
   await panel.getByRole("button", { name: "Make an invite link" }).click();
   await expect(panel.getByRole("textbox", { name: "Invite link" })).toHaveValue(/\/join\//);

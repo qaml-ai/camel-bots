@@ -2851,7 +2851,9 @@
   "Nobody has asked for a change yet.": "Nobody has asked for a change yet.",
   "Work on {name} with {owner}": "Work on {name} with {owner}",
   "its owner": "its owner",
-  "You'll be able to change it, test it, publish it and add it to servers from your own camel-builder chat. Its owner sees who asked for each change, not your messages.": "You'll be able to change it, test it, publish it and add it to servers from your own camel-builder chat. Its owner sees who asked for each change, not your messages.",
   "Open the bot": "Open the bot",
-  "{value1}'s manager is on it…": "{value1}'s manager is on it…"
+  "{value1}'s manager is on it…": "{value1}'s manager is on it…",
+  "You'll be able to change it, test it, publish it and add it to servers from your own camel-builder chat.": "You'll be able to change it, test it, publish it and add it to servers from your own camel-builder chat.",
+  "Everyone working on this bot shares one manager agent, so what you ask can show up in its notes and answers to others.": "Everyone working on this bot shares one manager agent, so what you ask can show up in its notes and answers to others.",
+  "People you share this bot with can change its code, and their code can use the bot's secrets and its data. Only share it with people you trust.": "People you share this bot with can change its code, and their code can use the bot's secrets and its data. Only share it with people you trust."
 }

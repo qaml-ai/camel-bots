@@ -2851,7 +2851,9 @@
   "Nobody has asked for a change yet.": "まだ誰も変更を依頼していません。",
   "Work on {name} with {owner}": "{owner} さんと {name} に取り組む",
   "its owner": "オーナー",
-  "You'll be able to change it, test it, publish it and add it to servers from your own camel-builder chat. Its owner sees who asked for each change, not your messages.": "自分の camel-builder チャットから変更、テスト、公開、サーバーへの追加ができます。オーナーに見えるのは誰がどの変更を依頼したかだけで、あなたのメッセージは見えません。",
   "Open the bot": "ボットを開く",
-  "{value1}'s manager is on it…": "{value1} のマネージャーが対応中…"
+  "{value1}'s manager is on it…": "{value1} のマネージャーが対応中…",
+  "You'll be able to change it, test it, publish it and add it to servers from your own camel-builder chat.": "自分の camel-builder チャットから変更、テスト、公開、サーバーへの追加ができます。",
+  "Everyone working on this bot shares one manager agent, so what you ask can show up in its notes and answers to others.": "このボットに取り組む全員が 1 つのマネージャーエージェントを共有するため、あなたの依頼内容がそのメモやほかの人への回答に表示されることがあります。",
+  "People you share this bot with can change its code, and their code can use the bot's secrets and its data. Only share it with people you trust.": "このボットを共有した相手はコードを変更でき、そのコードはボットのシークレットやデータを使えます。信頼できる人とだけ共有してください。"
 }

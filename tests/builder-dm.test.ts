@@ -1297,8 +1297,8 @@ test("a turn that sends a shared bot's manager agent a brief follows it on: a st
   const manager = (await (await fetch(`${camelRun.url}/v1/agents`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json", "idempotency-key": "bot-manager-counter" }, body: "{}" })).json()).id as string;
   camelRun.agent(manager)!.requests.set("mb_dm1", { id: "mb_dm1", state: "running" });
   // Delivered here by hand (the answer's run below): the brief's own follow has nothing to do.
-  await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, builder_request, request, notice, task, state)
-    values ('mb_dm1', 'b00000000000000c5', $1, $2, $3, $4, 'mb_dm1', 'mb_dm1_answer', 'Count twice', 'delivered')`, [manager, USERS.ed.id, agent.id, prompt.requestId]);
+  await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, builder_request, request, notice, task, prompt, state)
+    values ('mb_dm1', 'b00000000000000c5', $1, $2, $3, $4, 'mb_dm1', 'mb_dm1_answer', 'Count twice', 'Count twice', 'delivered')`, [manager, USERS.ed.id, agent.id, prompt.requestId]);
   camelRun.tool(agent.id, prompt.requestId, "work_on_bot", { bot: "counter", task: "Count twice" });
   await until(() => posts("ed").some(post => post.body.content === "🧑‍🔧 Sent to **@counter**'s manager…"), 8000);
   const line = posts("ed").find(post => post.body.content === "🧑‍🔧 Sent to **@counter**'s manager…")!;

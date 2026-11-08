@@ -56,6 +56,7 @@ import { recordCreateRun } from "../discord/bio-test.ts";
 import { PRIVACY_URL, TERMS_CHANGES, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
 import { versionName } from "../shared/version-label.ts";
 import { creditsPageUrl } from "./credit-ledger.ts";
+import { workedBy } from "../api/sharing.ts";
 
 export const BUILDER_DM_LIMITS = Object.freeze({
   /** How long a node holds a turn it follows before another may take it. */
@@ -1620,7 +1621,7 @@ export class BuilderDm {
   private async followWorker(turn: TurnRow, worker: { agent: string; request: string; bot: string | null; notice?: string }) {
     const { db, node } = this.options;
     const { rows: [found] } = worker.bot === null ? { rows: [] } : await db.query(`
-      select d.name from app_bots b join discord_bots d using (bot) where b.owner = $1 and (b.bot = $2 or d.name = lower($3)) limit 1`, [turn.owner, worker.bot, worker.bot.replace(/^@/, "")]);
+      select d.name from app_bots b join discord_bots d using (bot) where ${workedBy("b", "$1")} and (b.bot = $2 or d.name = lower($3)) limit 1`, [turn.owner, worker.bot, worker.bot.replace(/^@/, "")]);
     const bot = (found?.name as string | undefined) ?? worker.bot?.replace(/^@/, "") ?? "a bot";
     const id = `dmw_${createHash("sha256").update(worker.request).digest("hex").slice(0, 24)}`;
     const follow: WorkerFollow = { agent: worker.agent, request: worker.request, bot, message: null, ...(worker.notice ? { manager: true as const } : {}) };
@@ -1639,7 +1640,7 @@ export class BuilderDm {
    * worker is: its status line, then camel-builder's run with its answer (the brief's notice) streams in turn.
    */
   private async followBriefs(turn: TurnRow) {
-    for (const brief of await this.options.builder.managers.sentBy([turn.request])) {
+    for (const brief of await this.options.builder.managers.sentBy([turn.request], turn.agent)) {
       const { rows: [bot] } = await this.options.db.query<{ name: string }>("select name from discord_bots where bot = $1", [brief.bot]);
       await this.followWorker(turn, { agent: brief.agent, request: brief.request, bot: bot?.name ?? brief.bot, notice: brief.notice });
     }

@@ -643,7 +643,7 @@ export class Builder {
     });
     this.managers = new BotManagers({
       db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
-      tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args),
+      tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), draft: bot => this.drafts.volume(bot),
       ...(config.model ? { model: config.model } : {}), ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.templates === false ? { templates: false } : {}),
     });
@@ -971,8 +971,9 @@ export class Builder {
     await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`,
       { bucket: BUILDER_BUCKET, spendLimit: null, ...language ? { language } : hadLanguage ? { language: null } : {} }, INPUTS_CALL_MS, "set the agent's credit bucket and language");
     await this.forOwner(owner, async sql => {
+      // Only a bot they still work on (a shared bot's collaborator removed since gets nothing back at /bot).
       const { rows: [open] } = await sql.query(`select b.draft_volume, exists (select 1 from bot_shares s where s.bot = b.bot) as shared
-        from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1`, [owner]);
+        from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and ${workedBy("b", "$1")}`, [owner]);
       // A shared bot's draft is its manager agent's to write (src/api/bot-managers.ts): read-only here.
       if (open?.draft_volume) await mountDraft(this.lockedMounts, session.id, { id: open.draft_volume }, { replace: false, ...(open.shared ? { mode: "ro" as const } : {}) });
       await sql.query(`
@@ -2010,14 +2011,48 @@ export class Builder {
    * camel-builders close it, and its owner's camel-builder writes it again.
    */
   private async unsharedNow(bot: string, owner: string, removed: readonly string[]) {
-    await this.managers.stop(bot);
-    for (const person of removed) await this.remountOpen(person, bot, "off");
-    await this.remountOpen(owner, bot, "rw");
+    await this.untilDone(`unshare:${bot}`, [
+      () => this.managers.stop(bot),
+      ...removed.map(person => () => this.remountOpen(person, bot, "off")),
+      () => this.remountOpen(owner, bot, "rw"),
+    ]);
   }
 
-  /** Someone no longer works on the bot (removed, they left, or it was deleted): their camel-builder closes it. */
+  /**
+   * Someone no longer works on the bot (removed, they left, or it was deleted): their briefs stop (the one its manager
+   * agent runs for them too), and their camel-builder closes it.
+   */
   private async leftBot(bot: string, person: string) {
-    await this.remountOpen(person, bot, "off");
+    await this.untilDone(`left:${bot}:${person}`, [() => this.managers.removed(bot, person), () => this.remountOpen(person, bot, "off")]);
+  }
+
+  /**
+   * Every one of `steps`, each run whatever another did: those that fail are tried again, after 1 s, 2 s, 4 s… (a minute
+   * apart at most, for an hour), until all are done. The first round is waited for; the rest go on in the background.
+   * What each failure was is logged.
+   */
+  private async untilDone(what: string, steps: ReadonlyArray<() => Promise<unknown>>, retries = { delayMs: 1_000, maxDelayMs: 60_000, forMs: 3_600_000 }) {
+    const round = async (left: ReadonlyArray<() => Promise<unknown>>) => {
+      const failed: Array<() => Promise<unknown>> = [];
+      for (const step of left) {
+        try { await step(); }
+        catch (error) {
+          failed.push(step);
+          console.error(JSON.stringify({ type: "sharing_step_failed", what, error: (error as Error).message.slice(0, 300) }));
+        }
+      }
+      return failed;
+    };
+    let left = await round(steps);
+    if (!left.length) return;
+    const until = Date.now() + retries.forMs;
+    void (async () => {
+      for (let delay = retries.delayMs; left.length && Date.now() < until; delay = Math.min(delay * 2, retries.maxDelayMs)) {
+        await new Promise(resolve => setTimeout(resolve, delay).unref());
+        left = await round(left);
+      }
+      if (left.length) console.error(JSON.stringify({ type: "sharing_steps_given_up", what, left: left.length }));
+    })();
   }
 
   /** The tools, as a fetch handler for /builder/mcp, checking each call's identity token. */
@@ -2136,6 +2171,20 @@ export class Builder {
     const access = await botAccess(this.config.db, person, bot.id);
     if (!access) throw new Error(`The person no longer works on ${bot.name} (list_bots lists their bots)`);
     return access;
+  }
+
+  /**
+   * What changes a Discord app without asking the person first, refused in a run that answers a manager agent's answer
+   * (a `<bot-manager>` notice, src/api/bot-managers.ts, or the run resuming it): its words are the manager agent's, so
+   * nothing there is the person asking. They ask in a message of their own, a run that isn't one.
+   */
+  private async notFromManager(identity: RuntimeIdentity | undefined, what: string) {
+    const request = identity?.requestId;
+    if (!request || !identity?.agent) return;
+    const { rows } = await this.config.db.query<{ notice: string }>("select notice from manager_briefs where builder_agent = $1 and created_at > now() - interval '3 days'", [identity.agent]);
+    if (rows.some(row => row.notice === request || resumeId(row.notice) === request)) {
+      throw new Error(`This turn answers a manager agent's answer, not the person, so you can't ${what} in it. Tell them what you'd do, and do it once they ask in their own message.`);
+    }
   }
 
   /** What only a shared bot's owner may do: refused for a collaborator, with who can. */
@@ -2323,12 +2372,12 @@ export class Builder {
   private async briefManager(caller: { owner: string; agent: string }, found: { id: string; name: string }, access: BotAccess, task: string, context: ToolContext) {
     const key = context.idempotencyKey === context.callId ? null : `${caller.agent}:${context.idempotencyKey}`;
     const request = context.identity?.requestId ?? null;
-    const [draft, words, { rows: [user] }] = await Promise.all([
-      this.drafts.volume(found.id), this.wordsOf(caller.agent, request),
+    const [words, { rows: [user] }] = await Promise.all([
+      this.wordsOf(caller.agent, request),
       this.config.db.query<{ name: string | null }>("select name from users where id = $1", [caller.owner]),
     ]);
     const { brief, queuedBehind } = await this.managers.send({
-      bot: found, owner: access.owner, draft, person: { id: caller.owner, name: user?.name ?? caller.owner },
+      bot: found, owner: access.owner, person: { id: caller.owner, name: user?.name ?? caller.owner },
       builderAgent: caller.agent, builderRequest: request, task, words, callKey: key,
     });
     return { bot: found, sentTo: "manager", agentId: brief.agent, brief: brief.id, ...(queuedBehind ? { queuedBehind } : {}), next: sharedSent(found.name, queuedBehind) };
@@ -2943,6 +2992,8 @@ export class Builder {
         execute: async (args, context) => {
           const opened = await this.openBot(context.identity, args.bot);
           if ("heal" in opened && opened.heal) throw new Error("A self-healing attempt changes no bot's draft");
+          // A shared bot's draft is its manager agent's alone to write.
+          if (!("brief" in opened && opened.brief) && await this.isShared(opened.bot.id)) throw new Error(sharedSave(opened.bot.name));
           return this.useTemplate(opened.bot, args.templates);
         },
       }),
@@ -3371,6 +3422,7 @@ export class Builder {
           }
           if (app && args.name !== undefined) {
             await this.ownerOnly(owner, found, "rename its Discord app");
+            await this.notFromManager(context.identity, "rename its Discord app");
             await bots.updateApp(owner, app, { name: args.name });
           }
           if (Object.values(patch).some(value => value !== undefined)) {
@@ -3606,6 +3658,7 @@ export class Builder {
         input: schema.Object({ bot, app: schema.Union([schema.String(), schema.Null()], { description: "An app's id (list_apps), or null for the camel app" }) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
+          await this.notFromManager(context.identity, "move it to another Discord app");
           const { appId } = parsed(S.SetBotApp, { appId: args.app });
           const found = await this.botFor(owner, args.bot);
           await this.ownerOnly(owner, found, "change its Discord app");
@@ -3650,6 +3703,7 @@ export class Builder {
         input: schema.Object({ bot: schema.Optional(bot), app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
+          await this.notFromManager(context.identity, "switch on Message Content");
           const target = await this.appFor(owner, args, name => `${name} runs on Camel's app, which has Message Content already: nothing to switch on`);
           const app = await this.appsOn().enableMessageContent(owner, target.app.applicationId);
           return { ...(target.bot ? { bot: target.bot } : {}), app: this.appBrief(app) };
@@ -3682,6 +3736,7 @@ export class Builder {
         }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
+          await this.notFromManager(context.identity, "change its Discord app's profile");
           if ([args.description, args.activity, args.status, args.activityType, args.url].every(value => value === undefined)) throw new Error("Nothing to change: pass description, activity, status, activityType or url");
           const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on Camel's app: its name, picture, banner and About me in its servers are its look, set with set_bot_profile; its status and activity are camelBot's, shared by every Camel bot`);
           const app = await bots.updateApp(owner, target.app.applicationId, {

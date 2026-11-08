@@ -11,7 +11,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
-import { BUILDER_INSTRUCTIONS, builderInstructions, sharedCollaboratorNote, sharedOpenNote, sharedSave, sharedSent } from "../src/api/builder.ts";
+import { BUILDER_INSTRUCTIONS, builderInstructions, resumeId, sharedCollaboratorNote, sharedOpenNote, sharedSave, sharedSent } from "../src/api/builder.ts";
 import { WORKER_TOOLS, workerKey } from "../src/api/bot-workers.ts";
 import { managerBrief, managerInstructions, managerDefinitionKey, managerKey, personWords } from "../src/api/bot-managers.ts";
 import { readManagerAnswer } from "../src/shared/manager-answer.ts";
@@ -213,6 +213,7 @@ test("invite links: joining, joining again, a second person, a new link, revoked
 });
 
 let anaBrief = "";
+let laterBrief = "";
 let boBrief = "";
 test("briefs from the owner and from a collaborator go to the bot's one manager agent, as each person, with their own words", async () => {
   const anaRun = runOf("ana", "<preview-news>\nThey ran /mochi roll in the test channel.\n</preview-news>\n\nmake /roll take any number of sides");
@@ -243,16 +244,14 @@ test("briefs from the owner and from a collaborator go to the bot's one manager 
   assert.equal(queued.error, false, queued.value);
   boBrief = queued.value.brief;
   assert.deepEqual([queued.value.queuedBehind, queued.value.next], [1, sharedSent("mochi", 1)]);
-  const second = manager.prompts.at(-1) as any;
-  assert.notEqual(second.requestId, first.requestId);
-  assert.deepEqual([second.from, second.bucket], [{ id: USERS.bo.id, name: "Bo" }, "builder"]);
-  assert.match(second.text, /From Bo \(Discord user 300000000000000022, a collaborator on it\)/);
-  assert.match(second.text, /Their words:\ncan it also say hi when someone joins\?\n\ncamel-builder's brief:\nGreet new members in #welcome\.$/);
+  // Held here until Ana's ends: camelRun only ever has the one brief under way, so each is checked as it starts.
+  assert.equal(manager.prompts.length, 1);
   // A follow-up of Ana's while both wait: behind both.
   const later = await call("work_on_bot", { bot: "mochi", task: "Also make the reply an embed." }, builders.ana, { run: runOf("ana", "and make it an embed") });
   assert.equal(later.value.queuedBehind, 2);
   const rows = (await db.query("select person, state, status from manager_briefs where bot = $1 order by created_at", [mochi])).rows;
-  assert.deepEqual(rows.map(row => [row.person, row.state, row.status]), [[USERS.ana.id, "sent", "queued"], [USERS.bo.id, "sent", "queued"], [USERS.ana.id, "sent", "queued"]]);
+  assert.deepEqual(rows.map(row => [row.person, row.state, row.status]), [[USERS.ana.id, "sent", "queued"], [USERS.bo.id, "pending", "queued"], [USERS.ana.id, "pending", "queued"]]);
+  laterBrief = later.value.brief;
   // One manager agent for the bot, whoever asked; Bo's camel-builder can't write the draft either.
   assert.equal((await db.query("select count(*)::int as n from bot_managers where bot = $1", [mochi])).rows[0].n, 1);
   await call("open_bot", { bot: "mochi" }, builders.bo);
@@ -261,8 +260,6 @@ test("briefs from the owner and from a collaborator go to the bot's one manager 
   assert.equal((await call("open_bot", { bot: "mochi" }, builders.bo)).value.shared, `${sharedOpenNote("mochi")} ${sharedCollaboratorNote("Ana")}`);
   // While its manager agent works, nobody checks or previews it themselves.
   assert.match((await call("check", { bot: "mochi" }, builders.bo)).value, /manager agent is working on a brief/);
-  // The third brief: let go here, as if stopped.
-  endBrief(manager.id, later.value.brief, null);
 });
 
 test("each answer goes back to whoever asked, with their own questions; the activity list says who and how, never their words", async () => {
@@ -270,8 +267,19 @@ test("each answer goes back to whoever asked, with their own questions; the acti
   await db.query("update app_bots set saved_hash = 'saved-by-the-manager' where bot = $1", [mochi]);
   endBrief(managerAgent, anaBrief, { summary: "Added a sides option to /roll.", checks: "passed", saved: true, questions: [], objective: "A dice bot for the guild" }, 0.12);
   await until(async () => (await briefOf(anaBrief)).state === "delivered", "Ana's answer delivered");
+  // Then Bo's goes to the manager agent: a turn of its own, from Bo, with his words.
+  const manager = camelRun.agent(managerAgent)!;
+  await until(() => manager.prompts.length === 2, "Bo's brief given");
+  const second = manager.prompts[1] as any;
+  assert.deepEqual([second.requestId, second.from, second.bucket], [boBrief, { id: USERS.bo.id, name: "Bo" }, "builder"]);
+  assert.match(second.text, /From Bo \(Discord user 300000000000000022, a collaborator on it\)/);
+  assert.match(second.text, /Their words:\ncan it also say hi when someone joins\?\n\ncamel-builder's brief:\nGreet new members in #welcome\.$/);
   endBrief(managerAgent, boBrief, { summary: "Ready to greet new members.", checks: "passed", saved: false, questions: ["Which channel is #welcome?"], objective: "A dice bot that greets" }, 0.05);
   await until(async () => (await briefOf(boBrief)).state === "delivered", "Bo's answer delivered");
+  // Ana's third: given, and let go as if stopped.
+  await until(() => manager.prompts.length === 3, "Ana's third brief given");
+  endBrief(managerAgent, laterBrief, null);
+  await until(async () => (await briefOf(laterBrief)).state === "delivered", "the third answer");
   const toAna = answersTo("ana").find(prompt => prompt.requestId === `${anaBrief}_answer`)!;
   const toBo = answersTo("bo").find(prompt => prompt.requestId === `${boBrief}_answer`)!;
   assert.equal(answersTo("ana").filter(prompt => readManagerAnswer(prompt.text)?.summary === "Added a sides option to /roll.").length, 1);
@@ -309,8 +317,17 @@ test("the manager agent's tools: its bot's draft only, in a brief's run, as the 
   const { rows: [run_] } = await db.query("select owner from preview_runs where seq = $1", [previewed.value.run]);
   assert.equal(run_.owner, USERS.bo.id);
   assert.deepEqual((await briefOf(brief)).preview_runs, [previewed.value.run]);
-  // Its owner removes Bo mid-brief: the manager agent's next call in Bo's brief stops, and Bo's camel-builder loses the bot.
+  // Another of Bo's waits behind it. Its owner removes Bo mid-brief: the run under way is stopped (camelRun's own file
+  // tools would go on editing the draft), the waiting one never reaches the manager agent, its next call in Bo's
+  // brief is refused, and Bo's camel-builder loses the bot.
+  const waiting = (await call("work_on_bot", { bot: "mochi", task: "Then add /flip." }, builders.bo, { run: runOf("bo", "and a coin flip") })).value.brief as string;
+  assert.equal((await briefOf(waiting)).state, "pending");
+  const prompts = camelRun.agent(managerAgent)!.prompts.length;
+  const aborts = camelRun.agent(managerAgent)!.aborts ?? 0;
   assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/collaborators/${USERS.bo.id}`)).status, 204);
+  assert.equal(camelRun.agent(managerAgent)!.aborts, aborts + 1);
+  await until(async () => (await briefOf(waiting)).state === "delivered", "the waiting brief stopped");
+  assert.deepEqual([(await briefOf(waiting)).status, camelRun.agent(managerAgent)!.prompts.length], ["stopped", prompts]);
   assert.match((await call("check", { bot: "mochi" }, manager, { run: brief })).value, /no longer works on this bot/);
   assert.match((await call("open_bot", { bot: "mochi" }, builders.bo)).value, /No bot/);
   assert.match((await call("work_on_bot", { bot: mochi, task: "One more thing" }, builders.bo)).value, /No bot/);
@@ -409,6 +426,38 @@ test("a collaborator picks the test channel's server and gets the bot's hello; a
   await until(async () => (await briefOf(open.id)).state === "delivered", "the /coin answer");
   const after = await api("bo", "POST", `/api/bots/${mochi}/versions/1/rollback`);
   assert.notEqual(after.body?.error?.code, "manager_busy", JSON.stringify(after.body));
+});
+
+test("review fixes: use_template refused, a manager's answer can't move apps, /bot never comes back to someone removed, unsharing retries and stops waiting briefs", async () => {
+  // A shared bot's draft is its manager agent's to write: use_template too.
+  await call("open_bot", { bot: "mochi" }, builders.bo);
+  assert.equal((await call("use_template", { bot: "mochi", templates: ["tickets"] }, builders.bo)).value, `Error: ${sharedSave("mochi")}`);
+  // A run answering a manager agent's answer (its notice, or the run resuming it) can't change a Discord app unasked.
+  for (const run of [`${anaBrief}_answer`, resumeId(`${anaBrief}_answer`)]) {
+    assert.match((await call("switch_app", { bot: "solo", app: null }, builders.ana, { run })).value, /answers a manager agent's answer, not the person/, run);
+    assert.match((await call("enable_message_content", { bot: "solo" }, builders.ana, { run })).value, /answers a manager agent's answer/, run);
+  }
+  assert.doesNotMatch((await call("enable_message_content", { bot: "solo" }, builders.ana, { run: runOf("ana", "turn on message content") })).value, /answers a manager agent's answer/);
+  // Someone removed whose camel-builder still names the bot open: set up again, it doesn't get the draft back at /bot.
+  const dee = camelRun.agent(builders.dee.agent)!;
+  dee.mounts = dee.mounts.filter(mount => mount.path !== "/bot");
+  await db.query("update builder_agents set open_bot = $2, setup = 'stale' where owner = $1", [USERS.dee.id, mochi]);
+  assert.equal((await api("dee", "POST", "/api/builder/session")).status, 200);
+  assert.equal(mountOf(builders.dee.agent), undefined);
+  // Unsharing with a brief under way and one waiting: the one under way stops, the waiting one never starts; and a
+  // step that fails (Bo's /bot, once) is tried again until it's done.
+  const running = (await call("work_on_bot", { bot: "mochi", task: "Add /dice-stats." }, builders.ana, { run: runOf("ana", "add stats") })).value.brief as string;
+  const pending = (await call("work_on_bot", { bot: "mochi", task: "Add /dice-reset." }, builders.bo, { run: runOf("bo", "add a reset") })).value.brief as string;
+  assert.deepEqual([(await briefOf(running)).state, (await briefOf(pending)).state], ["sent", "pending"]);
+  camelRun.fail("PUT", new RegExp(`/v1/agents/${builders.bo.agent}/mounts$`), 500);
+  assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/sharing`)).status, 200);
+  await until(() => mountOf(builders.bo.agent) === undefined, "Bo's /bot taken off on a retry");
+  assert.equal(mountOf(managerAgent), undefined);
+  await until(async () => (await briefOf(pending)).state === "delivered", "the waiting brief stopped");
+  assert.equal((await briefOf(pending)).status, "stopped");
+  assert.equal(camelRun.agent(managerAgent)!.prompts.some(prompt => prompt.requestId === pending), false);
+  endBrief(managerAgent, running, null);
+  await until(async () => (await briefOf(running)).state === "delivered", "the stopped brief's answer");
 });
 
 test("deleting a shared bot deletes its manager agent and closes it in everyone's camel-builder", async () => {

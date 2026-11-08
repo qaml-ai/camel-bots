@@ -56,11 +56,13 @@ export function SharingRow({ bot }: { bot: Bot }) {
       {!shared ? (
         <>
           <p className="text-sm text-muted-foreground"><T source={"Share this bot to work on it with other people. Each person keeps their own camel-builder chat, and the bot's manager agent writes its code."} /></p>
+          <p className="text-sm text-warning"><T source={"People you share this bot with can change its code, and their code can use the bot's secrets and its data. Only share it with people you trust."} /></p>
           <div><Button variant="blurple" className={small} disabled={share.isPending} onClick={() => share.mutate(true)}><T source={"Share this bot"} /></Button></div>
         </>
       ) : owner ? (
         <>
           <p className="text-sm text-muted-foreground"><T source={"People with the invite link can join. They can change the bot, test it, publish it and add it to servers. Only you can delete it, stop sharing it, or change its Discord app, token or secrets."} /></p>
+          <p className="text-sm text-warning"><T source={"People you share this bot with can change its code, and their code can use the bot's secrets and its data. Only share it with people you trust."} /></p>
           {link ? (
             <div className="grid gap-1.5">
               <Input readOnly value={link} className="font-mono text-xs" aria-label={t("Invite link")} onFocus={(event) => event.target.select()} />

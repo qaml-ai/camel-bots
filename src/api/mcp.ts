@@ -402,7 +402,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
         if (deadline - Date.now() < 1000) return { requestId, status: "working", ...(replies.length ? { reply: replies.join("\n\n") } : {}), next: "camel-builder is still working: call get_builder_reply with this requestId." };
         continue;
       }
-      for (const brief of await builder.managers.sentBy([current])) if (!seen.has(brief.id)) { seen.add(brief.id); briefs.push(brief); }
+      for (const brief of await builder.managers.sentBy([current], agent)) if (!seen.has(brief.id)) { seen.add(brief.id); briefs.push(brief); }
       if (record.status === "input_required") {
         const all = (await builder.pendingInputs(agent)).filter(input => input.requestId === current);
         // An approval about a bot the person doesn't have is declined, not relayed: camel-builder looks again.

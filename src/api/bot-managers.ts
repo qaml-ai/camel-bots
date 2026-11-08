@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { Agents, DefinitionInput, VolumeHandle } from "@camelai/run";
-import type { Db } from "../db.ts";
+import type { Agents, DefinitionInput } from "@camelai/run";
+import { transaction, type Db, type Sql } from "../db.ts";
 import { BUILDER_BUCKET } from "../app/credits.ts";
 import { DATA_POLICY, type RequestRecord } from "../app/camelrun.ts";
 import { LEAD_BLOCK } from "../shared/lead-block.ts";
@@ -128,6 +128,8 @@ export interface ManagersConfig {
   model?: string;
   thinking?: NonNullable<DefinitionInput["thinkingLevel"]>;
   templates?: boolean;
+  /** A bot's draft volume (made when it has none), for the manager agent's /bot. */
+  draft: (bot: string) => Promise<{ id: string }>;
   /** How long a follow waits on a brief in this process before the sweep takes over. */
   followMs?: number;
 }
@@ -179,26 +181,25 @@ export class BotManagers {
   }
 
   /**
-   * The bot's manager agent, made (or brought up to date) with its draft at /bot (read-write), subject the bot's owner
-   * (who pays for its runs), context `{ builder: "manager", bot }` (out of the model's reach; the tools go by it), and
-   * recorded.
+   * The bot's manager agent, made (or brought up to date) with its subject the bot's owner (who pays for its runs) and
+   * its context `{ builder: "manager", bot }` (out of the model's reach; the tools go by it), and recorded. Its draft is
+   * mounted only as it is given a brief (dispatch), under the bot's lock.
    */
-  async ensure(owner: string, bot: string, draft: VolumeHandle | { id: string }): Promise<string> {
+  async ensure(owner: string, bot: string): Promise<string> {
     const { session } = await this.config.agents.runtime.upsertAgent(managerKey(this.config.publicUrl, bot), {
       definition: await this.definitionId(), subject: owner, context: { builder: "manager", bot }, name: "bot-manager", bucket: BUILDER_BUCKET,
     });
-    await mountDraft(this.config.agents.runtime, session.id, { id: draft.id });
     await this.config.db.query("insert into bot_managers (bot, agent) values ($1, $2) on conflict (bot) do update set agent = excluded.agent", [bot, session.id]);
     return session.id;
   }
 
   /**
-   * Send a brief to the bot's manager agent: recorded (manager_briefs), then prompted as the person, with the answer's
-   * shape; camelRun queues it behind the brief under way. The same call again (`callKey`) is the same brief. Its follow
-   * starts here. The caller has checked the person may work on the bot.
+   * Send a brief to the bot's manager agent: recorded (manager_briefs, pending), then given to it by `dispatch` when
+   * it has no other brief (at once, if it has none). The same call again (`callKey`) is the same brief. Its follow
+   * starts here. The caller has checked the person may work on the bot; dispatch checks again as it gives it.
    */
   async send(input: {
-    bot: { id: string; name: string }; owner: string; draft: { id: string }; person: { id: string; name: string };
+    bot: { id: string; name: string }; owner: string; person: { id: string; name: string };
     builderAgent: string; builderRequest: string | null; task: string; words: string | null; callKey: string | null;
   }): Promise<{ brief: Brief; queuedBehind: number; again: boolean }> {
     const { db } = this.config;
@@ -206,31 +207,80 @@ export class BotManagers {
       const { rows: [known] } = await db.query("select * from manager_briefs where call_key = $1", [input.callKey]);
       if (known) return { brief: rowBrief(known), queuedBehind: 0, again: true };
     }
-    const agent = await this.ensure(input.owner, input.bot.id, input.draft);
+    const agent = await this.ensure(input.owner, input.bot.id);
     const id = `mb_${input.callKey ? createHash("sha256").update(input.callKey).digest("hex").slice(0, 32) : randomBytes(16).toString("hex")}`;
-    const { rows: [ahead] } = await db.query("select count(*)::int as n from manager_briefs where agent = $1 and state = 'sent'", [agent]);
+    const { rows: [ahead] } = await db.query("select count(*)::int as n from manager_briefs where bot = $1 and state in ('pending', 'sent')", [input.bot.id]);
+    const prompt = managerBrief({ bot: input.bot.name, person: input.person, owner: input.person.id === input.owner, words: input.words, task: input.task });
     const { rows: [row] } = await db.query(`
-      insert into manager_briefs (id, bot, agent, person, builder_agent, builder_request, call_key, request, notice, task, words)
-      values ($1, $2, $3, $4, $5, $6, $7, $1, $1 || '_answer', $8, $9)
+      insert into manager_briefs (id, bot, agent, person, builder_agent, builder_request, call_key, request, notice, task, words, prompt)
+      values ($1, $2, $3, $4, $5, $6, $7, $1, $1 || '_answer', $8, $9, $10)
       on conflict (id) do update set id = excluded.id returning *`,
-      [id, input.bot.id, agent, input.person.id, input.builderAgent, input.builderRequest, input.callKey, input.task, input.words]);
+      [id, input.bot.id, agent, input.person.id, input.builderAgent, input.builderRequest, input.callKey, input.task, input.words, prompt]);
     const brief = rowBrief(row);
-    const text = managerBrief({ bot: input.bot.name, person: input.person, owner: input.person.id === input.owner, words: input.words, task: input.task });
-    try {
-      await this.config.call("POST", `/v1/agents/${encodeURIComponent(agent)}/prompt`, {
-        text, requestId: brief.request, from: { id: input.person.id, name: input.person.name }, bucket: BUILDER_BUCKET, output: { schema: MANAGER_OUTPUT }, metadata: { brief: brief.id },
-      }, CALL_MS, "send the brief to the bot's manager agent");
-    } catch (error) {
-      // A lost answer may still be a brief camelRun took: the follow reads its run. A refusal (a 4xx) ends it here.
-      const status = (error as { status?: number }).status;
-      if (status && status >= 400 && status < 500) {
-        await db.query("update manager_briefs set status = 'failed', state = 'delivered', error = $2, ended_at = now(), delivered_at = now() where id = $1", [brief.id, (error as Error).message.slice(0, 500)]);
-        throw error;
-      }
-    }
-    console.log(JSON.stringify({ type: "manager_brief_sent", brief: brief.id, bot: input.bot.id, agent, person: input.person.id, queuedBehind: ahead.n }));
+    console.log(JSON.stringify({ type: "manager_brief_queued", brief: brief.id, bot: input.bot.id, agent, person: input.person.id, queuedBehind: ahead.n }));
+    await this.dispatch(input.bot.id).catch(error => console.error(JSON.stringify({ type: "manager_dispatch_failed", bot: input.bot.id, error: (error as Error).message })));
     this.follow(brief.id);
     return { brief, queuedBehind: ahead.n, again: false };
+  }
+
+  /**
+   * `work` holding the bot's lock (a transaction's advisory lock): what gives the manager agent a brief, and what stops
+   * it (unsharing, removing someone), never interleave, so it never holds the draft or runs a brief it shouldn't.
+   */
+  private locked<T>(bot: string, work: (sql: Sql) => Promise<T>): Promise<T> {
+    return transaction(this.config.db, async sql => {
+      await sql.query("select pg_advisory_xact_lock(hashtext('bot-manager:' || coalesce(current_schema(), '')), hashtext($1))", [bot]);
+      return work(sql);
+    });
+  }
+
+  /**
+   * Give the bot's manager agent its next brief, when it has none under way: under the bot's lock, the oldest pending
+   * one, checked as it goes (the bot still shared, its person still working on it: else it ends as stopped, and the
+   * next is looked at), with the draft mounted at its /bot. One brief a bot at a time (manager_briefs_one_sent): so
+   * camelRun never holds a queued brief camel-bots can't take back, and each starts only once checked.
+   */
+  async dispatch(bot: string): Promise<void> {
+    for (let turns = 0; turns < 50; turns++) {
+      const draft = await this.config.draft(bot).catch(() => null);
+      const outcome = await this.locked(bot, async sql => {
+        if ((await sql.query("select 1 from manager_briefs where bot = $1 and state = 'sent'", [bot])).rowCount) return "busy" as const;
+        const { rows: [next] } = await sql.query("select * from manager_briefs where bot = $1 and state = 'pending' order by created_at, id limit 1", [bot]);
+        if (!next) return "idle" as const;
+        const { rows: [shared] } = await sql.query("select 1 from bot_shares where bot = $1", [bot]);
+        const access = shared ? await botAccess(sql, next.person, bot) : null;
+        const stop = async (note: string) => {
+          await sql.query("update manager_briefs set state = 'ended', status = 'stopped', output = $2, ended_at = now() where id = $1 and state = 'pending'", [next.id, JSON.stringify({ status: "stopped", note })]);
+          return { ended: next.id as string };
+        };
+        if (!shared) return stop("The bot was unshared before its manager agent got to this.");
+        if (!access) return stop("They no longer work on this bot.");
+        if (!draft) return "busy" as const;
+        await mountDraft(this.config.agents.runtime, next.agent, draft);
+        try {
+          await this.config.call("POST", `/v1/agents/${encodeURIComponent(next.agent)}/prompt`, {
+            text: next.prompt, requestId: next.request, from: { id: next.person, name: await this.nameOf(sql, next.person) }, bucket: BUILDER_BUCKET, output: { schema: MANAGER_OUTPUT }, metadata: { brief: next.id },
+          }, CALL_MS, "send the brief to the bot's manager agent");
+        } catch (error) {
+          // A refusal (a 4xx) ends it; a lost answer may still be a brief camelRun took: the follow reads its run.
+          const status = (error as { status?: number }).status;
+          if (status && status >= 400 && status < 500) {
+            await sql.query("update manager_briefs set status = 'failed', state = 'ended', error = $2, output = $3, ended_at = now() where id = $1", [next.id, (error as Error).message.slice(0, 500), JSON.stringify({ status: "failed", error: (error as Error).message.slice(0, 500) })]);
+            return { ended: next.id as string };
+          }
+        }
+        await sql.query("update manager_briefs set state = 'sent' where id = $1 and state = 'pending'", [next.id]);
+        console.log(JSON.stringify({ type: "manager_brief_sent", brief: next.id, bot, agent: next.agent, person: next.person }));
+        return "sent" as const;
+      });
+      if (typeof outcome === "object") { this.follow(outcome.ended); continue; }
+      return;
+    }
+  }
+
+  private async nameOf(sql: Sql, person: string): Promise<string> {
+    const { rows: [row] } = await sql.query<{ name: string | null }>("select name from users where id = $1", [person]);
+    return row?.name ?? person;
   }
 
   /** Follow a brief in this process until its answer is delivered (the sweep picks up one a node lost). */
@@ -257,6 +307,14 @@ export class BotManagers {
     const { db } = this.config;
     const { rows: [row] } = await db.query("select * from manager_briefs where id = $1", [id]);
     if (!row || row.state === "delivered" || row.state === "undelivered") return true;
+    if (row.state === "pending") {
+      await this.dispatch(row.bot);
+      if ((await db.query("select state from manager_briefs where id = $1", [id])).rows[0]?.state === "pending") {
+        if (waitSeconds) await new Promise(resolve => setTimeout(resolve, 1_000));
+        return false;
+      }
+      return this.step(id, waitSeconds);
+    }
     if (row.state === "sent") {
       let record: RequestRecord | null = null;
       try {
@@ -283,6 +341,8 @@ export class BotManagers {
         if (objective) await db.query("update bot_managers set objective = $2, objective_at = now() where bot = $1", [row.bot, objective]);
         console.log(JSON.stringify({ type: "manager_brief_ended", brief: id, bot: row.bot, person: row.person, status, costUsd }));
       }
+      // Its run over: the next brief goes.
+      await this.dispatch(row.bot).catch(error => console.error(JSON.stringify({ type: "manager_dispatch_failed", bot: row.bot, error: (error as Error).message })));
     }
     return this.deliver(id);
   }
@@ -320,7 +380,7 @@ export class BotManagers {
 
   /** Every open brief this process doesn't follow, looked at once (a node's timer): what a lost node left goes on. */
   async sweep(): Promise<void> {
-    const { rows } = await this.config.db.query("select id from manager_briefs where state in ('sent', 'ended') order by created_at limit 200");
+    const { rows } = await this.config.db.query("select id from manager_briefs where state in ('pending', 'sent', 'ended') order by created_at limit 200");
     for (const { id } of rows) {
       if (this.following.has(id)) continue;
       try { await this.step(id); }
@@ -330,7 +390,7 @@ export class BotManagers {
 
   /** Whether the bot's manager agent works on a brief now (one under way or queued), as the briefs and camelRun say. */
   async busy(bot: string): Promise<boolean> {
-    const { rows: [row] } = await this.config.db.query(`select m.agent, exists (select 1 from manager_briefs t where t.bot = m.bot and t.state = 'sent') as open
+    const { rows: [row] } = await this.config.db.query(`select m.agent, exists (select 1 from manager_briefs t where t.bot = m.bot and t.state in ('pending', 'sent')) as open
       from bot_managers m where m.bot = $1`, [bot]);
     if (!row) return false;
     if (row.open) return true;
@@ -355,10 +415,10 @@ export class BotManagers {
     await this.config.db.query("update manager_briefs set preview_runs = array_append(coalesce(preview_runs, '{}'), $2::int) where id = $1", [brief, run]);
   }
 
-  /** The briefs camel-builder's runs `requests` sent, in order. */
-  async sentBy(requests: readonly string[]): Promise<Brief[]> {
+  /** The briefs camel-builder `builderAgent`'s runs `requests` sent, in order. */
+  async sentBy(requests: readonly string[], builderAgent: string): Promise<Brief[]> {
     if (!requests.length) return [];
-    const { rows } = await this.config.db.query("select * from manager_briefs where builder_request = any($1) order by created_at, id", [requests]);
+    const { rows } = await this.config.db.query("select * from manager_briefs where builder_request = any($1) and builder_agent = $2 order by created_at, id", [requests, builderAgent]);
     return rows.map(rowBrief);
   }
 
@@ -396,14 +456,42 @@ export class BotManagers {
    */
   async stop(bot: string): Promise<void> {
     const agent = await this.agentOf(bot);
-    if (!agent) return;
-    try { await this.config.call("POST", `/v1/agents/${encodeURIComponent(agent)}/abort`, {}, CALL_MS, "stop the manager agent"); }
-    catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
-    const { rows: [draft] } = await this.config.db.query("select draft_volume from app_bots where bot = $1", [bot]);
-    if (draft?.draft_volume) {
-      try { await unmountDraft(this.config.agents.runtime, agent, draft.draft_volume); }
-      catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
-    }
+    const ended = await this.locked(bot, async sql => {
+      const { rows } = await sql.query<{ id: string }>(`update manager_briefs set state = 'ended', status = 'stopped', output = $2, ended_at = now()
+        where bot = $1 and state = 'pending' returning id`, [bot, JSON.stringify({ status: "stopped", note: "The bot was unshared before its manager agent got to this." })]);
+      if (agent) {
+        try { await this.config.call("POST", `/v1/agents/${encodeURIComponent(agent)}/abort`, {}, CALL_MS, "stop the manager agent"); }
+        catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
+        const { rows: [draft] } = await sql.query("select draft_volume from app_bots where bot = $1", [bot]);
+        if (draft?.draft_volume) {
+          try { await unmountDraft(this.config.agents.runtime, agent, draft.draft_volume); }
+          catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
+        }
+      }
+      return rows.map(row => row.id);
+    });
+    for (const id of ended) this.follow(id);
+  }
+
+  /**
+   * Someone no longer works on the bot (removed, or they left): under the bot's lock, their briefs waiting here end as
+   * stopped, and the one the manager agent runs now, if theirs, is stopped (camelRun's file tools would otherwise go on
+   * editing the draft for them). The next brief goes once that run has ended.
+   */
+  async removed(bot: string, person: string): Promise<void> {
+    const agent = await this.agentOf(bot);
+    const ended = await this.locked(bot, async sql => {
+      const { rows } = await sql.query<{ id: string }>(`update manager_briefs set state = 'ended', status = 'stopped', output = $3, ended_at = now()
+        where bot = $1 and person = $2 and state = 'pending' returning id`, [bot, person, JSON.stringify({ status: "stopped", note: "They no longer work on this bot." })]);
+      const { rows: [running] } = await sql.query("select id from manager_briefs where bot = $1 and person = $2 and state = 'sent'", [bot, person]);
+      if (running && agent) {
+        try { await this.config.call("POST", `/v1/agents/${encodeURIComponent(agent)}/abort`, { queued: "keep" }, CALL_MS, "stop the manager agent's brief"); }
+        catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
+        console.log(JSON.stringify({ type: "manager_brief_stopped", brief: running.id, bot, person, why: "removed" }));
+      }
+      return rows.map(row => row.id);
+    });
+    for (const id of ended) this.follow(id);
   }
 
   /** A bot is being deleted: its manager agent goes, in camelRun (its rows go with the bot). */

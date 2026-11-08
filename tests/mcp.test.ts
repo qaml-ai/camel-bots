@@ -219,8 +219,8 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   const diceId = (await db.query("select bot from discord_bots where name = 'dice-roller'")).rows[0].bot;
   const manager = (await (await fetch(`${camelRun.url}/v1/agents`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json", "idempotency-key": "bot-manager-dice-roller" }, body: "{}" })).json()).id as string;
   camelRun.agent(manager)!.requests.set("mb_mcp1", { id: "mb_mcp1", state: "running" });
-  await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, builder_request, request, notice, task)
-    values ('mb_mcp1', $1, $2, $3, $4, $5, 'mb_mcp1', 'mb_mcp1_answer', 'Add /coin')`, [diceId, manager, REVIEWER.user, builderId, briefTurn]);
+  await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, builder_request, request, notice, task, prompt, state)
+    values ('mb_mcp1', $1, $2, $3, $4, $5, 'mb_mcp1', 'mb_mcp1_answer', 'Add /coin', 'Add /coin', 'sent')`, [diceId, manager, REVIEWER.user, builderId, briefTurn]);
   camelRun.end(builderId, briefTurn, { reply: "Its manager is on it." });
   assert.deepEqual((await call("get_builder_reply", { requestId: briefTurn })).structuredContent.builder, { requestId: briefTurn, status: "working", reply: "Its manager is on it.", next: "The bot's manager agent is still on it: call get_builder_reply with this requestId." });
   camelRun.end(manager, "mb_mcp1", { reply: "", output: { summary: "Added /coin", checks: "passed", saved: true, questions: [], objective: "Dice" } });

@@ -2851,7 +2851,9 @@
   "Nobody has asked for a change yet.": "अभी तक किसी ने कोई बदलाव नहीं माँगा है।",
   "Work on {name} with {owner}": "{owner} के साथ {name} पर काम करें",
   "its owner": "इसके मालिक",
-  "You'll be able to change it, test it, publish it and add it to servers from your own camel-builder chat. Its owner sees who asked for each change, not your messages.": "आप अपनी camel-builder चैट से इसे बदल सकेंगे, टेस्ट कर सकेंगे, पब्लिश कर सकेंगे और सर्वर में जोड़ सकेंगे। इसके मालिक देखते हैं कि हर बदलाव किसने माँगा, आपके मैसेज नहीं।",
   "Open the bot": "बॉट खोलें",
-  "{value1}'s manager is on it…": "{value1} का मैनेजर इस पर काम कर रहा है…"
+  "{value1}'s manager is on it…": "{value1} का मैनेजर इस पर काम कर रहा है…",
+  "You'll be able to change it, test it, publish it and add it to servers from your own camel-builder chat.": "आप अपनी camel-builder चैट से इसे बदल सकेंगे, टेस्ट कर सकेंगे, पब्लिश कर सकेंगे और सर्वर में जोड़ सकेंगे।",
+  "Everyone working on this bot shares one manager agent, so what you ask can show up in its notes and answers to others.": "इस बॉट पर काम करने वाले सभी लोग एक ही मैनेजर एजेंट शेयर करते हैं, इसलिए आप जो माँगते हैं वह उसके नोट्स और दूसरों को दिए उसके जवाबों में दिख सकता है।",
+  "People you share this bot with can change its code, and their code can use the bot's secrets and its data. Only share it with people you trust.": "जिन लोगों के साथ आप यह बॉट शेयर करते हैं, वे इसका कोड बदल सकते हैं, और उनका कोड बॉट के सीक्रेट और डेटा का इस्तेमाल कर सकता है। इसे सिर्फ़ भरोसेमंद लोगों के साथ शेयर करें।"
 }
