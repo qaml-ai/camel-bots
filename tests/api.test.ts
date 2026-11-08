@@ -453,6 +453,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // Its handlers are kept with it: routing reads the released version's.
   const handlersOf = async (version: number) => (await db.query("select handlers from bot_versions where bot = $1 and version = $2", [bot.id, version])).rows[0].handlers;
   assert.deepEqual(await handlersOf(1), ["command"]);
+  const v1Pages = (await db.query("select pages from bot_versions where bot = $1 and version = 1", [bot.id])).rows[0].pages;
+  assert.equal(v1Pages[0].id, "index");
+  assert.equal(v1Pages[0].root.c[0].t, "Settings");
   // Its sources are kept in camelRun, as a pinned snapshot of the bot's project (notes included), as they were released.
   const v1Snapshot = (await db.query("select snapshot from bot_versions where bot = $1 and version = 1", [bot.id])).rows[0].snapshot;
   assert.deepEqual([volume.snapshots.get(v1Snapshot)?.pinned, volume.snapshots.get(v1Snapshot)?.labels], [true, { release: "v1" }]);
@@ -826,6 +829,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     version: 3, label: null, createdAt: undefined, released: true, manifest: { commands: ["add"], schedules: [] },
     releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: 1,
   });
+  assert.deepEqual((await db.query("select pages from bot_versions where bot = $1 and version = 3", [bot.id])).rows[0].pages, v1Pages);
   const afterRollback = (await call(ana, "GET", `/api/bots/${bot.id}`)).body;
   assert.deepEqual([afterRollback.releasedVersion, afterRollback.draftChanged], [3, false]);
   const filesOf = async (path: string) => Object.fromEntries(await Promise.all((await call(ana, "GET", path)).body.map(async (file: { path: string }) =>

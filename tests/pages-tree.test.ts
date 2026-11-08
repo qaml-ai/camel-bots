@@ -1,0 +1,238 @@
+// The shared page tree (docs/design/pages.md §1, §3–§4): its version, the resolver that fills values at render time,
+// and the pruning that removes what a viewer's access doesn't allow.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { compilePage, type PageContext } from "../src/shared/pages/compile.ts";
+import {
+  mayAccess, PAGE_MISSING_TEXT, PAGE_TREE_VERSION, prunePage, resolvePath, resolveProp, resolveProps, resolveValue,
+  type PageNode, type PageTree, type PageValue,
+} from "../src/shared/pages/tree.ts";
+
+const LEADERBOARD = `import { Page, Section, Stat, Table, Chart, Button, Settings, Tabs, Tab, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Leaderboard" access="member">
+    <Tabs>
+      <Tab title="This week">
+        <Section columns={2}>
+          <Stat label="Players" value={bot.data("week").players} format="number" />
+          <Stat label="Points" value={bot.data("week").total} format="number" hint={config.weekStart} />
+        </Section>
+        <Table of={bot.data("top", { limit: 25 })} numbered empty="No points yet"
+          columns={[{ key: "user_id", label: "Player", format: "user" }, { key: "points", label: "Points", format: "number", align: "end" }]} />
+        <Chart of={bot.data("week").days} kind="bar" x="day" y="points" label="Points per day" />
+      </Tab>
+      <Tab title="Manage">
+        <Button action={bot.method("resetWeek")} label="Reset this week" tone="danger" confirm="Clear every score in this server?" />
+        <Settings />
+      </Tab>
+    </Tabs>
+  </Page>
+);
+`;
+
+const TICKETS = `import { Page, Section, Stat, Button, Form, Field, Settings, bot } from "@camel/ui";
+
+export default (
+  <Page title="Tickets" access="guildAdmin">
+    <Section columns={1}>
+      <Stat label="Open" value={bot.data("stats").open} />
+    </Section>
+    <Button action={bot.method("close")} label="Close" />
+    <Form action={bot.method("close")}><Field name="reason" label="Reason" type="text" /></Form>
+    <Settings />
+  </Page>
+);
+`;
+
+const CONTEXT: PageContext = {
+  config: ["weekStart"],
+  data: { week: { access: "member" }, top: { access: "member" }, stats: { access: "guildAdmin" } },
+  methods: { resetWeek: { access: "guildAdmin" }, close: { access: "guildAdmin" } },
+};
+
+const tree = (source: string, context: PageContext = CONTEXT, path = "ui/index.tsx"): PageTree => {
+  const result = compilePage(path, source, context);
+  if (!result.ok) throw new Error(JSON.stringify(result.problems));
+  return result.tree;
+};
+const node = (body: string): PageTree => tree(`import { Page, Section, Text, Stat, Table, Button, Form, Field, Settings, bot, config } from "@camel/ui";
+export default (<Page title="t" access="member"><Section>${body}</Section></Page>);`, {});
+const children = (page: PageTree | null): PageNode[] => (page?.root.c as PageNode[]) ?? [];
+const child = (page: PageTree | null, index = 0): PageNode => children(page)[index]!;
+/** The contents of `node()` pages' Section. */
+const inside = (page: PageTree | null): PageNode[] => (child(page).c as PageNode[] | undefined) ?? [];
+/** Children as components (a Text's children can be values, which these pages' containers never hold). */
+const nodes = (list: readonly (PageNode | PageValue)[] | undefined): PageNode[] => (list ?? []) as PageNode[];
+
+test("a tree says which version it is", () => {
+  assert.equal(PAGE_TREE_VERSION, 1);
+  assert.equal(tree(LEADERBOARD).v, 1);
+});
+
+test("values resolve from settings, data results, and the row", () => {
+  assert.equal(resolveValue({ lit: "x" }, {}), "x");
+  assert.equal(resolveValue({ lit: null }, {}), null);
+  assert.equal(resolveValue({ config: "weekStart" }, { config: { weekStart: "mon" } }), "mon");
+  assert.equal(resolveValue({ config: "weekStart" }, {}), undefined);
+  const at = { data: [{ players: 3, days: [{ day: "mon", points: 5 }, { day: "tue", points: 2 }] }] };
+  assert.equal(resolveValue({ data: 0, path: ["players"] }, at), 3);
+  assert.equal(resolveValue({ data: 0, path: ["days", 1, "points"] }, at), 2);
+  assert.equal(resolveValue({ data: 1, path: [] }, at), undefined);
+  assert.equal(resolveValue({ row: ["user", "name"] }, { row: { user: { name: "Alex" } } }), "Alex");
+  assert.equal(resolveValue({ row: [] }, { row: "just the row" }), "just the row");
+  // A field that isn't there is undefined, which the renderer shows as "—".
+  assert.equal(resolveValue({ data: 0, path: ["rank"] }, at), undefined);
+  assert.equal(PAGE_MISSING_TEXT, "—");
+});
+
+test("a resolved path only reads own fields", () => {
+  assert.equal(resolvePath({ a: { b: 1 } }, ["a", "b"]), 1);
+  assert.equal(resolvePath([1, 2], [1]), 2);
+  assert.equal(resolvePath([1, 2], [2]), undefined);
+  assert.equal(resolvePath({}, ["constructor"]), undefined);
+  assert.equal(resolvePath({ __proto__: { x: 1 } }, ["x"]), undefined);
+  assert.equal(resolvePath("text", ["length"]), undefined);
+  assert.equal(resolvePath(null, ["a"]), undefined);
+});
+
+test("props and args resolve together", () => {
+  const page = tree(`import { Page, Button, bot, config } from "@camel/ui";
+export default (<Page title={config.weekStart}><Button action={bot.method("resetWeek")} label="Reset" args={{ team: "a", day: config.weekStart, limit: 5 }} /></Page>);`);
+  const button = child(page);
+  assert.deepEqual(resolveProps(button, { config: { weekStart: "mon" } }), {
+    action: "resetWeek", label: "Reset", args: { team: "a", day: "mon", limit: 5 },
+  });
+  assert.deepEqual(resolveProp(button.p!.args!, { config: { weekStart: "sun" } }), { team: "a", day: "sun", limit: 5 });
+});
+
+test("access levels nest: owner sees more than guildAdmin, and guildAdmin more than member", () => {
+  assert.equal(mayAccess("owner", "owner"), true);
+  assert.equal(mayAccess("owner", "guildAdmin"), true);
+  assert.equal(mayAccess("owner", "member"), true);
+  assert.equal(mayAccess("guildAdmin", "owner"), false);
+  assert.equal(mayAccess("guildAdmin", "guildAdmin"), true);
+  assert.equal(mayAccess("guildAdmin", "member"), true);
+  assert.equal(mayAccess("member", "owner"), false);
+  assert.equal(mayAccess("member", "guildAdmin"), false);
+  assert.equal(mayAccess("member", "member"), true);
+});
+
+test("a member gets the leaderboard's public tab: no Button, no Settings, no Manage tab", () => {
+  const page = tree(LEADERBOARD);
+  const member = prunePage(page, "member", { data: { week: "member", top: "member" }, methods: { resetWeek: "guildAdmin" } })!;
+  assert.deepEqual(member.data.map(fetch => fetch.name), ["week", "top"]);
+  assert.deepEqual(member.methods, []);
+  const tabs = member.root.c as PageNode[];
+  assert.equal(tabs.length, 1);
+  const [thisWeek] = tabs[0]!.c as PageNode[];
+  assert.equal(thisWeek!.t, "Tab");
+  assert.deepEqual(thisWeek!.p, { title: { lit: "This week" } });
+  // The Manage tab lost its Button and Settings and so is gone with them.
+  assert.deepEqual((tabs[0]!.c as PageNode[]).map(tab => (tab.p!.title as { lit: string }).lit), ["This week"]);
+});
+
+test("a manager and the owner see the leaderboard's whole page", () => {
+  for (const viewer of ["guildAdmin", "owner"] as const) {
+    const page = prunePage(tree(LEADERBOARD), viewer, { data: { week: "member", top: "member" }, methods: { resetWeek: "guildAdmin" } })!;
+    assert.deepEqual(page.methods, ["resetWeek"]);
+    const tabs = nodes(nodes(page.root.c)[0]!.c);
+    assert.deepEqual(tabs.map(tab => (tab.p!.title as { lit: string }).lit), ["This week", "Manage"]);
+    const manage = tabs[1]!.c as PageNode[];
+    assert.deepEqual(manage.map(entry => entry.t), ["Button", "Settings"]);
+    assert.deepEqual(manage[0]!.p!.action, { lit: "resetWeek" });
+  }
+});
+
+test("a page above the viewer's access isn't sent at all", () => {
+  const tickets = tree(TICKETS);
+  assert.equal(prunePage(tickets, "member", { data: { stats: "guildAdmin" }, methods: { close: "guildAdmin" } }), null);
+  const manager = prunePage(tickets, "guildAdmin", { data: { stats: "guildAdmin" }, methods: { close: "guildAdmin" } })!;
+  assert.match(JSON.stringify(manager), /Settings/);
+  assert.match(JSON.stringify(manager), /"close"/);
+});
+
+test("a node bound to data above the viewer's rights goes, with a Section left empty", () => {
+  const page = node(`<Stat label="Members" value={bot.data("members").count} /><Stat label="Points" value={bot.data("points").total} />`);
+  const pruned = prunePage(page, "member", { data: { members: "guildAdmin", points: "member" } })!;
+  // "members" was fetch 0 and is gone; "points" is still there at its old index, which the value now points to as 0.
+  assert.deepEqual(pruned.data.map(fetch => fetch.name), ["points"]);
+  const section = child(pruned);
+  assert.deepEqual((section.c as PageNode[]).map(stat => (stat.p!.label as { lit: string }).lit), ["Points"]);
+  assert.equal(nodes(pruned.root.c)[0]!.t, "Section");
+  assert.deepEqual(nodes(nodes(pruned.root.c)[0]!.c)[0]!.p!.value, { data: 0, path: ["total"] });
+
+  const onlySecret = node(`<Stat label="Members" value={bot.data("members").count} />`);
+  const empty = prunePage(onlySecret, "member", { data: { members: "guildAdmin" } })!;
+  assert.deepEqual(empty.data, []);
+  assert.equal(children(empty).length, 0);
+});
+
+test("a method above the viewer's rights goes with its Button and Form", () => {
+  for (const body of [
+    `<Button action={bot.method("reset")} label="Reset" />`,
+    `<Form action={bot.method("reset")}><Field name="a" label="A" type="text" /></Form>`,
+  ]) {
+    const page = node(body);
+    const owner = prunePage(page, "owner", { methods: { reset: "guildAdmin" } })!;
+    assert.deepEqual(owner.methods, ["reset"]);
+    assert.equal(inside(owner).length, 1);
+    const member = prunePage(page, "member", { methods: { reset: "guildAdmin" } })!;
+    assert.deepEqual(member.methods, []);
+    assert.equal(children(member).length, 0);
+  }
+});
+
+test("a Table keeps its data when only its actions column's method is above the viewer's rights", () => {
+  const page = node(`<Table of={bot.data("rows")} columns={[{ key: "name", label: "Name" }]}>{(row) => <Button action={bot.method("boost")} label="Boost" />}</Table>`);
+  const member = prunePage(page, "member", { data: { rows: "member" }, methods: { boost: "guildAdmin" } })!;
+  const table = inside(member)[0]!;
+  assert.equal(table.t, "Table");
+  assert.deepEqual(table.p!.of, { data: 0, path: [] });
+  assert.equal(table.row, undefined);
+  const owner = prunePage(page, "owner", { data: { rows: "member" }, methods: { boost: "guildAdmin" } })!;
+  assert.equal(inside(owner)[0]!.row!.t, "Button");
+});
+
+test("Settings is only for a manager", () => {
+  const page = node(`<Settings /><Button action={bot.method("m")} label="Go" />`);
+  for (const viewer of ["owner", "guildAdmin"] as const) {
+    assert.deepEqual(nodes(nodes(prunePage(page, viewer, { methods: { m: "guildAdmin" } })!.root.c)[0]!.c).map(entry => entry.t), ["Settings", "Button"]);
+  }
+  assert.deepEqual(nodes(nodes(prunePage(page, "member", { methods: { m: "member" } })!.root.c)[0]!.c).map(entry => entry.t), ["Button"]);
+});
+
+test("data and methods with no declared access are the owner's", () => {
+  const page = node(`<Stat label="a" value={bot.data("secret").a} /><Button action={bot.method("wipe")} label="Wipe" />`);
+  assert.equal(children(prunePage(page, "guildAdmin", {})!).length, 0);
+  const owner = prunePage(page, "owner", {})!;
+  assert.deepEqual(owner.methods, ["wipe"]);
+  assert.deepEqual(owner.data.map(fetch => fetch.name), ["secret"]);
+});
+
+test("a pruned tree's title moves with the data it reads", () => {
+  // A title that reads a data result past a fetch the viewer may not make: the kept fetch is renumbered.
+  const page: PageTree = {
+    v: 1, id: "index", title: { data: 1, path: ["name"] }, access: "member", refresh: "live",
+    data: [{ name: "secret", args: {} }, { name: "shown", args: {} }], methods: [], configKeys: [], sourceHash: "0",
+    root: {
+      t: "Page", p: { title: { data: 1, path: ["name"] } },
+      c: [{ t: "Stat", p: { label: { lit: "a" }, value: { data: 1, path: ["a"] } } }],
+    },
+  };
+  const member = prunePage(page, "member", { data: { secret: "owner", shown: "member" } })!;
+  assert.deepEqual(member.data.map(fetch => fetch.name), ["shown"]);
+  assert.deepEqual(member.title, { data: 0, path: ["name"] });
+  assert.deepEqual(member.root.p!.title, { data: 0, path: ["name"] });
+});
+
+test("a Section the page wrote empty stays; one whose children were pruned goes", () => {
+  const page = tree(`import { Page, Section, Stat, bot } from "@camel/ui";
+export default (<Page title="t" access="member"><Section /><Section><Stat label="a" value={bot.data("secret").a} /></Section></Page>);`, {});
+  const owner = prunePage(page, "owner", { data: { secret: "owner" } })!;
+  assert.deepEqual(children(owner).map(entry => entry.t), ["Section", "Section"]);
+  assert.equal(children(owner)[0]!.c, undefined);
+  const member = prunePage(page, "member", { data: { secret: "owner" } })!;
+  assert.deepEqual(children(member).map(entry => entry.t), ["Section"]);
+  assert.equal(children(member)[0]!.c, undefined);
+});

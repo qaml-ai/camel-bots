@@ -68,8 +68,8 @@ test("the commit says whether the handler wrote, the delivery's row aside, build
   };
   local.begin();
   local.exec("create table big (id integer primary key, v text not null)", []);
-  // The first delivery makes its table: a schema change and a row, neither the handler's.
-  assert.deepEqual(commit("inbox:0"), { wrote: false, steps: ["schema", "schema", "changeset"] });
+  // The first delivery: its row (its table is there from the restore), not the handler's.
+  assert.deepEqual(commit("inbox:0"), { wrote: false, steps: ["schema", "changeset"] });
 
   // Count what each changeset built: the handler's 2,000 rows must be built once.
   const session = Object.getPrototypeOf(new DatabaseSync(":memory:").createSession()) as { changeset(): Uint8Array };

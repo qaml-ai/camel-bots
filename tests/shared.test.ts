@@ -4,17 +4,27 @@ import { CREATORS, CREATOR_PLATFORMS, creatorProfile, videoAccount, type Creator
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import { posix } from "node:path";
 
 test("shared imports stay in src/shared: the web app's Docker stage copies only that folder", () => {
   const folder = new URL("../src/shared/", import.meta.url);
-  const files = readdirSync(folder).filter(name => name.endsWith(".ts"));
-  assert.deepEqual(files.sort(), ["announcements.ts", "app-start.ts", "attached.ts", "bot-config.ts", "card-answers.ts", "create-flow-steps.ts", "creators.ts", "credits-forecast.ts", "dictation.ts", "front-door.ts", "hello.ts", "known-names.ts", "lead-block.ts", "legal.ts", "made-with.ts", "next-steps.ts", "no-server.ts", "paywall.ts", "referral-copy.ts", "rewards.ts", "safety-limits.ts", "secrets.ts", "template-starts.ts", "version-label.ts", "voices.ts"]);
+  const files = (readdirSync(folder, { recursive: true }) as string[]).filter(name => name.endsWith(".ts"))
+    .map(name => name.split("\\").join("/")).sort();
+  assert.deepEqual(files, ["announcements.ts", "app-start.ts", "attached.ts", "bot-config.ts", "bot-ui.ts", "card-answers.ts", "create-flow-steps.ts", "creators.ts", "credits-forecast.ts", "dictation.ts", "front-door.ts", "hello.ts", "known-names.ts", "lead-block.ts", "legal.ts", "made-with.ts", "next-steps.ts", "no-server.ts", "pages/compile.ts", "pages/index.ts", "pages/tree.ts", "paywall.ts", "referral-copy.ts", "rewards.ts", "safety-limits.ts", "secrets.ts", "template-starts.ts", "version-label.ts", "voices.ts"]);
   for (const name of files) {
     const source = readFileSync(new URL(name, folder), "utf8");
     // An export-from names its module before any quote; a string that says "from" (legal.ts's TERMS_CHANGES) isn't one.
     for (const statement of source.matchAll(/^\s*(?:import|export\s+\*|export\s+[^;"'`]*\sfrom)\s[^;]*;/gm)) {
-      const target = /["'](\.\/[^/"']+\.ts)["']/.exec(statement[0])?.[1];
-      assert.ok(target && files.includes(target.slice(2)), `${name}: ${statement[0]}`);
+      const specifier = /["']([^"']+)["']/.exec(statement[0])?.[1];
+      // The pages compiler imports `typescript`; only the server loads it (the web imports @shared/pages, whose index
+      // re-exports tree.ts alone), so the module never reaches the web app's build.
+      if (specifier && !specifier.startsWith(".")) {
+        assert.equal(`${name}: ${specifier}`, "pages/compile.ts: typescript", `${name}: ${statement[0]}`);
+        continue;
+      }
+      const target = /["'](\.\/[^"']+\.ts)["']/.exec(statement[0])?.[1];
+      const resolved = target && posix.normalize((name.includes("/") ? name.slice(0, name.lastIndexOf("/") + 1) : "") + target.slice(2));
+      assert.ok(resolved && files.includes(resolved), `${name}: ${statement[0]}`);
     }
     assert.doesNotMatch(source, /\bimport\s*\(|\brequire\s*\(/, name);
   }

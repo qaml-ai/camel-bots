@@ -5,6 +5,7 @@ import type { BotManifest, BotVersion, HandlerName } from "../types.ts";
 /** What a version was built from, and what its code has (all optional: scripts/release.ts keeps no source). */
 export interface VersionSource {
   sourceHash?: string;
+  pages?: BotVersion["pages"];
   /** The pinned camelRun snapshot of its sources (src/api/drafts.ts). */
   snapshot?: string;
   releasedBy?: string;
@@ -52,7 +53,7 @@ export class Versions {
     const load = this.get(bot, version).then(value => {
       if (!value) return null;
       freeze(value);
-      const bytes = 2 * (value.script.length + JSON.stringify(value.manifest).length);
+      const bytes = 2 * (value.script.length + JSON.stringify(value.manifest).length + (value.pages ? JSON.stringify(value.pages).length : 0));
       if (bytes <= this.maxBytes) {
         while (this.bundles.size && (this.bytes + bytes > this.maxBytes || this.bundles.size >= 256)) {
           const [oldest, entry] = this.bundles.entries().next().value!;
@@ -85,11 +86,11 @@ export class Versions {
           const next = (await sql.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
           if (next !== version) return null;
           const { rows } = await sql.query(`
-            insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers, parent_version, label)
-            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select version from bot_releases where bot = $1), $10)
+            insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers, parent_version, label, pages)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select version from bot_releases where bot = $1), $10, $11)
             returning extract(epoch from created_at) * 1000 as created_at`,
-            [bot, version, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null]);
-          return { bot, version, script, manifest, ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
+            [bot, version, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null, from.pages ? JSON.stringify(from.pages) : null]);
+          return { bot, version, script, manifest, ...(from.pages ? { pages: from.pages } : {}), ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
         });
         if (made) return made;
       } catch (error) {
@@ -133,9 +134,9 @@ export class Versions {
 
   async get(bot: string, version: number, client: pg.Pool | pg.PoolClient = this.db): Promise<BotVersion | null> {
     const { rows } = await client.query(`
-      select version, script, manifest, handlers, extract(epoch from created_at) * 1000 as created_at from bot_versions where bot = $1 and version = $2`, [bot, version]);
+      select version, script, manifest, pages, handlers, extract(epoch from created_at) * 1000 as created_at from bot_versions where bot = $1 and version = $2`, [bot, version]);
     const row = rows[0];
-    return row ? { bot, version: row.version, script: row.script, manifest: row.manifest, ...(row.handlers ? { handlers: row.handlers } : {}), createdAt: Math.round(Number(row.created_at)) } : null;
+    return row ? { bot, version: row.version, script: row.script, manifest: row.manifest, ...(row.pages ? { pages: row.pages } : {}), ...(row.handlers ? { handlers: row.handlers } : {}), createdAt: Math.round(Number(row.created_at)) } : null;
   }
 
   /** The version the bot runs, or null when it has none released. */

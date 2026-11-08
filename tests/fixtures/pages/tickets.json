@@ -1,0 +1,233 @@
+{
+  "v": 1,
+  "id": "index",
+  "title": {
+    "lit": "Tickets"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "stats",
+      "args": {}
+    },
+    {
+      "name": "openTickets",
+      "args": {}
+    }
+  ],
+  "methods": [
+    "close"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Tickets"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Section",
+        "p": {
+          "columns": {
+            "lit": 3
+          }
+        },
+        "c": [
+          {
+            "t": "Stat",
+            "p": {
+              "label": {
+                "lit": "Open"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "open"
+                ]
+              }
+            }
+          },
+          {
+            "t": "Stat",
+            "p": {
+              "label": {
+                "lit": "Closed today"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "closedToday"
+                ]
+              }
+            }
+          },
+          {
+            "t": "Stat",
+            "p": {
+              "label": {
+                "lit": "Median time to close"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "medianCloseMs"
+                ]
+              },
+              "format": {
+                "lit": "duration"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "title": {
+            "lit": "Open tickets"
+          }
+        },
+        "c": [
+          {
+            "t": "List",
+            "p": {
+              "of": {
+                "data": 1,
+                "path": []
+              },
+              "empty": {
+                "lit": "No open tickets"
+              }
+            },
+            "row": {
+              "t": "Section",
+              "p": {},
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "md"
+                    }
+                  },
+                  "c": [
+                    {
+                      "row": [
+                        "title"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "by "
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "format": {
+                      "lit": "user"
+                    }
+                  },
+                  "c": [
+                    {
+                      "row": [
+                        "user_id"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "format": {
+                      "lit": "relative"
+                    }
+                  },
+                  "c": [
+                    {
+                      "row": [
+                        "opened_at"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Form",
+                  "p": {
+                    "action": {
+                      "lit": "close"
+                    },
+                    "args": {
+                      "args": {
+                        "id": {
+                          "row": [
+                            "id"
+                          ]
+                        }
+                      }
+                    },
+                    "submit": {
+                      "lit": "Close"
+                    },
+                    "confirm": {
+                      "lit": "Close this ticket?"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "reason"
+                        },
+                        "label": {
+                          "lit": "Reason"
+                        },
+                        "type": {
+                          "lit": "text"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "title": {
+            "lit": "Settings"
+          }
+        },
+        "c": [
+          {
+            "t": "Settings",
+            "p": {}
+          }
+        ]
+      }
+    ]
+  }
+}

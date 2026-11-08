@@ -37,6 +37,10 @@ const events = {
     bot: "b1", at: 0, kind: "tool", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, name: "lookup", args: { order: "A-1" },
     call: { id: "call-1", agent: { name: "support", key: "c1" }, turn: "t1" },
   },
+  page: {
+    kind: "page", bot: "b1", guild: "g1", channel: null, at: 0, user: { id: "u1", name: "ada" }, op: "data", name: "top", args: {},
+    call: { id: "call-0001", user: { id: "u1", name: "ada" }, rights: "owner", guild: { id: "g1", name: "Cafe" }, channel: null, surface: "web", instance: null, preview: false },
+  },
   reaction: { ...base, kind: "reaction", action: "add", emoji: "✅", message: { id: "m9", author: "app" } },
   member: { bot: "b1", at: 0, kind: "member", action: "join", guild: "g1", channel: null, user: { id: "u2", name: "bo" }, member: { bot: false, joinedAt: 5 } },
   messageEdited: { ...base, kind: "messageEdited", message: { id: "m3", content: "fixed", editedAt: 7 } },
@@ -345,8 +349,8 @@ test("each handler kind runs for its event, and a missing handler is a no-op", {
     };
   `);
   const { host, calls } = fakeHost();
-  // (A tool's event runs its tool, which this bot has none of: below.)
-  for (const event of Object.values(events).filter(event => event.kind !== "tool")) assert.equal((await run(bot, event, host)).ok, true, event.kind);
+  // (A tool's event runs its tool, which this bot has none of: below; a page's, its ui export: tests/page-runtime.test.ts.)
+  for (const event of Object.values(events).filter(event => event.kind !== "tool" && event.kind !== "page")) assert.equal((await run(bot, event, host)).ok, true, event.kind);
   // The interaction's token never reaches the bot.
   assert.deepEqual(calls, [
     ["reply", "message", "message hi <@b1>"],
