@@ -448,6 +448,9 @@ and closing after 10 min with a client reconnect.
   read results per instance, presence and cursors, optimistic updates, push without polling (Postgres `NOTIFY`), and a
   per-instance shared state API.
 
+
+**Decided (Miguel, 2026-11-08):** server members may call a write method in v1 only when the bot declares it `access: "member"`; `check` warns about each such method.
+
 ## 6. Builder
 
 - **The always-loaded prompt** is at its 18,500-character guard (tests/builder.test.ts:169). The only change there is to
