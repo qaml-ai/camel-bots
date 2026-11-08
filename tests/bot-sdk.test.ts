@@ -138,14 +138,22 @@ test("server configuration declarations and scoped change notifications typechec
     import type { Bot, Manifest } from "camel-bots";
     export const manifest = { config: {
       greeting: { type: "text", label: "Greeting", default: "Hello", scope: "guild" },
-      enabled: { type: "boolean", label: "Enabled", default: true, scope: "bot" }
+      enabled: { type: "boolean", label: "Enabled", default: true, scope: "bot" },
+      logs: { type: "channel", label: "Logs", default: "", channelTypes: ["text", "announcement"], empty: "No logs" },
+      watched: { type: "channels", label: "Watched", default: [], max: 5 },
+      staff: { type: "role", label: "Staff", default: "" },
+      pinged: { type: "roles", label: "Pinged", default: [] },
+      every: { type: "duration", label: "Every", default: 600000, min: 60000 },
+      zone: { type: "timezone", label: "Zone", default: "UTC" },
+      motto: { type: "text", label: "Motto", default: "", max: 100 }
     } } satisfies Manifest;
     export default {
       configChanged(event, ctx) {
         const scope: "bot" | "guild" = event.scope;
         const guild: string | null = event.guild;
         const revision: number = event.baseRevision;
-        const value: string | number | boolean = ctx.config.greeting;
+        // A channels or roles setting's value is an array of ids.
+        const value: string | number | boolean | string[] = ctx.config.greeting;
         ctx.log(scope, guild, revision, value);
       }
     } satisfies Bot;

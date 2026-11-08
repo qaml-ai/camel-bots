@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type pg from "pg";
+import { Drafts } from "../src/api/drafts.ts";
 import { Versions } from "../src/app/versions.ts";
 import { Dispatcher } from "../src/app/dispatcher.ts";
 import type { BotVersion } from "../src/types.ts";
@@ -68,4 +69,177 @@ test("failed, missing and oversized bundles do not remain cached", async () => {
   const large = await versions.shared("a", 1);
   assert.notEqual(await versions.shared("a", 1), large);
   assert.equal(calls, 4);
+});
+
+
+test("concurrent version creation assigns distinct numbers across instances", async () => {
+  // Delay insertion after its statement snapshot is taken so simultaneous publishes overlap.
+  await db.query(`create function slow_version_insert() returns trigger language plpgsql as $$
+    begin
+      if NEW.bot = 'concurrent' then perform pg_sleep(0.15); end if;
+      return NEW;
+    end $$;
+    create trigger slow_version_insert before insert on bot_versions
+      for each row execute function slow_version_insert()`);
+  try {
+    const results = await Promise.allSettled(Array.from({ length: 4 }, (_, i) =>
+      new Versions(db).create("concurrent", `script ${i}`, {}, i % 2 ? { sourceHash: `hash ${i}` }
+        : async version => ({ sourceHash: `hash ${i}`, snapshot: `snapshot-v${version}` }))));
+    assert.deepEqual(results.filter(result => result.status === "rejected"), [], "every concurrent publish succeeds");
+    const rows = (await db.query("select version, script, source_hash, snapshot from bot_versions where bot = 'concurrent' order by version")).rows;
+    assert.deepEqual(rows.map(row => row.version), [1, 2, 3, 4]);
+    assert.equal(new Set(rows.map(row => row.script)).size, 4);
+    for (const row of rows) {
+      assert.equal(row.source_hash, row.script.replace("script", "hash"));
+      if (row.snapshot) assert.equal(row.snapshot, `snapshot-v${row.version}`);
+    }
+  } finally {
+    await db.query("drop trigger slow_version_insert on bot_versions; drop function slow_version_insert()");
+  }
+});
+
+
+test("failed version preparation or a duplicate label rolls back and releases the allocation lock", async () => {
+  const versions = new Versions(db);
+  await assert.rejects(versions.create("retry", "", {}, async () => { throw new Error("pin failed"); }), /pin failed/);
+  assert.equal((await versions.create("retry", "first", {}, { label: "stable" })).version, 1);
+  await assert.rejects(versions.create("retry", "duplicate", {}, { label: "stable" }), /duplicate key/);
+  assert.equal((await new Versions(db).create("retry", "second", {})).version, 2);
+});
+
+
+test("a stalled source pin holds neither the version lock nor a pool connection", { timeout: 10_000 }, async () => {
+  const single = pool();
+  single.options.max = 1;
+  let entered!: () => void;
+  const pinEntered = new Promise<void>(resolve => { entered = resolve; });
+  let resume!: () => void;
+  const stalled = new Promise<void>(resolve => { resume = resolve; });
+  let firstPin = true;
+  const first = new Versions(single).create("slow-pin", "first", {}, async version => {
+    if (firstPin) {
+      firstPin = false;
+      entered();
+      await stalled;
+    }
+    return { snapshot: `first-v${version}` };
+  });
+  let second: ReturnType<Versions["create"]> | undefined;
+  try {
+    await pinEntered;
+    assert.equal(single.idleCount, 1, "pinning must return the only connection to the pool");
+    second = new Versions(single).create("slow-pin", "second", {}, async version => ({ snapshot: `second-v${version}` }));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const made = await Promise.race([
+      second,
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("second publish blocked by first pin")), 2_000); }),
+    ]).finally(() => clearTimeout(timer));
+    assert.equal(made.version, 1);
+    resume();
+    assert.equal((await first).version, 2);
+    const rows = (await single.query("select version, snapshot from bot_versions where bot = 'slow-pin' order by version")).rows;
+    assert.deepEqual(rows, [{ version: 1, snapshot: "second-v1" }, { version: 2, snapshot: "first-v2" }]);
+  } finally {
+    resume();
+    await Promise.allSettled([first, ...(second ? [second] : [])]);
+  }
+});
+
+
+function snapshotDrafts(id: string, database = db) {
+  const created: string[] = [], relabelled: string[] = [], deleted: string[] = [];
+  const volume = {
+    snapshot: async (input: { labels: { release: string } }) => { created.push(input.labels.release); return { id }; },
+    updateSnapshot: async (_id: string, input: { labels: { release: string } }) => { assert.equal(_id, id); relabelled.push(input.labels.release); },
+    deleteSnapshot: async (snapshot: string) => { deleted.push(snapshot); },
+  };
+  const drafts = new Drafts(database, {} as ConstructorParameters<typeof Drafts>[1], () => "test");
+  drafts.volume = async () => volume as unknown as Awaited<ReturnType<Drafts["volume"]>>;
+  return { drafts, created, relabelled, deleted };
+}
+
+test("an allocation mismatch relabels and reuses the snapshot", async () => {
+  const f = snapshotDrafts("reused-snapshot");
+  let first = true;
+  const made = await f.drafts.withReleaseSnapshot("relabel", { "bot.ts": "code" }, null, pin =>
+    new Versions(db).create("relabel", "code", {}, async version => {
+      const snapshot = await pin(version);
+      if (first) {
+        first = false;
+        await new Versions(db).create("relabel", "winner", {});
+      }
+      return { snapshot };
+    }));
+  assert.equal(made.version, 2);
+  assert.deepEqual(f.created, ["v1"]);
+  assert.deepEqual(f.relabelled, ["v2"]);
+  assert.deepEqual(f.deleted, []);
+  assert.equal((await db.query("select snapshot from bot_versions where bot = 'relabel' and version = 2")).rows[0].snapshot, "reused-snapshot");
+});
+
+test("allocation retries are bounded and unused new snapshots are deleted", async () => {
+  const f = snapshotDrafts("unused-snapshot");
+  let attempts = 0;
+  await assert.rejects(f.drafts.withReleaseSnapshot("exhausted", { "bot.ts": "code" }, null, pin =>
+    new Versions(db).create("exhausted", "code", {}, async version => {
+      attempts++;
+      const snapshot = await pin(version);
+      await new Versions(db).create("exhausted", "winner", {});
+      return { snapshot };
+    })), /five publish attempts/);
+  assert.equal(attempts, 5);
+  assert.deepEqual(f.created, ["v1"]);
+  assert.deepEqual(f.relabelled, ["v2", "v3", "v4", "v5"]);
+  assert.deepEqual(f.deleted, ["unused-snapshot"]);
+});
+
+test("a label conflict fails after the initial pin without relabelling or deleting the saved snapshot", async () => {
+  await new Versions(db).create("label-conflict", "winner", {}, { label: "taken" });
+  const f = snapshotDrafts("saved-snapshot");
+  await assert.rejects(f.drafts.withReleaseSnapshot("label-conflict", {}, "saved-snapshot", pin =>
+    new Versions(db).create("label-conflict", "code", {}, async version => ({ snapshot: await pin(version), label: "taken" }))),
+  /duplicate key/);
+  assert.deepEqual(f.created, []);
+  assert.deepEqual(f.relabelled, ["v2"], "only the initial pin, with no retry relabels");
+  assert.deepEqual(f.deleted, []);
+});
+
+
+test("a version primary-key violation retries the pin after rolling back", async () => {
+  // Emulate a writer that bypasses the advisory lock, after the allocation recheck.
+  // nextval survives the failed transaction, so only the first insert collides.
+  await db.query(`create sequence version_collision_attempt;
+    create function collide_version_insert() returns trigger language plpgsql as $$
+    begin
+      if NEW.bot = 'version-collision' and pg_trigger_depth() = 1 and nextval('version_collision_attempt') = 1 then
+        insert into bot_versions (bot, version, script, manifest) values (NEW.bot, NEW.version, 'competing', '{}');
+      end if;
+      return NEW;
+    end $$;
+    create trigger collide_version_insert before insert on bot_versions
+      for each row execute function collide_version_insert()`);
+  const f = snapshotDrafts("collision-snapshot");
+  try {
+    const made = await f.drafts.withReleaseSnapshot("version-collision", {}, null, pin =>
+      new Versions(db).create("version-collision", "winner", {}, async version => ({ snapshot: await pin(version) })));
+    assert.equal(made.version, 1);
+    assert.deepEqual(f.created, ["v1"]);
+    assert.deepEqual(f.relabelled, ["v1"], "one retry after the version-key violation");
+    assert.deepEqual(f.deleted, []);
+    assert.deepEqual((await db.query("select script, snapshot from bot_versions where bot = 'version-collision'")).rows,
+      [{ script: "winner", snapshot: "collision-snapshot" }]);
+  } finally {
+    await db.query("drop trigger collide_version_insert on bot_versions; drop function collide_version_insert(); drop sequence version_collision_attempt");
+  }
+});
+
+test("a failed snapshot lookup preserves the original publish error and does not delete the snapshot", async () => {
+  const original = new Error("publish failed");
+  const failedDb = { query: async () => { throw new Error("database unavailable"); } } as unknown as typeof db;
+  const f = snapshotDrafts("uncertain-snapshot", failedDb);
+  await assert.rejects(f.drafts.withReleaseSnapshot("uncertain", {}, null, async pin => {
+    await pin(1);
+    throw original;
+  }), error => error === original);
+  assert.deepEqual(f.deleted, []);
 });

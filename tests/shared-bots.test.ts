@@ -11,6 +11,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
+import { BotConfig } from "../src/app/bot-config.ts";
 import { BUILDER_INSTRUCTIONS, builderInstructions, resumeId, sharedCollaboratorNote, sharedOpenNote, sharedSave, sharedSent } from "../src/api/builder.ts";
 import { WORKER_TOOLS, workerKey } from "../src/api/bot-workers.ts";
 import { NEVER_TAKEN, managerBrief, managerInstructions, managerDefinitionKey, managerKey, personWords } from "../src/api/bot-managers.ts";
@@ -364,8 +365,16 @@ test("what only the owner may do is refused to a collaborator, in their camel-bu
   assert.equal(updated.error, false, updated.value);
   const theirs = (await call("list_bots", {}, cy)).value.bots.find((entry: { id: string }) => entry.id === mochi);
   assert.deepEqual([theirs.shared, theirs.secrets], [{ role: "collaborator", owner: "Ana" }, undefined]);
+  // Its bot-wide settings: a collaborator counts as an owner there, and the change is recorded as theirs.
+  const declaration = async () => ({ schema: { count: { type: "number", label: "Count", default: 1, min: 0, max: 10 } } as never, version: "v-shared", notify: false });
+  const saveAs = (who: Who) => new BotConfig(db).update({ bot: mochi, actor: { kind: "camel", id: USERS[who].id, rights: "owner" }, scope: "live", patch: { revision: 0, schemaVersion: "v-shared", values: { count: 8 } }, declaration });
+  await saveAs("cy");
+  const { rows: [audit] } = await db.query("select actor, actor_kind, actor_rights from bot_config_audit where bot = $1 order by revision desc limit 1", [mochi]);
+  assert.deepEqual(audit, { actor: USERS.cy.id, actor_kind: "camel", actor_rights: "owner" });
+  await assert.rejects(saveAs("dee"), /No such bot/);
   // And to leave: themselves only.
   assert.equal((await api("cy", "DELETE", `/api/bots/${mochi}/collaborators/${USERS.cy.id}`)).status, 204);
+  await assert.rejects(saveAs("cy"), /No such bot/);
   assert.equal((await api("cy", "GET", `/api/bots/${mochi}`)).status, 404);
 });
 

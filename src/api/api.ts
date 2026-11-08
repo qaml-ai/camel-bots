@@ -1095,6 +1095,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const session = signedIn(context);
     return ok(S.BotConfig, await guildAccess().setSettings(session, params.guild, params.bot, await body(request, S.SetBotConfig)));
   });
+  // Channel and role settings' pickers: the bot's view of the server, for its owner while in that server, or its managers.
+  route("GET", "/api/servers/:guild/bots/:bot/channels", async (_request, params, context) =>
+    ok(S.ConfigChannels, await guildAccess().channels(signedIn(context), params.guild, params.bot)));
+  route("GET", "/api/servers/:guild/bots/:bot/roles", async (_request, params, context) =>
+    ok(S.ConfigRoles, await guildAccess().roles(signedIn(context), params.guild, params.bot)));
   route("GET", "/api/guilds/:guild/channels", async (request, params, context) => {
     const session = signedIn(context);
     // ?bot: as that bot's own Discord app sees them, when it has one.
@@ -1186,8 +1191,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   route("GET", "/api/bots/:id/config", async (request, params, context) =>
     ok(S.BotConfig, await bots.config(signedIn(context).user.id, params.id, new URL(request.url).searchParams.get("preview") === "true", new URL(request.url).searchParams.get("guild") ?? undefined)));
-  route("PATCH", "/api/bots/:id/config", async (request, params, context) =>
-    ok(S.BotConfig, await bots.setConfig(signedIn(context).user.id, params.id, await body(request, S.SetBotConfig), new URL(request.url).searchParams.get("preview") === "true", new URL(request.url).searchParams.get("guild") ?? undefined)));
+  route("GET", "/api/bots/:id/config/preview-targets", async (_request, params, context) =>
+    ok(S.ConfigTargets, await bots.previewConfigTargets(signedIn(context).user.id, params.id)));
+  route("PATCH", "/api/bots/:id/config", async (request, params, context) => {
+    const session = signedIn(context), url = new URL(request.url);
+    const preview = url.searchParams.get("preview") === "true", guild = url.searchParams.get("guild") ?? undefined;
+    const patch = await body(request, S.SetBotConfig);
+    // A refusal names a server's channel only to an owner in that server (asked of Discord only then).
+    const inServer = guild && config.guildAccess ? () => config.guildAccess!.inServer(session, guild) : undefined;
+    return ok(S.BotConfig, await bots.setConfig(session.user.id, params.id, patch, preview, guild, inServer));
+  });
 
   // Its secrets (ctx.secrets): names only ever come back; a value goes in and is sealed.
   route("GET", "/api/bots/:id/secrets", async (_request, params, context) => ok(S.BotSecrets, await bots.secrets(signedIn(context).user.id, params.id)));
@@ -1644,6 +1657,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },
   { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", query: { bot: "As this bot's own Discord app sees them" }, response: S.Channel.array() },
   { method: "GET", path: "/api/servers/{guildId}/bots", summary: "The bots installed in a server whose settings for that server the caller may change: every one when they manage it (owner, Administrator or Manage Server, as Discord says now), else the ones they own. 403 not_a_manager when none; 503 discord_unavailable (with Retry-After) when Discord can't say", response: S.ServerBots },
+  { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/channels", summary: "The server's channels a channel setting of the bot may offer, as its Discord app sees them (every kind but threads; ones it can't view left out). For the server's managers, and the bot's owner while a member of that server (403 not_in_server: paste an id instead, checked at save). 409 app_not_installed, 429, 503 discord_unavailable when Discord can't say", response: S.ConfigChannels },
+  { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/roles", summary: "The server's roles a role setting of the bot may offer, highest first: not @everyone, nor bots' or integrations' own roles. Rights and failures as for channels", response: S.ConfigRoles },
   { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/settings", summary: "One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner or the server's managers; 404 when the bot isn't installed there, 403 not_a_manager, 503 discord_unavailable", response: S.BotConfig },
   { method: "PATCH", path: "/api/servers/{guildId}/bots/{botId}/settings", summary: "Change this server's settings of the bot; null uses the bot default. Needs revision, baseRevision and schemaVersion from the read (409 config_conflict means reload). Rights are checked again first; a bot-only field is a 400", body: S.SetBotConfig, response: S.BotConfig },
   { method: "GET", path: "/api/apps", summary: "The user's own Discord apps", response: S.DiscordApp.array() },
@@ -1681,6 +1696,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers, known_name when it's a popular bot's or Discord's own). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/config", summary: "Owner settings from the live manifest, or current draft with preview=true; values are independent of releases", response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
+  { method: "GET", path: "/api/bots/{id}/config/preview-targets", summary: "The test server's channels and roles (made-up, or the copied server's), for the Preview settings' pickers. Owner only", response: S.ConfigTargets },
   { method: "PATCH", path: "/api/bots/{id}/config", summary: "Set owner settings without a release; null resets a value. 409 config_conflict means reload settings. preview=true changes isolated preview values", body: S.SetBotConfig, response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
   { method: "GET", path: "/api/bots/{id}/secrets", summary: "The bot's secrets (ctx.secrets): their names and when each was set, never a value", response: S.BotSecrets },
   {

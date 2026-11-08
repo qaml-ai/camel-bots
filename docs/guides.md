@@ -472,6 +472,7 @@ Other voice bots, the same way:
 - Tables come from `migrations`, run once each in order: never edit one that ran, add an `alter table`. Each table's
   key starts with `guild_id`: one database serves every server.
 - `lib/core/` is rarely changed: every module relies on it, and its functions keep their shapes.
+- A template bot keeps its modules' `/settings`; use `manifest.config` only for a custom module's own settings.
 
 ## Inbound webhooks
 <!-- index: webhooks: inbound webhooks, signatures -->
@@ -623,8 +624,9 @@ export default {
 
 ## Configuration
 
-`manifest.config` maps keys to `{ type, label, default }`: boolean, text (`multiline`), number (`min`, `max`) or select (`choices: [{ label, value }]`); optional `group` and `showIf: { key, equals }` control display.
-Fields are server settings unless declared `scope: "bot"`: owners set bot-wide defaults in Settings and override them per server; `ctx.config` resolves for the event's server, and events with none (DMs, schedules, webhooks, feeds) get the bot-wide values.
+`manifest.config` maps keys to `{ type, label, default }`: boolean, text (`multiline`, `max`), number (`min`, `max`), select (`choices: [{ label, value }]`), duration (ms; people type 10m, 2h, 1d; `min`, `max`), timezone (an IANA name), and the server pickers channel, channels, role and roles; optional `group` and `showIf: { key, equals }` control display.
+Pickers are server settings defaulting to `""` or `[]` (none): `channelTypes` limits kinds, `max` caps picks; a deleted pick keeps its id (handle Discord's unknown channel or role error).
+Fields are server settings unless declared `scope: "bot"`: owners set bot-wide defaults in Settings, and owners and server admins (Manage Server) override them per server; `ctx.config` resolves for the event's server, and events with none (DMs, schedules, webhooks, feeds) get the bot-wide values.
 Previews use separate values; `ctx.config` is fixed for each event.
 `configChanged` runs after a live Settings save (never in previews or when a release changes defaults) with `oldValues`, `newValues`, `changedKeys`, `revision`, `baseRevision`, `scope`, `guild`, `user` and `actor` (`kind` "camel" or "discord", `id`, `rights` "owner" or "manager": a server's managers edit its server settings too; `<@id>` only when `kind` is "discord"); failures do not undo settings, and incompatible overrides inherit their fallback.
 Use `ctx.secrets` for credentials and bot storage for documents (text: 8,000 characters; schema/values: 32 KiB each).

@@ -220,8 +220,8 @@ export class Drafts {
    * Without a saved snapshot (the template), make one from the checked files. A base snapshot keeps every file,
    * including scratch files and bytes draftOf leaves out, with the supplied files overriding it.
    */
-  async pinRelease(bot: string, version: number, files: Record<string, string>, savedSnapshot?: string | null | { baseSnapshot: string; removed?: readonly string[] }): Promise<string> {
-    const volume = await this.volume(bot);
+  async pinRelease(bot: string, version: number, files: Record<string, string>, savedSnapshot?: string | null | { baseSnapshot: string; removed?: readonly string[] }, volume?: VolumeHandle): Promise<string> {
+    volume ??= await this.volume(bot);
     if (typeof savedSnapshot === "string") {
       await reach(() => volume.updateSnapshot(savedSnapshot, { pinned: true, labels: { release: `v${version}` } }));
       return savedSnapshot;
@@ -245,6 +245,31 @@ export class Drafts {
     Object.assign(contents, overrides);
     const snapshot = await reach(() => volume.snapshot(withFiles(`release:v${version}`, contents, { pinned: true, labels: { release: `v${version}` } })));
     return snapshot.id;
+  }
+
+  /** Pin once, relabel on allocation retries, and remove a newly made snapshot if no version kept it. */
+  async withReleaseSnapshot<T>(bot: string, files: Record<string, string>,
+    savedSnapshot: string | null | { baseSnapshot: string; removed?: readonly string[] } | undefined,
+    work: (pin: (version: number) => Promise<string>) => Promise<T>): Promise<T> {
+    const volume = await this.volume(bot);
+    let snapshot: string | undefined;
+    try {
+      return await work(async version => {
+        snapshot = await this.pinRelease(bot, version, files, snapshot ?? savedSnapshot, volume);
+        return snapshot;
+      });
+    } catch (error) {
+      if (snapshot && typeof savedSnapshot !== "string") {
+        // A lost commit response can still have stored this snapshot. Never delete sources a version uses.
+        try {
+          const kept = (await this.db.query("select 1 from bot_versions where bot = $1 and snapshot = $2", [bot, snapshot])).rowCount;
+          if (!kept) await reach(() => volume.deleteSnapshot(snapshot!));
+        } catch {
+          // Cleanup must not hide the publish error. If the lookup failed, leave the snapshot alone.
+        }
+      }
+      throw error;
+    }
   }
 
   /**

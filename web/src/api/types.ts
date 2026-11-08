@@ -1,3 +1,4 @@
+import { CONFIG_CHANNEL_KINDS } from "@shared/bot-config";
 import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, DECLINE_REASONS, VIDEO_REASONS, VIDEO_STATES } from "@shared/creators";
 import { z } from "zod";
 import { DEFAULT_VOICE, type VoiceCharacter } from "@shared/voices";
@@ -752,17 +753,24 @@ export const serverIdentitySchema = z.object({
 export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
 /** A bot's secret (ctx.secrets): its name and when it was set; its value never comes back. */
 // Response shapes mirror the server; refinements belong to its manifest and write validation.
-const configValueSchema = z.union([z.string(), z.number(), z.boolean()]);
+const configValueSchema = z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]);
 const configOptionBase = {
   label: z.string(), description: z.string().optional(), group: z.string().optional(),
   scope: z.enum(["bot", "guild"]).optional(),
-  showIf: z.object({ key: z.string(), equals: configValueSchema }).optional(),
+  showIf: z.object({ key: z.string(), equals: z.union([z.string(), z.number(), z.boolean()]) }).optional(),
 };
+const channelKinds = z.array(z.enum(CONFIG_CHANNEL_KINDS)).optional();
 const configOptionSchema = z.discriminatedUnion("type", [
   z.object({ ...configOptionBase, type: z.literal("boolean"), default: z.boolean() }),
-  z.object({ ...configOptionBase, type: z.literal("text"), default: z.string(), multiline: z.boolean().optional() }),
+  z.object({ ...configOptionBase, type: z.literal("text"), default: z.string(), multiline: z.boolean().optional(), max: z.number().optional() }),
   z.object({ ...configOptionBase, type: z.literal("number"), default: z.number(), min: z.number().optional(), max: z.number().optional() }),
   z.object({ ...configOptionBase, type: z.literal("select"), default: z.string(), choices: z.array(z.object({ label: z.string(), value: z.string() })) }),
+  z.object({ ...configOptionBase, type: z.literal("channel"), default: z.literal(""), channelTypes: channelKinds, empty: z.string().optional() }),
+  z.object({ ...configOptionBase, type: z.literal("channels"), default: z.array(z.string()), channelTypes: channelKinds, max: z.number().optional() }),
+  z.object({ ...configOptionBase, type: z.literal("role"), default: z.literal(""), empty: z.string().optional() }),
+  z.object({ ...configOptionBase, type: z.literal("roles"), default: z.array(z.string()), max: z.number().optional() }),
+  z.object({ ...configOptionBase, type: z.literal("duration"), default: z.number(), min: z.number().optional(), max: z.number().optional() }),
+  z.object({ ...configOptionBase, type: z.literal("timezone"), default: z.string() }),
 ]);
 export const botConfigSchema = z.object({
   schema: z.record(z.string(), configOptionSchema), values: z.record(z.string(), configValueSchema),
@@ -774,6 +782,15 @@ export const botConfigSchema = z.object({
   overflowingGuilds: z.array(z.string()).optional().transform(value => value ?? []),
 });
 export type { BotConfigView, ConfigPatch } from "@shared/bot-config";
+/** A server's channel or role, as a setting's picker offers it (GET /api/servers/:guild/bots/:bot/channels and /roles). */
+export const configChannelSchema = z.object({ id: z.string(), name: z.string(), kind: z.enum(CONFIG_CHANNEL_KINDS).catch("text"), category: z.string().nullable() });
+export const configRoleSchema = z.object({ id: z.string(), name: z.string(), color: z.number() });
+export type ConfigChannel = z.infer<typeof configChannelSchema>;
+export type ConfigRole = z.infer<typeof configRoleSchema>;
+export const configChannelsSchema = z.object({ channels: z.array(configChannelSchema) });
+export const configRolesSchema = z.object({ roles: z.array(configRoleSchema) });
+export const configTargetsSchema = z.object({ channels: z.array(configChannelSchema), roles: z.array(configRoleSchema) });
+export type ConfigTargets = z.infer<typeof configTargetsSchema>;
 /** A bot in a server, as GET /api/servers/:guild/bots lists it: `rights` says why the person may change its settings there. */
 export const configurableBotSchema = z.object({
   id: z.string(), name: z.string(), avatarEmoji: z.string().nullable(), rights: z.enum(["owner", "manager"]), hasServerSettings: z.boolean(),
