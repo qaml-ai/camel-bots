@@ -1,0 +1,560 @@
+# camel pages (v1)
+
+Status: design, implementation-ready (2026-11-08). Decision by Miguel, 2026-11-08. Nothing below exists yet unless a
+file:line says so. Line numbers are on main at `19f8b672`. "#677" means branch `codex/bot-ui-preview`.
+
+## Decision in one paragraph
+
+A bot's pages are `ui/*.tsx` files that may import only from `@camel/ui`. When a draft is checked, we parse them with
+the TypeScript compiler, never run them, validate them, and compile them to a JSON component tree. camelBots renders
+that tree with its own React components. Values in the tree are literals, `config.<key>`, `bot.data(name, args?)`
+results, and fields of the row inside a list template. Clicks call `bot.method(name)`. Data and methods are handlers in
+the bot's `ui` export, run by the runtime like `tools` (bundle.ts:157, prelude.js:501). No bot code runs in a browser.
+Pages appear in three places:
+- on the bot page, for its owner;
+- in Settings → Server settings, for server managers;
+- in Discord Activities, for everyone in the Activity.
+
+A bot with no `ui/` gets a generated page that shows only `<Settings/>`. The iframe in #677 (`docs/design/bot-ui.md`)
+becomes a later escape hatch. We keep its server parts: the JSON schema contract, read-only execution, idempotent call
+ids, preview generations and `preview_ui`. We drop its asset origin and iframe.
+
+## 1. `@camel/ui` v1
+
+### Components
+
+Each component's props are listed exactly. "V" means a value (see the binding grammar below). Every other prop takes a
+literal.
+
+| Component | Props | Notes |
+| --- | --- | --- |
+| `Page` | `title: V`, `access?: "owner"\|"guildAdmin"\|"member"` (default `"owner"`), `refresh?: "live"\|"off"` (default `"live"`) | It must be the root and appear exactly once. `access` decides who can open the page. Each data or method in it is also checked on its own. |
+| `Section` | `title?: V`, `description?: V`, `columns?: 1\|2\|3` | Lays out its children in a grid. On a phone this is always 1 column. |
+| `Text` | `tone?: "default"\|"muted"\|"success"\|"warning"\|"danger"`, `size?: "sm"\|"md"\|"lg"`, `format?: Format`; children: JSX text and `{V}` | Always rendered as plain text. Newlines are kept. |
+| `Stat` | `label: V`, `value: V`, `format?: Format`, `hint?: V` | A KPI tile. |
+| `Table` | `of: Data`, `columns: Array<{ key: string; label: string; format?: Format; align?: "start"\|"end" }>`, `numbered?: boolean`, `empty?: string`, `limit?: number` (default 50, at most 200); optional child template `(row) => <Button/>` for one actions column | `key` is a field of the row, given as a dotted path. On a phone each row is shown as a stacked card. |
+| `List` | `of: Data`, `empty?: string`, `limit?: number` (default 50, at most 200); child: `(row) => JSX` | A repeated template. |
+| `Chart` | `of: Data`, `kind: "line"\|"bar"`, `x: string`, `y: string \| string[]`, `label?: string`, `format?: Format` | At most 4 series and 500 points. It is an SVG drawn by our own component, so we add no new chart dependency (web/package.json has none). |
+| `Form` | `action: Method`, `submit?: string`, `confirm?: string`, `args?: Record<string, V>`; children: `Field` | The fields' values are merged over `args`. The method's input schema checks the result. |
+| `Field` | `name: string`, `label: string`, `type: "text"\|"number"\|"boolean"\|"select"`, `default?: V`, `choices?: Array<{label,value}>`, `min?`, `max?`, `multiline?`, `required?` | Only allowed inside a `Form`. |
+| `Button` | `action: Method`, `label: string`, `args?: Record<string, V>`, `confirm?: string`, `tone?: "default"\|"danger"` | `confirm` opens our confirm dialog first. |
+| `Tabs` / `Tab` | `Tab`: `title: string`, children | Switching tabs only changes what is shown. Data in hidden tabs loads when the tab opens. |
+| `Image` | `src: V`, `alt: string`, `width?: number`, `height?: number` | See "Images" under Security. |
+| `Settings` | `fields?: string[]` (default: all of them) | Renders `manifest.config` fields with the shipped `ConfigForm` (web/src/pages/discord/bot/config.tsx:81). It saves through the existing config APIs, and their rights apply. It is not a method. |
+
+`Format` is one of `"number"`, `"percent"`, `"date"`, `"datetime"`, `"relative"`, `"duration"` (ms) or `"user"`.
+- Dates are ISO strings or epoch ms.
+- `"user"` takes a Discord user id. The server swaps it for `@name` from the guild's members, up to 100 per page load,
+  through the host's `fetchMember` (src/discord/host.ts:1930). An id it cannot resolve renders as the raw id.
+
+### Binding grammar
+
+A page file is `import … from "@camel/ui"` plus `export default (<Page …>…</Page>)`. Nothing else may appear at the top
+level. Every expression inside `{}` must fit this grammar:
+
+```text
+V      := Literal | ConfigRef | DataRef | RowRef
+Literal:= string | number | boolean | null | [Literal*] | { key: Literal* }   (no spreads, no computed keys)
+ConfigRef := config.KEY                         KEY ∈ manifest.config
+Data   := bot.data("NAME") | bot.data("NAME", { key: Literal|ConfigRef|RowRef, … })
+DataRef:= Data ( .ident | [integer] )*          a field of the result
+RowRef := ROW ( .ident | [integer] )*           ROW = the template's single parameter
+Method := bot.method("NAME")
+Template := (ROW) => JSX                         only as the child of List or Table
+```
+
+These are all rejected: operators, calls other than `bot.data` and `bot.method`, template strings, conditionals, `&&`,
+`.map`, variables, hooks, other imports, JSX spread, `dangerouslySetInnerHTML`, `style`, `className`, and intrinsic
+lowercase tags such as `<div>`. To format text, use `format`. To decide what to show, write a data handler that returns
+it. A `bot.data(...)` that appears several times with the same args is fetched once per load.
+
+### What the viewer sees
+
+- **Loading:** each component bound to data shows our skeleton (web/src/components/ui/skeleton.tsx). Data loads in
+  parallel, and each component shows as soon as its own data arrives.
+- **Errors:** an inline "Couldn't load this. Try again" (our string, translated) with a Retry button. The owner also
+  sees the bot's error message and the run id, and can follow it to Activity. A failed method shows the same kind of
+  error as a toast and keeps the form's values. `403` shows "You no longer have access", and `409 version_changed`
+  shows "This page was updated. Reload".
+- **Empty:** a result of `[]` or `null` shows the `empty` text, or "Nothing here yet" by default.
+- **A missing field** (a DataRef path that is not in the result) renders as `—`. In a preview it also adds a builder
+  warning.
+
+### Example: leaderboard bot
+
+```tsx
+// bot.ts
+export const manifest = { config: { weekStart: { type: "select", label: "Week starts", default: "mon",
+  choices: [{ label: "Monday", value: "mon" }, { label: "Sunday", value: "sun" }] } } };
+export const ui = {
+  data: {
+    top: { access: "member", input: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 100 } } },
+      async run({ limit = 10 }, ctx, call) {
+        return ctx.sql.query("select user_id, points from scores where guild = ? order by points desc limit ?", call.guild.id, limit);
+      } },
+    week: { access: "member", async run(_args, ctx, call) {
+        const [row] = await ctx.sql.query("select count(*) as players, sum(points) as total from scores where guild = ?", call.guild.id);
+        const days = await ctx.sql.query("select day, sum(points) as points from daily where guild = ? group by day order by day", call.guild.id);
+        return { ...row, days };
+      } },
+  },
+  methods: {
+    resetWeek: { access: "guildAdmin", async run(_args, ctx, call) {
+        await ctx.sql.query("delete from scores where guild = ?", call.guild.id);
+        return { ok: true };
+      } },
+  },
+};
+```
+
+```tsx
+// ui/index.tsx
+import { Page, Section, Stat, Table, Chart, Button, Settings, Tabs, Tab, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Leaderboard" access="member">
+    <Tabs>
+      <Tab title="This week">
+        <Section columns={2}>
+          <Stat label="Players" value={bot.data("week").players} format="number" />
+          <Stat label="Points" value={bot.data("week").total} format="number" hint={config.weekStart} />
+        </Section>
+        <Table of={bot.data("top", { limit: 25 })} numbered empty="No points yet"
+          columns={[{ key: "user_id", label: "Player", format: "user" }, { key: "points", label: "Points", format: "number", align: "end" }]} />
+        <Chart of={bot.data("week").days} kind="bar" x="day" y="points" label="Points per day" />
+      </Tab>
+      <Tab title="Manage">
+        <Button action={bot.method("resetWeek")} label="Reset this week" tone="danger" confirm="Clear every score in this server?" />
+        <Settings />
+      </Tab>
+    </Tabs>
+  </Page>
+);
+```
+
+A member sees the "This week" tab. The `Button` and `Settings` are pruned for them (see §3), so the "Manage" tab is
+empty and is not shown. A server manager sees both tabs.
+
+### Example: ticket bot
+
+```tsx
+// in bot.ts: data openTickets { access: "guildAdmin", run → [{ id, title, user_id, opened_at, channel_id }] },
+//            data stats { access: "guildAdmin", run → { open, closedToday, medianCloseMs } },
+//            methods close { access: "guildAdmin", input: { id: string, reason?: string } },
+//                    reopen { access: "guildAdmin", input: { id: string } }
+// ui/index.tsx
+import { Page, Section, Stat, List, Text, Button, Form, Field, Settings, bot } from "@camel/ui";
+
+export default (
+  <Page title="Tickets" access="guildAdmin">
+    <Section columns={3}>
+      <Stat label="Open" value={bot.data("stats").open} />
+      <Stat label="Closed today" value={bot.data("stats").closedToday} />
+      <Stat label="Median time to close" value={bot.data("stats").medianCloseMs} format="duration" />
+    </Section>
+    <Section title="Open tickets">
+      <List of={bot.data("openTickets")} empty="No open tickets">
+        {(t) => (
+          <Section>
+            <Text size="md">{t.title}</Text>
+            <Text tone="muted">by </Text><Text format="user">{t.user_id}</Text>
+            <Text tone="muted" format="relative">{t.opened_at}</Text>
+            <Form action={bot.method("close")} args={{ id: t.id }} submit="Close" confirm="Close this ticket?">
+              <Field name="reason" label="Reason" type="text" />
+            </Form>
+          </Section>
+        )}
+      </List>
+    </Section>
+    <Section title="Settings"><Settings /></Section>
+  </Page>
+);
+```
+
+## 2. Compiler and validator
+
+- **Where it runs.** It lives in a new `src/shared/pages/compile.ts`, which is pure and has no I/O. `Bots.checkDraft`
+  (src/api/bots.ts:1497) calls it after the bundle succeeds, because it needs the `manifest.config` keys and the
+  described `ui` export. Check, save (`saveOptions.validate`, src/api/builder.ts:2638), preview and release then all
+  get the same result. A compile error is a **problem**, so it blocks the save, the same as a bundle error. A compile
+  warning goes in `warnings`, next to `lintDraft` (src/api/draft-lint.ts:489).
+- **Parser.** It uses `typescript`'s `ts.createSourceFile(path, text, ES2023, true, ScriptKind.TSX)`. The repo already
+  imports this in src/api/draft-lint.ts:3. The compiler only walks the syntax tree. It does no typechecking and runs
+  nothing.
+- **File rules.**
+  - Extend `FILE_TYPES` (bots.ts:160) to accept `.tsx`, but only under `ui/`.
+  - `codeOf` and `this.types` must leave out `ui/`, so the backend bundle and typecheck never see JSX.
+  - Each `ui/<id>.tsx` is one page, and its id comes from the file name (`[a-z][a-z0-9-]{0,31}`). `ui/index.tsx` is
+    the default page. At most 10 pages are allowed.
+- **Cross-checks.**
+  - Every `bot.data` and `bot.method` name must exist in `ui.data` or `ui.methods`.
+  - `config.KEY` must exist in `manifest.config`.
+  - Literal `args` must match the input schema (#677's `jsonValueProblem`).
+  - When a data entry declares `output`, DataRef and RowRef paths, and `Table`/`Chart` keys, are checked against it.
+    A missing path is a problem. With no `output`, it is a preview-time warning.
+  - A `Method` inside a page whose `access` is broader than the method's is allowed: it is pruned at render (§3).
+- **Tree format.** The output is stored per page:
+
+```json
+{ "v": 1, "id": "index", "title": {"lit": "Tickets"}, "access": "guildAdmin", "refresh": "live",
+  "data": [{ "name": "stats", "args": {} }, { "name": "openTickets", "args": {} }],
+  "methods": ["close"], "configKeys": [], "sourceHash": "…",
+  "root": { "t": "Page", "c": [ { "t": "Stat", "p": { "label": {"lit": "Open"}, "value": {"data": 0, "path": ["open"]} } },
+    { "t": "List", "p": { "of": {"data": 1, "path": []} }, "row": { "t": "Section", "c": [ { "t": "Text", "c": [ {"row": ["title"]} ] } ] } } ] } }
+```
+
+  A value is one of `{lit}`, `{config: key}`, `{data: index, path}` or `{row: path}`. Args can hold `{row}` and
+  `{config}`. A data entry with a row ref in its args is not allowed in v1; there is no per-row fetching. `v` is the
+  tree version. The renderer supports a fixed set of versions, and a new version means a new renderer case, never a
+  rewrite of stored trees. Trees are saved on the version: add `bot_versions.pages jsonb`, copied on rollback the same
+  way `manifest` is. The draft's trees come from `checkDraft` each time.
+- **Limits.** These are transport bounds, not product caps:
+  - a page source can be up to 64 KiB;
+  - a tree can be up to 64 KiB of JSON, 600 nodes and nesting depth 24;
+  - a page can have up to 30 distinct data fetches;
+  - a data result can be up to 256 KiB. This raises #677's 32 KiB `RPC_LIMITS.jsonBytes` so a 200-row table fits.
+    Size it from real use in the pilot.
+- **Errors the builder sees.** These use the `{ path, line, message }` shape already used for problems
+  (builder.ts:2641). Each message says what to do next, for example:
+  - `ui/index.tsx:14: "rank" isn't a field of bot.data("top") (fields: user_id, points); add it to the data's output or use one of those`
+  - `ui/index.tsx:9: only @camel/ui components can be used here; <div> → use Section or Text`
+  - `ui/index.tsx:21: expressions can't compute; return "winRate" from the data handler and show it with format="percent"`
+  - `ui/index.tsx:30: bot.method("closee") isn't in ui.methods (have: close, reopen)`
+
+## 3. Data and methods
+
+**Declaration.** Use a named `ui` export, shaped like `tools`:
+
+```ts
+export const ui = {
+  data:    { NAME: { access?, input?: JsonSchema, output?: JsonSchema, run(args, ctx, call) } },
+  methods: { NAME: { access?, input?: JsonSchema, output?: JsonSchema, run(args, ctx, call) } },
+};
+```
+
+- The prelude describes it as plain data, without the functions (copy `describeTools`, prelude.js:502).
+  `loadScript` validates it (bundle.ts:199) using #677's `rpcMethodProblem` and `jsonSchemaProblem`
+  (`src/shared/bot-ui.ts` on #677). The described `ui` is saved on `BotManifest` (types.ts:1221) the same way `tools`
+  is.
+- `input` defaults to `{type:"object", properties:{}, additionalProperties:false}`.
+- #677's `scope` goes away: every page call runs in a server. On the bot page the owner picks one of the bot's servers,
+  or the preview test server in a preview.
+- Names follow `[a-zA-Z][a-zA-Z0-9_]{0,63}`. At most 32 data and 32 methods.
+
+**Event.** Add `PageEvent { kind: "page"; bot; guild; channel; at; op: "data"|"method"; name; args; call }`, which runs
+`ui[op][name].run(args, ctx, call)`. Its JSON return path copies `tool`'s (run.ts:152). It runs as a `"barrier"`, as
+tools do (dispatcher.ts:96). The `call` object the bot sees is built only by the server:
+
+```ts
+call = { id, user: { id, name }, rights: "owner" | "manager" | "member", guild: { id, name },
+         channel: Snowflake | null /* Activity channel */, surface: "web" | "activity", instance: string | null, preview: boolean }
+```
+
+Nothing a browser sends becomes part of `call`. No OAuth token, Activity token or interaction token ever reaches bot
+code.
+
+**Access levels.**
+- `owner`: the bot's owner.
+- `guildAdmin`: `GuildAccess.rights(...) ∈ {owner, manager}` (src/api/guild-access.ts:49), checked now.
+- `member`: anyone who passes `guildAdmin`, plus a verified participant of an Activity instance in that guild (§5).
+
+`access` defaults to `owner`. A member can see or do only what is declared `access: "member"`. That keeps members
+read-only by default. A member-access **method** is allowed, but `check` warns: "members can call this: make sure it
+only touches the caller's rows (call.user.id) and this server's (call.guild.id)".
+
+**Pruning.** The server prunes the tree for each viewer before sending it. Any node bound to data or a method above the
+viewer's rights is removed, along with any `Tab` or `Section` that ends up empty and `Settings` for anyone who is not a
+manager. The browser never learns the names of methods it cannot call. Each call is still authorized again on the
+server.
+
+**Reads cannot write.** A data handler runs with `beginEvent(…, { readOnly: true })`, as #677 does in
+`src/storage/bot-database.ts`. The host refuses these in reads:
+- mutating `ctx.discord` calls;
+- `ctx.schedule`;
+- agents;
+- `ctx.ai` and `ctx.images`, which cost money on every view;
+- `ctx.fetch`.
+
+Discord reads are allowed: `fetchMember`, `listRoles` and channel reads. A refused call throws
+`HostError("data handlers only read; do this in a method")`. Methods use the bot's normal capabilities and budget.
+
+**Idempotency.** Every Button, Form submit and retry carries a client-generated call id. Use #677's dedupe
+(`bot_ui_calls` claim and result, `src/api/bot-ui.ts` lines 131–139 on #677), moved into the bot's SQLite transaction as
+the #677 doc recommends (bot-ui.md:279). Reads are not deduped. A write is never retried automatically, and a lost
+answer is reported as `outcome_unknown`.
+
+**Deadlines.** One 30 s wall deadline covers both queueing and the run (`RPC_LIMITS.wallMs`). CPU and memory limits are
+the normal event limits.
+
+**Rate limits.** We size these above real use, so they never block paid use (AGENTS.md:116).
+- There is no per-bot cap. Methods already go through the existing AI, spend and Discord limits.
+- One abuse guard per viewer and bot: 300 calls a minute, burst 60. A page load with 30 fetches stays far under that.
+- Over the guard, the call returns `429` with `retryAfterMs` and logs `limitHit`. The page says "Too many updates; trying
+  again in N s".
+- Live refresh is coalesced so it cannot multiply calls (§5).
+- We measure all of this in the pilot.
+
+**Preview vs live.**
+- A preview uses the draft's trees, `previewStore(bot, generation)`, the preview config and recorded Discord actions,
+  as in #677's `Dispatcher.preview` with `checkUi`.
+- Live uses the released `bot_versions.pages` and the live store. Every call carries the version. A version mismatch
+  returns `409 version_changed`.
+- A preview cannot fall through to live data.
+
+## 4. Web rendering
+
+- **Shared types.** `src/shared/pages/tree.ts` holds the tree types, the value resolver and the pruning. The web app
+  imports it as `@shared/pages`, the same way config.tsx imports `@shared/bot-config`.
+- **Renderer.** It lives in `web/src/pages/discord/bot/page/` (`render.tsx` with one trusted component per node type,
+  and `use-page.ts` for data, calls and the SSE stream). It is built from the existing shadcn primitives in
+  `web/src/components/ui/`. Every bot string goes through React text children; there is no HTML path.
+- **Theming.** It uses the existing tokens and the `.dark` class (web/src/index.css:6, 67), so it gets dark mode for
+  free.
+- **Mobile.** Sections fall to one column under `md`, tables become cards, and charts scale to the container width.
+- **i18n.** Our own labels ("Retry", "Nothing here yet", "Reload", confirm dialog buttons) go through `t()` and all the
+  `web/src/i18n/*.json` files (`check:i18n` enforces this). Bot strings are shown as written.
+- **API routes.** They go in src/api/api.ts next to `/api/bots/:id/config` (api.ts:1179):
+  - `GET  /api/bots/:id/pages?guild=&preview=` returns the list of pages this viewer can open, as `{id,title}`.
+  - `GET  /api/bots/:id/pages/:page?guild=&preview=` returns the pruned tree, version and resolved config values.
+  - `POST /api/bots/:id/pages/data` takes `{guild, preview, version, fetches:[{name,args}]}` (at most 30 per request)
+    and returns results or errors per fetch.
+  - `POST /api/bots/:id/pages/call` takes `{guild, preview, version, id, method, args}`.
+  - `GET  /api/bots/:id/pages/events?guild=&preview=` is the SSE stream (§5).
+  - Every route authorizes through `GuildAccess` (or ownership for `preview`). Managers use the same routes; they do
+    not need the `/api/guilds/...` shape.
+- **How people reach a page.**
+  - Owner: a new **Page** tab on the bot page (web/src/pages/discord/bot/bot-page.tsx:200–218). It shows the first
+    page, with a server picker like `ConfigRow`'s and a page switcher when there are several pages. It has a
+    Live / Preview toggle.
+  - Manager: Settings → Server settings → server → bot (web/src/pages/settings/servers-section.tsx:76). This shows
+    the bot's pages instead of only `BotServerSettings`. A bot without `ui/` keeps today's view, which is the
+    generated Settings page. `ServerBot.hasServerSettings` (guild-access.ts:18) becomes `hasPage`, so a bot with a page
+    is listed even when it has no server fields.
+
+## 5. Discord Activities
+
+### What Discord gives us
+
+Researched 2026-11-08 at docs.discord.com/developers. discord.com/developers/docs now redirects there.
+- **Enabling.** Activities are switched on in the Developer Portal (Activities → Settings → Enable Activities). That
+  creates a global `PRIMARY_ENTRY_POINT` command (type 4) named "Launch". URL Mappings are set in the portal too, and
+  `/` serves the app.
+  - No API sets either one. `PATCH /applications/@me` has no field for them.
+  - The `EMBEDDED` flag (`1<<17`) is listed as "currently unavailable publicly", so availability to all users needs
+    the CTO to confirm in the portal.
+  - iOS and Android are opt-in checkboxes in the same settings.
+- **Launching.** The entry point's `handler` is either `DISCORD_LAUNCH_ACTIVITY (2)`, the default, or
+  `APP_HANDLER (1)`, in which case we get the interaction. The interaction response type `LAUNCH_ACTIVITY (12)` works
+  for commands, components and modal submits. Its callback response includes `activity_instance.id`. A launch cannot
+  carry a `custom_id`; only Activity *links* (`discord.com/activities/<app>?custom_id=`) can. Activities run in voice
+  channels and text channels (Discord posts a Join message), and in DMs and group DMs with user install. Members need
+  the `USE_EMBEDDED_ACTIVITIES` permission.
+- **Proxy and CSP.** The iframe origin is `https://<app_id>.discordsays.com`. CSP blocks every host except the app's
+  own proxy, so all our requests go through a mapping. Cookies would need `SameSite=None; Partitioned`. We use a bearer
+  token instead.
+- **SDK.**
+  1. `new DiscordSDK(clientId)`, then `ready()`.
+  2. `commands.authorize({client_id, response_type:"code", prompt:"none", scope:[…]})`.
+  3. Our server exchanges the code at `/oauth2/token` with the app's client secret.
+  4. `commands.authenticate({access_token})`.
+
+  `instanceId`, `guildId`, `channelId` and `customId` come from the iframe's query string, and Discord says not to trust
+  them. The server checks them with `GET /applications/{app}/activity-instances/{instance}` (bot token), which returns
+  `{location:{guild_id, channel_id}, users:[ids]}` or 404. `getActivityInstanceConnectedParticipants` and
+  `ACTIVITY_INSTANCE_PARTICIPANTS_UPDATE` need no scope.
+
+Not confirmed: an age gate, the exact `/.proxy/` semantics, and whether public availability needs anything beyond the
+portal switch. Slice A1 checks these on the shared app before any other Activity slice ships.
+
+### Our design
+
+**Shell.**
+- A second Vite entry, `web/activity.html` → `web/src/activity/main.tsx`, holds the same renderer plus
+  `@discord/embedded-app-sdk` (pinned).
+- It is served at `/activity/*` on bots.camelai.com, and only there, with:
+  - `Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors https://discord.com https://*.discord.com https://*.discordsays.com`;
+  - no `X-Frame-Options`.
+
+  The trusted app keeps `X-Frame-Options: DENY` (src/app/static.ts:69).
+- The URL mapping for each app is `/` → `bots.camelai.com/activity`. The shell's API is `/activity/api/*`, which it
+  reaches as relative `/api/*` through the proxy.
+- The shell holds no bot code, so this CSP is all the shell needs.
+
+**Token.** `POST /activity/api/session` takes `{app, code, instance}`. The server then:
+1. Exchanges `code` with that app's client secret. For the shared app that is `DISCORD_CLIENT_SECRET`
+   (src/app/main.ts:184), the same one web login uses. For an own app it is the sealed secret
+   (src/discord/apps.ts:911).
+2. Reads `/users/@me` to learn who the user is.
+3. Verifies the instance with the app's bot token: the user must be in `users`, and `location.guild_id` becomes the
+   guild.
+4. Stores an `activity_sessions` row. The row keeps the Discord access token sealed so manager checks can run later.
+5. Returns `{access_token, session}`. The SDK needs `access_token` for `authenticate`. `session` is a 48-hex bearer,
+   kept as a hash and valid for 1 hour. Renewing it repeats `authorize` with `prompt:"none"`.
+
+Scopes are `identify guilds`. Rights come from `GuildAccess` logic over `/users/@me/guilds` (guild-access.ts:37)
+called with that token:
+- the owner is `owner`;
+- someone with `managesGuild` is `manager`;
+- any other verified participant is `member`.
+
+Reads accept a session that is still valid. Writes check the instance again (the user must still be in `users`), and
+check the rights again for `guildAdmin` or `owner` methods, before the call is admitted. DMs and group DMs (with no
+`guild_id`) show "Pages work in servers" in v1.
+
+**Which bot: the shared camelBot app.** Many camel bots share one app in a server, but the app has one Activity.
+- Set the shared entry point to `APP_HANDLER`. "Launch" then answers with an ephemeral select listing the bots in this
+  guild that have a page this person may open (`installedBots`, guild-access.ts:84). Choosing one answers the select
+  with `LAUNCH_ACTIVITY`.
+- Add `/camel page bot:<name>` (a subcommand of the global `/camel`, src/discord/camel/index.ts:60), and let a bot
+  attach a **Open page** button (`ctx.discord` component `{ type: "page", page?: "id" }`). Both answer with
+  `LAUNCH_ACTIVITY` directly.
+- On each launch we store `activity_launches(app, instance, bot, page, guild, channel, launcher, at)`, keyed by the
+  `activity_instance.id` from the callback response.
+- When the shell connects, it looks up its instance. The first launch decides which bot the instance shows. If there is
+  no row (an App Launcher start through the old `DISCORD_LAUNCH_ACTIVITY` handler), the shell shows the same bot
+  picker, and the first choice is saved for that instance.
+- `/camel page` checks the same rights as the page itself. The Activity shows only that bot. Sibling bots are never
+  reachable through another bot's instance.
+
+**Which bot: own apps.** One app means one bot, so the entry point is that bot's page and it needs no picker. The
+owner's steps are portal-only, because there is no API:
+1. Activities → Settings: Enable Activities, plus iOS and Android if wanted.
+2. Activities → URL Mappings: `/` → `bots.camelai.com/activity`.
+3. Give camel the app's client secret. The existing client-secret flow
+   (web/src/pages/client-secret-page.tsx, `hasClientSecret`) already does this.
+
+We detect step 1 with no extra work: `syncAppCommands` already keeps the entry point and records its name
+(src/discord/commands.ts:418–437, `apps.setEntryPoint` apps.ts:1215, migration 045). We detect step 2 when the shell
+first loads with that client id. The bot page's Page tab shows this checklist with each step's status, and
+camel-builder's `own-apps` guide links to it. We leave the own app's handler as Discord set it, the default
+`DISCORD_LAUNCH_ACTIVITY`, so it needs no interaction routing.
+
+**Live refresh (minimal).** `GET /api/bots/:id/pages/events` (web) and `/activity/api/events` (Activity) are SSE
+streams. They are built like the existing `/live` stream (api.ts:1423), polling every 1 s (`LIVE_POLL_MS`, api.ts:128)
+and closing after 10 min with a client reconnect.
+- **Events.** The stream sends `event: changed {seq}` when the bot's committed data moves. That is
+  `max(seq) from bot_log where bot=$1` (migrations/002_storage.sql:19), or the preview store's equivalent. It also
+  sends `changed` right after any page method completes, which covers Discord-only side effects.
+- **On `changed`.** Every open viewer of that bot, in the same Activity instance or on the web, refetches the data of
+  the tab it is showing, at most once per 2 s per viewer.
+- **Rights.** The stream checks the session or rights when it connects and when it reconnects, and closes when the
+  session expires.
+- **Payload.** It carries only seq numbers, never data.
+- **Cost.** At 20 viewers and 5 fetches each, one bot write costs at most 100 read-only runs. That is acceptable for
+  v1, and we measure it.
+- **Left for later:** per-data invalidation (methods returning `refresh: ["top"]`, read sets tracked per data), shared
+  read results per instance, presence and cursors, optimistic updates, push without polling (Postgres `NOTIFY`), and a
+  per-instance shared state API.
+
+## 6. Builder
+
+- **The always-loaded prompt** is at its 18,500-character guard (tests/builder.test.ts:169). The only change there is to
+  replace one line, net ≤ +40 characters. If it still does not fit, trim words elsewhere in the same PR:
+  > For a bot page or Discord Activity, read `read_guide` pages.
+- **New guide topic `pages`.** Register `pages: { code: true, parts: [{ doc: "guides", section: "Pages" }] }` in
+  `TOPICS` (src/api/guides.ts:83). The guide must stay under 4,000 characters (tests/builder-guides.test.ts:131), and
+  its index line under 130 characters (same file, line 43).
+- **Checking with `preview_ui`.** Keep #677's tool name and step schema. It renders the draft page with our renderer in
+  #677's headless browser worker (`src/ui/browser-worker.ts` on #677), using an owner preview session against preview
+  data.
+  - Its steps click by `label`/`text` instead of CSS selector, since pages have no author markup, and take
+    `as: "owner"|"manager"|"member"` to show what each persona would see.
+  - It returns a screenshot, the pruned tree, data and call errors, and assertions.
+  - It runs in previews only.
+
+Draft guide text (DRAFT: for Claude to finalize and measure):
+
+```md
+## Pages
+<!-- index: pages: a page for the bot (stats, lists, buttons, its settings) on its web page and as a Discord Activity -->
+A page is `ui/<id>.tsx` (`ui/index.tsx` first) that imports only from `@camel/ui` and is `export default (<Page>…</Page>)`.
+Components: Page, Section, Text, Stat, Table, List, Chart, Form+Field, Button, Tabs+Tab, Image, Settings.
+Values are literals, `config.KEY`, `bot.data("name", args)` (and its fields), or the row in `(row) => …` under List/Table.
+No other code: no variables, operators, conditions or .map. Compute in the data handler; format with `format`.
+Declare handlers in `export const ui = { data: { name: { access, input, output, run(args, ctx, call) } }, methods: {…} }`.
+`call` is trusted: `call.user`, `call.guild`, `call.rights`. Always filter rows by `call.guild.id`.
+`access`: "owner" (default), "guildAdmin" (Manage Server), "member" (anyone in the Activity). Give members only what
+they should read; a member method must touch only `call.user.id`'s rows.
+Data handlers only read (no writes, ctx.ai, fetch or Discord actions); methods do the changes and run once per click.
+Pages update for everyone after a method or any write. A page with no ui/ is its Settings.
+After saving, check it: preview_ui (as: owner, then member), fix problems, then tell the person it's on the bot's page and
+in Discord with /camel page.
+```
+
+## 7. Security review
+
+- **No untrusted code in browsers.** Page files are parsed, never run, and only the JSON tree leaves the server. The
+  renderer is our code. It has a fixed switch over node types, and an unknown type renders nothing and logs. Bot output
+  (data results) is JSON that only flows into text children and attributes we choose.
+- **XSS boundary.**
+  - Every bot string is a React text child or a `title`/`aria-label` attribute.
+  - There is no `dangerouslySetInnerHTML` and no markdown. Links are not in v1.
+  - URLs only reach `Image.src`, and nothing reaches `href`.
+  - `style` and `className` are refused at compile time, and the renderer drops them as well.
+- **Images.** `src` must be `https:` on this allow-list:
+  - `cdn.discordapp.com`
+  - `media.discordapp.net`
+  - our object-store image host, so bots get `ctx.images` results
+
+  Our server proxies every image through `/api/pages/img?u=`. That one path validates the URL, fetches the image (at
+  most 5 MB, `image/*` only), and returns it with `content-type` taken from a sniff, plus `content-disposition:
+  inline`. This hides viewer IPs from third parties and works under Discord's CSP through the mapping.
+- **Authorization.** Each `data` and `call` request is authorized against the bot, the guild (installed, through
+  `configGuilds`), the viewer's current rights and the item's `access`, and for Activities the instance's participants.
+  This happens in the request and is checked again for writes before execution. It fails closed on Discord errors
+  (`failClosed`, guild-access.ts:124). The pruned tree is presentation only. A guild id in the body has to match the
+  session; it never sets it.
+- **Activity tokens.**
+  - Discord access tokens stay on the server, sealed. They go to the browser only once, for `authenticate`, and are
+    never logged or given to bot code.
+  - Our session bearer is a random value stored as a hash, valid for 1 hour, and bound to `(app, instance, user,
+    guild, bot)`.
+  - Code exchange uses `redirect_uri`-less Activity OAuth and accepts only the app ids we serve.
+  - Optionally, check Discord's proxy signatures (`X-Signature-Ed25519`) on `/activity/api/*` (slice A2).
+- **Cross-bot isolation.** The shared app's instance is bound to one bot at launch. Sibling bots in the same server
+  cannot be called through it, because the server derives the bot from the session.
+- **Abuse and cost.**
+  - Reads are read-only, with no AI or fetch, so a page loop costs CPU only. The per-viewer guard (§3) and refresh
+    coalescing bound it.
+  - Methods keep every existing spend limit.
+  - An operator kill switch `PAGES_ENABLED` turns off the page routes and Activity shell; Discord handlers keep running.
+  - Logs record the method, actor rights, duration, bytes and outcome, never the args or results.
+- **Member data.** Bot SQL is one database per bot, not per server (bot-ui.md:225). A member's data must be filtered by
+  the handler. The guide and `check`'s warning say this. Separate storage per server is the later isolation story, so
+  until then member methods stay explicit opt-ins.
+
+## 8. CTO steps and slices
+
+**Manual steps (Miguel).**
+1. Shared camelBot app, Developer Portal:
+   - Activities → Settings: Enable Activities, tick iOS and Android, orientation Unlocked.
+   - URL Mappings: `/` → `bots.camelai.com/activity`, plus the staging app → its staging host.
+   - Check the Installation contexts (Guild Install, which is already there).
+   - Confirm whether `EMBEDDED` or public availability needs a request to Discord.
+2. Set the entry point handler to `APP_HANDLER`. This is possible in the portal or by PATCHing the entry point command;
+   slice A3 does the PATCH, but it needs the go-ahead.
+3. Approve that `bots.camelai.com/activity/*` may be framed by `*.discordsays.com`/`discord.com`. No new domain, DNS or
+   Terraform is needed.
+4. Decide whether member methods (writes) are allowed in v1 or kept owner/admin only. Recommended: allowed with the
+   warning.
+
+**Slices** (one PR each; ∥ means it can run in parallel).
+
+| # | Slice | Depends |
+| --- | --- | --- |
+| P1 | `src/shared/pages/` tree types, resolver and pruning, plus the compiler with tests. `.tsx` under `ui/` in `FILE_TYPES`, with `ui/` left out of `codeOf` and typecheck | — |
+| P2 | `ui` export: prelude describe, `loadScript` validation, `PageEvent`, read-only host mode (port #677 `beginEvent readOnly` and host refusals), dedupe table in bot SQLite | — ∥ P1 |
+| P3 | `checkDraft` wiring: compile problems and warnings, `bot_versions.pages`, rollback copy | P1, P2 |
+| P4 | API routes (pages, page, data, call), `GuildAccess` authorization, guard with `limitHit`, preview vs live, `PAGES_ENABLED` | P3 |
+| P5 | Web renderer components and the owner Page tab with server picker and preview toggle, plus i18n | P1 (mock API) ∥ P4 |
+| P6 | Server settings integration and `hasPage`; generated Settings page for bots without `ui/` | P5 |
+| P7 | SSE `changed` stream and client refetch coalescing | P4 ∥ P5 |
+| P8 | `preview_ui` for pages (port #677 browser worker, label steps, `as` personas) and the `pages` guide with the prompt line | P4, P5 |
+| A1 | Activity spike on the staging shared app: shell entry, mapping, `authorize`→`/activity/api/session`, instance verify; settles the unconfirmed points | Miguel step 1 ∥ P1–P3 |
+| A2 | Activity sessions, rights, `member` access, member pruning, events through the shell; optional proxy signatures | A1, P4, P7 |
+| A3 | Shared-app launch: `APP_HANDLER` entry point picker, `/camel page`, `{type:"page"}` button, `activity_launches` | A2, Miguel step 2 |
+| A4 | Own-app Activities: checklist on the Page tab, client-secret exchange, mapping detection, `own-apps` guide line | A2 |
+| I1 | Image proxy with allow-list | P5 (∥) |
+
+Run P1, P2, P5 (on mocks) and A1 at the same time. Then P3 → P4. P6, P7, P8 and I1 can then run in parallel. A2–A4 come
+last.
