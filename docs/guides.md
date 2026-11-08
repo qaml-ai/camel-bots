@@ -472,6 +472,7 @@ Other voice bots, the same way:
 - Tables come from `migrations`, run once each in order: never edit one that ran, add an `alter table`. Each table's
   key starts with `guild_id`: one database serves every server.
 - `lib/core/` is rarely changed: every module relies on it, and its functions keep their shapes.
+- A template bot keeps its modules' `/settings`; use `manifest.config` only for a custom module's own settings.
 
 ## Inbound webhooks
 <!-- index: webhooks: inbound webhooks, signatures -->
