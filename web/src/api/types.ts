@@ -721,6 +721,23 @@ export const serverIdentitySchema = z.object({
 });
 export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
 /** A bot's secret (ctx.secrets): its name and when it was set; its value never comes back. */
+// Response shapes mirror the server; refinements belong to its manifest and write validation.
+const configValueSchema = z.union([z.string(), z.number(), z.boolean()]);
+const configOptionBase = {
+  label: z.string(), description: z.string().optional(), group: z.string().optional(),
+  showIf: z.object({ key: z.string(), equals: configValueSchema }).optional(),
+};
+const configOptionSchema = z.discriminatedUnion("type", [
+  z.object({ ...configOptionBase, type: z.literal("boolean"), default: z.boolean() }),
+  z.object({ ...configOptionBase, type: z.literal("text"), default: z.string(), multiline: z.boolean().optional() }),
+  z.object({ ...configOptionBase, type: z.literal("number"), default: z.number(), min: z.number().optional(), max: z.number().optional() }),
+  z.object({ ...configOptionBase, type: z.literal("select"), default: z.string(), choices: z.array(z.object({ label: z.string(), value: z.string() })) }),
+]);
+export const botConfigSchema = z.object({
+  schema: z.record(z.string(), configOptionSchema), values: z.record(z.string(), configValueSchema),
+  resetKeys: z.array(z.string()), revision: z.number().int().nonnegative(), schemaVersion: z.string(),
+});
+export type { BotConfigView, ConfigPatch } from "@shared/bot-config";
 export const botSecretSchema = z.object({ name: z.string(), updatedAt: z.string() });
 export type BotSecret = z.infer<typeof botSecretSchema>;
 export const botSecretsSchema = z.object({ secrets: z.array(botSecretSchema), max: z.number(), available: z.boolean() });
@@ -794,7 +811,7 @@ export const checkSchema = z.object({
   ok: z.boolean(),
   manifest: manifestSchema.optional(),
   /** When it bundles: which handlers it has. A `message` handler may read ordinary messages (Message Content). */
-  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"])).optional(),
+  handlers: z.array(z.enum(["configChanged", "message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"])).optional(),
   problems: z.array(z.object({ file: z.string().optional(), line: z.number().optional(), message: z.string() })),
 });
 export type CheckResult = z.output<typeof checkSchema>;

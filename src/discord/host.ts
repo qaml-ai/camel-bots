@@ -765,6 +765,7 @@ export class DiscordBotHost implements DiscordHost {
       return first;
     }
     const e = this.#event;
+    if (e.kind === "configChanged") throw new HostError("a configuration change has nothing to reply to; use ctx.discord.send(channel, message)");
     if (e.kind === "feed") throw new HostError("a feed event has nothing to reply to; use ctx.discord.send(channel, message)");
     if (e.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
     if (e.kind === "erlc") throw new HostError("an ER:LC event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");

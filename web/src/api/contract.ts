@@ -1,3 +1,4 @@
+import type { BotConfigView, ConfigPatch } from "@shared/bot-config";
 import type { CreditProduct, PaywallAction, PaywallTrigger } from "@shared/paywall";
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type { CreateFlowStep } from "@shared/create-flow-steps";
@@ -189,6 +190,8 @@ export interface Api {
    */
   setMadeWith(id: string, shown: boolean, expect?: 0 | 100): Promise<Bot>;
   /** Its secrets (ctx.secrets): names only. */
+  botConfig(id: string, preview?: boolean): Promise<BotConfigView>;
+  setBotConfig(id: string, patch: ConfigPatch, preview?: boolean): Promise<BotConfigView>;
   botSecrets(id: string): Promise<BotSecrets>;
   /** Add a secret, or give it a new value (400 invalid_name or invalid_value; 409 too_many). */
   setBotSecret(id: string, name: string, value: string): Promise<BotSecret>;

@@ -1,5 +1,6 @@
 import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, VIDEO_STATES, CREATOR_NOTE_MAX, DECLINE_REASONS, VIDEO_REASONS } from "../shared/creators.ts";
 import { z } from "zod";
+import { BotConfigViewSchema, ConfigPatchSchema, ConfigSchemaSchema } from "../runtime/config-schema.ts";
 import { CREDIT_PRODUCTS, PAYWALL_ACTIONS, PAYWALL_TRIGGERS } from "../shared/paywall.ts";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { CREATE_FLOW_STEPS, START_SCREEN_SLUG } from "../shared/create-flow-steps.ts";
@@ -310,6 +311,7 @@ export const FileEntry = z.object({ path: z.string(), size: z.number().int() }).
 export const FileContent = z.object({ path: z.string(), content: z.string() }).meta({ id: "FileContent" });
 
 export const ManifestSchema = z.object({
+  config: ConfigSchemaSchema.optional(),
   commands: z.array(z.record(z.string(), z.unknown())).optional(),
   webhooks: z.array(z.object({ name: z.string() })).optional(),
   feeds: z.array(z.object({ url: z.string(), name: z.string().optional() })).optional(),
@@ -608,6 +610,8 @@ export const BotReach = z.object({
     grantUrl: z.string().describe("Discord's screen that grants them, for someone who manages the server"),
   })).describe("For a released bot that listens in voice, on either app: its servers where its app can't join or talk in voice channels"),
 }).meta({ id: "BotReach", description: "Where messages (blocked, unheard: a bot under its own app, while its app is ready) and voice (any released voice bot) can't reach a bot" });
+export const BotConfig = BotConfigViewSchema.meta({ id: "BotConfig" });
+export const SetBotConfig = ConfigPatchSchema.meta({ id: "SetBotConfig" });
 export const BotSecret = z.object({
   name: z.string().describe("As the bot's code reads it: ctx.secrets.NAME"),
   updatedAt: z.string().describe("When its value was last set"),

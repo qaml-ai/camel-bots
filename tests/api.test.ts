@@ -1317,7 +1317,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
  * signed-in users. Nothing on it runs bot code: no v8-exec process starts, so tests on it run without v8-exec too.
  * `member`: how each user is in GUILD, as Discord's guild list says when asked (else its owner, with Administrator).
  */
-async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean; member?: (user: keyof typeof USERS) => { owner: boolean; permissions: bigint } } = {}) {
+async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean; databasePoolSize?: number; member?: (user: keyof typeof USERS) => { owner: boolean; permissions: bigint } } = {}) {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
   const v8 = new V8Exec({ prespawn: 0 });
@@ -1343,9 +1343,11 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
     return undefined;
   };
   const { pool } = await testDatabase();
+  const database = pool();
+  if (options.databasePoolSize !== undefined) database.options.max = options.databasePoolSize;
   const publicUrl = "https://bots.example";
   node = await createNode({
-    node: "apps-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: "apps-node", database, dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: "camelrun-key" },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -1949,4 +1951,132 @@ test("inbound webhooks: owner controls, live delivery, private payloads and isol
   assert.equal((await fetch(node.url + path, { method: "POST", body: "{}" })).status, 404);
   assert.equal((await call(ana, "PATCH", `/api/bots/${bot}`, { paused: true })).status, 200);
   assert.equal((await fetch(node.url + new URL(rotated.body.url).pathname, { method: "POST", body: "{}" })).status, 503);
+});
+
+test("bot configuration: owner controls, durable notification failure, live snapshots and isolated preview values", { skip, timeout: 60_000 }, async t => {
+  const { node, call, create, ana, bo, db, sourceRuntime } = await appsNode(t);
+  const bot = await create(ana, "configurable");
+  const files = { "bot.ts": `
+    export const manifest = { config: {
+      enabled: { type: "boolean", label: "Enabled", default: true },
+      greeting: { type: "text", label: "Greeting", default: "hello" },
+      count: { type: "number", label: "Count", default: 2, min: 1, max: 10 }
+    } };
+    export default {
+      message(event, ctx) { ctx.log(ctx.config.greeting); },
+      configChanged(event, ctx) {
+        ctx.log("changed:" + ctx.config.greeting);
+        throw new Error("notification failed");
+      }
+    };
+  ` };
+  const configPool = new V8Exec({ prespawn: 0 });
+  t.after(() => configPool.close());
+  const built = await import("../src/runtime/index.ts").then(m => m.bundleBot(files, "bot.ts", { pool: configPool }));
+  const version = await node.versions.create(bot, built.script, built.manifest, { handlers: built.handlers });
+  await node.release(bot, version.version);
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const snapshot = await drafts.pinRelease(bot, version.version, files);
+  await drafts.restore(bot, snapshot);
+  await db.query("update app_bots set saved_snapshot=$2 where bot=$1", [bot, snapshot]);
+  const path = `/api/bots/${bot}/config`;
+  const live = await call(ana, "GET", path);
+  assert.equal(live.status, 200);
+  assert.equal(live.body.values.greeting, "hello");
+  for (const method of ["GET", "PATCH"]) assert.equal((await call(bo, method, path, method === "PATCH" ? { values: { enabled: false }, revision: 0, schemaVersion: String(version.version) } : undefined)).status, 404);
+  const invalid = await call(ana, "PATCH", path, { revision: live.body.revision, schemaVersion: live.body.schemaVersion, values: { count: 0 } });
+  assert.equal(invalid.status, 400);
+  assert.match(invalid.body.error.message, /count.*at least 1/);
+  const patch = { revision: live.body.revision, schemaVersion: live.body.schemaVersion, values: { greeting: "live value" } };
+  const changed = await call(ana, "PATCH", path, patch);
+  assert.equal(changed.status, 200, JSON.stringify(changed.body));
+  assert.equal(changed.body.values.greeting, "live value");
+  assert.equal((await call(ana, "PATCH", path, patch)).status, 409);
+  for (let i = 0; i < 150; i++) {
+    if ((await db.query("select 1 from bot_events where bot=$1 and kind='configChanged'", [bot])).rowCount) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const { rows: events } = await db.query("select ok from bot_events where bot=$1 and kind='configChanged'", [bot]);
+  assert.deepEqual(events.map(row => row.ok), [false], "notification ran once and failed");
+  assert.equal((await call(ana, "GET", path)).body.values.greeting, "live value", "failure does not undo settings");
+  assert.equal((await db.query("select version from bot_releases where bot=$1", [bot])).rows[0].version, version.version, "edit needs no release");
+  const run = await node.dispatcher.dispatch({ kind: "message", bot, guild: GUILD, channel: CHANNEL, user: { id: USERS.ana.id, name: "Ana" }, at: Date.now(), message: { id: "config-message", content: "hello", mentionsBot: true } });
+  assert.equal(run.ran, true);
+  assert.ok((await db.query("select message from bot_logs where bot=$1", [bot])).rows.some(row => row.message === "live value"));
+  const preview = await call(ana, "GET", `${path}?preview=true`);
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.equal(preview.body.values.greeting, "hello");
+  const previewSaved = await call(ana, "PATCH", `${path}?preview=true`, { revision: 0, schemaVersion: preview.body.schemaVersion, values: { greeting: "preview value" } });
+  assert.equal(previewSaved.status, 200, JSON.stringify(previewSaved.body));
+  const previewRun = await call(ana, "POST", `/api/bots/${bot}/preview`, { kind: "message", content: "hello" });
+  assert.equal(previewRun.body.outcome.ok, true, JSON.stringify(previewRun.body));
+  assert.ok(previewRun.body.outcome.logs.some((line: { message: string }) => line.message === "preview value"));
+  assert.equal((await call(ana, "GET", path)).body.values.greeting, "live value");
+  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot=$1", [bot])).rows[0].n, 2);
+  const reset = await call(ana, "DELETE", `/api/bots/${bot}/preview`);
+  assert.equal(reset.status, 204);
+  assert.equal((await call(ana, "GET", `${path}?preview=true`)).body.values.greeting, "hello");
+  const retyped = await import("../src/runtime/index.ts").then(m => m.bundleBot({ "bot.ts": files["bot.ts"].replace('type: "text", label: "Greeting", default: "hello"', 'type: "number", label: "Greeting", default: 7') }, "bot.ts", { pool: configPool }));
+  const next = await node.versions.create(bot, retyped.script, retyped.manifest, { handlers: retyped.handlers });
+  await node.release(bot, next.version);
+  const fallback = await call(ana, "GET", path);
+  assert.equal(fallback.body.values.greeting, 7);
+  assert.deepEqual(fallback.body.resetKeys, ["greeting"]);
+  assert.equal((await call(ana, "PATCH", path, { revision: changed.body.revision, schemaVersion: changed.body.schemaVersion, values: { enabled: false } })).status, 409);
+  await node.release(bot, version.version);
+  assert.equal((await call(ana, "GET", path)).body.values.greeting, "live value", "returning to a compatible schema restores the override");
+});
+
+test("preview configuration rejects a draft changed while its save waits for the bot lock", { skip, timeout: 30_000 }, async t => {
+  const { node, call, create, ana, db, sourceRuntime } = await appsNode(t, { databasePoolSize: 1 });
+  const previousTimeout = node.db.options.connectionTimeoutMillis;
+  node.db.options.connectionTimeoutMillis = 1_000;
+  t.after(() => { node.db.options.connectionTimeoutMillis = previousTimeout; });
+  const bot = await create(ana, "config-race");
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const volume = await drafts.volume(bot);
+  const source = (maximum: number) => `export const manifest = { config: {
+    count: { type: "number", label: "Count", default: 1, min: 0, max: ${maximum} }
+  } }; export default { async message() {} };`;
+  await volume.write("bot.ts", source(10));
+  const path = `/api/bots/${bot}/config?preview=true`;
+  const initial = await call(ana, "GET", path);
+  assert.equal(initial.status, 200, JSON.stringify(initial.body));
+
+  const lock = await db.connect();
+  let saving: ReturnType<typeof call> | undefined;
+  try {
+    await lock.query("begin");
+    await lock.query("select bot from app_bots where bot = $1 for update", [bot]);
+    const { rows: [{ pid }] } = await lock.query("select pg_backend_pid() as pid");
+    saving = call(ana, "PATCH", path, { revision: 0, schemaVersion: initial.body.schemaVersion, values: { count: 8 } });
+    // Wait for this PATCH's actual database lock, not an arbitrary delay or another test's query.
+    const deadline = Date.now() + 10_000;
+    let waiting = false;
+    while (!waiting && Date.now() < deadline) {
+      waiting = (await db.query(`select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))
+        and query = 'select bot from app_bots where bot = $1 and owner = $2 for update'`, [pid])).rowCount === 1;
+      if (!waiting) await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.ok(waiting, "the save must have bundled the old draft and reached the bot lock");
+    await volume.write("bot.ts", source(5));
+  } finally {
+    await lock.query("rollback");
+    lock.release();
+  }
+  const refused = await saving!;
+  assert.deepEqual(code(refused), [409, "config_conflict"]);
+  assert.match(refused.body.error.message, /draft changed/i);
+  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot = $1", [bot])).rows[0].n, 0);
+  const fresh = await call(ana, "GET", path);
+  assert.equal(fresh.body.revision, 0);
+  assert.equal(fresh.body.values.count, 1);
+  assert.notEqual(fresh.body.schemaVersion, initial.body.schemaVersion);
+  // A transaction must not borrow a second connection to resolve the draft volume. With a one-connection pool
+  // that would deadlock; the source recheck uses the handle resolved before the transaction instead.
+  const saved = await call(ana, "PATCH", path, { revision: 0, schemaVersion: fresh.body.schemaVersion, values: { count: 4 } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.values.count, 4);
 });

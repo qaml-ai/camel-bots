@@ -34,6 +34,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Visible<"command">, Sdk.CommandEvent>,
       Same<Visible<"interaction">, Sdk.InteractionEvent>,
       Same<Visible<"feed">, Sdk.FeedEvent>,
+      Same<Visible<"configChanged">, Sdk.ConfigChangedEvent>,
+      Same<Awaited<ReturnType<NonNullable<Host.BotHost["config"]>>>, Host.ConfigValues>,
       Same<Host.Feeds, Sdk.Feeds>,
       Same<Visible<"schedule">, Sdk.ScheduleEvent>,
       Same<Visible<"reaction">, Sdk.ReactionEvent>,
@@ -85,7 +87,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Parameters<Host.BotHost["discord"]["addRole"]>, [Snowflake, Snowflake, Snowflake, Sdk.ModerationOptions]>,
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
-    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
       true, true, true, true, true, true, true, true, true, true, true,
       true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
     type Snowflake = string;`;

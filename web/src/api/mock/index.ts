@@ -1,3 +1,4 @@
+import { configValueProblem, configValuesTooLarge, resolveConfig, type ConfigOverrides, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
 import { TEMPLATE_STARTS, templateStartBlock } from "@shared/template-starts";
 import { startAddOnIds } from "@shared/create-flow-steps";
 import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
@@ -27,6 +28,15 @@ import { teamMessageBlock } from "@/lib/preview-news";
 import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
 import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits";
+
+type ConfigState = Pick<BotConfigView, "schema" | "revision" | "schemaVersion"> & { overrides: ConfigOverrides };
+const configViews = new Map<string, ConfigState>();
+const exampleConfig: ConfigSchema = {
+  enabled: { type: "boolean", label: "Enabled", default: true },
+  greeting: { type: "text", label: "Greeting", default: "Hello!", multiline: true, group: "Messages", showIf: { key: "enabled", equals: true } },
+  tone: { type: "select", label: "Tone", default: "friendly", group: "Messages", choices: [{ label: "Friendly", value: "friendly" }, { label: "Formal", value: "formal" }] },
+  cooldown: { type: "number", label: "Cooldown (seconds)", default: 30, min: 0, max: 3600 },
+};
 
 /** Half a second of a soft tone at `hz`, as a WAV (24 kHz mono 16-bit, as camelRun's previews are). */
 function chime(hz: number): Blob {
@@ -711,6 +721,7 @@ export const mockApi: Api = {
   async resetPreview(id) {
     await latency();
     find(id).testData = {};
+    configViews.delete(`${id}:true`);
     save(state);
     mockRuns.reset(id, "person");
     mockRuns.dropSchedules(id);
@@ -834,6 +845,36 @@ export const mockApi: Api = {
     // Adding it to a channel answers that channel's unheard messages, as the server's join does.
     const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
     return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };
+  },
+  async botConfig(id, preview = false) {
+    find(id);
+    const key = `${id}:${preview}`;
+    if (!configViews.has(key)) {
+      const schema = id === "bot_mochi" ? exampleConfig : {};
+      configViews.set(key, { schema, overrides: {}, revision: 0, schemaVersion: preview ? "preview" : "1" });
+    }
+    const { schema, overrides, revision, schemaVersion } = configViews.get(key)!;
+    return structuredClone({ schema, ...resolveConfig(schema, overrides), revision, schemaVersion });
+  },
+  async setBotConfig(id, patch, preview = false) {
+    await this.botConfig(id, preview);
+    const key = `${id}:${preview}`;
+    const old = configViews.get(key)!;
+    if (patch.revision !== old.revision || patch.schemaVersion !== old.schemaVersion) throw new ApiError(409, "config_conflict", "Configuration changed. Reload settings.");
+    const overrides: ConfigOverrides = patch.resetAll ? {} : { ...old.overrides };
+    for (const [name, value] of Object.entries(patch.values)) {
+      if (!Object.hasOwn(old.schema, name)) throw new ApiError(400, "invalid_request", `Configuration ${name}: no such option`);
+      if (value === null) { delete overrides[name]; continue; }
+      const field = old.schema[name]!;
+      const problem = configValueProblem(field, value);
+      if (problem) throw new ApiError(400, "invalid_request", `Configuration ${name}: ${problem}`);
+      overrides[name] = { type: field.type, value };
+    }
+    const resolved = resolveConfig(old.schema, overrides, false);
+    if (configValuesTooLarge(resolved.values) || configValuesTooLarge(overrides)) throw new ApiError(400, "invalid_request", "Configuration must fit 32 KiB. Shorten values or reset unused overrides; keep documents in bot storage.");
+    const revision = old.revision + (JSON.stringify(overrides) === JSON.stringify(old.overrides) ? 0 : 1);
+    configViews.set(key, { ...old, overrides, revision });
+    return structuredClone({ schema: old.schema, ...resolved, revision, schemaVersion: old.schemaVersion });
   },
   async botSecrets(id) {
     await latency();
