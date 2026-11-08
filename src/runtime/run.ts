@@ -1,7 +1,7 @@
 import { resolveConfig } from "../shared/bot-config.ts";
 import { PAGE_LIMITS, READ_ONLY_REFUSAL, accessAllows, jsonValueProblem, pageCallProblem, type PageHandlerSpec } from "../shared/bot-ui.ts";
 import { readFileSync } from "node:fs";
-import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type ExpressionImage, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type ExpressionImage, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type PageEvent, type SqlRow, type SqlValue } from "../types.ts";
 import { HostError, snowflake } from "../discord/manage.ts";
 import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
 import { CUSTOM_EMOJI, emojiUrl } from "../discord/expressions.ts";
@@ -127,18 +127,12 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   } : options.limits);
   const clock = options.clock ?? new EventClock({ wallMs: limits.wallMs, maxMs: limits.waitingWallMs });
   clock.start();
-  // A page call runs only a declared handler, for a call the server built, by someone its access lets in, with args its
-  // input takes: checked here again whatever the caller checked, before any bot code runs.
+  // A page call runs only what pageProblem lets through, checked here again whatever the caller checked.
   let page: PageHandlerSpec | undefined;
   if (event.kind === "page") {
-    const items = event.op === "data" ? options.version.manifest.ui?.data : event.op === "method" ? options.version.manifest.ui?.methods : undefined;
-    page = items && Object.hasOwn(items, event.name) ? items[event.name] : undefined;
-    const kind = event.op === "data" ? "data" : "method";
-    const problem = !page ? `This bot has no page ${kind} ${String(event.name).slice(0, 64)}`
-      : pageCallProblem(event.call, event) ?? (event.user?.id !== event.call.user.id ? "the call is for another user than its event" : null)
-      ?? (!accessAllows(page.access, event.call.rights) ? `This page ${kind} is for ${page.access === "owner" ? "the bot's owner" : "server managers"} only`
-        : jsonValueProblem(page.input, event.args) && `The ${kind}'s args: ${jsonValueProblem(page.input, event.args)}`);
-    if (problem) { clock.finish(); return { ok: false, reason: "request", error: problem, wallMs: 0, logs: [] }; }
+    const checked = pageProblem(options.version, event);
+    if ("problem" in checked) { clock.finish(); return { ok: false, reason: "request", error: checked.problem, wallMs: 0, logs: [] }; }
+    page = checked.spec;
   }
   const readOnly = event.kind === "page" && event.op === "data";
   const started = performance.now();
@@ -202,6 +196,23 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     if (transaction.open > 0) await host.sql.rollback(1).catch(() => {});
     transaction.open = 0;
   }
+}
+
+/**
+ * Whether a page call may run, before anything of it is recorded or run: a declared handler, for a call the server
+ * built (pageCallProblem), by someone its access lets in, with args its input takes. The dispatcher asks before it
+ * claims a method's call id; runEvent asks again.
+ */
+export function pageProblem(version: Pick<BotVersion, "manifest">, event: PageEvent): { spec: PageHandlerSpec } | { problem: string } {
+  const items = event.op === "data" ? version.manifest.ui?.data : event.op === "method" ? version.manifest.ui?.methods : undefined;
+  const spec = items && Object.hasOwn(items, event.name) ? items[event.name] : undefined;
+  const kind = event.op === "data" ? "data" : "method";
+  if (!spec) return { problem: `This bot has no page ${kind} ${String(event.name).slice(0, 64)}` };
+  const problem = pageCallProblem(event.call, event) ?? (event.user?.id !== event.call.user.id ? "the call is for another user than its event" : null)
+    ?? (!accessAllows(spec.access, event.call.rights) ? `This page ${kind} is for ${spec.access === "owner" ? "the bot's owner" : "server managers"} only` : null);
+  if (problem) return { problem };
+  const args = jsonValueProblem(spec.input, event.args);
+  return args ? { problem: `The ${kind}'s args: ${args}` } : { spec };
 }
 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */

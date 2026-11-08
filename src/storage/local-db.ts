@@ -50,8 +50,11 @@ const PAGE_CALLS_KEPT_MS = 24 * 3600_000;
 /** What SQLite says to a write under `pragma query_only`, and what a data handler is told instead. */
 const READ_ONLY_REFUSAL = "data handlers only read; do this in a method";
 
-/** A page method call's record: `args` its op, name and args' hash; `result` the JSON it returned, or its error. */
-export interface PageCallRecord { id: string; args: string; state: "started" | "ok" | "failed"; result: string | null }
+/**
+ * A page method call's record: `args` the hash of its op, name, args and caller; `result` the JSON it returned ("ok"),
+ * that JSON's hash when it was too big to keep ("done"), or its error ("failed").
+ */
+export interface PageCallRecord { id: string; args: string; state: "started" | "ok" | "done" | "failed"; result: string | null }
 /** How deep a bot's transactions nest (lib/core runs each module's part of an event in one, and modules nest theirs). */
 const MAX_TRANSACTIONS = 16;
 /** Why an event whose transactions ended out of order can only abort: what it wrote may be in the wrong one. */
@@ -114,6 +117,9 @@ export class LocalDatabase {
       const connection = new GuardedConnection(building);
       try {
         connection.trusted(db => db.exec("pragma journal_mode = delete; pragma synchronous = off"));
+        // camel's own tables are there from the start, on every copy alike (never logged: each restore makes them), so
+        // no bot table can take their names first (a rename) and the records' rows in them always have their table.
+        connection.trusted(db => db.exec(`${DELIVERIES_TABLE}; ${PAGE_CALLS_TABLE}`));
         for (const row of input.rows) {
           if (row.seq !== seq + 1) throw new Error(`The log skips from ${seq} to ${row.seq}`);
           const link = chain(hash, row.seq, row.record);
@@ -253,13 +259,20 @@ export class LocalDatabase {
   /** A write of camel's own (its tables, which the bot's SQL can't write), under the statement deadline. */
   private hostWrite(sql: string, params: SqlValue[]) {
     this.open.deadline(this.limits.statementMs);
+    // Triggers off: none of the bot's code runs inside camel's own writes (no bot table can reference these tables, so
+    // no foreign key action reaches the bot's tables either: hostReference).
+    this.open.triggers(false);
     try { this.open.trusted(db => db.prepare(sql).run(...params)); }
     catch (error) {
       const translated = translate(error, this.limits);
       if (this.event && !this.open.db.isTransaction) this.event.broken = translated;
       throw translated;
-    } finally { this.open.deadline(0); }
+    } finally {
+      this.open.triggers(true);
+      this.open.deadline(0);
+    }
   }
+
 
   private current(): EventState {
     if (!this.event) throw new Error("No event is open: SQL runs only inside a handler");
@@ -384,7 +397,7 @@ export class LocalDatabase {
     const before = this.schemaVersion!.get()?.schema_version;
     try {
       const result = this.bounded(event, () => run(this.open.db.prepare(sql)));
-      const problem = this.open.trusted(keylessTable);
+      const problem = this.open.trusted(db => keylessTable(db) ?? hostReference(db));
       if (problem) throw new SqlRefused(problem);
       this.open.trusted(db => db.exec("release schema_change"));
       done = true;
@@ -488,6 +501,16 @@ export function keylessTable(db: DatabaseSync): string | undefined {
     if (nullable) return `Column ${table.name}.${nullable.name} is part of the PRIMARY KEY, so declare it NOT NULL`;
   }
   return undefined;
+}
+
+/**
+ * Why the schema reaches into camel's own tables, if it does: a foreign key to one would let a write of camel's run
+ * the bot's foreign key actions and triggers, or fail it.
+ */
+export function hostReference(db: DatabaseSync): string | undefined {
+  const found = db.prepare(`select m.name as name, f."table" as target from sqlite_schema m join pragma_foreign_key_list(m.name) f
+    where m.type = 'table' and f."table" like '\\_camel\\_%' escape '\\' limit 1`).get() as { name: string; target: string } | undefined;
+  return found ? `Table ${found.name} references ${found.target}, one of camel's own tables: a bot's tables can't reference them` : undefined;
 }
 
 function translate(error: unknown, limits: StorageLimits): Error {

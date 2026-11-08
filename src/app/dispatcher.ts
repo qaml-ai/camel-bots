@@ -7,8 +7,9 @@ import type pg from "pg";
 import type { PageEvent, BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
 import { DiscordBotHost, HostError, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { PAGE_LIMITS } from "../shared/bot-ui.ts";
-import type { BotDatabase, PageCallRecord } from "../storage/bot-database.ts";
-import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
+import { TurnExpired, type BotDatabase, type PageCallRecord } from "../storage/bot-database.ts";
+import { limitHit } from "../ops/limit-hits.ts";
+import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, pageProblem, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { decisionLines, type Ai } from "./ai.ts";
 import { joinOptions, personAsked, recordOptions, RECORDING, type VoiceJoinOptions } from "./voice-options.ts";
@@ -95,7 +96,9 @@ export const BACKLOGGED_RATE_WAIT_MS = 2_000;
  * work; an agent turn's or a tool's keeps its place.
  */
 export function eventLane(event: BotEvent): "interactive" | "background" | "barrier" {
-  if (event.kind === "agent" || event.kind === "tool" || event.kind === "page") return "barrier";
+  // A page's read waits like a person's click; its methods keep their place, as an agent's tools do.
+  if (event.kind === "page") return event.op === "data" ? "interactive" : "barrier";
+  if (event.kind === "agent" || event.kind === "tool") return "barrier";
   return event.kind === "command" || event.kind === "interaction" || event.kind === "authorized" || ("interaction" in event && !!event.interaction)
     || (event.kind === "message" && event.message?.mentionsBot === true)
     ? "interactive" : "background";
@@ -278,6 +281,10 @@ export function toolLimits(manifest: BotManifest, name: string) {
   return { wallMs: tool?.timeoutMs ?? AGENT_LIMITS.toolTimeoutMs.default, ...(tool?.cpuMs ? { cpuMs: tool.cpuMs } : {}) };
 }
 
+/** When a page call gives up: PAGE_LIMITS.wallMs from when the server made it, its wait for the bot's turn included. */
+const pageDeadline = (event: PageEvent) => event.at + PAGE_LIMITS.wallMs;
+const pageRemaining = (event: PageEvent) => Math.max(1, Math.min(PAGE_LIMITS.wallMs, pageDeadline(event) - Date.now()));
+
 /** A page's data call: run read-only (LocalDatabase.begin) and rolled back, never committed. */
 const pageRead = (event: BotEvent) => event.kind === "page" && event.op === "data";
 
@@ -289,9 +296,14 @@ const pageRead = (event: BotEvent) => event.kind === "page" && event.op === "dat
  * never runs it twice. Else "started" is committed in an event of its own, which survives whatever the method's event
  * does, and the method's event begins.
  */
-export async function pageClaim(database: BotDatabase, event: PageEvent): Promise<{ outcome: EventOutcome } | { claimed: PageCallRecord }> {
-  const args = createHash("sha256").update(JSON.stringify([event.op, event.name, event.args])).digest("base64url");
+export async function pageClaim(database: BotDatabase, version: Pick<BotVersion, "manifest">, event: PageEvent): Promise<{ outcome: EventOutcome } | { claimed: PageCallRecord }> {
   const answer = (fields: Omit<EventOutcome, "wallMs" | "logs">): { outcome: EventOutcome } => ({ outcome: { ...fields, wallMs: 0, logs: [] } });
+  // An undeclared or forbidden call, or one with args its input doesn't take, leaves nothing behind, and nobody gets a
+  // stored result without the access its method asks.
+  const checked = pageProblem(version, event);
+  if ("problem" in checked) { database.abortEvent(); return answer({ ok: false, reason: "request", error: checked.problem }); }
+  // A stored result is the caller's: the same id from another person, server or preview is another call's.
+  const args = createHash("sha256").update(JSON.stringify([event.op, event.name, event.args, event.call.user.id, event.call.guild.id, event.call.preview])).digest("base64url");
   let known: PageCallRecord | null;
   try { known = await database.pageCall(event.call.id); }
   catch (error) { database.abortEvent(); throw error; }
@@ -299,6 +311,7 @@ export async function pageClaim(database: BotDatabase, event: PageEvent): Promis
     database.abortEvent();
     if (known.args !== args) return answer({ ok: false, reason: "call_reused", error: "This call id was already used for another method or other args: use a new id for a new call" });
     if (known.state === "ok") return answer({ ok: true, result: JSON.parse(known.result ?? "null"), replayed: true });
+    if (known.state === "done") return answer({ ok: true, result: null, replayed: true, reason: "result_not_kept", error: "This call finished, but its result was too big to keep for a retry: reload the page's data" });
     if (known.state === "failed") return answer({ ok: false, reason: "code", error: known.result ?? "The method failed", replayed: true });
     return answer({ ok: false, reason: "outcome_unknown", error: "This call started but its result was not saved (it may still be running, or it was cut off): check the page's data before trying it again" });
   }
@@ -320,7 +333,11 @@ export async function pageClaim(database: BotDatabase, event: PageEvent): Promis
 export async function pageFinish(database: BotDatabase, claimed: PageCallRecord, outcome: EventOutcome, worked: boolean): Promise<{ outcome: EventOutcome; worked: boolean }> {
   if (outcome.ok) {
     try {
-      const { wrote } = await database.commitEvent({ page: { ...claimed, state: "ok", result: JSON.stringify(outcome.result ?? null) } });
+      // A retry gets the result back only when it is small (PAGE_LIMITS.keptResultBytes); a bigger one, its hash.
+      const json = JSON.stringify(outcome.result ?? null);
+      const kept: PageCallRecord = Buffer.byteLength(json) <= PAGE_LIMITS.keptResultBytes ? { ...claimed, state: "ok", result: json }
+        : { ...claimed, state: "done", result: createHash("sha256").update(json).digest("base64url") };
+      const { wrote } = await database.commitEvent({ page: kept });
       return { outcome, worked: worked || wrote };
     } catch (error) {
       return { outcome: { ...outcome, ok: false, reason: "outcome_unknown", error: `The method's writes may not have been saved: ${(error as Error).message}` }, worked };
@@ -361,6 +378,8 @@ export class Dispatcher {
   private readonly untrimmed = new Map<string, number>();
   /** Deliveries running here or waiting their bot's turn, by bot and delivery (`runOnce`). */
   private readonly delivering = new Map<string, Promise<Dispatched>>();
+  /** Page calls waiting or running here, by bot (live) or preview store (`pageQueue`). */
+  private readonly pageCalls = new Map<string, number>();
   /** When each bot's long wait for its turn was last logged (TURN_WAIT_LOG_MS). */
   private readonly waitLogged = new Map<string, number>();
   /** When each bot's backlogged turn was last logged. */
@@ -626,6 +645,11 @@ export class Dispatcher {
    * them, to find it delivered already, and the bot's queue grew with every round of retries.
    */
   private runOnce(event: BotEvent, place?: Place): Promise<Dispatched> {
+    if (event.kind === "page") {
+      const queued = this.pageQueue(event.bot);
+      if (!queued) { place?.go(); return Promise.resolve({ ran: false, reason: "page_calls_queued" }); }
+      return this.runHere(event, place).finally(queued);
+    }
     const delivery = "delivery" in event ? event.delivery : undefined;
     if (!delivery) return this.runHere(event, place);
     const key = `${event.bot}\n${delivery}`;
@@ -677,8 +701,8 @@ export class Dispatcher {
     // Discord calls do on a rate limit: a flood's events go by at the usual pace. So does any event on a draining node,
     // which Fargate stops 120 s after the drain began.
     const clock = new EventClock({
-      wallMs: event.kind === "tool" ? toolLimits(version.manifest, event.name).wallMs : event.kind === "page" ? PAGE_LIMITS.wallMs : EVENT_LIMITS.defaults.wallMs,
-      maxMs: event.kind === "page" ? PAGE_LIMITS.wallMs : EVENT_LIMITS.defaults.waitingWallMs,
+      wallMs: event.kind === "tool" ? toolLimits(version.manifest, event.name).wallMs : event.kind === "page" ? pageRemaining(event) : EVENT_LIMITS.defaults.wallMs,
+      maxMs: event.kind === "page" ? pageRemaining(event) : EVENT_LIMITS.defaults.waitingWallMs,
       mayWait: () => event.kind !== "page" && !this.draining && (eventLane(event) !== "background" || database.backlog < BACKLOGGED),
     });
     const moderationWaitMs = () => moderationWaitAllowed(database.backlog, database.waitingIn("background"));
@@ -739,9 +763,13 @@ export class Dispatcher {
     const asked = Date.now();
     if (place) await place.ready;
     const waiting = database.queued;
-    const turn = database.beginEvent(eventLane(event), { readOnly: pageRead(event) });
+    const turn = database.beginEvent(eventLane(event), { readOnly: pageRead(event), ...(event.kind === "page" ? { deadline: pageDeadline(event) } : {}) });
     place?.go();
-    await turn;
+    try { await turn; }
+    catch (error) {
+      if (error instanceof TurnExpired) return { ran: false, reason: "page_call_expired" };
+      throw error;
+    }
     const turnStarted = performance.now();
     this.noteWait(event, Date.now() - asked, waiting);
     // A delivery (an inbox key, an agent turn's) runs its handler once: the bot's database records it as the event
@@ -750,7 +778,7 @@ export class Dispatcher {
     // A page method runs once per call id: a retry gets the known result, or outcome_unknown (pageClaim).
     let claimed: PageCallRecord | undefined;
     if (event.kind === "page" && event.op === "method") {
-      const claim = await pageClaim(database, event);
+      const claim = await pageClaim(database, version, event);
       if ("outcome" in claim) return { ran: true, node: this.options.node, outcome: claim.outcome };
       claimed = claim.claimed;
     }
@@ -1000,7 +1028,34 @@ export class Dispatcher {
     };
   }
 
+  /**
+   * Take a place among `bot`'s page calls waiting or running here (PAGE_LIMITS.queuedPerBot): its release, or null when
+   * they are all taken (a limit hit; the page says to try again).
+   */
+  private pageQueue(bot: string): (() => void) | null {
+    const queued = this.pageCalls.get(bot) ?? 0;
+    if (queued >= PAGE_LIMITS.queuedPerBot) {
+      limitHit("page_calls_queued", bot, null, PAGE_LIMITS.queuedPerBot);
+      return null;
+    }
+    this.pageCalls.set(bot, queued + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = (this.pageCalls.get(bot) ?? 1) - 1;
+      if (left > 0) this.pageCalls.set(bot, left); else this.pageCalls.delete(bot);
+    };
+  }
+
   private async previewHere(request: PreviewRequest): Promise<PreviewResult> {
+    if (request.event.kind !== "page") return this.previewRun(request);
+    const queued = this.pageQueue(request.store);
+    if (!queued) return { outcome: { ok: false, reason: "page_calls_queued", error: "Too many page calls are waiting for this bot: try again shortly", wallMs: 0, logs: [] }, actions: [], costUsd: 0 };
+    try { return await this.previewRun(request); } finally { queued(); }
+  }
+
+  private async previewRun(request: PreviewRequest): Promise<PreviewResult> {
     const { store, outbound, ai, testServers } = this.options;
     const { bot, event, owner } = request;
     const database = await store.open(request.store);
@@ -1206,11 +1261,15 @@ export class Dispatcher {
       log: () => {},
     };
     const version: BotVersion = { bot, version: 0, script: request.script, manifest: request.manifest, createdAt: Date.now() };
-    await database.beginEvent("barrier", { readOnly: pageRead(event) });
+    try { await database.beginEvent(eventLane(event) === "interactive" ? "interactive" : "barrier", { readOnly: pageRead(event), ...(event.kind === "page" ? { deadline: pageDeadline(event) } : {}) }); }
+    catch (error) {
+      if (error instanceof TurnExpired) return { outcome: { ok: false, reason: "page_call_expired", error: error.message, wallMs: 0, logs: [] }, actions: [], costUsd: 0 };
+      throw error;
+    }
     // A page method runs once per call id in a preview too, against the preview's database.
     let claimed: PageCallRecord | undefined;
     if (event.kind === "page" && event.op === "method") {
-      const claim = await pageClaim(database, event);
+      const claim = await pageClaim(database, request, event);
       if ("outcome" in claim) return { outcome: claim.outcome, actions: [], costUsd: 0 };
       claimed = claim.claimed;
     }

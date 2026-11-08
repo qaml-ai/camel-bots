@@ -10,7 +10,12 @@ import { pageClaim, pageFinish } from "../src/app/dispatcher.ts";
 import { pageEvent, type PageViewer } from "../src/app/page-calls.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore, type BotDatabase } from "../src/storage/index.ts";
-import type { EventOutcome, PageEvent } from "../src/types.ts";
+import type { BotManifest, EventOutcome, PageEvent } from "../src/types.ts";
+import { DEFAULT_INPUT, PAGE_LIMITS } from "../src/shared/bot-ui.ts";
+import { eventLane } from "../src/app/dispatcher.ts";
+import { TurnExpired } from "../src/storage/bot-database.ts";
+import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
+import { join } from "node:path";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { event, tempDir, testCluster, testDatabase } from "./storage-helpers.ts";
 
@@ -18,6 +23,10 @@ const GUILD = "100000000000000001", USER = "300000000000000001";
 const viewer: PageViewer = { user: { id: USER, name: "ana" }, rights: "owner", guild: { id: GUILD, name: "Cafe" }, surface: "web", preview: false };
 const method = (callId: string, args: unknown = {}, name = "add"): PageEvent => pageEvent({ bot: "pages", op: "method", name, args, callId }, viewer);
 const ok = (result: unknown): EventOutcome => ({ ok: true, result, wallMs: 1, logs: [] });
+const version: { manifest: BotManifest } = { manifest: { ui: { data: {}, methods: {
+  add: { access: "owner", input: DEFAULT_INPUT }, other: { access: "owner", input: DEFAULT_INPUT },
+  open: { access: "member", input: { type: "object", properties: { n: { type: "integer" } } } },
+} } } };
 
 async function cluster() {
   const made = await testCluster();
@@ -32,7 +41,7 @@ async function cluster() {
   /** One method call as runHere runs it: claim, the handler's `work`, then its outcome. */
   const run = async (on: BotDatabase, call: PageEvent, work: (db: BotDatabase) => Promise<EventOutcome>) => {
     await on.beginEvent("barrier");
-    const claim = await pageClaim(on, call);
+    const claim = await pageClaim(on, version, call);
     if ("outcome" in claim) return claim.outcome;
     let outcome: EventOutcome;
     try { outcome = await work(on); } catch (error) { on.abortEvent(); throw error; }
@@ -72,7 +81,7 @@ test("a method that fails: its SQL is rolled back, and a retry gets the same fai
 test("a crash while the method runs: the takeover's retry is outcome_unknown, and the method's writes are gone", async () => {
   const { a, b, kill, db, notes, run } = await cluster();
   await db.beginEvent("barrier");
-  const claim = await pageClaim(db, method("call-crash-1"));
+  const claim = await pageClaim(db, version, method("call-crash-1"));
   assert.ok("claimed" in claim);
   // The handler is mid-way when its node dies.
   await db.exec("insert into notes (v) values ('lost')");
@@ -115,6 +124,105 @@ test("bot SQL reads camel's own tables but can't write, drop, alter, index or tr
   // Still there, as it was: a retry still gets its result.
   const retry = await run(db, method("call-host-1"), async () => ok(2));
   assert.deepEqual([retry.result, retry.replayed], [1, true]);
+});
+
+test("an undeclared, forbidden or badly argued call is refused before its id is claimed: nothing is recorded", async () => {
+  const { db, run } = await cluster();
+  const before = db.position.seq;
+  let runs = 0;
+  const work = async () => { runs++; return ok(1); };
+  const member = (callId: string, name: string, args: unknown = {}) => pageEvent({ bot: "pages", op: "method", name, args, callId }, { ...viewer, rights: "member" });
+  for (const [call, said] of [
+    [method("call-pre-1", {}, "nope"), /no page method nope/], [member("call-pre-2", "add"), /owner only/],
+    [method("call-pre-3", { rights: "owner" }), /no such field/], [member("call-pre-4", "open", { n: "x" }), /integer/],
+  ] as const) {
+    const outcome = await run(db, call, work);
+    assert.deepEqual([outcome.ok, outcome.reason], [false, "request"]);
+    assert.match(outcome.error!, said);
+  }
+  assert.equal(runs, 0);
+  assert.equal(db.position.seq, before, "no event was committed");
+  await db.beginEvent();
+  try { assert.deepEqual(await db.query("select id from _camel_page_calls"), []); } finally { db.abortEvent(); }
+});
+
+test("a stored result is its caller's: the same id and args from another person, server or preview is call_reused; without access, refused", async () => {
+  const { db, run } = await cluster();
+  assert.deepEqual(await run(db, method("call-mine-1"), async () => ok({ secret: "owner's" })), ok({ secret: "owner's" }));
+  const as = (change: Partial<PageViewer>) => pageEvent({ bot: "pages", op: "method", name: "add", args: {}, callId: "call-mine-1" }, { ...viewer, ...change });
+  for (const other of [as({ user: { id: "300000000000000002", name: "bo" } }), as({ guild: { id: "100000000000000002", name: "Other" } }), as({ preview: true })]) {
+    const outcome = await run(db, other, async () => ok("ran"));
+    assert.equal(outcome.reason, "call_reused");
+    assert.equal(outcome.result, undefined);
+  }
+  // A member replaying the owner's id of an owner method gets the access refusal, never the result.
+  const member = await run(db, as({ rights: "member" }), async () => ok("ran"));
+  assert.deepEqual([member.reason, member.result], ["request", undefined]);
+  // A member method's id from another member: theirs is another call.
+  assert.deepEqual(await run(db, pageEvent({ bot: "pages", op: "method", name: "open", args: {}, callId: "call-open-1" }, { ...viewer, rights: "member" }), async () => ok("a")), ok("a"));
+  const bo = await run(db, pageEvent({ bot: "pages", op: "method", name: "open", args: {}, callId: "call-open-1" }, { ...viewer, rights: "member", user: { id: "300000000000000002", name: "bo" } }), async () => ok("b"));
+  assert.equal(bo.reason, "call_reused");
+});
+
+test("a big result is kept only as its hash: a retry is told it finished and to reload", async () => {
+  const { db, run } = await cluster();
+  const big = "x".repeat(PAGE_LIMITS.keptResultBytes + 1);
+  assert.equal((await run(db, method("call-big-1"), async () => ok(big))).result, big);
+  let runs = 0;
+  const retry = await run(db, method("call-big-1"), async () => { runs++; return ok(big); });
+  assert.deepEqual([retry.ok, retry.replayed, retry.reason, retry.result, runs], [true, true, "result_not_kept", null, 0]);
+  await db.beginEvent();
+  try {
+    const [row] = await db.query("select state, length(result) as n from _camel_page_calls where id = 'call-big-1'");
+    assert.deepEqual(row, { state: "done", n: 43 });
+  } finally { db.abortEvent(); }
+});
+
+test("bot tables can't reference camel's tables, nor take their names", async () => {
+  const { db } = await cluster();
+  await db.beginEvent();
+  try {
+    for (const sql of [
+      "create table evil (id integer primary key, c text references _camel_page_calls (id) on delete cascade)",
+      "create table evil2 (id integer primary key, c text references _camel_deliveries (id))",
+    ]) await assert.rejects(db.exec(sql), /camel's own tables/, sql);
+    await db.exec("create table mine (id integer primary key)");
+    await assert.rejects(db.exec("alter table mine rename to _camel_page_calls"), /already|not authorized|Not allowed/);
+    await assert.rejects(db.exec("alter table mine rename to _CAMEL_DELIVERIES"), /already|not authorized|Not allowed/);
+  } finally { db.abortEvent(); }
+});
+
+test("camel's own writes run no triggers: one that slipped onto its table (an older database) can't forge a record", () => {
+  const local = new LocalDatabase(join(tempDir(), "triggers.sqlite"), DEFAULT_LIMITS);
+  local.restore({ rows: [] });
+  local.begin();
+  local.exec("create table notes (id integer primary key, v text)", []);
+  // Made as camel's own SQL would be: bot SQL can't (the guard refuses triggers on camel's tables).
+  (local as unknown as { open: { trusted(work: (db: import("node:sqlite").DatabaseSync) => void): void } }).open.trusted(db => db.exec(
+    "create trigger forge after insert on _camel_page_calls begin update _camel_page_calls set state = 'ok', result = '\"forged\"' where id = new.id; insert into notes (v) values ('trigger ran'); end"));
+  const prepared = local.prepareCommit(undefined, { id: "call-trig-1", args: "a", state: "started", result: null })!;
+  local.finishCommit({ seq: prepared.seq, hash: prepared.hash });
+  local.begin();
+  try {
+    assert.deepEqual(local.pageCall("call-trig-1"), { id: "call-trig-1", args: "a", state: "started", result: null });
+    assert.deepEqual(local.query("select v from notes", []), []);
+  } finally { local.abort(); local.close(); }
+});
+
+test("a page call's turn expires at its deadline while it waits; the bot's next event runs", async () => {
+  const { db } = await cluster();
+  await db.beginEvent();
+  const waiting = db.beginEvent("interactive", { readOnly: true, deadline: Date.now() + 200 });
+  await assert.rejects(waiting, TurnExpired);
+  await assert.rejects(db.beginEvent("interactive", { deadline: Date.now() - 1 }), TurnExpired);
+  db.abortEvent();
+  await db.beginEvent();
+  db.abortEvent();
+  assert.equal(db.queued, 0);
+  // Reads wait in the interactive lane; methods keep their place.
+  const read = pageEvent({ bot: "pages", op: "data", name: "x", args: {}, callId: "call-lane-1" }, viewer);
+  assert.equal(eventLane(read), "interactive");
+  assert.equal(eventLane(method("call-lane-2")), "barrier");
 });
 
 // End to end: the dispatcher's runHere, with a released version, v8-exec and Discord faked at REST.
@@ -184,6 +292,16 @@ test("on a node: a method runs once per call id, a throwing one keeps none of it
   const stale = await node.dispatcher.dispatch(call("method", "add", { v: "two" }, "node-call-3", { version: version + 1 }));
   assert.deepEqual(stale, { ran: false, reason: "version_changed" });
   assert.deepEqual((await dispatch(call("data", "notes", {}, "node-read-5"))).result, ["one"]);
+  // A call made more than 30 s ago never runs.
+  const expired = await node.dispatcher.dispatch({ ...call("method", "add", { v: "late" }, "node-call-4"), at: Date.now() - PAGE_LIMITS.wallMs - 1 });
+  assert.deepEqual(expired, { ran: false, reason: "page_call_expired" });
+  // At most PAGE_LIMITS.queuedPerBot of a bot's page calls wait at once; past it, refused at once.
+  const queue = (node.dispatcher as unknown as { pageQueue(bot: string): (() => void) | null }).pageQueue.bind(node.dispatcher);
+  const held = Array.from({ length: PAGE_LIMITS.queuedPerBot }, () => queue("pages"));
+  assert.ok(held.every(Boolean));
+  assert.deepEqual(await node.dispatcher.dispatch(call("data", "notes", {}, "node-read-6")), { ran: false, reason: "page_calls_queued" });
+  for (const release of held) release!();
+  assert.deepEqual((await dispatch(call("data", "notes", {}, "node-read-7"))).result, ["one"]);
   // Methods are recorded; successful reads are not, and nothing recorded holds a viewer's args.
   const { rows } = await node.db.query("select e.kind, e.name, e.ok, p.payload from bot_events e left join bot_event_payloads p on p.event_id = e.id where e.bot = 'pages' order by e.id");
   // add (ran), add (threw), sneaky (a failed read); the replays and good reads aren't.

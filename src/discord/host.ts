@@ -1169,7 +1169,7 @@ export class DiscordBotHost implements DiscordHost {
    */
   #createKey(): string {
     const e = this.#event;
-    const id = e.kind === "tool" ? `tool:${e.call.id}` : e.kind === "page" ? `page:${e.call.id}` : e.delivery;
+    const id = e.kind === "tool" ? `tool:${e.call.id}` : e.kind === "page" ? `page:${e.call.id}:${e.call.user.id}:${e.at}` : e.delivery;
     const place = ++this.#creates;
     return id ? createHash("sha256").update(`${this.#bot}\n${id}\ncreate ${place}`).digest("base64url") : randomUUID();
   }
@@ -1585,7 +1585,7 @@ export class DiscordBotHost implements DiscordHost {
   /** An action's idempotency key: as a create's (#createKey), from its place among the handler's actions. */
   #actionKey(): string {
     const e = this.#event;
-    const id = e.kind === "tool" ? `tool:${e.call.id}` : e.kind === "page" ? `page:${e.call.id}` : e.delivery;
+    const id = e.kind === "tool" ? `tool:${e.call.id}` : e.kind === "page" ? `page:${e.call.id}:${e.call.user.id}:${e.at}` : e.delivery;
     const place = ++this.#moderations;
     return id ? createHash("sha256").update(`${this.#bot}\n${id}\naction ${place}`).digest("base64url") : randomUUID();
   }

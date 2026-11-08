@@ -10,6 +10,11 @@ import type { SqliteWorkers, WorkerSlot } from "./worker-pool.ts";
 
 export { DEFAULT_LIMITS, type PageCallRecord, type StorageLimits };
 
+/** A page call's deadline passed before its turn came (`beginEvent`'s `deadline`): it never began. */
+export class TurnExpired extends Error {
+  constructor() { super("The page call expired while waiting for the bot's turn: nothing of it ran"); }
+}
+
 type BotSql = BotHost["sql"];
 
 /** When a snapshot is taken by itself, after a commit: this many records, or bytes of them, since the last. */
@@ -145,9 +150,22 @@ export class BotDatabase implements BotStorage, BotSql {
   }
 
   /** Interactive events pass background work, but never pass an agent/tool or other default caller. */
-  async beginEvent(lane: "interactive" | "background" | "barrier" = "barrier", options: { readOnly?: boolean } = {}): Promise<void> {
+  async beginEvent(lane: "interactive" | "background" | "barrier" = "barrier", options: { readOnly?: boolean; deadline?: number } = {}): Promise<void> {
+    // A page call's deadline counts from when it was asked (#677): one still waiting for its turn then leaves the line.
+    if (options.deadline !== undefined && options.deadline <= Date.now()) throw new TurnExpired();
     const previous = this.turns++;
-    if (previous) await new Promise<void>(start => { this.waiting.push({ lane, start }); });
+    if (previous) await new Promise<void>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const turn = { lane, start: () => { clearTimeout(timer); resolve(); } };
+      this.waiting.push(turn);
+      if (options.deadline !== undefined) timer = setTimeout(() => {
+        const index = this.waiting.indexOf(turn);
+        if (index < 0) return;
+        this.waiting.splice(index, 1);
+        this.turns--;
+        reject(new TurnExpired());
+      }, Math.max(0, options.deadline - Date.now()));
+    });
     this.endTurn = () => {
       this.turns--;
       const barrier = this.waiting.findIndex(turn => turn.lane === "barrier");
@@ -156,6 +174,7 @@ export class BotDatabase implements BotStorage, BotSql {
       next?.start();
     };
     try {
+      if (options.deadline !== undefined && options.deadline <= Date.now()) throw new TurnExpired();
       this.owned();
       // A bot whose statements keep hitting their deadline moves to a worker of its own (worker-pool.ts).
       if (await this.slot.isolate()) this.stale = true;

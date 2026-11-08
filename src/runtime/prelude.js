@@ -131,10 +131,12 @@
     set: async (name, value) => {
       const json = JSON.stringify(value);
       if (json === undefined) throw new TypeError("kv values are JSON: use kv.delete to remove a key");
+      if (limits.readOnly) throw new Error("ctx.kv.set: data handlers only read; do this in a method");
       await kvReady();
       await sql.exec("insert into kv (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", key(name), json);
     },
     delete: async name => {
+      if (limits.readOnly) throw new Error("ctx.kv.delete: data handlers only read; do this in a method");
       await kvReady();
       await sql.exec("delete from kv where key = ?", key(name));
     },
