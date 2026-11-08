@@ -181,7 +181,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   const forwardedPreview = await b.dispatcher.preview(previewRequest);
   assert.ok(forwardedPreview.outcome.ok, JSON.stringify(forwardedPreview));
   const previewData = await b.dispatcher.previewQuery({ store, sql: "select * from counter" });
-  assert.ok(previewData.rows.length > 0, "both previews used the same test database");
+  assert.deepEqual(previewData.rows, [[1, 4]], "both previews incremented the same test database");
   const owned = async () => (await a.db.query("select node from bot_owners where bot = $1", [store])).rows.map(row => row.node);
   assert.deepEqual(await owned(), ["node-a"]);
   assert.ok(existsSync(join(dirs.get("node-a")!, `${store}.sqlite`)));
