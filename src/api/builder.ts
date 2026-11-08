@@ -798,7 +798,7 @@ export class Builder {
       const { rows } = await this.config.db.query(`
         select d.bot as id, d.name, r.version as "releasedVersion"
         from app_bots b join discord_bots d using (bot) join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
-        where b.owner = $1 and b.saved_hash is not null and v.source_hash is not null and b.saved_hash <> v.source_hash
+        where ${workedBy("b", "$1")} and b.saved_hash is not null and v.source_hash is not null and b.saved_hash <> v.source_hash
         order by b.updated_at desc, d.bot limit $2`, [owner, UNPUBLISHED_BOTS]);
       const pending = rows as Array<{ id: string; name: string; releasedVersion: number }>;
       if (!pending.length) return null;
@@ -1017,6 +1017,8 @@ export class Builder {
   /** Claim and send an operations turn only while the owner is idle. Uses the normal builder admission and credits. */
   async healWhenIdle<T>(owner: string, bot: string, version: number, send: (agent: string, sql: Sql, idleCheckedAt: Date) => Promise<T>): Promise<T | null> {
     const { db } = this.config;
+    // A shared bot's code is its manager agent's to write (src/api/bot-managers.ts): no heal turn in its owner's chat.
+    if (await this.isShared(bot)) return null;
     const { rows: [{ idle_checked_at: idleCheckedAt }] } = await db.query("select now() as idle_checked_at");
     const idle = async (sql: Sql | Db) => {
       const { rows: [live] } = await sql.query(`select r.version,

@@ -38,6 +38,7 @@ import { useNewToken } from "./use-token";
 import { VoiceRow } from "./voice";
 import { SafetyRow } from "./safety";
 import { WebhooksRow } from "./webhooks";
+import { SharingRow } from "./sharing";
 import { InviteLink } from "./invite-link";
 import { ConfigRow } from "./config";
 import { SecretsRow } from "./secrets";
@@ -93,6 +94,7 @@ export function SettingsPanel({ bot, onSwitchApp, onInvite, secret }: { bot: Bot
       <VoiceRow bot={bot} />
       <ConfigRow bot={bot} />
       <SafetyRow bot={bot} />
+      <SharingRow bot={bot} />
     </div>
   );
   return (
@@ -108,6 +110,7 @@ export function SettingsPanel({ bot, onSwitchApp, onInvite, secret }: { bot: Bot
       <SecretsRow bot={bot} asked={secret} />
       <SafetyRow bot={bot} />
       <WebhooksRow bot={bot} />
+      <SharingRow bot={bot} />
       <MoreRow bot={bot} />
     </div>
   );

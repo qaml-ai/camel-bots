@@ -13,7 +13,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { BUILDER_INSTRUCTIONS, builderInstructions, sharedCollaboratorNote, sharedOpenNote, sharedSave, sharedSent } from "../src/api/builder.ts";
 import { WORKER_TOOLS, workerKey } from "../src/api/bot-workers.ts";
-import { MANAGER_INSTRUCTIONS, managerBrief, managerDefinitionKey, managerKey, personWords } from "../src/api/bot-managers.ts";
+import { managerBrief, managerInstructions, managerDefinitionKey, managerKey, personWords } from "../src/api/bot-managers.ts";
 import { readManagerAnswer } from "../src/shared/manager-answer.ts";
 import { ownWords } from "../src/api/team-messages.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -224,7 +224,7 @@ test("briefs from the owner and from a collaborator go to the bot's one manager 
   assert.deepEqual([mountOf(manager.id)?.volumeId, mountOf(manager.id)?.mode], [await draftVolume(mochi), "rw"]);
   const definitions = await (await fetch(`${camelRun.url}/v1/definitions`, { headers: { authorization: `Bearer ${camelRun.apiKey}` } })).json();
   const definition = definitions.find((entry: { id: string }) => entry.id === manager.body.definition);
-  assert.deepEqual([definition.name, definition.systemPrompt, definition.queue, definition.delegate], ["camel-bot-manager", MANAGER_INSTRUCTIONS, undefined, undefined]);
+  assert.deepEqual([definition.name, definition.systemPrompt, definition.queue, definition.delegate], ["camel-bot-manager", managerInstructions(), undefined, undefined]);
   assert.deepEqual(definition.mcpServers.map((server: { url: string; audience: string }) => [server.url, server.audience]), [[tools, `urn:camelrun:test:${managerDefinitionKey(publicUrl)}`]]);
   // The prompt: from Ana, her words without the blocks before them, then the brief; the answer's shape; her bucket's name.
   const [first] = manager.prompts as any[];

@@ -119,14 +119,14 @@ export class BotConfig {
     return transaction(this.db, async sql => {
       // `for no key update`: this transaction never changes app_bots' key columns, and a plain `for update` would make
       // child tables' foreign-key inserts (preview_runs', say) wait on the bot's row for the whole save.
-      // `works`: the actor still owns the bot, or collaborates on it (a shared bot, src/api/sharing.ts: they count as owners here).
-      const { rows: [locked] } = await sql.query<{ owner: string; works: boolean }>(`select owner, owner = $2 or exists
-        (select 1 from bot_collaborators c where c.bot = app_bots.bot and c.person = $2) as works from app_bots where bot = $1 for no key update`, [bot, actor.id]);
+      const { rows: [locked] } = await sql.query<{ owner: string }>("select owner from app_bots where bot = $1 for no key update", [bot]);
       if (!locked) throw new ApiError(404, "not_found", "No such bot");
       // The caller decided who may write. Under the lock, recheck only what the database knows (bot-config.md, "Who can
-      // see and edit"): an owner still owns the bot (or collaborates on it); a manager writes one live server's fields,
-      // never defaults or previews.
-      if (actor.rights === "owner" && (actor.kind !== "camel" || !locked.works)) throw new ApiError(404, "not_found", "No such bot");
+      // see and edit"): an owner still owns the bot, or still collaborates on it (a shared bot, src/api/sharing.ts: they
+      // count as owners here); a manager writes one live server's fields, never defaults or previews.
+      const works = actor.kind === "camel" && (locked.owner === actor.id
+        || !!(await sql.query("select 1 from bot_collaborators where bot = $1 and person = $2", [bot, actor.id])).rowCount);
+      if (actor.rights === "owner" && !works) throw new ApiError(404, "not_found", "No such bot");
       if (actor.rights === "manager" && (!guild || scope !== "live")) throw new ApiError(403, "not_allowed", "Server managers can change only that server's settings");
       // A live server's installation is rechecked here; the share lock keeps the binding until commit.
       if (guild && scope === "live" && !(await configGuilds(sql, bot, true)).some(choice => choice.id === guild)) {

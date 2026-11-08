@@ -7,7 +7,8 @@ import { LEAD_BLOCK } from "../shared/lead-block.ts";
 import { MANAGER_BLOCK, managerAnswerBlock } from "../shared/manager-answer.ts";
 import { mountDraft, unmountDraft } from "./drafts.ts";
 import { guideDoc, withoutTemplates } from "./guides.ts";
-import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections, type OperatorCall } from "./bot-workers.ts";
+import type { OperatorCall } from "./bot-workers.ts";
+import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections } from "./worker-shapes.ts";
 import { botAccess } from "./sharing.ts";
 
 /**

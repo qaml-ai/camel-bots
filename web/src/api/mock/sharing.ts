@@ -10,8 +10,13 @@ interface MockShare { invite: { id: string; createdAt: string; expiresAt: string
 
 const PEOPLE = [{ id: "200000000000000002", name: "Sam", avatarUrl: null, joinedAt: new Date(Date.now() - 86_400_000).toISOString() }];
 
+/** The mock's shared bots, by id: kept in this tab only. */
+const shares = new Map<string, MockShare>();
+
+/** A bot's `sharing` as the server lists it (src/api/bots.ts): the signed-in person owns every shared bot in the mock. */
+export const mockSharingOf = (id: string) => shares.has(id) ? { role: "owner" as const, owner: ME.id, ownerName: ME.name } : undefined;
+
 export function mockSharing(latency: () => Promise<unknown>, bots: () => Array<{ id: string; name: string; avatarEmoji: string }>, search: string): Pick<Api, "sharing" | "setShared" | "invite" | "revokeInvite" | "removeCollaborator" | "botActivity" | "invitation" | "joinBot"> {
-  const shares = new Map<string, MockShare>();
   const seeded = new URLSearchParams(search).get("mockShared");
   if (seeded) shares.set(seeded, { invite: null, collaborators: [...PEOPLE] });
   const bot = (id: string) => {
