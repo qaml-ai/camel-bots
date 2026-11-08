@@ -18,7 +18,7 @@ function withFiles(name: string, files: Record<string, string | Uint8Array>, opt
  * A call to camelRun about a bot's source: when camelRun can't be reached (or fails), a 503 the web app and the
  * builder show as such. Running bots never call it.
  */
-async function reach<T>(call: () => Promise<T>): Promise<T> {
+export async function reach<T>(call: () => Promise<T>): Promise<T> {
   try { return await call(); }
   catch (error) {
     const status = (error as { status?: number }).status;

@@ -68,7 +68,9 @@ export class BotConfig {
     const patch = ConfigPatchSchema.parse(options.patch);
     if (guild && patch.baseRevision === undefined) throw badRequest("Server settings need baseRevision. Reload the settings and try again.");
     return transaction(this.db, async sql => {
-      const owned = await sql.query("select bot from app_bots where bot = $1 and owner = $2 for update", [bot, actor]);
+      // `for no key update`: this transaction never changes app_bots' key columns, and a plain `for update` would make
+      // child tables' foreign-key inserts (preview_runs', say) wait on the bot's row for the whole save.
+      const owned = await sql.query("select bot from app_bots where bot = $1 and owner = $2 for no key update", [bot, actor]);
       if (!owned.rows.length) throw new ApiError(404, "not_found", "No such bot");
       const { schema, version, notify, activeGuilds } = await declaration(sql);
       await sql.query("insert into bot_config (bot, scope) values ($1, $2) on conflict do nothing", [bot, scope]);

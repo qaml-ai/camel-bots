@@ -1369,7 +1369,7 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
     assert.equal(created.status, 201, JSON.stringify(created.body));
     return created.body.id as string;
   };
-  return { node, discord, apps, sourceRuntime: new Agents({ url: camelRun.url, apiKey: "camelrun-key" }).runtime, db: pool(), call, create, ana: await signIn("ana"), bo: await signIn("bo") };
+  return { node, discord, apps, camelRun, sourceRuntime: new Agents({ url: camelRun.url, apiKey: "camelrun-key" }).runtime, db: pool(), call, create, ana: await signIn("ana"), bo: await signIn("bo") };
 }
 
 /** An API answer's status and error code. */
@@ -2035,12 +2035,9 @@ test("bot configuration: owner controls, durable notification failure, live snap
   assert.equal((await call(ana, "GET", path)).body.values.greeting, "live value", "returning to a compatible schema restores the override");
 });
 
-test("preview configuration rejects a draft changed while its save waits for the bot lock", { skip, timeout: 30_000 }, async t => {
-  const { node, call, create, ana, db, sourceRuntime } = await appsNode(t, { databasePoolSize: 1 });
-  const previousTimeout = node.db.options.connectionTimeoutMillis;
-  node.db.options.connectionTimeoutMillis = 1_000;
-  t.after(() => { node.db.options.connectionTimeoutMillis = previousTimeout; });
-  const bot = await create(ana, "config-race");
+test("preview configuration refuses a save whose draft changed before it, and a draft camelRun can't read is a 503", { skip, timeout: 30_000 }, async t => {
+  const { camelRun, call, create, ana, db, sourceRuntime } = await appsNode(t);
+  const bot = await create(ana, "config-stale-draft");
   const { Drafts } = await import("../src/api/drafts.ts");
   const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
   const volume = await drafts.volume(bot);
@@ -2051,12 +2048,47 @@ test("preview configuration rejects a draft changed while its save waits for the
   const path = `/api/bots/${bot}/config?preview=true`;
   const initial = await call(ana, "GET", path);
   assert.equal(initial.status, 200, JSON.stringify(initial.body));
+  // The builder saves the draft between the person's form loading and its save: the form's schema is stale.
+  await volume.write("bot.ts", source(5));
+  const stale = await call(ana, "PATCH", path, { revision: 0, schemaVersion: initial.body.schemaVersion, values: { count: 4 } });
+  assert.deepEqual(code(stale), [409, "config_conflict"]);
+  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot = $1", [bot])).rows[0].n, 0, "nothing is saved");
+  // camelRun down while the save reads the draft: a 503 that says so (reach), not a 500.
+  const current = await call(ana, "GET", path);
+  assert.equal(current.status, 200, JSON.stringify(current.body));
+  // Every attempt fails: the SDK retries a 5xx, so one fault (`fail`) would be retried into a successful save.
+  camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/, 500);
+  const unavailable = await call(ana, "PATCH", path, { revision: 0, schemaVersion: current.body.schemaVersion, values: { count: 4 } });
+  camelRun.heal();
+  assert.deepEqual([unavailable.status, unavailable.body.error.code], [503, "source_unavailable"]);
+  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot = $1", [bot])).rows[0].n, 0, "nothing is saved");
+  // Once camelRun answers again, the same form saves.
+  const saved = await call(ana, "PATCH", path, { revision: 0, schemaVersion: current.body.schemaVersion, values: { count: 4 } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.values.count, 4);
+});
+
+test("preview configuration reads the draft before its transaction, so no camelRun call runs under the bot lock", { skip, timeout: 30_000 }, async t => {
+  const { node, camelRun, call, create, ana, db, sourceRuntime } = await appsNode(t, { databasePoolSize: 1 });
+  const previousTimeout = node.db.options.connectionTimeoutMillis;
+  node.db.options.connectionTimeoutMillis = 1_000;
+  t.after(() => { node.db.options.connectionTimeoutMillis = previousTimeout; });
+  const bot = await create(ana, "config-race");
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const volume = await drafts.volume(bot);
+  await volume.write("bot.ts", `export const manifest = { config: {
+    count: { type: "number", label: "Count", default: 1, min: 0, max: 10 }
+  } }; export default { async message() {} };`);
+  const path = `/api/bots/${bot}/config?preview=true`;
+  const initial = await call(ana, "GET", path);
+  assert.equal(initial.status, 200, JSON.stringify(initial.body));
 
   const lock = await db.connect();
   let saving: ReturnType<typeof call> | undefined;
   try {
     await lock.query("begin");
-    await lock.query("select bot from app_bots where bot = $1 for update", [bot]);
+    await lock.query("select bot from app_bots where bot = $1 for no key update", [bot]);
     const { rows: [{ pid }] } = await lock.query("select pg_backend_pid() as pid");
     saving = call(ana, "PATCH", path, { revision: 0, schemaVersion: initial.body.schemaVersion, values: { count: 8 } });
     // Wait for this PATCH's actual database lock, not an arbitrary delay or another test's query.
@@ -2064,28 +2096,23 @@ test("preview configuration rejects a draft changed while its save waits for the
     let waiting = false;
     while (!waiting && Date.now() < deadline) {
       waiting = (await db.query(`select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))
-        and query = 'select bot from app_bots where bot = $1 and owner = $2 for update'`, [pid])).rowCount === 1;
+        and query = 'select bot from app_bots where bot = $1 and owner = $2 for no key update'`, [pid])).rowCount === 1;
       if (!waiting) await new Promise(resolve => setTimeout(resolve, 20));
     }
-    assert.ok(waiting, "the save must have bundled the old draft and reached the bot lock");
-    await volume.write("bot.ts", source(5));
+    assert.ok(waiting, "the save must have read the draft and reached the bot lock");
+    // Its draft is read before the lock is taken, so camelRun going away now doesn't reach the save: nothing it does
+    // while holding the row (and a pool connection) is a network call. With one connection, a read under the lock
+    // would deadlock instead.
+    camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);
   } finally {
     await lock.query("rollback");
     lock.release();
   }
-  const refused = await saving!;
-  assert.deepEqual(code(refused), [409, "config_conflict"]);
-  assert.match(refused.body.error.message, /draft changed/i);
-  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot = $1", [bot])).rows[0].n, 0);
-  const fresh = await call(ana, "GET", path);
-  assert.equal(fresh.body.revision, 0);
-  assert.equal(fresh.body.values.count, 1);
-  assert.notEqual(fresh.body.schemaVersion, initial.body.schemaVersion);
-  // A transaction must not borrow a second connection to resolve the draft volume. With a one-connection pool
-  // that would deadlock; the source recheck uses the handle resolved before the transaction instead.
-  const saved = await call(ana, "PATCH", path, { revision: 0, schemaVersion: fresh.body.schemaVersion, values: { count: 4 } });
+  const saved = await saving!;
+  camelRun.heal();
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
-  assert.equal(saved.body.values.count, 4);
+  assert.equal(saved.body.values.count, 8);
+  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot = $1", [bot])).rows[0].n, 1);
 });
 
 test("preview configuration rejects a server selection changed while its save waits for the bot lock", { skip, timeout: 30_000 }, async t => {
@@ -2126,7 +2153,7 @@ test("preview configuration rejects a server selection changed while its save wa
     let waiting = false;
     while (!waiting && Date.now() < deadline) {
       waiting = (await db.query(`select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))
-        and query = 'select bot from app_bots where bot = $1 and owner = $2 for update'`, [pid])).rowCount === 1;
+        and query = 'select bot from app_bots where bot = $1 and owner = $2 for no key update'`, [pid])).rowCount === 1;
       if (!waiting) await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.ok(waiting, "the save must capture the first server before waiting for its bot lock");
