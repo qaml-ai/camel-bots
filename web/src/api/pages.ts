@@ -1,0 +1,78 @@
+import { z } from "zod";
+import type { PageTree } from "@shared/pages";
+
+/**
+ * What the web app asks of the pages routes (docs/design/pages.md §4, "API routes"; P4 builds them) and what comes
+ * back. The tree arrives already pruned for the viewer.
+ */
+
+/** Which server and which build a page is for: a live one in a server, or the draft (`preview`) on the test server. */
+export interface PageScope {
+  guild: string | null;
+  preview: boolean;
+}
+
+/** `GET /api/bots/:id/pages`: the pages this viewer can open. */
+export const botPageSummarySchema = z.object({ id: z.string(), title: z.string() });
+export type BotPageSummary = z.infer<typeof botPageSummarySchema>;
+
+/** `GET /api/bots/:id/pages/:page`: the pruned tree, the version it is for and the settings values it reads. */
+export interface BotPageView {
+  tree: PageTree;
+  /** Sent back with every data and call request: a mismatch is `409 version_changed`. */
+  version: number;
+  /** The `config.KEY`s the tree reads, resolved for the server. */
+  config: Record<string, unknown>;
+  /** Preview only: what the builder should fix (a missing field, a member method). */
+  warnings?: string[];
+  imageHost?: string;
+}
+export const botPageViewSchema = z.object({
+  tree: z.custom<PageTree>(value => typeof value === "object" && value !== null && (value as PageTree).v === 1),
+  version: z.number(),
+  config: z.record(z.string(), z.unknown()),
+  warnings: z.array(z.string()).optional(),
+  imageHost: z.string().optional(),
+});
+
+/** What a failed fetch or method says. The bot's own message and the run id are for the owner. */
+export interface PageError {
+  status: number;
+  code: string;
+  message: string;
+  runId?: string;
+  retryAfterMs?: number;
+}
+export const pageErrorSchema = z.object({
+  status: z.number(), code: z.string(), message: z.string(), runId: z.string().optional(), retryAfterMs: z.number().optional(),
+});
+
+/** `POST /api/bots/:id/pages/data`: `{guild, preview, version, fetches}` (at most 30), answered per fetch. */
+export interface PageDataRequest extends PageScope {
+  version: number;
+  fetches: Array<{ name: string; args: Record<string, unknown> }>;
+}
+export type PageDataResult = { ok: true; value: unknown } | { ok: false; error: PageError };
+export const pageDataResultSchema = z.union([
+  z.object({ ok: z.literal(true), value: z.unknown() }),
+  z.object({ ok: z.literal(false), error: pageErrorSchema }),
+]);
+
+/** `POST /api/bots/:id/pages/call`: `{guild, preview, version, id, method, args}`. `id` is made once per click. */
+export interface PageCallRequest extends PageScope {
+  version: number;
+  id: string;
+  method: string;
+  args: Record<string, unknown>;
+}
+export const pageCallResponseSchema = z.object({ ok: z.literal(true), result: z.unknown().optional() });
+export type PageCallResponse = z.infer<typeof pageCallResponseSchema>;
+
+/** A failed request, as the page shows it. */
+export function pageErrorOf(error: unknown): PageError {
+  if (typeof error === "object" && error !== null && "status" in error && "code" in error) {
+    const e = error as { status: number; code: string; message?: string; retryAfter?: number; runId?: string };
+    return { status: e.status, code: e.code, message: e.message ?? "", ...(e.runId ? { runId: e.runId } : {}), ...(typeof e.retryAfter === "number" ? { retryAfterMs: e.retryAfter * 1000 } : {}) };
+  }
+  return { status: 0, code: "network", message: error instanceof Error ? error.message : "" };
+}

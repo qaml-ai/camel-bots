@@ -2568,6 +2568,268 @@
         }
       }
     },
+    "/api/bots/{id}/pages": {
+      "get": {
+        "summary": "Accessible pages in an installed guild or the owner's draft preview",
+        "operationId": "getApiBotsBy_idPages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "guild",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Installed server id; optional in preview"
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true for isolated draft"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PageSummary"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/pages/{page}": {
+      "get": {
+        "summary": "Viewer-pruned page tree, version and resolved config",
+        "operationId": "getApiBotsBy_idPagesBy_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "guild",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Installed server id; optional in preview"
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true for isolated draft"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/pages/data": {
+      "post": {
+        "summary": "Read-only page data; each fetch is authorized and answered separately",
+        "operationId": "postApiBotsBy_idPagesData",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageDataInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PageDataResult"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/pages/call": {
+      "post": {
+        "summary": "Page method with fresh authorization and transactional call-id dedupe",
+        "operationId": "postApiBotsBy_idPagesCall",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageCallInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageCallResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/img": {
+      "get": {
+        "summary": "Bounded image proxy for allowed HTTPS hosts, without forwarded credentials",
+        "operationId": "getApiPagesImg",
+        "parameters": [
+          {
+            "name": "u",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Allowed image URL"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "image/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/config": {
       "get": {
         "summary": "Owner settings from the live manifest, or current draft with preview=true; values are independent of releases",
@@ -5177,6 +5439,201 @@
   },
   "components": {
     "schemas": {
+      "PageDataInput": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "nullable": true,
+            "type": "string"
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "fetches": {
+            "maxItems": 30,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+                },
+                "args": {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              },
+              "required": [
+                "name",
+                "args"
+              ]
+            }
+          }
+        },
+        "required": [
+          "guild",
+          "preview",
+          "version",
+          "fetches"
+        ]
+      },
+      "PageCallInput": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "nullable": true,
+            "type": "string"
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{8,80}$"
+          },
+          "method": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "guild",
+          "preview",
+          "version",
+          "id",
+          "method",
+          "args"
+        ]
+      },
+      "PageSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ]
+      },
+      "PageView": {
+        "type": "object",
+        "properties": {
+          "tree": {},
+          "version": {
+            "type": "number"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "imageHost": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tree",
+          "version",
+          "config"
+        ]
+      },
+      "PageDataResult": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              },
+              "value": {}
+            },
+            "required": [
+              "ok",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ]
+              },
+              "error": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "number"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryAfterMs": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "status",
+                  "code",
+                  "message"
+                ]
+              }
+            },
+            "required": [
+              "ok",
+              "error"
+            ]
+          }
+        ]
+      },
+      "PageCallResult": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "result": {}
+        },
+        "required": [
+          "ok"
+        ]
+      },
       "Problem": {
         "type": "object",
         "properties": {
@@ -11474,9 +11931,9 @@
             ],
             "description": "owner: the caller owns the bot; manager: they manage this server"
           },
-          "hasServerSettings": {
+          "hasPage": {
             "type": "boolean",
-            "description": "Whether its released manifest has server fields (config fields without scope \"bot\")"
+            "description": "Whether the viewer can open a released page in this server"
           }
         },
         "required": [
@@ -11484,7 +11941,7 @@
           "name",
           "avatarEmoji",
           "rights",
-          "hasServerSettings"
+          "hasPage"
         ]
       },
       "ServerBots": {

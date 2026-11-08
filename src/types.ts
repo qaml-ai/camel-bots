@@ -523,6 +523,8 @@ export interface PageEvent {
   /** `call.user`, for what reads any event's user (bot_events); bots get only `call`. */
   user: { id: string; name: string };
   op: "data" | "method"; name: string; args: Json; call: PageCall; version?: number;
+  /** Internal session hash and request-scoped authorization for checks after queueing. Never exposed to bot code. */
+  pageAuth?: { session: string; version: number; guilds: import("./api/signup-context.ts").ListedGuild[]; access: import("./shared/bot-ui.ts").PageAccess; generation?: number; savedHash?: string | null };
 }
 export type { PageAccess, PageCall, PageRights, BotUi, PageHandlerSpec, JsonSchema } from "./shared/bot-ui.ts";
 

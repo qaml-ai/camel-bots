@@ -11,7 +11,7 @@ test("phone: the header, problems and their details fit", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast");
   await expect(page.getByRole("heading", { level: 2, name: "mochi" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Build mochi in the chat" })).toBeVisible();
-  await expect(page.getByRole("tab")).toHaveText(["Activity", "Versions", "Channels", "Settings"]);
+  await expect(page.getByRole("tab")).toHaveText(["Activity", "Versions", "Page", "Channels", "Settings"]);
   await noSideScroll(page);
   await page.getByRole("button", { name: "1 problem" }).tap();
   await page.getByRole("button", { name: "Details" }).tap();

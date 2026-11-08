@@ -2346,7 +2346,11 @@ test("server managers read and change one server's settings of a bot installed t
   const release = async (bot: string, manifest = built.manifest) => node.release(bot, (await node.versions.create(bot, built.script, manifest, { handlers: built.handlers })).version);
   const bot = await create(ana, "greeter"), plain = await create(ana, "plain"), away = await create(ana, "away");
   await release(bot);
-  await release(plain, { ...built.manifest, config: { ownerNote: built.manifest.config!.ownerNote! } });
+  const pageOnlyManifest = { ...built.manifest, config: { ownerNote: built.manifest.config!.ownerNote! } };
+  const { compilePages } = await import("../src/api/pages.ts");
+  const pageOnly = compilePages({ "ui/index.tsx": 'import { Page, Text } from "@camel/ui"; export default <Page title="Scores" access="member"><Text>Scores</Text></Page>;' }, pageOnlyManifest);
+  assert.deepEqual(pageOnly.problems, []);
+  await node.release(plain, (await node.versions.create(plain, built.script, pageOnlyManifest, { handlers: built.handlers, pages: pageOnly.pages })).version);
   await release(away);
   for (const id of [bot, plain]) await node.directory.bind(id, GUILD, [CHANNEL]);
   await node.directory.bind(away, OTHER_GUILD, [CHANNEL]);
@@ -2362,8 +2366,8 @@ test("server managers read and change one server's settings of a bot installed t
   const listed = await call(boCookie, "GET", `/api/servers/${GUILD}/bots`);
   assert.equal(listed.status, 200, JSON.stringify(listed.body));
   assert.deepEqual(listed.body, { guild: { id: GUILD, name: "Test server" }, bots: [
-    { id: bot, name: "greeter", avatarEmoji: listed.body.bots[0].avatarEmoji, rights: "manager", hasServerSettings: true },
-    { id: plain, name: "plain", avatarEmoji: listed.body.bots[1].avatarEmoji, rights: "manager", hasServerSettings: false },
+    { id: bot, name: "greeter", avatarEmoji: listed.body.bots[0].avatarEmoji, rights: "manager", hasPage: true },
+    { id: plain, name: "plain", avatarEmoji: listed.body.bots[1].avatarEmoji, rights: "manager", hasPage: true },
   ] });
   const view = await call(boCookie, "GET", path(GUILD, bot));
   assert.equal(view.status, 200, JSON.stringify(view.body));

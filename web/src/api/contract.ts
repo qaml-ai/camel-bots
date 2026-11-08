@@ -1,4 +1,5 @@
 import type { BotConfigView, ConfigPatch } from "@shared/bot-config";
+import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PageScope } from "./pages";
 import type { CreditProduct, PaywallAction, PaywallTrigger } from "@shared/paywall";
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type { CreateFlowStep } from "@shared/create-flow-steps";
@@ -203,6 +204,14 @@ export interface Api {
    */
   setMadeWith(id: string, shown: boolean, expect?: 0 | 100): Promise<Bot>;
   /** Owner-managed bot defaults, or overrides for one of its servers. */
+  /** The pages this viewer can open in a server or the preview (GET /api/bots/:id/pages; docs/design/pages.md §4). */
+  botPages(id: string, scope: PageScope): Promise<BotPageSummary[]>;
+  /** One page, pruned for the viewer (GET /api/bots/:id/pages/:page). */
+  botPage(id: string, page: string, scope: PageScope): Promise<BotPageView>;
+  /** Data results, one per fetch, each ok or its own error (POST /api/bots/:id/pages/data). */
+  botPageData(id: string, request: PageDataRequest): Promise<PageDataResult[]>;
+  /** Calls a page's method once (POST /api/bots/:id/pages/call); a repeat of the same `id` answers the first call. */
+  botPageCall(id: string, request: PageCallRequest): Promise<PageCallResponse>;
   botConfig(id: string, preview?: boolean, guild?: string | null): Promise<BotConfigView>;
   setBotConfig(id: string, patch: ConfigPatch, preview?: boolean, guild?: string | null): Promise<BotConfigView>;
   /**

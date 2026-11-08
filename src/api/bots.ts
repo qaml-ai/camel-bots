@@ -865,6 +865,58 @@ export class Bots {
     return this.withMadeWith(user, await this.get(user, bot));
   }
 
+  pageMember(event: import("../types.ts").PageEvent, manifest: BotManifest, user: string) {
+    return this.deps.dispatcher.pageMember(event, manifest, user);
+  }
+
+  setPageAuthorizer(authorize: (event: import("../types.ts").PageEvent, waitMs: number) => Promise<void>) {
+    this.deps.dispatcher.authorizePage = authorize;
+  }
+
+  /** Load a page build without allowing a preview to fall through to the release. */
+  async pageBuild(user: string, bot: string, preview: boolean, guild: string | null) {
+    if (preview) {
+      const { previewGeneration: generation } = await this.owned(user, bot);
+      const choices = await this.configGuildChoices(user, bot, true);
+      guild ??= choices.guilds[0].id;
+      this.checkConfigGuild(guild, choices.guilds);
+      const revision = await this.pageRevision(bot);
+      const draft = await reach(() => this.deps.drafts.read(bot));
+      if (draft.problems.length) throw badRequest("Fix the draft before opening its preview");
+      const build = await this.bundle(bot, draft.files);
+      if (!build.ok) throw badRequest("Fix the draft before opening its preview");
+      // Numeric on the wire for P5; include both draft content and reset generation.
+      const version = parseInt(createHash("sha256").update(`${generation}:${sourceHash(draft.files)}`).digest("hex").slice(0, 12), 16);
+      const config = await new BotConfig(this.deps.db).snapshot(bot, previewConfigScope(generation), build.manifest.config, guild);
+      return { ...build, version, config, guild: choices.guilds.find(choice => choice.id === guild)!, generation, savedHash: revision?.savedHash };
+    }
+    if (!guild) throw badRequest("Choose a server");
+    const build = await this.deps.versions.released(bot);
+    if (!build) throw notFound("This bot has no released page");
+    const config = await new BotConfig(this.deps.db).snapshot(bot, "live", build.manifest.config, guild, true);
+    return { ...build, config, guild: { id: guild, name: guild }, generation: undefined };
+  }
+
+  /** Only database metadata is read while a page owns a turn; never source or a bundle. */
+  async pageRevision(bot: string) {
+    const { rows: [row] } = await this.deps.db.query<{ generation: number; savedHash: string | null; version: number | null }>(
+      'select b.preview_generation as generation, b.saved_hash as "savedHash", r.version from app_bots b left join bot_releases r on r.bot = b.bot where b.bot = $1', [bot]);
+    return row;
+  }
+
+  async runPage(bot: string, user: string, build: Awaited<ReturnType<Bots["pageBuild"]>>, event: import("../types.ts").PageEvent) {
+    if (build.generation !== undefined) {
+      // Preview versions identify source + generation, not a released version number.
+      const { version: _version, ...previewEvent } = event;
+      return (await this.deps.dispatcher.preview({ bot, owner: user, store: previewStore(bot, build.generation),
+        script: build.script, manifest: build.manifest, event: previewEvent,
+        preview: { generation: build.generation, code: "draft", actor: "person" } })).outcome;
+    }
+    const result = await this.deps.dispatcher.dispatch(event);
+    if (!result.ran) throw new ApiError(result.reason === "version_changed" ? 409 : result.reason === "page_calls_queued" ? 429 : 503, ["version_changed", "page_calls_queued"].includes(result.reason) ? result.reason : "page_unavailable", "Reload the page and try again");
+    return result.outcome;
+  }
+
   /** Released controls, or the current draft's isolated preview controls. */
   async config(user: string, bot: string, preview = false, guild?: string) {
     // Its owner's or a collaborator's (a shared bot: they count as owners for its settings).
