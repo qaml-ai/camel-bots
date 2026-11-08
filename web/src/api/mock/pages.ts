@@ -1,0 +1,142 @@
+import { prunePage, type PageTree, type PageViewer } from "@shared/pages";
+import { ApiError } from "../types";
+import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PageScope } from "../pages";
+import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
+
+/**
+ * The pages routes, imitated (docs/design/pages.md §3–§4): bot_mochi has the doc's two example pages (the leaderboard
+ * and the tickets), every other bot the generated one that shows only its Settings. The owner sees the whole tree.
+ *
+ * Live and preview keep separate data, as the server's do. `?pagesFail=top` (or `week`, a comma list) makes those
+ * data fail the way a throwing handler does, and `?pagesFail=*` every one, for the error states.
+ */
+
+const ITEM_ACCESS = { data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin" }, methods: { resetWeek: "guildAdmin", close: "guildAdmin" } } as const;
+
+const MINUTE = 60_000;
+interface Ticket { id: string; title: string; user_id: string; opened_at: number; channel_id: string }
+interface Book {
+  scores: Array<{ user_id: string; points: number }>;
+  tickets: Ticket[];
+  /** Calls already answered, by id: a repeat gets the same answer and runs nothing. */
+  calls: Map<string, PageCallResponse>;
+  closedToday: number;
+}
+
+// `user_id` holds what the server sends for Text/Table `format="user"`: it has already swapped the id for @name.
+const fresh = (preview: boolean, now = Date.now()): Book => ({
+  scores: preview
+    ? [{ user_id: "@rowan", points: 12 }]
+    : [{ user_id: "@mika", points: 148 }, { user_id: "@rowan", points: 121 }, { user_id: "@ada", points: 97 }, { user_id: "@<b>sneaky</b>", points: 64 }, { user_id: "@noor", points: 30 }],
+  tickets: preview ? [] : [
+    { id: "t-101", title: "Can't see the #rules channel", user_id: "@mika", opened_at: now - 25 * MINUTE, channel_id: "1" },
+    { id: "t-102", title: "Role <i>missing</i> after verifying", user_id: "@ada", opened_at: now - 3 * 60 * MINUTE, channel_id: "2" },
+    { id: "t-103", title: "Ban appeal", user_id: "@noor", opened_at: now - 26 * 60 * MINUTE, channel_id: "3" },
+  ],
+  calls: new Map(),
+  closedToday: 4,
+});
+const books = { live: fresh(false), preview: fresh(true) };
+const bookOf = (preview: boolean) => (preview ? books.preview : books.live);
+
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const SETTINGS_ONLY: PageTree = {
+  v: 1, id: "index", title: { lit: "Settings" }, access: "guildAdmin", refresh: "off", data: [], methods: [], configKeys: [], sourceHash: "mock-generated",
+  root: { t: "Page", p: { title: { lit: "Settings" } }, c: [{ t: "Settings" }] },
+};
+
+/** The pages a bot has. */
+function pagesOf(bot: string): Array<{ id: string; title: string; tree: PageTree }> {
+  if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
+  return [
+    { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
+    { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
+  ];
+}
+
+/** The version a page's data and calls are for; a request for another is `409 version_changed`. */
+export const MOCK_PAGE_VERSION = { live: 1, preview: 2 };
+const versionOf = (preview: boolean) => (preview ? MOCK_PAGE_VERSION.preview : MOCK_PAGE_VERSION.live);
+
+function failing(name: string): boolean {
+  const wanted = new URLSearchParams(globalThis.window?.location?.search ?? "").get("pagesFail");
+  if (!wanted) return false;
+  return wanted === "*" || wanted.split(",").includes(name);
+}
+
+function dataOf(book: Book, name: string, args: Record<string, unknown>): unknown {
+  if (failing(name)) throw new ApiError(500, "handler_error", `Error in data "${name}": Cannot read properties of undefined (reading 'guild')`);
+  switch (name) {
+    case "week": {
+      const players = book.scores.length;
+      const total = book.scores.reduce((sum, row) => sum + row.points, 0);
+      return { players, total, days: players ? DAYS.map((day, index) => ({ day, points: Math.round((total / 7) * (0.4 + ((index * 5) % 7) / 6)) })) : [] };
+    }
+    case "top": {
+      const limit = typeof args.limit === "number" ? args.limit : 10;
+      return [...book.scores].sort((a, b) => b.points - a.points).slice(0, limit);
+    }
+    case "stats": return { open: book.tickets.length, closedToday: book.closedToday, medianCloseMs: 47 * MINUTE };
+    case "openTickets": return book.tickets;
+    default: throw new ApiError(404, "not_found", `No data named "${name}"`);
+  }
+}
+
+function checkVersion(scope: PageScope, version: number) {
+  if (version !== versionOf(scope.preview)) throw new ApiError(409, "version_changed", "This page was updated. Reload");
+}
+
+export const mockPages = {
+  list(bot: string, viewer: PageViewer = "owner"): BotPageSummary[] {
+    return pagesOf(bot).filter(({ tree }) => prunePage(tree, viewer, ITEM_ACCESS)).map(({ id, title }) => ({ id, title }));
+  },
+  page(bot: string, id: string, scope: PageScope, viewer: PageViewer = "owner"): BotPageView {
+    const found = pagesOf(bot).find(page => page.id === id);
+    if (!found) throw new ApiError(404, "not_found", "That page isn't here anymore.");
+    const tree = prunePage(found.tree, viewer, ITEM_ACCESS);
+    if (!tree) throw new ApiError(403, "forbidden", "You no longer have access");
+    return {
+      tree: structuredClone(tree), version: versionOf(scope.preview), config: { weekStart: "mon" },
+      ...(scope.preview ? { warnings: ['ui/index.tsx: "rank" isn\'t a field of bot.data("top") (fields: user_id, points)'] } : {}),
+    };
+  },
+  data(request: PageDataRequest, viewer: PageViewer = "owner"): PageDataResult[] {
+    checkVersion(request, request.version);
+    const book = bookOf(request.preview);
+    return request.fetches.map((fetch): PageDataResult => {
+      try {
+        if (viewer === "member" && !["top", "week"].includes(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
+        return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args)) };
+      } catch (error) {
+        const e = error instanceof ApiError ? error : new ApiError(500, "handler_error", String(error));
+        return { ok: false, error: { status: e.status, code: e.code, message: e.message, runId: "run_mock_7f3a" } };
+      }
+    });
+  },
+  call(bot: string, request: PageCallRequest, viewer: PageViewer = "owner"): PageCallResponse {
+    checkVersion(request, request.version);
+    if (viewer === "member") throw new ApiError(403, "forbidden", "You no longer have access");
+    const book = bookOf(request.preview);
+    const done = book.calls.get(request.id);
+    if (done) return done;
+    let result: unknown;
+    if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "resetWeek") {
+      book.scores = [];
+      result = { ok: true };
+    } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "close") {
+      if (typeof request.args.id !== "string") throw new ApiError(400, "invalid_request", 'close: "id" must be a string');
+      if (!book.tickets.some(ticket => ticket.id === request.args.id)) throw new ApiError(404, "not_found", `No open ticket ${request.args.id}`);
+      book.tickets = book.tickets.filter(ticket => ticket.id !== request.args.id);
+      book.closedToday += 1;
+      result = { ok: true };
+    } else throw new ApiError(404, "not_found", `No method named "${request.method}"`);
+    const answer: PageCallResponse = { ok: true, result };
+    book.calls.set(request.id, answer);
+    return answer;
+  },
+  /** For tests: back to the starting data. */
+  reset() {
+    books.live = fresh(false);
+    books.preview = fresh(true);
+  },
+};

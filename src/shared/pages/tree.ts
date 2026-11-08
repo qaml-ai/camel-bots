@@ -26,8 +26,8 @@ export const PAGE_LIMITS = Object.freeze({
   rowsDefault: 50,
   /** A Chart's series. */
   series: 4,
-  /** One data result, JSON (P2/P4's transport). */
-  resultBytes: 256 * 1024,
+  /** One data result, JSON characters (P2's v8-exec result budget). */
+  resultCharacters: 64_000,
 });
 
 export type PageAccess = "owner" | "guildAdmin" | "member";
@@ -229,7 +229,9 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
       if (pruned) children.push(pruned);
     } else {
       const value = pruneValue(child, prune);
-      if (value) children.push(value);
+      // A Text bound to forbidden data is one node: retaining its other text/config can reveal that node.
+      if (!value) return undefined;
+      children.push(value);
     }
   }
   if (children.length || node.c?.length === 0) kept.c = children;
@@ -261,7 +263,7 @@ export function prunePage(tree: PageTree, viewer: PageViewer, access: PageItemAc
   });
   const methods = tree.methods.filter(name => mayAccess(viewer, access.methods?.[name] ?? "owner"));
   const root = pruneNode(tree.root, { viewer, data: indexes, methods: new Set(methods) });
-  if (!root) return null;
+  if (!root || ((tree.root.c?.length ?? 0) > 0 && !root.c?.length)) return null;
   // The title's own data index moved with the fetches that stayed: take it from the pruned root, not the old tree.
   const title = root.p?.title;
   return { ...tree, ...(title && !("args" in title) ? { title } : {}), data, methods, root };

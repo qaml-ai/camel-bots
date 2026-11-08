@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { existsSync } from "node:fs";
+import { createNode } from "../src/app/index.ts";
+import { Bots } from "../src/api/bots.ts";
+import { createApi } from "../src/api/api.ts";
+import { GuildAccess } from "../src/api/guild-access.ts";
+import { ApiError } from "../src/api/http.ts";
+import { PageGuard } from "../src/api/page-routes.ts";
+import { pageImage } from "../src/api/page-image.ts";
+import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const G = "100000000000000001", U = "300000000000000001", M = "300000000000000002";
+const source = `export const manifest = { config: { secret: { type: "text", label: "Secret", default: "private" } } };
+export const ui = {
+ data: {
+  big: { async run() { return "x".repeat(70000); } },
+  rows: { access: "member", async run(_, ctx) { return ctx.sql.query("select v from notes"); } },
+  secret: { async run() { return "secret"; } },
+  admin: { access: "guildAdmin", async run() { return "admin"; } },
+  sneaky: { async run(_, ctx) { await ctx.sql.exec("insert into notes(v) values ('bad')"); } }
+ },
+ methods: {
+  add: { access: "guildAdmin", async run(_, ctx, call) { await ctx.sql.exec("create table if not exists notes(id integer primary key, v text)"); await ctx.sql.exec("insert into notes(v) values (?)", call.rights); return call; } },
+  join: { access: "member", async run(_, ctx) { return "joined"; } }
+ }
+}; export default { async message() {} };`;
+const page = `import { Page, Text, Button, Section, Settings, bot, config } from "@camel/ui";
+export default (<Page title="Shared" access="member"><Text>{bot.data("rows")}</Text><Section><Text>{bot.data("secret")}{config.secret}</Text><Text>{bot.data("admin")}</Text><Button action={bot.method("add")} label="Add"/><Settings/></Section><Button action={bot.method("join")} label="Join"/></Page>);`;
+
+test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fresh permissions", { skip: !existsSync(v8ExecBinary()) && !process.env.CI, timeout: 120_000 }, async t => {
+  const rest = await new FakeRest().start();
+  rest.handler = req => /\/commands$/.test(req.path) ? { body: [] } : undefined;
+  const { pool } = await testDatabase();
+  const v8 = new V8Exec({ prespawn: 2 });
+  const node = await createNode({ node: "page-api", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+    discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
+    camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
+  t.after(async () => { await node.crash(); v8.close(); await rest.stop(); });
+  await node.directory.upsertBot({ id: "pages", name: "pages", description: "Pages" });
+  await node.directory.bind("pages", G, ["200000000000000001"]);
+  await node.db.query("insert into users(id,name) values ($1,'Owner'),($2,'Manager')", [U, M]);
+  await node.db.query("insert into app_bots(bot,owner) values ('pages',$1)", [U]);
+  await node.db.query("insert into sessions(id,user_id,discord_tokens,expires_at) values ('test-session',$1,'fake',now() + interval '1 hour')", [M]);
+  let files = { "bot.ts": source, "ui/index.tsx": page };
+  const bots = new Bots({ db: node.db, pool: v8, versions: node.versions, dispatcher: node.dispatcher, rest: {}, drafts: { read: async () => ({ files, problems: [], ignored: [] }) } } as any);
+  const build = await bots.bundle("pages", files);
+  assert.ok(build.ok);
+  const { version } = await node.versions.create("pages", build.script, build.manifest, { pages: build.pages });
+  await node.release("pages", version);
+  let who = U, member = true, manager = false, removeAt = Infinity, asks = 0, discordError = 0;
+  const auth = { session: async () => ({ id: "test-session", user: { id: who, name: "Viewer" } }), accessToken: async () => "fake",
+    discord: async () => { asks++; if (discordError) throw new ApiError(discordError, "discord_error", "Try again", undefined, 5); return member && !(asks >= removeAt) ? [{ id: G, name: "Server", permissions: manager ? "32" : "0" }, { id: "100000000000000099", name: "Unrelated", permissions: "32" }] : []; } };
+  const access = new GuildAccess({ db: node.db, auth: auth as any });
+  const api = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: access } as any);
+  const authorize = node.dispatcher.authorizePage!;
+  node.dispatcher.authorizePage = async (event, waitMs) => {
+    assert.ok(event.pageAuth!.guilds.every(guild => guild.id === G), "internal events include only the selected server");
+    return authorize(event, waitMs);
+  };
+  const request = async (path: string, input?: unknown) => {
+    const res = (await api(new Request(`https://example.test/api/bots/pages/pages${path}`, input ? { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "fetch" }, body: JSON.stringify(input) } : {})))!;
+    return { status: res.status, value: await res.json() as any };
+  };
+  const scope = { guild: G, preview: false, version };
+  for (const inServer of [false, true]) { member = inServer; assert.equal((await request(`?guild=${G}`)).status, 200); }
+  member = true;
+  const call = (id: string, method = "add", extra = {}) => request("/call", { ...scope, id, method, args: {}, ...extra });
+  const read = (name: string, extra = {}) => request("/data", { ...scope, fetches: [{ name, args: {} }], ...extra });
+  const first = await call("owner-add-1");
+  assert.equal(first.status, 200, JSON.stringify(first));
+  assert.equal(first.value.result.rights, "owner");
+  await call("owner-add-1");
+  assert.deepEqual((await read("rows")).value[0].value, [{ v: "owner" }]);
+  assert.match((await read("sneaky")).value[0].error.message, /data handlers only read/);
+  assert.equal((await read("rows")).value[0].value.length, 1);
+  assert.match((await read("big")).value[0].error.message, /at most 64000/);
+  assert.equal((await call("stale-call-1", "add", { version: version + 1 })).status, 409);
+  who = M; manager = true;
+  assert.equal((await call("manager-add-1")).value.result.rights, "manager");
+  const adminTree = await request(`/index?guild=${G}`);
+  assert.match(JSON.stringify(adminTree.value), /admin/);
+  assert.doesNotMatch(JSON.stringify(adminTree.value), /private/);
+  manager = false;
+  const tree = await request(`/index?guild=${G}`);
+  assert.equal(tree.status, 200);
+  assert.doesNotMatch(JSON.stringify(tree.value), /secret|admin|Settings|"add"/);
+  assert.equal((await call("member-add-1")).status, 403);
+  assert.equal((await call("member-join-1", "join")).status, 200);
+  assert.equal((await read("secret")).value[0].error.status, 403);
+  member = false;
+  assert.equal((await request(`?guild=${G}`)).status, 403);
+  member = true; manager = true; asks = 0; removeAt = Infinity;
+  assert.equal((await call("shared-answer-add")).status, 200);
+  assert.equal(asks, 2, "methods refresh once before dispatch, but short turns reuse that answer");
+  asks = 0; removeAt = 2;
+  assert.equal((await call("removed-before-dispatch")).status, 403);
+  assert.equal(asks, 2);
+  removeAt = Infinity;
+  const database = await (node.dispatcher as any).options.store.open("pages");
+  for (const [id, turn, demote] of [["removed-queued-add", 1, false], ["removed-second-wait", 2, true]] as const) {
+    await t.test(id, async () => {
+      const begin = database.beginEvent.bind(database);
+      let turns = 0;
+      asks = 0; member = true; manager = true;
+      database.beginEvent = async (...args: any[]) => {
+        if (++turns !== turn) return begin(...args);
+        // Hold a real turn ahead of this call, including the post-claim barrier in the second case.
+        await begin("interactive");
+        const queued = begin(...args);
+        await new Promise(resolve => setTimeout(resolve, 3_100));
+        if (demote) manager = false;
+        else member = false;
+        database.abortEvent();
+        return queued;
+      };
+      try {
+        assert.equal((await call(id)).status, 403);
+        assert.equal(asks, 3, "a long queue wait refreshes Discord again");
+      } finally {
+        database.beginEvent = begin;
+        member = true; manager = true;
+      }
+    });
+  }
+  asks = 0;
+  const batch = await request("/data", { ...scope, fetches: [{ name: "rows", args: {} }, { name: "admin", args: {} }] });
+  assert.ok(batch.value.every((result: any) => result.ok));
+  assert.equal(asks, 1, "the whole batch shares one Discord answer");
+  for (const status of [429, 503]) {
+    discordError = status;
+    const failed = await read("rows");
+    assert.equal(failed.value[0].error.code, "page_unavailable");
+    assert.equal(failed.value[0].error.status, status);
+  }
+  discordError = 0;
+  assert.equal((await request("?preview=true")).status, 404);
+  who = U;
+  const preview = await request("/index?preview=true");
+  assert.equal(preview.status, 200);
+  const previewScope = { preview: true, guild: null, version: preview.value.version };
+  assert.equal((await call("preview-add-1", "add", previewScope)).status, 200);
+  assert.deepEqual((await read("rows", previewScope)).value[0].value, [{ v: "owner" }]);
+  assert.equal((await read("rows")).value[0].value.length, 3);
+  files = { ...files, "ui/index.tsx": page + "\n" };
+  assert.equal((await call("preview-stale-1", "add", previewScope)).status, 409);
+  const disabled = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: access, pagesEnabled: false } as any);
+  assert.equal((await disabled(new Request(`https://example.test/api/bots/pages/pages?guild=${G}`)))?.status, 404);
+  assert.equal((await request("/call", { ...scope, id: "x", method: "add", args: {} })).status, 400);
+  const guarded = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: access } as any);
+  const burst = await Promise.all(Array.from({ length: 3 }, () => guarded(new Request("https://example.test/api/bots/pages/pages/data", {
+    method: "POST", headers: { "content-type": "application/json", "x-requested-with": "fetch" },
+    body: JSON.stringify({ ...scope, fetches: Array.from({ length: 30 }, () => ({ name: "absent", args: {} })) }),
+  }))));
+  assert.equal(burst[2]?.status, 429);
+  assert.ok((await burst[2]!.json()).error.retryAfterMs > 0);
+
+});
+
+test("viewer guard has a 60 burst and 300/min refill, with separate bots and viewers", () => {
+  const guard = new PageGuard();
+  for (let i = 0; i < 60; i++) guard.take("b", "u", 1, 1000);
+  assert.throws(() => guard.take("b", "u", 1, 1000), (e: any) => e.status === 429 && e.retryAfter === 1);
+  guard.take("b", "v", 60, 1000); guard.take("c", "u", 60, 1000);
+  guard.take("b", "u", 1, 1200);
+  assert.throws(() => guard.take("b", "u", 1, 1200));
+  guard.take("b", "u", 60, 13200);
+});
+
+test("image proxy exact hosts, sniffing, bounds and no credential forwarding", async () => {
+  const png = Buffer.from([137,80,78,71,13,10,26,10]);
+  let called = 0;
+  const fetcher = (async (_url: unknown, init: RequestInit) => { called++; assert.equal(init.credentials, "omit"); assert.equal(init.redirect, "error"); assert.deepEqual(init.headers, { accept: "image/*" }); return new Response(png, { headers: { "content-type": "image/wrong", "set-cookie": "secret" } }); }) as typeof fetch;
+  const req = (url: string) => new Request(`https://example.test/api/pages/img?u=${encodeURIComponent(url)}`, { headers: { cookie: "secret", authorization: "secret" } });
+  for (const host of ["cdn.discordapp.com", "media.discordapp.net", "images.example.test"]) {
+    const res = await pageImage(req(`https://${host}/x`), "images.example.test", fetcher);
+    assert.equal(res.headers.get("cache-control"), "private, max-age=300");
+    assert.equal(res.headers.get("content-type"), "image/png"); assert.equal(res.headers.get("set-cookie"), null);
+  }
+  for (const url of ["http://cdn.discordapp.com/a", "https://cdn.discordapp.com.evil.test/a", "https://user:pass@cdn.discordapp.com/a", "https://127.0.0.1/a", "https://cdn.discordapp.com:8443/a"]) await assert.rejects(pageImage(req(url), undefined, fetcher));
+  assert.equal(called, 3);
+  for (const res of [new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }), new Response(png, { headers: { "content-type": "text/html" } }), new Response(png, { headers: { "content-type": "image/png", "content-length": "6000000" } }), new Response(new Uint8Array(5 * 1024 * 1024 + 1), { headers: { "content-type": "image/png" } })]) {
+    await assert.rejects(pageImage(req("https://cdn.discordapp.com/a"), undefined, (async () => res) as typeof fetch));
+  }
+});
+
+test("user formatting resolves table fields on the server, caps lookups and keeps missing ids", async () => {
+  const { formatPageUsers, formatPageTreeUsers } = await import("../src/api/page-users.ts");
+  const { compilePages } = await import("../src/api/pages.ts");
+  const tree = compilePages({ "ui/index.tsx": 'import { Page, Table, Stat, bot } from "@camel/ui"; export default (<Page title="People"><Stat label="Owner" value="300000000000000001" format="user"/><Table of={bot.data("people")} columns={[{ key: "id", label: "Person", format: "user" }]}/></Page>);' }, { ui: { data: { people: { access: "owner", input: { type: "object" } } }, methods: {} } } as any).pages[0];
+  assert.ok(tree);
+  const names = new Map<string, Promise<string>>();
+  let asks = 0;
+  const lookup = async (id: string) => { asks++; return id === U ? "Ana" : null; };
+  const shown = await formatPageTreeUsers(tree, {}, names, lookup);
+  assert.match(JSON.stringify(shown), /@Ana/);
+  const rows = Array.from({ length: 110 }, (_, i) => ({ id: String(BigInt(U) + BigInt(i)) }));
+  const result = await formatPageUsers([tree], "people", rows, names, lookup) as typeof rows;
+  assert.equal(result[0].id, "@Ana");
+  assert.equal(result[1].id, rows[1].id);
+  assert.equal(asks, 100);
+  assert.equal(rows[0].id, U, "formatting never mutates the handler result");
+});
+
+
+test("image proxy requires sign-in and charges the viewer before fetching", async () => {
+  let signed = false;
+  const api = createApi({ publicUrl: "https://example.test", auth: { session: async () => signed ? { id: "s", user: { id: U } } : null }, bots: {} } as any);
+  const req = () => new Request("https://example.test/api/pages/img?u=invalid");
+  assert.equal((await api(req()))?.status, 401);
+  signed = true;
+  for (let i = 0; i < 60; i++) assert.equal((await api(req()))?.status, 400);
+  assert.equal((await api(req()))?.status, 429);
+});
+
+test("image proxy caps concurrent fetches and releases slots after failure", async () => {
+  const { MAX_PAGE_IMAGES } = await import("../src/api/page-image.ts");
+  const req = new Request("https://example.test/api/pages/img?u=https://cdn.discordapp.com/a");
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const fetcher = (async () => { await wait; throw new Error("fetch failed"); }) as typeof fetch;
+  const pending = Array.from({ length: MAX_PAGE_IMAGES }, () => pageImage(req, undefined, fetcher).catch(() => {}));
+  await assert.rejects(pageImage(req, undefined, fetcher), (e: any) => e.status === 503);
+  release(); await Promise.all(pending);
+  await assert.rejects(pageImage(req, undefined, fetcher), /fetch failed/);
+});
+
+
+test("image proxy limits each viewer to four concurrent fetches within the node cap", async () => {
+  const req = new Request("https://example.test/api/pages/img?u=https://cdn.discordapp.com/a");
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const fetcher = (async () => { await gate; throw new Error("failed"); }) as typeof fetch;
+  const pending = Array.from({ length: 4 }, () => pageImage(req, undefined, fetcher, U).catch(() => {}));
+  await assert.rejects(pageImage(req, undefined, fetcher, U), (error: any) => error.status === 429 && error.retryAfter === 1);
+  pending.push(pageImage(req, undefined, fetcher, M).catch(() => {}));
+  release(); await Promise.all(pending);
+  await assert.rejects(pageImage(req, undefined, fetcher, U), /failed/);
+});

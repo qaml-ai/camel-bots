@@ -763,7 +763,7 @@ export const configTargetsSchema = z.object({ channels: z.array(configChannelSch
 export type ConfigTargets = z.infer<typeof configTargetsSchema>;
 /** A bot in a server, as GET /api/servers/:guild/bots lists it: `rights` says why the person may change its settings there. */
 export const configurableBotSchema = z.object({
-  id: z.string(), name: z.string(), avatarEmoji: z.string().nullable(), rights: z.enum(["owner", "manager"]), hasServerSettings: z.boolean(),
+  id: z.string(), name: z.string(), avatarEmoji: z.string().nullable(), rights: z.enum(["owner", "manager"]), hasPage: z.boolean(),
 });
 export const serverBotsSchema = z.object({ guild: z.object({ id: z.string(), name: z.string() }), bots: z.array(configurableBotSchema) });
 export type ConfigurableBot = z.infer<typeof configurableBotSchema>;

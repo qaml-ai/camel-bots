@@ -885,6 +885,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Accessible pages in an installed guild or the owner's draft preview */
+        get: operations["getApiBotsBy_idPages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/pages/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Viewer-pruned page tree, version and resolved config */
+        get: operations["getApiBotsBy_idPagesBy_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/pages/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read-only page data; each fetch is authorized and answered separately */
+        post: operations["postApiBotsBy_idPagesData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/pages/call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Page method with fresh authorization and transactional call-id dedupe */
+        post: operations["postApiBotsBy_idPagesCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pages/img": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Bounded image proxy for allowed HTTPS hosts, without forwarded credentials */
+        get: operations["getApiPagesImg"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/config": {
         parameters: {
             query?: never;
@@ -1662,6 +1747,59 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        PageDataInput: {
+            guild: string | null;
+            preview: boolean;
+            version: number;
+            fetches: {
+                name: string;
+                args: {
+                    [key: string]: unknown;
+                };
+            }[];
+        };
+        PageCallInput: {
+            guild: string | null;
+            preview: boolean;
+            version: number;
+            id: string;
+            method: string;
+            args: {
+                [key: string]: unknown;
+            };
+        };
+        PageSummary: {
+            id: string;
+            title: string;
+        };
+        PageView: {
+            tree: unknown;
+            version: number;
+            config: {
+                [key: string]: unknown;
+            };
+            warnings?: string[];
+            imageHost?: string;
+        };
+        PageDataResult: {
+            /** @enum {boolean} */
+            ok: true;
+            value: unknown;
+        } | {
+            /** @enum {boolean} */
+            ok: false;
+            error: {
+                status: number;
+                code: string;
+                message: string;
+                retryAfterMs?: number;
+            };
+        };
+        PageCallResult: {
+            /** @enum {boolean} */
+            ok: true;
+            result?: unknown;
+        };
         Problem: {
             file?: string;
             line?: number;
@@ -3297,8 +3435,8 @@ export interface components {
              * @enum {string}
              */
             rights: "owner" | "manager";
-            /** @description Whether its released manifest has server fields (config fields without scope "bot") */
-            hasServerSettings: boolean;
+            /** @description Whether the viewer can open a released page in this server */
+            hasPage: boolean;
         };
         ServerBots: {
             guild: {
@@ -5846,6 +5984,181 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileEntry"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idPages: {
+        parameters: {
+            query?: {
+                /** @description Installed server id; optional in preview */
+                guild?: string;
+                /** @description true for isolated draft */
+                preview?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageSummary"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idPagesBy_page: {
+        parameters: {
+            query?: {
+                /** @description Installed server id; optional in preview */
+                guild?: string;
+                /** @description true for isolated draft */
+                preview?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idPagesData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageDataInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageDataResult"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idPagesCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageCallInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageCallResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiPagesImg: {
+        parameters: {
+            query?: {
+                /** @description Allowed image URL */
+                u?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
                 };
             };
             /** @description An error */

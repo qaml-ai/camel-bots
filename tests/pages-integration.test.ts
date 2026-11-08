@@ -79,6 +79,7 @@ test("no pages gets Settings; absent ui exports reject names; the collection enf
   const generated = compilePages({}, {});
   assert.deepEqual(generated.problems, []);
   assert.equal(generated.pages[0].id, "index");
+  assert.equal(generated.pages[0].access, "guildAdmin");
   assert.equal(generated.pages[0].root.c?.[0] && "t" in generated.pages[0].root.c[0] && generated.pages[0].root.c[0].t, "Settings");
   assert.ok(compilePages({ "ui/index.tsx": page }, {}).problems.length);
   assert.match(compilePages(Object.fromEntries(Array.from({ length: 11 }, (_, n) => [`ui/p${n}.tsx`, page])), {}).problems[0].message, /at most 10/);

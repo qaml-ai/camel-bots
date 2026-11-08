@@ -52,15 +52,13 @@ export const PAGE_LIMITS = Object.freeze({
   depth: 32,
   /** One deadline for the queue and the run (RPC_LIMITS.wallMs in #677). */
   wallMs: 30_000,
+  /** Bound the pending page work a single bot can hold. */
+  queuedPerBot: 2_000,
   /** A page method's known result is kept this long for a retry with its call id... */
   callsKeptMs: 24 * 3600_000,
   /** ...when its JSON is at most this big; a bigger one only as its hash (the retry is told to reload). */
   keptResultBytes: 8 * 1024,
-  /**
-   * Page calls of one bot waiting or running on its node at once. A busy dashboard (20 viewers loading 30 fetches each
-   * at the same moment) is 600; past this the bot is being flooded, and a call is refused at once (limitHit).
-   */
-  queuedPerBot: 2_000,
+
 });
 
 export const PAGE_NAME = /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/;

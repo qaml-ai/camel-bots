@@ -134,3 +134,21 @@ SIGTERM drains a node: it stops taking work, finishes running events, snapshots 
 ## First-party attribution and conversion milestones
 
 Bot journey tracking is off unless `BOT_JOURNEY_ENABLED=true`. When enabled, collection is automatic, with no consent popup or accept/decline dependency. It preserves sales-site attribution through Discord sign-in, records confirmed milestones once per account, and exposes a signed outbox. It sends nothing to Google. See [the Google connection handoff](docs/google-ads-connection-handoff.md) for deployment variables, exact events, export schema 2, signing and the remaining Google setup. See [the tracker audit](docs/tracker-audit.md) for the Octolane/RB2B findings.
+
+### Pages
+
+`PAGES_ENABLED` defaults to `true` (including development and tests). Set it to `false` to return 404 from all
+page list, tree, data, method and image routes; Discord handlers keep running. `PAGES_IMAGE_HOST`, when set, is the
+exact HTTPS hostname of the operator's object-store image host. The proxy also accepts `cdn.discordapp.com` and
+`media.discordapp.net`. It rejects redirects, credentials in URLs, non-default ports and images over 5 MB, and sniffs
+PNG, JPEG, GIF, WebP and AVIF; SVG is not served.
+
+Page reads use the released version, or only the current draft and preview generation when `preview=true`.
+Choose an installed server with `guild`; a preview can omit it to select the test server. A preview version is a
+numeric fingerprint of draft source and generation. Live versions are release numbers. The API prunes inaccessible
+nodes and config keys before sending the tree. Each handler is authorized separately, again after queueing.
+The per-viewer/bot guard is local to each node: 300 calls/minute, burst 60, with `limitHit` and Retry-After on refusal.
+There is no per-bot cap. Activity routes and page SSE are not part of this slice.
+
+Page data and method results keep P2's 64,000 JSON-character limit (70,000 is rejected). The earlier 256 KiB design
+proposal is superseded; v8-exec's 128,000-character output budget includes both result and logs.

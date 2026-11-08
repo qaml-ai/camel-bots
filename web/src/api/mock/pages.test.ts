@@ -1,0 +1,86 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Api } from "../contract";
+import type { PageDataResult } from "../pages";
+
+let api: Api;
+async function load(search = "?mock=seeded&fast") {
+  vi.resetModules();
+  const stored = new Map<string, string>();
+  const storage = { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v); }, removeItem: (k: string) => { stored.delete(k); } };
+  vi.stubGlobal("window", { location: { origin: "http://localhost:5178", search }, sessionStorage: storage, localStorage: storage });
+  ({ mockApi: api } = await import("./index"));
+}
+beforeEach(() => load());
+afterEach(() => vi.unstubAllGlobals());
+
+const live = { guild: "900000000000000002", preview: false };
+const rows = (results: PageDataResult[]) => { const r = results[0]!; if (!r.ok) throw new Error(r.error.message); return r.value as Array<{ user_id: string; points: number }>; };
+const fetchTop = async (scope = live, version = 1, limit?: number) => rows(await api.botPageData("bot_mochi", { ...scope, version, fetches: [{ name: "top", args: limit ? { limit } : {} }] }));
+
+describe("the mock's pages", () => {
+  test("bot_mochi has the doc's two pages; any other bot has only its Settings", async () => {
+    expect(await api.botPages("bot_mochi", live)).toEqual([{ id: "index", title: "Leaderboard" }, { id: "tickets", title: "Tickets" }]);
+    const generated = await api.botPage("bot_quizzy", "index", { ...live, guild: "900000000000000001" });
+    expect(generated.tree.root.c).toEqual([{ t: "Settings" }]);
+  });
+
+  test("a page comes pruned for the owner with its version and settings values", async () => {
+    const view = await api.botPage("bot_mochi", "index", live);
+    expect(view.tree.id).toBe("index");
+    expect(view.tree.data.map(d => d.name)).toEqual(["week", "top"]);
+    expect(view.config).toEqual({ weekStart: "mon" });
+    expect(view.version).toBe(1);
+    await expect(api.botPage("bot_mochi", "nope", live)).rejects.toMatchObject({ status: 404 });
+  });
+
+  test("a method call changes the data, and a refetch shows it", async () => {
+    expect((await fetchTop()).map(r => r.user_id)[0]).toBe("@mika");
+    expect(await fetchTop(live, 1, 2)).toHaveLength(2);
+    await api.botPageCall("bot_mochi", { ...live, version: 1, id: "c1", method: "resetWeek", args: {} });
+    expect(await fetchTop()).toEqual([]);
+  });
+
+  test("closing a ticket removes it from the list and bumps the stats", async () => {
+    const tickets = async () => (await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: "openTickets", args: {} }, { name: "stats", args: {} }] }));
+    const [before, statsBefore] = await tickets();
+    const ids = (before as { ok: true; value: Array<{ id: string }> }).value.map(t => t.id);
+    await api.botPageCall("bot_mochi", { ...live, version: 1, id: "c2", method: "close", args: { id: ids[0], reason: "done" } });
+    const [after, statsAfter] = await tickets();
+    expect((after as { ok: true; value: unknown[] }).value).toHaveLength(ids.length - 1);
+    expect((statsAfter as { ok: true; value: { closedToday: number } }).value.closedToday).toBe((statsBefore as { ok: true; value: { closedToday: number } }).value.closedToday + 1);
+  });
+
+  test("a repeated call id answers the first call and runs nothing twice", async () => {
+    const [first] = await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: "openTickets", args: {} }] }) as [{ ok: true; value: Array<{ id: string }> }];
+    const [a, b] = first.value;
+    const call = (args: unknown) => api.botPageCall("bot_mochi", { ...live, version: 1, id: "same", method: "close", args: args as Record<string, unknown> });
+    const one = await call({ id: a!.id });
+    const two = await call({ id: b!.id }); // same id: the first answer, b stays open
+    expect(two).toEqual(one);
+    const [after] = await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: "openTickets", args: {} }] }) as [{ ok: true; value: Array<{ id: string }> }];
+    expect(after.value.map(t => t.id)).toContain(b!.id);
+  });
+
+  test("live and preview keep separate data", async () => {
+    expect((await fetchTop({ guild: "x", preview: true }, 2)).map(r => r.user_id)).toEqual(["@rowan"]);
+    expect((await fetchTop()).length).toBeGreaterThan(1);
+  });
+
+  test("a call that is wrong is refused as the server would", async () => {
+    await expect(api.botPageCall("bot_mochi", { ...live, version: 1, id: "x1", method: "close", args: {} })).rejects.toMatchObject({ status: 400 });
+    await expect(api.botPageCall("bot_mochi", { ...live, version: 1, id: "x2", method: "close", args: { id: "t-nope" } })).rejects.toMatchObject({ status: 404 });
+    await expect(api.botPageCall("bot_mochi", { ...live, version: 1, id: "x3", method: "nope", args: {} })).rejects.toMatchObject({ status: 404 });
+  });
+
+  test("a request for another version is 409 version_changed", async () => {
+    await expect(api.botPageData("bot_mochi", { ...live, version: 99, fetches: [] })).rejects.toMatchObject({ status: 409, code: "version_changed" });
+    await expect(api.botPageCall("bot_mochi", { ...live, version: 99, id: "v", method: "resetWeek", args: {} })).rejects.toMatchObject({ status: 409, code: "version_changed" });
+  });
+
+  test("each fetch answers on its own, so one failing handler leaves the others", async () => {
+    await load("?mock=seeded&fast&pagesFail=top");
+    const [week, top] = await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: "week", args: {} }, { name: "top", args: {} }] });
+    expect(week).toMatchObject({ ok: true });
+    expect(top).toMatchObject({ ok: false, error: { status: 500, code: "handler_error", runId: expect.any(String) } });
+  });
+});
