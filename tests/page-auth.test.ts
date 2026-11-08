@@ -28,7 +28,8 @@ test("concurrent session access shares a rotating refresh and retries after fail
 test("preview returns the chosen server and its in-turn check never reads or bundles source", async () => {
   const bots = Object.create(Bots.prototype) as any;
   bots.deps = { drafts: { read: async () => ({ files: {}, problems: [] }) }, db: { query: async () => ({ rows: [] }) } };
-  bots.owned = async () => ({ previewGeneration: 7 });
+  // Its owner's, or a shared bot's collaborator's (worked: src/api/sharing.ts).
+  bots.owned = bots.worked = async () => ({ previewGeneration: 7 });
   bots.configGuildChoices = async () => ({ guilds: [{ id: "100000000000000001", name: "First" }, { id: "100000000000000002", name: "Chosen" }] });
   bots.bundle = async () => ({ ok: true, manifest: {}, script: "" });
   const build = await bots.pageBuild("owner", "bot", true, "100000000000000002");
@@ -52,7 +53,7 @@ test("page lists share the user-name lookup map across dynamic titles", async ()
   const pages = compilePages({ "ui/a.tsx": source, "ui/b.tsx": source }, manifest).pages;
   let lookups = 0;
   const bots = {
-    setPageAuthorizer() {}, owned: async () => {},
+    setPageAuthorizer() {}, owned: async () => {}, worked: async () => {},
     pageBuild: async () => ({ version: 1, generation: 0, savedHash: null, manifest, pages, config: {}, guild: { id: "100000000000000001", name: "Test" } }),
     pageRevision: async () => ({ generation: 0, savedHash: null }),
     runPage: async (_bot: string, _user: string, _build: unknown, event: any) => {
