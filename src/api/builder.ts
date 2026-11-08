@@ -2179,10 +2179,16 @@ export class Builder {
    * nothing there is the person asking. They ask in a message of their own, a run that isn't one.
    */
   private async notFromManager(identity: RuntimeIdentity | undefined, what: string) {
-    const request = identity?.requestId;
+    let request = identity?.requestId;
     if (!request || !identity?.agent) return;
-    const { rows } = await this.config.db.query<{ notice: string }>("select notice from manager_briefs where builder_agent = $1 and created_at > now() - interval '3 days'", [identity.agent]);
-    if (rows.some(row => row.notice === request || resumeId(row.notice) === request)) {
+    // A run resuming a turn once its cards were answered: the turn it resumed (camelRun's record says), a few deep.
+    for (let hops = 0; request.startsWith("resume_") && hops < 5; hops++) {
+      const record = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(identity.agent)}/requests/${encodeURIComponent(request)}`, undefined, INPUTS_CALL_MS, "read camel-builder's run")
+        .catch(() => null) as RequestRecord | null;
+      if (!record?.suspension) break;
+      request = record.suspension;
+    }
+    if ((await this.config.db.query("select 1 from manager_briefs where notice = $1", [request])).rowCount) {
       throw new Error(`This turn answers a manager agent's answer, not the person, so you can't ${what} in it. Tell them what you'd do, and do it once they ask in their own message.`);
     }
   }

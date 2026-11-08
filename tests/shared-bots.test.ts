@@ -13,7 +13,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { BUILDER_INSTRUCTIONS, builderInstructions, resumeId, sharedCollaboratorNote, sharedOpenNote, sharedSave, sharedSent } from "../src/api/builder.ts";
 import { WORKER_TOOLS, workerKey } from "../src/api/bot-workers.ts";
-import { managerBrief, managerInstructions, managerDefinitionKey, managerKey, personWords } from "../src/api/bot-managers.ts";
+import { NEVER_TAKEN, managerBrief, managerInstructions, managerDefinitionKey, managerKey, personWords } from "../src/api/bot-managers.ts";
 import { readManagerAnswer } from "../src/shared/manager-answer.ts";
 import { ownWords } from "../src/api/team-messages.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -433,7 +433,9 @@ test("review fixes: use_template refused, a manager's answer can't move apps, /b
   await call("open_bot", { bot: "mochi" }, builders.bo);
   assert.equal((await call("use_template", { bot: "mochi", templates: ["tickets"] }, builders.bo)).value, `Error: ${sharedSave("mochi")}`);
   // A run answering a manager agent's answer (its notice, or the run resuming it) can't change a Discord app unasked.
-  for (const run of [`${anaBrief}_answer`, resumeId(`${anaBrief}_answer`)]) {
+  const resumed = resumeId(`${anaBrief}_answer`);
+  camelRun.agent(builders.ana.agent)!.requests.set(resumed, { id: resumed, state: "running", method: "resume", suspension: `${anaBrief}_answer` });
+  for (const run of [`${anaBrief}_answer`, resumed]) {
     assert.match((await call("switch_app", { bot: "solo", app: null }, builders.ana, { run })).value, /answers a manager agent's answer, not the person/, run);
     assert.match((await call("enable_message_content", { bot: "solo" }, builders.ana, { run })).value, /answers a manager agent's answer/, run);
   }
@@ -458,6 +460,52 @@ test("review fixes: use_template refused, a manager's answer can't move apps, /b
   assert.equal(camelRun.agent(managerAgent)!.prompts.some(prompt => prompt.requestId === pending), false);
   endBrief(managerAgent, running, null);
   await until(async () => (await briefOf(running)).state === "delivered", "the stopped brief's answer");
+});
+
+test("giving a brief holds no lock or transaction across camelRun calls; a brief camelRun never takes is sent again, then fails so the next goes", async () => {
+  assert.equal((await api("ana", "PUT", `/api/bots/${mochi}/sharing`)).status, 200);
+  const prompt = new RegExp(`/v1/agents/${managerAgent}/prompt$`);
+  const held = camelRun.hold("POST", prompt);
+  const sending = call("work_on_bot", { bot: "mochi", task: "Add /dice-history." }, builders.ana, { run: runOf("ana", "add history") });
+  await held.arrived;
+  // While its prompt is on its way, the bot's lock is free, and more briefs go in at once, each waiting its turn.
+  const { rows: [free] } = await db.query("select pg_try_advisory_xact_lock(hashtext('bot-manager:' || coalesce(current_schema(), '')), hashtext($1)) as got", [mochi]);
+  assert.equal(free.got, true);
+  const more = await Promise.all(Array.from({ length: 12 }, (_, n) => call("work_on_bot", { bot: "mochi", task: `Tweak number ${n}.` }, builders.ana, { run: runOf("ana", `tweak ${n}`) })));
+  assert.ok(more.every(sent => !sent.error), JSON.stringify(more.find(sent => sent.error)));
+  assert.equal((await api("ana", "GET", "/api/bots")).status, 200);
+  held.release();
+  const first = (await sending).value.brief as string;
+  /** The brief the manager agent has now, once it isn't `not`. */
+  const current = async (not: readonly string[]) => {
+    let id = "";
+    await until(async () => {
+      id = (await db.query("select id from manager_briefs where bot = $1 and state = 'sent'", [mochi])).rows[0]?.id ?? "";
+      return !!id && !not.includes(id);
+    }, "the next brief claimed");
+    return id;
+  };
+  assert.equal(await current([]), first);
+  // The next one's prompt is lost: camelRun never shows its run. Some time on, it is sent again, with its request id.
+  camelRun.fail("POST", prompt, 500);
+  endBrief(managerAgent, first, null);
+  const lost = await current([first]);
+  assert.equal(camelRun.agent(managerAgent)!.requests.has(lost), false);
+  await db.query("update manager_briefs set sent_at = now() - interval '1 minute' where id = $1", [lost]);
+  await until(() => camelRun.agent(managerAgent)!.requests.has(lost), "the lost brief sent again");
+  assert.equal((await briefOf(lost)).resends, 1);
+  endBrief(managerAgent, lost, null);
+  // Sent again as often as it may be and still never shown: it fails, saying so, and the next one goes.
+  const failing = await current([first, lost]);
+  camelRun.agent(managerAgent)!.requests.delete(failing);
+  await db.query("update manager_briefs set resends = $2, sent_at = now() - interval '1 minute' where id = $1", [failing, NEVER_TAKEN.resends]);
+  await until(async () => (await briefOf(failing)).state === "delivered", "the never-taken brief failed");
+  assert.deepEqual([(await briefOf(failing)).status, (await briefOf(failing)).error], ["failed", NEVER_TAKEN.error]);
+  const after = await current([first, lost, failing]);
+  assert.ok(more.some(sent => sent.value.brief === after));
+  // The rest stop with the bot unshared.
+  assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/sharing`)).status, 200);
+  endBrief(managerAgent, after, null);
 });
 
 test("deleting a shared bot deletes its manager agent and closes it in everyone's camel-builder", async () => {

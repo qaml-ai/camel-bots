@@ -16,7 +16,8 @@
 --     (it answered with questions), stopped. state: pending (waiting here: camel-bots gives the manager agent one brief
 --     at a time, checking the person still works on the bot as it does), sent (the manager agent has it; one a bot at
 --     most), ended (its run settled), delivered (the person's camel-builder has the answer), undelivered (given up on).
---     prompt: the brief as the manager agent gets it. What it made: preview_runs, saved_hash (the
+--     prompt: the brief as the manager agent gets it; sent_at, when it was last sent, and resends, how many times
+--     again (camelRun never showed it). What it made: preview_runs, saved_hash (the
 --     code it saved), released_version (the release that first took that code in). It is also the bot's activity list
 --     (GET /api/bots/:id/activity): who asked, a summary and a status, never the words or the brief.
 
@@ -70,6 +71,8 @@ create table manager_briefs (
   saved_hash text,
   preview_runs integer[],
   released_version integer,
+  sent_at timestamptz,
+  resends integer not null default 0,
   state text not null default 'pending' check (state in ('pending', 'sent', 'ended', 'delivered', 'undelivered')),
   output jsonb,
   error text,
