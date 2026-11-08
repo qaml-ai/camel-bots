@@ -624,7 +624,7 @@ export default {
 ## Configuration
 
 `manifest.config` maps keys to `{ type, label, default }`: boolean, text (`multiline`), number (`min`, `max`) or select (`choices: [{ label, value }]`); optional `group` and `showIf: { key, equals }` control display.
-Owners edit bot-wide defaults and per-server overrides in Settings; add `scope: "guild"` for an overridable field, and `ctx.config` resolves for the event's guild (DMs use bot defaults).
+Fields are server settings unless declared `scope: "bot"`: owners set bot-wide defaults in Settings and override them per server; `ctx.config` resolves for the event's server, and events with none (DMs, schedules, webhooks, feeds) get the bot-wide values.
 Previews use separate values; `ctx.config` is fixed for each event.
-`configChanged` receives `oldValues`, `newValues`, `changedKeys`, `revision`, `baseRevision`, `scope`, `guild` and `user`; failures do not undo settings, and incompatible overrides inherit their fallback.
+`configChanged` runs after a live Settings save (never in previews or when a release changes defaults) with `oldValues`, `newValues`, `changedKeys`, `revision`, `baseRevision`, `scope`, `guild` and `user` (the camel account that saved, not a Discord user: never mention it); failures do not undo settings, and incompatible overrides inherit their fallback.
 Use `ctx.secrets` for credentials and bot storage for documents (text: 8,000 characters; schema/values: 32 KiB each).
