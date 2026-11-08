@@ -118,5 +118,5 @@ test("the form: pickers per server with names and unavailable ids, a paste box w
   expect(outside).toContain("Join this server in Discord to browse its channels and roles.");
   expect(outside).toContain("910000000000000001");
   expect(outside).toContain("Channel id");
-  expect(field(new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again"))).toContain("Couldn't load the list: Couldn't reach Discord; try again");
+  expect(field(new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again"))).toContain("Couldn't load the list: Discord didn't answer.");
 });
