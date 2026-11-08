@@ -221,6 +221,7 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
     }
     kept.p = props;
   }
+  const hadChildren = (node.c?.length ?? 0) > 0;
   const children: Array<PageNode | PageValue> = [];
   for (const child of node.c ?? []) {
     if (isPageNode(child)) {
@@ -238,8 +239,9 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
     // A Table's template is one actions column: without it the table keeps its data. A List is its template.
     else if (node.t !== "Table") return undefined;
   }
-  // A Tab or a Section whose contents are all gone (or a Tabs whose Tabs are) is not shown at all.
-  if ((node.t === "Tab" || node.t === "Section" || node.t === "Tabs") && !(kept.c?.length ?? 0)) return undefined;
+  // A Tab or a Section whose contents are all gone (or a Tabs whose Tabs are) is not shown at all. One a page made
+  // empty (an authored <Section/>) stays: nothing was removed from it.
+  if ((node.t === "Tab" || node.t === "Section" || node.t === "Tabs") && hadChildren && !children.length) return undefined;
   return kept;
 }
 
@@ -259,5 +261,8 @@ export function prunePage(tree: PageTree, viewer: PageViewer, access: PageItemAc
   });
   const methods = tree.methods.filter(name => mayAccess(viewer, access.methods?.[name] ?? "owner"));
   const root = pruneNode(tree.root, { viewer, data: indexes, methods: new Set(methods) });
-  return root ? { ...tree, data, methods, root } : null;
+  if (!root) return null;
+  // The title's own data index moved with the fetches that stayed: take it from the pruned root, not the old tree.
+  const title = root.p?.title;
+  return { ...tree, ...(title && !("args" in title) ? { title } : {}), data, methods, root };
 }

@@ -209,3 +209,30 @@ test("data and methods with no declared access are the owner's", () => {
   assert.deepEqual(owner.methods, ["wipe"]);
   assert.deepEqual(owner.data.map(fetch => fetch.name), ["secret"]);
 });
+
+test("a pruned tree's title moves with the data it reads", () => {
+  // A title that reads a data result past a fetch the viewer may not make: the kept fetch is renumbered.
+  const page: PageTree = {
+    v: 1, id: "index", title: { data: 1, path: ["name"] }, access: "member", refresh: "live",
+    data: [{ name: "secret", args: {} }, { name: "shown", args: {} }], methods: [], configKeys: [], sourceHash: "0",
+    root: {
+      t: "Page", p: { title: { data: 1, path: ["name"] } },
+      c: [{ t: "Stat", p: { label: { lit: "a" }, value: { data: 1, path: ["a"] } } }],
+    },
+  };
+  const member = prunePage(page, "member", { data: { secret: "owner", shown: "member" } })!;
+  assert.deepEqual(member.data.map(fetch => fetch.name), ["shown"]);
+  assert.deepEqual(member.title, { data: 0, path: ["name"] });
+  assert.deepEqual(member.root.p!.title, { data: 0, path: ["name"] });
+});
+
+test("a Section the page wrote empty stays; one whose children were pruned goes", () => {
+  const page = tree(`import { Page, Section, Stat, bot } from "@camel/ui";
+export default (<Page title="t" access="member"><Section /><Section><Stat label="a" value={bot.data("secret").a} /></Section></Page>);`, {});
+  const owner = prunePage(page, "owner", { data: { secret: "owner" } })!;
+  assert.deepEqual(children(owner).map(entry => entry.t), ["Section", "Section"]);
+  assert.equal(children(owner)[0]!.c, undefined);
+  const member = prunePage(page, "member", { data: { secret: "owner" } })!;
+  assert.deepEqual(children(member).map(entry => entry.t), ["Section"]);
+  assert.equal(children(member)[0]!.c, undefined);
+});

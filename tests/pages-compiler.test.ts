@@ -270,7 +270,7 @@ test("the size limits are transport bounds", () => {
   assert.match(problem(page(Array.from({ length: PAGE_LIMITS.nodes }, () => "<Text>a</Text>").join(""))).message, /components \(at most 600\)/);
   let deep = "<Text>a</Text>";
   for (let index = 0; index < PAGE_LIMITS.depth; index++) deep = `<Section>${deep}</Section>`;
-  assert.match(problem(page(deep)).message, /nest.*components deep \(at most 24\)/);
+  assert.match(problem(page(deep)).message, /nests more than 24 components deep/);
   const fetches = Array.from({ length: PAGE_LIMITS.fetches + 1 }, (_, index) => `<Stat label="a" value={bot.data("d${index}")} />`).join("");
   assert.match(problem(page(fetches)).message, /fetches 30 data entries at most/);
 });
@@ -289,6 +289,68 @@ test("a .tsx file is a page, and only under ui/", () => {
   for (const path of ["pages/index.tsx", "ui/Page.tsx", "ui/x.jsx", "ui/inner/index.tsx", "src/ui/index.tsx"]) {
     assert.throws(() => filePath(path), path);
   }
+  // ui/ holds pages only: another file there would be saved and left out of the bundle, so it is refused instead.
+  for (const path of ["ui/helper.ts", "ui/data.json", "ui/notes.md", "ui/index.js"]) {
+    assert.throws(() => filePath(path), `${path}: ui/ holds pages only`);
+    assert.match((() => { try { filePath(path); return ""; } catch (error) { return (error as Error).message; } })(), /ui\/ holds pages only/);
+  }
+});
+
+test("optional chaining and type arguments are refused, not dropped", () => {
+  const cases: Array<[string, RegExp]> = [
+    [`<Stat label="x" value={bot.data("a")?.x} />`, /optional chaining/],
+    [`<Stat label="x" value={bot.data("a")?.[0]} />`, /optional chaining/],
+    [`<Stat label="x" value={bot?.data("a")} />`, /optional chaining/],
+    [`<Stat label="x" value={bot.data?.("a")} />`, /optional call/],
+    [`<Stat label="x" value={config?.a} />`, /optional chaining/],
+    [`<List of={bot.data("a")}>{(row) => <Text>{row?.x}</Text>}</List>`, /optional chaining/],
+    [`<Stat label="x" value={bot.data<any>("a")} />`, /type arguments/],
+    [`<Button action={bot.method<any>("m")} label="x" />`, /type arguments/],
+  ];
+  for (const [body, expected] of cases) assert.match(problem(page(body)).message, expected, body);
+});
+
+test("a page nested too deep is a problem, not a crash", () => {
+  const sections = page(`${"<Section>".repeat(100)}<Text>a</Text>${"</Section>".repeat(100)}`);
+  assert.match(problem(sections).message, /nests more than 24 components deep/);
+  // Deep enough to exhaust the parser's stack too: still a problem, never an exception.
+  const huge = page(`${"<Section>".repeat(2000)}<Text>a</Text>${"</Section>".repeat(2000)}`);
+  assert.doesNotThrow(() => compilePage("ui/index.tsx", huge));
+  assert.equal(compilePage("ui/index.tsx", huge).ok, false);
+  const parens = page(`<Stat label="x" value={${"(".repeat(100)}1${")".repeat(100)}} />`);
+  assert.match(problem(parens).message, /parentheses nest more than 24 deep/);
+  const lists = page(`<Settings fields={${"[".repeat(100)}${"]".repeat(100)}} />`);
+  assert.match(problem(lists).message, /a literal nests more than 24 deep/);
+  for (const source of [
+    page(`<Stat label="x" value={${"(".repeat(3000)}1${")".repeat(3000)}} />`),
+    page(`<Settings fields={${"[".repeat(3000)}${"]".repeat(3000)}} />`),
+  ]) {
+    assert.doesNotThrow(() => compilePage("ui/index.tsx", source));
+    assert.equal(compilePage("ui/index.tsx", source).ok, false);
+  }
+});
+
+test("prototype keys and fields are refused", () => {
+  assert.match(problem(page(`<Stat label="x" value={{ __proto__: { x: 1 } }} />`)).message, /a key can't be "__proto__"/);
+  assert.match(problem(page(`<Button action={bot.method("m")} label="x" args={{ constructor: 1 }} />`), { methods: { m: {} } }).message, /a key can't be "constructor"/);
+  assert.match(problem(page(`<Stat label="x" value={{ prototype: 1 }} />`)).message, /a key can't be "prototype"/);
+  assert.match(problem(page(`<List of={bot.data("a")}>{(row) => <Text>{row.__proto__.x}</Text>}</List>`)).message, /"__proto__" isn't a field a page can read/);
+  assert.match(problem(page(`<Stat label="x" value={config.constructor} />`)).message, /"constructor" isn't a field a page can read/);
+});
+
+test("a template's row can't be bot or config, and templates don't nest", () => {
+  assert.match(problem(page(`<List of={bot.data("a")}>{(config) => <Text>{config.x}</Text>}</List>`)).message, /a template's row can't be called config/);
+  assert.match(problem(page(`<List of={bot.data("a")}>{(bot) => <Text>{bot.x}</Text>}</List>`)).message, /a template's row can't be called bot/);
+  assert.match(problem(page(`<List of={bot.data("a")}>{(row) => <List of={bot.data("b")}>{(inner) => <Text>{inner.x}</Text>}</List>}</List>`)).message,
+    /a List can't be inside a template/);
+  assert.match(problem(page(`<Table of={bot.data("a")} columns={[{ key: "x", label: "X" }]}>{(row) => <Table of={bot.data("b")} columns={[{ key: "x", label: "X" }]} />}</Table>`)).message,
+    /a Table can't be inside a template/);
+});
+
+test("a number is finite", () => {
+  assert.match(problem(page(`<Stat label="x" value={1e999} />`)).message, /a number is finite/);
+  assert.match(problem(page(`<Stat label="x" value={-1e999} />`)).message, /a number is finite/);
+  assert.deepEqual((compiled(page(`<Stat label="x" value={1e308} />`)).tree.root.c![0] as PageNode).p!.value, { lit: 1e308 });
 });
 
 test("JSX text keeps its newlines and drops the indentation around them", () => {

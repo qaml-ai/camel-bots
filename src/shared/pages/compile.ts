@@ -227,6 +227,14 @@ const TEMPLATES = "template strings aren't allowed; write plain text, or return 
 const TEMPLATE_ONLY = "a (row) => <…> template is only a List's or Table's child; put the row inside <List of={bot.data(\"name\")}>…</List> or a Table's child";
 const NO_SPREAD = "spread (…) isn't allowed; write each prop or item out";
 const CONFIG_ONE_KEY = "config.KEY names one setting from manifest.config; not a field of one";
+const OPTIONAL = "optional chaining (?.) isn't allowed: a field that isn't there shows —; write the value out, as bot.data(\"name\").field";
+const OPTIONAL_CALL = "an optional call (?.()) isn't allowed: bot.data(\"name\") is the page's data, and a field that isn't there shows —";
+const TYPE_ARGUMENTS = "type arguments (<any>) aren't allowed: a page has no types, and bot.data(\"name\") returns what ui.data declares";
+/** The keys a page may not name: an object's own prototype, not a bot's data. */
+const RESERVED = new Set(["__proto__", "constructor", "prototype"]);
+const RESERVED_KEY = (name: string) => `a key can't be "${name}": name a field of the data's output instead`;
+const RESERVED_FIELD = (name: string) => `"${name}" isn't a field a page can read: name a field of the data's output instead`;
+const TOO_COMPLEX = "this page is too complex to compile (its nesting is too deep): split it into more pages (ui/<id>.tsx), with Sections at the top";
 
 interface RowScope {
   /** The template's parameter (usually `row`). */
@@ -316,9 +324,6 @@ function sortLiteral(value: PageLiteral): PageLiteral {
   return value;
 }
 
-const unwrap = (node: ts.Expression): ts.Expression =>
-  ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node;
-
 /** The position of a node as a problem's (1-based line and column). */
 function position(file: ts.SourceFile, start: number) {
   const { line, character } = file.getLineAndCharacterOfPosition(Math.max(0, Math.min(start, file.text.length)));
@@ -372,11 +377,11 @@ class Compiler {
   }
 
   private readRoot(expression: ts.Expression): PageNode {
-    const node = unwrap(expression);
+    const node = this.unwrap(expression);
     if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) {
       this.fail(node, "a page is the page itself: export default (<Page>…</Page>)");
     }
-    const root = this.readElement(node, undefined, []);
+    const root = this.readElement(node, undefined, [], 0);
     if (root.t !== "Page") this.fail(node, "a page's root is <Page>…</Page>, which sets its title and who may open it");
     return root;
   }
@@ -413,6 +418,23 @@ class Compiler {
     this.warnings.push({ path: this.path, ...position(this.file, node.getStart(this.file)), message });
   }
 
+  /** Parentheses are syntax, not a value: `(x)` is `x`. A nest of them is refused, never followed. */
+  private unwrap(node: ts.Expression, depth = 0): ts.Expression {
+    if (!ts.isParenthesizedExpression(node)) return node;
+    if (depth >= PAGE_LIMITS.depth) this.fail(node, `parentheses nest more than ${PAGE_LIMITS.depth} deep: take some out`);
+    return this.unwrap(node.expression, depth + 1);
+  }
+
+  /** A field's name in a chain (`.name`): not a prototype's own, which is code rather than the data. */
+  private fieldName(name: string, node: ts.Node): void {
+    if (RESERVED.has(name)) this.fail(node, RESERVED_FIELD(name));
+  }
+
+  private finite(value: number, node: ts.Node): number {
+    if (!Number.isFinite(value)) this.fail(node, `a number is finite: ${node.getText(this.file)} is too large to be one`);
+    return value;
+  }
+
   private tag(tag: ts.JsxTagNameExpression): Component {
     if (!ts.isIdentifier(tag)) this.fail(tag, `only @camel/ui components can be used here; <${tag.getText(this.file)}> isn't one`);
     const name = tag.text;
@@ -431,9 +453,13 @@ class Compiler {
     return props.length ? `<${component}> takes ${props.join(", ")}; not "${name}"` : `<${component}> takes no props; not "${name}"`;
   }
 
-  private readElement(element: ts.JsxElement | ts.JsxSelfClosingElement, parent: Component | undefined, rows: readonly RowScope[]): PageNode {
+  private readElement(element: ts.JsxElement | ts.JsxSelfClosingElement, parent: Component | undefined, rows: readonly RowScope[], depth: number): PageNode {
     const opening = ts.isJsxElement(element) ? element.openingElement : element;
+    if (depth >= PAGE_LIMITS.depth) this.fail(opening, `the page nests more than ${PAGE_LIMITS.depth} components deep: put parts of it in a Section at the top, or in more pages`);
     const name = this.tag(opening.tagName);
+    if ((name === "List" || name === "Table") && rows.length) {
+      this.fail(opening, `a ${name} can't be inside a template: a template has one row; put it outside, in its own Section`);
+    }
     if (name === "Page" && parent !== undefined) this.fail(opening, "Page must be the root and appear exactly once");
     if (name === "Field" && parent !== "Form") this.fail(opening, "Field is only allowed inside a Form");
     if (name === "Tab" && parent !== "Tabs") this.fail(opening, "Tab is only allowed inside Tabs");
@@ -460,7 +486,7 @@ class Compiler {
     const of = this.dataRefOf(props.of);
     const rowSchema = of ? this.rowSchema(of) : undefined;
     if ((name === "Table" || name === "Chart" || name === "List") && of) this.warnUnchecked(name, of, at.get("of")!);
-    this.readChildren(element, name, rule.children, node, rows, of, rowSchema);
+    this.readChildren(element, name, rule.children, node, rows, of, rowSchema, depth);
     if (name === "Table") this.checkTableKeys(props, at.get("columns")!, rowSchema);
     if (name === "Chart") this.checkChartKeys(props, at, rowSchema);
     if (name === "List" && !node.row) this.fail(opening, "<List> needs a (row) => <…> template as its child");
@@ -512,7 +538,7 @@ class Compiler {
     }
   }
 
-  private readChildren(element: ts.JsxElement | ts.JsxSelfClosingElement, name: Component, children: Children, node: PageNode, rows: readonly RowScope[], of: DataRef | undefined, rowSchema: PageSchema | undefined): void {
+  private readChildren(element: ts.JsxElement | ts.JsxSelfClosingElement, name: Component, children: Children, node: PageNode, rows: readonly RowScope[], of: DataRef | undefined, rowSchema: PageSchema | undefined, depth: number): void {
     const items: Array<PageNode | PageValue> = [];
     for (const child of ts.isJsxElement(element) ? element.children : []) {
       if (ts.isJsxText(child)) {
@@ -525,10 +551,10 @@ class Compiler {
       if (ts.isJsxExpression(child)) {
         if (!child.expression) continue;
         if (ts.isSpreadElement(child.expression)) this.fail(child, NO_SPREAD);
-        if (ts.isArrowFunction(unwrap(child.expression))) {
+        if (ts.isArrowFunction(this.unwrap(child.expression))) {
           if (children !== "list" && children !== "table") this.fail(child, TEMPLATE_ONLY);
           if (node.row) this.fail(child, `<${name}> has one (row) => <…> template`);
-          node.row = this.readTemplate(child.expression, rows, of, rowSchema, name);
+          node.row = this.readTemplate(child.expression, rows, of, rowSchema, name, depth + 1);
           continue;
         }
         if (children !== "text") this.fail(child, `a value belongs inside <Text>…</Text>; <${name}> holds components`);
@@ -538,7 +564,7 @@ class Compiler {
       if (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child)) {
         if (children === "text") this.fail(child, "Text shows text and values only; a component goes in a Section");
         if (children !== "content" && children !== "fields" && children !== "tabs") this.fail(child, `<${name}> holds no components; ${children === "none" ? "it is a leaf" : "its child is its (row) => <…> template"}`);
-        items.push(this.readElement(child, name, rows));
+        items.push(this.readElement(child, name, rows, depth + 1));
         continue;
       }
       if (ts.isJsxFragment(child)) this.fail(child, "a fragment (<>) isn't a @camel/ui component; wrap its children in <Section> or <Tabs>");
@@ -546,26 +572,29 @@ class Compiler {
     if (items.length) node.c = items;
   }
 
-  private readTemplate(expression: ts.Expression, rows: readonly RowScope[], of: DataRef | undefined, rowSchema: PageSchema | undefined, container: Component): PageNode {
-    const arrow = unwrap(expression);
+  private readTemplate(expression: ts.Expression, rows: readonly RowScope[], of: DataRef | undefined, rowSchema: PageSchema | undefined, container: Component, depth: number): PageNode {
+    const arrow = this.unwrap(expression);
     if (!ts.isArrowFunction(arrow)) this.fail(arrow, TEMPLATE_ONLY);
     if (arrow.modifiers?.length) this.fail(arrow, "a template isn't async: write (row) => <…>");
     if (arrow.parameters.length !== 1) this.fail(arrow, "a template has one row: (row) => <…>");
     const parameter = arrow.parameters[0]!;
     if (!ts.isIdentifier(parameter.name)) this.fail(parameter.name, "a template's row is a plain name: (row) => <…>");
+    if (parameter.name.text === "bot" || parameter.name.text === "config") {
+      this.fail(parameter, `a template's row can't be called ${parameter.name.text}: that is the page's own; write (row) => <…>`);
+    }
     if (parameter.type || parameter.questionToken || parameter.dotDotDotToken || parameter.initializer) {
       this.fail(parameter, "a template's row is a plain name, without a type or a default: (row) => <…>");
     }
     if (arrow.type) this.fail(arrow.type, "a template writes (row) => <…>, without a return type");
     if (ts.isBlock(arrow.body)) this.fail(arrow.body, "a template is one component: (row) => <Section>…</Section>");
-    const body = unwrap(arrow.body);
+    const body = this.unwrap(arrow.body);
     if (!ts.isJsxElement(body) && !ts.isJsxSelfClosingElement(body)) this.fail(body, "a template is one component: (row) => <Section>…</Section>");
-    return this.readElement(body, container, [...rows, { param: parameter.name.text, name: of ? this.meta[of.index]!.name : "", output: rowSchema }]);
+    return this.readElement(body, container, [...rows, { param: parameter.name.text, name: of ? this.meta[of.index]!.name : "", output: rowSchema }], depth);
   }
 
   /** A value: a literal, `config.KEY`, `bot.data(...)` and its fields, or the row and its fields. */
   private value(expression: ts.Expression, rows: readonly RowScope[]): PageValue {
-    const node = unwrap(expression);
+    const node = this.unwrap(expression);
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) this.fail(node, TEMPLATE_ONLY);
     const literal = this.literal(node);
     if (literal !== undefined) return { lit: literal };
@@ -612,19 +641,22 @@ class Compiler {
   /** The base and field path of an access chain (`bot.data("x").a.b[0]`), or null when the expression isn't one. */
   private chain(expression: ts.Expression): { base: ts.Expression; path: PagePath } | null {
     const path: Array<string | number> = [];
-    let node = unwrap(expression);
+    let node = this.unwrap(expression);
     for (;;) {
       if (ts.isPropertyAccessExpression(node)) {
+        if (node.questionDotToken) this.fail(node, OPTIONAL);
         if (!ts.isIdentifier(node.name)) this.fail(node.name, "a field is written .name");
+        this.fieldName(node.name.text, node.name);
         path.unshift(node.name.text);
-        node = unwrap(node.expression);
+        node = this.unwrap(node.expression);
         continue;
       }
       if (ts.isElementAccessExpression(node)) {
-        const argument = unwrap(node.argumentExpression);
+        if (node.questionDotToken) this.fail(node, OPTIONAL);
+        const argument = this.unwrap(node.argumentExpression);
         if (!ts.isNumericLiteral(argument) || !/^\d+$/.test(argument.text)) this.fail(argument, "a list item is read with a whole number ([0]); a field with .name");
         path.unshift(Number(argument.text));
-        node = unwrap(node.expression);
+        node = this.unwrap(node.expression);
         continue;
       }
       break;
@@ -655,8 +687,11 @@ class Compiler {
   }
 
   private botCall(call: ts.CallExpression, kind: "data" | "method", rows: readonly RowScope[]): { name: string; args: Record<string, PageValue> } {
-    const callee = unwrap(call.expression);
+    if (call.questionDotToken) this.fail(call, OPTIONAL_CALL);
+    if (call.typeArguments?.length) this.fail(call, TYPE_ARGUMENTS);
+    const callee = this.unwrap(call.expression);
     if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression) || callee.expression.text !== "bot") this.fail(call, COMPUTE);
+    if (callee.questionDotToken) this.fail(callee, OPTIONAL);
     this.requireImport("bot", callee.expression);
     if (callee.name.text !== "data" && callee.name.text !== "method") this.fail(call, COMPUTE);
     if (callee.name.text !== kind) {
@@ -666,7 +701,7 @@ class Compiler {
     }
     const args = call.arguments;
     if (!args.length) this.fail(call, `${kind === "data" ? "bot.data" : "bot.method"} names an entry: ${kind}(\"name\")`);
-    const first = unwrap(args[0]!);
+    const first = this.unwrap(args[0]!);
     if (!ts.isStringLiteral(first)) this.fail(first, `the name is text in quotes: bot.${kind}("name")`);
     if (kind === "method") {
       if (args.length !== 1) this.fail(call, "bot.method takes its name only; a method's args are the Button's or the Form's args");
@@ -675,7 +710,7 @@ class Compiler {
     if (args.length > 2) this.fail(call, "bot.data takes a name and its args: bot.data(\"name\", { limit: 10 })");
     const given: Record<string, PageValue> = {};
     if (args.length === 2) {
-      const object = unwrap(args[1]!);
+      const object = this.unwrap(args[1]!);
       if (!ts.isObjectLiteralExpression(object)) this.fail(object, "a data entry's args are an object: { limit: 10 }");
       for (const property of object.properties) {
         if (ts.isSpreadAssignment(property)) this.fail(property, NO_SPREAD);
@@ -685,14 +720,14 @@ class Compiler {
         const value = this.value(property.initializer, rows);
         if ("row" in value) this.fail(property, "bot.data's args can't use the row: a page fetches its data once when it loads, so fetch everything one handler needs, and put the row's fields inside the List's or Table's template");
         if ("data" in value) this.fail(property, "bot.data's args can't come from another data result; fetch both in one handler");
-        given[argument] = value;
+        Object.defineProperty(given, argument, { value, enumerable: true, writable: true, configurable: true });
       }
     }
     return { name: first.text, args: given };
   }
 
   private method(expression: ts.Expression): string {
-    const node = unwrap(expression);
+    const node = this.unwrap(expression);
     if (!ts.isCallExpression(node)) this.fail(node, "a Button's or a Form's action is bot.method(\"name\")");
     const { name } = this.botCall(node, "method", []);
     if (!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(name)) this.fail(node, "a method name is letters, digits and _ (up to 64, starting with a letter)");
@@ -713,7 +748,7 @@ class Compiler {
   }
 
   private args(expression: ts.Expression, rows: readonly RowScope[]): Record<string, PageValue> {
-    const node = unwrap(expression);
+    const node = this.unwrap(expression);
     if (!ts.isObjectLiteralExpression(node)) this.fail(node, "args is an object: { key: value }");
     const args: Record<string, PageValue> = {};
     for (const property of node.properties) {
@@ -721,35 +756,40 @@ class Compiler {
       if (!ts.isPropertyAssignment(property)) this.fail(property, "an argument has a name and a value: { id: row.id }");
       const name = this.propertyName(property.name);
       if (Object.hasOwn(args, name)) this.fail(property, `the argument "${name}" is written twice`);
-      args[name] = this.value(property.initializer, rows);
+      // defineProperty, so a key that names a prototype (were one ever allowed) becomes an ordinary key.
+      Object.defineProperty(args, name, { value: this.value(property.initializer, rows), enumerable: true, writable: true, configurable: true });
     }
     return args;
   }
 
   private propertyName(name: ts.PropertyName): string {
-    if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+    if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) {
+      if (RESERVED.has(name.text)) this.fail(name, RESERVED_KEY(name.text));
+      return name.text;
+    }
     if (ts.isComputedPropertyName(name)) this.fail(name, "a computed key ([…]) isn't allowed; write the key out");
     this.fail(name, "an argument or a key has a plain name");
   }
 
   /** A literal: text, a number, true, false, null, a list or an object of them. Undefined when it isn't a literal. */
-  private literal(expression: ts.Expression): PageLiteral | undefined {
-    const node = unwrap(expression);
+  private literal(expression: ts.Expression, depth = 0): PageLiteral | undefined {
+    const node = this.unwrap(expression);
+    if (depth >= PAGE_LIMITS.depth) this.fail(node, `a literal nests more than ${PAGE_LIMITS.depth} deep: flatten it, or return it from a data handler`);
     if (ts.isTemplateExpression(node) || ts.isNoSubstitutionTemplateLiteral(node)) this.fail(node, TEMPLATES);
     if (ts.isStringLiteral(node)) return node.text;
-    if (ts.isNumericLiteral(node)) return Number(node.text);
+    if (ts.isNumericLiteral(node)) return this.finite(Number(node.text), node);
     if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
     if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
     if (node.kind === ts.SyntaxKind.NullKeyword) return null;
     if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken) {
-      const operand = unwrap(node.operand);
+      const operand = this.unwrap(node.operand);
       if (!ts.isNumericLiteral(operand)) this.fail(node, COMPUTE);
-      return -Number(operand.text);
+      return this.finite(-Number(operand.text), node);
     }
     if (ts.isArrayLiteralExpression(node)) {
       return node.elements.map(element => {
         if (ts.isSpreadElement(element)) this.fail(element, NO_SPREAD);
-        const value = this.literal(element);
+        const value = this.literal(element, depth + 1);
         if (value === undefined) this.fail(element, "a list holds literals: text, numbers, true, false, null, lists and objects");
         return value;
       });
@@ -761,9 +801,9 @@ class Compiler {
         if (!ts.isPropertyAssignment(property)) this.fail(property, "a key has a plain name and a literal value");
         const key = this.propertyName(property.name);
         if (Object.hasOwn(object, key)) this.fail(property, `the key "${key}" is written twice`);
-        const value = this.literal(property.initializer);
+        const value = this.literal(property.initializer, depth + 1);
         if (value === undefined) this.fail(property.initializer, "a literal's value is text, a number, true, false, null, a list or an object");
-        object[key] = value;
+        Object.defineProperty(object, key, { value, enumerable: true, writable: true, configurable: true });
       }
       return object;
     }
@@ -893,7 +933,14 @@ export function compilePage(path: string, source: string, context: PageContext =
   if (bytes > PAGE_LIMITS.sourceBytes) {
     return { ok: false, problems: [{ path, line: 1, column: 1, message: `a page is ${PAGE_LIMITS.sourceBytes / 1024} KiB at most (this is ${bytes} bytes): split it into more pages (ui/<id>.tsx, up to ${PAGE_LIMITS.pages})` }], warnings: [] };
   }
-  const file = ts.createSourceFile(path, source, ts.ScriptTarget.ES2023, true, ts.ScriptKind.TSX);
+  // The parser and the walk are recursive; a page deep enough to exhaust the stack is a problem, not a crash.
+  let file: ts.SourceFile;
+  try {
+    file = ts.createSourceFile(path, source, ts.ScriptTarget.ES2023, true, ts.ScriptKind.TSX);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return { ok: false, problems: [{ path, line: 1, column: 1, message: TOO_COMPLEX }], warnings: [] };
+  }
   const broken = (file as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics;
   if (broken?.length) {
     const first = broken[0]!;
@@ -903,6 +950,7 @@ export function compilePage(path: string, source: string, context: PageContext =
   try {
     return { ok: true, tree: compiler.compile(), warnings: compiler.treeWarnings };
   } catch (error) {
+    if (error instanceof RangeError) return { ok: false, problems: [{ path, line: 1, column: 1, message: TOO_COMPLEX }], warnings: compiler.treeWarnings };
     if (!(error instanceof PageFailure)) throw error;
     return { ok: false, problems: [{ path, ...position(file, error.start), message: error.message }], warnings: compiler.treeWarnings };
   }
