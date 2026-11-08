@@ -876,7 +876,7 @@ export class Bots {
   /** Load a page build without allowing a preview to fall through to the release. */
   async pageBuild(user: string, bot: string, preview: boolean, guild: string | null) {
     if (preview) {
-      const { previewGeneration: generation } = await this.owned(user, bot);
+      const { previewGeneration: generation } = await this.worked(user, bot);
       const choices = await this.configGuildChoices(user, bot, true);
       guild ??= choices.guilds[0].id;
       this.checkConfigGuild(guild, choices.guilds);
