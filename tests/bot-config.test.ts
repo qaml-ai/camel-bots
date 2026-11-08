@@ -352,9 +352,9 @@ test("configChanged notifications still waiting merge into one, are left alone o
   await db.query("delete from event_inbox");
   await save({ greeting: "third" }, 3);
   assert.equal((await waiting()).length, 1);
-  await save({ greeting: null }, 4);
+  await save({ greeting: "second" }, 4);
   assert.equal((await waiting()).length, 0, "a reverted change queues nothing");
-  assert.deepEqual(await store.snapshot("queued", "live", fields, guild), { greeting: "hello", count: 7 });
+  assert.deepEqual(await store.snapshot("queued", "live", fields, guild), { greeting: "second", count: 7 });
 });
 
 test("a manager's size check counts server fields only, so bot-only values can't be measured through a refusal", async () => {
@@ -363,7 +363,7 @@ test("a manager's size check counts server fields only, so bot-only values can't
   await db.query("insert into users (id, name) values ('owner', 'Owner'), ('manager', 'Manager')");
   await db.query("insert into app_bots (bot, owner) values ('measured', 'owner')");
   const fields: ConfigSchema = {
-    greeting: { type: "text", label: "Greeting", default: "hello" },
+    ...Object.fromEntries([1, 2, 3, 4, 5].map(n => [`server${n}`, { type: "text", label: `Server ${n}`, default: "" }])),
     ...Object.fromEntries([1, 2, 3, 4].map(n => [`note${n}`, { type: "text", label: `Note ${n}`, default: "", scope: "bot" }])),
   };
   const store = new BotConfig(db), guild = "100000000000000001";
@@ -377,15 +377,16 @@ test("a manager's size check counts server fields only, so bot-only values can't
   });
   // Bot-only values the owner set fill most of the 32 KiB; a server value then passes it with them.
   await save({ note1: "1".repeat(8000), note2: "2".repeat(8000), note3: "3".repeat(8000), note4: "4".repeat(8000) }, OWNER);
-  const greeting = "g".repeat(3000);
-  await assert.rejects(save({ greeting }, OWNER, guild, 0, 1), /32 KiB/i, "the owner's check counts every value");
-  const saved = await save({ greeting }, manager, guild, 0, 1);
-  assert.deepEqual([saved.revision, saved.resetKeys], [1, ["greeting"]], "the manager's save stands though the merged snapshot still doesn't fit");
+  const value = "g".repeat(3000);
+  await assert.rejects(save({ server1: value }, OWNER, guild, 0, 1), /32 KiB/i, "the owner's check counts every value");
+  const saved = await save({ server1: value }, manager, guild, 0, 1);
+  assert.deepEqual([saved.revision, saved.resetKeys], [1, ["server1"]], "the manager's save stands though the merged snapshot still doesn't fit");
   const { rows: [stored] } = await db.query("select overrides from bot_guild_config where bot = 'measured' and guild = $1", [guild]);
-  assert.equal(stored.overrides.greeting.value, greeting, "the server value is saved");
+  assert.equal(stored.overrides.server1.value, value, "the server value is saved");
   const merged = await store.snapshot("measured", "live", fields, guild);
-  assert.equal(merged.greeting, "hello", "the merge that doesn't fit falls back, as reads always have");
+  assert.equal(merged.server1, "", "the merge that doesn't fit falls back, as reads always have");
   assert.ok(Buffer.byteLength(JSON.stringify(merged)) <= 32 * 1024);
-  // A server value that is too large on its own is still refused, whatever the bot-only values are.
-  await assert.rejects(save({ greeting: "g".repeat(8000) }, manager, guild, 1, 1), /32 KiB/i);
+  // Server fields alone passing the bound is still refused: the check is smaller, not absent.
+  const largest = Object.fromEntries([1, 2, 3, 4, 5].map(n => [`server${n}`, "s".repeat(8000)]));
+  await assert.rejects(save(largest, manager, guild, 1, 1), /32 KiB/i, "server fields alone can pass the bound");
 });
