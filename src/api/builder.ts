@@ -19,7 +19,8 @@ import { CamelRun } from "../app/camelrun.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
-import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
+import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, guideSections, workerAudience, workerName } from "./bot-workers.ts";
+import { OWNER_BLOCK, OwnerAgents, ownerAudience, type OwnerAgentsMode, type OwnerTask } from "./owner-agents.ts";
 import { failureGroups } from "../ops/heal.ts";
 import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/heal-builder.ts";
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
@@ -83,6 +84,32 @@ export const builderInstructions = (web: boolean, twitch = true, templates = tru
   const prompt = web ? BUILDER_INSTRUCTIONS : BUILDER_INSTRUCTIONS.replace(WEB_LINE, "");
   const withTwitch = twitch ? prompt : prompt.replace(TWITCH_LINE, "");
   return templates ? withTwitch : withoutTemplates(withTwitch);
+};
+/**
+ * The front-desk prompt (OWNER_AGENTS, src/api/owner-agents.ts): camel-builder for a person whose bots' code their
+ * owner agents write. docs/builder-desk.md's opening and its sections (handing changes over, what bots can do), with
+ * docs/builder.md's sections that aren't about writing code. Set on that person's agent alone (PATCH configuration
+ * systemPrompt): the definition keeps the full prompt, so `off` changes nothing.
+ */
+export const DESK_SECTIONS = {
+  builder: ["Which bot", "Build first, ask little", "Settings", "Releases wait for the person's click", "Tokens and other people's text", "Problems with camel-bots itself"],
+  desk: ["Each bot's owner agent writes its code", "What bots can do"],
+} as const;
+const DESK_DOC = guideDoc("builder-desk.md");
+const BUILDER_DOC = guideDoc("builder.md");
+const section = (doc: string, name: string) => guideSections(doc, [name]);
+export const DESK_INSTRUCTIONS = [
+  DESK_DOC.split(/^(?=## )/m)[0]!.trimEnd(),
+  section(BUILDER_DOC, "Which bot"),
+  section(DESK_DOC, "Each bot's owner agent writes its code"),
+  ...DESK_SECTIONS.builder.slice(1).map(name => section(BUILDER_DOC, name)),
+  section(DESK_DOC, "What bots can do"),
+  SDK_LINE,
+].join("\n\n") + "\n";
+/** The front-desk prompt, with or without its web line and its lines on templates. */
+export const deskInstructions = (web: boolean, templates = true) => {
+  const prompt = web ? DESK_INSTRUCTIONS : DESK_INSTRUCTIONS.replace(WEB_LINE, "");
+  return templates ? prompt : withoutTemplates(prompt);
 };
 /**
  * docs/builder.md's words that the made-with line is always there ("Settings", in the full prompt and the `settings`
@@ -206,6 +233,11 @@ export interface BuilderConfig {
   serverCopies?: ServerCopies;
   /** Test channels' counts (src/app/test-server-counts.ts): read_test_server, and pick_test_server's card and answers. Absent, nothing is counted. */
   testServers?: TestServerCounter;
+  /**
+   * OWNER_AGENTS (src/api/owner-agents.ts): `off` (the default) leaves everything as it was; `percent:N` and `on` give
+   * bots owner agents, which write their code from camel-builder's briefs, and make camel-builder the front desk.
+   */
+  ownerAgents?: OwnerAgentsMode;
 }
 
 /**
@@ -599,6 +631,8 @@ export class Builder {
   readonly limits: Readonly<BuilderLimits>;
   /** The per-bot workers camel-builder hands tasks to (work_on_bot). */
   readonly workers: BotWorkers;
+  /** Bots' owner agents (OWNER_AGENTS), which write a bot's code from the briefs work_on_bot sends them. */
+  readonly owners: OwnerAgents;
 
   /** /api/builder/chat: @camelai/run's agent handler. */
   readonly chat: AgentHandler;
@@ -612,6 +646,12 @@ export class Builder {
       db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
       tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), ...(config.model ? { model: config.model } : {}),
       ...(config.thinking ? { thinking: config.thinking } : {}), ...(config.prompt ? { prompt: config.prompt } : {}),
+      ...(config.templates === false ? { templates: false } : {}),
+    });
+    this.owners = new OwnerAgents({
+      db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
+      tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), mode: config.ownerAgents ?? { kind: "off" },
+      ...(config.model ? { model: config.model } : {}), ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.templates === false ? { templates: false } : {}),
     });
     this.chat = createAgentHandler({
@@ -865,7 +905,7 @@ export class Builder {
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
       // Paid credits on: what it says of free AI and credits follows (creditsNote), so it never promises free AI it can't give;
       // and a bot's made-with line can be taken off (withMadeWithSwitch).
-      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, this.config.twitch === true, templates), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true, this.config.creators === true)}\n`] : [])].join(""),
+      systemPrompt: this.systemPrompt(false),
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
@@ -900,6 +940,56 @@ export class Builder {
     return { id: definition.id, revision: definition.revision };
   }
 
+  /**
+   * What camel-builder is told: its definition's prompt (`desk` false), or the front-desk prompt (OWNER_AGENTS) that a
+   * person's agent gets on its own. Paid credits on: what it says of free AI and credits follows (creditsNote), so it
+   * never promises free AI it can't give; and a bot's made-with line can be taken off (withMadeWithSwitch).
+   */
+  private systemPrompt(desk: boolean): string {
+    const web = this.config.web !== false;
+    const templates = this.config.templates !== false;
+    const prompt = desk ? deskInstructions(web, templates) : this.config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, this.config.twitch === true, templates);
+    return [withMadeWithSwitch(prompt, this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true, this.config.creators === true)}\n`] : [])].join("");
+  }
+
+  /** The front-desk prompt (OWNER_AGENTS), as builder_agents.desk_prompt records it: a hash of its text. */
+  deskPromptHash(): string {
+    return createHash("sha256").update(this.systemPrompt(true)).digest("hex").slice(0, 32);
+  }
+
+  /**
+   * Whether the person's camel-builder is the front desk (OWNER_AGENTS): with `on`, always; with `percent:N`, while one
+   * of their bots uses an owner agent (OwnerAgents.uses); never while it is off.
+   */
+  async deskFor(owner: string): Promise<boolean> {
+    const mode = this.owners.mode;
+    if (mode.kind === "off") return false;
+    if (mode.kind === "on") return true;
+    const { rows } = await this.config.db.query("select bot from app_bots where owner = $1", [owner]);
+    return (await this.owners.using(rows.map(row => row.bot))).size > 0;
+  }
+
+  /**
+   * Make the person's camel-builder the front desk, or what its definition says: its own system prompt set (a
+   * configure request, queued between its turns, so its conversation goes on), its open bot's draft mounted read-only
+   * at the front desk (read-write otherwise), and recorded. A definition's new revision puts the definition's prompt
+   * back (an apply), and ensureAgent sets it again, as the setup it records changed.
+   */
+  private async setDesk(owner: string, agent: string, desk: boolean) {
+    await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { systemPrompt: this.systemPrompt(desk) }, INPUTS_CALL_MS, "set camel-builder's prompt");
+    await this.forOwner(owner, async sql => {
+      const open = (await sql.query("select b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1", [owner])).rows[0]?.draft_volume;
+      if (open) await mountDraft(this.lockedMounts, agent, { id: open }, { replace: false, mode: desk ? "ro" : "rw" });
+      await sql.query("update builder_agents set desk_prompt = $2 where owner = $1", [owner, desk ? this.deskPromptHash() : null]);
+    });
+    console.log(JSON.stringify({ type: "builder_desk_set", owner, desk }));
+  }
+
+  /** Whether the person's camel-builder is the front desk now, as builder_agents records it (so its drafts are read-only). */
+  private async atDesk(owner: string, sql: Sql | Db = this.config.db): Promise<boolean> {
+    return !!(await sql.query("select 1 from builder_agents where owner = $1 and desk_prompt is not null", [owner])).rowCount;
+  }
+
   // The same here and in the chat handler (which adds the user as its subject), so neither reconfigures the agent the
   // other made.
   private async setup() {
@@ -916,7 +1006,7 @@ export class Builder {
   async ensureAgent(owner: string): Promise<string> {
     const [definition, { rows }, { rows: [user] }] = await Promise.all([
       this.defined(),
-      this.config.db.query("select agent, setup from builder_agents where owner = $1", [owner]),
+      this.config.db.query("select agent, setup, desk_prompt from builder_agents where owner = $1", [owner]),
       this.config.db.query<{ locale: string | null }>("select coalesce(preferred_locale, locale) as locale from users where id = $1", [owner]),
     ]);
     // Its language: the app preference when chosen, else Discord's locale (users.locale). A change sets it on the next turn.
@@ -924,7 +1014,13 @@ export class Builder {
     // The setup names the credit bucket: an agent set up before credits were on is set up again. It names a language
     // only when there is one, so a person without one keeps the setup they had.
     const setup = JSON.stringify([definition.id, definition.revision, owner, BUILDER_BUCKET, ...language ? [language] : []]);
-    if (rows[0]?.setup === setup) return rows[0].agent;
+    // The front desk (OWNER_AGENTS): never read while it is off and this agent never was one, so `off` is as before.
+    const desk = this.owners.mode.kind === "off" && !rows[0]?.desk_prompt ? false : await this.deskFor(owner);
+    const deskHash = desk ? this.deskPromptHash() : null;
+    if (rows[0]?.setup === setup) {
+      if ((rows[0].desk_prompt ?? null) !== deskHash) await this.setDesk(owner, rows[0].agent, desk);
+      return rows[0].agent;
+    }
     const hadLanguage = (() => { try { return (JSON.parse(rows[0]?.setup ?? "[]") as unknown[]).length > 4; } catch { return false; } })();
     // Its runs (and its workers', which spend from their parent's run) spend from the person's "builder" bucket, set as
     // it is made: runs camelRun starts itself (a queued message, a worker's result, an answered card) spend from the
@@ -935,7 +1031,7 @@ export class Builder {
       { bucket: BUILDER_BUCKET, spendLimit: null, ...language ? { language } : hadLanguage ? { language: null } : {} }, INPUTS_CALL_MS, "set the agent's credit bucket and language");
     await this.forOwner(owner, async sql => {
       const open = (await sql.query("select b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1", [owner])).rows[0]?.draft_volume;
-      if (open) await mountDraft(this.lockedMounts, session.id, { id: open }, { replace: false });
+      if (open) await mountDraft(this.lockedMounts, session.id, { id: open }, { replace: false, ...(desk ? { mode: "ro" as const } : {}) });
       await sql.query(`
         insert into builder_agents (owner, agent, setup) values ($1, $2, $3)
         on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now(),
@@ -944,6 +1040,8 @@ export class Builder {
           sdk_read_at = case when builder_agents.agent = excluded.agent then builder_agents.sdk_read_at end,
           sdk_told = case when builder_agents.agent = excluded.agent then builder_agents.sdk_told end`, [owner, session.id, setup]);
     });
+    // A new revision (an apply) or a new agent has the definition's prompt: the front desk's is set again.
+    if (desk || rows[0]?.desk_prompt) await this.setDesk(owner, session.id, desk);
     return session.id;
   }
 

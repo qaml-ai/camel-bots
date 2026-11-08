@@ -1,6 +1,14 @@
 import type pg from "pg";
 import type { BotManifest, BotVersion, HandlerName } from "../types.ts";
 
+/**
+ * At a release: the owner agents' briefs (owner_agent_tasks, src/api/owner-agents.ts) whose saved code this version is
+ * the first to take in name it, so a version's requesters are the people whose briefs name it.
+ */
+const RECORD_RELEASED = `update owner_agent_tasks t set released_version = $2
+  where t.bot = $1 and t.released_version is null and t.saved_hash is not null
+    and t.ended_at <= (select created_at from bot_versions where bot = $1 and version = $2)`;
+
 /** What a version was built from, and what its code has (all optional: scripts/release.ts keeps no source). */
 export interface VersionSource {
   sourceHash?: string;
@@ -102,12 +110,15 @@ export class Versions {
         where bot = $1 and version = $3 and exists
           (select 1 from bot_versions where bot = $1 and version = $2 and parent_version = $3)`, [bot, version, healBase]);
       if (!rowCount) throw new Error("The heal base is no longer live");
+      await client.query(RECORD_RELEASED, [bot, version]);
       return (await this.get(bot, version, client))!;
     }
     const { rowCount } = await client.query(`
       insert into bot_releases (bot, version) select bot, version from bot_versions where bot = $1 and version = $2
       on conflict (bot) do update set version = excluded.version, released_at = now()`, [bot, version]);
     if (!rowCount) throw new Error(`Bot ${bot} has no version ${version}`);
+    // Owner agents' briefs (src/api/owner-agents.ts): this release names those whose saved code it first takes in.
+    await client.query(RECORD_RELEASED, [bot, version]);
     return (await this.get(bot, version, client))!;
   }
 

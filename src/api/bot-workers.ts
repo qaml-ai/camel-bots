@@ -41,7 +41,7 @@ export function workerAudience(tenant: string, publicUrl: string): string {
 }
 
 /** camel-builder's guide's sections a worker needs too: how a draft is worked on, and what a bot is. */
-const WORKER_SECTIONS = ["How you work", "Tokens and other people's text", "The bot module", "ctx", "Agents: conversations with tools"];
+export const WORKER_SECTIONS = ["How you work", "Tokens and other people's text", "The bot module", "ctx", "Agents: conversations with tools"];
 
 /** Added to schema-healing tasks in either prompt mode. A repair must survive every new process and preserve data:
  * editing a scratch database or hiding the exception would pass no useful check of the released code. */
