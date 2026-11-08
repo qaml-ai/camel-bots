@@ -2320,12 +2320,11 @@ export class Bots {
       throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
     }
     options.beforePin?.(bundled.manifest);
-    const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
-    const snapshot = await this.deps.drafts.pinRelease(bot, next, files, options.snapshot);
-    const made = await labelled(options.label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, {
-      sourceHash: sourceHash(sources), snapshot, handlers: bundled.handlers,
-      ...(options.user ? { releasedBy: options.user } : {}), ...(options.label !== undefined ? { label: options.label } : {}),
-    }));
+    const made = await this.deps.drafts.withReleaseSnapshot(bot, files, options.snapshot, pin =>
+      labelled(options.label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, async version => ({
+        sourceHash: sourceHash(sources), snapshot: await pin(version), handlers: bundled.handlers,
+        ...(options.user ? { releasedBy: options.user } : {}), ...(options.label !== undefined ? { label: options.label } : {}),
+      }))));
     return { version: made.version, warnings: modelWarnings(bundled.manifest, sources) };
   }
 
