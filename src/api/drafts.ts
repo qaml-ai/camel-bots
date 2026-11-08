@@ -260,8 +260,12 @@ export class Drafts {
     } catch (error) {
       if (snapshot && typeof savedSnapshot !== "string") {
         // A lost commit response can still have stored this snapshot. Never delete sources a version uses.
-        const kept = (await this.db.query("select 1 from bot_versions where bot = $1 and snapshot = $2", [bot, snapshot])).rowCount;
-        if (!kept) await reach(() => volume.deleteSnapshot(snapshot!));
+        try {
+          const kept = (await this.db.query("select 1 from bot_versions where bot = $1 and snapshot = $2", [bot, snapshot])).rowCount;
+          if (!kept) await reach(() => volume.deleteSnapshot(snapshot!));
+        } catch {
+          // Cleanup must not hide the publish error. If the lookup failed, leave the snapshot alone.
+        }
       }
       throw error;
     }

@@ -93,7 +93,8 @@ export class Versions {
         });
         if (made) return made;
       } catch (error) {
-        if ((error as { code?: string }).code !== "23505" || attempt === 4) throw error;
+        const conflict = error as { code?: string; constraint?: string };
+        if (conflict.code !== "23505" || conflict.constraint !== "bot_versions_pkey" || attempt === 4) throw error;
       }
     }
     throw new Error("The bot's version changed during all five publish attempts. Try publishing again.");
