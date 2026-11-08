@@ -2805,5 +2805,18 @@
   "Add your next one before your date and your limits stay on while we watch it.": "期限前に次の動画を追加すれば、確認中も上限の引き上げは続きます。",
   "Withdraw your application?": "応募を取り下げますか？",
   "Your code and profiles will be free for others to take.": "あなたのコードとプロフィールは、ほかの人が使えるようになります。",
-  "Server settings": "サーバー設定"
+  "Server settings": "サーバー設定",
+  "Servers you manage": "管理しているサーバー",
+  "Change how bots behave in a server where you have Manage Server or Administrator.": "「サーバー管理」または「管理者」権限があるサーバーで、ボットの動作を変更できます。",
+  "Loading servers…": "サーバーを読み込み中…",
+  "You don't manage any servers.": "管理しているサーバーはありません。",
+  "Bots in {server}": "{server} のボット",
+  "Loading bots…": "ボットを読み込み中…",
+  "No bots you can configure are in this server.": "このサーバーには設定できるボットがありません。",
+  "Your bot": "あなたのボット",
+  "No server settings": "サーバー設定なし",
+  "{bot} in {server}": "{server} の {bot}",
+  "Discard unsaved settings?": "保存していない設定を破棄しますか？",
+  "These settings affect only this server. Other servers and DMs keep using the bot's defaults.": "この設定はこのサーバーにだけ適用されます。ほかのサーバーと DM では、ボットの既定値がそのまま使われます。",
+  "Loading settings…": "設定を読み込み中…"
 }

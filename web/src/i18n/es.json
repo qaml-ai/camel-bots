@@ -2805,5 +2805,18 @@
   "Add your next one before your date and your limits stay on while we watch it.": "Si añades el siguiente antes de tu fecha, tus límites siguen activos mientras lo revisamos.",
   "Withdraw your application?": "¿Retirar tu solicitud?",
   "Your code and profiles will be free for others to take.": "Tu código y tus perfiles quedarán libres para que otros los usen.",
-  "Server settings": "Configuración del servidor"
+  "Server settings": "Configuración del servidor",
+  "Servers you manage": "Servidores que administras",
+  "Change how bots behave in a server where you have Manage Server or Administrator.": "Cambia cómo se comportan los bots en un servidor donde tienes Gestionar servidor o Administrador.",
+  "Loading servers…": "Cargando servidores…",
+  "You don't manage any servers.": "No administras ningún servidor.",
+  "Bots in {server}": "Bots en {server}",
+  "Loading bots…": "Cargando bots…",
+  "No bots you can configure are in this server.": "En este servidor no hay bots que puedas configurar.",
+  "Your bot": "Tu bot",
+  "No server settings": "Sin configuración del servidor",
+  "{bot} in {server}": "{bot} en {server}",
+  "Discard unsaved settings?": "¿Descartar los cambios sin guardar?",
+  "These settings affect only this server. Other servers and DMs keep using the bot's defaults.": "Esta configuración solo afecta a este servidor. Los demás servidores y los MD siguen usando los valores predeterminados del bot.",
+  "Loading settings…": "Cargando configuración…"
 }
