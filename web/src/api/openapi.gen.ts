@@ -1359,7 +1359,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime: its files then go into the builder's draft instead, the draft before them kept as a snapshot, for camel-builder to fix) */
+        /** Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime: its files then go into the builder's draft instead, the draft before them kept as a snapshot, for camel-builder to fix; 409 manager_busy while a shared bot's manager agent works on a brief) */
         post: operations["postApiBotsBy_idVersionsBy_versionRollback"];
         delete?: never;
         options?: never;
@@ -1429,6 +1429,111 @@ export interface paths {
         get: operations["getApiBotsBy_idChanges"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/sharing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the bot is shared, who owns it and who works on it, and (its owner only) its invite link's dates. For its owner and collaborators; 404 for anyone else */
+        get: operations["getApiBotsBy_idSharing"];
+        /** Share the bot (its owner): its manager agent writes its code from now on. Again changes nothing. 403 owner_only for a collaborator */
+        put: operations["putApiBotsBy_idSharing"];
+        post?: never;
+        /** Unshare the bot (its owner): its collaborators and invite link go, its manager agent stops, and its owner's camel-builder writes its code again; its draft and versions stay. 403 owner_only for a collaborator */
+        delete: operations["deleteApiBotsBy_idSharing"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A new invite link (its owner; shares the bot first if it isn't): returned only here; the one before stops working. 403 owner_only for a collaborator */
+        post: operations["postApiBotsBy_idInvites"];
+        /** Revoke the bot's invite link (its owner): people who joined stay. 403 owner_only for a collaborator */
+        delete: operations["deleteApiBotsBy_idInvites"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/collaborators/{user}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a collaborator (its owner), or leave the bot (a collaborator, as themselves). 403 owner_only for a collaborator removing someone else; 404 when they don't work on it */
+        delete: operations["deleteApiBotsBy_idCollaboratorsBy_user"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A shared bot's activity: who asked its manager agent for what, newest first, with each brief's status and the manager agent's one-line summary; never anyone's words or brief. For its owner and collaborators */
+        get: operations["getApiBotsBy_idActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bot-invites/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What an invite link is for: the bot, its owner's name, when it expires, and whether the signed-in user works on it already. 404 when it expired, was revoked, or its bot isn't shared any more */
+        get: operations["getApiBotinvitesBy_token"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bot-invites/{token}/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Join the shared bot as the signed-in user (again, or as its owner, changes nothing). 404 when the link expired, was revoked, or its bot isn't shared any more */
+        post: operations["postApiBotinvitesBy_tokenJoin"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2325,8 +2430,88 @@ export interface components {
             madeWith?: components["schemas"]["MadeWith"];
             /** @description The safety limits its owner raised for it (Settings → Safety limits); absent: the defaults */
             safetyLimits?: components["schemas"]["BotSafetyLimits"];
+            /** @description A shared bot (its manager agent writes its code; GET /api/bots/{id}/sharing): absent for one nobody shared */
+            sharing?: {
+                /**
+                 * @description owner: the signed-in user's; collaborator: someone else's, shared with them
+                 * @enum {string}
+                 */
+                role: "owner" | "collaborator";
+                /** @description Its owner's user id */
+                owner: string;
+                ownerName: string | null;
+            };
             /** @description ISO 8601 */
             updatedAt: string;
+        };
+        BotSharing: {
+            bot: string;
+            shared: boolean;
+            /** @enum {string} */
+            role: "owner" | "collaborator";
+            owner: {
+                id: string;
+                name: string | null;
+            };
+            collaborators: {
+                id: string;
+                name: string | null;
+                avatarUrl: string | null;
+                joinedAt: string;
+            }[];
+            /** @description Its live invite link's dates (never its link, shown only when made): its owner's only; null when none */
+            invite: {
+                id: string;
+                createdAt: string;
+                expiresAt: string;
+                /** @description People who joined with it */
+                joined: number;
+            } | null;
+        };
+        BotInviteInput: {
+            /** @description How long it works: 1 to 30 days, 7 by default */
+            days?: number;
+        };
+        BotInvite: {
+            /** @description The invite link: shown only now */
+            url: string;
+            expiresAt: string;
+        };
+        BotInvitation: {
+            bot: {
+                id: string;
+                name: string;
+                avatarEmoji: string | null;
+            };
+            owner: {
+                name: string | null;
+            };
+            expiresAt: string;
+            /** @description The signed-in user works on it already */
+            joined: boolean;
+        };
+        BotActivity: {
+            /** @description Its manager agent's one line on what it works toward now */
+            objective: string | null;
+            /** @description Who asked for what, newest first (50 at most): never anyone's words or brief */
+            briefs: {
+                id: string;
+                /** @enum {string} */
+                status: "queued" | "running" | "done" | "failed" | "asked_back" | "stopped";
+                /** @description 1: under way; 2 and on: waiting; null: ended */
+                queuePosition: number | null;
+                requester: {
+                    id: string;
+                    name: string | null;
+                    avatarUrl: string | null;
+                };
+                /** @description The manager agent's one-line summary of what it did, once it ended */
+                summary: string | null;
+                saved: boolean;
+                releasedVersion: number | null;
+                createdAt: string;
+                endedAt: string | null;
+            }[];
         };
         /** @description Exactly one of name and appId */
         CreateBot: {
@@ -7245,6 +7430,288 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BotChanges"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idSharing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSharing"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiBotsBy_idSharing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSharing"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiBotsBy_idSharing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSharing"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idInvites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotInviteInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotInvite"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiBotsBy_idInvites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSharing"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiBotsBy_idCollaboratorsBy_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                user: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idActivity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotActivity"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotinvitesBy_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotInvitation"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotinvitesBy_tokenJoin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSharing"];
                 };
             };
             /** @description An error */

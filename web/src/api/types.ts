@@ -612,8 +612,38 @@ export const botSchema = z.object({
     .transform((channels) => channels ?? []),
   /** Its "Made with camelAI" line, in one bot's answers while paid credits are on; absent otherwise (no switch). */
   madeWith: madeWithSchema.optional(),
+  /** A shared bot: the signed-in person's (`owner`) or someone else's they work on (`collaborator`); absent when nobody shared it. */
+  sharing: z.object({ role: z.enum(["owner", "collaborator"]), owner: z.string(), ownerName: z.string().nullable() }).optional(),
 });
 export type Bot = z.output<typeof botSchema>;
+/** Whether the signed-in person works on someone else's shared bot: what only its owner may do is hidden from them. */
+export const collaborates = (bot: Pick<Bot, "sharing">) => bot.sharing?.role === "collaborator";
+
+/** A shared bot's sharing (GET /api/bots/:id/sharing). */
+export const botSharingSchema = z.object({
+  bot: z.string(), shared: z.boolean(), role: z.enum(["owner", "collaborator"]),
+  owner: z.object({ id: z.string(), name: z.string().nullable() }),
+  collaborators: z.array(z.object({ id: z.string(), name: z.string().nullable(), avatarUrl: z.string().nullable(), joinedAt: z.string() })),
+  invite: z.object({ id: z.string(), createdAt: z.string(), expiresAt: z.string(), joined: z.number() }).nullable(),
+});
+export type BotSharing = z.output<typeof botSharingSchema>;
+export const botInviteSchema = z.object({ url: z.string(), expiresAt: z.string() });
+export type BotInvite = z.output<typeof botInviteSchema>;
+export const botInvitationSchema = z.object({
+  bot: z.object({ id: z.string(), name: z.string(), avatarEmoji: z.string().nullable() }),
+  owner: z.object({ name: z.string().nullable() }), expiresAt: z.string(), joined: z.boolean(),
+});
+export type BotInvitation = z.output<typeof botInvitationSchema>;
+export const BRIEF_STATUSES = ["queued", "running", "done", "failed", "asked_back", "stopped"] as const;
+export const botActivitySchema = z.object({
+  objective: z.string().nullable(),
+  briefs: z.array(z.object({
+    id: z.string(), status: z.enum(BRIEF_STATUSES), queuePosition: z.number().nullable(),
+    requester: z.object({ id: z.string(), name: z.string().nullable(), avatarUrl: z.string().nullable() }),
+    summary: z.string().nullable(), saved: z.boolean(), releasedVersion: z.number().nullable(), createdAt: z.string(), endedAt: z.string().nullable(),
+  })),
+});
+export type BotActivity = z.output<typeof botActivitySchema>;
 
 export const PRESENCE_STATUSES = ["online", "idle", "dnd", "invisible"] as const;
 export type PresenceStatus = (typeof PRESENCE_STATUSES)[number];

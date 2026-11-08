@@ -1,4 +1,5 @@
 import { useI18n as useMessageTranslation } from "@/i18n";
+import { SharedActivity } from "./sharing";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, MessageSquare, Minus, MousePointerClick, Slash, Timer, TriangleAlert, X } from "lucide-react";
@@ -54,6 +55,8 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
       <p role="status" className="sr-only">
         {arrived}
       </p>
+      {/* A shared bot: who asked its manager agent for what (src/api/sharing.ts). */}
+      {bot.sharing ? <div className="mb-3"><SharedActivity bot={bot} /></div> : null}
       {events.isPending ? (
         <div className="grid gap-2">{[0, 1, 2].map((index) => <Skeleton key={index} className="h-13 rounded-xl" />)}</div>
       ) : (

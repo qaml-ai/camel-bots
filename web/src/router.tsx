@@ -282,6 +282,25 @@ const tokenRequest = createRoute({
   },
 });
 
+// A shared bot's invite link (src/api/sharing.ts): signed in, join it.
+const JoinBotPage = lazy(() => import("@/pages/join-bot-page").then((module) => ({ default: module.JoinBotPage })));
+const joinBot = createRoute({
+  getParentRoute: () => root,
+  path: "/join/$token",
+  component: function JoinBot() {
+    const { token } = joinBot.useParams();
+    return (
+      <RequireMe>
+        {() => (
+          <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
+            <JoinBotPage token={token} />
+          </Suspense>
+        )}
+      </RequireMe>
+    );
+  },
+});
+
 // The team's dashboard (OPS_MCP_USERS only): not in the app's navigation, only its address and the team's account menu.
 const OpsPage = lazy(() => import("@/pages/ops/ops-page").then((module) => ({ default: module.OpsPage })));
 const ops = createRoute({
@@ -399,7 +418,7 @@ const referralLanding = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, joinBot, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, joinBot, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

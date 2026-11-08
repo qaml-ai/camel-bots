@@ -107,6 +107,19 @@ export interface Api {
   bot(id: string): Promise<Bot>;
   createBot(input: NewBot): Promise<Bot>;
   updateBot(id: string, patch: BotPatch): Promise<Bot>;
+  /** A shared bot's sharing (src/api/sharing.ts): who owns it, who works on it, its invite link's dates (its owner's only). */
+  sharing(id: string): Promise<import("./types").BotSharing>;
+  /** Share it (true) or stop sharing it (false): its owner only. */
+  setShared(id: string, shared: boolean): Promise<import("./types").BotSharing>;
+  /** A new invite link, shown only now (the one before stops working); its owner only. */
+  invite(id: string): Promise<import("./types").BotInvite>;
+  revokeInvite(id: string): Promise<import("./types").BotSharing>;
+  /** Remove someone from a shared bot (its owner), or leave it (a collaborator, as themselves). */
+  removeCollaborator(id: string, user: string): Promise<void>;
+  /** Who asked its manager agent for what (a shared bot): never anyone's words. */
+  botActivity(id: string): Promise<import("./types").BotActivity>;
+  invitation(token: string): Promise<import("./types").BotInvitation>;
+  joinBot(token: string): Promise<import("./types").BotSharing>;
   webhooks(id: string): Promise<Array<{ name: string; url: string }>>;
   rotateWebhook(id: string, name: string): Promise<{ name: string; url: string }>;
   /** Its safety limits (@shared/safety-limits), for this bot alone: all at the defaults sets it back on them. */

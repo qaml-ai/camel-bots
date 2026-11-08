@@ -1,4 +1,5 @@
 import { configValueProblem, configValuesTooLarge, isPickerField, isServerField, layerValueProblem, pickedIds, resolveConfigLayers, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
+import { mockSharing } from "./sharing";
 import { TEMPLATE_STARTS, templateStartBlock } from "@shared/template-starts";
 import { startAddOnIds } from "@shared/create-flow-steps";
 import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
@@ -451,6 +452,7 @@ const LOG_PAGE = Number(new URLSearchParams(window.location.search).get("mockLog
 let userChat: BuilderChat | null = null;
 
 const help = mockHelp(state, latency, () => mockMe(state, { ops: onTeam }), window.location.search);
+const sharing = mockSharing(latency, () => state.bots.map((entry) => entry.bot), window.location.search);
 /**
  * `?mockTerms=fail`: the first I agree fails, as a server that couldn't be reached; `changed`, it's refused because the
  * Terms changed since the page loaded (409 terms_changed).
@@ -466,6 +468,7 @@ export const mockApi: Api = {
   },
   ...apps,
   ...help,
+  ...sharing,
   mode: "mock",
   ops: mockOps(latency, state),
   async creatorMe() { await latency(); return mockCreatorMe(state); },

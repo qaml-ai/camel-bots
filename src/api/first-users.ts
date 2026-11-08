@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { botAccess, workedBy } from "./sharing.ts";
 import type { Db } from "../db.ts";
 import type { BotManifest, Snowflake } from "../types.ts";
 import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MessageFlags, ResponseType, THREAD_TYPES, containsToken, escapeMarkdown, openDm, type DiscordRest, type RawInteraction, type RawUser } from "../discord/index.ts";
@@ -220,21 +221,32 @@ export class FirstUsers {
   }
 
   /**
+   * Whose a bot's go-live row (bot_go_lives) is, for someone acting on it: its owner's for anyone who works on it (a
+   * shared bot's collaborator too, src/api/sharing.ts), so a collaborator's add and Post it find its hello; anyone
+   * else's own, which finds nothing.
+   */
+  private async keyOf(person: string, bot: string): Promise<string> {
+    return (await botAccess(this.options.db, person, bot))?.owner ?? person;
+  }
+
+  /**
    * Where a bot's hello is offered, after it was added, by how the add happened: `builder` when camel-builder's add card
    * was the path (its turn goes on: `tellBuilder`), else `elsewhere`, shown in one place, `show`: `web` (the web's
    * success screen, after an add there), `reply` (`/camel add`'s private answer: `offerHere`), or `dm` (a DM card from
    * camelBot now, when nothing else shows it: an install link opened signed out). Only a test-arm bot's first go-live,
    * within FIRST_USERS.offerMinutes, once: the first to claim it decides where. Whether this claimed it.
    */
-  async offer(owner: string, bot: string, via: "builder" | "elsewhere", show: "web" | "reply" | "dm" = "web"): Promise<boolean> {
+  async offer(person: string, bot: string, via: "builder" | "elsewhere", show: "web" | "reply" | "dm" = "web"): Promise<boolean> {
     const { db } = this.options;
+    const owner = await this.keyOf(person, bot);
     const { rowCount } = await db.query(`
       update bot_go_lives set hello_via = $3 where bot = $1 and owner = $2 and arm = 'test' and not prior and hello_via is null
         and live_at > now() - make_interval(mins => $4)`, [bot, owner, via, FIRST_USERS.offerMinutes]);
     if (!rowCount) return false;
     void opsEvent(db, "hello_offered", bot, { owner, via, ...(via === "elsewhere" ? { show } : {}) });
     if (via === "elsewhere" && show === "dm") {
-      void this.draft(owner, bot).then(draft => this.dmCard(owner, draft))
+      // Its card goes to whoever added it (a shared bot's collaborator, say), not only its owner.
+      void this.draft(owner, bot).then(draft => this.dmCard(owner, draft, person))
         .catch(error => console.error(JSON.stringify({ type: "hello_dm_failed", bot, error: (error as Error).message })));
     }
     return true;
@@ -264,6 +276,7 @@ export class FirstUsers {
    */
   async tellBuilder(owner: string, bot: string): Promise<HelloDraft | null> {
     const { db } = this.options;
+    owner = await this.keyOf(owner, bot);
     await this.offer(owner, bot, "builder");
     const { rowCount } = await db.query(`
       update bot_go_lives set hello_told_at = now() where bot = $1 and owner = $2 and hello_via = 'builder' and hello_told_at is null
@@ -278,6 +291,7 @@ export class FirstUsers {
 
   /** The hello the web's success screen offers now: the bot's, offered elsewhere, not answered, within offerMinutes. */
   async webOffer(owner: string, bot: string): Promise<HelloDraft | null> {
+    owner = await this.keyOf(owner, bot);
     const { rows } = await this.options.db.query(`
       select 1 from bot_go_lives where bot = $1 and owner = $2 and hello_via = 'elsewhere' and posted_at is null and copied_at is null
         and dismissed_at is null and live_at > now() - make_interval(mins => $3)`, [bot, owner, FIRST_USERS.offerMinutes]);
@@ -293,6 +307,7 @@ export class FirstUsers {
    */
   async draft(owner: string, bot: string, wanted: { text?: string | undefined; channel?: string | undefined } = {}): Promise<HelloDraft> {
     const { db } = this.options;
+    owner = await this.keyOf(owner, bot);
     const { rows: [row] } = await db.query(`
       select d.bot, d.name, d.app, a.name as app_name, p.display_name, l.guild as live_guild, l.channel as live_channel, v.manifest, v.handlers
       from app_bots b join discord_bots d using (bot) left join discord_apps a on a.application_id = d.app left join bot_profiles p on p.bot = b.bot
@@ -378,6 +393,7 @@ export class FirstUsers {
   async post(owner: string, draft: HelloDraft, options: { settle?: boolean; again?: boolean } = {}): Promise<HelloPosted> {
     const { db } = this.options;
     const bot = draft.bot.id;
+    owner = await this.keyOf(owner, bot);
     const claim = await this.claim(owner, draft, options.again ?? true);
     if (!("claimed" in claim)) return claim;
     try {
@@ -441,6 +457,7 @@ export class FirstUsers {
    * Post it, an offer of its own (src/ops/first-user-notices.ts): a test-arm bot's, whatever came of the first.
    */
   async postOffer(owner: string, bot: string, options: { settle?: boolean; tip?: boolean } = {}): Promise<HelloPosted> {
+    owner = await this.keyOf(owner, bot);
     const done = await this.posted(owner, bot);
     if (done) return done;
     const { rowCount } = await this.options.db.query(`
@@ -456,6 +473,7 @@ export class FirstUsers {
    */
   async record(owner: string, bot: string, action: HelloAction, options: { settle?: boolean } = {}): Promise<void> {
     const { db } = this.options;
+    owner = await this.keyOf(owner, bot);
     const column = action === "shown" ? "offered_at" : action === "copied" ? "copied_at" : "dismissed_at";
     const { rowCount } = await db.query(`
       update bot_go_lives set ${column} = now() where bot = $1 and owner = $2 and ${column} is null${action === "shown" ? " and hello_via is not null" : ""}`, [bot, owner]);
@@ -486,9 +504,9 @@ export class FirstUsers {
   /**
    * The offer as a DM card from camelBot, when nothing else shows it. One a day per owner at most (claimed on their
    * first_users_owners row, so two bots live at once send one): past it, `capped` and nothing sent; the success screen
-   * and camel-builder still offer it.
+   * and camel-builder still offer it. It goes to `recipient`: whoever added the bot (a shared bot's collaborator, say).
    */
-  private async dmCard(owner: string, draft: HelloDraft) {
+  private async dmCard(owner: string, draft: HelloDraft, recipient = owner) {
     const { db, rest } = this.options;
     const bot = draft.bot.id;
     const { rowCount } = await db.query(`
@@ -501,7 +519,7 @@ export class FirstUsers {
     const { content, components } = this.card(draft);
     let result: "sent" | "unreachable" | "failed" = "sent", channel: string | null = null, message: string | null = null;
     try {
-      channel = await openDm(rest, owner);
+      channel = await openDm(rest, recipient);
       message = (await rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { content, components, allowed_mentions: NONE, flags: MessageFlags.SUPPRESS_EMBEDS } })).id;
       await this.options.recordSent?.(BUILDER, channel, message).catch(() => {});
     } catch (error) {
@@ -535,7 +553,7 @@ export class FirstUsers {
    */
   async cardNote(owner: string, message: Snowflake): Promise<string | null> {
     const { rows: [row] } = await this.options.db.query(
-      "select l.bot from bot_go_lives l join app_bots b using (bot) where l.hello_dm_message = $1 and l.owner = $2 and b.owner = $2", [message, owner]);
+      `select l.bot from bot_go_lives l join app_bots b using (bot) where l.hello_dm_message = $1 and l.owner = b.owner and ${workedBy("b", "$2")}`, [message, owner]);
     if (!row) return null;
     let draft: HelloDraft;
     try { draft = await this.draft(owner, row.bot); }
@@ -583,7 +601,7 @@ export class FirstUsers {
     if (kind === "f" || kind === "u" || kind === "s") return this.tipClick(interaction, user, kind, action ?? "", bot);
     if (kind !== "h") return;
     const { rows: [row] } = await this.options.db.query(`
-      select l.posted_at, l.copied_at, l.dismissed_at, l.hello_channel from app_bots b left join bot_go_lives l using (bot) where b.bot = $1 and b.owner = $2`, [bot, user.id]);
+      select l.posted_at, l.copied_at, l.dismissed_at, l.hello_channel from app_bots b left join bot_go_lives l using (bot) where b.bot = $1 and ${workedBy("b", "$2")}`, [bot, user.id]);
     if (!row) return void await this.followUp(interaction, "This isn't yours to answer.", true);
     if (row.posted_at || row.copied_at || row.dismissed_at) {
       return void await this.settleCard(interaction, row.posted_at ? `✅ Posted${row.hello_channel ? ` in <#${row.hello_channel}>` : ""}.` : row.copied_at ? "📋 Copied." : "-# Not now");

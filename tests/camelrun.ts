@@ -59,7 +59,7 @@ export interface FakePrompt {
   files?: Array<{ url?: string; data?: string; name?: string; contentType?: string }>;
 }
 /** A request's record, as GET /v1/agents/:id/requests/:id answers it. */
-export interface FakeRequest { id: string; state: "running" | "completed"; startedAt?: number; status?: "completed" | "input_required" | "failed"; stopped?: string; outcome?: { result?: Record<string, unknown>; error?: string } }
+export interface FakeRequest { id: string; state: "running" | "completed"; startedAt?: number; prompt?: string; method?: string; suspension?: string; status?: "completed" | "input_required" | "failed"; stopped?: string; outcome?: { result?: Record<string, unknown>; error?: string } }
 export interface FakeAgent {
   id: string; key: string;
   /** What its latest upsert asked for (POST /v1/agents). */
@@ -780,7 +780,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         if (left !== null && left <= 0) return creditRefusal(agent.body.subject, bucket);
         supersede(agent);
         agent.prompts.push(body);
-        agent.requests.set(body.requestId, { id: body.requestId, state: "running" });
+        // Its record keeps the prompt's text, as camelRun's does (RequestRecord.prompt).
+        agent.requests.set(body.requestId, { id: body.requestId, state: "running", ...(typeof body.text === "string" ? { prompt: body.text } : {}) });
         return [202, { id: body.requestId, state: "running" }];
       }
       // Schedules, as camelRun validates them (camelai-run src/api-schemas.ts ScheduleInput): exactly one of text or

@@ -147,6 +147,24 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   assert.equal((await read("rows")).value[0].value.length, 3);
   files = { ...files, "ui/index.tsx": page + "\n" };
   assert.equal((await call("preview-stale-1", "add", previewScope)).status, 409);
+  // A shared bot's collaborator (src/api/sharing.ts) counts as its owner on its pages, in a server they aren't in and
+  // in preview; once removed, neither.
+  const C = "300000000000000003";
+  await node.db.query("insert into users(id,name) values ($1,'Collaborator')", [C]);
+  await node.db.query("insert into bot_shares(bot) values ('pages')");
+  await node.db.query("insert into bot_collaborators(bot,person) values ('pages',$1)", [C]);
+  who = C; member = false; manager = false;
+  assert.equal((await request(`?guild=${G}`)).status, 200);
+  assert.equal((await call("collaborator-add-1")).value.result.rights, "owner");
+  const theirs = await request("/index?preview=true");
+  assert.equal(theirs.status, 200);
+  const theirScope = { preview: true, guild: null, version: theirs.value.version };
+  assert.equal((await call("collaborator-preview-1", "add", theirScope)).status, 200);
+  await node.db.query("delete from bot_collaborators where bot = 'pages' and person = $1", [C]);
+  assert.equal((await request("/index?preview=true")).status, 404);
+  assert.equal((await call("removed-preview-1", "add", theirScope)).status, 404);
+  assert.equal((await request(`?guild=${G}`)).status, 403);
+  who = U; member = true;
   const disabled = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: access, pagesEnabled: false } as any);
   assert.equal((await disabled(new Request(`https://example.test/api/bots/pages/pages?guild=${G}`)))?.status, 404);
   assert.equal((await request("/call", { ...scope, id: "x", method: "add", args: {} })).status, 400);
