@@ -69,3 +69,39 @@ test("failed, missing and oversized bundles do not remain cached", async () => {
   assert.notEqual(await versions.shared("a", 1), large);
   assert.equal(calls, 4);
 });
+
+
+test("concurrent version creation assigns distinct numbers across instances", async () => {
+  // Delay insertion after its statement snapshot is taken so simultaneous publishes overlap.
+  await db.query(`create function slow_version_insert() returns trigger language plpgsql as $$
+    begin
+      if NEW.bot = 'concurrent' then perform pg_sleep(0.15); end if;
+      return NEW;
+    end $$;
+    create trigger slow_version_insert before insert on bot_versions
+      for each row execute function slow_version_insert()`);
+  try {
+    const results = await Promise.allSettled(Array.from({ length: 4 }, (_, i) =>
+      new Versions(db).create("concurrent", `script ${i}`, {}, i % 2 ? { sourceHash: `hash ${i}` }
+        : async version => ({ sourceHash: `hash ${i}`, snapshot: `snapshot-v${version}` }))));
+    assert.deepEqual(results.filter(result => result.status === "rejected"), [], "every concurrent publish succeeds");
+    const rows = (await db.query("select version, script, source_hash, snapshot from bot_versions where bot = 'concurrent' order by version")).rows;
+    assert.deepEqual(rows.map(row => row.version), [1, 2, 3, 4]);
+    assert.equal(new Set(rows.map(row => row.script)).size, 4);
+    for (const row of rows) {
+      assert.equal(row.source_hash, row.script.replace("script", "hash"));
+      if (row.snapshot) assert.equal(row.snapshot, `snapshot-v${row.version}`);
+    }
+  } finally {
+    await db.query("drop trigger slow_version_insert on bot_versions; drop function slow_version_insert()");
+  }
+});
+
+
+test("failed version preparation or a duplicate label rolls back and releases the allocation lock", async () => {
+  const versions = new Versions(db);
+  await assert.rejects(versions.create("retry", "", {}, async () => { throw new Error("pin failed"); }), /pin failed/);
+  assert.equal((await versions.create("retry", "first", {}, { label: "stable" })).version, 1);
+  await assert.rejects(versions.create("retry", "duplicate", {}, { label: "stable" }), /duplicate key/);
+  assert.equal((await new Versions(db).create("retry", "second", {})).version, 2);
+});

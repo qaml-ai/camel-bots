@@ -219,8 +219,8 @@ export class Drafts {
    * Without a saved snapshot (the template), make one from the checked files. A base snapshot keeps every file,
    * including scratch files and bytes draftOf leaves out, with the supplied files overriding it.
    */
-  async pinRelease(bot: string, version: number, files: Record<string, string>, savedSnapshot?: string | null | { baseSnapshot: string; removed?: readonly string[] }): Promise<string> {
-    const volume = await this.volume(bot);
+  async pinRelease(bot: string, version: number, files: Record<string, string>, savedSnapshot?: string | null | { baseSnapshot: string; removed?: readonly string[] }, volume?: VolumeHandle): Promise<string> {
+    volume ??= await this.volume(bot);
     if (typeof savedSnapshot === "string") {
       await reach(() => volume.updateSnapshot(savedSnapshot, { pinned: true, labels: { release: `v${version}` } }));
       return savedSnapshot;

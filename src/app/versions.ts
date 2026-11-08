@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { transaction } from "../db.ts";
 import type { BotManifest, BotVersion, HandlerName } from "../types.ts";
 
 /** What a version was built from, and what its code has (all optional: scripts/release.ts keeps no source). */
@@ -71,13 +72,21 @@ export class Versions {
    * Store a new version (the next number for the bot), with what it was built from when known: the hash of its sources,
    * their snapshot, who released it, the version a rollback copied, and its handlers.
    */
-  async create(bot: string, script: string, manifest: BotManifest, from: VersionSource = {}): Promise<BotVersion> {
-    const { rows } = await this.db.query(`
-      insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers, parent_version, label)
-      values ($1, (select coalesce(max(version), 0) + 1 from bot_versions where bot = $1), $2, $3, $4, $5, $6, $7, $8, (select version from bot_releases where bot = $1), $9)
-      returning version, extract(epoch from created_at) * 1000 as created_at`,
-      [bot, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null]);
-    return { bot, version: rows[0].version, script, manifest, ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
+  async create(bot: string, script: string, manifest: BotManifest,
+    source: VersionSource | ((version: number) => Promise<VersionSource>) = {}): Promise<BotVersion> {
+    return transaction(this.db, async sql => {
+      // Separate statements: after waiting for the lock, READ COMMITTED sees the previous creator's insert.
+      // Lock by bot across nodes, including its first version (there need not be a row to lock yet).
+      await sql.query("select pg_advisory_xact_lock(hashtext('bot-versions:' || coalesce(current_schema(), '')), hashtext($1))", [bot]);
+      const version = (await sql.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
+      const from = typeof source === "function" ? await source(version) : source;
+      const { rows } = await sql.query(`
+        insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers, parent_version, label)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select version from bot_releases where bot = $1), $10)
+        returning extract(epoch from created_at) * 1000 as created_at`,
+        [bot, version, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null]);
+      return { bot, version, script, manifest, ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
+    });
   }
 
   /**
