@@ -34,7 +34,7 @@ export function testHost(options: TestHostOptions): PageHost {
     },
     call: async (method, args, callId) => { calls.push({ method, args, callId }); return "ok"; },
     renderSettings: fields => <div data-settings={fields ? fields.join(",") : "all"}>settings form</div>,
-    reload: () => {}, openActivity: () => {},
+    reload: () => {},
   };
 }
 

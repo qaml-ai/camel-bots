@@ -25,7 +25,7 @@ export function serversOf(bot: Pick<Bot, "bindings">): Array<{ id: string; name:
  * The owner's Page tab (docs/design/pages.md §4): the bot's page as a server's manager sees it, for a server of the
  * owner's pick, live or as the draft on the test server.
  */
-export function PageTab({ bot, onOpenActivity }: { bot: Bot; onOpenActivity?: () => void }) {
+export function PageTab({ bot }: { bot: Bot }) {
   const { t } = useI18n();
   const servers = useMemo(() => serversOf(bot), [bot]);
   // A bot that was never released has no live page: it opens on the preview.
@@ -67,7 +67,7 @@ export function PageTab({ bot, onOpenActivity }: { bot: Bot; onOpenActivity?: ()
       ? <p className="text-sm text-muted-foreground">{preview ? <span aria-busy="true">{t("Loading…")}</span> : t("Add this bot to a server to see its page there.")}</p>
       : pages.isError || view.isError ? <LoadError onRetry={() => { void pages.refetch(); void view.refetch(); }} />
       : !view.data ? <div aria-busy="true" className="grid gap-3"><span className="sr-only">{t("Loading…")}</span><Skeleton className="h-8 w-48" /><Skeleton className="h-24 w-full" /><Skeleton className="h-40 w-full" /></div>
-      : <Surface key={`${guild}:${preview}:${shown}:${view.data.version}`} bot={bot} scope={scope} view={view.data} onOpenActivity={onOpenActivity} reload={() => void view.refetch()} />}
+      : <Surface key={`${guild}:${preview}:${shown}:${view.data.version}`} bot={bot} scope={scope} view={view.data} reload={() => void view.refetch()} />}
   </section>;
 }
 
@@ -79,14 +79,14 @@ function LoadError({ onRetry }: { onRetry: () => void }) {
   </div>;
 }
 
-function Surface({ bot, scope, view, onOpenActivity, reload }: {
-  bot: Bot; scope: PageScope; view: NonNullable<ReturnType<typeof usePageView>["data"]>; onOpenActivity?: () => void; reload: () => void;
+function Surface({ bot, scope, view, reload }: {
+  bot: Bot; scope: PageScope; view: NonNullable<ReturnType<typeof usePageView>["data"]>; reload: () => void;
 }) {
   const { t } = useI18n();
   const [missing, setMissing] = useState<readonly string[]>([]);
   const reportMissing = useCallback((path: string) => setMissing(old => (old.includes(path) ? old : [...old, path])), []);
   const renderSettings = useCallback((fields?: readonly string[]) => <PageSettings bot={bot} scope={scope} fields={fields} />, [bot, scope]);
-  const host = usePageSource(bot.id, view, scope, { isOwner: true, renderSettings, reload, openActivity: onOpenActivity, reportMissing });
+  const host = usePageSource(bot.id, view, scope, { isOwner: true, renderSettings, reload, reportMissing });
   const notes = [...(view.warnings ?? []), ...missing.map(path => t("Shows — because {path} isn't in the data", { path }))];
   return <div className="grid gap-4">
     <PageView host={host} />

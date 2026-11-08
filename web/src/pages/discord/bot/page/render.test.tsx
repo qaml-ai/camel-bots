@@ -233,13 +233,11 @@ describe("states", () => {
     expect(o).toContain(">Retry<");
     expect(o).toContain("boom: TypeError at line 3");
     expect(o).toContain("Run run_9");
-    expect(o).toContain("Open in Activity");
   });
   it("hides the bot's message and the run from anyone who isn't the owner", () => {
     const o = out(failed(500, "handler_error", { runId: "run_9" }), false);
     expect(o).not.toContain("boom");
     expect(o).not.toContain("run_9");
-    expect(o).not.toContain("Activity");
   });
   it("403 says access is gone, with no retry", () => {
     const o = out(failed(403, "forbidden"));

@@ -58,7 +58,6 @@ function DataError({ error, retry }: { error: { status: number; code: string; me
     <div className="flex flex-wrap gap-2">
       {changed && host.reload ? <Button type="button" size="sm" variant="grey" onClick={host.reload}><RefreshCw aria-hidden />{t("Reload")}</Button>
         : error.status === 403 ? null : <Button type="button" size="sm" variant="grey" onClick={retry}>{t("Retry")}</Button>}
-      {host.isOwner && host.openActivity ? <Button type="button" size="sm" variant="ghost" onClick={host.openActivity}>{t("Open in Activity")}</Button> : null}
     </div>
   </div>;
 }

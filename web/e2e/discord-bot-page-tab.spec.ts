@@ -77,8 +77,6 @@ test("a failing data shows an inline error to retry, with what the bot said for 
   // The rest of the page still loaded: the stats and the chart did not wait for the table.
   await expect(region.getByText("Players", { exact: true })).toBeVisible();
   await expect(alert.getByRole("button", { name: "Retry" })).toBeVisible();
-  await alert.getByRole("button", { name: "Open in Activity" }).click();
-  await expect(page.getByRole("tab", { name: "Activity", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
 test("a bot without a page shows its settings; a server picker follows the bot's servers", async ({ page }) => {

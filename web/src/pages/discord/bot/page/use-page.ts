@@ -30,13 +30,13 @@ export function usePageView(botId: string, page: string | null, scope: PageScope
  * in), and its method calls, which refetch every data of the bot when they work.
  */
 export function usePageSource(botId: string, view: BotPageView, scope: PageScope, extra: {
-  isOwner: boolean; renderSettings: (fields?: readonly string[]) => ReactNode; reload?: () => void; openActivity?: () => void; reportMissing?: (message: string) => void;
+  isOwner: boolean; renderSettings: (fields?: readonly string[]) => ReactNode; reload?: () => void; reportMissing?: (message: string) => void;
 }): PageHost {
   const { t, locale } = useI18n();
   const client = useQueryClient();
   const { tree, version, config } = view;
   const { guild, preview } = scope;
-  const { isOwner, renderSettings, reload, openActivity, reportMissing } = extra;
+  const { isOwner, renderSettings, reload, reportMissing } = extra;
 
   const useData = useCallback((indexes: readonly number[]) => {
     const fetches = indexes.map(index => {
@@ -81,6 +81,6 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     }
   }, [botId, guild, preview, version, client, t, isOwner]);
 
-  return useMemo(() => ({ tree: tree as PageTree, config, locale, t, useData, call, renderSettings, isOwner, preview, reload, openActivity, reportMissing }),
-    [tree, config, locale, t, useData, call, renderSettings, isOwner, preview, reload, openActivity, reportMissing]);
+  return useMemo(() => ({ tree: tree as PageTree, config, locale, t, useData, call, renderSettings, isOwner, preview, reload, reportMissing }),
+    [tree, config, locale, t, useData, call, renderSettings, isOwner, preview, reload, reportMissing]);
 }

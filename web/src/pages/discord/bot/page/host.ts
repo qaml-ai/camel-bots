@@ -41,13 +41,11 @@ export interface PageHost {
   call: (method: string, args: Record<string, unknown>, callId: string) => Promise<"ok" | "failed" | "unknown">;
   /** `<Settings fields>`: the app's settings form for this server and build. */
   renderSettings: (fields?: readonly string[]) => ReactNode;
-  /** The bot's owner: errors say what the bot said, and link to Activity. */
+  /** The bot's owner: errors say what the bot said,. */
   isOwner: boolean;
   preview: boolean;
   /** Load the page again (after "This page was updated"). */
   reload?: () => void;
-  /** Open the bot's Activity (a failed run's id). */
-  openActivity?: () => void;
   /** Preview: a field the tree reads isn't in its data (a builder warning). */
   reportMissing?: (message: string) => void;
 }

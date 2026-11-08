@@ -214,7 +214,7 @@ function Page({ bot }: { bot: Bot }) {
             <VersionsPanel bot={bot} />
           </TabsContent>
           <TabsContent value="page">
-            <PageTab bot={bot} onOpenActivity={() => setSection("activity")} />
+            <PageTab bot={bot} />
           </TabsContent>
           <TabsContent value="channels">
             <ChannelsPanel bot={bot} onAdd={() => setAdding(true)} />
