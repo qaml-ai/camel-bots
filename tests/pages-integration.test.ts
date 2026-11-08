@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Bots, sourceHash } from "../src/api/bots.ts";
+import type { Drafts } from "../src/api/drafts.ts";
 import { compilePages } from "../src/api/pages.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { Versions } from "../src/app/versions.ts";
@@ -20,7 +21,7 @@ export const ui = {
 const files = { "bot.ts": code, "ui/index.tsx": page };
 
 function bots() {
-  return new Bots({ db, pool: executor, rest: {}, drafts: { pinRelease: async () => "snapshot", restore: async () => 1 }, versions: new Versions(db) } as any);
+  return new Bots({ db, pool: executor, rest: {}, drafts: { withReleaseSnapshot: async (...args: Parameters<Drafts["withReleaseSnapshot"]>) => args[3](async () => "snapshot"), restore: async () => 1 }, versions: new Versions(db) } as any);
 }
 
 test("check and preview bundle share page compilation and member warnings; release stores the same trees", async () => {

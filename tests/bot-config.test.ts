@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BotConfig, type ConfigActor } from "../src/app/bot-config.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
-import { configVisible, resolveConfig, type ConfigSchema, type ConfigValues } from "../src/shared/bot-config.ts";
+import { canonicalTimeZone, COMMON_TIME_ZONES, configValueProblem, configVisible, formatDuration, parseDuration, resolveConfig, resolveConfigLayers, sameConfigValue, type ConfigSchema, type ConfigValues } from "../src/shared/bot-config.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const OWNER = { kind: "camel", id: "owner", rights: "owner" } as const;
@@ -389,4 +389,121 @@ test("a manager's size check counts server fields only, so bot-only values can't
   // Server fields alone passing the bound is still refused: the check is smaller, not absent.
   const largest = Object.fromEntries([1, 2, 3, 4, 5].map(n => [`server${n}`, "s".repeat(8000)]));
   await assert.rejects(save(largest, manager, guild, 1, 1), /32 KiB/i, "server fields alone can pass the bound");
+});
+
+// Discord pickers, durations and time zones (docs/design/bot-config.md, "Guild pickers"; the template core's settings kinds).
+const pickers: ConfigSchema = {
+  logChannel: { type: "channel", label: "Log channel", default: "", channelTypes: ["text", "announcement"], empty: "No log" },
+  watched: { type: "channels", label: "Watched", default: [], max: 3 },
+  staff: { type: "role", label: "Staff", default: "" },
+  pinged: { type: "roles", label: "Pinged", default: [] },
+  cooldown: { type: "duration", label: "Cooldown", default: 600_000, min: 1_000, max: 86_400_000 },
+  zone: { type: "timezone", label: "Time zone", default: "UTC" },
+  motto: { type: "text", label: "Motto", default: "hi", max: 10 },
+};
+const C1 = "300000000000000001", C2 = "300000000000000002", C3 = "300000000000000003", R1 = "400000000000000001";
+
+test("picker, duration and time zone kinds validate their declarations and values", () => {
+  assert.deepEqual(ConfigSchemaSchema.parse(pickers), pickers);
+  for (const [why, invalid] of [
+    ["a bot-wide channel", { c: { type: "channel", label: "C", default: "", scope: "bot" } }],
+    ["a bot-wide channels", { c: { type: "channels", label: "C", default: [], scope: "bot" } }],
+    ["a bot-wide role", { c: { type: "role", label: "C", default: "", scope: "bot" } }],
+    ["a bot-wide roles", { c: { type: "roles", label: "C", default: [], scope: "bot" } }],
+    ["no default", { c: { type: "channel", label: "C" } }],
+    ["a preset channel id", { c: { type: "channel", label: "C", default: C1 } }],
+    ["preset role ids", { c: { type: "roles", label: "C", default: [R1] } }],
+    ["an unknown channel kind", { c: { type: "channel", label: "C", default: "", channelTypes: ["thread"] } }],
+    ["no channel kinds", { c: { type: "channels", label: "C", default: [], channelTypes: [] } }],
+    ["a repeated kind", { c: { type: "channel", label: "C", default: "", channelTypes: ["text", "text"] } }],
+    ["a zero max", { c: { type: "roles", label: "C", default: [], max: 0 } }],
+    ["a negative duration", { d: { type: "duration", label: "D", default: -1 } }],
+    ["a fractional duration", { d: { type: "duration", label: "D", default: 1.5 } }],
+    ["a duration out of range", { d: { type: "duration", label: "D", default: 10, min: 1_000 } }],
+    ["an unknown zone", { z: { type: "timezone", label: "Z", default: "Mars/Olympus" } }],
+    ["an offset as a zone", { z: { type: "timezone", label: "Z", default: "+05:00" } }],
+    ["a zone not as Intl names it", { z: { type: "timezone", label: "Z", default: "europe/london" } }],
+    ["a text default over its max", { t: { type: "text", label: "T", default: "x".repeat(11), max: 10 } }],
+    ["showIf on an array option", { r: { type: "roles", label: "R", default: [] }, t: { type: "text", label: "T", default: "", showIf: { key: "r", equals: "" } } }],
+  ] as const) assert.equal(ConfigSchemaSchema.safeParse(invalid).success, false, why);
+  // showIf on a single picker compares its one value: "" is "none chosen".
+  assert.equal(ConfigSchemaSchema.safeParse({ c: { type: "channel", label: "C", default: "" }, t: { type: "text", label: "T", default: "", showIf: { key: "c", equals: "" } } }).success, true);
+  const problem = (key: keyof typeof pickers, value: unknown) => configValueProblem(pickers[key]!, value);
+  assert.equal(problem("logChannel", C1), null);
+  assert.equal(problem("logChannel", ""), null);
+  assert.match(problem("logChannel", "#general")!, /id/);
+  assert.match(problem("logChannel", [C1])!, /text/i);
+  assert.equal(problem("watched", [C1, C2]), null);
+  assert.equal(problem("watched", []), null);
+  assert.match(problem("watched", [C1, C1])!, /once/);
+  assert.match(problem("watched", [C1, C2, C3, "300000000000000004"])!, /at most 3/);
+  assert.match(problem("watched", C1)!, /ids/);
+  assert.match(problem("pinged", [1])!, /ids/);
+  assert.equal(problem("cooldown", 5_000), null);
+  assert.match(problem("cooldown", 500)!, /at least 1s/);
+  assert.match(problem("cooldown", 2 * 86_400_000)!, /at most 1d/);
+  assert.match(problem("cooldown", "10m")!, /duration/);
+  assert.equal(problem("zone", "Europe/London"), null);
+  assert.match(problem("zone", "Nowhere/City")!, /time zone/);
+  assert.match(problem("motto", "x".repeat(11))!, /10 characters/);
+  // What people type in the form.
+  assert.deepEqual(["10m", "2h", "1d", "90s", "2h 30m", "1 week", "5", "soon", ""].map(parseDuration), [600_000, 7_200_000, 86_400_000, 90_000, 9_000_000, 604_800_000, 300_000, null, null]);
+  assert.deepEqual([600_000, 9_000_000, 86_400_000, 0, 250].map(formatDuration), ["10m", "2h 30m", "1d", "0s", "250ms"]);
+  assert.deepEqual(["europe/london", "utc", "GMT", "America/New_York", "+05:00", "Nowhere", "tokyo", "New York"].map(canonicalTimeZone), ["Europe/London", "UTC", "UTC", "America/New_York", null, null, "Asia/Tokyo", "America/New_York"]);
+  for (const [zone] of COMMON_TIME_ZONES) assert.equal(canonicalTimeZone(zone), zone, zone);
+});
+
+test("array values resolve, fall back and count toward the size bound, and changedKeys compares them by value", async () => {
+  // Arrays through resolution: a server's ids override, a retyped or invalid saved value falls back.
+  const layered = resolveConfigLayers(pickers, {}, { watched: { type: "channels", value: [C1, C2] }, pinged: { type: "role", value: R1 }, staff: { type: "role", value: "nope" } });
+  assert.deepEqual([layered.values.watched, layered.values.pinged, layered.values.staff], [[C1, C2], [], ""]);
+  assert.deepEqual(layered.sources.watched, "guild");
+  assert.deepEqual(layered.resetKeys.sort(), ["pinged", "staff"]);
+  // A picker value stored bot-wide (an older binary, a hand edit) never applies: these hold one server's ids.
+  const botWide = resolveConfigLayers(pickers, { logChannel: { type: "channel", value: C1 }, watched: { type: "channels", value: [] } });
+  assert.deepEqual([botWide.values.logChannel, botWide.sources.logChannel, botWide.resetKeys], ["", "default", ["logChannel"]]);
+  assert.equal(botWide.sources.watched, "bot", "an explicit none bot-wide is a valid value");
+  // An array is bounded with the rest: the largest saved array falls back first.
+  const many: ConfigSchema = { big: { type: "roles", label: "Big", default: [] }, small: { type: "roles", label: "Small", default: [] } };
+  const ids = (n: number, base: number) => Array.from({ length: n }, (_, i) => String(BigInt("500000000000000000") + BigInt(base + i)));
+  const bounded = resolveConfigLayers(many, {}, { big: { type: "roles", value: ids(1600, 0) }, small: { type: "roles", value: ids(2, 5000) } });
+  assert.deepEqual([bounded.values.big, (bounded.values.small as string[]).length, bounded.resetKeys], [[], 2, ["big"]]);
+  assert.equal(sameConfigValue([C1, C2], [C1, C2]), true);
+  assert.equal(sameConfigValue([C1, C2], [C2, C1]), false);
+  assert.equal(sameConfigValue([], ""), false);
+
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ('owner', 'Owner')");
+  await db.query("insert into app_bots (bot, owner) values ('picker-bot', 'owner')");
+  await db.query("insert into discord_bots (bot, name) values ('picker-bot', 'picker-bot')");
+  const G = "100000000000000001";
+  await db.query("insert into discord_bindings (guild, bot) values ($1, 'picker-bot')", [G]);
+  await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'G', true)", [G]);
+  const store = new BotConfig(db);
+  const write = (values: Record<string, unknown>, revision: number, guild?: string) => store.update({
+    bot: "picker-bot", actor: OWNER, scope: "live", guild, declaration: async () => ({ schema: pickers, version: "1", notify: true }),
+    patch: { values: values as Record<string, string>, revision, schemaVersion: "1", ...(guild ? { baseRevision: 0 } : {}) },
+  });
+  // Bot-wide: a picker can be explicitly none, never an id.
+  await assert.rejects(write({ logChannel: C1 }, 0), /per server/);
+  await assert.rejects(write({ watched: [C1] }, 0), /per server/);
+  // A server: arrays save, an equal array changes nothing, and only a different one counts as a change.
+  const saved = await write({ watched: [C1, C2], cooldown: 60_000, zone: "Asia/Tokyo" }, 0, G);
+  assert.deepEqual([saved.values.watched, saved.overrides.watched, saved.revision], [[C1, C2], [C1, C2], 1]);
+  assert.equal((await write({ watched: [C1, C2] }, 1, G)).revision, 1, "the same ids again is no change");
+  await write({ watched: [C2, C1], staff: "" }, 1, G);
+  await write({ watched: [] }, 2, G);
+  const { rows: audits } = await db.query("select revision, changed_keys from bot_guild_config_audit where bot = 'picker-bot' order by revision");
+  assert.deepEqual(audits.map(row => [row.revision, row.changed_keys]), [[1, ["watched", "cooldown", "zone"]], [2, ["watched"]], [3, ["watched"]]],
+    "an explicit \"\" equal to the inherited none is an override but no change");
+  const view = await store.read("picker-bot", "live", pickers, "1", G);
+  assert.deepEqual([view.values.watched, view.sources.watched, view.overrides.staff], [[], "guild", ""], "[] is an explicit none, kept as an override");
+  await write({ watched: null }, 3, G);
+  assert.equal((await store.read("picker-bot", "live", pickers, "1", G)).sources.watched, "default", "null resets to the inherited value");
+  // Waiting notifications merge by value too: back to the same ids is no change at all.
+  await db.query("delete from event_inbox");
+  await write({ pinged: [R1] }, 4, G);
+  await write({ pinged: [] }, 5, G);
+  assert.equal((await db.query("select count(*)::int n from event_inbox")).rows[0].n, 0, "a revert drops the waiting notification");
 });

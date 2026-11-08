@@ -11,9 +11,10 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { APP_NOT_READY, CommandRegistrar, DiscordApps, DiscordRest, LocalTokenVault, moveBot } from "../src/discord/index.ts";
-import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { BUNDLE_LIMITS, bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeApps, FakeGateway, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
+import { INTERNAL_SECRET_HEADER } from "../src/app/dispatcher.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -82,6 +83,21 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
     && c.received.some(p => (p.op === 2 || p.op === 6) && p.d.token === "bot-token") && c.received.some(p => p.op === 1 && p.d !== null));
   await gateway.until(() => shard() !== undefined, 15_000);
   const session = gateway.sessionOf(shard()!)!;
+
+  // Only an authenticated internal preview can buffer more than the public 1 MiB allowance.
+  const oversized = async (path: string, bytes: number, secret?: string) => {
+    const response = await fetch(`${a.url}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(secret ? { [INTERNAL_SECRET_HEADER]: secret } : {}) },
+      body: Buffer.alloc(bytes, " "),
+    });
+    assert.equal(response.status, 413, `${path}: oversized body with ${secret ? "a supplied" : "no"} internal secret`);
+    assert.equal(await response.text(), "too large");
+  };
+  await oversized("/internal/preview", (1 << 20) + 1);
+  await oversized("/internal/preview", (1 << 20) + 1, "wrong-secret");
+  await oversized("/internal/preview", 6 * BUNDLE_LIMITS.scriptBytes + (1 << 20) + 1, "test-secret");
+  await oversized("/api/bots/counter/preview", (1 << 20) + 1, "test-secret");
 
   // Release the example as it is in the repository.
   const files = Object.fromEntries(["bot.ts"].map(file => [file, readFileSync(new URL(`../examples/counter-bot/${file}`, import.meta.url), "utf8")]));
@@ -172,8 +188,16 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
 
   // A preview database on node A, destroyed from node B: B forwards the destroy to A, which deletes its file too.
   const store = "counter--preview-0";
-  const previewed = await a.dispatcher.preview({ bot: "counter", store, script, manifest, event: { kind: "command", bot: "counter", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "ana" }, at: Date.now(), name: "add", options: { amount: 2 }, interaction: { id: snowflake(), token: "preview" } } });
+  // #589/#628: the first preview claims its database locally; the next node must forward the entire
+  // script. A legal large bundle, including JSON escaping, must fit that internal HTTP request.
+  const largeScript = script + "\n/*" + "\t".repeat(640 * 1024 - Buffer.byteLength(script) - 5) + "*/";
+  const previewRequest = { bot: "counter", store, script: largeScript, manifest, event: { kind: "command" as const, bot: "counter", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "ana" }, at: Date.now(), name: "add", options: { amount: 2 }, interaction: { id: snowflake(), token: "preview" } } };
+  const previewed = await a.dispatcher.preview(previewRequest);
   assert.ok(previewed.outcome.ok, JSON.stringify(previewed));
+  const forwardedPreview = await b.dispatcher.preview(previewRequest);
+  assert.ok(forwardedPreview.outcome.ok, JSON.stringify(forwardedPreview));
+  const previewData = await b.dispatcher.previewQuery({ store, sql: "select * from counter" });
+  assert.deepEqual(previewData.rows, [[1, 4]], "both previews incremented the same test database");
   const owned = async () => (await a.db.query("select node from bot_owners where bot = $1", [store])).rows.map(row => row.node);
   assert.deepEqual(await owned(), ["node-a"]);
   assert.ok(existsSync(join(dirs.get("node-a")!, `${store}.sqlite`)));

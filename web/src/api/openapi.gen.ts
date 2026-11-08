@@ -482,6 +482,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/servers/{guildId}/bots/{botId}/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The server's channels a channel setting of the bot may offer, as its Discord app sees them (every kind but threads; ones it can't view left out). For the server's managers, and the bot's owner while a member of that server (403 not_in_server: paste an id instead, checked at save). 409 app_not_installed, 429, 503 discord_unavailable when Discord can't say */
+        get: operations["getApiServersBy_guildIdBotsBy_botIdChannels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{guildId}/bots/{botId}/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The server's roles a role setting of the bot may offer, highest first: not @everyone, nor bots' or integrations' own roles. Rights and failures as for channels */
+        get: operations["getApiServersBy_guildIdBotsBy_botIdRoles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/servers/{guildId}/bots/{botId}/settings": {
         parameters: {
             query?: never;
@@ -867,6 +901,23 @@ export interface paths {
         head?: never;
         /** Set owner settings without a release; null resets a value. 409 config_conflict means reload settings. preview=true changes isolated preview values */
         patch: operations["patchApiBotsBy_idConfig"];
+        trace?: never;
+    };
+    "/api/bots/{id}/config/preview-targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The test server's channels and roles (made-up, or the copied server's), for the Preview settings' pickers. Owner only */
+        get: operations["getApiBotsBy_idConfigPreviewtargets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/bots/{id}/secrets": {
@@ -2258,6 +2309,7 @@ export interface components {
                     type: "text";
                     default: string;
                     multiline?: boolean;
+                    max?: number;
                 } | {
                     /** @enum {string} */
                     scope?: "bot" | "guild";
@@ -2290,6 +2342,94 @@ export interface components {
                         label: string;
                         value: string;
                     }[];
+                } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "channel";
+                    /** @enum {string} */
+                    default: "";
+                    channelTypes?: ("text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category")[];
+                    empty?: string;
+                } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "channels";
+                    default: string[];
+                    channelTypes?: ("text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category")[];
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "role";
+                    /** @enum {string} */
+                    default: "";
+                    empty?: string;
+                } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "roles";
+                    default: string[];
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "duration";
+                    default: number;
+                    min?: number;
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "timezone";
+                    default: string;
                 };
             };
             commands?: {
@@ -2993,6 +3133,7 @@ export interface components {
                     type: "text";
                     default: string;
                     multiline?: boolean;
+                    max?: number;
                 } | {
                     /** @enum {string} */
                     scope?: "bot" | "guild";
@@ -3025,10 +3166,98 @@ export interface components {
                         label: string;
                         value: string;
                     }[];
+                } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "channel";
+                    /** @enum {string} */
+                    default: "";
+                    channelTypes?: ("text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category")[];
+                    empty?: string;
+                } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "channels";
+                    default: string[];
+                    channelTypes?: ("text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category")[];
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "role";
+                    /** @enum {string} */
+                    default: "";
+                    empty?: string;
+                } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "roles";
+                    default: string[];
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "duration";
+                    default: number;
+                    min?: number;
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
+                    label: string;
+                    description?: string;
+                    group?: string;
+                    showIf?: {
+                        key: string;
+                        equals: string | number | boolean;
+                    };
+                    /** @enum {string} */
+                    type: "timezone";
+                    default: string;
                 };
             };
             values: {
-                [key: string]: string | number | boolean;
+                [key: string]: string | number | boolean | string[];
             };
             resetKeys: string[];
             revision: number;
@@ -3039,10 +3268,10 @@ export interface components {
                 name: string;
             }[];
             overrides: {
-                [key: string]: string | number | boolean;
+                [key: string]: string | number | boolean | string[];
             };
             inheritedValues: {
-                [key: string]: string | number | boolean;
+                [key: string]: string | number | boolean | string[];
             };
             sources: {
                 [key: string]: "default" | "bot" | "guild";
@@ -3054,7 +3283,7 @@ export interface components {
             resetAll?: boolean;
             baseRevision?: number;
             values: {
-                [key: string]: (string | number | boolean) | null;
+                [key: string]: (string | number | boolean | string[]) | null;
             };
             revision: number;
             schemaVersion: string;
@@ -3077,6 +3306,30 @@ export interface components {
                 name: string;
             };
             bots: components["schemas"]["ConfigurableBot"][];
+        };
+        ConfigChannel: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category";
+            /** @description Its category's name */
+            category: string | null;
+        };
+        ConfigRole: {
+            id: string;
+            name: string;
+            /** @description 0: no colour */
+            color: number;
+        };
+        ConfigChannels: {
+            channels: components["schemas"]["ConfigChannel"][];
+        };
+        ConfigRoles: {
+            roles: components["schemas"]["ConfigRole"][];
+        };
+        ConfigTargets: {
+            channels: components["schemas"]["ConfigChannel"][];
+            roles: components["schemas"]["ConfigRole"][];
         };
         BotSecret: {
             /** @description As the bot's code reads it: ctx.secrets.NAME */
@@ -4475,6 +4728,70 @@ export interface operations {
             };
         };
     };
+    getApiServersBy_guildIdBotsBy_botIdChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigChannels"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiServersBy_guildIdBotsBy_botIdRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigRoles"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiServersBy_guildIdBotsBy_botIdSettings: {
         parameters: {
             query?: never;
@@ -5601,6 +5918,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BotConfig"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idConfigPreviewtargets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigTargets"];
                 };
             };
             /** @description An error */

@@ -333,6 +333,8 @@ the normal event limits.
 
 ## 5. Discord Activities
 
+**Direction (Miguel, 2026-11-08):** Activities are a general camel-builder capability, not only a way to open pages. Any bot the builder makes can offer an Activity, such as a game, a poll or a shared board in a voice channel or chat. A page shown in an Activity is the first case v1 builds. Keep the manifest, launch and guide pieces below general enough for that: a bot declares which page or pages it offers as Activities, and the builder can suggest one when an idea is something people do together.
+
 ### What Discord gives us
 
 Researched 2026-11-08 at docs.discord.com/developers. discord.com/developers/docs now redirects there.
@@ -445,6 +447,9 @@ and closing after 10 min with a client reconnect.
 - **Left for later:** per-data invalidation (methods returning `refresh: ["top"]`, read sets tracked per data), shared
   read results per instance, presence and cursors, optimistic updates, push without polling (Postgres `NOTIFY`), and a
   per-instance shared state API.
+
+
+**Decided (Miguel, 2026-11-08):** server members may call a write method in v1 only when the bot declares it `access: "member"`; `check` warns about each such method.
 
 ## 6. Builder
 

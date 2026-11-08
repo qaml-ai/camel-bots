@@ -4,7 +4,9 @@ import { api, type Bot } from "@/api";
 import { errorText, keys } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { configValueProblem, configVisible, type BotConfigView, type ConfigPatch } from "@shared/bot-config";
+import { configValueProblem, configVisible, isPickerField, type BotConfigView, type ConfigOption, type ConfigPatch, type ConfigValue } from "@shared/bot-config";
+import { editOf, valueOf, type ConfigEdit } from "./config-pickers";
+import { DurationField, PickerField, TimeZoneField, usePickerTargets } from "./config-picker-fields";
 import { useI18n } from "@/i18n";
 
 const fieldClass = "w-full rounded-md border border-input bg-dc-field px-2.5 py-1.5 text-sm text-dc-strong";
@@ -84,7 +86,7 @@ export function ConfigForm({ bot, preview, data: latest, onStateChange, onSaved,
   saveWith?: (patch: ConfigPatch) => Promise<BotConfigView>; cacheKey?: readonly unknown[];
 }) {
   const client = useQueryClient();
-  const [edits, setEdits] = useState<Record<string, string | boolean | null>>({});
+  const [edits, setEdits] = useState<Record<string, ConfigEdit | null>>({});
   // Keep the revision and inherited values the owner actually edited if a refetch arrives.
   const [editBase, setEditBase] = useState<BotConfigView | null>(null);
   const data = editBase ?? latest;
@@ -104,12 +106,14 @@ export function ConfigForm({ bot, preview, data: latest, onStateChange, onSaved,
   });
   const dirty = Object.keys(edits).length > 0;
   useEffect(() => onStateChange(dirty, save.isPending), [dirty, save.isPending, onStateChange]);
-  const values = { ...data.values };
+  const values: Record<string, ConfigValue> = { ...data.values };
   for (const [key, raw] of Object.entries(edits)) {
     const field = data.schema[key];
-    if (field) values[key] = raw === null ? data.inheritedValues[key]! : field.type === "number" ? Number(raw) : raw;
+    if (field) values[key] = raw === null ? data.inheritedValues[key]! : valueOf(field, raw);
   }
-  const update = (key: string, value: string | boolean | null) => { setEditBase(old => old ?? data); setEdits(old => ({ ...old, [key]: value })); setProblem(""); save.reset(); };
+  // Channel and role choices: the selected server's (or the test server's), loaded only when a setting needs them.
+  const targets = usePickerTargets(bot, preview, guild, data.schema);
+  const update = (key: string, value: ConfigEdit | null) => { setEditBase(old => old ?? data); setEdits(old => ({ ...old, [key]: value })); setProblem(""); save.reset(); };
   const patchBase = () => ({ revision: data.revision, schemaVersion: data.schemaVersion, ...(guild === null ? {} : { baseRevision: data.baseRevision }) });
   const submit = () => {
     const patch: ConfigPatch = { ...patchBase(), values: {} };
@@ -118,6 +122,7 @@ export function ConfigForm({ bot, preview, data: latest, onStateChange, onSaved,
       if (!field) continue;
       const value = values[key]!;
       const error = field.type === "number" && raw === "" ? "Enter a number" : configValueProblem(field, value);
+      // A picker never holds a bot-wide id; the form doesn't offer one, so this only guards a stale edit.
       if (error) { setProblem(`${field.label}: ${error}`); return; }
       patch.values[key] = raw === null ? null : value;
     }
@@ -140,20 +145,15 @@ export function ConfigForm({ bot, preview, data: latest, onStateChange, onSaved,
         const builtIn = !Object.hasOwn(edits, key) && data.sources[key] === "default";
         const id = `config-${preview ? "preview" : "live"}-${guild ?? "defaults"}-${key}`;
         const description = `${id}-source${option.description ? ` ${id}-help` : ""}`;
-        const disabled = guild !== null && !overridden;
+        // A picker in a server is chosen straight away (choosing is overriding); other fields need Override first.
+        const disabled = guild !== null && !overridden && !isPickerField(option);
+        const edit = Object.hasOwn(edits, key) && edits[key] !== null ? edits[key]! : editOf(option, value);
         return <div className="grid gap-1" key={key}>
           <label className="text-sm font-medium" htmlFor={id}>{option.label}</label>
           {option.description ? <p id={`${id}-help`} className="text-xs text-muted-foreground">{option.description}</p> : null}
           <p id={`${id}-source`} className="text-xs text-muted-foreground">{guild ? overridden ? "Override for this server" : builtIn ? "Inherited built-in default" : "Inherited from bot defaults" : overridden ? "Bot default override" : "Built-in default"}</p>
-          {guild ? <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={overridden} onChange={event => update(key, event.target.checked ? typeof value === "number" ? String(value) : value : null)} />Override {option.label} for this server</label> : null}
-          {option.type === "boolean" ? <input id={id} aria-describedby={description} type="checkbox" checked={value === true} disabled={disabled} onChange={event => update(key, event.target.checked)} />
-            : option.type === "select" ? <select id={id} aria-describedby={description} className={fieldClass} value={String(value)} disabled={disabled} onChange={event => update(key, event.target.value)}>
-              {option.choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
-            </select>
-            : option.type === "text" && option.multiline ? <textarea id={id} aria-describedby={description} className={fieldClass} rows={3} value={String(value)} disabled={disabled} onChange={event => update(key, event.target.value)} />
-            : <input id={id} aria-describedby={description} className={fieldClass} type={option.type === "number" ? "number" : "text"} step="any" disabled={disabled}
-                min={option.type === "number" ? option.min : undefined} max={option.type === "number" ? option.max : undefined}
-                value={typeof edits[key] === "string" ? edits[key] as string : String(value)} onChange={event => update(key, event.target.value)} />}
+          {guild ? <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={overridden} onChange={event => update(key, event.target.checked ? editOf(option, value) : null)} />Override {option.label} for this server</label> : null}
+          {fieldControl({ option, id, description, value, edit, disabled, guild, targets: targets.forOption(option), onChange: next => update(key, next) })}
           {data.resetKeys.includes(key) ? <p className="text-xs text-muted-foreground">The saved value no longer fits this option. Its {guild ? "inherited value" : "default"} is in use.</p> : null}
           <Button type="button" variant="ghost" className="justify-self-start" onClick={() => update(key, null)}>{guild ? `Use bot default for ${option.label}` : `Reset ${option.label} to default`}</Button>
         </div>;
@@ -167,4 +167,24 @@ export function ConfigForm({ bot, preview, data: latest, onStateChange, onSaved,
     <Button type="button" variant="ghost" disabled={save.isPending} onClick={() => save.mutate({ ...patchBase(), values: {}, resetAll: true })}>{guild ? "Use bot defaults for all settings" : "Reset all settings to defaults"}</Button>
     <Button type="submit" disabled={!dirty || save.isPending}>{save.isPending ? "Saving…" : preview ? "Save preview settings" : "Save settings"}</Button>
   </form>;
+}
+
+/** The control for one field. Generated from the declaration; names from Discord are text, never markup. */
+function fieldControl({ option, id, description, value, edit, disabled, guild, targets, onChange }: {
+  option: ConfigOption; id: string; description: string; value: ConfigValue; edit: ConfigEdit; disabled: boolean; guild: string | null;
+  targets: ReturnType<ReturnType<typeof usePickerTargets>["forOption"]>; onChange: (next: ConfigEdit) => void;
+}) {
+  if (option.type === "boolean") return <input id={id} aria-describedby={description} type="checkbox" checked={value === true} disabled={disabled} onChange={event => onChange(event.target.checked)} />;
+  if (option.type === "select") {
+    return <select id={id} aria-describedby={description} className={fieldClass} value={String(value)} disabled={disabled} onChange={event => onChange(event.target.value)}>
+      {option.choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+    </select>;
+  }
+  if (isPickerField(option)) return <PickerField option={option} id={id} describedBy={description} value={value} guild={guild} targets={targets} disabled={disabled} onChange={onChange} />;
+  if (option.type === "duration") return <DurationField option={option} id={id} describedBy={description} edit={String(edit)} disabled={disabled} onChange={onChange} />;
+  if (option.type === "timezone") return <TimeZoneField id={id} describedBy={description} edit={String(edit)} disabled={disabled} onChange={onChange} />;
+  if (option.type === "text" && option.multiline) return <textarea id={id} aria-describedby={description} className={fieldClass} rows={3} value={String(edit)} maxLength={option.max} disabled={disabled} onChange={event => onChange(event.target.value)} />;
+  return <input id={id} aria-describedby={description} className={fieldClass} type={option.type === "number" ? "number" : "text"} step="any" disabled={disabled}
+    min={option.type === "number" ? option.min : undefined} max={option.type === "number" ? option.max : undefined} maxLength={option.type === "text" ? option.max : undefined}
+    value={String(edit)} onChange={event => onChange(event.target.value)} />;
 }

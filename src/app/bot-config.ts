@@ -1,7 +1,7 @@
 import { ConfigPatchSchema } from "../runtime/config-schema.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotManifest, ConfigChangedEvent } from "../types.ts";
-import { configValueProblem, configValuesTooLarge, isServerField, resolveConfigLayers, type BotConfigView, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type ConfigValues } from "../shared/bot-config.ts";
+import { configValuesTooLarge, isServerField, layerValueProblem, resolveConfigLayers, sameConfigValue, type BotConfigView, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type ConfigValues } from "../shared/bot-config.ts";
 import { ApiError, badRequest } from "../api/http.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 
@@ -50,7 +50,7 @@ const serverOnly = (schema: ConfigSchema, values: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(values).filter(([name]) => schema[name] && isServerField(schema[name]!)));
 /** The keys whose value differs between two resolved snapshots (a key only one side has counts too). */
 const changedBetween = (before: ConfigValues, after: ConfigValues) =>
-  [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(name => before[name] !== after[name]);
+  [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(name => !sameConfigValue(before[name], after[name]));
 
 /**
  * Queue a configChanged event (src/app/inbox.ts) under `prefix:${revision}`, as every event_inbox row is keyed, unless the
@@ -102,6 +102,12 @@ export class BotConfig {
     return view(schema, schemaVersion, base, layer, guild);
   }
 
+  /** One layer's stored overrides (a server's, or the bot-wide ones): what a save's new picker ids are measured against. */
+  async stored(bot: string, scope: string, guild?: string): Promise<ConfigOverrides> {
+    const { base, layer } = await this.rows(bot, scope, guild);
+    return (layer ?? base).overrides;
+  }
+
   async snapshot(bot: string, scope: string, schema: ConfigSchema = {}, guild?: string | null, requireInstalled = false) {
     if (!Object.keys(schema).length) return {};
     const { base, layer } = await this.rows(bot, scope, guild ?? undefined, requireInstalled);
@@ -146,7 +152,7 @@ export class BotConfig {
         const field = schema[name]!;
         if (guild && !isServerField(field)) throw badRequest(`Configuration ${name}: this option only has a bot-wide value`);
         if (value === null) { delete overrides[name]; continue; }
-        const problem = configValueProblem(field, value);
+        const problem = layerValueProblem(field, value, !!guild);
         if (problem) {
           if (typeof value === "string" && value.length > 8000) limitHit("bot_config_value", bot, null, 8000);
           throw badRequest(`Configuration ${name}: ${problem}`);
@@ -171,7 +177,7 @@ export class BotConfig {
         const { rows } = await sql.query<{ guild: string; overrides: ConfigOverrides }>("select guild, overrides from bot_guild_config where bot = $1 and scope = $2 and ($3::text[] is null or guild = any($3::text[])) order by guild", [bot, scope, applicable ?? null]);
         overflowingGuilds = rows.filter(row => configValuesTooLarge(resolveConfigLayers(schema, overrides, row.overrides, false).values)).map(row => row.guild);
       }
-      const changedKeys = Object.keys(schema).filter(name => before[name] !== resolved.values[name]);
+      const changedKeys = Object.keys(schema).filter(name => !sameConfigValue(before[name], resolved.values[name]));
       if (JSON.stringify(overrides) === JSON.stringify(row.overrides)) return view(schema, version, base!, guild ? row : undefined, guild);
       const revision = row.revision + 1;
       if (guild) {

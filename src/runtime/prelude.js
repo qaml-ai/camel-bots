@@ -504,7 +504,8 @@
     log: (...values) => log("info", values),
     // The bot's secrets, by name: stand-ins that ctx.fetch alone turns into their values (src/runtime/secrets.ts).
     secrets: Object.freeze({ ...secrets }),
-    config: Object.freeze({ ...config }),
+    // A channels or roles value is an array: frozen too, so no handler changes what the next one reads.
+    config: Object.freeze(Object.fromEntries(Object.entries(config ?? {}).map(([key, value]) => [key, Array.isArray(value) ? Object.freeze([...value]) : value]))),
   });
 
   // The tools export as data: each tool's description, input schema and limits, never its function.

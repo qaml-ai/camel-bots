@@ -2,6 +2,7 @@ import { BotConfig, configGuilds, installedBots, liveConfigDeclaration, type Con
 import type { Db } from "../db.ts";
 import { isServerField, type BotConfigView, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
 import type { Auth, Session } from "./auth.ts";
+import type { Bots, ConfigChannel, ConfigRole } from "./bots.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import { managesGuild, type ListedGuild } from "./signup-context.ts";
 
@@ -21,12 +22,60 @@ const GUILD_ID = /^\d{15,21}$/;
 /** Seconds to wait before asking again when Discord could not say what the person manages. */
 const RETRY_AFTER_S = 5;
 
+/** What channel and role settings need of Bots: the listings (as the bot's app sees them) and the save-time check. */
+export type ConfigTargets = Pick<Bots, "configChannels" | "configRoles" | "checkLiveConfigTargets">;
+
 export class GuildAccess {
   private readonly db: Db;
   private readonly auth: Pick<Auth, "accessToken" | "discord">;
-  constructor(deps: { db: Db; auth: Pick<Auth, "accessToken" | "discord"> }) {
+  private readonly targets: ConfigTargets | undefined;
+  constructor(deps: { db: Db; auth: Pick<Auth, "accessToken" | "discord">; targets?: ConfigTargets }) {
     this.db = deps.db;
     this.auth = deps.auth;
+    this.targets = deps.targets;
+  }
+
+  /** The servers the person is in now (any member), from the same Discord call as `managedGuilds`, failing closed the same way. */
+  private async memberGuilds(session: Session): Promise<Array<{ id: string }>> {
+    let token: string;
+    try { token = await this.auth.accessToken(session); }
+    catch (error) {
+      if (error instanceof ApiError && error.code === "discord_required") return [];
+      throw failClosed(error);
+    }
+    try { return await this.auth.discord<Array<{ id: string }>>(token, "/users/@me/guilds"); }
+    catch (error) { throw failClosed(error); }
+  }
+
+  /** Whether the person is in `guild` now, as Discord says; false when Discord can't say (only ever a message's detail). */
+  async inServer(session: Session, guild: string): Promise<boolean> {
+    try { return (await this.memberGuilds(session)).some(entry => entry.id === guild); }
+    catch { return false; }
+  }
+
+  /**
+   * Whether the person may browse `guild`'s channels and roles for `bot`'s settings (docs/design/bot-config.md, "Guild
+   * pickers"): its managers there, and its owner only while a member of that server, as Discord says now. An owner
+   * outside it can still save the other fields, or an id they paste (checked at save). 403 not_in_server otherwise.
+   */
+  private async pickerAccess(session: Session, guild: string, bot: string): Promise<ConfigTargets> {
+    // Decided 2026-11-08: a manager lists every channel the bot can see there, private ones too (names only), as MEE6's and Carl-bot's dashboards do.
+    const { actor } = await this.authorize(session, bot, guild);
+    if (!this.targets) throw new ApiError(503, "server_settings_unavailable", "Channel and role lists are not configured on this server");
+    if (actor.rights === "owner" && !(await this.memberGuilds(session)).some(entry => entry.id === guild)) {
+      throw new ApiError(403, "not_in_server", "Join that server in Discord to browse its channels and roles. You can still paste an id; it's checked when you save.");
+    }
+    return this.targets;
+  }
+
+  /** `guild`'s channels a channel setting of `bot` may offer, for its owner (in that server) or its managers. */
+  async channels(session: Session, guild: string, bot: string): Promise<{ channels: ConfigChannel[] }> {
+    return { channels: await (await this.pickerAccess(session, guild, bot)).configChannels(guild, bot) };
+  }
+
+  /** `guild`'s roles a role setting of `bot` may offer (no @everyone, no managed roles), as `channels`. */
+  async roles(session: Session, guild: string, bot: string): Promise<{ roles: ConfigRole[] }> {
+    return { roles: await (await this.pickerAccess(session, guild, bot)).configRoles(guild, bot) };
   }
 
   /**
@@ -115,6 +164,9 @@ export class GuildAccess {
    */
   async setSettings(session: Session, guild: string, bot: string, patch: ConfigPatch): Promise<BotConfigView> {
     const { actor, guildName } = await this.authorize(session, bot, guild);
+    // Channel and role ids are checked with Discord here, before the transaction (no Discord call holds its lock).
+    // A refusal names a channel only to someone who may browse that server's channels (a manager, or an owner in it).
+    await this.targets?.checkLiveConfigTargets(bot, guild, patch, async () => actor.rights === "manager" || await this.inServer(session, guild));
     const saved = await new BotConfig(this.db).update({ bot, actor, scope: "live", patch, guild, declaration: sql => liveConfigDeclaration(sql, bot) });
     return { ...saved, guilds: [{ id: guild, name: guildName }] };
   }
