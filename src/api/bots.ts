@@ -845,9 +845,9 @@ export class Bots {
 
   /** Released controls, or the current draft's isolated preview controls. */
   async config(user: string, bot: string, preview = false, guild?: string) {
-    // Its owner's or a collaborator's (a shared bot: they count as owners for its settings); the test server is its owner's.
-    const { previewGeneration, owner } = await this.worked(user, bot);
-    const { guilds } = await this.configGuildChoices(owner, bot, preview);
+    // Its owner's or a collaborator's (a shared bot: they count as owners for its settings).
+    const { previewGeneration } = await this.worked(user, bot);
+    const { guilds } = await this.configGuildChoices(user, bot, preview);
     this.checkConfigGuild(guild, guilds);
     const declaration = preview ? await this.previewConfigDeclaration(bot, previewGeneration) : await liveConfigDeclaration(this.deps.db, bot);
     return { ...await new BotConfig(this.deps.db).read(bot, preview ? previewConfigScope(previewGeneration) : "live", declaration.schema, declaration.version, guild), guilds };
@@ -880,8 +880,8 @@ export class Bots {
   }
 
   async setConfig(user: string, bot: string, patch: ConfigPatch, preview = false, guild?: string) {
-    const { previewGeneration, owner } = await this.worked(user, bot);
-    let { guilds, selection } = await this.configGuildChoices(owner, bot, preview);
+    const { previewGeneration } = await this.worked(user, bot);
+    let { guilds, selection } = await this.configGuildChoices(user, bot, preview);
     this.checkConfigGuild(guild, guilds);
     // The draft is read once before the transaction, so an edit after that read is not detected (mounted-volume
     // writes never took the bot lock).
@@ -897,7 +897,7 @@ export class Bots {
         if (!draft) return liveConfigDeclaration(sql, bot);
         const { rows: [current] } = await sql.query("select preview_generation from app_bots where bot = $1", [bot]);
         if (current.preview_generation !== previewGeneration) throw new ApiError(409, "config_conflict", "Preview data was reset. Reload settings.");
-        if (selection !== null && JSON.stringify(await previewCopySelection(sql, owner, bot, true)) !== selection) {
+        if (selection !== null && JSON.stringify(await previewCopySelection(sql, user, bot, true)) !== selection) {
           throw new ApiError(409, "config_conflict", "The preview server changed. Reload the settings and try again.");
         }
         return { ...draft, activeGuilds: guilds.map(choice => choice.id) };
@@ -1603,9 +1603,9 @@ export class Bots {
   }
 
   async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule } = {}): Promise<PreviewRun & { requires?: string[] }> {
-    // A shared bot's collaborator previews it in the test server its owner picked.
-    const { previewGeneration, owner } = await this.worked(user.id, bot);
-    const copied = await this.deps.copies?.read(owner, bot).catch(() => null);
+    // A shared bot's collaborator too, in its test server as they see it (their roles there: src/app/server-copy.ts).
+    const { previewGeneration } = await this.worked(user.id, bot);
+    const copied = await this.deps.copies?.read(user.id, bot).catch(() => null);
     const copy = copied?.copy ?? null;
     const guild = copy?.guild ?? PREVIEW_GUILD;
     const actor = options.actor ?? "person";

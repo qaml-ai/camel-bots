@@ -30,6 +30,8 @@ const USERS = {
 };
 type Who = keyof typeof USERS;
 const publicUrl = "https://bots.example";
+const BO_SERVER = "800000000000000001";
+const BO_CHANNEL = "810000000000000001";
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
@@ -41,7 +43,8 @@ discord.handler = async req => {
   }
   const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as Who | undefined;
   if (req.path === "/users/@me" && user) return { body: USERS[user] };
-  if (req.path === "/users/@me/guilds" && user) return { body: [] };
+  // Bo manages a server of his own (a collaborator picking the test channel's server).
+  if (req.path === "/users/@me/guilds" && user) return { body: user === "bo" ? [{ id: BO_SERVER, name: "Bo's server", icon: null, owner: true, permissions: "8" }] : [] };
   if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
   return undefined;
 };
@@ -374,6 +377,38 @@ test("unsharing: its people leave, its manager agent stops and lets go of the dr
   const again = await call("work_on_bot", { bot: "mochi", task: "Add /coin." }, builders.ana, { run: runOf("ana", "add a coin flip") });
   assert.equal(again.value.agentId, managerAgent);
   assert.equal(mountOf(managerAgent)?.mode, "rw");
+});
+
+test("a collaborator picks the test channel's server and gets the bot's hello; a web rollback waits for the manager agent", async () => {
+  const token = new URL((await api("ana", "POST", `/api/bots/${mochi}/invites`, {})).body.url).pathname.replace("/join/", "");
+  assert.equal((await api("bo", "POST", `/api/bot-invites/${token}/join`)).status, 200);
+  // The test channel's server: Bo picks one he manages, where camel's app is.
+  await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Bo''s server', true) on conflict do nothing", [BO_SERVER]);
+  const picked = await api("bo", "PUT", `/api/bots/${mochi}/preview/server`, { guild: BO_SERVER });
+  assert.equal(picked.status, 200, JSON.stringify(picked.body));
+  assert.equal((await db.query("select guild from preview_copies where bot = $1", [mochi])).rows[0].guild, BO_SERVER);
+  assert.equal((await api("bo", "GET", `/api/bots/${mochi}/preview/server`)).status, 200);
+  for (const [method, body] of [["GET", undefined], ["PUT", { guild: BO_SERVER }]] as const) assert.equal((await api("dee", method, `/api/bots/${mochi}/preview/server`, body)).status, 404);
+  // Its hello, offered at its go-live (its row is its owner's): Bo sees the offer, and his Copy it is kept.
+  await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, $3) on conflict do nothing", [BO_SERVER, mochi, [BO_CHANNEL]]);
+  await db.query(`insert into bot_go_lives (bot, owner, guild, channel, arm, hello_via) values ($1, $2, $3, $4, 'test', 'elsewhere')
+    on conflict (bot) do update set owner = excluded.owner, guild = excluded.guild, channel = excluded.channel, arm = 'test', hello_via = 'elsewhere', live_at = now()`, [mochi, USERS.ana.id, BO_SERVER, BO_CHANNEL]);
+  const hello = await api("bo", "GET", `/api/bots/${mochi}/hello`);
+  assert.equal(hello.status, 200);
+  assert.equal(hello.body.offer?.channel.id, BO_CHANNEL, JSON.stringify(hello.body));
+  assert.equal((await api("bo", "POST", `/api/bots/${mochi}/hello`, { action: "copied" })).status, 200);
+  assert.ok((await db.query("select copied_at from bot_go_lives where bot = $1", [mochi])).rows[0].copied_at);
+  assert.equal((await api("dee", "GET", `/api/bots/${mochi}/hello`)).status, 404);
+  // A rollback writes the draft: refused while the manager agent works on Ana's /coin brief, then let through.
+  const { rows: [open] } = await db.query("select id from manager_briefs where bot = $1 and state = 'sent'", [mochi]);
+  assert.ok(open, "Ana's /coin brief is under way");
+  const refused = await api("bo", "POST", `/api/bots/${mochi}/versions/1/rollback`);
+  assert.deepEqual([refused.status, refused.body.error.code], [409, "manager_busy"]);
+  assert.match((await call("rollback_bot", { bot: mochi, version: 1 }, builders.bo, { approved: true })).value, /manager agent is working on a brief/);
+  endBrief(managerAgent, open.id, { summary: "Added /coin.", checks: "passed", saved: false, questions: [], objective: "A dice bot" });
+  await until(async () => (await briefOf(open.id)).state === "delivered", "the /coin answer");
+  const after = await api("bo", "POST", `/api/bots/${mochi}/versions/1/rollback`);
+  assert.notEqual(after.body?.error?.code, "manager_busy", JSON.stringify(after.body));
 });
 
 test("deleting a shared bot deletes its manager agent and closes it in everyone's camel-builder", async () => {

@@ -2119,6 +2119,11 @@ export class Builder {
     if (await this.workers.holds(bot.id)) throw new Error(`A worker is working on ${bot.name} (work_on_bot): wait for its notification, or the person stops it, before working on it yourself`);
   }
 
+  /** Whether `bot` is shared and its manager agent works on a brief now (a web rollback waits for it). */
+  async managerBusy(bot: string): Promise<boolean> {
+    return await this.isShared(bot) && await this.managers.busy(bot);
+  }
+
   private async isShared(bot: string): Promise<boolean> {
     return !!(await this.config.db.query("select 1 from bot_shares where bot = $1", [bot])).rowCount;
   }
@@ -2230,7 +2235,7 @@ export class Builder {
     const mine = access.role === "owner";
     const [glance, [listed], secrets, webhooks, testServer, shared] = await Promise.all([
       this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id), mine ? this.config.bots.secretNames([bot.id]) : new Map<string, string[]>(), mine ? this.config.bots.webhooks.list(bot.id) : [],
-      this.config.serverCopies?.source(access.owner, bot.id).then(openedTestServer).catch((error: unknown) => {
+      this.config.serverCopies?.source(owner, bot.id).then(openedTestServer).catch((error: unknown) => {
         console.error(JSON.stringify({ type: "builder_test_server_failed", bot: bot.id, error: error instanceof Error ? error.message : String(error) }));
       }),
       access.shared ? this.sharedOpen(bot, access) : null,

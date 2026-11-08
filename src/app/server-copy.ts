@@ -1,5 +1,6 @@
 import { COMMAND_PERMISSIONS, type ChannelInfo, type CommandPermission, type GuildRole, type ServerInfo, type Snowflake } from "../types.ts";
 import { ApiError, notFound } from "../api/http.ts";
+import { workedBy } from "../api/sharing.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { appInstallUrl, type DiscordApps } from "../discord/apps.ts";
 import type { BotDirectory } from "../discord/directory.ts";
@@ -91,7 +92,7 @@ export interface ServerCopiesOptions {
 type GuildCopy = Omit<ServerCopy, "ownerRoles">;
 type Client = { rest: DiscordRest; botUserId?: Snowflake };
 type Cached<T> = { until: number; pending: Promise<T> };
-type OwnedBot = { app: Snowflake | null; generation: number };
+type OwnedBot = { app: Snowflake | null; generation: number; owner: string };
 const absent = (error: unknown) => error instanceof DiscordApiError && (error.status === 403 || error.status === 404);
 
 /** The persisted choice and its automatic fallback, read without Discord or a second database connection. */
@@ -106,7 +107,7 @@ export async function previewCopySelection(sql: Pick<Sql, "query">, owner: strin
     cross join lateral (select array_agg(distinct g.guild order by g.guild) as guilds
       from discord_bindings g join app_bots sibling on sibling.bot = g.bot join discord_bots sd on sd.bot = sibling.bot
       where sibling.owner = a.owner and sibling.bot <> a.bot and sd.app is not distinct from d.app) others
-    where a.bot = $1 and a.owner = $2 ${lock ? "for share of d" : ""}`, [bot, owner]);
+    where a.bot = $1 and ${workedBy("a", "$2")} ${lock ? "for share of d" : ""}`, [bot, owner]);
   return row ?? null;
 }
 
@@ -137,7 +138,7 @@ export class PgServerCopies implements ServerCopies {
       const owned = await this.#owned(owner, bot);
       if (!owned) return { source: { kind: "made-up", chosen }, copy: null };
       app = owned.app;
-      ({ guild, chosen } = await this.#resolve(owner, bot, app));
+      ({ guild, chosen } = await this.#resolve(owned.owner, bot, app));
       if (guild === null) return { source: { kind: "made-up", chosen }, copy: null };
       const bound = (await this.#options.directory.botGuilds(bot)).includes(guild);
       if (!bound) {
@@ -196,7 +197,7 @@ export class PgServerCopies implements ServerCopies {
     await transaction(this.#options.db, async sql => {
       // Configuration saves take this same per-bot lock. Network checks above never hold it.
       const { rows: [current] } = await sql.query<{ preview_generation: number }>(
-        "select preview_generation from app_bots where bot = $1 and owner = $2 for update", [bot, owner]);
+        `select preview_generation from app_bots b where bot = $1 and ${workedBy("b", "$2")} for update`, [bot, owner]);
       if (!current) throw notFound("No such bot");
       const before = await previewCopySelection(sql, owner, bot, true);
       if (!before || current.preview_generation !== owned.generation || before.app !== owned.app) {
@@ -225,7 +226,7 @@ export class PgServerCopies implements ServerCopies {
       left join app_guilds a on a.guild = c.guild and a.app = $2
       left join discord_guilds d on d.guild = c.guild
       where coalesce(a.name, d.name) is not null
-      order by coalesce(u.bots, 0) desc, coalesce(a.name, d.name), c.guild`, [owner, owned.app]);
+      order by coalesce(u.bots, 0) desc, coalesce(a.name, d.name), c.guild`, [owned.owner, owned.app]);
     const ready = await this.#ready(bot, owned.app, rows.map(row => row.guild));
     return rows.filter(row => ready.has(row.guild)).map(row => ({ ...row, iconUrl: null, ready: true }));
   }
@@ -240,11 +241,16 @@ export class PgServerCopies implements ServerCopies {
     }));
   }
 
-  async #owned(owner: string, bot: string): Promise<OwnedBot | null> {
-    const { rows } = await this.#options.db.query<{ preview_generation: number }>(
-      "select preview_generation from app_bots where bot = $1 and owner = $2", [bot, owner]);
+  /**
+   * The bot, for someone who works on it (its owner, or a shared bot's collaborator: src/api/sharing.ts), with whose it
+   * is (`owner`: its servers' fallbacks are its owner's bots'); null for anyone else. The person acting stays the one
+   * whose roles and Manage Server the copy reads.
+   */
+  async #owned(person: string, bot: string): Promise<OwnedBot | null> {
+    const { rows } = await this.#options.db.query<{ preview_generation: number; owner: string }>(
+      `select preview_generation, owner from app_bots b where bot = $1 and ${workedBy("b", "$2")}`, [bot, person]);
     if (!rows[0]) return null;
-    return { app: (await this.#options.directory.bot(bot))?.app ?? null, generation: rows[0].preview_generation };
+    return { app: (await this.#options.directory.bot(bot))?.app ?? null, generation: rows[0].preview_generation, owner: rows[0].owner };
   }
 
   async #resolve(owner: string, bot: string, app: Snowflake | null): Promise<{ guild: Snowflake | null; chosen: boolean }> {
