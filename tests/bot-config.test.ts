@@ -29,7 +29,7 @@ test("manifest configuration validates defaults, choices, dependencies and trans
     { enabled: { ...schema.enabled, showIf: { key: "greeting", equals: true } }, greeting: schema.greeting },
     { enabled: { ...schema.enabled, showIf: { key: "greeting", equals: "hello" } }, greeting: schema.greeting },
     { enabled: { ...schema.enabled, scope: "user" } },
-    { enabled: schema.enabled, greeting: { ...schema.greeting, scope: "guild" } },
+    { enabled: { ...schema.enabled, scope: "bot" }, greeting: schema.greeting },
     { key: { type: "secret", label: "Key", default: "x" } },
     { text: { type: "text", label: "Text", default: "x".repeat(8001) } },
   ]) assert.equal(ConfigSchemaSchema.safeParse(invalid).success, false, JSON.stringify(invalid));
@@ -108,7 +108,7 @@ test("server settings layer over existing bot defaults, retain explicit inherita
   await db.query("insert into app_bots (bot, owner) values ('guild-config', 'owner')");
   const fields: ConfigSchema = {
     greeting: { type: "text", label: "Greeting", default: "hello", scope: "guild" },
-    ownerNote: { type: "text", label: "Owner note", default: "private" },
+    ownerNote: { type: "text", label: "Owner note", default: "private", scope: "bot" },
   };
   // A row written by #664 stays the bot-wide fallback, without a data backfill or resetting its revision.
   await db.query(`insert into bot_config (bot, scope, overrides, revision) values ('guild-config', 'live', $1, 4)`,
@@ -179,6 +179,35 @@ test("server settings layer over existing bot defaults, retain explicit inherita
   for (const table of ["bot_config", "bot_config_audit", "bot_guild_config", "bot_guild_config_audit"]) {
     assert.equal((await db.query(`select count(*)::int n from ${table} where bot='guild-config'`)).rows[0].n, 0, table);
   }
+});
+
+test("a field with no scope is a server setting, and only scope: \"bot\" refuses a server override", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ('owner', 'Owner')");
+  await db.query("insert into app_bots (bot, owner) values ('default-scope', 'owner')");
+  const fields: ConfigSchema = {
+    greeting: { type: "text", label: "Greeting", default: "hello" },
+    ownerNote: { type: "text", label: "Owner note", default: "private", scope: "bot" },
+  };
+  const store = new BotConfig(db), guild = "100000000000000001";
+  await db.query("insert into discord_bots (bot, name) values ('default-scope', 'default-scope')");
+  await db.query("insert into discord_bindings (guild, bot) values ($1, 'default-scope')", [guild]);
+  const declaration = async () => ({ schema: fields, version: "1", notify: false });
+  const read = (server?: string) => store.read("default-scope", "live", fields, "1", server);
+  assert.deepEqual(Object.keys((await read(guild)).schema), ["greeting"], "the server form shows a field with no scope");
+  assert.equal((await read(guild)).values.greeting, "hello", "a server with no override inherits the owner's bot-wide value");
+  const saved = await store.update({ bot: "default-scope", actor: "owner", scope: "live", guild, declaration,
+    patch: { values: { greeting: "server value" }, revision: 0, baseRevision: 0, schemaVersion: "1" } });
+  assert.deepEqual([saved.overrides, saved.sources.greeting, saved.values.greeting], [{ greeting: "server value" }, "guild", "server value"]);
+  assert.equal((await store.snapshot("default-scope", "live", fields)).greeting, "hello", "the bot-wide fallback is unchanged");
+  await assert.rejects(store.update({ bot: "default-scope", actor: "owner", scope: "live", guild, declaration,
+    patch: { values: { ownerNote: "server note" }, revision: 1, baseRevision: 0, schemaVersion: "1" } }), /bot-wide/);
+  await store.update({ bot: "default-scope", actor: "owner", scope: "live", declaration,
+    patch: { values: { greeting: "default", ownerNote: "owner" }, revision: 0, schemaVersion: "1" } });
+  assert.equal((await read(guild)).values.greeting, "server value", "the owner-set bot-wide value is the fallback, not an override");
+  assert.equal((await read(guild)).values.ownerNote, undefined, "a scope: \"bot\" field stays out of the server view");
+  assert.deepEqual((await read()).values, { greeting: "default", ownerNote: "owner" }, "the owner's view still reads every field bot-wide");
 });
 
 test("the combined server snapshot stays bounded for both default and server edits, including later schema changes", async () => {

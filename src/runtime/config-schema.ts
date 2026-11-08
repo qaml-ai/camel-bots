@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CONFIG_LIMITS, configValueProblem, type ConfigSchema } from "../shared/bot-config.ts";
+import { CONFIG_LIMITS, configValueProblem, isServerField, type ConfigSchema } from "../shared/bot-config.ts";
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 const key = z.string().regex(/^[a-z][a-zA-Z0-9_]{0,63}$/, "Use a letter followed by letters, digits or _, up to 64 characters");
 const base = {
@@ -24,7 +24,7 @@ export const ConfigSchemaSchema: z.ZodType<ConfigSchema> = z.record(key, option)
       const dependency = Object.hasOwn(schema, field.showIf.key) ? schema[field.showIf.key] : undefined;
       if (!dependency) issue(name, "showIf must name an existing option");
       else if (configValueProblem(dependency, field.showIf.equals)) issue(name, "showIf equals must be valid for the named option");
-      else if (field.scope === "guild" && dependency.scope !== "guild") issue(name, "A server option's showIf must name another server option");
+      else if (isServerField(field) && !isServerField(dependency)) issue(name, "A server option's showIf must name another server option");
       const visited = new Set([name]);
       let next: string | undefined = field.showIf.key;
       while (next && schema[next]) {

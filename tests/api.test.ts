@@ -2155,7 +2155,7 @@ test("owner server configuration resolves each event guild, preserves access out
   const files = { "bot.ts": `
     export const manifest = { config: {
       greeting: { type: "text", label: "Greeting", default: "hello", scope: "guild" },
-      ownerNote: { type: "text", label: "Owner note", default: "private" }
+      ownerNote: { type: "text", label: "Owner note", default: "private", scope: "bot" }
     } };
     export default {
       message(event, ctx) { ctx.log(JSON.stringify({ kind: "message", guild: event.guild, greeting: ctx.config.greeting, ownerNote: ctx.config.ownerNote })); },

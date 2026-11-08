@@ -600,6 +600,7 @@ export type ConfigValue = string | number | boolean;
 export type ConfigValues = Record<string, ConfigValue>;
 interface ConfigOptionBase {
   label: string;
+  /** Omitted means "guild": a server setting, whose server value falls back to the owner's bot-wide one. */
   scope?: "bot" | "guild";
   description?: string;
   group?: string;

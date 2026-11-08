@@ -2,6 +2,7 @@ export type ConfigValue = string | number | boolean;
 export type ConfigValues = Record<string, ConfigValue>;
 interface ConfigOptionBase {
   label: string;
+  /** Omitted means "guild": a server setting, whose server value falls back to the owner's bot-wide one. */
   scope?: "bot" | "guild";
   description?: string;
   group?: string;
@@ -14,6 +15,8 @@ export type ConfigOption = ConfigOptionBase & (
   | { type: "select"; default: string; choices: Array<{ label: string; value: string }> }
 );
 export type ConfigSchema = Record<string, ConfigOption>;
+/** Every field is a server setting unless it declares `scope: "bot"`. */
+export const isServerField = (field: { scope?: "bot" | "guild" }) => (field.scope ?? "guild") === "guild";
 export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value: ConfigValue }>;
 // Bound the payload carried into the sandbox and, twice, in a change notification.
 export const CONFIG_LIMITS = { schemaBytes: 32 * 1024, valuesBytes: 32 * 1024, text: 8_000 } as const;
@@ -63,7 +66,7 @@ export function resolveConfigLayers(schema: ConfigSchema = {}, bot: ConfigOverri
   const resetKeys = new Set(base.resetKeys);
   for (const [name, field] of Object.entries(schema)) {
     sources[name] = Object.hasOwn(bot, name) && !base.resetKeys.includes(name) ? "bot" : "default";
-    if (field.scope !== "guild" || !guild || !Object.hasOwn(guild, name)) continue;
+    if (!isServerField(field) || !guild || !Object.hasOwn(guild, name)) continue;
     const saved = guild[name]!;
     if (saved.type !== field.type || configValueProblem(field, saved.value)) { resetKeys.add(name); continue; }
     values[name] = saved.value;

@@ -40,9 +40,10 @@ Secrets remain in the existing encrypted Secrets section and `ctx.secrets`, neve
 ## Scope, storage and permissions
 
 Settings remain editable and readable only by the bot owner. Bot-wide values apply in every server
-and DM; fields declared `scope: "guild"` may override them for an installed server. Ownership does
-not require the owner to be a member of that server. Server administrators and ordinary members gain
-no access from this slice. Per-channel and per-user overrides remain deferred.
+and DM; fields are server settings unless declared `scope: "bot"`, so a bot-wide value is the fallback
+an installed server may override. Ownership does not require the owner to be a member of that server.
+Server administrators and ordinary members gain no access from this slice. Per-channel and per-user
+overrides remain deferred.
 
 Keep a Postgres config row separate from bot versions and SQLite/`ctx.kv`. Store override values with
 their declared types and a revision. A save locks the row and the current release, checks the caller's
@@ -111,15 +112,17 @@ The manifest map keeps one checked contract and reuses versioning, owner auth, p
 ## Bot defaults and per-server overrides
 
 Keep one declaration and one resolved `ctx.config`. Add optional `scope: "bot" | "guild"` to each
-field. Omitted means `"bot"`, preserving every existing bot and its owner-only controls. A guild field
-has a bot-wide fallback chosen by the owner and an optional override in each installed server.
+field. Omitted means `"guild"`: fields are server settings unless declared `scope: "bot"`. A guild field
+has a bot-wide value chosen by the owner and an optional override in each installed server.
 
 ```ts
 config: {
   enabled: { type: "boolean", label: "Enabled", default: true, scope: "guild" },
   greeting: { type: "text", label: "Greeting", default: "Hello!", scope: "guild" },
-  // No scope: stays owner-only and cannot be overridden by a server administrator.
-  ownerNote: { type: "text", label: "Owner note", default: "" },
+  // No scope: a server setting too, as if it said "guild".
+  welcome: { type: "text", label: "Welcome", default: "Hi!" },
+  // scope: "bot": stays owner-only and cannot be overridden by a server administrator.
+  ownerNote: { type: "text", label: "Owner note", default: "", scope: "bot" },
 }
 ```
 
@@ -127,7 +130,7 @@ For an event in guild G, resolve each field in this order:
 
 1. The released manifest's default.
 2. A valid owner-set bot-wide value.
-3. A valid override for G, only for fields declared `scope: "guild"`.
+3. A valid override for G, only for server fields (every field without `scope: "bot"`).
 
 A missing, removed, retyped or otherwise invalid override falls through to the preceding layer;
 retain it for compatible rollback and report it in `resetKeys`. An override equal to the inherited
@@ -196,8 +199,8 @@ authorization service for the future custom UI.
 
 ### Guild pickers
 
-After primitive guild fields work, add `channel`, `role` and `user` field types, restricted to
-`scope: "guild"`. Store Discord snowflake strings, never labels. Their declaration default is `""`
+After primitive guild fields work, add `channel`, `role` and `user` field types, always server fields
+(never `scope: "bot"`). Store Discord snowflake strings, never labels. Their declaration default is `""`
 (not configured), so bot-wide defaults and DMs remain meaningful; these types cannot store a
 bot-wide guild-specific id. The form offers Clear, while Reset removes the override and inherits.
 

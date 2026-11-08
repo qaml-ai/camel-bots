@@ -1,4 +1,4 @@
-import { configValueProblem, configValuesTooLarge, resolveConfigLayers, type ConfigOverrides, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
+import { configValueProblem, configValuesTooLarge, isServerField, resolveConfigLayers, type ConfigOverrides, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
 import { TEMPLATE_STARTS, templateStartBlock } from "@shared/template-starts";
 import { startAddOnIds } from "@shared/create-flow-steps";
 import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
@@ -37,7 +37,7 @@ const exampleConfig: ConfigSchema = {
   greeting: { type: "text", scope: "guild", label: "Greeting", default: "Hello!", multiline: true, group: "Messages", showIf: { key: "enabled", equals: true } },
   tone: { type: "select", scope: "guild", label: "Tone", default: "friendly", group: "Messages", choices: [{ label: "Friendly", value: "friendly" }, { label: "Formal", value: "formal" }] },
   cooldown: { type: "number", scope: "guild", label: "Cooldown (seconds)", default: 30, min: 0, max: 3600 },
-  ownerNote: { type: "text", label: "Owner note", default: "", description: "A bot-wide note, shared by all servers and DMs." },
+  ownerNote: { type: "text", scope: "bot", label: "Owner note", default: "", description: "A bot-wide note, shared by all servers and DMs." },
 };
 
 /** Half a second of a soft tone at `hz`, as a WAV (24 kHz mono 16-bit, as camelRun's previews are). */
@@ -133,7 +133,7 @@ function configView(id: string, preview: boolean, guild: string | null = null): 
   if (guild !== null && !/^\d{15,21}$/.test(guild)) throw new ApiError(400, "invalid_request", "Choose a valid server for these settings");
   if (guild !== null && !guilds.some(server => server.id === guild)) throw new ApiError(404, "not_found", "This bot is not in that server");
   const base = configRow(id, preview), selected = guild === null ? base : configRow(id, preview, guild);
-  const schema = guild === null ? base.schema : Object.fromEntries(Object.entries(base.schema).filter(([, field]) => field.scope === "guild"));
+  const schema = guild === null ? base.schema : Object.fromEntries(Object.entries(base.schema).filter(([, field]) => isServerField(field)));
   const resolved = resolveConfigLayers(base.schema, base.overrides, guild === null ? undefined : selected.overrides);
   const project = <T,>(values: Record<string, T>) => Object.fromEntries(Object.entries(values).filter(([name]) => Object.hasOwn(schema, name)));
   return structuredClone({

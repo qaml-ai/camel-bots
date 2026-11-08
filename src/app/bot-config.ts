@@ -1,7 +1,7 @@
 import { ConfigPatchSchema } from "../runtime/config-schema.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotManifest, ConfigChangedEvent } from "../types.ts";
-import { configValueProblem, configValuesTooLarge, resolveConfigLayers, type BotConfigView, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
+import { configValueProblem, configValuesTooLarge, isServerField, resolveConfigLayers, type BotConfigView, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
 import { ApiError, badRequest } from "../api/http.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 
@@ -23,7 +23,7 @@ type ConfigRow = { overrides: ConfigOverrides; revision: number };
 const emptyRow = (): ConfigRow => ({ overrides: {}, revision: 0 });
 function view(schema: ConfigSchema, schemaVersion: string, base: ConfigRow, layer?: ConfigRow, guild?: string): BotConfigView {
   const resolved = resolveConfigLayers(schema, base.overrides, layer?.overrides);
-  const names = Object.keys(schema).filter(name => !guild || schema[name]!.scope === "guild");
+  const names = Object.keys(schema).filter(name => !guild || isServerField(schema[name]!));
   const project = <T>(values: Record<string, T>) => Object.fromEntries(names.filter(name => Object.hasOwn(values, name)).map(name => [name, values[name]!])) as Record<string, T>;
   return { schema: project(schema), ...resolved, values: project(resolved.values), overrides: project(resolved.overrides),
     inheritedValues: project(resolved.inheritedValues), sources: project(resolved.sources), resetKeys: resolved.resetKeys.filter(name => names.includes(name)),
@@ -85,7 +85,7 @@ export class BotConfig {
       for (const [name, value] of Object.entries(patch.values)) {
         if (!Object.hasOwn(schema, name)) throw badRequest(`Configuration ${name}: no such option`);
         const field = schema[name]!;
-        if (guild && field.scope !== "guild") throw badRequest(`Configuration ${name}: this option only has a bot-wide value`);
+        if (guild && !isServerField(field)) throw badRequest(`Configuration ${name}: this option only has a bot-wide value`);
         if (value === null) { delete overrides[name]; continue; }
         const problem = configValueProblem(field, value);
         if (problem) {
